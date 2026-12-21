@@ -16,7 +16,7 @@ extern "C" {
 #define SKARVE_BULK_MAX_WINDOWS 4096
 #define SKARVE_BULK_MAX_BYTES UINT64_C(134217728)
 #define SKARVE_BULK_MAX_CONTRIBUTIONS UINT64_C(268435456)
-enum { SKARVE_STRICT_SELECTED_V1=1, SKARVE_HM_DEMOGRAPHICS_ORDERED_V1=2 };
+enum { SKARVE_STRICT_SELECTED_V1=1, SKARVE_ORDERED_NONNEGATIVE_SUM_V1=2 };
 enum { SKARVE_F32=1, SKARVE_F64=2 };
 enum { SKARVE_VALID_ALL=0, SKARVE_VALID_BYTES=1, SKARVE_VALID_BITS_LSB=2 };
 enum { SKARVE_SELECT_ALL=0, SKARVE_SELECT_U32=1, SKARVE_SELECT_U64=2,
@@ -70,12 +70,14 @@ typedef struct {
  * Indices/spans form an ORDERED MULTISET, not a set. Each window has identical
  * ordered unique band IDs and a common cell_count across bands. Nodata is
  * exact equality (including NaN-to-NaN exclusion); classification precedence
- * is mask, nodata, nonfinite, negative (negative only excluded by HM).
- * Counts count selected contributions, including repeated indices.
+ * is mask, nodata, nonfinite, negative (negative only excluded by the ordered
+ * nonnegative policy). Counts count selected contributions, including repeated
+ * indices.
  *
- * HM uses binary64 left-fold from +0 per band/window, then window left-fold
- * from +0 in supplied order. Native never applies overview scaling or display
- * rounding. Strict uses the existing compensated Sum across contributions.
+ * SKARVE_ORDERED_NONNEGATIVE_SUM_V1 uses binary64 left-fold from +0 per
+ * band/window, then window left-fold from +0 in supplied order. Native never
+ * applies overview scaling or display rounding. Strict uses the existing
+ * compensated Sum across contributions.
  * Only requested extrema/mean are computed. Unrequested fields are +0.
  * Empty sum is +0 and HAS_VALUES is clear; empty extrema/mean are +0 placeholders.
  *

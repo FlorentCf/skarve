@@ -3,7 +3,7 @@ import copy,json,sys
 from pathlib import Path
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bindings/python'))
-from raster_engine_lab import Engine,EngineError
+from skarve import Engine,EngineError
 FIELDS=['band','fractional_sum','covered_cell_equivalents','valid_cell_count','coverage_weighted_mean','min','max']
 def setup(e):
     e.open_raster({'grid':{'width':9,'height':7,'transform':[0,1,0,7,0,-1],'crs':'LOCAL'},'bands':[{'values':[None if i%11==0 else i-20 for i in range(63)],'unit':'u\n🗺️'}]},id='r')

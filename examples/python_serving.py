@@ -22,7 +22,7 @@ def main():
     request = json.loads(args.request.read_text())
     with Skarve() as engine:
         result = engine.sum_selected(profile, request, view_id=args.view_id,
-            access_class=args.access_class, numerical_policy='hm_demographics_ordered_v1')
+            access_class=args.access_class, numerical_policy='ordered_nonnegative_sum_v1')
     assert result['complete']
     print(json.dumps(result, allow_nan=False))
 

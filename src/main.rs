@@ -18,8 +18,8 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve ward SOURCE INDEX [--tile-edge 64] [--boundary-source original]\n\
   skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
   skarve verify-skv SOURCE\n\
-  skarve sum-selected SOURCE SELECTIONS.json --numerical-policy hm_demographics_ordered_v1\n\
-  skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy hm_demographics_ordered_v1 [--access-class CLASS]\n\
+  skarve sum-selected SOURCE SELECTIONS.json --numerical-policy ordered_nonnegative_sum_v1\n\
+  skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy ordered_nonnegative_sum_v1 [--access-class CLASS]\n\
   skarve cleave JOB.json [--max-rows 128]\n\
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
@@ -303,8 +303,9 @@ fn main() -> Result<()> {
                 anyhow::anyhow!("sum-selected requires explicit --numerical-policy")
             })?;
             ensure!(
-                policy == "hm_demographics_ordered_v1",
-                "sum-selected accepts only the explicit hm_demographics_ordered_v1 policy"
+                policy == raster_engine::ordered_source::POLICY,
+                "sum-selected accepts only the explicit {} policy",
+                raster_engine::ordered_source::POLICY
             );
             if let Some(profile_path) = flags.remove("--profile") {
                 ensure!(

@@ -48,7 +48,7 @@ try {
     const backing=new Type([99,1.25,-2,0,3.75,99]),values=backing.subarray(1,5);
     const windows=[{bands:Array.from({length:count},(_,i)=>({id:100+i,values}))}];
     const strict=await engine.bulkReduce(windows,{reducers:['sum','min','max','mean']});
-    const ordered=await engine.bulkReduce(windows,{policy:'hm_demographics_ordered_v1',reducers:['sum','min','max','mean']});
+    const ordered=await engine.bulkReduce(windows,{policy:'ordered_nonnegative_sum_v1',reducers:['sum','min','max','mean']});
     assert(strict.bands.every(b=>b.sum===3&&b.valid_count===4&&b.min===-2&&b.mean===.75));
     assert(ordered.bands.every(b=>b.sum===5&&b.valid_count===3&&b.min===0&&b.mean===5/3));
     assert.deepEqual(strict.bands.map(b=>b.id),Array.from({length:count},(_,i)=>100+i));
@@ -57,16 +57,16 @@ try {
   }
   const threshold=new Float32Array([2**24,.5-2**-25,...Array(32).fill(2**-30)]);
   const strict=await engine.bulkReduce(one(threshold));
-  const ordered=await engine.bulkReduce(one(threshold),{policy:'hm_demographics_ordered_v1'});
+  const ordered=await engine.bulkReduce(one(threshold),{policy:'ordered_nonnegative_sum_v1'});
   let expected=0;for(const x of threshold)expected+=x;
   assert.equal(strict.bands[0].sum,16777216.5);assert.equal(ordered.bands[0].sum,expected);
   assert.notEqual(strict.bands[0].sum,ordered.bands[0].sum);
   const split=[one(new Float64Array([1e16]))[0],one(new Float64Array([1,1]))[0]];
-  assert.equal((await engine.bulkReduce(split,{policy:'hm_demographics_ordered_v1'})).bands[0].sum,10000000000000002);
+  assert.equal((await engine.bulkReduce(split,{policy:'ordered_nonnegative_sum_v1'})).bands[0].sum,10000000000000002);
   passed('ordered-window-fold-and-rounding-threshold');
   const masked=one(new Float64Array([10,-2,NaN,-999,Infinity,0,8]),{validity:new Uint8Array([1,1,1,1,1,1,0]),nodata:-999});
   masked[0].selection=new Uint32Array([0,1,2,3,4,5,6,0]);
-  const row=(await engine.bulkReduce(masked,{policy:'hm_demographics_ordered_v1'})).bands[0];
+  const row=(await engine.bulkReduce(masked,{policy:'ordered_nonnegative_sum_v1'})).bands[0];
   assert.equal(row.sum,20);assert.equal(row.valid_count,3);
   assert.equal(row.excluded_mask,1);assert.equal(row.excluded_nodata,1);assert.equal(row.excluded_nonfinite,2);assert.equal(row.excluded_negative,1);
   await rejected('strict-valid-nonfinite-rejected',engine.bulkReduce(masked));

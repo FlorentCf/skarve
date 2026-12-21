@@ -14,7 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'bindings/python'))
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 
 with tempfile.TemporaryDirectory() as directory:
     path = pathlib.Path(directory) / 'padded.tif'

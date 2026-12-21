@@ -1,7 +1,7 @@
 """Qualified 33-band PIXEL512 source admission regression; synthetic data only."""
 import sys, tempfile, pathlib, json, resource, os
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"bindings/python"))
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 import rasterio, numpy as np
 from rasterio.transform import from_origin
 root=pathlib.Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, mem::size_of, sync::atomic::AtomicBool, time::Instant};
 
-pub const POLICY: &str = "hm_demographics_ordered_v1";
+pub const POLICY: &str = "ordered_nonnegative_sum_v1";
 const MAX_POLYGONS: usize = 256;
 const MAX_WINDOWS: usize = 4096;
 const MAX_BANDS: usize = 64;
@@ -81,8 +81,8 @@ struct State {
 }
 impl State {
     fn add(&mut self, value: f64, nodata: Option<f64>) {
-        // Same HM filtering as the existing supplied-selection bridge after its
-        // documented nonfinite-NoData adaptation. Raw GDAL masks are ignored.
+        // Ordered nonnegative filtering: nonfinite, exact NoData, then negative.
+        // Raw GDAL masks are ignored under this explicit policy.
         if !value.is_finite() {
             self.excluded_nonfinite += 1;
         } else if nodata.is_some_and(|missing| value == missing) {

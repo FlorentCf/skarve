@@ -73,7 +73,7 @@ def tasks(smoke, isolated):
 def freeze(args):
     if args.output.exists():raise FileExistsError('Preserve every previous programme')
     if args.checkout_bindings:sys.path.insert(0,str(ROOT/'bindings/python'))
-    from raster_engine_lab import resolve_library
+    from skarve import resolve_library
     library=resolve_library(args.library)
     if args.artifacts:
         package=read_json(args.artifacts/'manifest.json')
@@ -238,7 +238,7 @@ def independent_single_pairs(folder, fixtures, records):
 def run(args):
     folder=args.output.resolve();manifest=read_json(folder/'freeze.json')
     if args.checkout_bindings:sys.path.insert(0,str(ROOT/'bindings/python'))
-    from raster_engine_lab import resolve_library
+    from skarve import resolve_library
     assert digest(resolve_library(args.library))==manifest['library_sha256']
     assert source_hashes()==manifest['source_hashes'],'Source changed after freeze'
     assert not (folder/'programme.json').exists(), 'Use a fresh programme'

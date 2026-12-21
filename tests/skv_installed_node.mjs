@@ -60,7 +60,7 @@ try {
   for (const objectPath of [output, plainOutput, ...predictedOutputs, ...groupedOutputs]) {
     for (const use_summaries of [true, false]) {
       const source = await engine.infuse({ location: objectPath, use_summaries });
-      assert.deepEqual((await source.sumSelected(fixture.ordered_request, { numerical_policy: 'hm_demographics_ordered_v1' })).rows, fixture.ordered_reference);
+      assert.deepEqual((await source.sumSelected(fixture.ordered_request, { numerical_policy: 'ordered_nonnegative_sum_v1' })).rows, fixture.ordered_reference);
       for (const [name, zone] of Object.entries(fixture.zones)) {
         equal((await source.carve({ zone, metrics })).bands, fixture.reference[name]);
       }

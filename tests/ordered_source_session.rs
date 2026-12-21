@@ -54,7 +54,7 @@ fn ordinary_session_requires_explicit_ordered_policy_and_preserves_defaults() {
         command["numerical_policy"] = policy.into();
         assert_eq!(call(&mut session, command.clone())["ok"], false);
     }
-    command["numerical_policy"] = "hm_demographics_ordered_v1".into();
+    command["numerical_policy"] = "ordered_nonnegative_sum_v1".into();
     let result = call(&mut session, command.clone());
     assert_eq!(result["ok"], true, "{result}");
     let band = &result["result"]["rows"][0]["bands"][0];
@@ -77,7 +77,7 @@ fn ordinary_session_requires_explicit_ordered_policy_and_preserves_defaults() {
     assert_eq!(native["ok"], true, "{native}");
     assert_eq!(native["result"]["bands"][0]["fractional_sum"], 31.);
     let mut incompatible = ordinary;
-    incompatible["numerical_policy"] = "hm_demographics_ordered_v1".into();
+    incompatible["numerical_policy"] = "ordered_nonnegative_sum_v1".into();
     assert_eq!(call(&mut session, incompatible)["ok"], false);
     assert_eq!(
         call(&mut session, json!({"op":"close_source","source":"s"}))["ok"],

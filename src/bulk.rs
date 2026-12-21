@@ -15,7 +15,7 @@ pub const MAX_WINDOWS: u64 = 4096;
 pub const MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_CONTRIBUTIONS: u64 = 268_435_456;
 pub const STRICT: u32 = 1;
-pub const HM_ORDERED: u32 = 2;
+pub const ORDERED_NONNEGATIVE: u32 = 2;
 pub const SUM: u32 = 1;
 pub const MIN: u32 = 2;
 pub const MAX: u32 = 4;
@@ -282,7 +282,7 @@ fn validate(req: &BulkRequest, capacity: u64, cancel: &AtomicBool) -> Result<Val
         "unsupported bulk ABI/version/size",
     )?;
     require(
-        req.flags == 0 && req.policy <= HM_ORDERED,
+        req.flags == 0 && req.policy <= ORDERED_NONNEGATIVE,
         "unknown request flags or policy",
     )?;
     require(
@@ -384,7 +384,7 @@ unsafe fn visit(
     }
     Ok(())
 }
-unsafe fn reduce<const HM: bool>(
+unsafe fn reduce<const ORDERED: bool>(
     req: &BulkRequest,
     validated: &Validated,
     cancel: &AtomicBool,
@@ -441,13 +441,13 @@ unsafe fn reduce<const HM: bool>(
                         return Ok(());
                     }
                     if !value.is_finite() {
-                        if HM {
+                        if ORDERED {
                             result.excluded_nonfinite += 1;
                             return Ok(());
                         }
                         return Err(Fault(NONFINITE, "strict selected value is nonfinite"));
                     }
-                    if HM && value < 0.0 {
+                    if ORDERED && value < 0.0 {
                         result.excluded_negative += 1;
                         return Ok(());
                     }
@@ -459,7 +459,7 @@ unsafe fn reduce<const HM: bool>(
                     }
                     result.valid_count += 1;
                     if do_sum {
-                        if HM {
+                        if ORDERED {
                             // Ordinary IEEE binary64 left fold. Rust/LLVM does
                             // not enable fast-math/reassociation for this add.
                             partial += value;
@@ -470,14 +470,14 @@ unsafe fn reduce<const HM: bool>(
                     Ok(())
                 })?;
             }
-            if HM && do_sum {
+            if ORDERED && do_sum {
                 if !partial.is_finite() {
                     return Err(Fault(NONFINITE, "ordered window sum overflow"));
                 }
                 ordered += partial;
             }
         }
-        let sum = if HM { ordered } else { stable.value() };
+        let sum = if ORDERED { ordered } else { stable.value() };
         if !sum.is_finite() {
             return Err(Fault(NONFINITE, "selected sum overflow"));
         }
@@ -532,7 +532,7 @@ unsafe fn invoke(
     descriptors(output, checked.band_count as u64)?;
     let validation_ns = nanos(started);
     let reduction_started = Instant::now();
-    let results = if request.policy == HM_ORDERED {
+    let results = if request.policy == ORDERED_NONNEGATIVE {
         unsafe { reduce::<true>(request, &checked, &handle.cancel)? }
     } else {
         unsafe { reduce::<false>(request, &checked, &handle.cancel)? }
@@ -628,7 +628,7 @@ mod tests {
         BulkRequest {
             abi_version: ABI,
             struct_size: size_of::<BulkRequest>() as u32,
-            policy: HM_ORDERED,
+            policy: ORDERED_NONNEGATIVE,
             reducers: SUM,
             windows: windows.as_ptr(),
             window_count: windows.len() as u64,

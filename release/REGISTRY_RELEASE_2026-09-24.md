@@ -37,7 +37,7 @@ results, complete paged batches, and SKV logical digest; the Rust CLI matched
 the TIFF result. The new Ubuntu registry test verified installation, native
 loading, version, backend availability, and Node session lifecycle. It did
 not repeat the full numerical suite or test Windows, macOS, other CPU
-architectures, optional exactextract, or a Horizon Mapper deployment.
+architectures, optional exactextract, or downstream application deployments.
 
 Cleanup: DigitalOcean droplet `603145007` was destroyed after the checks;
 the account confirmed deletion of the temporary SSH key, and its local private

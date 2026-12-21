@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 
 const [fixturePath, scratch] = process.argv.slice(2);
 if (!fixturePath || !scratch) throw new Error('Usage: node node_ordered.mjs fixture.json new-scratch-directory');
-const policy = 'hm_demographics_ordered_v1';
+const policy = 'ordered_nonnegative_sum_v1';
 const mapping = [2, 0, 1];
 const request = { bands: [1, 0], polygons: [
   { id: 'rectangle', windows: [{ window: [2, 3, 9, 5], runs: [[0, 45]] }] },

@@ -13,7 +13,7 @@ const libraries = new Map();
 export class RasterEngineError extends Error {
   constructor(message, code = 'ENGINE_ERROR') { super(message); this.name = 'RasterEngineError'; this.code = code; }
 }
-const RUNTIME_HELP = 'Qualified binary runtime: Ubuntu 24.04 x86-64, GDAL 3.8.4 and libdeflate 1.19. Install with: sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1. The Skarve native core is bundled; no development-library path is required.';
+const RUNTIME_HELP = 'Skarve requires the native library and a compatible GDAL 3.8+ runtime (libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows).';
 const aborted = () => new RasterEngineError('Request cancelled', 'ABORTED');
 
 function nativeApi(filename) {
@@ -38,11 +38,11 @@ function nativeApi(filename) {
 function resolveLibrary(explicit) {
   const filename = explicit || process.env.SKARVE_LIBRARY || process.env.RASTER_ENGINE_LIBRARY;
   if (filename) return filename;
-  const installed = fileURLToPath(new URL('./native/linux-x64/libraster_engine.so', import.meta.url));
-  if (process.platform === 'linux' && process.arch === 'x64' && existsSync(installed)) return installed;
   const platformName = process.platform === 'win32' ? 'raster_engine.dll' : process.platform === 'darwin' ? 'libraster_engine.dylib' : 'libraster_engine.so';
+  const installed = fileURLToPath(new URL(`./native/${process.platform}-${process.arch}/${platformName}`, import.meta.url));
+  if (existsSync(installed)) return installed;
   const candidate = fileURLToPath(new URL(`../../target/release/${platformName}`, import.meta.url));
-  if (!existsSync(candidate)) throw new RasterEngineError(`Skarve native core was not found. Install the complete Linux tarball. ${RUNTIME_HELP}`, 'MISSING_LIBRARY');
+  if (!existsSync(candidate)) throw new RasterEngineError(`Skarve native core was not found. Build or install the native package. ${RUNTIME_HELP}`, 'MISSING_LIBRARY');
   return candidate;
 }
 
@@ -61,7 +61,7 @@ export class RasterEngine {
   }
   get busy() { return this.#pending !== null; }
   get closed() { return this.#closed; }
-  /** Selected original typed values; strict default, explicit HM ordered policy.
+  /** Selected original typed values; strict default, explicit ordered nonnegative policy.
    * Snapshot ownership lasts through native completion, including abort/close.
    */
   async bulkReduce(windows, options = {}) {
@@ -257,9 +257,9 @@ export class RasterEngine {
   }
   indexInfo(id, options) { return this.request({ op: 'index_info', id }, options); }
   closeIndex(id, options) { return this.request({ op: 'close_index', id }, options); }
-  measureHMPopulation(source, geometry, options = {}) {
+  measureSpherical(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_hm_population', source, geometry, mode: 'hm_straight_lonlat_spherical_v1' }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_spherical', source, geometry, mode: 'spherical_lonlat_straight_v1' }, { signal });
   }
   prepareSource(source, index, options = {}) {
     const { signal, ...nativeOptions } = options;

@@ -13,7 +13,7 @@ The claim has limits. Natural exactextract uses a different numerical policy; it
 
 ## What was frozen and validated
 
-Runtime **d15b0bccdf87654e6e6bd221ce114fb4f129e42d**, native library **45cea7221247d815f1cf15ad0fe279ed2dd1b9253b675c033a3954a75eb7b67e**. [The release freeze](RELEASE_FREEZE_01.json) binds the exact artifacts, dependency versions and two protocols. Product source remained clean. The lab’s evidence branch is `evaluation/native-skv-freeze`; product code remains the accepted private `product/native-code-backlog` lineage. Existing releases, research evidence, Horizon Mapper and production remain unchanged.
+Runtime **d15b0bccdf87654e6e6bd221ce114fb4f129e42d**, native library **45cea7221247d815f1cf15ad0fe279ed2dd1b9253b675c033a3954a75eb7b67e**. [The release freeze](RELEASE_FREEZE_01.json) binds the exact artifacts, dependency versions and two protocols. Product source remained clean. Existing releases remain unchanged.
 
 Qualification passed302 Rust test executions, six explicit controlled HTTP modes,62 installed standalone top-level checks,24 additional CLI/Python/Node optional-backend compatibility operations and seven native mask/median composition jobs. The installed checks exercised real operations, not version strings alone. [Qualification](QUALIFICATION_01.json) links every receipt and the two corrected test-helper mistakes. There were no runtime changes and no query retries in the final programme.
 
@@ -82,7 +82,7 @@ Across fixed native SKV versus natural EE,31,320 field slots contain29,244 finit
 | min | 5,572 | 692 | 0 | 0 | 0 |
 | max | 5,572 | 692 | 0 | 0 | 0 |
 
-Per-field worst pairs and exact values are in [SUMMARY.json](data/SUMMARY.json); full grouped compatibility observations are in [cross-policy-fields.csv](data/cross-policy-fields.csv). Min/max agree exactly here. These planar tests do not stand in for Horizon Mapper’s spherical-boundary or ordered-sum workload.
+Per-field worst pairs and exact values are in [SUMMARY.json](data/SUMMARY.json); full grouped compatibility observations are in [cross-policy-fields.csv](data/cross-policy-fields.csv). Min/max agree exactly here. These planar tests do not stand in for spherical-boundary or ordered-sum workloads.
 
 ## Coalescing gains and retained regressions
 

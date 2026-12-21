@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
-from raster_engine_lab import Engine, EngineError
-import skarve_bulk as bulk
+from skarve import Engine, EngineError
+from skarve import bulk
 
 
 def windows(values, bands=1, **band_options):
@@ -32,7 +32,7 @@ def ordered(values):
 def test_band_counts_and_original_dtype(bands, dtype):
     values = np.array([1.25, 0, 2.5, 3.75], dtype=dtype)
     with Engine() as engine:
-        result = engine.bulk_reduce(windows(values, bands), policy="hm_demographics_ordered_v1",
+        result = engine.bulk_reduce(windows(values, bands), policy="ordered_nonnegative_sum_v1",
                                     reducers=("sum", "min", "max", "mean"))
     assert len(result["bands"]) == bands
     for i, row in enumerate(result["bands"]):
@@ -51,11 +51,11 @@ def test_threshold_and_window_partial_order_are_not_compensated():
     values = np.array([2**24, .5-2**-25, *([2**-30]*32)], dtype=np.float32)
     with Engine() as engine:
         strict = engine.bulk_reduce(windows(values))
-        hm = engine.bulk_reduce(windows(values), policy="hm_demographics_ordered_v1")
+        ordered_res = engine.bulk_reduce(windows(values), policy="ordered_nonnegative_sum_v1")
         parts = windows(np.array([1e16], dtype=np.float64)) + windows(np.array([1, 1], dtype=np.float64))
-        split = engine.bulk_reduce(parts, policy="hm_demographics_ordered_v1")
+        split = engine.bulk_reduce(parts, policy="ordered_nonnegative_sum_v1")
     assert strict["bands"][0]["sum"] == 16777216.5
-    assert hm["bands"][0]["sum"] == ordered(values) == 16777216.49999997
+    assert ordered_res["bands"][0]["sum"] == ordered(values) == 16777216.49999997
     assert split["bands"][0]["sum"] == 10000000000000002.0
 
 
@@ -63,7 +63,7 @@ def test_contiguous_offset_views_are_copied_without_parent_payload():
     backing = np.arange(200, dtype=np.float32)
     view = backing[51:67]
     with Engine() as engine:
-        result = engine.bulk_reduce(windows(view), policy="hm_demographics_ordered_v1")
+        result = engine.bulk_reduce(windows(view), policy="ordered_nonnegative_sum_v1")
     assert result["bands"][0]["sum"] == ordered(view)
     assert result["metadata"]["owned_copy_bytes"] == view.nbytes
     assert backing[50] == 50
@@ -77,7 +77,7 @@ def test_byte_bit_masks_nodata_and_invalid_nan():
     with Engine() as engine:
         for mask, kind in [(bytes_mask, "bytes"), (bits_mask, "bits")]:
             result = engine.bulk_reduce(windows(values, validity=mask, validity_kind=kind,
-                validity_offset=1, nodata=-99), policy="hm_demographics_ordered_v1")
+                validity_offset=1, nodata=-99), policy="ordered_nonnegative_sum_v1")
             row = result["bands"][0]
             assert row["sum"] == 4
             assert row["valid_count"] == 3
@@ -205,7 +205,7 @@ def test_async_native_cancel_keeps_event_loop_live_and_handle_safe():
         with Engine() as engine:
             values = np.ones(500_000, dtype=np.float32)
             task = asyncio.create_task(engine.bulk_reduce_async(windows(values, 40),
-                policy="hm_demographics_ordered_v1"))
+                policy="ordered_nonnegative_sum_v1"))
             await asyncio.sleep(.001)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):

@@ -13,7 +13,7 @@ def run():
             windows=[{'bands':[{'id':100+band,'values':values} for band in range(count)],
                       'selection':np.array([0,1,2,3],dtype=np.uint32)}]
             strict=engine.bulk_reduce(windows)
-            ordered=engine.bulk_reduce(windows,policy='hm_demographics_ordered_v1')
+            ordered=engine.bulk_reduce(windows,policy='ordered_nonnegative_sum_v1')
             assert all(b['sum']==3 and b['valid_count']==4 for b in strict['bands'])
             assert all(b['sum']==5 and b['valid_count']==3 for b in ordered['bands'])
             assert [b['id'] for b in strict['bands']]==list(range(100,100+count))

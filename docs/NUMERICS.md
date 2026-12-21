@@ -45,25 +45,25 @@ matching ordered band identities and are reduced in the submitted order.
 
 `strict_selected_v1` is the default: signed finite selected values and zero are
 valid, sums use compensation, and an otherwise valid nonfinite value is an
-error. `hm_demographics_ordered_v1` is an explicit compatibility policy: exclude
-masked, raw NoData, nonfinite and negative values in that order, preserve zero,
-left-fold IEEE binary64 additions from positive zero within each band's window,
-then left-fold the window partial sums in supplied order. That ordering can
-differ from a single flat fold and from compensated summation. It is a numerical
-specification, not a guarantee that an application's complete demographics
+error. `ordered_nonnegative_sum_v1` is an explicit ordered nonnegative policy:
+exclude masked, raw NoData, nonfinite and negative values in that order,
+preserve zero, left-fold IEEE binary64 additions from positive zero within each
+band's window, then left-fold the window partial sums in supplied order. That
+ordering can differ from a single flat fold and from compensated summation. It
+is a numerical specification, not a guarantee that an application's complete
 selection, overview, rounding or bucket logic is reproduced.
 
 The typed interface accepts native-endian contiguous float32/float64 values in
-the qualified bindings, preserves their dtype through an owned snapshot and
-normalizes scalar values when consumed. Its C ABI version and payload budgets
-are explicit. See [typed buffers](TYPED_BUFFERS.md) for ownership and resource accounting.
+the bindings, preserves their dtype through an owned snapshot and normalizes
+scalar values when consumed. Its C ABI version and payload budgets are
+explicit. See [typed buffers](TYPED_BUFFERS.md) for ownership and resource
+accounting.
 
 ## Spherical policy and comparisons
 
-`hm_straight_lonlat_spherical_v1` is a separate opt-in source-owned policy for a
-normalized EPSG:4326 nonnegative population band. Its straight longitude/latitude
-boundary integration and footprint fractions differ from planar cell coverage.
-It does not choose application datasets, country ordering or demographic bands.
+`spherical_lonlat_straight_v1` is a separate opt-in source-owned policy for a
+normalized EPSG:4326 nonnegative band. Its straight longitude/latitude boundary
+integration and footprint fractions differ from planar cell coverage.
 Unsupported spherical inputs fail instead of being routed through planar math.
 
 Comparison engines can differ in coverage precision, summation order, weighted

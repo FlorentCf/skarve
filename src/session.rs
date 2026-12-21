@@ -148,7 +148,7 @@ impl Session {
                 "read_memory_bytes",
             ],
             "index_info" | "close_index" => &["op", "id"],
-            "measure_hm_population" => &[
+            "measure_spherical" => &[
                 "op",
                 "source",
                 "geometry",
@@ -310,10 +310,10 @@ impl Session {
                 "provide exactly one of path or raster"
             );
         }
-        if op == "measure_hm_population" {
+        if op == "measure_spherical" {
             ensure!(
-                v.get("mode").and_then(Value::as_str) == Some(crate::hm_compat::POLICY),
-                "measure_hm_population requires its explicit spherical population policy"
+                v.get("mode").and_then(Value::as_str) == Some(crate::spherical::POLICY),
+                "measure_spherical requires its explicit spherical policy"
             );
         } else if let Some(mode) = v.get("mode") {
             ensure!(mode == "native_grid_planar", "unsupported numerical mode");
@@ -386,10 +386,10 @@ impl Session {
                 );
                 Ok(json!({"closed":true}))
             }
-            "measure_hm_population" => {
+            "measure_spherical" => {
                 ensure!(
-                    self.available() >= crate::hm_compat::RESERVATION_BYTES,
-                    "insufficient session spherical population query memory"
+                    self.available() >= crate::spherical::RESERVATION_BYTES,
+                    "insufficient session spherical query memory"
                 );
                 let source = self
                     .readers
@@ -399,7 +399,7 @@ impl Session {
                     v.get("expected_build_id").is_none() || v.get("index").is_some(),
                     "expected_build_id requires index"
                 );
-                crate::hm_compat::measure(
+                crate::spherical::measure(
                     source.as_ref(),
                     &v["geometry"],
                     v["index"].as_str(),
@@ -510,8 +510,9 @@ impl Session {
             }
             "measure_ordered_source" => {
                 ensure!(
-                    v["numerical_policy"].as_str() == Some("hm_demographics_ordered_v1"),
-                    "ordered source execution requires explicit hm_demographics_ordered_v1 policy"
+                    v["numerical_policy"].as_str() == Some(crate::ordered_source::POLICY),
+                    "ordered source execution requires explicit {} policy",
+                    crate::ordered_source::POLICY
                 );
                 ensure!(
                     v.get("mode").is_none(),

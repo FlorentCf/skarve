@@ -1,6 +1,6 @@
 # Curated source and publication boundary
 
-The independent Git history begins at f1fc603. It imports the product source at d15b0bccdf87654e6e6bd221ce114fb4f129e42d without importing the research repository's Git objects. BASELINE_EXPORT.json records every imported path, source Git blob and SHA-256. No source rasters, HM application code, credentials, native binaries or private trace archive are part of this product history.
+The independent Git history begins at f1fc603. It imports the product source at d15b0bccdf87654e6e6bd221ce114fb4f129e42d without importing the research repository's Git objects. BASELINE_EXPORT.json records every imported path, source Git blob and SHA-256. No source rasters, private application code, credentials, native binaries or private trace archive are part of this product history.
 
 The launch changes add a safe Rust facade, idiomatic examples and external-crate qualification; update version and packaging/CI documentation; preserve the supplied SVG files; and export the final benchmark into inspectable, bounded public tables/charts. Within src/, only api.rs and the lib.rs facade exports differ from d15. Mathematical kernels, source readers, SKV reader/writer and optional native exactextract bridge remain unchanged.
 

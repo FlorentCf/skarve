@@ -225,7 +225,7 @@ def main():
     # A CLI and library of the same version may have different optional features.
     # Verify both actual executable capabilities, not a caller-supplied label.
     sys.path.insert(0,str(ROOT/'bindings/python'))
-    from raster_engine_lab import Engine
+    from skarve import Engine
     with Engine(library.resolve()) as engine:
         library_capabilities=engine.call({'op':'backends'})
     if capabilities!=library_capabilities:raise SystemExit('CLI and library backend capabilities differ.')
@@ -250,7 +250,7 @@ def main():
             manifest['distribution']='Local installation and testing only; not cleared for binary redistribution.'
         manifest['bulk_abi_version']=1
         manifest['system_runtime_inventory_sha256']=hashlib.sha256((json.dumps(system_inventory,indent=2)+'\n').encode()).hexdigest()
-        manifest['policies']=['native_grid_planar_fractional','strict_selected_v1','hm_demographics_ordered_v1','hm_straight_lonlat_spherical_v1']
+        manifest['policies']=['native_grid_planar_fractional','strict_selected_v1','ordered_nonnegative_sum_v1','spherical_lonlat_straight_v1']
         manifest['backends']=capabilities
         manifest['source_interpretation']='skarve_normalized_f64_v1'
         if capabilities['exactextract']:
@@ -270,7 +270,7 @@ def main():
             (destination/'SYSTEM_RUNTIME.json').write_text(json.dumps(system_inventory,indent=2)+'\n')
             copy_verified_tree('third_party/notices/system',destination/'notices/system',source_hashes)
         python=stage/'python';python.mkdir()
-        for name in ['pyproject.toml','setup.py','raster_engine_lab.py','skarve_bulk.py']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
+        for name in ['pyproject.toml','setup.py']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,python/name,source_hashes)
         (python/'MANIFEST.in').write_text('recursive-include skarve/_native *\n')
         copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native',True)

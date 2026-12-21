@@ -107,7 +107,7 @@ Where the optional backend is installed and eligible, select
 `backend="exactextract"` on `carve` or `cleave`. Its existing
 `exactextract_fractional_v030` policy and provenance remain explicit. It consumes
 Skarve-interpreted raw windows and does not inherit native summary shortcuts.
-The default remains native strict. HM ordered folding and spherical policies are
+The default remains native strict. Ordered nonnegative folding and spherical policies are
 separate contracts; planar stored summaries do not assert their equivalence.
 
 For the explicit R12 `band_group=1` physical-order choice, see the

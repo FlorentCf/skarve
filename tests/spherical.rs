@@ -1,8 +1,8 @@
 use anyhow::{Result, ensure};
 use raster_engine::{
-    hm_compat,
     model::{Band, Grid, Raster},
     source::{BandMetadata, RasterMetadata, ReadMetrics, WindowSource},
+    spherical,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,7 @@ impl MemorySource {
                     transform,
                     crs: "EPSG:4326".into(),
                 },
-                source_id: "hm-test".into(),
+                source_id: "spherical-test".into(),
                 bands: vec![BandMetadata {
                     data_type: "Float64".into(),
                     nodata: None,
@@ -106,7 +106,7 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
     json!({"type":"Polygon","coordinates":[[[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]]]})
 }
 fn go(s: &MemorySource, g: &Value) -> Value {
-    hm_compat::measure(s, g, None, None, 4 << 20, &AtomicBool::new(false)).unwrap()
+    spherical::measure(s, g, None, None, 4 << 20, &AtomicBool::new(false)).unwrap()
 }
 fn num(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap()
@@ -125,7 +125,7 @@ fn spherical_rectangle_oracle_and_nonnegative_validity() {
     assert!((num(&north, "mass") + num(&south, "mass") - 100.).abs() < 1e-10);
     assert_eq!(north["fullPixelCount"], 0);
     assert_eq!(north["boundaryPixelCount"], 1);
-    assert_eq!(north["mode"], hm_compat::POLICY);
+    assert_eq!(north["mode"], spherical::POLICY);
     let s = MemorySource::new(
         4,
         1,
@@ -136,7 +136,7 @@ fn spherical_rectangle_oracle_and_nonnegative_validity() {
     let a = go(&s, &rect(4., 50., 5., 51.));
     assert_eq!(num(&a, "mass"), 20.);
     assert_eq!(num(&a, "coveredPixelEquivalent"), 4.);
-    assert_eq!(num(&a, "validPopulationPixelEquivalent"), 2.);
+    assert_eq!(num(&a, "validPixelEquivalent"), 2.);
 }
 #[test]
 fn holes_multipart_footprint_and_thin_positive_support() {
@@ -174,8 +174,10 @@ fn summary_reuse_negative_fallback_and_version_checks() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("skarve-hm-summary-{}-{unique}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "skarve-spherical-summary-{}-{unique}",
+        std::process::id()
+    ));
     let index = dir.join("summary.rsi");
     let mut values = vec![2.; 32 * 16];
     values[0] = -10.;
@@ -199,7 +201,7 @@ fn summary_reuse_negative_fallback_and_version_checks() {
     .unwrap();
     let g = rect(4., 50.84, 4.32, 51.);
     let direct = go(&s, &g);
-    let prepared = hm_compat::measure(
+    let prepared = spherical::measure(
         &s,
         &g,
         Some(index.to_str().unwrap()),
@@ -211,7 +213,7 @@ fn summary_reuse_negative_fallback_and_version_checks() {
     for field in [
         "mass",
         "coveredPixelEquivalent",
-        "validPopulationPixelEquivalent",
+        "validPixelEquivalent",
         "footprintCoverageFraction",
         "fullPixelCount",
         "boundaryPixelCount",
@@ -222,7 +224,7 @@ fn summary_reuse_negative_fallback_and_version_checks() {
     assert_eq!(prepared["work"]["negative_summary_fallbacks"], 1);
     assert_eq!(prepared["work"]["windows_read"], 1);
     assert!(
-        hm_compat::measure(
+        spherical::measure(
             &s,
             &g,
             Some(index.to_str().unwrap()),
@@ -240,23 +242,23 @@ fn rejects_capabilities_resources_and_cancel_after_read() {
     let g = rect(4., 50., 5., 51.);
     let cancel = AtomicBool::new(false);
     s.bad_bound = true;
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
     s.bad_bound = false;
     s.cancel_on_read = true;
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
     s.cancel_on_read = false;
     cancel.store(false, Ordering::Relaxed);
     s.meta.grid.crs = "EPSG:3857".into();
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
     s.meta.grid.crs = "EPSG:4326".into();
     s.meta.bands[0].scale = 2.;
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
     s.meta.bands[0].scale = 1.;
     s.meta.bands[0].offset = 1.;
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
     s.meta.bands[0].offset = 0.;
     s.meta.bands.push(s.meta.bands[0].clone());
-    assert!(hm_compat::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
+    assert!(spherical::measure(&s, &g, None, None, 4 << 20, &cancel).is_err());
 }
 
 #[test]

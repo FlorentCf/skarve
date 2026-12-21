@@ -18,7 +18,7 @@ MAX_BYTES = 128 * 1024 * 1024
 MAX_SNAPSHOTS = 512 * 1024 * 1024
 MAX_CONTRIBUTIONS = 268435456
 MAX_BANDS, MAX_WINDOWS = 64, 4096
-_POLICIES = {"strict_selected_v1": 1, "hm_demographics_ordered_v1": 2}
+_POLICIES = {"strict_selected_v1": 1, "ordered_nonnegative_sum_v1": 2}
 _REDUCERS = {"sum": 1, "min": 2, "max": 4, "mean": 8}
 _RESERVED = 0
 _RESERVATION_LOCK = threading.Lock()
@@ -270,7 +270,7 @@ def _copy_array(np, source, owners):
 def reduce(engine, windows, *, policy="strict_selected_v1", reducers=("sum",),
            max_payload_bytes=MAX_BYTES, max_contributions=MAX_CONTRIBUTIONS,
            _abort=None, _native_started=None):
-    from raster_engine_lab import EngineError
+    from skarve.engine import EngineError
     if not engine._guard.acquire(blocking=False):
         raise EngineError("session busy; use separate bounded sessions")
     reserved = 0

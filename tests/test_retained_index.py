@@ -11,7 +11,7 @@ from rasterio.transform import from_origin
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'bindings/python'), str(ROOT / 'scripts')]
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 from range_server import RangeServer
 
 

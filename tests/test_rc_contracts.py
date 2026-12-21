@@ -8,34 +8,34 @@ import rasterio
 from rasterio.transform import from_origin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bindings/python'))
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 
 
-def test_population_policy_cannot_silently_replace_planar_mode(tmp_path):
-    source = tmp_path / 'population.tif'
+def test_spherical_policy_cannot_silently_replace_planar_mode(tmp_path):
+    source = tmp_path / 'raster.tif'
     with rasterio.open(source, 'w', driver='GTiff', width=2, height=2, count=1,
                        dtype='float64', crs='EPSG:4326', transform=from_origin(4, 51, .5, .5)) as ds:
         ds.write(np.array([[100., -20.], [0., 10.]]), 1)
     geometry = {'type': 'Polygon', 'coordinates': [[[4, 50], [5, 50], [5, 51], [4, 51], [4, 50]]]}
     with Engine() as engine:
-        engine.register_source({'location': str(source)}, id='pop')
-        request = dict(op='measure_hm_population', source='pop', geometry=geometry)
+        engine.register_source({'location': str(source)}, id='src')
+        request = dict(op='measure_spherical', source='src', geometry=geometry)
         with pytest.raises(EngineError, match='explicit spherical'):
             engine.call(request)
         with pytest.raises(EngineError, match='explicit spherical'):
             engine.call(dict(request, mode='native_grid_planar'))
-        spherical = engine.call(dict(request, mode='hm_straight_lonlat_spherical_v1'))
-        planar = engine.measure_source(geometry, 'EPSG:4326', source='pop', statistics=['sum'])
+        spherical = engine.call(dict(request, mode='spherical_lonlat_straight_v1'))
+        planar = engine.measure_source(geometry, 'EPSG:4326', source='src', statistics=['sum'])
         assert spherical['mass'] == 110
         assert planar['bands'][0]['fractional_sum'] == 90
         with pytest.raises(EngineError, match='unsupported numerical mode'):
-            engine.call(dict(op='measure_source', source='pop', geometry=geometry,
-                             crs='EPSG:4326', mode='hm_straight_lonlat_spherical_v1'))
+            engine.call(dict(op='measure_source', source='src', geometry=geometry,
+                             crs='EPSG:4326', mode='spherical_lonlat_straight_v1'))
         with pytest.raises(EngineError, match='unknown request field'):
-            engine.call(dict(request, mode='hm_straight_lonlat_spherical_v1', statistics=['sum']))
-        engine.close_source('pop')
+            engine.call(dict(request, mode='spherical_lonlat_straight_v1', statistics=['sum']))
+        engine.close_source('src')
         with pytest.raises(EngineError, match='unknown reader'):
-            engine.call(dict(request, mode='hm_straight_lonlat_spherical_v1'))
+            engine.call(dict(request, mode='spherical_lonlat_straight_v1'))
 
 
 def test_index_lifecycle_partition_and_source_replacement(tmp_path):

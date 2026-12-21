@@ -1,5 +1,5 @@
-//! Explicit HM population compatibility: spherical surface area along straight
-//! lon/lat edges, independent of the engine's native planar statistics.
+//! Explicit spherical lon/lat surface-area policy: spherical surface area along
+//! straight lon/lat edges, independent of the engine's native planar statistics.
 use crate::{
     coverage::{self, Cell, Span},
     model::{Grid, Sum, check_cancel},
@@ -12,7 +12,7 @@ use num_traits::ToPrimitive;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Instant};
 
-pub const POLICY: &str = "hm_straight_lonlat_spherical_v1";
+pub const POLICY: &str = "spherical_lonlat_straight_v1";
 pub const RESERVATION_BYTES: usize = 256 * 1024 * 1024;
 const GEOMETRY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_WORK: usize = 50_000_000;
@@ -36,10 +36,10 @@ impl Work {
         self.vertices = self
             .vertices
             .checked_add(n)
-            .context("HM clipping work overflow")?;
+            .context("spherical clipping work overflow")?;
         ensure!(
             self.vertices <= MAX_WORK,
-            "HM clipping vertex budget exceeded"
+            "spherical clipping vertex budget exceeded"
         );
         Ok(())
     }
@@ -129,7 +129,7 @@ type QRings = Vec<(Vec<QPoint>, f64)>;
 fn qcheck(q: &BigRational) -> Result<()> {
     ensure!(
         q.numer().bits() <= 8192 && q.denom().bits() <= 8192,
-        "HM exact clipping integer budget exceeded"
+        "spherical exact clipping integer budget exceeded"
     );
     Ok(())
 }
@@ -195,7 +195,7 @@ fn qarea(ring: &[QPoint]) -> Result<f64> {
     let reference = &ring[0][1];
     let reference_f = reference
         .to_f64()
-        .context("HM exact latitude unrepresentable")?;
+        .context("spherical exact latitude unrepresentable")?;
     let mut previous = ring.last().unwrap();
     let mut sum = Sum::default();
     let rad = std::f64::consts::PI / 180.;
@@ -205,15 +205,15 @@ fn qarea(ring: &[QPoint]) -> Result<f64> {
             &previous[1] - reference + &delta / BigRational::from_integer(2.into());
         let h = delta
             .to_f64()
-            .context("HM exact latitude delta unrepresentable")?
+            .context("spherical exact latitude delta unrepresentable")?
             * rad
             * 0.5;
         let offset = midpoint_offset
             .to_f64()
-            .context("HM exact midpoint delta unrepresentable")?;
+            .context("spherical exact midpoint delta unrepresentable")?;
         let dx = (&current[0] - &previous[0])
             .to_f64()
-            .context("HM exact longitude delta unrepresentable")?;
+            .context("spherical exact longitude delta unrepresentable")?;
         let sm1 = if h.abs() < 1e-3 {
             let h2 = h * h;
             h2 * (-1. / 6. + h2 * (1. / 120. + h2 * (-1. / 5040. + h2 / 362880.)))
@@ -249,7 +249,7 @@ fn parse_original(input: &Value) -> Result<Rings> {
     };
     let coordinates = geom["coordinates"]
         .as_array()
-        .context("HM polygon coordinates required")?;
+        .context("spherical polygon coordinates required")?;
     let polygons: Vec<&Value> = if geom["type"] == "Polygon" {
         vec![&geom["coordinates"]]
     } else {
@@ -259,16 +259,16 @@ fn parse_original(input: &Value) -> Result<Rings> {
     for polygon in polygons {
         for (i, ring) in polygon
             .as_array()
-            .context("HM polygon rings required")?
+            .context("spherical polygon rings required")?
             .iter()
             .enumerate()
         {
-            let values = ring.as_array().context("HM ring required")?;
+            let values = ring.as_array().context("spherical ring required")?;
             let mut points = Vec::with_capacity(values.len().saturating_sub(1));
             for p in &values[..values.len().saturating_sub(1)] {
                 points.push([
-                    p[0].as_f64().context("HM longitude required")?,
-                    p[1].as_f64().context("HM latitude required")?,
+                    p[0].as_f64().context("spherical longitude required")?,
+                    p[1].as_f64().context("spherical latitude required")?,
                 ]);
             }
             result.push((points, if i == 0 { 1. } else { -1. }));
@@ -307,16 +307,16 @@ fn fraction(
         * (((rect[3] - rect[1]) * rad * 0.5).sin());
     ensure!(
         cell_area.is_finite() && cell_area > 0.,
-        "HM cell spherical area unrepresentable"
+        "spherical cell area unrepresentable"
     );
     let ratio = covered.value() / cell_area;
     ensure!(
         ratio.is_finite() && (-1e-8..=1. + 1e-8).contains(&ratio),
-        "HM spherical fraction outside arithmetic tolerance"
+        "spherical fraction outside arithmetic tolerance"
     );
     let ratio = ratio.clamp(0., 1.);
     work.weights += 1;
-    // This is the pinned HM compatibility rule, not the strict planar rule.
+    // Pinned spherical policy snap-to-one threshold (distinct from strict planar).
     Ok(if ratio >= 1. - 1e-10 { 1. } else { ratio })
 }
 
@@ -334,7 +334,7 @@ pub fn measure(
     let started = Instant::now();
     ensure!(
         (1 << 20..=64 << 20).contains(&read_bytes),
-        "HM reader budget must be1..64MiB"
+        "spherical reader budget must be 1..64MiB"
     );
     check_cancel(cancel)?;
     source.verify_immutable()?;
@@ -342,21 +342,21 @@ pub fn measure(
     let grid = &meta.grid;
     ensure!(
         grid.crs.eq_ignore_ascii_case("EPSG:4326"),
-        "HM policy requires EPSG:4326"
+        "spherical policy requires EPSG:4326"
     );
     ensure!(
         meta.bands.len() == 1,
-        "HM policy requires one registered population band"
+        "spherical policy requires one registered band"
     );
     ensure!(
         meta.bands[0].scale == 1. && meta.bands[0].offset == 0.,
-        "HM raw population compatibility requires identity scale and offset"
+        "spherical policy requires identity scale and offset"
     );
     grid.validate()?;
     let extent = bounds(grid, 0, 0, grid.width, grid.height);
     ensure!(
         extent[0] >= -180. && extent[2] <= 180. && extent[1] >= -85. && extent[3] <= 85.,
-        "HM source outside supported lon/lat extent"
+        "spherical source outside supported lon/lat extent"
     );
     let resolved_index = index_path.map(|p| {
         if p.ends_with(".rsi") {
@@ -373,12 +373,12 @@ pub fn measure(
         ix.verify_source(source)?;
         ensure!(
             ix.header().boundary_source == BoundarySource::Original,
-            "HM reuse requires original-source summaries"
+            "spherical summary reuse requires original-source summaries"
         );
     } else {
         ensure!(
             expected_build_id.is_none(),
-            "HM build identity requires an index"
+            "spherical build identity requires an index"
         );
     }
     let edge = index.as_ref().map_or(256, |i| i.header().tile_edge);
@@ -394,16 +394,16 @@ pub fn measure(
     let vertices: usize = rings.iter().map(|r| r.0.len()).sum();
     let ring_reserve = vertices
         .checked_mul(8192)
-        .context("HM geometry scratch overflow")?;
+        .context("spherical geometry scratch overflow")?;
     let index_metadata_reserve = if index.is_some() { 8 * 1024 * 1024 } else { 0 };
     let mut tracked = plan
         .bytes()
         .checked_mul(2)
         .and_then(|n| n.checked_add(ring_reserve + 4096 + index_metadata_reserve))
-        .context("HM geometry memory overflow")?;
+        .context("spherical geometry memory overflow")?;
     ensure!(
         tracked <= GEOMETRY_BYTES,
-        "HM geometry memory budget exceeded"
+        "spherical geometry memory budget exceeded"
     );
     let exact_needed = plan.cells.iter().any(|c| c.fraction < 1e-7) || plan.polygon_area < 1e-6;
     let exact: Option<QRings> = exact_needed.then(|| {
@@ -435,7 +435,7 @@ pub fn measure(
     };
     ensure!(
         total_area.is_finite() && total_area > 0.,
-        "HM polygon spherical area unrepresentable"
+        "spherical polygon area unrepresentable"
     );
     let mut work = Work::default();
     let mut clipped_area = Sum::default();
@@ -447,7 +447,7 @@ pub fn measure(
         }
     }
     let footprint = (clipped_area.value() / total_area).clamp(0., 1.);
-    ensure!(footprint.is_finite(), "HM footprint is nonfinite");
+    ensure!(footprint.is_finite(), "spherical footprint is nonfinite");
     let mut selections: BTreeMap<(usize, usize), Selection> = BTreeMap::new();
     for s in &plan.spans {
         check_cancel(cancel)?;
@@ -457,11 +457,11 @@ pub fn measure(
             let end = s.end.min((key.1 + 1) * edge);
             tracked = tracked
                 .checked_add(256 + 2 * std::mem::size_of::<Span>())
-                .context("HM partition overflow")?;
+                .context("spherical partition overflow")?;
             ensure!(
                 tracked <= GEOMETRY_BYTES
                     && (selections.contains_key(&key) || selections.len() < MAX_TILES),
-                "HM partition memory/tile budget exceeded"
+                "spherical partition memory/tile budget exceeded"
             );
             selections.entry(key).or_default().spans.push(Span {
                 row: s.row,
@@ -488,11 +488,11 @@ pub fn measure(
         let key = (c.row / edge, c.col / edge);
         tracked = tracked
             .checked_add(256 + 2 * std::mem::size_of::<Cell>())
-            .context("HM partition overflow")?;
+            .context("spherical partition overflow")?;
         ensure!(
             tracked <= GEOMETRY_BYTES
                 && (selections.contains_key(&key) || selections.len() < MAX_TILES),
-            "HM partition memory/tile budget exceeded"
+            "spherical partition memory/tile budget exceeded"
         );
         selections.entry(key).or_default().cells.push(Cell {
             row: c.row,
@@ -539,20 +539,20 @@ pub fn measure(
         let bound = source.read_buffer_bound(w, h, &[0])?;
         ensure!(
             bound <= read_bytes,
-            "HM source decode exceeds reader budget"
+            "spherical source decode exceeds reader budget"
         );
         ensure!(
             tracked
                 .checked_add(bound)
                 .and_then(|n| n.checked_add(read_bytes))
                 .is_some_and(|n| n <= RESERVATION_BYTES),
-            "HM combined reader/geometry budget exceeded"
+            "spherical combined reader/geometry budget exceeded"
         );
         ensure!(
             normalized_bytes
                 .checked_add(w * h * 9)
                 .is_some_and(|n| n <= 2 * 1024 * 1024 * 1024),
-            "HM decoded IO budget exceeded before read"
+            "spherical decoded IO budget exceeded before read"
         );
         let (mut raster, metrics) =
             source.read_selected_window_cancellable(x, y, w, h, &[0], read_bytes, cancel)?;
@@ -563,10 +563,10 @@ pub fn measure(
         read_decode_ms += metrics.read_decode_ms + metrics.normalization_ms;
         normalized_bytes = normalized_bytes
             .checked_add(w * h * 9)
-            .context("HM decoded byte overflow")?;
+            .context("spherical decoded byte overflow")?;
         ensure!(
             normalized_bytes <= 2 * 1024 * 1024 * 1024,
-            "HM decoded IO budget exceeded"
+            "spherical decoded IO budget exceeded"
         );
         for span in &selection.spans {
             full += span.end - span.start;
@@ -602,15 +602,15 @@ pub fn measure(
     }
     ensure!(
         mass.value().is_finite() && selected.value().is_finite() && valid.value().is_finite(),
-        "HM accumulation is nonfinite"
+        "spherical accumulation is nonfinite"
     );
-    let identity=blake3::hash(&serde_json::to_vec(&json!({"policy":POLICY,"grid":grid,"geometry":input,"population_validity":"finite_masked_nonnegative","snap_to_one":1e-10}))?).to_hex().to_string();
+    let identity=blake3::hash(&serde_json::to_vec(&json!({"policy":POLICY,"grid":grid,"geometry":input,"value_validity":"finite_masked_nonnegative","snap_to_one":1e-10}))?).to_hex().to_string();
     Ok(
         json!({"mode":POLICY,"policy_identity":identity,"source_id":meta.source_id,"grid":grid,
       "mass":mass.value().max(0.),"fullPixelCount":full,"boundaryPixelCount":boundary,
-      "coveredPixelEquivalent":selected.value(),"validPopulationPixelEquivalent":valid.value(),
+      "coveredPixelEquivalent":selected.value(),"validPixelEquivalent":valid.value(),
       "footprintCoverageFraction":footprint,"spherical_area_twice_unit_sphere":total_area,
-      "strategy":if index.is_some(){"hm_original_summary_or_raw"}else{"hm_original_direct"},
+      "strategy":if index.is_some(){"spherical_summary_or_raw"}else{"spherical_direct"},
       "index_build_id":index.as_ref().map(|i|i.header().build_id.clone()),
       "index_access":index.as_ref().map(|i|i.diagnostics()),
       "work":{"windows_read":windows,"summary_records_used":summarized,"negative_summary_fallbacks":rejected_summaries,

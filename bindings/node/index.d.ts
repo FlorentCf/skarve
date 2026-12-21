@@ -4,7 +4,7 @@ export interface Grid { width: number; height: number; transform: [number,number
 export interface Band { values: (number|null)[]; valid?: boolean[]; nodata?: number|null; scale?: number; offset?: number; unit?: string }
 export interface Raster { grid: Grid; bands: Band[] }
 export interface CallOptions { signal?: AbortSignal }
-export type BulkPolicy = 'strict_selected_v1'|'hm_demographics_ordered_v1';
+export type BulkPolicy = 'strict_selected_v1'|'ordered_nonnegative_sum_v1';
 export interface BulkBand { id?:number; values:Float32Array|Float64Array; nodata?:number; validity?:Uint8Array; validityKind?:'bytes'|'bits'; validityOffset?:number; byteOffset?:number; byteStride?:number; cellCount?:number }
 export interface BulkWindow { bands:BulkBand[]; selection?:Uint32Array|BigUint64Array|{spans:BigUint64Array} }
 export interface BulkOptions extends CallOptions { policy?:BulkPolicy; reducers?:('sum'|'min'|'max'|'mean')[]; maxPayloadBytes?:number; maxContributions?:number }
@@ -34,8 +34,8 @@ export interface CompileOptions extends CallOptions { chunk_edge?:64|128|256;ban
 /** Exactly ordered center-mask selections; run ends are exclusive. No geometry or overview inference. */
 export type OrderedSourceWindow = {window:[number,number,number,number]} & ({indexes:number[];runs?:never}|{runs:[number,number][];indexes?:never});
 export interface OrderedSourceRequest { polygons:{id:string;windows:OrderedSourceWindow[]}[];bands?:number[];nodata?:(number|null)[];budget?:{working_bytes?:number;planning_bytes?:number;max_read_calls?:number;max_contributions?:number;read_materialized_bytes?:number} }
-export interface OrderedSourceOptions extends CallOptions {numerical_policy:'hm_demographics_ordered_v1'}
-export interface OrderedSourceResult { rows:{id:string;bands:BulkBandResult[]}[];complete:boolean;numerical_policy:'hm_demographics_ordered_v1';metrics:Record<string,unknown>;provenance:Record<string,unknown> }
+export interface OrderedSourceOptions extends CallOptions {numerical_policy:'ordered_nonnegative_sum_v1'}
+export interface OrderedSourceResult { rows:{id:string;bands:BulkBandResult[]}[];complete:boolean;numerical_policy:'ordered_nonnegative_sum_v1';metrics:Record<string,unknown>;provenance:Record<string,unknown> }
 /** Exact IEEE metadata bits use 16 lowercase hex digits, never lossy JS integers. */
 export interface ServingView {
   grid:{width:number;height:number;transform_f64_bits:string[];crs:string};
@@ -44,7 +44,7 @@ export interface ServingView {
 export interface ServingObjectAttestation {sha256:string;byte_length:number;selector_sha256:string;expected_view_sha256:string}
 /** Provision only from a trusted complete typed-sample, mask and interpretation comparison. */
 export interface ServingProfile {
-  schema:'skarve_serving_profile_v1';profile_id:string;view_id:string;numerical_policy:'hm_demographics_ordered_v1';
+  schema:'skarve_serving_profile_v1';profile_id:string;view_id:string;numerical_policy:'ordered_nonnegative_sum_v1';
   direct:{spec:SourceSpec;expected:ServingView};accelerated:{spec:SourceSpec;expected:ServingView};
   attestation:{kind:'owner_verified_full_view_v1';verifier:string;receipt_sha256:string;checks:('typed_sample_bits'|'mask_bytes'|'full_interpretation')[];samples_sha256:string;masks_sha256:string;interpretation_sha256:string;cells_per_band:number;direct:ServingObjectAttestation;accelerated:ServingObjectAttestation};
   accelerated_when:{enabled:boolean;access_classes:string[];bands:number[];polygons:[number,number];windows:[number,number];selected_cells:[number,number];envelope_width:[number,number];envelope_height:[number,number];envelope_cells:[number,number]};
@@ -103,7 +103,7 @@ export class RasterEngine {
   openIndex(source:string,index:string,options?:CallOptions & {id?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<Index>;
   indexInfo(id:string,options?:CallOptions):Promise<any>;
   closeIndex(id:string,options?:CallOptions):Promise<any>;
-  measureHMPopulation(source:string,geometry:Geometry,options?:CallOptions & {index?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<any>;
+  measureSpherical(source:string,geometry:Geometry,options?:CallOptions & {index?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<any>;
   prepareSource(source:string,index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;
   batchPages(job:BatchJob,options?:BatchOptions):AsyncGenerator<BatchPage>;
   cleave(job:CleaveJob,options?:BatchOptions):AsyncGenerator<BatchPage>;

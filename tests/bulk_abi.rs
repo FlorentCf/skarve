@@ -133,7 +133,7 @@ fn forty_bands_keep_identity_and_original_dtype() {
         .map(|i| f32_band(&values, 100 + i))
         .collect::<Vec<_>>();
     let windows = [window(&bands, all())];
-    let (code, result, metadata, _) = call(&request(&windows, HM_ORDERED));
+    let (code, result, metadata, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
     assert_eq!(code, OK);
     for (i, value) in result[..40].iter().enumerate() {
         assert_eq!(value.band_id, 100 + i as u32);
@@ -148,13 +148,13 @@ fn forty_bands_keep_identity_and_original_dtype() {
     assert!(metadata.native_owned_bytes < 8192);
 }
 #[test]
-fn strict_and_hm_retain_the_float32_rounding_counterexample() {
+fn strict_and_ordered_retain_the_float32_rounding_counterexample() {
     let mut values = vec![16_777_216_f32, 0.5 - 2_f32.powi(-25)];
     values.extend([2_f32.powi(-30); 32]);
     let bands = [f32_band(&values, 1)];
     let windows = [window(&bands, all())];
     let (_, strict, _, _) = call(&request(&windows, STRICT));
-    let (_, ordered, _, _) = call(&request(&windows, HM_ORDERED));
+    let (_, ordered, _, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
     assert_eq!(strict[0].sum, 16_777_216.5);
     assert_eq!(
         ordered[0].sum,
@@ -175,7 +175,7 @@ fn window_partials_have_their_own_ordered_fold() {
     let bands_a = [a];
     let bands_b = [b];
     let windows = [window(&bands_a, all()), window(&bands_b, all())];
-    let (code, result, _, _) = call(&request(&windows, HM_ORDERED));
+    let (code, result, _, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
     assert_eq!(code, OK);
     assert_eq!(result[0].sum, 10_000_000_000_000_002.0);
     assert_ne!(
@@ -230,7 +230,7 @@ fn exclusion_counters_and_zero_follow_explicit_policy() {
         ..f32_band(&values, 3)
     }];
     let windows = [window(&bands, all())];
-    let (code, result, _, _) = call(&request(&windows, HM_ORDERED));
+    let (code, result, _, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
     assert_eq!(code, OK);
     assert_eq!(result[0].sum, 3.0);
     assert_eq!(result[0].valid_count, 2);
@@ -269,7 +269,7 @@ fn ordered_index_multiset_and_spans_preserve_repeated_contributions() {
     ];
     for selected in [selection(&indices, 1), selection(&spans, 3)] {
         let windows = [window(&bands, selected)];
-        let (code, result, meta, _) = call(&request(&windows, HM_ORDERED));
+        let (code, result, meta, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
         assert_eq!(code, OK);
         assert_eq!(result[0].sum, 11.0);
         assert_eq!(result[0].valid_count, 4);
@@ -323,7 +323,7 @@ fn deterministic_random_selections_match_ordered_reference() {
             .collect::<Vec<_>>();
         let bands = [f32_band(&values, 112)];
         let windows = [window(&bands, selection(&indices, 1))];
-        let (code, result, _, _) = call(&request(&windows, HM_ORDERED));
+        let (code, result, _, _) = call(&request(&windows, ORDERED_NONNEGATIVE));
         assert_eq!(code, OK);
         assert_eq!(
             result[0].sum.to_bits(),
@@ -523,7 +523,7 @@ fn versions_budgets_and_band_identity_are_validated() {
     rejection(&request(&[window(&mismatch, all())], STRICT), "cell counts");
 }
 #[test]
-fn overflow_is_error_even_for_hm_and_no_partial_band_is_exposed() {
+fn overflow_is_error_even_for_ordered_and_no_partial_band_is_exposed() {
     let good = [2.0_f64];
     let bad = [f64::MAX, f64::MAX];
     let bands = [BulkBand {
@@ -531,7 +531,7 @@ fn overflow_is_error_even_for_hm_and_no_partial_band_is_exposed() {
         ..f64_band(&bad, 1)
     }];
     let windows = [window(&bands, all())];
-    for policy in [STRICT, HM_ORDERED] {
+    for policy in [STRICT, ORDERED_NONNEGATIVE] {
         assert_eq!(call(&request(&windows, policy)).0, NONFINITE);
     }
     let bands = [

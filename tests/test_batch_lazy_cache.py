@@ -6,7 +6,7 @@ from scipy.io import netcdf_file
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'bindings/python'))
-from raster_engine_lab import Engine
+from skarve import Engine
 
 
 def fixture(path):
@@ -64,7 +64,7 @@ def test_cached_http_reader_keeps_exact_request_deltas_and_rechecks_version(tmp_
     import pytest
     import rasterio
     from affine import Affine
-    from raster_engine_lab import EngineError
+    from skarve import EngineError
     sys.path.insert(0,str(ROOT/'scripts'))
     from range_server import RangeServer
     path=tmp_path/'original.tif'

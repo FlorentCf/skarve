@@ -13,8 +13,7 @@ import sys
 
 import numpy as np
 import skarve
-import skarve_bulk
-import raster_engine_lab
+from skarve import bulk as skarve_bulk
 from skarve import Engine,EngineError
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'examples'))
@@ -41,7 +40,7 @@ def main():
     args=parser.parse_args();args.scratch.mkdir(parents=True,exist_ok=False)
     fixture=json.loads(args.fixture.read_text());folder=args.fixture.parent
     assert all(not os.environ.get(name) for name in ('PYTHONPATH','SKARVE_LIBRARY','RASTER_ENGINE_LIB','RASTER_ENGINE_LIBRARY'))
-    for module in (skarve,skarve_bulk,raster_engine_lab):
+    for module in (skarve,skarve_bulk,skarve.engine):
         assert Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()),'Binding is not installed in this consumer venv'
     checks=[]
     def passed(name,**details):checks.append(dict(name=name,passed=True,**details))
@@ -147,14 +146,14 @@ def main():
         for count in (36,40):
             values=np.array([1.25,-2,0,3.75],dtype=np.float32)
             windows=[{'bands':[{'id':100+b,'values':values} for b in range(count)]}]
-            for policy,total,n in [('strict_selected_v1',3,4),('hm_demographics_ordered_v1',5,3)]:
+            for policy,total,n in [('strict_selected_v1',3,4),('ordered_nonnegative_sum_v1',5,3)]:
                 result=engine.bulk_reduce(windows,policy=policy,reducers=('sum','mean','min','max'))
                 assert all(row['sum']==total and row['valid_count']==n and row['mean']==total/n for row in result['bands'])
             passed('typed-strict-ordered-'+str(count))
         values=np.array([1,np.nan,-2,-99,0,3,np.inf],dtype=np.float32)
         mask=np.array([0b11111010],dtype=np.uint8)
         win=[{'bands':[{'id':17,'values':values,'validity':mask,'validity_kind':'bits','validity_offset':1,'nodata':-99}]}]
-        row=engine.bulk_reduce(win,policy='hm_demographics_ordered_v1')['bands'][0]
+        row=engine.bulk_reduce(win,policy='ordered_nonnegative_sum_v1')['bands'][0]
         assert row['sum']==4 and row['valid_count']==3
         assert all(row[key]==1 for key in ('excluded_mask','excluded_nodata','excluded_nonfinite','excluded_negative'))
         passed('typed-mask-and-exclusion-precedence')

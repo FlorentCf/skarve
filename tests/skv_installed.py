@@ -82,7 +82,7 @@ def main():
             built = source.compile(compiled, chunk_edge=64, band_group=4)
             assert built["predictor"] == "none", "the default predictor must remain unchanged"
             assert built["payload_layout"] == "band", "independent-band payloads remain the default"
-            ordered_reference = source.sum_selected(ordered_request, numerical_policy="hm_demographics_ordered_v1")["rows"]
+            ordered_reference = source.sum_selected(ordered_request, numerical_policy="ordered_nonnegative_sum_v1")["rows"]
             for result, band in zip(ordered_reference[0]["bands"], ordered_request["bands"]):
                 expected = 0.
                 for window in ordered_request["polygons"][0]["windows"]:
@@ -126,7 +126,7 @@ def main():
         variants.extend((output, use_summaries) for output in grouped.values() for use_summaries in (True, False))
         for object_path, use_summaries in variants:
             with engine.infuse({"location": str(object_path), "use_summaries": use_summaries}) as source:
-                assert source.sum_selected(ordered_request, numerical_policy="hm_demographics_ordered_v1")["rows"] == ordered_reference
+                assert source.sum_selected(ordered_request, numerical_policy="ordered_nonnegative_sum_v1")["rows"] == ordered_reference
                 for name, zone in zones.items():
                     equal(source.carve(zone=zone, metrics=METRICS)["bands"], references[name])
                 equal(source.carve(zone=zones["whole"], bands=[39], metrics=METRICS)["bands"], [references["whole"][39]])

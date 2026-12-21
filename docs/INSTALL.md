@@ -2,43 +2,12 @@
 
 This branch prepares **v0.1.1-alpha.4** source-built registry packages, with experimental SKV v0 support. See [source-built package installation](REGISTRY_PACKAGES.md) for its prerequisites and commands. The previous **v0.1.1-alpha.3** release was source-only; its locally qualified, unpublished binary candidates target Ubuntu 24.04 Linux x86-64, Python 3.12 and Node 20. The frozen v0.1.0-beta.2 release remains separate. Review [the distribution decision](../release/DISTRIBUTION.md) and [external runtime licenses](RUNTIME_LICENSES.md) before redistributing a binary combination.
 
-Linux SKV decoding additionally requires `libdeflate.so.0` with
-`libdeflate_alloc_decompressor_ex`, `libdeflate_zlib_decompress_ex` and
-`libdeflate_free_decompressor`. The qualified runtime is libdeflate 1.19,
-Ubuntu package `libdeflate0=1.19-1build1.1`. Install it with the GDAL packages:
+Skarve builds and runs on **Linux, macOS, and Windows** with GDAL 3.8+ development headers:
+- **Linux (Debian/Ubuntu):** `sudo apt-get install libgdal-dev pkg-config` (optional `libdeflate-dev` accelerates SKV deflate decoding; when absent, Skarve automatically uses its built-in pure-Rust `flate2` decoder).
+- **macOS:** `brew install gdal pkg-config`
+- **Windows:** install GDAL 3.8+ (for example via Conda/Micromamba `libgdal` or OSGeo4W) and ensure `GDAL_INCLUDE_DIR` / `GDAL_LIB_DIR` or `pkg-config` are available during build and GDAL DLLs are on `PATH` at runtime.
 
-```sh
-sudo apt-get update
-sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 \
-  gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1
-```
-
-A missing library or older library without those symbols prevents loading the
-Linux core, including native-only packages. There is no hidden Linux miniz
-fallback. Source builds on other platforms retain the existing miniz decoder;
-that does not extend the qualified binary-platform claim. The encoder remains
-flate2/miniz_oxide and the SKV representation is unchanged.
-
-Use the immutable artifacts from the approved release and verify `SHA256SUMS`. The public repository, tag and publication channel are controlled separately from local artifact preparation. Do not substitute a moving development build for the library named in `manifest.json`.
-
-The release's asset list determines availability. For a source-only release,
-use [Build and verify from source](#build-and-verify-from-source) below. The
-prebuilt wheel, Node and CLI commands apply only when those assets are included.
-
-```sh
-# In the downloaded artifact directory, with the declared system GDAL installed:
-sha256sum -c SHA256SUMS
-python3 -m venv skarve-env
-skarve-env/bin/pip install --no-index --no-deps ./skarve_engine-0.1.1a3-py3-none-linux_x86_64.whl
-skarve-env/bin/skarve --version
-
-npm install --offline --ignore-scripts --omit=optional --no-audit --no-fund ./skarve-engine-0.1.1-alpha.3.tgz
-
-tar -xzf skarve-0.1.1-alpha.3-linux-x86_64.tar.gz
-./skarve-0.1.1-alpha.3-linux-x86_64/bin/skarve --version
-```
-
-The Python distribution is `skarve-engine`; import `skarve`. The existing `raster_engine_lab` import remains a compatibility alias. The Node package is `@skarve/engine`; its default export and `Skarve`/`RasterEngine` names refer to the same class. Normal source operations need neither NumPy nor rasterio. Python bulk typed-buffer operations additionally need NumPy; original source-window reads return memoryviews without NumPy. Fixture generation below uses rasterio and NumPy as test dependencies. See [source-window APIs and limits](source-windows.md).
+The Python distribution is `skarve-engine`; import `skarve`. The Node package is `@skarve/engine`; its default export and `Skarve`/`RasterEngine` names refer to the same class. Normal source operations need neither NumPy nor rasterio. Python bulk typed-buffer operations additionally need NumPy; original source-window reads return memoryviews without NumPy. Fixture generation below uses rasterio and NumPy as test dependencies. See [source-window APIs and limits](source-windows.md).
 
 Leave `SKARVE_LIBRARY`, `RASTER_ENGINE_LIB`, `RASTER_ENGINE_LIBRARY`, `PYTHONPATH` and user-specific native-library search overrides unset for ordinary installed use. A missing GDAL runtime produces an explicit loader error. Install the documented system prerequisite rather than redirecting the package to an unidentified library.
 

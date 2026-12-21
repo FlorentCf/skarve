@@ -19,23 +19,32 @@ class EngineError(RuntimeError):
     pass
 
 
-RUNTIME_HELP = ("Skarve Linux packages support Ubuntu 24.04 x86-64 with GDAL 3.8.4 and libdeflate 1.19. "
-                "Install the runtime with: sudo apt-get update && sudo apt-get install "
-                "libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1. "
-                "The Skarve core is bundled; no development-library path is required.")
+RUNTIME_HELP = ("Skarve requires the native library and a compatible GDAL 3.8+ runtime "
+                "(e.g., libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows). "
+                "The Skarve core can be built from source with Rust and GDAL development files.")
+
+
+def _native_library_name():
+    import sys
+    if sys.platform == "win32":
+        return "raster_engine.dll"
+    if sys.platform == "darwin":
+        return "libraster_engine.dylib"
+    return "libraster_engine.so"
 
 
 def resolve_library(library=None):
     selected = library or os.environ.get("SKARVE_LIBRARY") or os.environ.get("RASTER_ENGINE_LIB")
     if selected:
         return Path(selected)
-    installed = Path(__file__).resolve().parent / "skarve/_native/libraster_engine.so"
+    lib_name = _native_library_name()
+    installed = Path(__file__).resolve().parent / "_native" / lib_name
     if installed.is_file():
         return installed
-    checkout = Path(__file__).resolve().parents[2] / "target/release/libraster_engine.so"
+    checkout = Path(__file__).resolve().parents[3] / "target" / "release" / lib_name
     if checkout.is_file():
         return checkout
-    raise EngineError("Skarve native core was not found. Install the complete Linux wheel. " + RUNTIME_HELP)
+    raise EngineError("Skarve native core was not found. Build or install the native package. " + RUNTIME_HELP)
 
 
 def load_library(library=None):
@@ -311,13 +320,13 @@ class Engine:
     def bulk_reduce(self, windows, *, policy="strict_selected_v1", reducers=("sum",),
                     max_payload_bytes=128*1024*1024, max_contributions=268435456):
         """Reduce typed selected windows with owned bounded NumPy snapshots."""
-        from skarve_bulk import reduce
+        from skarve.bulk import reduce
         return reduce(self, windows, policy=policy, reducers=reducers,
                       max_payload_bytes=max_payload_bytes, max_contributions=max_contributions)
 
     async def bulk_reduce_async(self, windows, **options):
         """Off-thread binary reduction; cancellation waits for native cleanup."""
-        from skarve_bulk import reduce_async
+        from skarve.bulk import reduce_async
         return await reduce_async(self, windows, **options)
 
     def cancel(self):
@@ -410,10 +419,10 @@ class Engine:
     def close_index(self, id="index"):
         return self.call(dict(op="close_index", id=id))
 
-    def measure_hm_population(self, geometry, *, source="source", **options):
-        """Expert HM compatibility mode, separate from ordinary planar measure."""
-        return self.call(dict(op="measure_hm_population", source=source, geometry=geometry,
-                              mode="hm_straight_lonlat_spherical_v1", **options))
+    def measure_spherical(self, geometry, *, source="source", **options):
+        """Explicit spherical lon/lat surface-area policy, separate from ordinary planar measure."""
+        return self.call(dict(op="measure_spherical", source=source, geometry=geometry,
+                              mode="spherical_lonlat_straight_v1", **options))
 
     def prepare_source(self, index, *, source="source", **options):
         return self.call(dict(op="prepare_source", source=source, index=str(index), **options))

@@ -45,13 +45,13 @@ def probe_runtime(python,natural):
     probe=r"""
 import hashlib,importlib.metadata,json,platform,sys
 from pathlib import Path
-import raster_engine_lab,skarve
-from raster_engine_lab import resolve_library
+import skarve
+from skarve import resolve_library
 
 def digest(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 library=Path(resolve_library()).resolve()
-bindings={str(Path(m.__file__).resolve()):digest(m.__file__) for m in [raster_engine_lab,skarve]}
+bindings={str(Path(m.__file__).resolve()):digest(m.__file__) for m in [skarve,skarve.engine]}
 versions={'python':sys.version,'skarve':skarve.__version__,'platform':platform.platform()}
 if sys.argv[1]=='natural':
     import rasterio

@@ -1,7 +1,7 @@
 # SKV v0 cold-serving experiment
 
 This is a source-layout experiment, not a new algorithm tournament. Native
-strict and exactextract are separate numerical policies. No HM application
+strict and exactextract are separate numerical policies. No external application
 pipeline or ordered-sum compatibility speed claim follows from fractional
 queries over real demographic pixels.
 

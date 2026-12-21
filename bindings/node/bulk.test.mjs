@@ -4,7 +4,7 @@ import { RasterEngine, bulkMemoryStats } from './index.mjs';
 
 const withEngine = async fn => { const engine = new RasterEngine(); try { await fn(engine); } finally { await engine.close(); assert.equal(bulkMemoryStats().owned_bytes, 0); } };
 const one = (values, rest = {}) => [{ bands: [{ id: 17, values, ...rest }] }];
-const hm = { policy: 'hm_demographics_ordered_v1', reducers: ['sum','min','max','mean'] };
+const orderedPolicy = { policy: 'ordered_nonnegative_sum_v1', reducers: ['sum','min','max','mean'] };
 
 test('bulk f32/f64, 1/18/20/36/40 bands and offset views preserve source dtype', async () => withEngine(async engine => {
   for (const Type of [Float32Array, Float64Array]) for (const count of [1,18,20,36,40]) {
@@ -18,10 +18,10 @@ test('bulk f32/f64, 1/18/20/36/40 bands and offset views preserve source dtype',
   }
 }));
 
-test('ordered HM round-threshold and window partial semantics are isolated', async () => withEngine(async engine => {
+test('ordered round-threshold and window partial semantics are isolated', async () => withEngine(async engine => {
   const values = new Float32Array([2**24, .5 - 2**-25, ...Array(32).fill(2**-30)]);
   const strict = await engine.bulkReduce(one(values));
-  const ordered = await engine.bulkReduce(one(values), hm);
+  const ordered = await engine.bulkReduce(one(values), orderedPolicy);
   let expected = 0; for (const value of values) expected += value;
   assert.equal(ordered.bands[0].sum, expected);
   assert.equal(Math.round(strict.bands[0].sum), 16777217);
@@ -30,7 +30,7 @@ test('ordered HM round-threshold and window partial semantics are isolated', asy
   let first = 0, second = 0;
   for (const x of values.subarray(0,2)) first += x;
   for (const x of values.subarray(2)) second += x;
-  assert.equal((await engine.bulkReduce(windows, hm)).bands[0].sum, first + second);
+  assert.equal((await engine.bulkReduce(windows, orderedPolicy)).bands[0].sum, first + second);
 }));
 
 test('selection order, repeated contributions, spans, masks and classification counters', async () => withEngine(async engine => {
@@ -38,12 +38,12 @@ test('selection order, repeated contributions, spans, masks and classification c
   const validity = new Uint8Array([1,1,1,1,1,1,0]);
   const windows = one(values, { validity, nodata: -999 });
   windows[0].selection = new Uint32Array([0,1,2,3,4,5,6,0]);
-  const result = (await engine.bulkReduce(windows, hm)).bands[0];
+  const result = (await engine.bulkReduce(windows, orderedPolicy)).bands[0];
   assert.deepEqual(result, { id:17, has_values:true, sum:20, min:0, max:10, mean:20/3,
     valid_count:3, excluded_mask:1, excluded_nodata:1, excluded_nonfinite:2, excluded_negative:1 });
   await assert.rejects(engine.bulkReduce(windows), /nonfinite|non-finite/i);
   windows[0].selection = { spans: new BigUint64Array([0n,2n,5n,1n]) };
-  assert.equal((await engine.bulkReduce(windows, hm)).bands[0].sum, 10);
+  assert.equal((await engine.bulkReduce(windows, orderedPolicy)).bands[0].sum, 10);
   windows[0].selection = new BigUint64Array([0n,0n]);
   assert.equal((await engine.bulkReduce(windows)).bands[0].sum, 20);
   const bits = await engine.bulkReduce(one(new Float32Array([1,2,3]), { validity:new Uint8Array([0b1010]),validityKind:'bits',validityOffset:1 }));
@@ -54,7 +54,7 @@ test('aligned striding and empty selection have explicit output', async () => wi
   const result = await engine.bulkReduce(one(new Float64Array([99,1,99,2,99,3]), {byteOffset:8,byteStride:16,cellCount:3}));
   assert.equal(result.bands[0].sum, 6);
   const windows = one(new Float32Array([1,2])); windows[0].selection = new Uint32Array();
-  assert.deepEqual((await engine.bulkReduce(windows, hm)).bands[0], {id:17,has_values:false,sum:0,min:null,max:null,mean:null,valid_count:0,excluded_mask:0,excluded_nodata:0,excluded_nonfinite:0,excluded_negative:0});
+  assert.deepEqual((await engine.bulkReduce(windows, orderedPolicy)).bands[0], {id:17,has_values:false,sum:0,min:null,max:null,mean:null,valid_count:0,excluded_mask:0,excluded_nodata:0,excluded_nonfinite:0,excluded_negative:0});
 }));
 
 test('malformed bounds, versions at binding policy, shared/resizable/detached inputs reject safely', async () => withEngine(async engine => {
@@ -83,17 +83,17 @@ test('malformed bounds, versions at binding policy, shared/resizable/detached in
 test('async snapshot prevents post-dispatch mutation and retains busy/cancel/close ownership', async () => withEngine(async engine => {
   const values = new Float32Array(1_000_000).fill(1);
   const windows = [{bands:Array.from({length:40},(_,id)=>({id,values:values.subarray(0,120000)}))}];
-  const pending = engine.bulkReduce(windows, hm);
+  const pending = engine.bulkReduce(windows, orderedPolicy);
   values.fill(100);
   await assert.rejects(engine.stats(), error=>error.code==='BUSY');
   assert.equal((await pending).bands[0].sum,120000);
   const controller = new AbortController();
-  const aborted = engine.bulkReduce(windows,{...hm,signal:controller.signal});
+  const aborted = engine.bulkReduce(windows,{...orderedPolicy,signal:controller.signal});
   controller.abort();
   await assert.rejects(aborted,error=>error.code==='ABORTED');
   assert.equal(bulkMemoryStats().owned_bytes,0);
   assert.equal((await engine.bulkReduce(one(new Float32Array([2])))).bands[0].sum,2);
-  const closing = engine.bulkReduce(windows,hm);
+  const closing = engine.bulkReduce(windows,orderedPolicy);
   const rejected = assert.rejects(closing,error=>error.code==='ABORTED');
   await engine.close(); await rejected;
   assert.equal(bulkMemoryStats().owned_bytes,0);
@@ -104,7 +104,7 @@ test('native bulk leaves Node timers running and never serializes pixels', async
   let ticks = 0; const timer = setInterval(()=>ticks++,1);
   const original = JSON.stringify;
   JSON.stringify = () => { throw new Error('JSON must not be used by bulk'); };
-  try { for(let i=0;i<4;i++) assert.equal((await engine.bulkReduce(windows,hm)).bands[0].sum,120000); }
+  try { for(let i=0;i<4;i++) assert.equal((await engine.bulkReduce(windows,orderedPolicy)).bands[0].sum,120000); }
   finally { JSON.stringify = original; clearInterval(timer); }
   assert.ok(ticks > 0);
 }));

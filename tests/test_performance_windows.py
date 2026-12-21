@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np,rasterio
 from rasterio.transform import from_origin
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bindings/python'))
-from raster_engine_lab import Engine
+from skarve import Engine
 
 def test_layout_policy_preserves_output_and_cached_grid_across_storage(tmp_path):
     paths=[]

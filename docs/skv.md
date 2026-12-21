@@ -118,10 +118,10 @@ Native strict remains the ordinary default.
 The explicit [band-major recipe](skv-band-major.md) documents R12's measured
 `band_group=1` option for raster-sequential exactextract, including CLI, Python
 and Node calls, native tradeoffs and the full cost of retaining two layouts.
-It does not replace the native or HM recipe.
+It does not replace the native or ordered-selection recipe.
 
 The explicit [ordered source-selection interface](ordered-source.md) supports
-HM's existing raw ordered policy without summaries. It is distinct from the
+the ordered nonnegative policy (`ordered_nonnegative_sum_v1`) without summaries. It is distinct from the
 fractional polygon API. The same guide describes lossless compilation of an
 explicit existing TIFF overview; it is never selected or generated implicitly.
 

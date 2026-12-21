@@ -24,7 +24,7 @@ def verify_installed_runtime(task,library):
     expected=task.get('expected_installed_runtime')
     if expected is None:return None
     assert library is None,'Installed worker must use its ordinary resolver'
-    from raster_engine_lab import resolve_library
+    from skarve import resolve_library
     start=time.perf_counter();resolved=Path(resolve_library()).resolve(strict=True)
     assert resolved==Path(expected['path']).resolve(strict=True),'Worker resolved a different installed runtime'
     with resolved.open('rb') as stream:sha=hashlib.file_digest(stream,'sha256').hexdigest()

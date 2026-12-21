@@ -21,19 +21,17 @@
     "test": "node --test test.mjs"
   },
   "dependencies": {
-    "koffi": "3.2.1",
-    "@koromix/koffi-linux-x64": "3.2.1"
+    "koffi": "3.2.1"
   },
-  "description": "Skarve Linux x86-64 raster query engine",
+  "description": "Skarve cross-platform raster query engine",
   "os": [
-    "linux"
+    "linux",
+    "darwin",
+    "win32"
   ],
   "cpu": [
-    "x64"
-  ],
-  "bundledDependencies": [
-    "koffi",
-    "@koromix/koffi-linux-x64"
+    "x64",
+    "arm64"
   ],
   "license": "Apache-2.0",
   "repository": {

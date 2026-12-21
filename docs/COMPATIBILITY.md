@@ -4,8 +4,8 @@
 separately. Pin the complete version and artifact SHA-256 in
 deployments. Do not combine a binding from one artifact set with a native library
 from another. Each package embeds its source and native identities, policy list
-and bulk ABI version. Existing `raster_engine_lab` Python and `RasterEngine` Node
-aliases remain compatibility names; the public product is Skarve.
+and bulk ABI version. The public Python package is `skarve` and the Node package
+is `@skarve/engine` (`Skarve` / `RasterEngine`).
 
 The selected-buffer C ABI is version 1. Unsupported versions, modes, reducers,
 strides, masks and resource requests fail explicitly. Changes to a policy's

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "skarve-engine"
 version = "0.1.1a4"
-description = "Skarve Linux x86-64 raster query engine"
+description = "Skarve cross-platform raster query engine"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
@@ -14,7 +14,6 @@ requires-python = ">=3.10"
 skarve = "skarve.cli:main"
 
 [tool.setuptools]
-py-modules = ["raster_engine_lab", "skarve_bulk"]
 packages = ["skarve"]
 
 [tool.setuptools.package-data]

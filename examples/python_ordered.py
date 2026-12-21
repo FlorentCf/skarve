@@ -16,7 +16,7 @@ import struct
 
 from skarve import Skarve
 
-POLICY = "hm_demographics_ordered_v1"
+POLICY = "ordered_nonnegative_sum_v1"
 MAPPING = [2, 0, 1]
 REQUEST = {
     "bands": [1, 0],

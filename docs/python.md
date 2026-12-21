@@ -27,5 +27,4 @@ Advanced selected arrays use [bulk_reduce](TYPED_BUFFERS.md).
 
 Run [python_source.py](../examples/python_source.py) for the complete installed
 workflow. [API aliases](api.md) preserve `Engine`, `open_source`, `measure`,
-`prepare` and `batch_pages`; `raster_engine_lab` remains an import compatibility
-module. New code should import `skarve`.
+`prepare` and `batch_pages` under the `skarve` package.

@@ -87,7 +87,7 @@ def main():
     args.scratch.mkdir(parents=True)
     if args.checkout_bindings:sys.path.insert(0,str(ROOT/'bindings'/'python'))
     from skarve import Skarve
-    from raster_engine_lab import resolve_library
+    from skarve import resolve_library
     rows, checks, failures = [], [], []
     def checked(name, **evidence): checks.append({'name':name,'passed':True,**evidence})
     def rejected(name, function):
