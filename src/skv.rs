@@ -4,7 +4,7 @@
 mod boundary_prefetch;
 #[path = "skv_group.rs"]
 mod group;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", skarve_has_libdeflate))]
 #[path = "skv_deflate.rs"]
 mod native_deflate;
 #[path = "skv_native.rs"]
@@ -20,7 +20,7 @@ use crate::{
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
 use anyhow::{Context, Result, ensure};
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
 use flate2::bufread::ZlibDecoder;
 use flate2::{Compression, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
@@ -420,18 +420,18 @@ fn decode_report(
         return Ok((input.to_vec(), 0));
     }
     ensure!(codec == 1, "unsupported SKV codec");
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", skarve_has_libdeflate))]
     {
         let decoded = native_deflate::decode_zlib(input, expected, cancel)?;
         Ok((decoded.bytes, decoded.context_peak_bytes))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", skarve_has_libdeflate)))]
     {
         Ok((decode_miniz(input, expected, cancel)?, 0))
     }
 }
 // Retain the existing decoder for other platforms and a differential test control.
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
 fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(input);
     let mut output = Vec::with_capacity(expected);
@@ -1942,8 +1942,8 @@ impl WindowSource for SkvSource {
         "chunk_edge":self.header.chunk_edge,"band_group":self.header.band_group,"payload_layout":self.header.payload_layout,
         "maximum_group_bytes":if self.header.grouped(){Some(group::MAX_BYTES)}else{None},
         "codec":self.header.codec,"predictor":self.header.predictor,
-        "deflate_decoder":if cfg!(target_os="linux"){"system_libdeflate"}else{"miniz_oxide"},
-        "libdeflate_context_bound_bytes":if cfg!(target_os="linux"){65_536}else{0},
+        "deflate_decoder":if cfg!(all(target_os="linux", skarve_has_libdeflate)){"system_libdeflate"}else{"miniz_oxide"},
+        "libdeflate_context_bound_bytes":if cfg!(all(target_os="linux", skarve_has_libdeflate)){65_536}else{0},
         "source_overview":self.raw_metadata.source_overview,"max_read_bands":self.max_read_bands(),
         "summaries_available":self.summaries,"boundary_read_ahead_enabled":self.boundary_prefetch_enabled(),"self_contained":true,"summary_disabled_reason":self.header.summary_disabled_reason})
     }

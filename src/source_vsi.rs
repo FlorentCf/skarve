@@ -211,6 +211,8 @@ unsafe extern "C" fn stat(
             return -1;
         };
         // GDAL supplies a writable VSIStatBufL. Only a read-only regular file exists.
+        // VSIStatBufL is `struct stat64` on Linux, `struct stat` on macOS/BSD,
+        // and `struct __stat64` (identical to `libc::stat`) on Windows.
         #[cfg(target_os = "linux")]
         {
             unsafe {
@@ -221,7 +223,30 @@ unsafe extern "C" fn stat(
             }
             0
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "windows"
+        ))]
+        {
+            unsafe {
+                let native = out.cast::<libc::stat>();
+                std::ptr::write_bytes(native, 0, 1);
+                (*native).st_size = source.length as _;
+                (*native).st_mode = 0o100444 as _;
+            }
+            0
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "windows"
+        )))]
         {
             let _ = (out, source);
             -1

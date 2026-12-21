@@ -39,15 +39,18 @@ struct PixelAdmission {
     encoded: usize,
 }
 const PIXEL_CODEC_RESERVE: usize = 2 * 1024 * 1024;
+fn gdal_at_least_3_8() -> bool {
+    gdal::version::version_info("VERSION_NUM")
+        .parse::<u32>()
+        .is_ok_and(|v| v >= 3_080_000)
+}
 fn qualify_pixel(
     dataset: &Dataset,
     spec: &SourceSpec,
     cancel: &AtomicBool,
 ) -> Result<Option<PixelAdmission>> {
-    if !matches!(
-        gdal::version::version_info("VERSION_NUM").as_str(),
-        "3080400" | "3080500"
-    ) || spec.format != SourceFormat::Geotiff
+    if !gdal_at_least_3_8()
+        || spec.format != SourceFormat::Geotiff
         || spec.overview.is_some()
         || dataset.driver().short_name() != "GTiff"
         || dataset
@@ -705,10 +708,7 @@ fn open_source_with_band_limit(
     let cog_framed_tiles = remote.as_ref().is_some_and(|r| {
         spec.format == SourceFormat::Geotiff
             && dataset.driver().short_name() == "GTiff"
-            && matches!(
-                gdal::version::version_info("VERSION_NUM").as_str(),
-                "3080400" | "3080500"
-            )
+            && gdal_at_least_3_8()
             && dataset
                 .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
                 .as_deref()
@@ -941,10 +941,8 @@ impl SourceAdapter {
             .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
             .as_deref()
             == Some("COG");
-        let is_band_interleaved_multi = matches!(
-            gdal::version::version_info("VERSION_NUM").as_str(),
-            "3080400" | "3080500"
-        ) && self.dataset.raster_count() > 1
+        let is_band_interleaved_multi = gdal_at_least_3_8()
+            && self.dataset.raster_count() > 1
             && self
                 .dataset
                 .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
