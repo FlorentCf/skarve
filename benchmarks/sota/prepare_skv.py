@@ -154,8 +154,8 @@ def main() -> int:
     rasters = manifest["rasters"]
 
     specs = [
-        ("worldcover_10m_cog", "worldcover_10m_cog.skv", 256, 1, "band"),
-        ("copernicus_dem_30m_utm", "copernicus_dem_30m_utm.skv", 128, 1, "band"),
+        ("worldcover_10m_cog", "worldcover_10m_cog.skv", 128, 1, "band"),
+        ("copernicus_dem_30m_utm", "copernicus_dem_30m_utm.skv", 64, 1, "band"),
         ("worldpop_bel_100m", "worldpop_bel_100m.skv", 128, 1, "band"),
         ("worldpop_bel_20band", "worldpop_bel_20band_band.skv", 128, 1, "band"),
         ("worldpop_bel_20band", "worldpop_bel_20band_rowgroup.skv", 128, 20, "row_group_v1"),

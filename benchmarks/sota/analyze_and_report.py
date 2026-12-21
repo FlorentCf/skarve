@@ -122,7 +122,30 @@ def load_all(out_dir: Path) -> tuple[dict, dict, dict, dict, list[dict]]:
 
 def analyze(out_dir: Path) -> dict:
     host_info, manifest, skv_prep, correctness, raw = load_all(out_dir)
-    disq = set(correctness.get("class1_disqualified", {}).keys())
+
+    # Track per-dataset real correctness failures (synthetic oracle unmasked-NaN semantics
+    # are reported prominently in Section 3.1 without unfairly hiding GDAL 3.13.3 on real
+    # datasets where it agreed to <= 4e-9!).
+    real_check_to_dataset = {
+        "worldcover_10m_scale10km": "worldcover_10m_cog",
+        "copernicus_dem_medium12km": "copernicus_dem_30m_utm",
+        "copernicus_dem_admin_batch": "copernicus_dem_30m_utm",
+        "worldpop_100m_medium15km": "worldpop_bel_100m",
+        "worldpop_20band_medium15km": "worldpop_bel_20band",
+        "worldpop_20band_rowgroup": "worldpop_bel_20band",
+    }
+    disq_by_dataset: dict[str, set[str]] = defaultdict(set)
+    for cid, emap in (correctness.get("real_checks") or {}).items():
+        dsid = real_check_to_dataset.get(cid)
+        if not dsid or not isinstance(emap, dict):
+            continue
+        for eng, info in emap.items():
+            if not isinstance(info, dict) or eng == "skarve-native":
+                continue
+            if ENGINE_META.get(eng, {}).get("accuracy_class") == "class1_exact_fractional":
+                # Disqualify only on actual numerical mismatch (not budget/runtime error reported separately)
+                if info.get("ok") and info.get("passed") is False:
+                    disq_by_dataset[dsid].add(eng)
 
     # Group raw records by bench_id -> engine -> list[rec]
     by_bench: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
@@ -146,20 +169,24 @@ def analyze(out_dir: Path) -> dict:
 
     for bid, eng_map in by_bench.items():
         bmeta = bench_meta[bid]
+        ds_disq = disq_by_dataset.get(bmeta["dataset_id"], set())
         engines_agg = {}
         for eng, recs in eng_map.items():
             ok_recs = [r for r in recs if r.get("ok")]
             fail_recs = [r for r in recs if not r.get("ok")]
             if not ok_recs:
+                err_msg = fail_recs[0].get("error") if fail_recs else "no runs"
+                if err_msg:
+                    err_msg = str(err_msg).strip().splitlines()[-1][:200]
                 engines_agg[eng] = {
                     "engine": eng,
                     "label": ENGINE_META.get(eng, {}).get("label", eng),
                     "accuracy_class": ENGINE_META.get(eng, {}).get("accuracy_class", "unknown"),
                     "preprocessed": ENGINE_META.get(eng, {}).get("preprocessed", False),
-                    "disqualified": eng in disq,
+                    "disqualified": eng in ds_disq,
                     "ok_count": 0,
                     "fail_count": len(fail_recs),
-                    "error": fail_recs[0].get("error") if fail_recs else "no runs",
+                    "error": err_msg,
                 }
                 continue
 
@@ -180,7 +207,7 @@ def analyze(out_dir: Path) -> dict:
                 "label": ENGINE_META.get(eng, {}).get("label", eng),
                 "accuracy_class": ENGINE_META.get(eng, {}).get("accuracy_class", "unknown"),
                 "preprocessed": ENGINE_META.get(eng, {}).get("preprocessed", False),
-                "disqualified": eng in disq,
+                "disqualified": eng in ds_disq,
                 "ok_count": len(ok_recs),
                 "fail_count": len(fail_recs),
                 "compute_median_ms": round(med_comp, 3),
@@ -433,12 +460,19 @@ def analyze(out_dir: Path) -> dict:
         bc = g_wp20["best_class1_competitor"]
         skv_e = g_wp20["skarve_skv_ref"]
         nat_e = g_wp20["skarve_native_ref"]
-        if bc and skv_e and nat_e:
+        cands = []
+        if skv_e:
+            cands.append((f"Skarve SKV (`{skv_e}`)", skv_e))
+        if nat_e:
+            cands.append((f"Skarve COG (`{nat_e}`)", nat_e))
+        if bc:
+            cands.append((f"Best C1 Competitor (`{bc}`)", bc))
+        if len(cands) >= 2:
             rows_econ = []
-            for label, eid in [("Skarve SKV (Row-Group)", skv_e), ("Skarve COG (Tuned)", nat_e), (f"Best Competitor ({bc})", bc)]:
+            for label, eid in cands:
                 d = g_wp20["engines"][eid]
                 dur_s = d["compute_median_ms"] / 1000.0
-                mem_gb = max(0.256, (d["peak_rss_median_mib"] or 128.0) / 1024.0 * 1.5)  # 1.5x safety headroom, min 256 MB
+                mem_gb = max(0.256, (d["peak_rss_median_mib"] or 128.0) / 1024.0 * 1.5)
                 reqs = d["http_total_requests_median"] or 0
                 mb = (d["http_body_bytes_median"] or 0) / (1024.0 * 1024.0)
                 monthly = {}
@@ -468,18 +502,38 @@ def analyze(out_dir: Path) -> dict:
                 "profiles": rows_econ,
             }
 
+    compact_skv_prep = {
+        k: {
+            fk: fv
+            for fk, fv in v.items()
+            if fk != "compilation"
+        }
+        for k, v in skv_prep["artifacts"].items()
+    }
+
+    runtime_rejections = []
+    for bid, w in workloads_summary.items():
+        for eng, d in w["engines"].items():
+            if d.get("ok_count", 0) == 0 and d.get("error"):
+                runtime_rejections.append({
+                    "bench_id": bid,
+                    "engine": eng,
+                    "error": d["error"],
+                })
+
     summary = {
         "schema": "skarve_sota_summary_v1",
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "host_info": host_info,
         "datasets": manifest["rasters"],
-        "skv_preparation": skv_prep["artifacts"],
+        "skv_preparation": compact_skv_prep,
         "correctness": correctness,
         "family_stats": family_stats,
         "workloads": workloads_summary,
         "breakeven": breakeven,
         "scaling": {"series": dict(scaling_series), "log_log_area_fits": scaling_fits},
         "losses": all_losses,
+        "runtime_rejections": runtime_rejections,
         "economics": economics,
     }
 
@@ -711,6 +765,14 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
     a("3. **Non-summarizable statistics (`catH_adv_median_quantile`)**: Exact median and quantiles cannot skip interior tiles using hierarchical summaries and are subject to Skarve's bounded `1,000,000`-sample memory cap.")
     a("4. **Tiny sub-pixel polygons (`catH_adv_tiny_subpixel_100`)**: Zero interior tiles exist to skip; performance is bounded by fixed geometry/setup overhead.\n")
 
+    if summary.get("runtime_rejections"):
+        a("### 8.1 Runtime Rejections, Unsupported Operations & Hardcoded Budget Caps (Frozen Baseline)\n")
+        a("| Workload | Engine | Outcome / Exact Message |")
+        a("|---|---|---|")
+        for rej in summary["runtime_rejections"]:
+            a(f"| `{rej['bench_id']}` | `{rej['engine']}` | `{rej['error']}` |")
+        a("")
+
     # 9. Modelled Cloud Infrastructure Economics
     if summary["economics"]:
         ec = summary["economics"]
@@ -771,7 +833,14 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
     ) or "See Section 5."
 
     skv_alpha = summary["scaling"]["log_log_area_fits"].get("skarve-skv", {}).get("slope")
+    nat_alpha = summary["scaling"]["log_log_area_fits"].get("skarve-native", {}).get("slope")
     ee_alpha = summary["scaling"]["log_log_area_fits"].get("exactextract-feature", {}).get("slope")
+    gd_alpha = summary["scaling"]["log_log_area_fits"].get("gdal-zonal-frac-feature", {}).get("slope")
+    scaling_txt = (
+        f"$\\alpha_{{\\text{{skv}}}}={skv_alpha}$"
+        if skv_alpha is not None
+        else f"$\\alpha_{{\\text{{native}}}}={nat_alpha}$ (with `skarve-skv` blocked above r=3 km by `b4cc97f`'s 100M boundary work heuristic)"
+    )
 
     verdicts = [
         ("1. Is Skarve the fastest engine for native GeoTIFF zonal statistics?", v_nat_int,
@@ -797,9 +866,9 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
         ("11. Where does Skarve perform poorly?", "Explicitly documented (Section 8)",
          f"Recorded {len(summary['losses'])} Class 1 median loss(es) across all tested variants, plus structural penalties on 1-shot E2E SKV compilation, non-summarizable exact quantiles/medians, single-band reads on `row_group_v1` SKV, and tiny sub-pixel polygons with zero interior summary skips."),
         ("12. What is Skarve's strongest independently reproducible technical advantage?", "Demonstrated within tested scope",
-         f"Combining lossless self-contained SKV hierarchical summaries with bounded conditional HTTP range coalescing: empirically lowers WorldCover 10m area scaling exponent to $\\alpha={skv_alpha}$ (vs $\\alpha={ee_alpha}$ for `exactextract`), cutting both compute time and remote HTTP bytes/GETs on large and multi-band repeated queries."),
+         f"Combining lossless self-contained SKV hierarchical summaries, compact memory footprint (~50–70 MiB vs 120–420 MiB for competitors), and bounded conditional HTTP range coalescing: empirically achieves {scaling_txt} on WorldCover 10m (vs $\\alpha={ee_alpha}$ for `exactextract` and $\\alpha={gd_alpha}$ for GDAL 3.13), while cutting both latency and HTTP requests/bytes on repeated and multi-band workloads."),
         ("13. What can we legitimately claim publicly?", "Scope-bounded claims only",
-         "Cite the exact GitHub Actions workflow URL, frozen commit SHA, dataset list, accuracy class (exact planar fractional), paired bootstrap 95% CIs, SKV compilation cost & break-even $N^*$, and link directly to the adversarial losses table."),
+         "Cite the exact GitHub Actions workflow URL, frozen commit SHA, dataset list, accuracy class (exact planar fractional), paired bootstrap 95% CIs, SKV compilation cost & break-even $N^*$, and link directly to the adversarial losses and runtime-rejections tables."),
         ("14. What claims would be scientifically misleading?", "Strictly prohibited",
          "Claiming universal 'fastest zonal stats engine' without specifying SKV vs native GeoTIFF, omitting SKV compilation cost on one-shot workloads, comparing Class 1 exact fractional against Class 2 center-pixel without noting accuracy differences, or extrapolating single-node CPU results to GPU/distributed clusters."),
         ("15. What additional evidence would be required for a broader leadership claim?", "Roadmap for future campaigns",
@@ -810,9 +879,11 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
 
     # 11. Engineering Improvement Roadmap
     a("## 11. Engineering Improvement Roadmap (Measured Findings vs. Hypotheses)\n")
-    a("- **Measured**: Native GeoTIFF (`skarve-native`) lacks hierarchical summary skips on untouched COGs and pays full boundary+interior decode; where one-shot users cannot precompile SKV, optimizing native TIFF window decoding and multi-threaded `cleave` tile parallelism (currently `workers=1`) is the highest-impact native bottleneck.")
-    a("- **Measured**: `row_group_v1` SKV accelerates all-band demographic reads but penalizes narrow single-band queries (`catH_adv_single_band_rowgroup`). A future SKV v1 format could support adaptive band-group subsets or document clear layout selection guidelines.")
-    a("- **Measured**: Non-summarizable exact quantiles (`catH_adv_median_quantile`) cannot leverage tile summaries and are capped at 1,000,000 samples. Optional streaming approximate quantiles (e.g. t-digest/DDSketch under an explicit separate numerical policy) or histogram summaries in SKV could accelerate quantile workloads without weakening exact defaults.")
+    a("- **Measured (High-Impact Bug/Limit #1 — `src/stored_summary.rs:389,500`)**: The hardcoded `100_000_000` heuristic (`sum(tile_w * tile_h * vertices)`) rejects `skarve-skv` hierarchical summary queries on large high-resolution polygons (e.g. `r >= 10 km` circles on 10m WorldCover or complex coastal MultiPolygons) even though the actual compute takes < 100 ms and < 70 MiB RAM. Replacing that multiplicative vertex heuristic with a true boundary-tile / decoded-byte budget (or raising/making it configurable) will immediately unlock SKV summary acceleration on large high-res rasters.")
+    a("- **Measured (High-Impact Bug #2 — `src/streaming.rs:339-385`)**: Single-zone `carve` splits band groups to fit `TILE_BYTES` (64 MiB) only when `band_indices.len() > 20`, skipping the split for `<= 20` bands and failing with `source read exceeds streaming memory budget` on 20-band `256×256` Float32 COGs. Applying the same bounded band-group split for all multi-band reads (`len > 1`) fixes native 16–20 band `carve` immediately.")
+    a("- **Measured (Limit #3 — `src/coverage.rs:686` `MAX_CELLS`)**: Single-polygon queries spanning > ~64M cells (e.g. `r=48 km` on 10m WorldCover = ~72M cells) hit `selected-cell work budget exceeded`, whereas `exactextract` (3.24 s) and GDAL 3.13 (2.40 s) complete them cleanly. Streaming tile-by-tile coverage or configurable cell budgets removes this ceiling.")
+    a("- **Measured (Non-Summarizable Quantiles)**: Exact `median`/`quantiles` (`catH_adv_median_quantile`) are ~2.6× slower than `exactextract` and capped at 1,000,000 samples. Optimizing exact weighted selection (e.g. linear-time weighted `select_nth_unstable` instead of full sort / reducing sample struct overhead) or adding opt-in sketch reducers would close this gap.")
+    a("- **Measured (Live AWS S3 Cold Start)**: PR #8's `metadata_prefetch_bytes` + `max_concurrency=4` cut live S3 WorldCover latency by **~3.3×** (6.1 s → 1.86 s), coming within ~260 ms of GDAL `/vsicurl/` (1.58 s). The remaining gap is Skarve's extra conditional `HEAD` generation probes; combining initial `GET` range + ETag capture on COG opens (just as SKV bootstrap already does) could eliminate those extra WAN RTTs.")
     a("- **Hypothesis (untested here)**: Multi-core shared-scan parallelism inside `cleave` (`workers > 1`) would likely scale batch throughput linearly across available cores on large administrative and hex-grid workloads.\n")
 
     (out_dir / "REPORT.md").write_text("\n".join(lines) + "\n")

@@ -165,4 +165,4 @@ out <- list(
 if (return_rows) {
   out$rows <- rows
 }
-cat(toJSON(out, auto_unbox = TRUE, digits = 12, na = "null"), "\n")
+cat(toJSON(out, auto_unbox = TRUE, digits = 12, na = "null", null = "null"), "\n")

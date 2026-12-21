@@ -173,45 +173,61 @@ def main() -> int:
                             "bands": [normalize_band(b, args.stat_profile) for b in res["bands"]],
                         })
         elif args.mode == "batch":
-            slice_spec: dict = {"id": "s0", "spec": spec}
-            if bands is not None:
-                slice_spec["bands"] = bands
-            if args.stat_profile == "standard5":
-                batch_metrics = ["sum", "support", "mean", "min", "max", "count"]
-                output_mode = "numeric"
-            else:
-                batch_metrics = metrics
-                output_mode = "full"
-            job = {
-                "zones": [
-                    {"id": z["zone_id"], "version": "1", "geometry": z["geometry"]}
-                    for z in zones
-                ],
-                "slices": [slice_spec],
-                "crs": args.crs,
-                "window_policy": "source_layout",
-                "output_mode": output_mode,
-                "budget": {
-                    "working_bytes": 512 << 20,
-                    "geometry_bytes": 128 << 20,
-                    "tile_bytes": 64 << 20,
-                    "output_bytes": 32 << 20,
-                    "max_windows": 250000,
-                    "decoded_bytes": 4 << 30,
-                    "max_contributions": 1_000_000_000,
-                    "workers": 1,
-                },
-                "options": {"statistics": batch_metrics, **extra_opts},
-            }
-            by_id = {}
-            batch_metrics = None
-            for page in engine.cleave(job, max_rows=256, checkpoint_interval=100000):
-                for r in page["rows"]:
-                    by_id[r["zone_id"]] = [normalize_band(b, args.stat_profile) for b in r["bands"]]
-                batch_metrics = page.get("metrics")
-            for z in zones:
-                rows.append({"zone_id": z["zone_id"], "bands": by_id[z["zone_id"]]})
-            extra["batch_metrics"] = batch_metrics
+            with engine.infuse(spec) as source:
+                n_total_bands = len(source.metadata["metadata"]["bands"])
+                sel_bands = list(range(n_total_bands)) if bands is None else bands
+                # Keep each slice under Skarve's 32 MiB output_bytes cap while sharing
+                # the open source handle and single compiled geometry pass across slices.
+                if len(sel_bands) > 4 and len(zones) > 150:
+                    slices = [
+                        {"id": f"s{i}", "source": source.id, "bands": sel_bands[i : i + 4]}
+                        for i in range(0, len(sel_bands), 4)
+                    ]
+                else:
+                    s0: dict = {"id": "s0", "source": source.id}
+                    if bands is not None:
+                        s0["bands"] = bands
+                    slices = [s0]
+
+                if args.stat_profile == "standard5":
+                    batch_metrics_list = ["sum", "support", "mean", "min", "max", "count"]
+                    output_mode = "numeric"
+                else:
+                    batch_metrics_list = metrics
+                    output_mode = "full"
+                job = {
+                    "zones": [
+                        {"id": z["zone_id"], "version": "1", "geometry": z["geometry"]}
+                        for z in zones
+                    ],
+                    "slices": slices,
+                    "crs": args.crs,
+                    "window_policy": "source_layout",
+                    "output_mode": output_mode,
+                    "budget": {
+                        "working_bytes": 960 << 20,
+                        "geometry_bytes": 512 << 20,
+                        "tile_bytes": 256 << 20,
+                        "output_bytes": 32 << 20,
+                        "max_windows": 500000,
+                        "decoded_bytes": 8 << 30,
+                        "max_contributions": 4_000_000_000,
+                        "workers": 1,
+                    },
+                    "options": {"statistics": batch_metrics_list, **extra_opts},
+                }
+                by_id: dict[str, list[dict]] = {z["zone_id"]: [] for z in zones}
+                batch_metrics = None
+                for page in engine.cleave(job, max_rows=256, checkpoint_interval=100000):
+                    for r in page["rows"]:
+                        by_id[r["zone_id"]].extend(
+                            normalize_band(b, args.stat_profile) for b in r["bands"]
+                        )
+                    batch_metrics = page.get("metrics")
+                for z in zones:
+                    rows.append({"zone_id": z["zone_id"], "bands": by_id[z["zone_id"]]})
+                extra["batch_metrics"] = batch_metrics
+                extra["slice_count"] = len(slices)
 
     compute_wall_ms = (time.perf_counter() - t0) * 1000.0
     cpu_ms = (time.process_time() - c0) * 1000.0

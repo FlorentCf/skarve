@@ -280,6 +280,7 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
         wmeta = workloads[wid]
         print(f"[correctness] Real check {cid} ({dsid} / {wid})...", flush=True)
         # Reference: skarve-native (already validated to 1e-8 against independent Shapely float64 oracle!)
+        ref_engine = "skarve-native"
         ref_res = run_engine(
             rt,
             engine="skarve-native",
@@ -293,12 +294,29 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
             band_count=bcount,
             return_rows=True,
         )
-        if not ref_res.get("ok"):
-            report[cid] = {"error": f"Reference skarve-native failed: {ref_res}"}
-            continue
-        ref_rows = ref_res["rows"]
-
         skv_path = skv_prep[skv_key]["output"]
+        if not ref_res.get("ok"):
+            # Fallback to raw lossless skarve-skv-nosum (no summaries) so 20-band agreement
+            # across SKV, row-group SKV, exactextract, and GDAL 3.13 is still verified!
+            nat_err = ref_res.get("error")
+            ref_engine = "skarve-skv-nosum"
+            ref_res = run_engine(
+                rt,
+                engine="skarve-skv-nosum",
+                raster=skv_path,
+                zones_geojson=wmeta["geojson"],
+                zones_gpkg=wmeta["gpkg"],
+                crs=rmeta["crs"],
+                mode=mode,
+                stat_profile=stat_profile,
+                bands=bands,
+                band_count=bcount,
+                return_rows=True,
+            )
+            if not ref_res.get("ok"):
+                report[cid] = {"error": f"References failed: native={nat_err}; skv-nosum={ref_res.get('error')}"}
+                continue
+        ref_rows = ref_res["rows"]
         if cid == "worldpop_20band_rowgroup":
             eng_specs = [
                 ("skarve-skv-rowgroup", skv_path, 1e-8, 1e-9),
@@ -319,8 +337,10 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
                 # Also verify terra-exact sum-only on WorldCover!
                 pass
 
-        eng_out = {"skarve-native": {"ok": True, "passed": True, "role": "reference"}}
+        eng_out = {ref_engine: {"ok": True, "passed": True, "role": "reference"}}
         for eng, rpath, atol, rtol in eng_specs:
+            if eng == ref_engine:
+                continue
             res = run_engine(
                 rt,
                 engine=eng,

@@ -784,6 +784,24 @@ def build_benchmark_plan(
         notes="Selecting 1 band on row_group_v1 decodes all 20 grouped bands on boundary tiles.",
     )
     add(
+        "catH_sum_only_vs_terra_single_dem",
+        category="H_sum_only_vs_terra",
+        title="Sum-Only Fast Path — Copernicus DEM 30m Medium 12 km (incl. R terra)",
+        dataset_id="copernicus_dem_30m_utm",
+        workload_id="dem_single_medium_12km",
+        mode="single",
+        stat_profile="sum_only",
+        reps=reps_fast,
+        engines=[
+            ("skarve-native", dem_tif),
+            ("skarve-skv", dem_skv),
+            ("exactextract-feature", dem_tif),
+            ("gdal-zonal-frac-feature", dem_tif),
+            ("terra-exact", dem_tif),
+        ],
+        notes="Single catchment sum-only head-to-head with R terra::extract(..., fun='sum', exact=TRUE).",
+    )
+    add(
         "catH_sum_only_vs_terra_dem",
         category="H_sum_only_vs_terra",
         title="Sum-Only Fast Path — Copernicus DEM 30m Belgian Municipalities (incl. R terra)",
@@ -792,6 +810,7 @@ def build_benchmark_plan(
         mode="batch",
         stat_profile="sum_only",
         reps=reps_heavy,
+        timeout_s=90,
         engines=[
             ("skarve-native", dem_tif),
             ("skarve-skv", dem_skv),
@@ -812,6 +831,7 @@ def build_benchmark_plan(
         mode="batch",
         stat_profile="sum_only",
         reps=reps_heavy,
+        timeout_s=90,
         engines=[
             ("skarve-native", wp20_tif),
             ("skarve-skv", wp20_skv),

@@ -320,20 +320,24 @@ def run_engine(
         }
     wall_ms = (time.perf_counter() - t0) * 1000.0
     if proc.returncode != 0:
+        raw_err = (proc.stderr or proc.stdout).strip()
+        last_line = raw_err.splitlines()[-1].strip() if raw_err else f"exit {proc.returncode}"
         return {
             "engine": engine,
             "ok": False,
             "process_wall_ms": round(wall_ms, 3),
             "returncode": proc.returncode,
-            "error": (proc.stderr or proc.stdout)[-800:].strip(),
+            "error": last_line[:240],
         }
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip().startswith("{")]
     if not lines:
+        raw_err = proc.stderr.strip()
+        last_line = raw_err.splitlines()[-1].strip() if raw_err else "no stdout JSON"
         return {
             "engine": engine,
             "ok": False,
             "process_wall_ms": round(wall_ms, 3),
-            "error": f"No JSON output. stderr={proc.stderr[-400:].strip()}",
+            "error": f"No JSON output: {last_line[:200]}",
         }
     data = json.loads(lines[-1])
     data["process_wall_ms"] = round(wall_ms, 4)
