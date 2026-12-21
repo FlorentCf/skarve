@@ -12,9 +12,10 @@ impl SkvSource {
         bands: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if !crate::io::concurrent_transport_enabled()
-            || !matches!(&self.state.borrow().store, Store::Remote(s) if s.cache_byte_capacity() > 0)
-        {
+        if !matches!(
+            &self.state.borrow().store,
+            Store::Remote(s) if s.cache_byte_capacity() > 0 && s.max_concurrency() > 1
+        ) {
             return Ok(());
         }
         let [x, y, w, h] = window;

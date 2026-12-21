@@ -293,124 +293,163 @@ pub fn measure_cached_source(
     let mut raster_io_calls = 0;
     let cache_identity = crate::tile_cache::source_key(source)?;
     let cache_before = cache.stats();
-    for ((ty, tx), mut selection) in selections {
-        check_cancel(cancel)?;
-        let (x, y) = (tx * tile_edge, ty * tile_edge);
-        let width = tile_edge.min(source.metadata().grid.width - x);
-        let height = tile_edge.min(source.metadata().grid.height - y);
-        let mut tile_plan = None;
-        let mut group_start = 0;
-        let read_band_limit = source.max_read_bands();
-        ensure!(
-            (20..=64).contains(&read_band_limit),
-            "invalid source read band capability"
-        );
-        while group_start < band_indices.len() {
-            let mut group_end = (group_start + read_band_limit).min(band_indices.len());
-            if band_indices.len() > 20 {
-                // The source capability bounds physical read width, while actual
-                // decoder buffers can require a smaller group. Keep geometry and each
-                // band's numerical order; change only the admitted read width.
-                // A one-band physical floor above the budget still rejects.
-                while source.read_buffer_bound(
-                    width,
-                    height,
-                    &band_indices[group_start..group_end],
-                )? > TILE_BYTES
-                {
-                    ensure!(
-                        group_end > group_start + 1,
-                        "source read exceeds streaming memory budget even for one band"
-                    );
-                    group_end -= 1;
-                }
-            }
-            let output_group = &band_indices[group_start..group_end];
-            let grouped_read;
-            let read_bands = if band_indices.len() <= 20 {
-                &read_bands
+    let mut selection_list: Vec<_> = selections.into_iter().collect();
+    for chunk in selection_list.chunks_mut(16) {
+        if chunk.len() >= 2 {
+            let prep_bands = if band_indices.len() <= 20 {
+                &read_bands[..]
             } else {
-                grouped_read = output_group.to_vec();
-                &grouped_read
+                &band_indices[..]
             };
-            let mut group_options = tile_options.clone();
-            group_options.bands = (0..output_group.len()).collect();
-            let io_start = Instant::now();
-            let key =
-                crate::tile_cache::window_key(&cache_identity, [x, y, width, height], &read_bands);
-            let cached = cache.get(&key);
-            cache_ms += io_start.elapsed().as_secs_f64() * 1000.;
-            let raster = if let Some(raster) = cached {
-                cache_hits += 1;
-                raster
-            } else {
-                cache_misses += 1;
-                if band_indices.len() <= 20 {
-                    ensure!(
-                        source.read_buffer_bound(width, height, &read_bands)? <= TILE_BYTES,
-                        "source read exceeds streaming memory budget"
+            let uncached: Vec<[usize; 4]> = chunk
+                .iter()
+                .filter_map(|((ty, tx), _)| {
+                    let (x, y) = (tx * tile_edge, ty * tile_edge);
+                    let width = tile_edge.min(source.metadata().grid.width - x);
+                    let height = tile_edge.min(source.metadata().grid.height - y);
+                    let key = crate::tile_cache::window_key(
+                        &cache_identity,
+                        [x, y, width, height],
+                        prep_bands,
                     );
+                    (!cache.contains(&key)).then_some([x, y, width, height])
+                })
+                .collect();
+            if uncached.len() >= 2 {
+                let prep_start = Instant::now();
+                source.prepare_windows(&uncached, prep_bands, TILE_BYTES, cancel)?;
+                io_ms += prep_start.elapsed().as_secs_f64() * 1000.;
+            }
+        }
+        for ((ty, tx), selection) in chunk.iter_mut() {
+            let (ty, tx) = (*ty, *tx);
+            check_cancel(cancel)?;
+            let (x, y) = (tx * tile_edge, ty * tile_edge);
+            let width = tile_edge.min(source.metadata().grid.width - x);
+            let height = tile_edge.min(source.metadata().grid.height - y);
+            let mut tile_plan = None;
+            let mut group_start = 0;
+            let read_band_limit = source.max_read_bands();
+            ensure!(
+                (20..=64).contains(&read_band_limit),
+                "invalid source read band capability"
+            );
+            while group_start < band_indices.len() {
+                let mut group_end = (group_start + read_band_limit).min(band_indices.len());
+                if band_indices.len() > 20 {
+                    // The source capability bounds physical read width, while actual
+                    // decoder buffers can require a smaller group. Keep geometry and each
+                    // band's numerical order; change only the admitted read width.
+                    // A one-band physical floor above the budget still rejects.
+                    while source.read_buffer_bound(
+                        width,
+                        height,
+                        &band_indices[group_start..group_end],
+                    )? > TILE_BYTES
+                    {
+                        ensure!(
+                            group_end > group_start + 1,
+                            "source read exceeds streaming memory budget even for one band"
+                        );
+                        group_end -= 1;
+                    }
                 }
-                let (raster, metrics) = source.read_selected_window_cancellable(
-                    x,
-                    y,
-                    width,
-                    height,
-                    &read_bands,
-                    TILE_BYTES,
-                    cancel,
-                )?;
-                crate::source::validate_window(
-                    source.metadata(),
-                    &raster,
+                let output_group = &band_indices[group_start..group_end];
+                let grouped_read;
+                let read_bands = if band_indices.len() <= 20 {
+                    &read_bands
+                } else {
+                    grouped_read = output_group.to_vec();
+                    &grouped_read
+                };
+                let mut group_options = tile_options.clone();
+                group_options.bands = (0..output_group.len()).collect();
+                let io_start = Instant::now();
+                let key = crate::tile_cache::window_key(
+                    &cache_identity,
                     [x, y, width, height],
                     &read_bands,
-                )?;
-                read_decode_ms += metrics.read_decode_ms;
-                normalization_ms += metrics.normalization_ms;
-                raster_io_calls += metrics.raster_io_calls;
-                decoded_bytes +=
-                    (raster.grid.width * raster.grid.height * raster.bands.len() * 8) as u64;
-                let raster = Arc::new(raster);
-                let cache_started = Instant::now();
-                cache.insert(key, Arc::clone(&raster));
-                cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
-                raster
-            };
-            io_ms += io_start.elapsed().as_secs_f64() * 1000.;
-            check_cancel(cancel)?;
-            max_tile_resident_bytes = max_tile_resident_bytes.max(raster.bytes());
-            let tile_plan = tile_plan.get_or_insert_with(|| Plan {
-                grid_id: raster.grid.identity(),
-                grid: raster.grid.clone(),
-                identity: format!("{}:tile:{ty}:{tx}", plan.identity),
-                spans: std::mem::take(&mut selection.spans),
-                cells: std::mem::take(&mut selection.cells),
-                selected: selection.selected.value(),
-                polygon_area: selection.selected.value(),
-                intersecting: selection.intersecting,
-                strategy: "scanline_streamed".to_string(),
-                validation_ms: 0.,
-                compilation_ms: 0.,
-            });
-            let aggregate_start = Instant::now();
-            // A wider admitted source read never widens the resident reducer
-            // contract. Each reducer sees at most20 references in the same
-            // raster; no values or masks are cloned between these groups.
-            for first in (0..output_group.len()).step_by(20) {
-                let end = (first + 20).min(output_group.len());
-                group_options.bands = (first..end).collect();
-                let results =
-                    aggregate::measure_states(&raster, &tile_plan, &group_options, None, cancel)?;
-                for (accumulator, result) in accumulators[group_start + first..group_start + end]
-                    .iter_mut()
-                    .zip(results)
-                {
-                    accumulator.merge_acc(result)?;
+                );
+                let cached = cache.get(&key);
+                cache_ms += io_start.elapsed().as_secs_f64() * 1000.;
+                let raster = if let Some(raster) = cached {
+                    cache_hits += 1;
+                    raster
+                } else {
+                    cache_misses += 1;
+                    if band_indices.len() <= 20 {
+                        ensure!(
+                            source.read_buffer_bound(width, height, &read_bands)? <= TILE_BYTES,
+                            "source read exceeds streaming memory budget"
+                        );
+                    }
+                    let (raster, metrics) = source.read_selected_window_cancellable(
+                        x,
+                        y,
+                        width,
+                        height,
+                        &read_bands,
+                        TILE_BYTES,
+                        cancel,
+                    )?;
+                    crate::source::validate_window(
+                        source.metadata(),
+                        &raster,
+                        [x, y, width, height],
+                        &read_bands,
+                    )?;
+                    read_decode_ms += metrics.read_decode_ms;
+                    normalization_ms += metrics.normalization_ms;
+                    raster_io_calls += metrics.raster_io_calls;
+                    decoded_bytes +=
+                        (raster.grid.width * raster.grid.height * raster.bands.len() * 8) as u64;
+                    let raster = Arc::new(raster);
+                    let cache_started = Instant::now();
+                    cache.insert(key, Arc::clone(&raster));
+                    cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
+                    raster
+                };
+                io_ms += io_start.elapsed().as_secs_f64() * 1000.;
+                check_cancel(cancel)?;
+                max_tile_resident_bytes = max_tile_resident_bytes.max(raster.bytes());
+                let tile_plan = tile_plan.get_or_insert_with(|| Plan {
+                    grid_id: raster.grid.identity(),
+                    grid: raster.grid.clone(),
+                    identity: format!("{}:tile:{ty}:{tx}", plan.identity),
+                    spans: std::mem::take(&mut selection.spans),
+                    cells: std::mem::take(&mut selection.cells),
+                    selected: selection.selected.value(),
+                    polygon_area: selection.selected.value(),
+                    intersecting: selection.intersecting,
+                    strategy: "scanline_streamed".to_string(),
+                    validation_ms: 0.,
+                    compilation_ms: 0.,
+                });
+                let aggregate_start = Instant::now();
+                // A wider admitted source read never widens the resident reducer
+                // contract. Each reducer sees at most20 references in the same
+                // raster; no values or masks are cloned between these groups.
+                for first in (0..output_group.len()).step_by(20) {
+                    let end = (first + 20).min(output_group.len());
+                    group_options.bands = (first..end).collect();
+                    let results = aggregate::measure_states(
+                        &raster,
+                        &tile_plan,
+                        &group_options,
+                        None,
+                        cancel,
+                    )?;
+                    for (accumulator, result) in accumulators
+                        [group_start + first..group_start + end]
+                        .iter_mut()
+                        .zip(results)
+                    {
+                        accumulator.merge_acc(result)?;
+                    }
                 }
+                aggregation_ms += aggregate_start.elapsed().as_secs_f64() * 1000.;
+                group_start = group_end;
             }
-            aggregation_ms += aggregate_start.elapsed().as_secs_f64() * 1000.;
-            group_start = group_end;
         }
     }
     source.verify_immutable()?;

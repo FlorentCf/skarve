@@ -108,6 +108,7 @@ pub struct RangeSource {
     logical_reads: u64,
     invalidated: bool,
     verified_query: bool,
+    max_concurrency: usize,
 }
 /// A validated registration range, consumed once by the format reader. It is
 /// separate from the optional response cache and already charged to transport.
@@ -167,7 +168,8 @@ fn transport_client(url: &reqwest::Url) -> Result<Client> {
         Ok(Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .pool_max_idle_per_host(2)
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(8)
             .pool_idle_timeout(Duration::from_secs(30))
             .build()?)
     }
@@ -194,12 +196,23 @@ fn transport_client(url: &reqwest::Url) -> Result<Client> {
     Ok(client)
 }
 
+pub(crate) fn env_http_concurrency() -> usize {
+    std::env::var("SKARVE_HTTP_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| (2..=8).contains(n))
+        .unwrap_or(1)
+}
+#[cfg(test)]
 pub(crate) fn concurrent_transport_enabled() -> bool {
-    std::env::var("SKARVE_HTTP_CONCURRENCY").as_deref() == Ok("2")
+    env_http_concurrency() > 1
 }
 const TRANSPORT_WORKER_STACK: usize = 256 << 10;
-const CONCURRENT_CONTROL_BYTES: usize =
-    2 * TRANSPORT_WORKER_STACK + 2 * HTTP_SCRATCH_BYTES + 16_384;
+fn concurrent_control_bytes(workers: usize) -> usize {
+    workers
+        .saturating_mul(TRANSPORT_WORKER_STACK + HTTP_SCRATCH_BYTES)
+        .saturating_add(16_384)
+}
 
 impl RangeSource {
     pub(crate) fn registered_identity(&self) -> RemoteIdentity {
@@ -556,9 +569,56 @@ impl RangeSource {
                 logical_reads: 0,
                 invalidated: false,
                 verified_query: false,
+                max_concurrency: configured.map_or(1, |c| c.max_concurrency.clamp(1, 8)),
             },
             registered_prefix,
         ))
+    }
+    pub(crate) fn max_concurrency(&self) -> usize {
+        if self.max_concurrency > 1 {
+            self.max_concurrency
+        } else {
+            env_http_concurrency()
+        }
+    }
+    /// Store an already-fetched registration prefix in the existing bounded
+    /// response cache without altering request/transfer counters.
+    pub(crate) fn seed_cached_range(&mut self, offset: u64, data: Vec<u8>) {
+        let length = data.len() as u64;
+        let charged = data.len().saturating_add(128);
+        if length == 0 || charged > self.metrics.cache_capacity_bytes {
+            return;
+        }
+        while self.metrics.cache_resident_bytes.saturating_add(charged)
+            > self.metrics.cache_capacity_bytes
+            || self.cache.len() >= 2048
+        {
+            if let Some((_, old)) = self.cache.pop_front() {
+                self.metrics.cache_resident_bytes -= old.len() + 128;
+                self.metrics.cache_evictions += 1;
+            } else {
+                break;
+            }
+        }
+        self.cache.push_back(((offset, length), data));
+        self.metrics.cache_resident_bytes += charged;
+        self.metrics.cache_peak_bytes = self
+            .metrics
+            .cache_peak_bytes
+            .max(self.metrics.cache_resident_bytes);
+    }
+    /// Inspect already-cached bytes at file offset 0 without issuing any I/O.
+    pub(crate) fn cached_header_contains(&self, needle: &[u8], limit: usize) -> bool {
+        if needle.is_empty() {
+            return true;
+        }
+        self.cache.iter().any(|((begin, _), data)| {
+            if *begin != 0 {
+                return false;
+            }
+            let slice = &data[..data.len().min(limit)];
+            slice.windows(needle.len()).any(|w| w == needle)
+        })
     }
     pub(crate) fn range_byte_limit(&self) -> u64 {
         self.limits.max_range_bytes
@@ -653,7 +713,8 @@ impl RangeSource {
                 planned.push((offset, length));
             }
         }
-        if planned.len() >= missing && !(concurrent_transport_enabled() && planned.len() >= 2) {
+        let concurrency = self.max_concurrency();
+        if planned.len() >= missing && !(concurrency > 1 && planned.len() >= 2) {
             return no_op(&self.cancel);
         }
         let planned_bytes = planned.iter().try_fold(0u64, |sum, (_, length)| {
@@ -718,33 +779,32 @@ impl RangeSource {
             .saturating_add(self.url.as_str().len())
             .saturating_add(self.etag.len())
             .saturating_add(self.source_id.len());
-        let worker_overhead =
-            CONCURRENT_CONTROL_BYTES.saturating_add(worker_identity_bytes.saturating_mul(4));
         let mut next = 0;
         while next < planned.len() {
-            let pair = planned.get(next..next + 2);
-            if concurrent_transport_enabled()
-                && pair.is_some_and(|ranges| {
-                    ranges
+            let remaining = planned.len() - next;
+            let wave = if concurrency > 1 && remaining >= 2 {
+                let max_k = concurrency.min(remaining);
+                (2..=max_k).rev().find_map(|k| {
+                    let batch = &planned[next..next + k];
+                    let overhead = concurrent_control_bytes(k)
+                        .saturating_add(worker_identity_bytes.saturating_mul(2 * k));
+                    let charge = batch
                         .iter()
-                        .map(|r| r.1 as usize)
-                        .sum::<usize>()
-                        .checked_add(worker_overhead + PREFETCH_CONTROL_BYTES)
-                        .is_some_and(|n| n <= scratch_limit)
+                        .try_fold(0usize, |sum, r| sum.checked_add(r.1 as usize))?
+                        .checked_add(overhead)?
+                        .checked_add(PREFETCH_CONTROL_BYTES)?;
+                    (charge <= scratch_limit).then_some((k, charge))
                 })
-            {
+            } else {
+                None
+            };
+            if let Some((k, charge)) = wave {
+                let batch = &planned[next..next + k];
                 let event_started = Instant::now();
-                let charge = pair
-                    .expect("checked pair")
-                    .iter()
-                    .map(|r| r.1 as usize)
-                    .sum::<usize>()
-                    + worker_overhead
-                    + PREFETCH_CONTROL_BYTES;
                 self.metrics.parallel_scratch_bound_peak_bytes =
                     self.metrics.parallel_scratch_bound_peak_bytes.max(charge);
-                self.prefetch_parallel_pair(pair.expect("checked pair"), cancel)?;
-                for &(offset, length) in pair.expect("checked pair") {
+                self.prefetch_parallel_batch(batch, cancel)?;
+                for &(offset, length) in batch {
                     result.events.push((
                         offset,
                         length,
@@ -752,7 +812,7 @@ impl RangeSource {
                         event_started.elapsed().as_secs_f64() * 1000.,
                     ));
                 }
-                next += 2;
+                next += k;
             } else {
                 let (offset, length) = planned[next];
                 let event_started = Instant::now();
@@ -769,13 +829,21 @@ impl RangeSource {
         result.fetch_ms = fetch_started.elapsed().as_secs_f64() * 1000.0;
         Ok(result)
     }
+    #[cfg(test)]
+    fn prefetch_parallel_pair(&mut self, ranges: &[(u64, u64)], cancel: &AtomicBool) -> Result<()> {
+        self.prefetch_parallel_batch(ranges, cancel)
+    }
     // Called only after the entire plan's request/download/cache reservation.
     // Each worker owns response bytes and metrics; no source/cache/native handle
-    // is shared mutably. Both workers join before any cache result is published.
-    fn prefetch_parallel_pair(&mut self, ranges: &[(u64, u64)], cancel: &AtomicBool) -> Result<()> {
+    // is shared mutably. All workers join before any cache result is published.
+    fn prefetch_parallel_batch(
+        &mut self,
+        ranges: &[(u64, u64)],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
         let (outcomes, mut failed) = thread::scope(|scope| {
             let mut failure = None;
-            let mut handles = Vec::with_capacity(2);
+            let mut handles = Vec::with_capacity(ranges.len());
             for &(offset, length) in ranges {
                 let mut worker = Self {
                     client: self.client.clone(),
@@ -791,6 +859,7 @@ impl RangeSource {
                     logical_reads: 0,
                     invalidated: false,
                     verified_query: false,
+                    max_concurrency: 1,
                 };
                 let spawned = thread::Builder::new()
                     .name("skarve-range".into())
@@ -862,6 +931,76 @@ impl RangeSource {
         }
         Ok(())
     }
+    fn cache_covers(&self, offset: u64, end: u64) -> bool {
+        if self
+            .cache
+            .iter()
+            .any(|((begin, size), _)| offset >= *begin && end <= begin.saturating_add(*size))
+        {
+            return true;
+        }
+        if self.cache.len() < 2 {
+            return false;
+        }
+        let mut cursor = offset;
+        while cursor < end {
+            let Some(next_end) = self
+                .cache
+                .iter()
+                .filter_map(|((begin, size), _)| {
+                    let entry_end = begin.saturating_add(*size);
+                    (*begin <= cursor && entry_end > cursor).then_some(entry_end)
+                })
+                .max()
+            else {
+                return false;
+            };
+            cursor = next_end.min(end);
+        }
+        true
+    }
+    fn read_covered_from_cache(&mut self, offset: u64, length: u64) -> Option<Vec<u8>> {
+        let end = offset.checked_add(length)?;
+        let mut pieces: Vec<(usize, u64, u64)> = Vec::new();
+        let mut cursor = offset;
+        while cursor < end {
+            let mut best: Option<(usize, u64)> = None;
+            for (idx, ((begin, size), _)) in self.cache.iter().enumerate() {
+                let entry_end = begin.saturating_add(*size);
+                if *begin <= cursor
+                    && entry_end > cursor
+                    && best.is_none_or(|(_, best_end)| entry_end > best_end)
+                {
+                    best = Some((idx, entry_end));
+                }
+            }
+            let (idx, entry_end) = best?;
+            let next = entry_end.min(end);
+            pieces.push((idx, cursor, next));
+            cursor = next;
+        }
+        let mut out = Vec::with_capacity(usize::try_from(length).ok()?);
+        for &(idx, start, stop) in &pieces {
+            let ((begin, _), data) = &self.cache[idx];
+            let lo = (start - *begin) as usize;
+            let hi = (stop - *begin) as usize;
+            out.extend_from_slice(&data[lo..hi]);
+        }
+        let mut touched: Vec<usize> = pieces.iter().map(|p| p.0).collect();
+        touched.sort_unstable();
+        touched.dedup();
+        let mut entries = Vec::with_capacity(touched.len());
+        for &idx in touched.iter().rev() {
+            entries.push(self.cache.remove(idx).expect("checked cache position"));
+        }
+        for entry in entries.into_iter().rev() {
+            self.cache.push_back(entry);
+        }
+        self.metrics.cache_hits += 1;
+        self.metrics.cache_contained_hits += 1;
+        self.metrics.cache_hit_bytes += length;
+        Some(out)
+    }
     pub fn read_range(&mut self, offset: u64, length: u64) -> Result<Vec<u8>> {
         let cancel = self.cancel.clone();
         self.read_range_cancellable(offset, length, &cancel)
@@ -875,10 +1014,7 @@ impl RangeSource {
         page_bytes: usize,
     ) -> Result<Vec<u8>> {
         let end = offset.checked_add(length).context("HTTP range overflow")?;
-        let cached = self
-            .cache
-            .iter()
-            .any(|((begin, size), _)| offset >= *begin && end <= begin.saturating_add(*size));
+        let cached = self.cache_covers(offset, end);
         if page_bytes == 0 || length == 0 || length > 4096 || end > self.length || cached {
             return self.read_range(offset, length);
         }
@@ -937,6 +1073,13 @@ impl RangeSource {
             self.cache.push_back(entry);
             self.metrics.cache_hits += 1;
             self.metrics.cache_hit_bytes += length;
+            check_cancel(&self.cancel)?;
+            check_cancel(cancel)?;
+            return Ok(result);
+        }
+        if self.cache.len() >= 2
+            && let Some(result) = self.read_covered_from_cache(offset, length)
+        {
             check_cancel(&self.cancel)?;
             check_cancel(cancel)?;
             return Ok(result);
@@ -2135,6 +2278,7 @@ mod range_prefetch_tests {
             logical_reads: 0,
             invalidated: false,
             verified_query: false,
+            max_concurrency: 1,
         }
     }
 
@@ -2732,5 +2876,92 @@ mod range_prefetch_tests {
         );
         assert!(source.read_range(0, 1).is_err());
         assert_eq!(source.metrics.requests, 2);
+    }
+
+    #[test]
+    fn multi_entry_cache_coverage_assembles_adjacent_and_overlapping_ranges_without_io() {
+        let mut reader = source("http://127.0.0.1:9/raw", 4096);
+        cache(&mut reader, 100, 64);
+        cache(&mut reader, 160, 64);
+        cache(&mut reader, 224, 32);
+        // Spans all three cached entries (with 4-byte overlap between entries 0 and 1).
+        let assembled = reader.read_range(110, 140).unwrap();
+        assert_eq!(assembled, bytes(110, 140));
+        assert_eq!(reader.metrics.get_requests, 0);
+        assert_eq!(reader.metrics.cache_hits, 1);
+        assert_eq!(reader.metrics.cache_contained_hits, 1);
+        assert_eq!(reader.metrics.cache_hit_bytes, 140);
+        // Any uncovered gap still misses rather than inventing bytes.
+        assert!(!reader.cache_covers(100, 260));
+    }
+
+    #[test]
+    fn parallel_batch_dispatches_four_requests_concurrently_within_scratch_bound() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/source", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut requests = Vec::new();
+            while requests.len() < 4 {
+                assert!(
+                    Instant::now() < deadline,
+                    "expected 4 concurrent requests in flight"
+                );
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let text = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                let range = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .unwrap();
+                let (a, _) = range.split_once('-').unwrap();
+                let offset = a.parse::<u64>().unwrap();
+                requests.push((stream, offset));
+            }
+            for (mut stream, offset) in requests {
+                write!(
+                    stream,
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length:32\r\nContent-Range:bytes {}-{}/4096\r\nETag:\"fixed\"\r\nConnection:close\r\n\r\n",
+                    offset,
+                    offset + 31
+                )
+                .unwrap();
+                stream.write_all(&bytes(offset, 32)).unwrap();
+            }
+        });
+        let mut reader = source(&url, 4096);
+        reader.max_concurrency = 4;
+        let cancel = AtomicBool::new(false);
+        let demands = [(0, 32), (128, 32), (256, 32), (384, 32)];
+        let pref = reader
+            .prefetch_exact_ranges(&demands, 4 << 20, &cancel)
+            .unwrap();
+        assert!(pref.admitted);
+        assert_eq!(reader.metrics.parallel_batches, 1);
+        assert_eq!(reader.metrics.parallel_requests, 4);
+        for (offset, length) in demands {
+            assert_eq!(
+                reader.read_range(offset, length).unwrap(),
+                bytes(offset, length)
+            );
+        }
+        assert_eq!(reader.metrics.get_requests, 4);
+        server.join().unwrap();
     }
 }

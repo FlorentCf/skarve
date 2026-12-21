@@ -350,6 +350,35 @@ unsafe extern "C" fn read(
         }
     })
 }
+/// Sort ranges and trim any overlapping prefix on later entries so touching or
+/// overlapping intervals become strictly non-overlapping adjacent pieces
+/// covering the exact same byte union with zero gap bytes.
+pub(super) fn normalize_nonoverlapping_ranges(demands: &mut Vec<(u64, u64)>) {
+    demands.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(demands.len());
+    for &(offset, length) in demands.iter() {
+        if length == 0 {
+            continue;
+        }
+        let Some(end) = offset.checked_add(length) else {
+            out.clear();
+            break;
+        };
+        if let Some(&(prev_off, prev_len)) = out.last() {
+            let prev_end = prev_off + prev_len;
+            if end <= prev_end {
+                continue;
+            }
+            if offset < prev_end {
+                out.push((prev_end, end - prev_end));
+                continue;
+            }
+        }
+        out.push((offset, length));
+    }
+    *demands = out;
+}
+
 unsafe extern "C" fn multi(
     file: *mut c_void,
     count: c_int,
@@ -371,7 +400,9 @@ unsafe extern "C" fn multi(
         for i in 0..count as usize {
             // GDAL supplies already-required ranges. Prepare at most128 in the
             // existing transport/cache allowance, then copy in GDAL's order.
-            if super::concurrent_transport_enabled() && i % 128 == 0 {
+            // Even in serial mode, exact adjacency/overlap coalescing reduces
+            // round trips without adding gap bytes or threads.
+            if count >= 2 && i % 128 == 0 {
                 let preparation = (|| -> Result<()> {
                     h.state.check()?;
                     let mut source = h
@@ -379,6 +410,9 @@ unsafe extern "C" fn multi(
                         .source
                         .lock()
                         .map_err(|_| anyhow!("source lock poisoned"))?;
+                    if source.cache_byte_capacity() == 0 {
+                        return Ok(());
+                    }
                     let mut demands = Vec::with_capacity(128);
                     for j in i..(i + 128).min(count as usize) {
                         let (offset, size) = unsafe { (*offsets.add(j), *sizes.add(j)) };
@@ -387,12 +421,8 @@ unsafe extern "C" fn multi(
                         }
                         demands.push((offset, size as u64));
                     }
-                    demands.sort_unstable();
-                    demands.dedup();
-                    if demands
-                        .windows(2)
-                        .any(|w| w[0].0.checked_add(w[0].1).is_none_or(|end| end > w[1].0))
-                    {
+                    normalize_nonoverlapping_ranges(&mut demands);
+                    if demands.len() < 2 {
                         return Ok(());
                     }
                     let scratch = (source.limits.max_range_bytes as usize

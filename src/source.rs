@@ -385,6 +385,18 @@ pub trait WindowSource {
     ) -> Result<()> {
         Ok(())
     }
+    /// Optional bounded preparation for multiple upcoming source windows
+    /// (such as streamed tiles in a single query). Preserves range, cache,
+    /// identity and cancellation bounds; never returns or retains decoded data.
+    fn prepare_windows(
+        &self,
+        _windows: &[[usize; 4]],
+        _bands: &[usize],
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Physical-window policy receipt. Incidents count native data-block/window
@@ -619,6 +631,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && spec.http.max_range_bytes <= 4 * 1024 * 1024
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
+            && (1..=8).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
                 || (remote
                     && spec.format == SourceFormat::Geotiff
@@ -706,6 +719,9 @@ pub struct HttpOptions {
     pub small_read_page_bytes: usize,
     /// Enable eligible SKV summary-HTTP boundary preparation; false is an eager ablation.
     pub boundary_read_ahead: bool,
+    /// Bounded parallel HTTP range requests (1..=8). Default 1 preserves serial
+    /// transport unless SKARVE_HTTP_CONCURRENCY overrides it.
+    pub max_concurrency: usize,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -721,6 +737,7 @@ impl Default for HttpOptions {
             metadata_prefetch_bytes: 0,
             small_read_page_bytes: 0,
             boundary_read_ahead: true,
+            max_concurrency: 1,
         }
     }
 }

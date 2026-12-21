@@ -694,7 +694,12 @@ pub fn execute(
         "opened source interpretation differs from attested expected view"
     );
     let source_open_and_check_ms = opened.elapsed().as_secs_f64() * 1000.;
+    // One-shot source was just opened and never escapes; bracket execution in a
+    // verified query so the redundant pre-execution probe is omitted while all
+    // uncached reads remain conditional and the final verification is mandatory.
+    source.begin_verified_query(false)?;
     let mut result = ordered_source::execute(source.as_ref(), request, cancel)?;
+    source.end_verified_query()?;
     let identity_policy = match candidate
         .spec
         .identity

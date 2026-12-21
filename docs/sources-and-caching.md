@@ -34,10 +34,19 @@ and original read counts belong in the returned diagnostics. HTTP encoded
 bytes, decoded values, index metadata and output pages are separate stores.
 
 Bounded remote access uses a source spec with `http.max_requests`,
-`max_range_bytes`, `max_download_bytes` and `cache_bytes`. The server must support
-ranges and the required stable-validator contract. Cache hits can avoid GET
-bodies while still issuing metadata HEAD requests. There is no automatic
-unbounded full download fallback. See [WORKFLOWS.md](WORKFLOWS.md#remote-source-and-bounded-reuse)
+`max_range_bytes`, `max_download_bytes`, `cache_bytes`, optional
+`metadata_prefetch_bytes` (up to 512 KiB for remote GeoTIFF/COG), optional
+`small_read_page_bytes` (4–64 KiB), and optional `max_concurrency` (1–8,
+default 1). The server must support ranges and the required stable-validator
+contract. When `metadata_prefetch_bytes` fits the configured range, download
+and cache budgets on a manifest-pinned (`identity.etag`) or signed query URL,
+registration and header prefetch fuse into a single initial bounded `GET`
+request. Cache hits can avoid GET bodies while still issuing metadata HEAD or
+conditional probes at query boundaries. Adjacent or overlapping remote tile
+ranges (including GDAL COG leader/trailer framing) coalesce within existing
+range and cache budgets without adding gap bytes, and execute in bounded
+parallel waves when `max_concurrency > 1`. There is no automatic unbounded
+full download fallback. See [WORKFLOWS.md](WORKFLOWS.md#remote-source-and-bounded-reuse)
 for a specification and the local generated range-server example.
 
 An application accepting user-controlled URLs must enforce its host/address
