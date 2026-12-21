@@ -538,11 +538,22 @@ impl Job {
                     self.spec.zones.len(),
                     self.spec.budget.max_contributions,
                 )?;
-                let zones: Vec<_> = self.spec.zones.iter().map(|z| z.geometry.clone()).collect();
+                let target_crs = inputs[0].source.metadata().grid.crs.clone();
+                let mut zones = Vec::with_capacity(self.spec.zones.len());
+                for z in &self.spec.zones {
+                    let (prepared, _) = crate::geometry::prepare_geometry(
+                        &z.geometry,
+                        &self.spec.crs,
+                        &target_crs,
+                        self.spec.reproject,
+                        cancel,
+                    )?;
+                    zones.push(prepared.into_owned());
+                }
                 let mut output = crate::exactextract::execute(
                     &inputs,
                     &zones,
-                    &self.spec.crs,
+                    &target_crs,
                     &self.spec.options,
                     &limits,
                     cancel,

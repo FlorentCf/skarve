@@ -104,6 +104,8 @@ pub struct JobSpec {
     pub slices: Vec<Slice>,
     pub crs: String,
     #[serde(default)]
+    pub reproject: bool,
+    #[serde(default)]
     pub options: Options,
     #[serde(default)]
     pub expression: Option<Expr>,
@@ -391,6 +393,10 @@ impl Job {
                 slice
             }).collect::<Vec<_>>(),
             "crs":spec.crs,"options":spec.options,"expression":spec.expression,"mask":spec.mask});
+        let mut identity = identity;
+        if spec.reproject {
+            identity["reproject"] = json!(true);
+        }
         let fingerprint = blake3::hash(&serde_json::to_vec(&identity)?)
             .to_hex()
             .to_string();
@@ -1781,10 +1787,17 @@ fn compile_geometry(
     let mut zones = Vec::new();
     let mut bytes = 4096;
     for (zi, zone) in spec.zones.iter().enumerate() {
-        let plan = coverage::compile_with_budget(
-            grid,
+        let (prepared, _) = crate::geometry::prepare_geometry(
             &zone.geometry,
             &spec.crs,
+            &grid.crs,
+            spec.reproject,
+            cancel,
+        )?;
+        let plan = coverage::compile_with_budget(
+            grid,
+            &prepared,
+            &grid.crs,
             "scanline",
             cancel,
             budget.saturating_sub(bytes),

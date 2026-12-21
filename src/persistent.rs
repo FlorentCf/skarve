@@ -850,7 +850,16 @@ impl PersistedIndex {
             hierarchy: None,
             joint_planner: None,
         };
-        let result = query_impl(q, geometry, crs, options, cancel, Some(source), Some(self));
+        let result = query_impl(
+            q,
+            geometry,
+            crs,
+            false,
+            options,
+            cancel,
+            Some(source),
+            Some(self),
+        );
         if result.is_err() {
             self.invalidated = true;
         }
@@ -1024,7 +1033,19 @@ pub fn query(
     options: &Options,
     cancel: &AtomicBool,
 ) -> Result<Value> {
-    query_with_boundary_source(q, geometry, crs, options, cancel, None)
+    query_with_reproject(q, geometry, crs, false, options, cancel)
+}
+
+/// File-query backend with explicit opt-in CRS reprojection (`reproject = true`).
+pub fn query_with_reproject(
+    q: QueryOptions<'_>,
+    geometry: &Value,
+    crs: &str,
+    reproject: bool,
+    options: &Options,
+    cancel: &AtomicBool,
+) -> Result<Value> {
+    query_impl(q, geometry, crs, reproject, options, cancel, None, None)
 }
 
 /// Optional caller-owned reader, useful for additional source adapters and
@@ -1037,7 +1058,16 @@ pub fn query_with_boundary_source(
     cancel: &AtomicBool,
     boundary_reader: Option<&dyn WindowSource>,
 ) -> Result<Value> {
-    query_impl(q, geometry, crs, options, cancel, boundary_reader, None)
+    query_impl(
+        q,
+        geometry,
+        crs,
+        false,
+        options,
+        cancel,
+        boundary_reader,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1045,6 +1075,7 @@ fn query_impl(
     q: QueryOptions<'_>,
     geometry: &Value,
     crs: &str,
+    reproject: bool,
     options: &Options,
     cancel: &AtomicBool,
     boundary_reader: Option<&dyn WindowSource>,
@@ -1171,6 +1202,11 @@ fn query_impl(
         .transpose()?
         .unwrap_or(0);
     let schedule_limit = h.summary_records().min(crate::range_schedule::MAX_RECORDS);
+    let requested_crs = crs;
+    let (prepared_geometry, did_reproject) =
+        crate::geometry::prepare_geometry(geometry, crs, &h.grid.crs, reproject, cancel)?;
+    let geometry = prepared_geometry.as_ref();
+    let crs = h.grid.crs.as_str();
     let vertices = vertex_preflight(geometry)?;
     let accumulator_bytes = Acc::retained_bytes(options)?
         .checked_mul(selected_bands.len())
@@ -1721,6 +1757,9 @@ fn query_impl(
     }
     options.project(&mut result);
     result["retained_index_handle"] = json!(retained_handle);
+    if did_reproject {
+        result["reprojected_from_crs"] = json!(requested_crs);
+    }
     result["index_transport_metrics_scope"] = json!(if retained_handle {
         "handle lifetime"
     } else {

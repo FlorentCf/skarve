@@ -170,6 +170,7 @@ impl Session {
                 "source",
                 "geometry",
                 "crs",
+                "reproject",
                 "bands",
                 "histogram_edges",
                 "weight_band",
@@ -216,6 +217,7 @@ impl Session {
                 "id",
                 "geometry",
                 "crs",
+                "reproject",
                 "strategy",
                 "debug_cells",
             ],
@@ -225,6 +227,7 @@ impl Session {
                 "plan",
                 "geometry",
                 "crs",
+                "reproject",
                 "strategy",
                 "bands",
                 "histogram_edges",
@@ -246,6 +249,7 @@ impl Session {
                 "source",
                 "geometry",
                 "crs",
+                "reproject",
                 "bands",
                 "histogram_edges",
                 "weight_band",
@@ -272,7 +276,7 @@ impl Session {
                 .all(|k| k == "mode" || allowed.contains(&k.as_str()))),
             "unknown request field; unsupported options are not ignored"
         );
-        for flag in ["debug_cells", "use_index"] {
+        for flag in ["debug_cells", "use_index", "reproject"] {
             if let Some(value) = v.get(flag) {
                 ensure!(value.is_boolean(), "{flag} must be boolean");
             }
@@ -300,6 +304,7 @@ impl Session {
             ensure!(
                 v.get("geometry").is_none()
                     && v.get("crs").is_none()
+                    && v.get("reproject").is_none()
                     && v.get("strategy").is_none(),
                 "plan and geometry/strategy selection are mutually exclusive"
             );
@@ -607,6 +612,17 @@ impl Session {
                     .get(text(&v, "source")?)
                     .ok_or_else(|| anyhow::anyhow!("unknown reader source"))?;
                 let o = options(&v)?;
+                let reproject = v["reproject"] == true;
+                let requested_crs = text(&v, "crs")?;
+                let target_crs = source.metadata().grid.crs.clone();
+                let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
+                    &v["geometry"],
+                    requested_crs,
+                    &target_crs,
+                    reproject,
+                    cancel,
+                )?;
+                let geometry = prepared_geometry.as_ref();
                 if decision.selected == crate::backend::Backend::Exactextract {
                     ensure!(
                         [
@@ -628,8 +644,8 @@ impl Session {
                     };
                     let output = crate::exactextract::execute(
                         &[input],
-                        std::slice::from_ref(&v["geometry"]),
-                        text(&v, "crs")?,
+                        std::slice::from_ref(geometry),
+                        &target_crs,
                         &o,
                         &decision.options,
                         cancel,
@@ -637,9 +653,11 @@ impl Session {
                         available,
                     )?;
                     let stats = crate::exactextract::statistics(&o)?;
-                    return Ok(
-                        json!({"bands":output.bands(0,0,&stats),"statistics":stats,"grid":source.metadata().grid,"source_id":source.metadata().source_id,"mode":"exactextract_fractional","provenance":decision.provenance,"work":output.metrics,"source_access":source.diagnostics(),"timing_ms":{"total":start.elapsed().as_secs_f64()*1000.}}),
-                    );
+                    let mut result = json!({"bands":output.bands(0,0,&stats),"statistics":stats,"grid":source.metadata().grid,"source_id":source.metadata().source_id,"mode":"exactextract_fractional","provenance":decision.provenance,"work":output.metrics,"source_access":source.diagnostics(),"timing_ms":{"total":start.elapsed().as_secs_f64()*1000.}});
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
+                    return Ok(result);
                 }
                 if v.get("index").is_none() && v.get("index_handle").is_none() {
                     ensure!(
@@ -685,8 +703,8 @@ impl Session {
                         .unwrap_or_default();
                     retained.index.query_original(
                         source.as_ref(),
-                        &v["geometry"],
-                        text(&v, "crs")?,
+                        geometry,
+                        &target_crs,
                         &o,
                         &forbidden,
                         cancel,
@@ -734,8 +752,8 @@ impl Session {
                                 .map(|x| serde_json::from_value(x.clone()))
                                 .transpose()?,
                         },
-                        &v["geometry"],
-                        text(&v, "crs")?,
+                        geometry,
+                        &target_crs,
                         &o,
                         cancel,
                         Some(source.as_ref()),
@@ -747,8 +765,8 @@ impl Session {
                     );
                     crate::streaming::measure_cached_source(
                         source.as_ref(),
-                        &v["geometry"],
-                        text(&v, "crs")?,
+                        geometry,
+                        &target_crs,
                         &o,
                         cancel,
                         &mut self.tile_cache,
@@ -758,6 +776,9 @@ impl Session {
                 o.project(&mut result);
                 result["source_access"] = source.diagnostics();
                 result["provenance"] = decision.provenance;
+                if did_reproject {
+                    result["reprojected_from_crs"] = json!(requested_crs);
+                }
                 Ok(result)
             }
             "start_job" => {
@@ -1028,7 +1049,7 @@ impl Session {
                         "unsupported persistent backend"
                     );
                     let o = options(&v)?;
-                    return crate::persistent::query(
+                    return crate::persistent::query_with_reproject(
                         crate::persistent::QueryOptions {
                             joint_planner: v
                                 .get("joint_planner")
@@ -1063,6 +1084,7 @@ impl Session {
                         },
                         &v["geometry"],
                         text(&v, "crs")?,
+                        v["reproject"] == true,
                         &o,
                         cancel,
                     );
@@ -1088,6 +1110,8 @@ impl Session {
                     "insufficient session budget for bounded file execution"
                 );
                 let options = options(&v)?;
+                let reproject = v["reproject"] == true;
+                let requested_crs = text(&v, "crs")?;
                 if op == "measure_registered_file" {
                     ensure!(
                         v.get("path").is_none(),
@@ -1108,16 +1132,28 @@ impl Session {
                         file.source = Some(source);
                     }
                     let open_ms = locate_start.elapsed().as_secs_f64() * 1000.;
-                    let mut result = crate::streaming::measure_cached_source(
-                        file.source.as_ref().expect("source opened"),
+                    let source = file.source.as_ref().expect("source opened");
+                    let target_crs = source.metadata.grid.crs.clone();
+                    let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
                         &v["geometry"],
-                        text(&v, "crs")?,
+                        requested_crs,
+                        &target_crs,
+                        reproject,
+                        cancel,
+                    )?;
+                    let mut result = crate::streaming::measure_cached_source(
+                        source,
+                        prepared_geometry.as_ref(),
+                        &target_crs,
                         &options,
                         cancel,
                         &mut self.tile_cache,
                         open_ms,
                     )?;
                     result["source_opened_this_request"] = json!(opened);
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
                     options.project(&mut result);
                     Ok(result)
                 } else {
@@ -1125,13 +1161,29 @@ impl Session {
                         v.get("source").is_none(),
                         "path query does not accept a source id"
                     );
-                    let mut result = crate::streaming::measure_local_file(
-                        text(&v, "path")?,
+                    let open_start = Instant::now();
+                    let source = crate::io::LocalSource::open(text(&v, "path")?)?;
+                    let open_ms = open_start.elapsed().as_secs_f64() * 1000.;
+                    let target_crs = source.metadata.grid.crs.clone();
+                    let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
                         &v["geometry"],
-                        text(&v, "crs")?,
-                        &options,
+                        requested_crs,
+                        &target_crs,
+                        reproject,
                         cancel,
                     )?;
+                    let mut result = crate::streaming::measure_cached_source(
+                        &source,
+                        prepared_geometry.as_ref(),
+                        &target_crs,
+                        &options,
+                        cancel,
+                        &mut crate::tile_cache::TileCache::default(),
+                        open_ms,
+                    )?;
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
                     options.project(&mut result);
                     Ok(result)
                 }
@@ -1293,6 +1345,20 @@ impl Session {
                     policy_request["backend"] = json!("native");
                 }
                 let decision = crate::backend::resolve(&policy_request, false)?;
+                let reproject = v["reproject"] == true;
+                let (prepared_geometry, requested_crs, did_reproject) = if v.get("plan").is_none() {
+                    let req_crs = text(&v, "crs")?;
+                    let (geom, did) = crate::geometry::prepare_geometry(
+                        &v["geometry"],
+                        req_crs,
+                        &r.grid.crs,
+                        reproject,
+                        cancel,
+                    )?;
+                    (Some(geom), Some(req_crs), did)
+                } else {
+                    (None, None, false)
+                };
                 if decision.selected == crate::backend::Backend::Exactextract {
                     ensure!(
                         op == "measure"
@@ -1308,10 +1374,11 @@ impl Session {
                         bands: o.selected_bands(r.bands.len()),
                     };
                     let available = self.available();
+                    let geom = prepared_geometry.as_deref().expect("raw geometry required");
                     let output = crate::exactextract::execute(
                         &[input],
-                        std::slice::from_ref(&v["geometry"]),
-                        text(&v, "crs")?,
+                        std::slice::from_ref(geom),
+                        &r.grid.crs,
                         &o,
                         &decision.options,
                         cancel,
@@ -1319,9 +1386,11 @@ impl Session {
                         available,
                     )?;
                     let stats = crate::exactextract::statistics(&o)?;
-                    return Ok(
-                        json!({"bands":output.bands(0,0,&stats),"statistics":stats,"grid":r.grid,"source_id":r.source_id,"mode":"exactextract_fractional","provenance":decision.provenance,"work":output.metrics}),
-                    );
+                    let mut result = json!({"bands":output.bands(0,0,&stats),"statistics":stats,"grid":r.grid,"source_id":r.source_id,"mode":"exactextract_fractional","provenance":decision.provenance,"work":output.metrics});
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
+                    return Ok(result);
                 }
                 let backend = match v["backend"].as_str().unwrap_or("auto") {
                     "native" => "auto",
@@ -1359,8 +1428,12 @@ impl Session {
                         .hierarchies
                         .get(id)
                         .ok_or_else(|| anyhow::anyhow!("hierarchy not prepared"))?;
-                    let answer = ix.query(r, &v["geometry"], text(&v, "crs")?, &o, cancel)?;
+                    let geom = prepared_geometry.as_deref().expect("geometry prepared");
+                    let answer = ix.query(r, geom, &r.grid.crs, &o, cancel)?;
                     let mut result = json!({"bands":answer.bands,"grid":r.grid,"source_id":r.source_id,"mode":"native_grid_planar","precision":"f64_compensated","strategy":"native_hierarchy","work":answer.diagnostics,"plan_reused":false,"selection_reason":"forced prepared native hierarchy","timing_ms":{"total":start.elapsed().as_secs_f64()*1000.}});
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
                     o.project(&mut result);
                     return Ok(result);
                 }
@@ -1380,22 +1453,22 @@ impl Session {
                             .all(|s| ["sum", "support", "mean"].contains(&s.as_str()))
                     }) && v.get("plan").is_none();
                     if supported {
-                        ensure!(
-                            text(&v, "crs")? == r.grid.crs,
-                            "query CRS must exactly match source CRS"
-                        );
+                        let geom = prepared_geometry.as_deref().expect("geometry prepared");
                         let ix = self
                             .cumulative
                             .get(&(id.to_owned(), backend.to_owned()))
                             .ok_or_else(|| anyhow::anyhow!("cumulative field not prepared"))?;
                         let answer = ix.query_selected(
                             r,
-                            &v["geometry"],
+                            geom,
                             &o.selected_bands(r.bands.len()),
                             o.needs_sum(),
                             cancel,
                         )?;
                         let mut result = json!({"bands":answer.bands,"grid":r.grid,"source_id":r.source_id,"mode":"native_grid_planar","precision":"f64_interval_screened_compensated_fallback","strategy":answer.diagnostics.strategy,"work":answer.diagnostics,"plan_reused":false,"selection_reason":"forced cumulative additive field; error screen selects strict fallback when required","timing_ms":{"total":start.elapsed().as_secs_f64()*1000.}});
+                        if did_reproject {
+                            result["reprojected_from_crs"] = json!(requested_crs);
+                        }
                         o.project(&mut result);
                         result["reduction_dependencies"]["count"] = json!(false);
                         return Ok(result);
@@ -1411,10 +1484,11 @@ impl Session {
                         .get(id)
                         .ok_or_else(|| anyhow::anyhow!("unknown plan"))?
                 } else {
+                    let geom = prepared_geometry.as_deref().expect("geometry prepared");
                     owned = compile_with_budget(
                         &r.grid,
-                        &v["geometry"],
-                        text(&v, "crs")?,
+                        geom,
+                        &r.grid.crs,
                         v["strategy"].as_str().unwrap_or("scanline"),
                         cancel,
                         self.available(),
@@ -1433,6 +1507,9 @@ impl Session {
                     let mut result = p.diagnostics();
                     if v["debug_cells"] == true {
                         result["cells"] = serde_json::to_value(p.debug_cells()?)?;
+                    }
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
                     }
                     result["timing_ms"] = json!({"validation":p.validation_ms,"compilation":p.compilation_ms,"total":start.elapsed().as_secs_f64()*1000.});
                     self.plans.insert(id, p.clone());
@@ -1472,6 +1549,9 @@ impl Session {
                         }));
                     result["backend_requested"] = json!(backend);
                     result["provenance"] = decision.provenance;
+                    if did_reproject {
+                        result["reprojected_from_crs"] = json!(requested_crs);
+                    }
                     Ok(result)
                 }
             }

@@ -9,10 +9,13 @@ with Skarve() as sk:
         print(result['bands'][0]['fractional_sum'])
 ```
 
-The polygon must already use the source CRS. Provide `crs='EPSG:3857'` when you
-want an explicit assertion; the omitted value means the inspected source CRS.
-`inspect()` exposes the registered mapping and source identity. Retain the
-session/source for subsequent polygons; closing the source releases its reader.
+`zone` accepts GeoJSON `Polygon`/`MultiPolygon` dicts, raw 2D WKB `bytes`, or
+Shapely/GeoPandas geometry objects (`.wkb` / `.__geo_interface__`). By default,
+coordinates must already use the source CRS: provide `crs='EPSG:3857'` to assert
+a match, or pass `crs='EPSG:4326', reproject=True` to explicitly reproject the
+polygon into the source's native CRS. `inspect()` exposes the registered mapping
+and source identity. Retain the session/source for subsequent polygons; closing
+the source releases its reader.
 
 Synchronous methods release the GIL while native work runs. In an async service,
 use `await source.carve_async(zone=..., ...)`. Only one active request is allowed

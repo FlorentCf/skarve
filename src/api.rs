@@ -27,8 +27,11 @@ pub struct CarveOptions {
     pub bands: Vec<usize>,
     /// Empty uses the engine's default statistics. Unknown names are rejected.
     pub metrics: Vec<String>,
-    /// If omitted, coordinates are asserted to use the source CRS. No reprojection.
+    /// If omitted, coordinates are asserted to use the source CRS.
     pub crs: Option<String>,
+    /// Explicitly reproject the input zone from `crs` into the source CRS.
+    /// Defaults to `false` (no silent reprojection).
+    pub reproject: bool,
 }
 
 /// An owned engine session with one synchronous operation at a time.
@@ -202,6 +205,11 @@ impl Source<'_> {
         }
         if let Some(crs) = &options.crs {
             request["crs"] = json!(crs);
+        } else if options.reproject {
+            anyhow::bail!("reproject=true requires an explicit CarveOptions.crs");
+        }
+        if options.reproject {
+            request["reproject"] = json!(true);
         }
         self.carve_with_options(zone, request)
     }

@@ -45,7 +45,7 @@ struct MockRangeServer {
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     etag: Arc<Mutex<String>>,
-    require_if_match_on_get: Arc<AtomicBool>,
+    _require_if_match_on_get: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<ObservedRequest>>>,
 }
 
@@ -191,7 +191,7 @@ impl MockRangeServer {
             stop,
             worker: Some(worker),
             etag,
-            require_if_match_on_get: req_im,
+            _require_if_match_on_get: req_im,
             log,
         }
     }

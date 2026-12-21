@@ -24,6 +24,7 @@ pub mod cumulative;
 pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
+pub mod geometry;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;

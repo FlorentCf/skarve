@@ -1,5 +1,5 @@
 export type Position = [number, number];
-export type Geometry = { type: 'Polygon'; coordinates: Position[][] } | { type: 'MultiPolygon'; coordinates: Position[][][] };
+export type Geometry = { type: 'Polygon'; coordinates: Position[][] } | { type: 'MultiPolygon'; coordinates: Position[][][] } | { type: 'WKB'; hex: string } | Uint8Array;
 export interface Grid { width: number; height: number; transform: [number,number,number,number,number,number]; crs: string }
 export interface Band { values: (number|null)[]; valid?: boolean[]; nodata?: number|null; scale?: number; offset?: number; unit?: string }
 export interface Raster { grid: Grid; bands: Band[] }
@@ -25,8 +25,8 @@ export interface BackendSelection {
   backend_options?:{strategy?:'raster-sequential'|'feature-sequential';max_cells_in_memory?:number;window_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number};
 }
 export interface BackendProvenance {selected_backend:'native'|'exactextract';requested_backend:'native'|'exactextract'|'auto';numerical_policy:NumericalPolicy;upstream_version?:string|null;source_interpretation?:string;[key:string]:unknown}
-export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
-/** Zone coordinates must already use the source CRS; omitted crs asserts that CRS. */
+export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; reproject?: boolean; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
+/** Zone coordinates default to the source CRS; pass crs with reproject: true to explicitly reproject. */
 export interface CarveOptions extends Omit<MeasureOptions,'backend'> { zone:Geometry; metrics?:Statistic[];backend?:ExecutionBackend }
 export interface SourceSpec { location:string; format?:'geotiff'|'netcdf'|'skv'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number} }
 /** Experimental SKV v0 compilation. Bounds are validated by the native engine. */
@@ -52,7 +52,7 @@ export interface ServingProfile {
 export interface OrderedProfileOptions extends OrderedSourceOptions {view_id:string;access_class?:string}
 export interface OrderedProfileResult extends OrderedSourceResult {routing:Record<string,unknown>}
 export type Expression = {op:'band';band:number}|{op:'constant';value:number}|{op:'valid';input:Expression}|{op:'add'|'subtract'|'multiply'|'divide'|'normalized_difference'|'greater'|'greater_equal'|'less'|'and';left:Expression;right:Expression};
-export interface BatchJob extends BackendSelection { zones:{id:string;version:string;geometry:Geometry}[];slices:{id:string;time?:string;variable?:string;source?:string;spec?:SourceSpec;bands?:number[];index?:string;expected_build_id?:string}[];crs:string;options?:Omit<MeasureOptions,keyof BackendSelection|'signal'|'crs'|'strategy'>;expression?:Expression;mask?:Expression;schedule?:'feature'|'tile'|'mixed';geometry_layout?:'auto'|'compact'|'compact_shared'|'compact_rows'|'csr';tile_edge?:32|64|128|256|512;window_policy?:'fixed'|'source_layout';output_mode?:'full'|'numeric';budget?:{working_bytes?:number;geometry_bytes?:number;tile_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number;max_contributions?:number;workers?:1} }
+export interface BatchJob extends BackendSelection { zones:{id:string;version:string;geometry:Geometry}[];slices:{id:string;time?:string;variable?:string;source?:string;spec?:SourceSpec;bands?:number[];index?:string;expected_build_id?:string}[];crs:string;reproject?:boolean;options?:Omit<MeasureOptions,keyof BackendSelection|'signal'|'crs'|'strategy'>;expression?:Expression;mask?:Expression;schedule?:'feature'|'tile'|'mixed';geometry_layout?:'auto'|'compact'|'compact_shared'|'compact_rows'|'csr';tile_edge?:32|64|128|256|512;window_policy?:'fixed'|'source_layout';output_mode?:'full'|'numeric';budget?:{working_bytes?:number;geometry_bytes?:number;tile_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number;max_contributions?:number;workers?:1} }
 export interface BatchRow {result_id:string;zone_id:string;zone_version:string;slice_id:string;time?:string|null;variable?:string|null;source_id?:string;grid_id?:string;mode?:string;bands:BandResult[];provenance?:BackendProvenance}
 export interface BatchCheckpoint {version:1;fingerprint:string;next_row:number;pins:({source_id:string;grid_id:string;index_build_id:string|null}|null)[]}
 export interface NativeNumericDescriptor {schema:'skarve_numeric_six_v1';mode:string;fingerprint:string;source_id:string;grid_id:string;slice_id:string;time:string|null;variable:string|null;statistics:Statistic[];bands:{band:number;unit:string|null}[]}
@@ -73,7 +73,7 @@ export interface BandResult {
   quantiles?:{probabilities:number[];values:(number|null)[]};weighted_quantiles?:{probabilities:number[];values:(number|null)[]};
   moment_diagnostics?:{rational_fallback?:boolean;weighted_rational_fallback?:boolean};
 }
-export interface MeasureResult { bands: BandResult[]; grid: Grid; source_id: string; mode: string; strategy?: string; timing_ms: Record<string,number>; plan?: unknown;provenance?:BackendProvenance }
+export interface MeasureResult { bands: BandResult[]; grid: Grid; source_id: string; mode: string; strategy?: string; timing_ms: Record<string,number>; plan?: unknown;provenance?:BackendProvenance; reprojected_from_crs?: string }
 export class RasterEngineError extends Error { code: string }
 export class RasterEngine {
   constructor(options?: { library?: string });
@@ -82,7 +82,7 @@ export class RasterEngine {
   bulkReduce(windows:BulkWindow[],options?:BulkOptions):Promise<BulkResult>;
   request(request: Record<string,unknown>, options?: CallOptions): Promise<any>;
   open(id: string, rasterOrPath: Raster|string, options?: CallOptions): Promise<any>;
-  compile(source: string, id: string, geometry: Geometry, crs: string, options?: CallOptions & { strategy?: 'direct'|'scanline'; debug_cells?: boolean }): Promise<any>;
+  compile(source: string, id: string, geometry: Geometry, crs: string, options?: CallOptions & { strategy?: 'direct'|'scanline'; debug_cells?: boolean; reproject?: boolean }): Promise<any>;
   measure(source: string, geometryOrPlan: Geometry|string, options?: MeasureOptions): Promise<MeasureResult>;
   prepare(source: string, options?: PrepareOptions): Promise<any>;
   prepareFile(path:string,index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy'}):Promise<any>;

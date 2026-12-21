@@ -1,0 +1,692 @@
+use gdal::{
+    DriverManager,
+    raster::{Buffer, RasterCreationOptions},
+    spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
+};
+use raster_engine::{
+    api::{CarveOptions, Skarve},
+    geometry::{normalize_geometry, wkb_bytes_to_geojson, wkb_to_value},
+    model::{Band, Grid, Raster},
+    session::{Session, request},
+    source::{BandMetadata, RasterMetadata, ReadMetrics, WindowSource},
+    spherical,
+};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool};
+
+fn push_u32(buf: &mut Vec<u8>, v: u32, le: bool) {
+    if le {
+        buf.extend_from_slice(&v.to_le_bytes());
+    } else {
+        buf.extend_from_slice(&v.to_be_bytes());
+    }
+}
+
+fn push_f64(buf: &mut Vec<u8>, v: f64, le: bool) {
+    if le {
+        buf.extend_from_slice(&v.to_le_bytes());
+    } else {
+        buf.extend_from_slice(&v.to_be_bytes());
+    }
+}
+
+fn encode_wkb_polygon(rings: &[&[[f64; 2]]], le: bool, srid: Option<u32>) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(if le { 1 } else { 0 });
+    let mut ty = 3u32;
+    if srid.is_some() {
+        ty |= 0x2000_0000;
+    }
+    push_u32(&mut out, ty, le);
+    if let Some(code) = srid {
+        push_u32(&mut out, code, le);
+    }
+    push_u32(&mut out, rings.len() as u32, le);
+    for ring in rings {
+        push_u32(&mut out, ring.len() as u32, le);
+        for &[x, y] in *ring {
+            push_f64(&mut out, x, le);
+            push_f64(&mut out, y, le);
+        }
+    }
+    out
+}
+
+fn encode_wkb_multipolygon(parts: &[Vec<&[[f64; 2]]>], le: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(if le { 1 } else { 0 });
+    push_u32(&mut out, 6u32, le);
+    push_u32(&mut out, parts.len() as u32, le);
+    for rings in parts {
+        out.extend_from_slice(&encode_wkb_polygon(rings, le, None));
+    }
+    out
+}
+
+fn write_projected_tiff(
+    path: &Path,
+    epsg: u32,
+    origin_x: f64,
+    origin_y: f64,
+    pixel_w: f64,
+    pixel_h: f64,
+    width: usize,
+    height: usize,
+) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let opts = RasterCreationOptions::from_iter(["TILED=YES", "BLOCKXSIZE=16", "BLOCKYSIZE=16"]);
+    let mut ds = driver
+        .create_with_band_type_with_options::<f32, _>(path, width, height, 1, &opts)
+        .unwrap();
+    ds.set_geo_transform(&[origin_x, pixel_w, 0.0, origin_y, 0.0, pixel_h])
+        .unwrap();
+    let sr = SpatialRef::from_epsg(epsg).unwrap();
+    ds.set_spatial_ref(&sr).unwrap();
+    let mut data = Vec::with_capacity(width * height);
+    for r in 0..height {
+        for c in 0..width {
+            data.push((r * width + c + 1) as f32);
+        }
+    }
+    let mut band = ds.rasterband(1).unwrap();
+    let mut buf = Buffer::new((width, height), data);
+    band.write((0, 0), (width, height), &mut buf).unwrap();
+    ds.flush_cache().unwrap();
+}
+
+fn manual_reproject_ring(ring: &[[f64; 2]], src_epsg: u32, dst_epsg: u32) -> Vec<[f64; 2]> {
+    let mut src = SpatialRef::from_epsg(src_epsg).unwrap();
+    let mut dst = SpatialRef::from_epsg(dst_epsg).unwrap();
+    src.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    dst.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let tr = CoordTransform::new(&src, &dst).unwrap();
+    let mut xs: Vec<f64> = ring.iter().map(|p| p[0]).collect();
+    let mut ys: Vec<f64> = ring.iter().map(|p| p[1]).collect();
+    let unique = xs.len() - 1;
+    tr.transform_coords(&mut xs[..unique], &mut ys[..unique], &mut [])
+        .unwrap();
+    xs[unique] = xs[0];
+    ys[unique] = ys[0];
+    xs.into_iter().zip(ys).map(|(x, y)| [x, y]).collect()
+}
+
+fn call_ok(session: &mut Session, req: Value) -> Value {
+    let resp = request(session, &req.to_string(), &AtomicBool::new(false));
+    let parsed: Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(parsed["ok"], true, "expected ok, got: {parsed}");
+    parsed["result"].clone()
+}
+
+fn call_err(session: &mut Session, req: Value) -> String {
+    let resp = request(session, &req.to_string(), &AtomicBool::new(false));
+    let parsed: Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(parsed["ok"], false, "expected error, got: {parsed}");
+    parsed["error"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn wkb_polygon_and_multipolygon_match_geojson_bit_for_bit() {
+    let dir = tempfile::tempdir().unwrap();
+    let tif = dir.path().join("grid.tif");
+    write_projected_tiff(&tif, 3857, 0.0, 160.0, 10.0, -10.0, 16, 16);
+
+    let outer = [
+        [15.0, 25.0],
+        [125.0, 25.0],
+        [125.0, 135.0],
+        [15.0, 135.0],
+        [15.0, 25.0],
+    ];
+    let hole = [
+        [45.0, 55.0],
+        [85.0, 55.0],
+        [85.0, 95.0],
+        [45.0, 95.0],
+        [45.0, 55.0],
+    ];
+    let geojson_poly = json!({
+        "type": "Polygon",
+        "coordinates": [outer, hole],
+    });
+    let wkb_le = wkb_to_value(&encode_wkb_polygon(&[&outer, &hole], true, None));
+    let wkb_be = wkb_to_value(&encode_wkb_polygon(&[&outer, &hole], false, None));
+    let ewkb_srid = wkb_to_value(&encode_wkb_polygon(&[&outer, &hole], true, Some(3857)));
+
+    let part_a = [
+        [12.0, 12.0],
+        [48.0, 12.0],
+        [48.0, 48.0],
+        [12.0, 48.0],
+        [12.0, 12.0],
+    ];
+    let part_b = [
+        [92.0, 92.0],
+        [138.0, 92.0],
+        [138.0, 138.0],
+        [92.0, 138.0],
+        [92.0, 92.0],
+    ];
+    let geojson_mp = json!({
+        "type": "MultiPolygon",
+        "coordinates": [[part_a], [part_b]],
+    });
+    let wkb_mp_le = wkb_to_value(&encode_wkb_multipolygon(
+        &[vec![&part_a], vec![&part_b]],
+        true,
+    ));
+    let wkb_mp_be = wkb_to_value(&encode_wkb_multipolygon(
+        &[vec![&part_a], vec![&part_b]],
+        false,
+    ));
+
+    let mut session = Session::default();
+    call_ok(
+        &mut session,
+        json!({"op": "register_source", "id": "src", "spec": {"location": tif.to_str().unwrap()}}),
+    );
+
+    let baseline = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "src", "geometry": geojson_poly, "crs": "EPSG:3857", "statistics": ["sum", "support", "mean", "min", "max", "count"]}),
+    );
+    for variant in [&wkb_le, &wkb_be, &ewkb_srid] {
+        let got = call_ok(
+            &mut session,
+            json!({"op": "measure_source", "source": "src", "geometry": variant, "crs": "EPSG:3857", "statistics": ["sum", "support", "mean", "min", "max", "count"]}),
+        );
+        assert_eq!(got["bands"], baseline["bands"]);
+    }
+
+    // Measure file and batch paths with WKB
+    let file_got = call_ok(
+        &mut session,
+        json!({"op": "measure_file", "path": tif.to_str().unwrap(), "geometry": wkb_le, "crs": "EPSG:3857", "statistics": ["sum", "support", "mean", "min", "max", "count"]}),
+    );
+    assert_eq!(file_got["bands"], baseline["bands"]);
+
+    // MultiPolygon equivalence via Skarve high-level Rust API
+    let mut sk = Skarve::new();
+    let mut src = sk.infuse(tif.to_str().unwrap()).unwrap();
+    let opts = CarveOptions {
+        metrics: ["sum", "support", "mean", "min", "max", "count"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..Default::default()
+    };
+    let mp_base = src.carve(&geojson_mp, &opts).unwrap();
+    let mp_le = src.carve(&wkb_mp_le, &opts).unwrap();
+    let mp_be = src.carve(&wkb_mp_be, &opts).unwrap();
+    assert_eq!(mp_le["bands"], mp_base["bands"]);
+    assert_eq!(mp_be["bands"], mp_base["bands"]);
+
+    // Batch cleave with mixed GeoJSON & WKB zones
+    call_ok(
+        &mut session,
+        json!({
+            "op": "start_job",
+            "id": "job-wkb",
+            "job": {
+                "crs": "EPSG:3857",
+                "zones": [
+                    {"id": "z-geo", "version": "1", "geometry": geojson_poly},
+                    {"id": "z-wkb", "version": "1", "geometry": wkb_le},
+                    {"id": "z-mp", "version": "1", "geometry": wkb_mp_be}
+                ],
+                "slices": [{"id": "s0", "source": "src"}],
+                "options": {"statistics": ["sum", "support", "mean", "min", "max", "count"]}
+            }
+        }),
+    );
+    let page = call_ok(
+        &mut session,
+        json!({"op": "next_job", "id": "job-wkb", "max_rows": 10}),
+    );
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["bands"], rows[1]["bands"]);
+    assert_eq!(rows[2]["bands"], mp_base["bands"]);
+    call_ok(&mut session, json!({"op": "close_job", "id": "job-wkb"}));
+}
+
+#[test]
+fn wkb_works_with_spherical_policy() {
+    struct TinyLonLat {
+        meta: RasterMetadata,
+        values: Vec<f64>,
+    }
+    impl WindowSource for TinyLonLat {
+        fn metadata(&self) -> &RasterMetadata {
+            &self.meta
+        }
+        fn verify_immutable(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn read_buffer_bound(&self, w: usize, h: usize, _: &[usize]) -> anyhow::Result<usize> {
+            Ok(w * h * 9)
+        }
+        fn read_selected_window_cancellable(
+            &self,
+            x: usize,
+            y: usize,
+            w: usize,
+            h: usize,
+            _: &[usize],
+            _: usize,
+            _: &AtomicBool,
+        ) -> anyhow::Result<(Raster, ReadMetrics)> {
+            let mut grid = self.meta.grid.clone();
+            grid.width = w;
+            grid.height = h;
+            grid.transform[0] += x as f64 * grid.transform[1];
+            grid.transform[3] += y as f64 * grid.transform[5];
+            let mut values = Vec::with_capacity(w * h);
+            for r in 0..h {
+                for c in 0..w {
+                    values.push(self.values[(y + r) * self.meta.grid.width + (x + c)]);
+                }
+            }
+            Ok((
+                Raster {
+                    source_id: self.meta.source_id.clone(),
+                    grid,
+                    bands: vec![Band {
+                        values,
+                        valid: vec![true; w * h],
+                        unit: None,
+                    }],
+                },
+                ReadMetrics::default(),
+            ))
+        }
+    }
+
+    let src = TinyLonLat {
+        meta: RasterMetadata {
+            grid: Grid {
+                width: 4,
+                height: 4,
+                transform: [2.0, 0.25, 0.0, 51.0, 0.0, -0.25],
+                crs: "EPSG:4326".into(),
+            },
+            source_id: "spherical-wkb".into(),
+            bands: vec![BandMetadata {
+                data_type: "Float64".into(),
+                nodata: None,
+                scale: 1.0,
+                offset: 0.0,
+                unit: None,
+                block_size: (4, 4),
+            }],
+        },
+        values: (1..=16).map(|v| v as f64).collect(),
+    };
+    let ring = [
+        [2.1, 50.1],
+        [2.9, 50.1],
+        [2.9, 50.9],
+        [2.1, 50.9],
+        [2.1, 50.1],
+    ];
+    let geojson = json!({"type": "Polygon", "coordinates": [ring]});
+    let wkb = wkb_to_value(&encode_wkb_polygon(&[&ring], true, None));
+    let cancel = AtomicBool::new(false);
+    let r_geo = spherical::measure(&src, &geojson, None, None, 1 << 20, &cancel).unwrap();
+    let r_wkb = spherical::measure(&src, &wkb, None, None, 1 << 20, &cancel).unwrap();
+    assert_eq!(r_geo["policy_identity"], r_wkb["policy_identity"]);
+    assert_eq!(
+        r_geo["mass"].as_f64().unwrap().to_bits(),
+        r_wkb["mass"].as_f64().unwrap().to_bits()
+    );
+    assert_eq!(
+        r_geo["validPixelEquivalent"].as_f64().unwrap().to_bits(),
+        r_wkb["validPixelEquivalent"].as_f64().unwrap().to_bits()
+    );
+}
+
+#[test]
+fn wkb_rejects_invalid_or_unsupported_inputs() {
+    let cancel = AtomicBool::new(false);
+    let ring = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ];
+
+    // Empty
+    assert!(wkb_bytes_to_geojson(&[], &cancel).is_err());
+
+    // Invalid byte order
+    let mut bad_order = encode_wkb_polygon(&[&ring], true, None);
+    bad_order[0] = 2;
+    assert!(wkb_bytes_to_geojson(&bad_order, &cancel).is_err());
+
+    // Point (type 1)
+    let mut point = vec![1u8];
+    push_u32(&mut point, 1, true);
+    push_f64(&mut point, 1.0, true);
+    push_f64(&mut point, 2.0, true);
+    assert!(wkb_bytes_to_geojson(&point, &cancel).is_err());
+
+    // 3D EWKB Z flag
+    let mut poly_z = encode_wkb_polygon(&[&ring], true, None);
+    poly_z[1..5].copy_from_slice(&(3u32 | 0x8000_0000).to_le_bytes());
+    assert!(wkb_bytes_to_geojson(&poly_z, &cancel).is_err());
+
+    // ISO 3D PolygonZ (1003)
+    let mut iso_z = encode_wkb_polygon(&[&ring], true, None);
+    iso_z[1..5].copy_from_slice(&1003u32.to_le_bytes());
+    assert!(wkb_bytes_to_geojson(&iso_z, &cancel).is_err());
+
+    // Truncated payload
+    let valid = encode_wkb_polygon(&[&ring], true, None);
+    assert!(wkb_bytes_to_geojson(&valid[..valid.len() - 4], &cancel).is_err());
+
+    // Trailing bytes
+    let mut trailing = valid.clone();
+    trailing.push(0x00);
+    assert!(wkb_bytes_to_geojson(&trailing, &cancel).is_err());
+
+    // Unclosed ring
+    let unclosed = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    assert!(wkb_bytes_to_geojson(&encode_wkb_polygon(&[&unclosed], true, None), &cancel).is_err());
+
+    // Nonfinite coordinate
+    let nan_ring = [
+        [0.0, 0.0],
+        [f64::NAN, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ];
+    assert!(wkb_bytes_to_geojson(&encode_wkb_polygon(&[&nan_ring], true, None), &cancel).is_err());
+
+    // Unknown field in JSON WKB envelope
+    let bad_env = json!({"type": "WKB", "hex": wkb_to_value(&valid)["hex"], "srid": 4326});
+    assert!(normalize_geometry(&bad_env, &cancel).is_err());
+
+    // Odd-length / bad hex
+    assert!(normalize_geometry(&json!({"type": "WKB", "hex": "010"}), &cancel).is_err());
+    assert!(normalize_geometry(&json!({"type": "WKB", "hex": "zz"}), &cancel).is_err());
+}
+
+#[test]
+fn opt_in_crs_reprojection_matches_preprojected_bit_for_bit_across_apis() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // EPSG:3857 raster around Brussels (~4.35E, 50.85N => ~484_000 E, ~6_595_000 N)
+    let tif_3857 = dir.path().join("brussels_3857.tif");
+    write_projected_tiff(
+        &tif_3857,
+        3857,
+        450_000.0,
+        6_650_000.0,
+        5_000.0,
+        -5_000.0,
+        20,
+        20,
+    );
+
+    // EPSG:32631 (UTM 31N) raster around Brussels (~595_000 E, ~5_634_000 N)
+    let tif_utm = dir.path().join("brussels_utm31n.tif");
+    write_projected_tiff(
+        &tif_utm,
+        32631,
+        560_000.0,
+        5_680_000.0,
+        4_000.0,
+        -4_000.0,
+        20,
+        20,
+    );
+
+    // Polygon in EPSG:4326 with an interior hole
+    let outer_4326 = [
+        [4.20, 50.70],
+        [4.60, 50.70],
+        [4.60, 51.00],
+        [4.20, 51.00],
+        [4.20, 50.70],
+    ];
+    let hole_4326 = [
+        [4.32, 50.80],
+        [4.46, 50.80],
+        [4.46, 50.90],
+        [4.32, 50.90],
+        [4.32, 50.80],
+    ];
+    let poly_4326 = json!({"type": "Polygon", "coordinates": [outer_4326, hole_4326]});
+    let wkb_4326_bytes = encode_wkb_polygon(&[&outer_4326, &hole_4326], true, Some(4326));
+    let wkb_4326 = wkb_to_value(&wkb_4326_bytes);
+
+    let outer_3857 = manual_reproject_ring(&outer_4326, 4326, 3857);
+    let hole_3857 = manual_reproject_ring(&hole_4326, 4326, 3857);
+    let poly_3857 = json!({"type": "Polygon", "coordinates": [outer_3857, hole_3857]});
+
+    let outer_utm = manual_reproject_ring(&outer_4326, 4326, 32631);
+    let hole_utm = manual_reproject_ring(&hole_4326, 4326, 32631);
+    let poly_utm = json!({"type": "Polygon", "coordinates": [outer_utm, hole_utm]});
+
+    let mut session = Session::default();
+    call_ok(
+        &mut session,
+        json!({"op": "register_source", "id": "s3857", "spec": {"location": tif_3857.to_str().unwrap()}}),
+    );
+    call_ok(
+        &mut session,
+        json!({"op": "register_source", "id": "sutm", "spec": {"location": tif_utm.to_str().unwrap()}}),
+    );
+
+    // 1. Default (no reproject) MUST reject CRS mismatch
+    let err = call_err(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_4326, "crs": "EPSG:4326"}),
+    );
+    assert!(err.contains("CRS"), "unexpected error: {err}");
+
+    let err_false = call_err(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_4326, "crs": "EPSG:4326", "reproject": false}),
+    );
+    assert!(err_false.contains("CRS"), "unexpected error: {err_false}");
+
+    // Non-boolean reproject rejected
+    let err_nonbool = call_err(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_4326, "crs": "EPSG:4326", "reproject": "yes"}),
+    );
+    assert!(
+        err_nonbool.contains("reproject"),
+        "unexpected error: {err_nonbool}"
+    );
+
+    // 2. Opt-in reprojection on EPSG:3857 matches pre-projected polygon bit-for-bit
+    let stats = ["sum", "support", "mean", "min", "max", "count"];
+    let ref_3857 = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_3857, "crs": "EPSG:3857", "statistics": stats}),
+    );
+    let got_3857_geo = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    let got_3857_wkb = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    assert_eq!(got_3857_geo["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(got_3857_wkb["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(got_3857_geo["bands"], ref_3857["bands"]);
+    assert_eq!(got_3857_wkb["bands"], ref_3857["bands"]);
+    assert!(ref_3857["bands"][0]["fractional_sum"].as_f64().unwrap() > 0.0);
+
+    // 3. Opt-in reprojection on UTM 31N (EPSG:32631) matches pre-projected polygon bit-for-bit
+    let ref_utm = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "sutm", "geometry": poly_utm, "crs": "EPSG:32631", "statistics": stats}),
+    );
+    let got_utm = call_ok(
+        &mut session,
+        json!({"op": "measure_source", "source": "sutm", "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    assert_eq!(got_utm["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(got_utm["bands"], ref_utm["bands"]);
+    assert!(ref_utm["bands"][0]["fractional_sum"].as_f64().unwrap() > 0.0);
+
+    // 4. Resident raster open + compile + measure(plan) + measure(geometry)
+    call_ok(
+        &mut session,
+        json!({"op": "open", "id": "r3857", "path": tif_3857.to_str().unwrap()}),
+    );
+    let compiled = call_ok(
+        &mut session,
+        json!({"op": "compile", "source": "r3857", "id": "p1", "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true}),
+    );
+    assert_eq!(compiled["reprojected_from_crs"], "EPSG:4326");
+    let from_plan = call_ok(
+        &mut session,
+        json!({"op": "measure", "source": "r3857", "plan": "p1", "statistics": stats}),
+    );
+    assert_eq!(from_plan["bands"], ref_3857["bands"]);
+    let from_geom = call_ok(
+        &mut session,
+        json!({"op": "measure", "source": "r3857", "geometry": poly_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    assert_eq!(from_geom["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(from_geom["bands"], ref_3857["bands"]);
+    // Mutually exclusive plan + reproject
+    let err_plan = call_err(
+        &mut session,
+        json!({"op": "measure", "source": "r3857", "plan": "p1", "reproject": true}),
+    );
+    assert!(err_plan.contains("plan"), "unexpected error: {err_plan}");
+
+    // 5. measure_file (direct AND persistent prepared index)
+    let index_dir = dir.path().join("idx_3857");
+    call_ok(
+        &mut session,
+        json!({"op": "prepare_file", "path": tif_3857.to_str().unwrap(), "index": index_dir.to_str().unwrap()}),
+    );
+    let mf_direct = call_ok(
+        &mut session,
+        json!({"op": "measure_file", "path": tif_3857.to_str().unwrap(), "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    let mf_indexed = call_ok(
+        &mut session,
+        json!({"op": "measure_file", "index": index_dir.to_str().unwrap(), "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
+    );
+    assert_eq!(mf_direct["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(mf_indexed["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(mf_direct["bands"], ref_3857["bands"]);
+    assert_eq!(mf_indexed["bands"], ref_3857["bands"]);
+
+    // 6. Batch job with reproject: true
+    call_ok(
+        &mut session,
+        json!({
+            "op": "start_job",
+            "id": "job-reproj",
+            "job": {
+                "crs": "EPSG:4326",
+                "reproject": true,
+                "zones": [
+                    {"id": "z-geo", "version": "1", "geometry": poly_4326},
+                    {"id": "z-wkb", "version": "1", "geometry": wkb_4326}
+                ],
+                "slices": [{"id": "s0", "source": "s3857"}],
+                "options": {"statistics": stats}
+            }
+        }),
+    );
+    let page = call_ok(
+        &mut session,
+        json!({"op": "next_job", "id": "job-reproj", "max_rows": 10}),
+    );
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["bands"], ref_3857["bands"]);
+    assert_eq!(rows[1]["bands"], ref_3857["bands"]);
+    call_ok(&mut session, json!({"op": "close_job", "id": "job-reproj"}));
+
+    // 7. Invalid CRS with reproject: true fails closed cleanly
+    let bad_crs_err = call_err(
+        &mut session,
+        json!({"op": "measure_source", "source": "s3857", "geometry": poly_4326, "crs": "LOCAL_UNKNOWN", "reproject": true}),
+    );
+    assert!(
+        bad_crs_err.contains("CRS") || bad_crs_err.contains("reprojection"),
+        "unexpected error: {bad_crs_err}"
+    );
+
+    // 8. Rust API Source::carve requires explicit crs when reproject == true
+    let mut sk = Skarve::new();
+    let mut s = sk.infuse(tif_3857.to_str().unwrap()).unwrap();
+    let bad_opts = CarveOptions {
+        reproject: true,
+        ..Default::default()
+    };
+    assert!(s.carve(&poly_4326, &bad_opts).is_err());
+
+    let ok_opts = CarveOptions {
+        crs: Some("EPSG:4326".into()),
+        reproject: true,
+        metrics: stats.map(str::to_owned).to_vec(),
+        ..Default::default()
+    };
+    let rust_res = s.carve(&wkb_4326, &ok_opts).unwrap();
+    assert_eq!(rust_res["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(rust_res["bands"], ref_3857["bands"]);
+
+    // 9. CLI end-to-end with raw .wkb file and --reproject
+    let wkb_file = dir.path().join("zone_4326.wkb");
+    fs::write(&wkb_file, &wkb_4326_bytes).unwrap();
+    let bin = env!("CARGO_BIN_EXE_raster-engine");
+
+    // Without --reproject must fail
+    let fail_out = Command::new(bin)
+        .args([
+            "carve",
+            tif_3857.to_str().unwrap(),
+            wkb_file.to_str().unwrap(),
+            "--crs",
+            "EPSG:4326",
+            "--bands",
+            "0",
+            "--metrics",
+            "sum,support,mean,min,max,count",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !fail_out.status.success(),
+        "expected CLI failure without --reproject"
+    );
+
+    // With --reproject must succeed and match ref_3857 bit-for-bit
+    let ok_out = Command::new(bin)
+        .args([
+            "carve",
+            tif_3857.to_str().unwrap(),
+            wkb_file.to_str().unwrap(),
+            "--crs",
+            "EPSG:4326",
+            "--reproject",
+            "--bands",
+            "0",
+            "--metrics",
+            "sum,support,mean,min,max,count",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok_out.status.success(),
+        "CLI carve --reproject failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&ok_out.stdout),
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let cli_json: Value = serde_json::from_slice(&ok_out.stdout).unwrap();
+    assert_eq!(cli_json["ok"], true);
+    assert_eq!(cli_json["result"]["reprojected_from_crs"], "EPSG:4326");
+    assert_eq!(cli_json["result"]["bands"], ref_3857["bands"]);
+}

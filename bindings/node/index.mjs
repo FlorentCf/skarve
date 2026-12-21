@@ -46,6 +46,26 @@ function resolveLibrary(explicit) {
   return candidate;
 }
 
+function normalizeGeometry(geometry) {
+  if (geometry instanceof Uint8Array) {
+    return { type: 'WKB', hex: Buffer.from(geometry.buffer, geometry.byteOffset, geometry.byteLength).toString('hex') };
+  }
+  return geometry;
+}
+
+function normalizeJob(job) {
+  if (!job || !Array.isArray(job.zones)) return job;
+  let changed = false;
+  const zones = job.zones.map(zone => {
+    if (zone && zone.geometry instanceof Uint8Array) {
+      changed = true;
+      return { ...zone, geometry: normalizeGeometry(zone.geometry) };
+    }
+    return zone;
+  });
+  return changed ? { ...job, zones } : job;
+}
+
 /** Persistent native session. One active request per session; no hidden queue. */
 export class RasterEngine {
   #api; #handle; #pending = null; #closed = false; #closing = null; #cancelRequest = null;
@@ -174,11 +194,11 @@ export class RasterEngine {
   }
   compile(source, id, geometry, crs, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'compile', source, id, geometry, crs }, { signal });
+    return this.request({ ...nativeOptions, op: 'compile', source, id, geometry: normalizeGeometry(geometry), crs }, { signal });
   }
   measure(source, geometryOrPlan, options = {}) {
     const { signal, ...nativeOptions } = options;
-    const selection = typeof geometryOrPlan === 'string' ? { plan: geometryOrPlan } : { geometry: geometryOrPlan };
+    const selection = typeof geometryOrPlan === 'string' ? { plan: geometryOrPlan } : { geometry: normalizeGeometry(geometryOrPlan) };
     return this.request({ ...nativeOptions, ...selection, op: 'measure', source }, { signal });
   }
   prepare(source, options = {}) {
@@ -191,7 +211,7 @@ export class RasterEngine {
   }
   measureFile(geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_file', geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_file', geometry: normalizeGeometry(geometry) }, { signal });
   }
   registerFile(id, path, options) { return this.request({ op: 'register_file', id, path }, options); }
   async registerSource(id, spec, options) { const result = await this.request({ op: 'register_source', id, spec }, options); this.#readerMetadata.set(id, structuredClone(result.rawMetadata)); return result; }
@@ -238,7 +258,7 @@ export class RasterEngine {
   }
   measureSource(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_source', source, geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_source', source, geometry: normalizeGeometry(geometry) }, { signal });
   }
   sumSelectedSource(source, request, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -259,7 +279,7 @@ export class RasterEngine {
   closeIndex(id, options) { return this.request({ op: 'close_index', id }, options); }
   measureSpherical(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_spherical', source, geometry, mode: 'spherical_lonlat_straight_v1' }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_spherical', source, geometry: normalizeGeometry(geometry), mode: 'spherical_lonlat_straight_v1' }, { signal });
   }
   prepareSource(source, index, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -267,7 +287,7 @@ export class RasterEngine {
   }
   async *batchPages(job, { id = 'batch', maxRows = 128, checkpoint, checkpointInterval = 1, signal } = {}) {
     if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 1) throw new RangeError('checkpointInterval must be a positive safe integer');
-    await this.request({ op: 'start_job', id, job, ...(checkpoint ? { checkpoint } : {}) }, { signal });
+    await this.request({ op: 'start_job', id, job: normalizeJob(job), ...(checkpoint ? { checkpoint } : {}) }, { signal });
     try {
       let pageNumber = 0;
       while (true) {
@@ -294,7 +314,7 @@ export class RasterEngine {
   configureFileCache(bytes, options) { return this.request({ op: 'configure_file_cache', bytes }, options); }
   measureRegisteredFile(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_registered_file', source, geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_registered_file', source, geometry: normalizeGeometry(geometry) }, { signal });
   }
   clearFileCache(options) { return this.request({ op: 'clear_file_cache' }, options); }
   closeFile(source, options) { return this.request({ op: 'close_file', source }, options); }
@@ -341,6 +361,12 @@ export class Source {
   carve({ zone, metrics, ...options }) {
     this.assertOpen();
     if (zone === undefined) throw new TypeError('carve requires zone');
+    if (options.reproject !== undefined && typeof options.reproject !== 'boolean') {
+      throw new TypeError('reproject must be a boolean');
+    }
+    if (options.reproject && !options.crs) {
+      throw new TypeError('reproject: true requires an explicit crs');
+    }
     if (metrics !== undefined) {
       if (Object.hasOwn(options, 'statistics')) throw new TypeError('Use metrics or statistics, not both');
       options.statistics = metrics;

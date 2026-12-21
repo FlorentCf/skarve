@@ -1,9 +1,12 @@
 # Supported scope and limitations
 
-- Qualified artifacts: Ubuntu 24.04, Linux x86-64, system GDAL 3.8.4. These are
-  not manylinux wheels. Windows/macOS binaries and other hardware are unqualified.
-- Supported grids are axis-aligned, north-up and queried without reprojection or
-  resampling. The polygon must already use the declared source CRS.
+- Supported platforms: Linux, macOS, and Windows with GDAL 3.8+ (`libdeflate`
+  acceleration is optional and auto-detected on Linux with pure-Rust `miniz_oxide`
+  fallback everywhere else).
+- Supported grids are axis-aligned, north-up, and queried without resampling.
+  Polygons accept GeoJSON or 2D WKB/EWKB and default to strict native-grid CRS
+  matching; pass explicit `reproject=true` (with an explicit input CRS) to opt
+  into GDAL/PROJ polygon reprojection into the raster's native CRS.
 - Local GeoTIFF, the explicit bounded HTTP COG contract, and the selected CF
   scientific-grid envelope are reader contracts, not every format GDAL can open.
   See the precise [capability manifest](capability-manifest.json).

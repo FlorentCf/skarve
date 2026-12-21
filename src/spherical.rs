@@ -381,6 +381,8 @@ pub fn measure(
             "spherical build identity requires an index"
         );
     }
+    let normalized = crate::geometry::normalize_geometry(input, cancel)?;
+    let input = normalized.as_ref();
     let edge = index.as_ref().map_or(256, |i| i.header().tile_edge);
     let plan = coverage::compile_with_budget(
         grid,

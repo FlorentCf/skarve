@@ -119,22 +119,37 @@ class Source:
         return await self.engine.call_async(dict(op="measure_ordered_source", source=self.id,
                                                  request=request, numerical_policy=numerical_policy))
 
-    def carve(self, zone, *, bands=None, metrics=None, backend=None, crs=None, **options):
-        """Query a zone already in this source's CRS; no reprojection is implied.
+    def carve(self, zone, *, bands=None, metrics=None, backend=None, crs=None, reproject=False, **options):
+        """Query a zone on this source; defaults to source CRS with no implicit reprojection.
 
-        Band indices address the registered source mapping. The native engine
-        validates backend eligibility and returns the executed policy/provenance.
+        Pass ``crs=...`` with ``reproject=True`` to explicitly reproject the
+        input zone into the source's native CRS. Band indices address the
+        registered source mapping. The native engine validates backend
+        eligibility and returns the executed policy/provenance.
         """
         self._ensure_open()
-        return self.measure(zone, self._carve_crs(crs),
-                            **_carve_options(bands, metrics, backend, options))
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        if reproject and crs is None:
+            raise ValueError("reproject=True requires an explicit crs for the input zone")
+        opts = _carve_options(bands, metrics, backend, options)
+        if reproject:
+            opts["reproject"] = True
+        return self.measure(zone, self._carve_crs(crs), **opts)
 
-    async def carve_async(self, zone, *, bands=None, metrics=None, backend=None, crs=None, **options):
+    async def carve_async(self, zone, *, bands=None, metrics=None, backend=None, crs=None, reproject=False, **options):
         """Off-thread carve; cancellation drains native work before returning."""
         self._ensure_open()
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        if reproject and crs is None:
+            raise ValueError("reproject=True requires an explicit crs for the input zone")
+        opts = _carve_options(bands, metrics, backend, options)
+        if reproject:
+            opts["reproject"] = True
         return await self.engine.call_async(dict(
-            op="measure_source", source=self.id, geometry=zone, crs=self._carve_crs(crs),
-            **_carve_options(bands, metrics, backend, options)))
+            op="measure_source", source=self.id, geometry=_normalize_geometry(zone),
+            crs=self._carve_crs(crs), **opts))
 
     def _carve_crs(self, crs):
         if crs is not None:
@@ -348,11 +363,11 @@ class Engine:
     def open_raster(self, source, *, id="r"):
         return self.call({"op": "open", "id": id, **({"raster": source} if isinstance(source, dict) else {"path": str(source)})})
 
-    def compile_polygon(self, geometry, crs, *, source="r", id="p"):
-        return self.call(dict(op="compile", source=source, id=id, geometry=geometry, crs=crs))
+    def compile_polygon(self, geometry, crs, *, source="r", id="p", **options):
+        return self.call(dict(op="compile", source=source, id=id, geometry=_normalize_geometry(geometry), crs=crs, **options))
 
     def measure(self, geometry=None, *, source="r", crs=None, plan=None, **options):
-        selection = {"plan": plan} if plan is not None else {"geometry": geometry, "crs": crs}
+        selection = {"plan": plan} if plan is not None else {"geometry": _normalize_geometry(geometry), "crs": crs}
         return self.call(dict(op="measure", source=source, **selection, **options))
 
     def prepare(self, source="r", **options):
@@ -384,7 +399,7 @@ class Engine:
         return self.call(dict(op="close_source", source=source))
 
     def measure_source(self, geometry, crs, *, source="source", **options):
-        return self.call(dict(op="measure_source", source=source, geometry=geometry, crs=crs, **options))
+        return self.call(dict(op="measure_source", source=source, geometry=_normalize_geometry(geometry), crs=crs, **options))
 
     def sum_selected_source(self, request, *, source="source", numerical_policy):
         return self.call(dict(op="measure_ordered_source", source=source, request=request,
@@ -421,7 +436,7 @@ class Engine:
 
     def measure_spherical(self, geometry, *, source="source", **options):
         """Explicit spherical lon/lat surface-area policy, separate from ordinary planar measure."""
-        return self.call(dict(op="measure_spherical", source=source, geometry=geometry,
+        return self.call(dict(op="measure_spherical", source=source, geometry=_normalize_geometry(geometry),
                               mode="spherical_lonlat_straight_v1", **options))
 
     def prepare_source(self, index, *, source="source", **options):
@@ -457,7 +472,7 @@ class Engine:
         """
         if isinstance(checkpoint_interval, bool) or not isinstance(checkpoint_interval, int) or checkpoint_interval < 1:
             raise ValueError("checkpoint_interval must be a positive integer")
-        request=dict(op="start_job", id=id, job=job)
+        request=dict(op="start_job", id=id, job=_normalize_job(job))
         if checkpoint is not None:
             request["checkpoint"]=checkpoint
         self.call(request)
@@ -486,7 +501,7 @@ class Engine:
         return self.batch_pages(_cleave_job(job), **options)
 
     def measure_file(self, geometry, crs, *, path=None, index=None, **options):
-        request=dict(op="measure_file", geometry=geometry, crs=crs, **options)
+        request=dict(op="measure_file", geometry=_normalize_geometry(geometry), crs=crs, **options)
         if path is not None:
             request["path"]=str(path)
         if index is not None:
@@ -498,6 +513,41 @@ class Engine:
 
     def __exit__(self, *_):
         self.close()
+
+
+def _normalize_geometry(geometry):
+    """Accept GeoJSON dicts, raw WKB bytes, or Shapely/GeoPandas geometry objects."""
+    if isinstance(geometry, dict) or geometry is None:
+        return geometry
+    if isinstance(geometry, (bytes, bytearray, memoryview)):
+        return {"type": "WKB", "hex": bytes(geometry).hex()}
+    wkb = getattr(geometry, "wkb", None)
+    if isinstance(wkb, (bytes, bytearray, memoryview)):
+        return {"type": "WKB", "hex": bytes(wkb).hex()}
+    geo = getattr(geometry, "__geo_interface__", None)
+    if isinstance(geo, dict):
+        return geo
+    return geometry
+
+
+def _normalize_job(job):
+    if not isinstance(job, dict):
+        return job
+    zones = job.get("zones")
+    if not isinstance(zones, list):
+        return job
+    normalized_zones = None
+    for idx, zone in enumerate(zones):
+        if isinstance(zone, dict) and "geometry" in zone:
+            geom = zone["geometry"]
+            norm = _normalize_geometry(geom)
+            if norm is not geom:
+                if normalized_zones is None:
+                    normalized_zones = list(zones)
+                normalized_zones[idx] = {**zone, "geometry": norm}
+    if normalized_zones is None:
+        return job
+    return {**job, "zones": normalized_zones}
 
 
 def _carve_options(bands, metrics, backend, options):

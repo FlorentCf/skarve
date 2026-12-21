@@ -7,7 +7,9 @@ cells in their shared coordinate system. Each cell contributes its covered area
 divided by its native cell area. A center test, all-touched selection or an
 overview value is a different definition. Holes subtract area and disjoint
 MultiPolygon components contribute independently under the validated geometry
-contract. The engine does not repair invalid geometry or reproject coordinates.
+contract. The engine does not repair invalid geometry or implicitly reproject
+coordinates (explicit polygon reprojection into the raster's native CRS is
+opt-in via `reproject=true`).
 
 Raw NoData and masks exclude a value before scale and offset. Supported finite
 signed values, including zero, are retained. A band's fractional sum is the sum

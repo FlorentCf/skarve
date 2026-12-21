@@ -13,7 +13,10 @@ try {
 
 The installed package includes [TypeScript declarations](../bindings/node/index.d.ts).
 The default export, `Skarve`, `RasterEngine` and `Engine` are the same class.
-Polygons must already use the source CRS; an explicit `crs` asserts a match.
+Polygons accept GeoJSON objects, `{ type: 'WKB', hex }`, or raw 2D WKB
+`Uint8Array`/`Buffer` values. By default coordinates must match the source CRS;
+pass `crs` with `reproject: true` to explicitly reproject the polygon into the
+source's native CRS.
 
 Native calls use asynchronous FFI, including optional C++ backend work. They do
 not run a long geometry operation on Node's event loop. Await each request:
