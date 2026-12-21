@@ -1,0 +1,150 @@
+name: SOTA Zonal Statistics Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      intensity:
+        description: Benchmark intensity (quick ~10m, standard ~25-35m)
+        type: choice
+        default: standard
+        options:
+          - standard
+          - quick
+      filter:
+        description: Optional substring filter on bench_id (empty = full suite)
+        type: string
+        default: ''
+  push:
+    branches:
+      - 'bench/**'
+    paths:
+      - 'benchmarks/sota/**'
+      - '.github/workflows/benchmark-sota.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-sota-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sota-ubuntu-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      GDAL_NUM_THREADS: '1'
+      GDAL_CACHEMAX: '64'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+
+      - name: Check runner disk space and hardware
+        run: |
+          df -h
+          lscpu | head -n 25
+          free -h
+
+      - name: Build Skarve release binary against system GDAL 3.8 + libdeflate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgdal-dev gdal-data libdeflate-dev
+          cargo build --locked --release -j 2
+          ./target/release/raster-engine --version
+          PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
+
+      - name: Install isolated competitor environment (GDAL 3.12+, GEOS 3.14+, exactextract, rasterstats, R terra)
+        run: |
+          mkdir -p /tmp/mamba
+          curl -fsSL https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C /tmp/mamba bin/micromamba
+          /tmp/mamba/bin/micromamba create -y -p /tmp/bench-env --override-channels -c conda-forge \
+            python=3.12 \
+            "gdal>=3.12" "libgdal>=3.12" "geos>=3.14" \
+            rasterio shapely pyproj numpy rasterstats \
+            r-base r-terra r-jsonlite
+          /tmp/bench-env/bin/pip install --no-cache-dir exactextract
+          /tmp/bench-env/bin/gdal --version
+          /tmp/bench-env/bin/gdal raster zonal-stats --help | head -n 25
+          /tmp/bench-env/bin/python -c "import exactextract, rasterio, rasterstats, shapely; from osgeo import gdal; print('GDAL:', gdal.__version__, 'GEOS:', shapely.geos_version_string, 'exactextract:', exactextract.__version__)"
+          /tmp/bench-env/bin/Rscript -e "library(terra); cat('terra:', as.character(packageVersion('terra')), '\n')"
+
+      - name: Acquire real public datasets and build deterministic polygon workloads
+        run: |
+          export PATH="/tmp/bench-env/bin:$PATH"
+          export LD_LIBRARY_PATH="/tmp/bench-env/lib"
+          export GDAL_DATA="/tmp/bench-env/share/gdal"
+          export PROJ_DATA="/tmp/bench-env/share/proj"
+          /tmp/bench-env/bin/python benchmarks/sota/acquire_data.py \
+            --work /tmp/skarve-sota-work \
+            --out scratch/sota-out
+          df -h /tmp
+
+      - name: Compile optional SKV snapshots and measure compile cost
+        run: |
+          PYTHONPATH=bindings/python python3 benchmarks/sota/prepare_skv.py \
+            --work /tmp/skarve-sota-work \
+            --out scratch/sota-out \
+            --skarve-python "$(which python3)"
+          df -h /tmp
+
+      - name: Run mandatory numerical correctness gate (oracle + real datasets)
+        run: |
+          python3 benchmarks/sota/correctness.py \
+            --work /tmp/skarve-sota-work \
+            --out scratch/sota-out \
+            --skarve-python "$(which python3)" \
+            --competitor-python /tmp/bench-env/bin/python \
+            --competitor-gdal /tmp/bench-env/bin/gdal \
+            --competitor-rscript /tmp/bench-env/bin/Rscript
+
+      - name: Execute randomized paired SOTA benchmarks (Categories A-H)
+        env:
+          BENCH_INTENSITY: ${{ inputs.intensity || 'standard' }}
+          BENCH_FILTER: ${{ inputs.filter || '' }}
+        run: |
+          ARGS=(
+            --work /tmp/skarve-sota-work
+            --out scratch/sota-out
+            --intensity "$BENCH_INTENSITY"
+            --skarve-python "$(which python3)"
+            --competitor-python /tmp/bench-env/bin/python
+            --competitor-gdal /tmp/bench-env/bin/gdal
+            --competitor-rscript /tmp/bench-env/bin/Rscript
+          )
+          if [ -n "$BENCH_FILTER" ]; then
+            ARGS+=(--filter "$BENCH_FILTER")
+          fi
+          python3 benchmarks/sota/run_sota.py "${ARGS[@]}"
+
+      - name: Analyze results and generate REPORT.md + interactive dashboard.html
+        if: always()
+        run: |
+          if [ -f scratch/sota-out/raw_results.jsonl ]; then
+            python3 benchmarks/sota/analyze_and_report.py --out scratch/sota-out
+            head -n 120 scratch/sota-out/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload compact benchmark results, scientific report, and dashboard
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: skarve-sota-benchmark-results
+          path: |
+            scratch/sota-out/host_info.json
+            scratch/sota-out/dataset_manifest.json
+            scratch/sota-out/skv_preparation.json
+            scratch/sota-out/correctness.json
+            scratch/sota-out/raw_results.jsonl
+            scratch/sota-out/summary.json
+            scratch/sota-out/summary.csv
+            scratch/sota-out/REPORT.md
+            scratch/sota-out/dashboard.html
+          retention-days: 7
