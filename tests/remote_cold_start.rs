@@ -68,6 +68,7 @@ impl MockRangeServer {
             while !stop_w.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut conn, _)) => {
+                        let _ = conn.set_nonblocking(false);
                         let _ = conn.set_nodelay(true);
                         let bytes = bytes.clone();
                         let etag_w = etag_w.clone();

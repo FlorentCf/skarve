@@ -215,6 +215,7 @@ impl Server {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();

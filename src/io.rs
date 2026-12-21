@@ -1371,6 +1371,7 @@ fn serve_connection(
     shared: &Arc<Mutex<RangeSource>>,
     path: &str,
 ) -> Result<()> {
+    connection.set_nonblocking(false)?;
     connection.set_read_timeout(Some(Duration::from_secs(3)))?;
     connection.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut bytes = Vec::new();
@@ -2316,15 +2317,34 @@ mod range_prefetch_tests {
                         }
                         Err(e) => panic!("{e}"),
                     };
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(Duration::from_secs(3)))
                         .unwrap();
                     let mut request = Vec::new();
+                    let mut closed = false;
                     while !request.ends_with(b"\r\n\r\n") {
                         let mut byte = [0];
-                        stream.read_exact(&mut byte).unwrap();
+                        match stream.read_exact(&mut byte) {
+                            Ok(()) => {}
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::UnexpectedEof
+                                        | std::io::ErrorKind::ConnectionReset
+                                        | std::io::ErrorKind::ConnectionAborted
+                                ) =>
+                            {
+                                closed = true;
+                                break;
+                            }
+                            Err(e) => panic!("{e}"),
+                        }
                         request.push(byte[0]);
                         assert!(request.len() <= 8192);
+                    }
+                    if closed {
+                        continue;
                     }
                     let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
                     assert!(request.starts_with("get "));
@@ -2339,13 +2359,13 @@ mod range_prefetch_tests {
                     let length = end - offset + 1;
                     thread_ranges.lock().unwrap().push((offset, length));
                     if fail_at == Some(offset) {
-                        stream.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length:0\r\nConnection:close\r\n\r\n").unwrap();
+                        let _ = stream.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length:0\r\nConnection:close\r\n\r\n");
                     } else {
                         let response = format!(
                             "HTTP/1.1 206 Partial Content\r\nContent-Length:{length}\r\nContent-Range:bytes {offset}-{end}/4096\r\nETag:\"fixed\"\r\nConnection:close\r\n\r\n"
                         );
-                        stream.write_all(response.as_bytes()).unwrap();
-                        stream.write_all(&bytes(offset, length)).unwrap();
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(&bytes(offset, length));
                     }
                 }
             });
@@ -2360,7 +2380,12 @@ mod range_prefetch_tests {
     impl Drop for Server {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Relaxed);
-            self.thread.take().unwrap().join().unwrap();
+            if let Some(handle) = self.thread.take() {
+                let res = handle.join();
+                if !std::thread::panicking() {
+                    res.unwrap();
+                }
+            }
         }
     }
 
@@ -2376,6 +2401,7 @@ mod range_prefetch_tests {
                 loop {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
                             stream
                                 .set_read_timeout(Some(Duration::from_secs(3)))
                                 .unwrap();
@@ -2446,6 +2472,7 @@ mod range_prefetch_tests {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
@@ -2499,6 +2526,7 @@ mod range_prefetch_tests {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
@@ -2916,6 +2944,7 @@ mod range_prefetch_tests {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();

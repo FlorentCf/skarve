@@ -278,6 +278,13 @@ def main():
         node=stage/'node';node.mkdir()
         for name in ['index.mjs','bulk.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,node/name,source_hashes)
+        node_pkg=json.loads((node/'package.json').read_text())
+        koffi_version=node_pkg['dependencies']['koffi']
+        node_pkg['os']=['linux']
+        node_pkg['cpu']=['x64']
+        node_pkg['dependencies']={'koffi':koffi_version,'@koromix/koffi-linux-x64':koffi_version}
+        node_pkg['bundleDependencies']=['koffi','@koromix/koffi-linux-x64']
+        (node/'package.json').write_text(json.dumps(node_pkg,indent=2)+'\n')
         for name in ['koffi','@koromix/koffi-linux-x64']:shutil.copytree(ROOT/'bindings/node/node_modules'/name,node/'node_modules'/name)
         native_files(node/'native/linux-x64');run(['npm','pack','--offline','--ignore-scripts','--pack-destination',out],cwd=node)
         cli=stage/f'skarve-{VERSION}-linux-x86_64';(cli/'bin').mkdir(parents=True);(cli/'libexec').mkdir();shutil.copy2(binary,cli/'libexec/skarve-native');native_files(cli/'lib')

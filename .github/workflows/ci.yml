@@ -191,7 +191,7 @@ jobs:
         run: |
           cargo build --locked --release -j 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -j 2
+          cargo test --locked -j 2 -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test CLI, Python and Node bindings on Windows
         shell: pwsh
