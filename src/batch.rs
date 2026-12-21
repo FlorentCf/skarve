@@ -1190,7 +1190,11 @@ impl Job {
                         } else {
                             0
                         };
-                    if output_bands.len() > 20 {
+                    let adaptive_direct = self.spec.expression.is_none()
+                        && self.spec.mask.is_none()
+                        && options.weight_band.is_none();
+                    let mut split_direct = output_bands.len() > 20;
+                    if adaptive_direct {
                         while source
                             .read_buffer_bound(
                                 width,
@@ -1208,11 +1212,12 @@ impl Job {
                                 "batch tile allocation budget exceeded even for one band"
                             );
                             group_end -= 1;
+                            split_direct = true;
                         }
                     }
                     let output_group = &output_bands[group_start..group_end];
                     let group_read;
-                    let read_bands = if output_bands.len() <= 20 {
+                    let read_bands = if !split_direct {
                         &read_bands
                     } else {
                         group_read = output_group.to_vec();
@@ -2154,6 +2159,9 @@ impl WindowSource for BorrowedSource<'_> {
     fn boundary_prefetch_enabled(&self) -> bool {
         self.0.boundary_prefetch_enabled()
     }
+    fn boundary_prefetch_batch_size(&self, bands: &[usize]) -> usize {
+        self.0.boundary_prefetch_batch_size(bands)
+    }
     fn prefetch_boundary_windows(
         &self,
         windows: &[[usize; 4]],
@@ -2163,6 +2171,16 @@ impl WindowSource for BorrowedSource<'_> {
     ) -> Result<()> {
         self.0
             .prefetch_boundary_windows(windows, bands, max_bytes, cancel)
+    }
+    fn prefetch_boundary_wave(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
+        self.0
+            .prefetch_boundary_wave(windows, bands, max_bytes, cancel)
     }
     fn max_read_bands(&self) -> usize {
         self.0.max_read_bands()

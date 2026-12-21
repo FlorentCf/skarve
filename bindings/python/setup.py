@@ -46,6 +46,25 @@ class BuildWithNative(build_py):
                 env = os.environ.copy()
                 env["CARGO_TARGET_DIR"] = temporary
                 env.setdefault("CARGO_BUILD_JOBS", "2")
+                if sys.platform != "win32" and "GDAL_VERSION" not in env:
+                    gdal_cfg = shutil.which("gdal-config")
+                    if gdal_cfg:
+                        probe = subprocess.run(
+                            [gdal_cfg, "--version"],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        parts = probe.stdout.strip().split(".")
+                        if (
+                            probe.returncode == 0
+                            and len(parts) >= 2
+                            and parts[0].isdigit()
+                            and parts[1].isdigit()
+                            and int(parts[0]) == 3
+                            and int(parts[1]) > 12
+                        ):
+                            env["GDAL_VERSION"] = "3.12.0"
                 remap = f"--remap-path-prefix={sources[0].parent}=skarve"
                 env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
                 jobs = env["CARGO_BUILD_JOBS"]

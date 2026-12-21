@@ -1883,6 +1883,17 @@ impl WindowSource for SkvSource {
                 Store::Remote(source) if source.cache_byte_capacity() >= 4096
             )
     }
+    fn boundary_prefetch_batch_size(&self, bands: &[usize]) -> usize {
+        if !self.boundary_prefetch_enabled() {
+            return 2;
+        }
+        let per_leaf = if self.header.grouped() {
+            bands.len().div_ceil(self.header.band_group.max(1)).max(1)
+        } else {
+            bands.len().max(1)
+        };
+        (128 / per_leaf).clamp(2, 64)
+    }
     fn prefetch_boundary_windows(
         &self,
         windows: &[[usize; 4]],
@@ -1890,7 +1901,34 @@ impl WindowSource for SkvSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        self.prepare_boundary_pair(windows, bands, max_bytes, cancel)
+        self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
+        Ok(())
+    }
+    fn prefetch_boundary_wave(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
+        self.prepare_boundary_wave(windows, bands, max_bytes, cancel)
+    }
+    fn prepare_windows(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.boundary_read_ahead
+            && matches!(
+                &self.state.borrow().store,
+                Store::Remote(source) if source.cache_byte_capacity() >= 4096
+            )
+        {
+            self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
+        }
+        Ok(())
     }
     fn max_read_bands(&self) -> usize {
         64

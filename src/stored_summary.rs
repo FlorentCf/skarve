@@ -280,7 +280,7 @@ fn consume_boundary(
         while source.read_buffer_bound(width, height, &bands[group_start..group_end])? > READ_BYTES
         {
             ensure!(
-                bands.len() > 20 && group_end > group_start + 1,
+                group_end > group_start + 1,
                 "source summary boundary read exceeds query budget"
             );
             group_end -= 1;
@@ -328,6 +328,175 @@ fn consume_boundary(
             }
         }
         group_start = group_end;
+    }
+    Ok(())
+}
+
+enum WaveStep {
+    Inside { record: usize, bounds: [usize; 4] },
+    Boundary(usize),
+}
+
+fn wave_queue_bytes(cell_bytes: usize, leaf_count: usize, step_count: usize) -> usize {
+    cell_bytes
+        .saturating_add(leaf_count.saturating_mul(256))
+        .saturating_add(step_count.saturating_mul(64))
+        .saturating_add(BOUNDARY_QUEUE_METADATA_BYTES)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn consume_inside(
+    provider: &dyn StoredSummarySource,
+    layout: &SummaryLayout,
+    bands: &[usize],
+    record: usize,
+    bounds: [usize; 4],
+    cancel: &AtomicBool,
+    accumulators: &mut [crate::aggregate::Acc],
+    selected: &mut Sum,
+    intersecting: &mut usize,
+    summary_reads: &mut usize,
+    full: &mut usize,
+    nodes: &mut usize,
+) -> Result<()> {
+    let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+    for (gi, group) in bands.chunks(20).enumerate() {
+        ensure!(
+            provider.summary_read_buffer_bound(group)? <= BOUNDARY_READ_BYTES,
+            "source summary read exceeds query budget"
+        );
+        let states = provider.read_summary(record, group, cancel)?;
+        ensure!(
+            states.len() == group.len(),
+            "source returned incompatible summary band count"
+        );
+        *summary_reads += 1;
+        for (offset, state) in states.into_iter().enumerate() {
+            accumulators[gi * 20 + offset].merge_summary(
+                state.sum,
+                state.valid_count,
+                state.min,
+                state.max,
+            );
+        }
+    }
+    selected.add((width * height) as f64);
+    *intersecting += width * height;
+    *full += (bounds[2].div_ceil(layout.tile_edge) - bounds[0] / layout.tile_edge)
+        * (bounds[3].div_ceil(layout.tile_edge) - bounds[1] / layout.tile_edge);
+    *nodes += 1;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flush_boundary_wave(
+    source: &dyn crate::source::WindowSource,
+    provider: &dyn StoredSummarySource,
+    layout: &SummaryLayout,
+    bands: &[usize],
+    wave_steps: &mut Vec<WaveStep>,
+    wave_leaves: &mut Vec<BoundaryLeaf>,
+    wave_cell_bytes: &mut usize,
+    wave_max_read_bound: &mut usize,
+    cache_identity: &str,
+    cache: &mut crate::tile_cache::TileCache,
+    cancel: &AtomicBool,
+    accumulators: &mut [crate::aggregate::Acc],
+    selected: &mut Sum,
+    intersecting: &mut usize,
+    summary_reads: &mut usize,
+    full: &mut usize,
+    nodes: &mut usize,
+    boundary: &mut BoundaryReadState,
+    preparation_ms: &mut f64,
+    preparation_calls: &mut usize,
+) -> Result<()> {
+    use crate::model::check_cancel;
+    use std::time::Instant;
+    if wave_steps.is_empty() && wave_leaves.is_empty() {
+        return Ok(());
+    }
+    let steps = std::mem::take(wave_steps);
+    let raw_leaves = std::mem::take(wave_leaves);
+    let charge = wave_queue_bytes(*wave_cell_bytes, raw_leaves.len(), steps.len());
+    *wave_cell_bytes = 0;
+    *wave_max_read_bound = 0;
+    let mut leaves: Vec<Option<BoundaryLeaf>> = raw_leaves.into_iter().map(Some).collect();
+    let mut prefetched_until = 0usize;
+    for step in steps {
+        match step {
+            WaveStep::Inside { record, bounds } => {
+                consume_inside(
+                    provider,
+                    layout,
+                    bands,
+                    record,
+                    bounds,
+                    cancel,
+                    accumulators,
+                    selected,
+                    intersecting,
+                    summary_reads,
+                    full,
+                    nodes,
+                )?;
+            }
+            WaveStep::Boundary(idx) => {
+                if idx >= prefetched_until {
+                    let mut upcoming_indices = Vec::new();
+                    let mut upcoming_windows = Vec::new();
+                    let mut max_rb = 0usize;
+                    for (j, slot) in leaves.iter().enumerate().skip(idx) {
+                        if let Some(l) = slot.as_ref() {
+                            let w = l.window();
+                            let k = crate::tile_cache::window_key(cache_identity, w, bands);
+                            if !cache.contains(&k) {
+                                upcoming_indices.push(j);
+                                upcoming_windows.push(w);
+                                max_rb = max_rb.max(l.full_read_bound);
+                            }
+                        }
+                    }
+                    if upcoming_windows.len() >= 2
+                        && charge.saturating_add(max_rb) <= BOUNDARY_READ_BYTES
+                        && boundary_pair_quota_fits(boundary, &upcoming_windows, bands.len())
+                    {
+                        check_cancel(cancel)?;
+                        let prepare_started = Instant::now();
+                        let covered = source.prefetch_boundary_wave(
+                            &upcoming_windows,
+                            bands,
+                            BOUNDARY_READ_BYTES - charge,
+                            cancel,
+                        )?;
+                        *preparation_ms += prepare_started.elapsed().as_secs_f64() * 1000.;
+                        *preparation_calls += 1;
+                        check_cancel(cancel)?;
+                        let covered = covered.min(upcoming_indices.len());
+                        prefetched_until = if covered == 0 || covered == upcoming_indices.len() {
+                            leaves.len()
+                        } else {
+                            upcoming_indices[covered]
+                        };
+                    } else {
+                        prefetched_until = leaves.len();
+                    }
+                }
+                let leaf = leaves[idx].take().expect("wave boundary leaf");
+                consume_boundary(
+                    source,
+                    bands,
+                    leaf,
+                    cache_identity,
+                    cache,
+                    cancel,
+                    accumulators,
+                    selected,
+                    intersecting,
+                    boundary,
+                )?;
+            }
+        }
     }
     Ok(())
 }
@@ -385,10 +554,6 @@ pub(crate) fn measure(
         memory_bound <= crate::model::MAX_BYTES,
         "source summary query memory budget exceeded"
     );
-    ensure!(
-        layout.records()?.saturating_mul(predicate.vertices()) <= 100_000_000,
-        "source summary predicate work budget exceeded"
-    );
     let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(0, options)).collect();
     let mut pending = if layout.levels.len() == 1 {
         let [x0, y0, x1, y1] = predicate.bounds();
@@ -414,7 +579,8 @@ pub(crate) fn measure(
         mut summary_reads,
         mut full,
         mut boundary_work,
-    ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        mut predicate_work,
+    ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut boundary = BoundaryReadState::default();
     let cache_identity = crate::tile_cache::source_key(source)?;
     let [px0, py0, px1, py1] = predicate.bounds();
@@ -426,7 +592,17 @@ pub(crate) fn measure(
             .saturating_sub(py0 / layout.tile_edge),
     );
     let read_ahead = source.boundary_prefetch_enabled() && bounding_leaves > 1;
+    let wave_batch_size = if read_ahead {
+        source.boundary_prefetch_batch_size(&bands).max(2)
+    } else {
+        2
+    };
+    let use_wave_queue = read_ahead && wave_batch_size > 2;
     let mut queued: Option<BoundaryLeaf> = None;
+    let mut wave_steps: Vec<WaveStep> = Vec::new();
+    let mut wave_leaves: Vec<BoundaryLeaf> = Vec::new();
+    let mut wave_cell_bytes = 0usize;
+    let mut wave_max_read_bound = 0usize;
     let (mut planning_ms, mut preparation_ms) = (0., 0.);
     let (mut preparation_calls, mut queue_peak_bytes, mut queue_peak_leaves) =
         (0usize, 0usize, 0usize);
@@ -435,7 +611,12 @@ pub(crate) fn measure(
         let record = layout.levels[level].2 + ty * layout.levels[level].0 + tx;
         let bounds = layout.bounds(&meta.grid, record)?;
         candidates += 1;
-        let relation = predicate.classify(bounds);
+        let (relation, _, classify_work) = predicate.classify_counted(bounds);
+        predicate_work = predicate_work.saturating_add(classify_work);
+        ensure!(
+            candidates <= 262_144 && predicate_work <= 500_000_000,
+            "source summary predicate work budget exceeded"
+        );
         if relation == Relation::Outside {
             continue;
         }
@@ -450,6 +631,51 @@ pub(crate) fn measure(
         }
         let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
         if relation == Relation::Inside {
+            if use_wave_queue {
+                if wave_leaves.is_empty() {
+                    consume_inside(
+                        provider,
+                        layout,
+                        &bands,
+                        record,
+                        bounds,
+                        cancel,
+                        &mut accumulators,
+                        &mut selected,
+                        &mut intersecting,
+                        &mut summary_reads,
+                        &mut full,
+                        &mut nodes,
+                    )?;
+                } else {
+                    wave_steps.push(WaveStep::Inside { record, bounds });
+                    if wave_steps.len() >= 1024 {
+                        flush_boundary_wave(
+                            source,
+                            provider,
+                            layout,
+                            &bands,
+                            &mut wave_steps,
+                            &mut wave_leaves,
+                            &mut wave_cell_bytes,
+                            &mut wave_max_read_bound,
+                            &cache_identity,
+                            cache,
+                            cancel,
+                            &mut accumulators,
+                            &mut selected,
+                            &mut intersecting,
+                            &mut summary_reads,
+                            &mut full,
+                            &mut nodes,
+                            &mut boundary,
+                            &mut preparation_ms,
+                            &mut preparation_calls,
+                        )?;
+                    }
+                }
+                continue;
+            }
             if let Some(first) = queued.take() {
                 consume_boundary(
                     source,
@@ -464,75 +690,99 @@ pub(crate) fn measure(
                     &mut boundary,
                 )?;
             }
-            for (gi, group) in bands.chunks(20).enumerate() {
-                ensure!(
-                    provider.summary_read_buffer_bound(group)? <= READ_BYTES,
-                    "source summary read exceeds query budget"
-                );
-                let states = provider.read_summary(record, group, cancel)?;
-                ensure!(
-                    states.len() == group.len(),
-                    "source returned incompatible summary band count"
-                );
-                summary_reads += 1;
-                for (offset, state) in states.into_iter().enumerate() {
-                    accumulators[gi * 20 + offset].merge_summary(
-                        state.sum,
-                        state.valid_count,
-                        state.min,
-                        state.max,
-                    );
-                }
-            }
-            selected.add((width * height) as f64);
-            intersecting += width * height;
-            full += (bounds[2].div_ceil(layout.tile_edge) - bounds[0] / layout.tile_edge)
-                * (bounds[3].div_ceil(layout.tile_edge) - bounds[1] / layout.tile_edge);
-            nodes += 1;
+            consume_inside(
+                provider,
+                layout,
+                &bands,
+                record,
+                bounds,
+                cancel,
+                &mut accumulators,
+                &mut selected,
+                &mut intersecting,
+                &mut summary_reads,
+                &mut full,
+                &mut nodes,
+            )?;
             continue;
         }
-        boundary_work = boundary_work.saturating_add(
-            width
-                .saturating_mul(height)
-                .saturating_mul(predicate.vertices()),
-        );
+        boundary_work = boundary_work.saturating_add(height.saturating_mul(predicate.vertices()));
         ensure!(
-            boundary_work <= 100_000_000
-                && boundary.raw_tiles + usize::from(queued.is_some()) < 16384,
+            boundary_work <= 500_000_000
+                && boundary.raw_tiles + usize::from(queued.is_some()) + wave_leaves.len() < 16384,
             "source summary boundary work budget exceeded"
         );
         let full_read_bound = if read_ahead {
             let plan_started = Instant::now();
             let bound = full_boundary_read_bound(source, bounds, &bands);
             // Before constructing the next coverage vector, reserve its worst
-            // Vec growth plus the retained first leaf and unchanged read bound.
+            // Vec growth plus any retained leaves and unchanged read bound.
             // The original one-leaf geometry scratch remains separately charged.
             let next_cell_bound = width
                 .saturating_mul(height)
                 .max(4)
                 .saturating_mul(2 * std::mem::size_of::<crate::coverage::Cell>());
-            let can_retain = queued.as_ref().is_none_or(|first| {
-                bound.is_some_and(|n| {
-                    boundary_queue_bytes(first.cell_bytes(), next_cell_bound)
-                        .saturating_add(first.full_read_bound.max(n))
-                        <= READ_BYTES
-                })
-            });
-            planning_ms += plan_started.elapsed().as_secs_f64() * 1000.;
-            if !can_retain {
-                if let Some(first) = queued.take() {
-                    consume_boundary(
+            if use_wave_queue {
+                let can_retain = wave_leaves.is_empty()
+                    || (wave_leaves.len() < wave_batch_size
+                        && bound.is_some_and(|n| {
+                            wave_queue_bytes(
+                                wave_cell_bytes.saturating_add(next_cell_bound),
+                                wave_leaves.len() + 1,
+                                wave_steps.len() + 1,
+                            )
+                            .saturating_add(wave_max_read_bound.max(n))
+                                <= READ_BYTES
+                        }));
+                planning_ms += plan_started.elapsed().as_secs_f64() * 1000.;
+                if !can_retain {
+                    flush_boundary_wave(
                         source,
+                        provider,
+                        layout,
                         &bands,
-                        first,
+                        &mut wave_steps,
+                        &mut wave_leaves,
+                        &mut wave_cell_bytes,
+                        &mut wave_max_read_bound,
                         &cache_identity,
                         cache,
                         cancel,
                         &mut accumulators,
                         &mut selected,
                         &mut intersecting,
+                        &mut summary_reads,
+                        &mut full,
+                        &mut nodes,
                         &mut boundary,
+                        &mut preparation_ms,
+                        &mut preparation_calls,
                     )?;
+                }
+            } else {
+                let can_retain = queued.as_ref().is_none_or(|first| {
+                    bound.is_some_and(|n| {
+                        boundary_queue_bytes(first.cell_bytes(), next_cell_bound)
+                            .saturating_add(first.full_read_bound.max(n))
+                            <= READ_BYTES
+                    })
+                });
+                planning_ms += plan_started.elapsed().as_secs_f64() * 1000.;
+                if !can_retain {
+                    if let Some(first) = queued.take() {
+                        consume_boundary(
+                            source,
+                            &bands,
+                            first,
+                            &cache_identity,
+                            cache,
+                            cancel,
+                            &mut accumulators,
+                            &mut selected,
+                            &mut intersecting,
+                            &mut boundary,
+                        )?;
+                    }
                 }
             }
             bound
@@ -561,6 +811,90 @@ pub(crate) fn measure(
                 &mut intersecting,
                 &mut boundary,
             )?;
+            continue;
+        }
+        if use_wave_queue {
+            let plan_started = Instant::now();
+            let key = crate::tile_cache::window_key(&cache_identity, leaf.window(), &bands);
+            let next_charge = wave_queue_bytes(
+                wave_cell_bytes.saturating_add(leaf.cell_bytes()),
+                wave_leaves.len() + 1,
+                wave_steps.len() + 1,
+            );
+            let next_max_rb = wave_max_read_bound.max(leaf.full_read_bound);
+            let queueable = full_read_bound.is_some()
+                && wave_leaves.len() < wave_batch_size
+                && next_charge.saturating_add(next_max_rb) <= READ_BYTES
+                && !cache.contains(&key);
+            planning_ms += plan_started.elapsed().as_secs_f64() * 1000.;
+            if !queueable {
+                flush_boundary_wave(
+                    source,
+                    provider,
+                    layout,
+                    &bands,
+                    &mut wave_steps,
+                    &mut wave_leaves,
+                    &mut wave_cell_bytes,
+                    &mut wave_max_read_bound,
+                    &cache_identity,
+                    cache,
+                    cancel,
+                    &mut accumulators,
+                    &mut selected,
+                    &mut intersecting,
+                    &mut summary_reads,
+                    &mut full,
+                    &mut nodes,
+                    &mut boundary,
+                    &mut preparation_ms,
+                    &mut preparation_calls,
+                )?;
+                consume_boundary(
+                    source,
+                    &bands,
+                    leaf,
+                    &cache_identity,
+                    cache,
+                    cancel,
+                    &mut accumulators,
+                    &mut selected,
+                    &mut intersecting,
+                    &mut boundary,
+                )?;
+                continue;
+            }
+            let idx = wave_leaves.len();
+            wave_cell_bytes = wave_cell_bytes.saturating_add(leaf.cell_bytes());
+            wave_max_read_bound = next_max_rb;
+            wave_leaves.push(leaf);
+            wave_steps.push(WaveStep::Boundary(idx));
+            queue_peak_leaves = queue_peak_leaves.max(wave_leaves.len());
+            queue_peak_bytes = queue_peak_bytes.max(next_charge);
+            if wave_leaves.len() >= wave_batch_size {
+                flush_boundary_wave(
+                    source,
+                    provider,
+                    layout,
+                    &bands,
+                    &mut wave_steps,
+                    &mut wave_leaves,
+                    &mut wave_cell_bytes,
+                    &mut wave_max_read_bound,
+                    &cache_identity,
+                    cache,
+                    cancel,
+                    &mut accumulators,
+                    &mut selected,
+                    &mut intersecting,
+                    &mut summary_reads,
+                    &mut full,
+                    &mut nodes,
+                    &mut boundary,
+                    &mut preparation_ms,
+                    &mut preparation_calls,
+                )?;
+            }
             continue;
         }
         let plan_started = Instant::now();
@@ -662,6 +996,30 @@ pub(crate) fn measure(
             queue_peak_leaves = queue_peak_leaves.max(1);
             queued = Some(leaf);
         }
+    }
+    if use_wave_queue {
+        flush_boundary_wave(
+            source,
+            provider,
+            layout,
+            &bands,
+            &mut wave_steps,
+            &mut wave_leaves,
+            &mut wave_cell_bytes,
+            &mut wave_max_read_bound,
+            &cache_identity,
+            cache,
+            cancel,
+            &mut accumulators,
+            &mut selected,
+            &mut intersecting,
+            &mut summary_reads,
+            &mut full,
+            &mut nodes,
+            &mut boundary,
+            &mut preparation_ms,
+            &mut preparation_calls,
+        )?;
     }
     if let Some(first) = queued.take() {
         consume_boundary(

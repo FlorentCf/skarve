@@ -366,10 +366,15 @@ pub trait WindowSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<(Raster, ReadMetrics)>;
-    /// Opt-in to bounded two-leaf preparation in the stored-summary consumer.
+    /// Opt-in to bounded boundary-leaf preparation in the stored-summary consumer.
     /// Other consumers and arbitrary readers retain their existing eager reads.
     fn boundary_prefetch_enabled(&self) -> bool {
         false
+    }
+    /// Maximum positive boundary leaves queued before `prefetch_boundary_wave`.
+    /// Defaults to 2 to preserve existing two-leaf implementations.
+    fn boundary_prefetch_batch_size(&self, _bands: &[usize]) -> usize {
+        2
     }
     /// Prepare only the admitted positive boundary windows and exact band set.
     /// `max_bytes` is scratch remaining after queued coverage capacity; retained
@@ -384,6 +389,18 @@ pub trait WindowSource {
         _cancel: &AtomicBool,
     ) -> Result<()> {
         Ok(())
+    }
+    /// Prepare a bounded wave of upcoming positive boundary windows and return
+    /// the number of leading windows covered by the prefetch admission.
+    fn prefetch_boundary_wave(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
+        self.prefetch_boundary_windows(windows, bands, max_bytes, cancel)?;
+        Ok(windows.len())
     }
     /// Optional bounded preparation for multiple upcoming source windows
     /// (such as streamed tiles in a single query). Preserves range, cache,

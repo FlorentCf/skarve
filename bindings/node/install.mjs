@@ -35,6 +35,17 @@ requireTool('cargo', ['--version'], 'Skarve needs Rust (cargo) to build from sou
 if (process.platform !== 'win32' && !env.GDAL_INCLUDE_DIR && !env.GDAL_HOME) {
   requireTool('gdal-config', ['--version'], 'Skarve needs GDAL 3.8+ development headers (e.g., libgdal-dev on Linux or `brew install gdal` on macOS)');
 }
+if (process.platform !== 'win32' && !env.GDAL_VERSION) {
+  const probe = spawnSync('gdal-config', ['--version'], { env, encoding: 'utf8' });
+  if (probe.status === 0) {
+    const parts = (probe.stdout ?? '').trim().split('.');
+    const major = Number.parseInt(parts[0], 10);
+    const minor = Number.parseInt(parts[1], 10);
+    if (major === 3 && minor > 12) {
+      env.GDAL_VERSION = '3.12.0';
+    }
+  }
+}
 
 const target = mkdtempSync(join(tmpdir(), 'skarve-node-native-'));
 try {

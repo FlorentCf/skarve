@@ -437,3 +437,53 @@ fn one_cached_leaf_is_never_in_a_prepared_pair() {
             .all(|(windows, _, _)| !windows.contains(&window))
     );
 }
+
+#[test]
+fn large_grid_high_vertex_polygon_succeeds_without_false_predicate_cap() {
+    // 36,000 x 36,000 grid at 64px leaves -> >422k hierarchy records.
+    // A 1,000-vertex polygon has records * vertices > 422M, which previously
+    // triggered a false upfront predicate work budget rejection even though
+    // the polygon only touches a small subset of tiles.
+    let grid = Grid {
+        width: 36_000,
+        height: 36_000,
+        transform: [0., 1., 0., 36_000., 0., -1.],
+        crs: "LOCAL".into(),
+    };
+    let layout = SummaryLayout::new(&grid, 64, true).unwrap();
+    assert!(layout.records().unwrap() * 1000 > 100_000_000);
+    let source = Synthetic {
+        meta: RasterMetadata {
+            grid,
+            source_id: "synthetic-36k-grid".into(),
+            bands: vec![BandMetadata {
+                data_type: "Float64".into(),
+                nodata: None,
+                scale: 1.,
+                offset: 0.,
+                unit: None,
+                block_size: (64, 64),
+            }],
+        },
+        layout,
+        ..Synthetic::new(1, false)
+    };
+    // 1,000-vertex regular polygon centered at (500, 35500), radius 160 px.
+    let n = 1000usize;
+    let mut ring = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let angle = (i % n) as f64 * std::f64::consts::TAU / n as f64;
+        ring.push(json!([
+            500.0 + 160.0 * angle.cos(),
+            35_500.0 + 160.0 * angle.sin()
+        ]));
+    }
+    let poly = json!({"type": "Polygon", "coordinates": [ring]});
+    let answer = run(&source, &poly, vec![0]).unwrap();
+    let expected_area = std::f64::consts::PI * 160.0 * 160.0;
+    let covered = answer["bands"][0]["covered_cell_equivalents"]
+        .as_f64()
+        .unwrap();
+    assert!(covered > expected_area * 0.9 && covered < expected_area * 1.01);
+    assert!(answer["work"]["summary_nodes"].as_u64().unwrap() > 0);
+}

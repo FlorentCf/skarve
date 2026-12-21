@@ -118,7 +118,7 @@ impl GeometryPredicate {
     pub(crate) fn classify(&self, bounds: [usize; 4]) -> Relation {
         self.classify_counted(bounds).0
     }
-    fn classify_counted(&self, b: [usize; 4]) -> (Relation, usize, usize) {
+    pub(crate) fn classify_counted(&self, b: [usize; 4]) -> (Relation, usize, usize) {
         if b[0] == b[2]
             || b[1] == b[3]
             || self.edges.is_empty()
@@ -194,7 +194,7 @@ impl GeometryPredicate {
             .ok_or_else(|| anyhow::anyhow!("boundary size overflow"))?;
         ensure!(
             candidate_cells <= MAX_ENTRIES
-                && (b[3] - b[1]).saturating_mul(self.vertices) <= 100_000_000,
+                && (b[3] - b[1]).saturating_mul(self.vertices) <= 500_000_000,
             "boundary coverage work budget exceeded"
         );
         if self.precise {
