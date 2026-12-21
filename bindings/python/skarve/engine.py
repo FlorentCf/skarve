@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -25,7 +26,6 @@ RUNTIME_HELP = ("Skarve requires the native library and a compatible GDAL 3.8+ r
 
 
 def _native_library_name():
-    import sys
     if sys.platform == "win32":
         return "raster_engine.dll"
     if sys.platform == "darwin":
@@ -52,6 +52,13 @@ def load_library(library=None):
     try:
         return ctypes.CDLL(str(path))
     except OSError as error:
+        if sys.platform == "win32":
+            # Python 3.8+ restricts default DLL search on Windows and excludes PATH;
+            # retry with standard search so GDAL runtime DLLs on PATH are resolved.
+            try:
+                return ctypes.CDLL(str(path), winmode=0)
+            except OSError as win_error:
+                error = win_error
         raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
 
 

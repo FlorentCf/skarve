@@ -49,6 +49,10 @@ jobs:
           else
             python scripts/build.py --test
           fi
+      - name: Portable miniz_oxide deflate fallback check
+        if: matrix.backend == 'native'
+        run: |
+          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --lib skv --target-dir target/no-libdeflate
       - name: HTTP transport configuration matrix
         env:
           OPTIONAL_BACKEND: ${{ matrix.backend }}
@@ -58,7 +62,7 @@ jobs:
           for pool in 0 1; do
             for concurrency in 1 2; do
               SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --lib range_prefetch_tests
-              SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --test source_execution --test skv_coalescing
+              SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --test source_execution --test skv_coalescing --test remote_cold_start --test geometry_ergonomics
             done
           done
       - name: Generated source-window and TIFF admission contracts
@@ -96,6 +100,109 @@ jobs:
             scratch/calibration.json
             scratch/rust-package/RUST_PACKAGE_RECEIPT.json
           retention-days: 7
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      GDAL_CACHEMAX: '16'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Install GDAL 3.8+ and Node dependencies
+        run: |
+          brew install gdal pkg-config
+          gdal_ver="$(pkg-config --modversion gdal)"
+          echo "Detected macOS GDAL $gdal_ver"
+          # Clamp GDAL_VERSION if Homebrew ships newer than gdal-sys prebuilt bindings (<= 3.12).
+          major="${gdal_ver%%.*}"
+          rest="${gdal_ver#*.}"
+          minor="${rest%%.*}"
+          if [ "$major" -eq 3 ] && [ "$minor" -gt 12 ]; then
+            echo "GDAL_VERSION=3.12.0" >> "$GITHUB_ENV"
+          fi
+          npm ci --ignore-scripts --prefix bindings/node
+      - name: Build and run Rust tests on macOS
+        run: |
+          cargo fmt --all --check
+          cargo build --locked --release -j 2
+          cargo test --locked -j 2
+      - name: Smoke test CLI, C ABI, Python and Node bindings on macOS
+        run: |
+          ./target/release/raster-engine --version
+          cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
+          PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.stats()); sk.close()"
+          node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      GDAL_CACHEMAX: '16'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20'
+      - name: Install GDAL 3.8+ via conda-forge and Node dependencies
+        shell: pwsh
+        run: |
+          $condaExe = if ($env:CONDA -and (Test-Path "$env:CONDA\Scripts\conda.exe")) {
+            "$env:CONDA\Scripts\conda.exe"
+          } else {
+            (Get-Command conda -ErrorAction Stop).Source
+          }
+          & $condaExe create -y -p C:\skarve-gdal --override-channels -c conda-forge "libgdal>=3.8,<3.13" "gdal>=3.8,<3.13"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gdalHome = "C:\skarve-gdal\Library"
+          $gdalLib = "$gdalHome\lib"
+          if (!(Test-Path "$gdalLib\gdal_i.lib") -and (Test-Path "$gdalLib\gdal.lib")) {
+            Copy-Item "$gdalLib\gdal.lib" "$gdalLib\gdal_i.lib"
+          }
+          $verLine = & "$gdalHome\bin\gdalinfo.exe" --version
+          if ($verLine -match 'GDAL ([0-9]+\.[0-9]+\.[0-9]+)') {
+            $gdalVer = $Matches[1]
+          } else {
+            throw "Could not parse GDAL version from: $verLine"
+          }
+          Write-Host "Detected Windows GDAL $gdalVer"
+          "GDAL_HOME=$gdalHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_INCLUDE_DIR=$gdalHome\include" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_LIB_DIR=$gdalLib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_VERSION=$gdalVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_DATA=$gdalHome\share\gdal" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PROJ_DATA=$gdalHome\share\proj" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$gdalHome\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          npm ci --ignore-scripts --prefix bindings/node
+      - name: Build and run Rust tests on Windows
+        shell: pwsh
+        run: |
+          cargo build --locked --release -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test CLI, Python and Node bindings on Windows
+        shell: pwsh
+        run: |
+          .\target\release\raster-engine.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = "bindings\python"
+          python -c "from skarve import Skarve; sk = Skarve(); print(sk.stats()); sk.close()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
