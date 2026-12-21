@@ -520,15 +520,16 @@ fn open_source_with_band_limit(
                 !source_path.contains('"'),
                 "NetCDF path contains unsupported quoting"
             );
+            let nc_path = gdal_local_path(&source_path);
             Dataset::open_ex(
-                format!("NETCDF:\"{source_path}\":{variable}"),
+                format!("NETCDF:\"{nc_path}\":{variable}"),
                 DatasetOptions {
                     open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
                     allowed_drivers: Some(&["netCDF"]),
                     ..Default::default()
                 },
             )
-            .map_err(|_| anyhow!("cannot open selected NetCDF variable"))
+            .map_err(|err| anyhow!("cannot open selected NetCDF variable: {err}"))
         }
     })();
     if prior_threads.is_empty() {
@@ -754,6 +755,18 @@ fn open_source_with_band_limit(
     Ok(Box::new(result))
 }
 
+fn gdal_local_path(path: &str) -> &str {
+    #[cfg(windows)]
+    {
+        if let Some(rest) = path.strip_prefix(r"\\?\") {
+            if !rest.starts_with("UNC\\") {
+                return rest;
+            }
+        }
+    }
+    path
+}
+
 /// Validate coordinate vectors themselves; a GDAL-fitted affine alone would
 /// accept some nearly regular vectors and would silently change their cells.
 fn verify_netcdf_coordinates(
@@ -765,7 +778,7 @@ fn verify_netcdf_coordinates(
 ) -> Result<Value> {
     use std::ffi::CString;
     let md = Dataset::open_ex(
-        path,
+        gdal_local_path(path),
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
             allowed_drivers: Some(&["netCDF"]),

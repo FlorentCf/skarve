@@ -110,6 +110,7 @@ jobs:
           "GDAL_LIB_DIR=$gdalLib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "GDAL_VERSION=$gdalVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "GDAL_DATA=$gdalHome\share\gdal" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_DRIVER_PATH=$gdalHome\lib\gdalplugins" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PROJ_DATA=$gdalHome\share\proj" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$gdalHome\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Build and verify core contracts
@@ -117,4 +118,4 @@ jobs:
         run: |
           cargo build --locked --release -j 2
           cargo test --locked -j 2 --lib --test geometry_ergonomics --test remote_cold_start --test source_execution --test bulk_abi --test spherical
-          PYTHONPATH=bindings/python python -c "from skarve import Skarve; sk = Skarve(); print(sk.stats()); sk.close()"
+          PYTHONPATH=bindings/python python -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"

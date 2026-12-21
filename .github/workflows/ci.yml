@@ -141,7 +141,7 @@ jobs:
         run: |
           ./target/release/raster-engine --version
           cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
-          PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.stats()); sk.close()"
+          PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
           node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
   windows:
     runs-on: windows-latest
@@ -186,6 +186,7 @@ jobs:
           "GDAL_LIB_DIR=$gdalLib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "GDAL_VERSION=$gdalVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "GDAL_DATA=$gdalHome\share\gdal" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "GDAL_DRIVER_PATH=$gdalHome\lib\gdalplugins" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PROJ_DATA=$gdalHome\share\proj" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$gdalHome\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           npm ci --ignore-scripts --prefix bindings/node
@@ -202,7 +203,7 @@ jobs:
           .\target\release\raster-engine.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PYTHONPATH = "bindings\python"
-          python -c "from skarve import Skarve; sk = Skarve(); print(sk.stats()); sk.close()"
+          python -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
