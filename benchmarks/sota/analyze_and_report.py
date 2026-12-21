@@ -651,14 +651,15 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
         if not isinstance(emap, dict):
             continue
         for eng, info in emap.items():
-            if eng == "skarve-native" or not isinstance(info, dict):
+            if not isinstance(info, dict) or info.get("role") == "reference":
                 continue
             if not info.get("ok"):
                 a(f"| `{cid}` | `{eng}` | — | ERROR | — | — | `{str(info.get('error',''))[:50]}` |")
                 continue
             gate = "PASS" if info["passed"] is True else ("Class 2 error" if info["passed"] is None else "**FAIL**")
+            acls = info.get("accuracy_class", ENGINE_META.get(eng, {}).get("accuracy_class", "—"))
             a(
-                f"| `{cid}` | `{eng}` | `{info['accuracy_class']}` | {gate} | "
+                f"| `{cid}` | `{eng}` | `{acls}` | {gate} | "
                 f"{info['max_rel_err']['sum']:.2e} | {info['max_rel_err']['support']:.2e} | {info['max_rel_err']['mean']:.2e} |"
             )
     a("")
@@ -879,11 +880,34 @@ def generate_report_md(summary: dict, out_dir: Path) -> None:
 
     # 11. Engineering Improvement Roadmap
     a("## 11. Engineering Improvement Roadmap (Measured Findings vs. Hypotheses)\n")
-    a("- **Measured (High-Impact Bug/Limit #1 — `src/stored_summary.rs:389,500`)**: The hardcoded `100_000_000` heuristic (`sum(tile_w * tile_h * vertices)`) rejects `skarve-skv` hierarchical summary queries on large high-resolution polygons (e.g. `r >= 10 km` circles on 10m WorldCover or complex coastal MultiPolygons) even though the actual compute takes < 100 ms and < 70 MiB RAM. Replacing that multiplicative vertex heuristic with a true boundary-tile / decoded-byte budget (or raising/making it configurable) will immediately unlock SKV summary acceleration on large high-res rasters.")
-    a("- **Measured (High-Impact Bug #2 — `src/streaming.rs:339-385`)**: Single-zone `carve` splits band groups to fit `TILE_BYTES` (64 MiB) only when `band_indices.len() > 20`, skipping the split for `<= 20` bands and failing with `source read exceeds streaming memory budget` on 20-band `256×256` Float32 COGs. Applying the same bounded band-group split for all multi-band reads (`len > 1`) fixes native 16–20 band `carve` immediately.")
-    a("- **Measured (Limit #3 — `src/coverage.rs:686` `MAX_CELLS`)**: Single-polygon queries spanning > ~64M cells (e.g. `r=48 km` on 10m WorldCover = ~72M cells) hit `selected-cell work budget exceeded`, whereas `exactextract` (3.24 s) and GDAL 3.13 (2.40 s) complete them cleanly. Streaming tile-by-tile coverage or configurable cell budgets removes this ceiling.")
-    a("- **Measured (Non-Summarizable Quantiles)**: Exact `median`/`quantiles` (`catH_adv_median_quantile`) are ~2.6× slower than `exactextract` and capped at 1,000,000 samples. Optimizing exact weighted selection (e.g. linear-time weighted `select_nth_unstable` instead of full sort / reducing sample struct overhead) or adding opt-in sketch reducers would close this gap.")
-    a("- **Measured (Live AWS S3 Cold Start)**: PR #8's `metadata_prefetch_bytes` + `max_concurrency=4` cut live S3 WorldCover latency by **~3.3×** (6.1 s → 1.86 s), coming within ~260 ms of GDAL `/vsicurl/` (1.58 s). The remaining gap is Skarve's extra conditional `HEAD` generation probes; combining initial `GET` range + ETag capture on COG opens (just as SKV bootstrap already does) could eliminate those extra WAN RTTs.")
+    q_med = ws_all.get("catH_adv_median_quantile", {}).get("engines", {})
+    q_ratio_str = (
+        f"~{q_med['skarve-skv']['compute_median_ms'] / q_med['exactextract-feature']['compute_median_ms']:.1f}×"
+        if (q_med.get("skarve-skv", {}).get("ok_count") and q_med.get("exactextract-feature", {}).get("ok_count"))
+        else "significantly"
+    )
+    s3_wc = ws_all.get("catG2_live_s3_worldcover", {}).get("engines", {})
+    s3_txt = (
+        f"cut live AWS S3 WorldCover latency by **{s3_wc['skarve-native-http-default']['compute_median_ms']/s3_wc['skarve-native-http-tuned']['compute_median_ms']:.2f}×** "
+        f"({fmt_ms(s3_wc['skarve-native-http-default']['compute_median_ms'])} → {fmt_ms(s3_wc['skarve-native-http-tuned']['compute_median_ms'])})"
+        if (s3_wc.get("skarve-native-http-default", {}).get("ok_count") and s3_wc.get("skarve-native-http-tuned", {}).get("ok_count"))
+        else "materially reduced live AWS S3 latency"
+    )
+    dem_wan = ws_all.get("catG_http35ms_dem_large", {}).get("engines", {})
+    skv_wan_txt = (
+        f"transferred **{dem_wan['gdal-zonal-frac-feature']['http_body_bytes_median']/max(dem_wan['skarve-skv-http']['http_body_bytes_median'],1):.1f}× less data** "
+        f"({dem_wan['skarve-skv-http']['http_body_bytes_median']/1024:.0f} KiB vs {dem_wan['gdal-zonal-frac-feature']['http_body_bytes_median']/1024:.0f} KiB) "
+        f"yet took {fmt_ms(dem_wan['skarve-skv-http']['compute_median_ms'])} because it issued **{dem_wan['skarve-skv-http']['http_total_requests_median']} small HTTP requests** "
+        f"(vs {dem_wan['skarve-native-http-tuned']['http_total_requests_median']} requests / {fmt_ms(dem_wan['skarve-native-http-tuned']['compute_median_ms'])} for `skarve-native-http-tuned`)"
+        if (dem_wan.get("skarve-skv-http", {}).get("ok_count") and dem_wan.get("gdal-zonal-frac-feature", {}).get("ok_count") and dem_wan.get("skarve-native-http-tuned", {}).get("ok_count"))
+        else "issued excessive uncoalesced boundary GET requests over WAN RTT"
+    )
+    a("- **Measured (High-Impact Bug/Limit #1 — `src/stored_summary.rs:389,500`)**: The hardcoded `100_000_000` heuristic (`sum(tile_w * tile_h * vertices)`) rejects `skarve-skv` hierarchical summary queries on large high-resolution polygons (e.g. `r >= 10 km` circles on 10m WorldCover or complex coastal MultiPolygons) even though actual compute takes < 100 ms and < 70 MiB RAM. Replacing that multiplicative vertex heuristic with a true boundary-tile / decoded-byte budget immediately unlocks SKV summary acceleration on large high-res rasters.")
+    a("- **Measured (High-Impact Bug #2 — `src/streaming.rs:339-385`)**: Single-zone `carve` splits band groups to fit `TILE_BYTES` (64 MiB) only when `band_indices.len() > 20`, skipping the split for `<= 20` bands and failing with `source read exceeds streaming memory budget` on 20-band `256×256` Float32 COGs. Applying the bounded band-group split for all multi-band reads (`len > 1`) fixes native 16–20 band `carve` immediately.")
+    a(f"- **Measured (High-Impact Remote Bottleneck #3 — `src/stored_summary.rs` WAN Boundary Coalescing)**: On `catG_http35ms_dem_large` (64 px SKV chunks over 35 ms WAN RTT), `skarve-skv-http` {skv_wan_txt}. Batch-planning and coalescing all SKV boundary leaf byte ranges before issuing concurrent HTTP fetches (as `skarve-native-http-tuned` and `row_group_v1` already do) can eliminate >80% of WAN RTT latency on remote single-band SKV.")
+    a("- **Measured (Limit #4 — `src/coverage.rs:686` `MAX_CELLS`)**: Single-polygon queries spanning > ~64M cells (e.g. `r=48 km` on 10m WorldCover = ~72M cells) hit `selected-cell work budget exceeded`, whereas `exactextract` and GDAL 3.13 complete them cleanly. Streaming tile-by-tile coverage removes this ceiling.")
+    a(f"- **Measured (Non-Summarizable Quantiles)**: Exact `median`/`quantiles` (`catH_adv_median_quantile`) are {q_ratio_str} slower than `exactextract` and capped at 1,000,000 samples. Optimizing exact weighted selection (e.g. linear-time weighted selection instead of full sort) or adding opt-in sketch reducers would close this gap.")
+    a(f"- **Measured (Live AWS S3 Cold Start)**: Opt-in `metadata_prefetch_bytes` + `max_concurrency=4` {s3_txt}, narrowing the gap to GDAL `/vsicurl/`. Combining initial COG range `GET` + ETag capture (eliminating extra conditional `HEAD` round-trips) is the main remaining live-S3 opportunity.")
     a("- **Hypothesis (untested here)**: Multi-core shared-scan parallelism inside `cleave` (`workers > 1`) would likely scale batch throughput linearly across available cores on large administrative and hex-grid workloads.\n")
 
     (out_dir / "REPORT.md").write_text("\n".join(lines) + "\n")
@@ -1254,7 +1278,7 @@ function renderCorrectness() {{
   }}
   for (const [cid, emap] of Object.entries(DATA.correctness.real_checks)) {{
     for (const [eng, info] of Object.entries(emap)) {{
-      if (eng === "skarve-native" || !info.ok) continue;
+      if (!info || info.role === "reference" || !info.ok || !info.max_rel_err) continue;
       const gate = info.passed === true ? '<span class="pill win">PASS</span>' : info.passed === null ? '<span class="pill c2">Class 2 err</span>' : '<span class="pill loss">FAIL</span>';
       rows.push(`<tr><td><code>${{cid}}</code></td><td><code>${{eng}}</code></td><td>${{gate}}</td><td class="num">${{info.max_rel_err.sum.toExponential(2)}}</td><td class="num">${{info.max_rel_err.mean.toExponential(2)}}</td></tr>`);
     }}

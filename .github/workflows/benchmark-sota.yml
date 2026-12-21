@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       intensity:
-        description: Benchmark intensity (quick ~10m, standard ~25-35m)
+        description: Benchmark intensity (quick ~15m, standard ~60m)
         type: choice
         default: standard
         options:
@@ -13,12 +13,6 @@ on:
         description: Optional substring filter on bench_id (empty = full suite)
         type: string
         default: ''
-  push:
-    branches:
-      - 'bench/**'
-    paths:
-      - 'benchmarks/sota/**'
-      - '.github/workflows/benchmark-sota.yml'
 
 permissions:
   contents: read
