@@ -1,25 +1,76 @@
 # Getting started
 
-Install or build the candidate using [INSTALL.md](INSTALL.md). The source beta
-does not imply PyPI/npm registry or prebuilt binary availability. Then, from the
-source checkout with its matching packages installed:
+Install Skarve using [INSTALL.md](INSTALL.md) (works on Linux, macOS, and Windows for Python, Node.js/TypeScript, Rust, and CLI).
 
-```sh
-python -m pip install numpy==2.5.3 rasterio==1.5.1
-python examples/generate_fixtures.py example-data
-python examples/python_source.py --fixture example-data/fixture.json --index python-index
-node examples/node_source.mjs example-data/fixture.json node-index
-skarve measure example-data/original.tif example-data/polygon.json \
-  --crs EPSG:3857 --bands 0 --statistics sum,support,mean,min,max,count
+## 1. Query any GeoTIFF or Cloud Optimized GeoTIFF directly
+
+You do **not** need to preprocess your rasters to use Skarve. Pass any local GeoTIFF/COG path or remote HTTP/HTTPS COG URL directly to `infuse`:
+
+```python
+from skarve import Skarve
+
+# Works with GeoJSON dicts, Shapely geometries, or raw 2D WKB bytes
+polygon = {
+    "type": "Polygon",
+    "coordinates": [[[4.30, 50.80], [4.45, 50.80], [4.45, 50.90], [4.30, 50.90], [4.30, 50.80]]],
+}
+
+with Skarve() as engine:
+    with engine.infuse("path/to/your_raster.tif") as source:
+        # Strict CRS match by default; pass reproject=True to reproject polygon into raster CRS
+        result = source.carve(
+            zone=polygon,
+            crs="EPSG:4326",
+            reproject=True,
+            metrics=["sum", "support", "mean", "min", "max"],
+        )
+        print(result["bands"][0])
 ```
 
-Fixture/index directories must be new. Fixture generation uses NumPy/rasterio
-only to create public mathematical data; normal file queries need neither.
-The examples read original sources, build and reopen an optional summary index,
-and consume a two-file date stack in bounded pages. No private credentials or
-downloaded raster is needed. Node resolves `@skarve/engine` from the installed
-consumer directory.
+For remote HTTP/HTTPS Cloud Optimized GeoTIFFs (e.g., S3, Cloudflare R2, GCS), configure cold-start HTTP options explicitly:
 
-Learn the small [API](api.md), then choose [Python](python.md), [Node](node.md),
-[CLI](cli.md) or [batch](batch.md). Read [backend policies](backends.md) before
-requesting optional exactextract execution.
+```python
+spec = {
+    "location": "https://example.com/elevation_cog.tif",
+    "http": {
+        "max_concurrency": 4,
+        "cache_bytes": 16 << 20,
+        "metadata_prefetch_bytes": 262144,
+        "small_read_page_bytes": 32768,
+    },
+}
+with Skarve() as engine:
+    with engine.infuse(spec) as source:
+        result = source.carve(zone=polygon, crs="EPSG:4326", reproject=True)
+```
+
+## 2. Optional: compile a lossless SKV snapshot for repeated queries
+
+When the same raster is queried repeatedly with different polygons (e.g., interactive apps or demographic enrichment), compile it once into a self-contained **SKV** file with hierarchical tile summaries:
+
+```sh
+skarve compile your_raster.tif --output your_raster.skv \
+  --chunk-edge 64 --band-group 4 --codec deflate --predictor byte_delta_v1
+skarve carve your_raster.skv polygon.json \
+  --crs EPSG:4326 --reproject --metrics sum,support,mean,min,max
+```
+
+Serving an SKV snapshot requires neither the original GeoTIFF nor any sidecar file. Rebuild the snapshot whenever the upstream raster changes.
+
+## 3. Try the self-contained generated examples
+
+From a source checkout with Skarve installed (requires `numpy` and `rasterio` only to generate the synthetic test fixture; ordinary Skarve queries need neither):
+
+```sh
+python examples/generate_fixtures.py example-data
+skarve carve example-data/original.tif example-data/polygon.json \
+  --crs EPSG:3857 --bands 0 --metrics sum,support,mean,min,max,count
+python examples/python_skv.py --fixture example-data/fixture.json --output example-data/python.skv
+node examples/node_skv.mjs example-data/fixture.json example-data/node.skv
+```
+
+## Where to go next
+
+- [API overview](api.md) · [Python](python.md) · [Node & TypeScript](node.md) · [Rust](rust.md) · [CLI](cli.md)
+- [Batch execution (`cleave`)](batch.md) · [SKV snapshots](skv.md) · [Numerical contracts](NUMERICS.md) · [Limitations](limitations.md)
+- [Reproducible SOTA benchmark suite](../benchmarks/sota/README.md) · [Contributor & AI agent guide](../AGENTS.md)

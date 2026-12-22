@@ -1,33 +1,29 @@
 # Rust consumer guide
 
-Rust is a supported **alpha** consumer of the same native engine as Python,
-Node.js/TypeScript and CLI. The qualified target is Ubuntu 24.04, Linux x86-64.
-The new Rust facade does not change SKV v0, its writer or numerical kernels.
+Rust is a first-class consumer of the same native engine as Python,
+Node.js/TypeScript, and CLI across **Linux, macOS, and Windows** with GDAL 3.8+.
 
-## Install from the reviewed source tree
+## Install
 
-Publication is pending owner approval; these are local source dependencies, not
-instructions to download an already published crate. The package version is
-`0.1.1-alpha.3`, and `publish = false` remains in Cargo.toml.
-
-Install Rust 1.98.1 (the pinned toolchain), a C/C++ linker, pkg-config,
-`libgdal-dev` and `libdeflate-dev`. The advertised native dependency baseline is
-GDAL 3.8.4 and libdeflate 1.19 on Ubuntu 24.04. Source builds are not promises of
-Windows/macOS support or a portable static binary. Refer to the runtime license
-and distribution checklist before redistributing a compiled application.
+Install the Rust toolchain declared in `rust-toolchain.toml`, a C/C++ linker, and
+GDAL 3.8+ development headers (see [INSTALL.md](INSTALL.md) for Ubuntu/Debian,
+macOS Homebrew, and Windows conda-forge setup). On Linux, `libdeflate-dev` is
+optional and auto-detected; when absent (or on macOS/Windows), Skarve uses its
+built-in pure-Rust `miniz_oxide` decoder.
 
 ```toml
-# Your application's Cargo.toml; adjust only this reviewed checkout path.
+# Your application's Cargo.toml
 [dependencies]
-skarve = { path = "../skarve", version = "=0.1.1-alpha.3" }
+skarve = "0.2.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
 
-The **package name is `skarve`**. Its historical **library name is
-`raster_engine`**, retained for Rust and C ABI compatibility. Import the public
-branded types as below; do not depend on private lab locations or load a separate
-Python/Node worker.
+When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.2.0" }`.
+
+The **package name is `skarve`**. Its **library crate name is `raster_engine`**,
+retained for Rust and C ABI compatibility. Import the public branded types as
+shown below:
 
 ```rust,no_run
 use anyhow::Result;
