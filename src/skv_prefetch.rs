@@ -149,21 +149,25 @@ impl SkvSource {
         Ok(ranges)
     }
 
-    pub(super) fn prepare_boundary_pair(
+    pub(super) fn prepare_boundary_wave(
         &self,
         windows: &[[usize; 4]],
         bands: &[usize],
         max_bytes: usize,
         cancel: &AtomicBool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         self.guarded(|| {
             check_cancel(cancel)?;
             self.state.borrow().store.verify_local()?;
-            if !self.boundary_prefetch_enabled() || windows.len() != 2 {
-                return Ok(());
+            let cache_capacity = match &self.state.borrow().store {
+                Store::Remote(remote) if self.boundary_read_ahead => remote.cache_byte_capacity(),
+                _ => 0,
+            };
+            if cache_capacity < 4096 || windows.len() < 2 || windows.len() > 64 {
+                return Ok(windows.len());
             }
             self.state.borrow_mut().metrics.boundary_prefetch_calls += 1;
-            // Reuse the existing per-read8MiB scratch reservation. Includes one
+            // Reuse the existing per-read 8MiB scratch reservation. Includes one
             // selected-leaf descriptor vector, all demand ranges, directory page
             // input/copies and the transport planner plus largest response. The
             // response-cache capacity remains in retained_memory_bound(), unchanged.
@@ -174,38 +178,70 @@ impl SkvSource {
                 + 65_536;
             const _: () = assert!(DESCRIPTORS < 256 << 10);
             if max_bytes < RESERVE {
-                return Ok(());
+                return Ok(windows.len());
             }
             let started = Instant::now();
             let edge = self.header.chunk_edge;
             let nx = self.metadata.grid.width.div_ceil(edge);
-            let mut tiles = [0usize; 2];
-            for (i, &[x, y, width, height]) in windows.iter().enumerate() {
+            let mut tiles = Vec::with_capacity(windows.len());
+            for &[x, y, width, height] in windows {
                 self.validate_window(x, y, width, height, bands)?;
                 if x % edge != 0
                     || y % edge != 0
                     || self.read_buffer_bound(width, height, bands)? > max_bytes
                 {
-                    return Ok(());
+                    return Ok(windows.len());
                 }
-                tiles[i] = y / edge * nx + x / edge;
-                if self.bounds(tiles[i])? != [x, y, x + width, y + height] {
-                    return Ok(());
+                let tile = y / edge * nx + x / edge;
+                if self.bounds(tile)? != [x, y, x + width, y + height] {
+                    return Ok(windows.len());
                 }
-            }
-            // Cheap conservative eligibility: unrelated leaves cannot be
-            // adjacent in the qualified tile/band serving layouts. Descriptors
-            // remain authoritative; no physical adjacency is inferred from this.
-            if tiles[0].abs_diff(tiles[1]) != 1 {
-                return Ok(());
+                tiles.push(tile);
             }
             let mut limit = self.state.borrow().store.raw_range_limit();
             if self.header.grouped() {
                 limit = limit.min(group::MAX_BYTES);
             }
-            let mut demands = Vec::with_capacity(bands.len() * 2);
-            for tile in tiles {
-                demands.extend(self.leaf_demand_ranges(tile, bands, limit, cancel)?);
+            // Keep multi-leaf waves comfortably within the response cache so earlier
+            // prefetched leaves in the wave are not evicted before consumption.
+            let wave_byte_budget = (cache_capacity as u64).saturating_mul(3) / 4;
+            let mut demands: Vec<(u64, u64)> =
+                Vec::with_capacity((bands.len() * tiles.len()).min(128));
+            let mut covered = 0usize;
+            let mut wave_bytes = 0u64;
+            for &tile in &tiles {
+                let tile_ranges = self.leaf_demand_ranges(tile, bands, limit, cancel)?;
+                let mut add_count = 0usize;
+                let mut add_bytes = 0u64;
+                for &range in &tile_ranges {
+                    if !demands.contains(&range) {
+                        add_count += 1;
+                        add_bytes = add_bytes.saturating_add(range.1).saturating_add(128);
+                    }
+                }
+                if covered >= 2
+                    && (demands.len() + add_count > 128
+                        || wave_bytes.saturating_add(add_bytes) > wave_byte_budget)
+                {
+                    break;
+                }
+                if demands.len() + add_count > 128 {
+                    ensure!(
+                        covered == 0 && tiles.len() == 2,
+                        "SKV boundary prefetch descriptor budget exceeded"
+                    );
+                    break;
+                }
+                for range in tile_ranges {
+                    if !demands.contains(&range) {
+                        demands.push(range);
+                    }
+                }
+                wave_bytes = wave_bytes.saturating_add(add_bytes);
+                covered += 1;
+            }
+            if covered < 2 {
+                return Ok(windows.len());
             }
             demands.sort_unstable();
             demands.dedup();
@@ -224,11 +260,11 @@ impl SkvSource {
                 .saturating_add(demands.len() * 2)
                 > MAX_READS
             {
-                return Ok(());
+                return Ok(covered);
             }
             let begin_ms = state.started.elapsed().as_secs_f64() * 1000.;
             let Store::Remote(remote) = &mut state.store else {
-                return Ok(());
+                return Ok(covered);
             };
             let prepared = remote.prefetch_exact_ranges(&demands, RESERVE - DESCRIPTORS, cancel)?;
             state.metrics.boundary_prefetch_plan_ms += prepared.planning_ms;
@@ -269,7 +305,7 @@ impl SkvSource {
                 "SKV remote request log capacity exceeds admission"
             );
             check_cancel(cancel)?;
-            Ok(())
+            Ok(covered)
         })
     }
 }

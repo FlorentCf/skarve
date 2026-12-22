@@ -475,7 +475,7 @@ fn compile_validated(
     ensure!(
         (hi - lo)
             .checked_mul(vertices)
-            .is_some_and(|n| n <= 100_000_000),
+            .is_some_and(|n| n <= 500_000_000),
         "geometry work budget exceeded"
     );
     let xmin = (bbox.min().x.floor().max(0.).min(grid.width as f64) as usize).max(w[0]);

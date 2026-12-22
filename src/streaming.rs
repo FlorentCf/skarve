@@ -293,10 +293,11 @@ pub fn measure_cached_source(
     let mut raster_io_calls = 0;
     let cache_identity = crate::tile_cache::source_key(source)?;
     let cache_before = cache.stats();
+    let adaptive_groups = options.weight_band.is_none();
     let mut selection_list: Vec<_> = selections.into_iter().collect();
     for chunk in selection_list.chunks_mut(16) {
         if chunk.len() >= 2 {
-            let prep_bands = if band_indices.len() <= 20 {
+            let prep_bands = if !adaptive_groups {
                 &read_bands[..]
             } else {
                 &band_indices[..]
@@ -336,7 +337,7 @@ pub fn measure_cached_source(
             );
             while group_start < band_indices.len() {
                 let mut group_end = (group_start + read_band_limit).min(band_indices.len());
-                if band_indices.len() > 20 {
+                if adaptive_groups {
                     // The source capability bounds physical read width, while actual
                     // decoder buffers can require a smaller group. Keep geometry and each
                     // band's numerical order; change only the admitted read width.
@@ -356,7 +357,7 @@ pub fn measure_cached_source(
                 }
                 let output_group = &band_indices[group_start..group_end];
                 let grouped_read;
-                let read_bands = if band_indices.len() <= 20 {
+                let read_bands = if !adaptive_groups {
                     &read_bands
                 } else {
                     grouped_read = output_group.to_vec();
@@ -377,7 +378,7 @@ pub fn measure_cached_source(
                     raster
                 } else {
                     cache_misses += 1;
-                    if band_indices.len() <= 20 {
+                    if !adaptive_groups {
                         ensure!(
                             source.read_buffer_bound(width, height, &read_bands)? <= TILE_BYTES,
                             "source read exceeds streaming memory budget"
