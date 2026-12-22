@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+First cross-platform public release (**Linux, macOS, and Windows** with GDAL 3.8+) across **Rust**, **Python (`skarve-engine`)**, **Node.js / TypeScript (`@skarve/engine`)**, **CLI (`skarve` / `raster-engine`)**, and the **C ABI**.
+
+### Cross-platform & standalone ergonomics
+- Full Linux (`x86_64`), macOS (`arm64`), and Windows (`x64`) source-build and CI coverage, with automatic pure-Rust `miniz_oxide` deflate fallback whenever Linux `libdeflate` is unavailable.
+- Automatic GDAL 3.13+ ABI clamp (`GDAL_VERSION=3.12.0`) in `bindings/python/setup.py` and `bindings/node/install.mjs` for zero-config Homebrew builds.
+- Direct 2D WKB/EWKB geometry support across Rust, Python (including Shapely/GeoPandas `.wkb` / `.__geo_interface__`), Node.js (`Uint8Array`/`Buffer`), and CLI (`.wkb`).
+- Explicit opt-in polygon CRS reprojection (`reproject=True` / `reproject: true` / `--reproject`) via GDAL/PROJ while preserving fail-closed strict native-grid CRS matching by default.
+- Removed project-specific compatibility shims; verified 0 findings under `scripts/audit_publication.py`.
+
+### Performance & correctness fixes (verified on free GitHub Actions SOTA suite)
+- **IEEE-754 interval-certified exact quantiles & median (`src/reducers.rs`)**: Uses Knuth TwoSum + FMA interval enclosures to prove bit-exact equivalence to `BigRational` with automatic rational fallback on near-ties, subnormals, or overflow — turning `catH_adv_median_quantile` from `0.22×` (`733 ms`) to **2.81× faster than `exactextract`** (`57.8 ms`).
+- **Accurate stored-summary work budgets (`src/stored_summary.rs`, `src/hierarchy.rs`, `src/coverage.rs`) & `MAX_CELLS = 500_000_000` (`src/model.rs`)**: Replaced the overly conservative upfront `total_records * vertices <= 100M` and `width * height * vertices <= 100M` caps with actual quadtree traversal and row×vertex work budgets. Unlocks SKV hierarchical summaries on 10 m ESA WorldCover up to 48 km radius (`112.2 ms` vs `2.95 s` GDAL 3.13 = **26.25×**, empirical scaling exponent $\alpha_{\text{skv}} = 0.21$) and complex 1,000–6,000-vertex polygons.
+- **Adaptive band-group splitting for all unweighted band counts (`src/streaming.rs`, `src/batch.rs`, `src/stored_summary.rs`)**: Removed the `> 20`-band gate so 16–20 band `256×256` GeoTIFFs/COGs split cleanly under `TILE_BYTES` locally and over HTTP (weighted queries retain strict co-resident admission).
+- **Remote COG cold-start & SKV wave boundary prefetch (`src/io.rs`, `src/source_adapter.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`)**: Expanded per-source HTTP `max_concurrency` up to 8, added opt-in `metadata_prefetch_bytes` + `small_read_page_bytes` (cutting live AWS S3 WorldCover cold start **2.91×**), and generalized remote SKV boundary prefetch from 2 horizontally adjacent leaves to bounded multi-leaf concurrent waves (zero gap bytes, cutting 20-band WAN HTTP latency to **427.8 ms / 11 reqs = 2.05× vs GDAL**, and cutting 64px single-band DEM SKV WAN latency **4.65×** while preserving **9.3×** less egress).
+- **Reproducible SOTA benchmark suite & documentation**: Added `benchmarks/sota/` + `.github/workflows/benchmark-sota.yml` (`workflow_dispatch`, free `ubuntu-24.04` runners) with verified baseline (`b4cc97f`) and post-fix (`0.2.0`) reports and interactive HTML dashboard, plus `AGENTS.md` and refreshed cross-platform docs.
+
 ## 0.1.1-alpha.1 (private launch candidate)
 
 Adds a safe Rust consumer facade and packaged external examples alongside Python, Node.js/TypeScript and CLI. Curates an independent source history, brand assets, dependency/distribution checklist, public synthetic reproduction commands and the final native benchmark report. Closes test-helper, virtualenv, crate-membership and CI prerequisite integration gaps. No numerical kernel, reader, SKV format/writer or optional exactextract kernel changed in this launch pass.

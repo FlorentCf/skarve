@@ -537,9 +537,27 @@
         "role": "reference"
       },
       "skarve-skv": {
-        "ok": false,
-        "passed": false,
-        "error": "skarve.engine.EngineError: source summary boundary work budget exceeded"
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
       },
       "skarve-skv-nosum": {
         "ok": true,
@@ -1231,12 +1249,35 @@
       }
     },
     "worldpop_20band_medium15km": {
-      "skarve-skv-nosum": {
+      "skarve-native": {
         "ok": true,
         "passed": true,
         "role": "reference"
       },
       "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-nosum": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
         "passed": true,
@@ -1399,7 +1440,7 @@
       }
     },
     "worldpop_20band_rowgroup": {
-      "skarve-skv-nosum": {
+      "skarve-native": {
         "ok": true,
         "passed": true,
         "role": "reference"
@@ -1435,9 +1476,6 @@
     ],
     "gdal-zonal-frac-raster": [
       "synthetic_oracle"
-    ],
-    "skarve-skv": [
-      "worldcover_10m_scale10km"
     ]
   },
   "all_class1_passed": false

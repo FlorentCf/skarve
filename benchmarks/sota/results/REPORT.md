@@ -1,13 +1,13 @@
 # Skarve State-of-the-Art (SOTA) Raster Zonal Statistics Benchmark Report
 
-- **Generated (UTC)**: `2026-12-21T17:58:36.452607+00:00`
-- **Frozen Skarve Git Commit**: `23a688c27b811383d86752146801829c0e0ab009` (dirty: `False`)
+- **Generated (UTC)**: `2026-12-22T00:55:11.510941+00:00`
+- **Frozen Skarve Git Commit**: `70f276f1e4ecaad39adc6c91b45a8ea6664ce809` (dirty: `False`)
 - **Rust Compiler**: `rustc 1.98.1 (48a229cea 2026-09-01)` · **Skarve Linked GDAL**: `3.8.4`
-- **Execution Runner**: `Intel(R) Xeon(R) 6975P-C` (4 vCPU, 15.33 GiB RAM, `Linux 7.0.0-1018-aws`, Image `ubuntu24/20261129.29.1`)
-- **Original GitHub Actions Execution**: https://github.com/FlorentCf/skarve/actions/runs/50849425297
+- **Execution Runner**: `AMD EPYC 9V74 80-Core Processor` (4 vCPU, 15.61 GiB RAM, `Linux 7.0.0-1020-azure`, Image `ubuntu24/20261129.29.1`)
+- **Original GitHub Actions Execution**: https://github.com/FlorentCf/skarve/actions/runs/50930714621
 - **OS Page Cache Verification**: `drop_caches_supported = True`
 - **Competitor Runtime Versions**: `{"python": "3.12.16", "gdal": "3.13.3", "rasterio": "1.5.2", "rasterio_gdal": "3.13.3", "shapely": "2.2.0", "geos": "3.14.1", "numpy": "2.5.5", "exactextract": "0.3.0", "rasterstats": "0.23.0", "pyproj": "3.8.0", "r": "Rscript (R) version 4.6.2 (2026-10-29)", "r_terra": "1.9.50"}`
-- **Class 1 Correctness Gate**: `all_class1_passed = False` (disqualified: `{'gdal-zonal-frac-feature': ['synthetic_oracle'], 'gdal-zonal-frac-raster': ['synthetic_oracle'], 'skarve-skv': ['worldcover_10m_scale10km']}`)
+- **Class 1 Correctness Gate**: `all_class1_passed = False` (disqualified: `{'gdal-zonal-frac-feature': ['synthetic_oracle'], 'gdal-zonal-frac-raster': ['synthetic_oracle']}`)
 
 > **Neutrality & Scope Statement**: Every timing, memory, HTTP transfer, and correctness figure below comes directly from sequential within-runner paired repetitions on the host above. Accuracy Class 1 (exact planar fractional pixel coverage) and Accuracy Class 2 (discrete center-pixel inclusion) are never mixed in a single ranking. Unprepared GeoTIFF/COG performance (`skarve-native`) is reported separately from optional preprocessed SKV (`skarve-skv`), whose compilation time and storage overhead are explicitly charged in one-shot and break-even tables.
 
@@ -17,15 +17,39 @@ Speedups compare **Skarve** against the **fastest eligible non-Skarve Class 1 co
 
 | Workload Family | # Workloads | Skarve Native vs Best Competitor (GeoMean, Range) | Native W/L/I | Skarve SKV vs Best Competitor (GeoMean, Range) | SKV W/L/I |
 |---|---:|---|---:|---|---:|
-| `A_B_interactive_multiband` | 3 | — | 0/0/0 | **1.85×** (1.25–2.33×) | 3/0/0 |
-| `A_B_interactive_single` | 6 | **1.07×** (0.56–2.85×) | 2/4/0 | **1.89×** (0.99–7.20×) | 4/0/1 |
-| `D_repeated_persistent` | 3 | **1.80×** (1.23–2.63×) | 2/0/0 | **1.84×** (1.21–2.81×) | 2/0/0 |
-| `E_batch_throughput` | 4 | **1.15×** (1.06–1.22×) | 4/0/0 | **1.50×** (1.33–1.89×) | 4/0/0 |
-| `F_scaling_boundary_vs_area` | 5 | **1.20×** (0.46–2.62×) | 2/2/0 | **0.93×** (0.69–1.25×) | 1/1/0 |
-| `G1_remote_http_metered` | 3 | **1.90×** (1.90–1.90×) | 1/0/0 | **0.48×** (0.10–1.24×) | 1/2/0 |
-| `G2_remote_live_s3` | 2 | **0.80×** (0.74–0.86×) | 0/2/0 | — | 0/0/0 |
-| `H_adversarial` | 5 | **0.75×** (0.22–2.91×) | 1/3/1 | **0.81×** (0.22–2.42×) | 2/1/0 |
-| `H_sum_only_vs_terra` | 3 | **1.08×** (0.97–1.22×) | 2/1/0 | **1.53×** (1.32–1.98×) | 3/0/0 |
+| `A_B_interactive_multiband` | 3 | **0.52×** (0.48–0.56×) | 0/3/0 | **1.82×** (1.24–2.22×) | 3/0/0 |
+| `A_B_interactive_single` | 6 | **0.96×** (0.52–2.88×) | 2/3/1 | **1.88×** (0.91–6.02×) | 4/2/0 |
+| `D_repeated_persistent` | 3 | **0.97×** (0.33–3.09×) | 1/2/0 | **2.87×** (1.20–7.72×) | 3/0/0 |
+| `E_batch_throughput` | 4 | **0.88×** (0.70–1.08×) | 1/3/0 | **1.30×** (1.17–1.56×) | 4/0/0 |
+| `F_scaling_boundary_vs_area` | 5 | **1.42×** (0.42–2.90×) | 3/2/0 | **4.20×** (0.64–26.39×) | 4/1/0 |
+| `G1_remote_http_metered` | 3 | **0.89×** (0.48–1.75×) | 1/2/0 | **0.93×** (0.45–2.05×) | 1/2/0 |
+| `G2_remote_live_s3` | 2 | **0.77×** (0.77–0.77×) | 0/1/1 | — | 0/0/0 |
+| `H_adversarial` | 5 | **1.08×** (0.46–2.96×) | 2/3/0 | **1.47×** (0.67–2.78×) | 3/2/0 |
+| `H_sum_only_vs_terra` | 3 | **0.83×** (0.79–0.92×) | 0/3/0 | **1.33×** (1.16–1.77×) | 3/0/0 |
+
+### 1.1 Before vs. After Engineering Verification (Frozen Baseline vs. Current Build)
+
+- **Frozen Baseline**: commit `23a688c` on `Intel(R) Xeon(R) 6975P-C` (https://github.com/FlorentCf/skarve/actions/runs/50849425297) — **17 Skarve workload-config errors**.
+- **Current Build**: commit `70f276f` on `AMD EPYC 9V74 80-Core Processor` (https://github.com/FlorentCf/skarve/actions/runs/50930714621) — **0 Skarve workload-config errors**.
+
+> **Cross-runner methodology note**: Because each GitHub Actions run executes on an independent VM (`Intel(R) Xeon(R) 6975P-C` vs. `AMD EPYC 9V74 80-Core Processor`), **within-runner speedup ratios vs. the fastest Class 1 competitor**, completion status, and exact HTTP request/byte counts are the valid cross-run comparators rather than raw milliseconds alone.
+
+| Workload | Skarve Engine | Baseline (`b4cc97f`) Ratio / Status | Current Ratio vs. Best C1 | Current Latency | Notes (HTTP Reqs / Fix) |
+|---|---|---|---|---:|---|
+| `catF_wc_scale_10km` | `skarve-skv` | **ERROR** (budget cap) | **5.05×** | 39.6 ms | Accurate quadtree/row*vertex work budget |
+| `catF_wc_scale_25km` | `skarve-skv` | **ERROR** (budget cap) | **13.06×** | 68.1 ms | Accurate quadtree/row*vertex work budget |
+| `catF_wc_scale_48km` | `skarve-skv` | **ERROR** (budget cap) | **26.25×** | 112.2 ms | Accurate SKV budget (`O(perimeter)` α=0.21) |
+| `catF_wc_scale_48km` | `skarve-native` | **ERROR** (budget cap) | **2.94×** | 1.00 s | `MAX_CELLS` raised 100M → 500M |
+| `catD_wc_repeated_25` | `skarve-skv` | **ERROR** (budget cap) | **7.71×** | 481.1 ms | Accurate SKV boundary work budget |
+| `catAB_wc_single_complex_real` | `skarve-skv` | **ERROR** (budget cap) | **1.88×** | 150.0 ms | Removed upfront total-records×vertices cap |
+| `catH_adv_high_vertex_wc` | `skarve-skv` | **ERROR** (budget cap) | **1.82×** | 216.6 ms | Removed upfront total-records×vertices cap |
+| `catH_adv_median_quantile` | `skarve-skv` | 0.22× (732.9 ms) | **2.81×** | 57.8 ms | IEEE-754 interval-certified exact quantiles |
+| `catH_adv_median_quantile` | `skarve-native` | 0.22× (741.4 ms) | **2.17×** | 75.0 ms | IEEE-754 interval-certified exact quantiles |
+| `catAB_wp20_single_large` | `skarve-native` | **ERROR** (budget cap) | **0.56×** | 611.7 ms | Adaptive band-group split for ≤20 bands |
+| `catG_http35ms_wp20_medium` | `skarve-skv-rowgroup-http` | 1.24× (704.8 ms) | **2.05×** | 427.8 ms | Multi-leaf concurrent wave prefetch (17→11 reqs, 11431 KiB) |
+| `catG_http35ms_wp20_medium` | `skarve-skv-http` | 0.23× (3.72 s) | **0.82×** | 1.06 s | Multi-leaf concurrent wave prefetch (207→87 reqs, 12212 KiB) |
+| `catG_http35ms_wp20_medium` | `skarve-native-http-tuned` | **ERROR** (budget cap) | **0.84×** | 1.05 s | Adaptive band-group split for ≤20 bands (84 reqs, 16441 KiB) |
+| `catG_http35ms_dem_large` | `skarve-skv-http` | 0.10× (9.60 s) | **0.45×** | 2.07 s | Wave prefetch (9.3× less bytes vs GDAL) (133→89 reqs, 2392 KiB) |
 
 ## 2. Real Public Datasets & SKV Preparation Costs
 
@@ -40,11 +64,11 @@ Speedups compare **Skarve** against the **fastest eligible non-Skarve Class 1 co
 
 | SKV Artifact | Source Dataset | Layout / Chunk | Compile Wall | Verify Wall | Compile Peak RSS | Original COG | SKV Size | Size Ratio |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| `worldcover_10m_cog` | `worldcover_10m_cog` | `band` / 128px | 38.99 s | 10.82 s | 77.2 MiB | 54.56 MB | 63.72 MB | 1.17× |
-| `copernicus_dem_30m_utm` | `copernicus_dem_30m_utm` | `band` / 64px | 9.88 s | 1.10 s | 76.7 MiB | 95.84 MB | 99.12 MB | 1.03× |
-| `worldpop_bel_100m` | `worldpop_bel_100m` | `band` / 128px | 0.55 s | 0.07 s | 69.2 MiB | 9.76 MB | 9.76 MB | 1.00× |
-| `worldpop_bel_20band_band` | `worldpop_bel_20band` | `band` / 128px | 10.40 s | 1.46 s | 76.4 MiB | 195.32 MB | 194.85 MB | 1.00× |
-| `worldpop_bel_20band_rowgroup` | `worldpop_bel_20band` | `row_group_v1` / 128px | 12.62 s | 1.88 s | 72.3 MiB | 195.32 MB | 177.11 MB | 0.91× |
+| `worldcover_10m_cog` | `worldcover_10m_cog` | `band` / 128px | 43.65 s | 12.93 s | 77.3 MiB | 54.56 MB | 63.72 MB | 1.17× |
+| `copernicus_dem_30m_utm` | `copernicus_dem_30m_utm` | `band` / 64px | 17.36 s | 1.29 s | 76.5 MiB | 95.84 MB | 99.12 MB | 1.03× |
+| `worldpop_bel_100m` | `worldpop_bel_100m` | `band` / 128px | 0.82 s | 0.08 s | 69.1 MiB | 9.76 MB | 9.76 MB | 1.00× |
+| `worldpop_bel_20band_band` | `worldpop_bel_20band` | `band` / 128px | 16.14 s | 1.66 s | 76.6 MiB | 195.32 MB | 194.85 MB | 1.00× |
+| `worldpop_bel_20band_rowgroup` | `worldpop_bel_20band` | `row_group_v1` / 128px | 18.18 s | 1.99 s | 72.3 MiB | 195.32 MB | 177.11 MB | 0.91× |
 
 ## 3. Numerical Correctness Audit
 
@@ -68,7 +92,7 @@ Speedups compare **Skarve** against the **fastest eligible non-Skarve Class 1 co
 
 | Real Check | Engine | Class | Gate | Max Rel Err (`sum`) | Max Rel Err (`support`) | Max Rel Err (`mean`) |
 |---|---|---|---|---:|---:|---:|
-| `worldcover_10m_scale10km` | `skarve-skv` | — | ERROR | — | — | `skarve.engine.EngineError: source summary boundary` |
+| `worldcover_10m_scale10km` | `skarve-skv` | `class1_exact_fractional` | PASS | 0.00e+00 | 0.00e+00 | 0.00e+00 |
 | `worldcover_10m_scale10km` | `skarve-skv-nosum` | `class1_exact_fractional` | PASS | 0.00e+00 | 0.00e+00 | 0.00e+00 |
 | `worldcover_10m_scale10km` | `exactextract-feature` | `class1_exact_fractional` | PASS | 4.42e-13 | 2.94e-13 | 1.47e-13 |
 | `worldcover_10m_scale10km` | `gdal-zonal-frac-feature` | `class1_exact_fractional` | PASS | 4.49e-13 | 3.09e-13 | 1.43e-13 |
@@ -99,6 +123,7 @@ Speedups compare **Skarve** against the **fastest eligible non-Skarve Class 1 co
 | `worldpop_100m_medium15km` | `rasterio-mask` | `class2_discrete_center` | Class 2 error | 2.16e-05 | 2.06e-05 | 1.04e-06 |
 | `worldpop_100m_medium15km` | `terra-exact` | `class1_exact_fractional` | PASS | 7.83e-12 | 4.40e-11 | 3.62e-11 |
 | `worldpop_20band_medium15km` | `skarve-skv` | `class1_exact_fractional` | PASS | 0.00e+00 | 0.00e+00 | 0.00e+00 |
+| `worldpop_20band_medium15km` | `skarve-skv-nosum` | `class1_exact_fractional` | PASS | 0.00e+00 | 0.00e+00 | 0.00e+00 |
 | `worldpop_20band_medium15km` | `exactextract-feature` | `class1_exact_fractional` | PASS | 3.16e-12 | 1.27e-12 | 1.88e-12 |
 | `worldpop_20band_medium15km` | `gdal-zonal-frac-feature` | `class1_exact_fractional` | PASS | 3.16e-12 | 1.27e-12 | 1.88e-12 |
 | `worldpop_20band_medium15km` | `gdal-zonal-default` | `class2_discrete_center` | Class 2 error | 2.29e-05 | 2.06e-05 | 2.34e-06 |
@@ -113,80 +138,80 @@ Speedups compare **Skarve** against the **fastest eligible non-Skarve Class 1 co
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catAB_wp20_single_small` | 1 | — | 32.1 ms / 52M (`skarve-skv`) | `gdal-zonal-frac-feature` | 74.8 ms / 117M | — | **2.33×** [2.32–2.35] | 74.6 ms (`gdal-zonal-default`) |
-| `catAB_wp20_single_medium` | 1 | — | 68.4 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 85.7 ms / 119M | — | **1.25×** [1.24–1.27] | 84.1 ms (`gdal-zonal-default`) |
-| `catAB_wp20_single_large` | 1 | — | 142.8 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 307.7 ms / 181M | — | **2.16×** [2.12–2.22] | 293.1 ms (`gdal-zonal-default`) |
+| `catAB_wp20_single_small` | 1 | 168.5 ms / 82M | 36.7 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 80.4 ms / 117M | **0.48×** [0.47–0.48] | **2.19×** [2.14–2.22] | 79.7 ms (`gdal-zonal-default`) |
+| `catAB_wp20_single_medium` | 1 | 175.4 ms / 82M | 74.4 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 91.8 ms / 119M | **0.52×** [0.52–0.53] | **1.24×** [1.22–1.26] | 90.2 ms (`gdal-zonal-default`) |
+| `catAB_wp20_single_large` | 1 | 611.7 ms / 82M | 153.1 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 341.1 ms / 181M | **0.56×** [0.55–0.56] | **2.22×** [2.16–2.26] | 323.1 ms (`gdal-zonal-default`) |
 
 ### Category `A_B_interactive_single`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catAB_dem_single_small` | 1 | 30.0 ms / 66M | 16.9 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 16.3 ms / 80M | **0.56×** [0.53–0.58] | **0.99×** [0.93–1.05] (ns) | 16.7 ms (`gdal-zonal-default`) |
-| `catAB_dem_single_medium` | 1 | 45.8 ms / 66M | 21.5 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 42.3 ms / 96M | **0.93×** [0.91–0.95] | **1.95×** [1.92–2.01] | 32.2 ms (`gdal-zonal-default`) |
-| `catAB_dem_single_large` | 1 | 136.3 ms / 67M | 32.8 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 235.8 ms / 210M | **1.73×** [1.70–1.81] | **7.20×** [7.07–7.41] | 139.0 ms (`gdal-zonal-default`) |
-| `catAB_dem_single_large_cold_os` | 1 | 337.1 ms / 66M | 175.7 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 309.2 ms / 208M | **0.92×** [0.86–0.92] | **1.67×** [1.60–1.76] | 238.7 ms (`gdal-zonal-default`) |
-| `catAB_wp1_single_medium` | 1 | 33.0 ms / 66M | 19.8 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 20.3 ms / 82M | **0.62×** [0.61–0.63] | **1.03×** [1.02–1.04] | 18.9 ms (`gdal-zonal-default`) |
-| `catAB_wc_single_complex_real` | 1 | 100.0 ms / 71M | — | `gdal-zonal-frac-feature` | 284.8 ms / 256M | **2.85×** [2.76–2.87] | — | 121.0 ms (`gdal-zonal-default`) |
+| `catAB_dem_single_small` | 1 | 36.6 ms / 66M | 20.7 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 19.0 ms / 80M | **0.52×** [0.52–0.53] | **0.91×** [0.88–0.94] | 18.7 ms (`gdal-zonal-default`) |
+| `catAB_dem_single_medium` | 1 | 59.5 ms / 66M | 26.3 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 46.8 ms / 96M | **0.78×** [0.76–0.79] | **1.77×** [1.75–1.79] | 37.2 ms (`gdal-zonal-default`) |
+| `catAB_dem_single_large` | 1 | 190.6 ms / 67M | 39.3 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 237.2 ms / 210M | **1.24×** [1.23–1.26] | **6.02×** [5.96–6.07] | 153.8 ms (`gdal-zonal-default`) |
+| `catAB_dem_single_large_cold_os` | 1 | 335.1 ms / 66M | 131.2 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 318.8 ms / 208M | **0.97×** [0.75–1.13] (ns) | **2.50×** [2.30–2.90] | 221.6 ms (`gdal-zonal-default`) |
+| `catAB_wp1_single_medium` | 1 | 40.2 ms / 66M | 24.1 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 22.8 ms / 82M | **0.56×** [0.56–0.57] | **0.95×** [0.94–0.97] | 21.3 ms (`gdal-zonal-default`) |
+| `catAB_wc_single_complex_real` | 1 | 98.2 ms / 71M | 150.0 ms / 55M (`skarve-skv`) | `gdal-zonal-frac-feature` | 282.6 ms / 256M | **2.88×** [2.81–2.92] | **1.88×** [1.85–1.91] | 137.7 ms (`gdal-zonal-default`) |
 
 ### Category `D_repeated_persistent`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catD_dem_repeated_25` | 25 | 412.0 ms / 67M | 179.3 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 507.2 ms / 205M | **1.23×** [1.21–1.26] | **2.81×** [2.77–2.84] | 290.8 ms (`gdal-zonal-default`) |
-| `catD_wc_repeated_25` | 25 | 1.40 s / 68M | — | `gdal-zonal-frac-feature` | 3.70 s / 416M | **2.63×** [2.63–2.68] | — | 1.10 s (`gdal-zonal-default`) |
-| `catD_wp20_repeated_25` | 25 | — | 761.5 ms / 57M (`skarve-skv`) | `gdal-zonal-frac-feature` | 917.4 ms / 171M | — | **1.21×** [1.19–1.24] | 891.3 ms (`gdal-zonal-default`) |
+| `catD_dem_repeated_25` | 25 | 610.2 ms / 67M | 213.9 ms / 53M (`skarve-skv`) | `gdal-zonal-frac-feature` | 547.9 ms / 205M | **0.90×** [0.87–0.90] | **2.56×** [2.50–2.58] | 333.9 ms (`gdal-zonal-default`) |
+| `catD_wc_repeated_25` | 25 | 1.21 s / 68M | 481.1 ms / 55M (`skarve-skv`) | `gdal-zonal-frac-feature` | 3.71 s / 416M | **3.09×** [3.06–3.10] | **7.72×** [7.71–7.76] | 1.41 s (`gdal-zonal-default`) |
+| `catD_wp20_repeated_25` | 25 | 2.93 s / 82M | 807.3 ms / 57M (`skarve-skv`) | `gdal-zonal-frac-feature` | 956.6 ms / 171M | **0.33×** [0.32–0.33] | **1.20×** [1.18–1.20] | 938.8 ms (`gdal-zonal-default`) |
 
 ### Category `E_batch_throughput`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catE_dem_batch_admin` | 545 | 1.12 s / 246M | 1.01 s / 232M (`skarve-skv`) | `gdal-zonal-frac-raster` | 1.37 s / 375M | **1.22×** [1.22–1.22] | **1.37×** [1.35–1.37] | 1.01 s (`gdal-zonal-default`) |
-| `catE_wp20_batch_admin` | 589 | 2.18 s / 275M | 1.82 s / 260M (`skarve-skv`) | `exactextract-raster` | 2.43 s / 855M | **1.11×** [1.10–1.12] | **1.33×** [1.32–1.36] | 8.77 s (`gdal-zonal-default`) |
-| `catE_wc_batch_hex_1000` | 1000 | 2.57 s / 242M | 1.66 s / 172M (`skarve-skv`) | `gdal-zonal-frac-feature` | 3.14 s / 160M | **1.22×** [1.21–1.23] | **1.89×** [1.88–1.92] | 937.8 ms (`gdal-zonal-default`) |
-| `catE_wp20_batch_hex_1000` | 1000 | 2.01 s / 100M | 1.47 s / 88M (`skarve-skv`) | `exactextract-raster` | 2.12 s / 809M | **1.06×** [1.05–1.06] | **1.45×** [1.44–1.46] | 2.14 s (`gdal-zonal-default`) |
+| `catE_dem_batch_admin` | 545 | 1.52 s / 246M | 1.23 s / 232M (`skarve-skv`) | `gdal-zonal-frac-raster` | 1.44 s / 375M | **0.95×** [0.94–0.95] | **1.17×** [1.17–1.18] | 1.03 s (`gdal-zonal-default`) |
+| `catE_wp20_batch_admin` | 589 | 3.01 s / 275M | 2.05 s / 261M (`skarve-skv`) | `exactextract-raster` | 2.49 s / 855M | **0.83×** [0.82–0.83] | **1.21×** [1.19–1.22] | 8.65 s (`gdal-zonal-default`) |
+| `catE_wc_batch_hex_1000` | 1000 | 2.94 s / 242M | 2.05 s / 172M (`skarve-skv`) | `gdal-zonal-frac-feature` | 3.19 s / 160M | **1.08×** [1.07–1.09] | **1.56×** [1.55–1.56] | 1.08 s (`gdal-zonal-default`) |
+| `catE_wp20_batch_hex_1000` | 1000 | 3.12 s / 100M | 1.70 s / 88M (`skarve-skv`) | `exactextract-raster` | 2.18 s / 809M | **0.70×** [0.70–0.74] | **1.28×** [1.28–1.34] | 2.24 s (`gdal-zonal-default`) |
 
 ### Category `F_scaling_boundary_vs_area`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catF_wc_scale_01km` | 1 | 26.9 ms / 66M | 17.9 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 12.4 ms / 79M | **0.46×** [0.45–0.47] | **0.69×** [0.67–0.71] | 11.2 ms (`gdal-zonal-default`) |
-| `catF_wc_scale_03km` | 1 | 36.2 ms / 66M | 21.1 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 25.9 ms / 89M | **0.77×** [0.71–0.79] | **1.25×** [1.21–1.36] | 18.3 ms (`gdal-zonal-default`) |
-| `catF_wc_scale_10km` | 1 | 91.5 ms / 68M | — | `gdal-zonal-frac-feature` | 204.3 ms / 192M | **2.24×** [2.11–2.29] | — | 73.6 ms (`gdal-zonal-default`) |
-| `catF_wc_scale_25km` | 1 | 359.2 ms / 70M | — | `gdal-zonal-frac-feature` | 943.9 ms / 430M | **2.62×** [2.59–2.66] | — | 281.2 ms (`gdal-zonal-default`) |
-| `catF_wc_scale_48km` | 1 | — | — | `gdal-zonal-frac-feature` | 3.22 s / 467M | — | — | 892.2 ms (`gdal-zonal-default`) |
+| `catF_wc_scale_01km` | 1 | 32.9 ms / 66M | 21.7 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 14.1 ms / 78M | **0.42×** [0.41–0.43] | **0.64×** [0.63–0.65] | 12.5 ms (`gdal-zonal-default`) |
+| `catF_wc_scale_03km` | 1 | 40.3 ms / 66M | 25.8 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 29.8 ms / 89M | **0.75×** [0.73–0.79] | **1.17×** [1.15–1.22] | 20.5 ms (`gdal-zonal-default`) |
+| `catF_wc_scale_10km` | 1 | 88.4 ms / 68M | 39.6 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 200.2 ms / 192M | **2.25×** [2.21–2.28] | **5.04×** [4.94–5.10] | 91.0 ms (`gdal-zonal-default`) |
+| `catF_wc_scale_25km` | 1 | 310.6 ms / 70M | 68.1 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 889.1 ms / 431M | **2.86×** [2.82–2.90] | **13.04×** [12.91–13.19] | 313.7 ms (`gdal-zonal-default`) |
+| `catF_wc_scale_48km` | 1 | 1.00 s / 76M | 112.2 ms / 52M (`skarve-skv`) | `gdal-zonal-frac-feature` | 2.95 s / 467M | **2.90×** [2.88–2.95] | **26.38×** [25.61–26.41] | 905.5 ms (`gdal-zonal-default`) |
 
 ### Category `G1_remote_http_metered`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catG_http0ms_wp20_medium` | 1 | — | 98.7 ms / 67M (`skarve-skv-rowgroup-http`) | `gdal-zonal-frac-feature` | 93.9 ms / 105M | — | **0.95×** [0.94–0.99] | 1.55 s (`rasterio-mask`) |
-| `catG_http35ms_wp20_medium` | 1 | — | 704.8 ms / 67M (`skarve-skv-rowgroup-http`) | `gdal-zonal-frac-feature` | 871.0 ms / 105M | — | **1.24×** [1.23–1.24] | 2.76 s (`rasterio-mask`) |
-| `catG_http35ms_dem_large` | 1 | 493.1 ms / 87M | 9.60 s / 54M (`skarve-skv-http`) | `gdal-zonal-frac-feature` | 937.3 ms / 226M | **1.90×** [1.89–1.92] | **0.10×** [0.10–0.10] | 863.9 ms (`rasterio-mask`) |
+| `catG_http0ms_wp20_medium` | 1 | 202.2 ms / 98M | 110.6 ms / 66M (`skarve-skv-rowgroup-http`) | `gdal-zonal-frac-feature` | 97.0 ms / 105M | **0.48×** [0.48–0.49] | **0.89×** [0.87–0.89] | 1.37 s (`rasterio-mask`) |
+| `catG_http35ms_wp20_medium` | 1 | 1.05 s / 99M | 427.8 ms / 67M (`skarve-skv-rowgroup-http`) | `gdal-zonal-frac-feature` | 875.3 ms / 105M | **0.84×** [0.83–0.84] | **2.05×** [2.02–2.05] | 2.53 s (`rasterio-mask`) |
+| `catG_http35ms_dem_large` | 1 | 531.7 ms / 88M | 2.07 s / 59M (`skarve-skv-http`) | `gdal-zonal-frac-feature` | 930.5 ms / 226M | **1.75×** [1.74–1.76] | **0.45×** [0.45–0.45] | 861.8 ms (`rasterio-mask`) |
 
 ### Category `G2_remote_live_s3`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catG2_live_s3_worldcover` | 1 | 2.92 s / 70M | — | `exactextract-feature` | 2.16 s / 201M | **0.74×** [0.67–0.78] | — | 1.94 s (`rasterio-mask`) |
-| `catG2_live_s3_dem` | 1 | 2.65 s / 83M | — | `gdal-zonal-frac-feature` | 2.12 s / 110M | **0.86×** [0.74–0.96] | — | 2.00 s (`rasterio-mask`) |
+| `catG2_live_s3_worldcover` | 1 | 2.23 s / 71M | — | `exactextract-feature` | 1.71 s / 201M | **0.77×** [0.74–1.02] (ns) | — | 1.65 s (`rasterio-mask`) |
+| `catG2_live_s3_dem` | 1 | 2.02 s / 83M | — | `exactextract-feature` | 1.59 s / 111M | **0.77×** [0.70–0.84] | — | 1.64 s (`rasterio-mask`) |
 
 ### Category `H_adversarial`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catH_adv_tiny_subpixel_100` | 100 | 101.3 ms / 67M | 26.2 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 63.4 ms / 115M | **0.62×** [0.62–0.63] | **2.42×** [2.40–2.42] | 64.2 ms (`gdal-zonal-default`) |
-| `catH_adv_median_quantile` | 1 | 741.4 ms / 75M | 732.9 ms / 60M (`skarve-skv`) | `exactextract-feature` | 160.8 ms / 127M | **0.22×** [0.21–0.23] | **0.22×** [0.21–0.23] | 40.2 ms (`rasterio-mask`) |
-| `catH_adv_high_vertex_dem` | 1 | 56.0 ms / 69M | — | `gdal-zonal-frac-feature` | 55.6 ms / 104M | **0.99×** [0.98–1.01] (ns) | — | — |
-| `catH_adv_high_vertex_wc` | 1 | 139.1 ms / 73M | — | `gdal-zonal-frac-feature` | 403.6 ms / 298M | **2.91×** [2.85–2.94] | — | — |
-| `catH_adv_single_band_rowgroup` | 1 | 33.0 ms / 66M | 19.7 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 20.4 ms / 82M | **0.63×** [0.60–0.63] | **1.03×** [1.01–1.05] | — |
+| `catH_adv_tiny_subpixel_100` | 100 | 152.6 ms / 67M | 32.6 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 70.0 ms / 115M | **0.46×** [0.45–0.46] | **2.16×** [2.08–2.18] | 71.4 ms (`gdal-zonal-default`) |
+| `catH_adv_median_quantile` | 1 | 75.0 ms / 75M | 57.8 ms / 60M (`skarve-skv`) | `exactextract-feature` | 162.5 ms / 127M | **2.16×** [2.14–2.22] | **2.78×** [2.66–2.90] | 44.2 ms (`rasterio-mask`) |
+| `catH_adv_high_vertex_dem` | 1 | 70.5 ms / 69M | 91.8 ms / 54M (`skarve-skv`) | `gdal-zonal-frac-feature` | 61.3 ms / 104M | **0.87×** [0.86–0.89] | **0.67×** [0.66–0.68] | — |
+| `catH_adv_high_vertex_wc` | 1 | 132.3 ms / 73M | 216.6 ms / 54M (`skarve-skv`) | `gdal-zonal-frac-feature` | 393.2 ms / 298M | **2.96×** [2.93–2.98] | **1.82×** [1.79–1.83] | — |
+| `catH_adv_single_band_rowgroup` | 1 | 40.3 ms / 66M | 24.1 ms / 51M (`skarve-skv`) | `gdal-zonal-frac-feature` | 22.7 ms / 82M | **0.57×** [0.56–0.57] | **0.95×** [0.93–0.96] | — |
 
 ### Category `H_sum_only_vs_terra`
 
 | Workload | Zones | Skarve Native (ms / MiB) | Skarve SKV (ms / MiB) | Fastest C1 Competitor | Comp (ms / MiB) | Native vs Comp | SKV vs Comp | Best C2 Discrete (ms) |
 |---|---:|---:|---:|---|---:|---|---|---:|
-| `catH_sum_only_vs_terra_single_dem` | 1 | 45.0 ms / 66M | 21.9 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 43.8 ms / 97M | **0.97×** [0.96–0.97] | **1.98×** [1.91–2.00] | — |
-| `catH_sum_only_vs_terra_dem` | 545 | 1.12 s / 246M | 1.01 s / 232M (`skarve-skv`) | `gdal-zonal-frac-raster` | 1.37 s / 375M | **1.22×** [1.21–1.26] | **1.39×** [1.35–1.39] | — |
-| `catH_sum_only_vs_terra_wp20` | 589 | 2.10 s / 275M | 1.74 s / 261M (`skarve-skv`) | `exactextract-raster` | 2.27 s / 855M | **1.08×** [1.07–1.09] | **1.32×** [1.29–1.32] | — |
+| `catH_sum_only_vs_terra_single_dem` | 1 | 58.8 ms / 66M | 26.5 ms / 50M (`skarve-skv`) | `gdal-zonal-frac-feature` | 46.5 ms / 97M | **0.78×** [0.78–0.80] | **1.77×** [1.67–1.78] | — |
+| `catH_sum_only_vs_terra_dem` | 545 | 1.55 s / 246M | 1.23 s / 232M (`skarve-skv`) | `gdal-zonal-frac-raster` | 1.42 s / 375M | **0.92×** [0.92–0.92] | **1.16×** [1.15–1.17] | — |
+| `catH_sum_only_vs_terra_wp20` | 589 | 3.09 s / 275M | 2.10 s / 261M (`skarve-skv`) | `exactextract-raster` | 2.43 s / 855M | **0.79×** [0.78–0.79] | **1.16×** [1.15–1.16] | — |
 
 ## 5. One-Shot End-to-End (Category C) & Repeated-Query Break-Even (Category D)
 
@@ -194,8 +219,9 @@ Includes **full SKV compilation wall time** (`compile_wall_ms + N × per_query_m
 
 | Dataset | Compile Time | SKV ms/q | Best Comp (`engine`) | Comp ms/q | Break-Even $N^*$ vs Comp | Break-Even $N^*$ vs Skarve Native | 1-Shot E2E Ratio | 100-Query Ratio | 1,000-Query Ratio |
 |---|---:|---:|---|---:|---:|---:|---:|---:|---:|
-| `copernicus_dem_30m_utm` | 9.88 s | 7.17 | `gdal-zonal-frac-feature` | 20.29 | **754** | 1062 | 0.002× | 0.19× | 1.19× |
-| `worldpop_bel_20band` | 12.62 s | 30.46 | `gdal-zonal-frac-feature` | 36.70 | **2023** | never | 0.003× | 0.23× | 0.85× |
+| `copernicus_dem_30m_utm` | 17.36 s | 8.55 | `gdal-zonal-frac-feature` | 21.92 | **1300** | 1096 | 0.001× | 0.12× | 0.85× |
+| `worldcover_10m_cog` | 43.65 s | 19.25 | `gdal-zonal-frac-feature` | 148.47 | **338** | 1508 | 0.003× | 0.33× | 2.36× |
+| `worldpop_bel_20band` | 18.18 s | 32.29 | `gdal-zonal-frac-feature` | 38.26 | **3045** | 215 | 0.002× | 0.18× | 0.76× |
 
 ## 6. Architectural Scaling Hypothesis — Boundary Perimeter vs. Interior Area (Category F)
 
@@ -203,12 +229,12 @@ Empirical power-law fit $T \propto (\text{cells})^{\alpha}$ across concentric ci
 
 | Engine | Empirical Area Exponent $\alpha$ | $R^2$ | r=1 km (ms) | r=3 km (ms) | r=10 km (ms) | r=25 km (ms) | r=48 km (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `skarve-skv` | **—** | — | 17.9 ms | 21.1 ms | — | — | — |
-| `skarve-native` | **0.396** | 0.9095 | 26.9 ms | 36.2 ms | 91.5 ms | 359.2 ms | — |
-| `skarve-skv-nosum` | **0.454** | 0.9179 | 17.0 ms | 24.3 ms | 72.2 ms | 327.6 ms | — |
-| `exactextract-feature` | **0.707** | 0.9723 | 18.2 ms | 37.5 ms | 221.5 ms | 1.12 s | 3.91 s |
-| `gdal-zonal-default` | **0.572** | 0.9595 | 11.2 ms | 18.3 ms | 73.6 ms | 281.2 ms | 892.2 ms |
-| `gdal-zonal-frac-feature` | **0.739** | 0.9777 | 12.4 ms | 25.9 ms | 204.3 ms | 943.9 ms | 3.22 s |
+| `skarve-skv` | **0.21** | 0.9365 | 21.7 ms | 25.8 ms | 39.6 ms | 68.1 ms | 112.2 ms |
+| `skarve-native` | **0.435** | 0.8952 | 32.9 ms | 40.3 ms | 88.4 ms | 310.6 ms | 1.00 s |
+| `skarve-skv-nosum` | **0.504** | 0.9088 | 22.3 ms | 28.3 ms | 75.3 ms | 324.4 ms | 1.10 s |
+| `exactextract-feature` | **0.692** | 0.9655 | 20.8 ms | 39.1 ms | 215.2 ms | 1.13 s | 3.97 s |
+| `gdal-zonal-default` | **0.565** | 0.9677 | 12.5 ms | 20.5 ms | 91.0 ms | 313.7 ms | 905.5 ms |
+| `gdal-zonal-frac-feature` | **0.707** | 0.9785 | 14.1 ms | 29.8 ms | 200.2 ms | 889.1 ms | 2.95 s |
 
 ## 7. Remote Object Storage — Metered HTTP Range & Live AWS S3 HTTPS (Category G)
 
@@ -218,79 +244,92 @@ Metered local loopback (`0 ms`), WAN-emulated (`35 ms` RTT), and genuine live AW
 
 | Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |
 |---|---|---:|---:|---:|---:|---:|
-| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **93.9 ms** | 208.7 ms | 105.0 MiB | 42 (1H+41G) | 16218.2 KiB |
-| `skarve-skv-rowgroup-http` | `class1_exact_fractional` | **98.7 ms** | 165.7 ms | 66.6 MiB | 17 (2H+15G) | 11431.5 KiB |
-| `exactextract-feature` | `class1_exact_fractional` | **115.0 ms** | 267.5 ms | 118.6 MiB | 42 (1H+41G) | 16218.2 KiB |
-| `rasterio-mask` | `class2_discrete_center` | **1.55 s** | 1.70 s | 138.5 MiB | 57 (1H+56G) | 21189.5 KiB |
-| `skarve-skv-http` | `class1_exact_fractional` | **1.73 s** | 1.80 s | 64.1 MiB | 207 (2H+205G) | 12212.0 KiB |
-| `skarve-native-http-tuned` | `class1_exact_fractional` | ERROR | — | — | — | `skarve.engine.EngineError: source read exceeds str` |
-| `skarve-native-http-default` | `class1_exact_fractional` | ERROR | — | — | — | `skarve.engine.EngineError: source read exceeds str` |
+| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **97.0 ms** | 222.2 ms | 105.0 MiB | 42 (1H+41G) | 16218.2 KiB |
+| `skarve-skv-rowgroup-http` | `class1_exact_fractional` | **110.6 ms** | 185.0 ms | 65.8 MiB | 11 (2H+9G) | 11431.5 KiB |
+| `skarve-skv-http` | `class1_exact_fractional` | **114.0 ms** | 189.6 ms | 66.0 MiB | 87 (2H+85G) | 12212.0 KiB |
+| `exactextract-feature` | `class1_exact_fractional` | **119.7 ms** | 288.3 ms | 118.2 MiB | 42 (1H+41G) | 16218.2 KiB |
+| `skarve-native-http-tuned` | `class1_exact_fractional` | **202.2 ms** | 280.5 ms | 97.9 MiB | 84 (3H+81G) | 16441.4 KiB |
+| `skarve-native-http-default` | `class1_exact_fractional` | **407.9 ms** | 486.9 ms | 85.9 MiB | 88 (3H+85G) | 16202.4 KiB |
+| `rasterio-mask` | `class2_discrete_center` | **1.37 s** | 1.53 s | 138.4 MiB | 57 (1H+56G) | 21189.5 KiB |
 
 ### `catG_http35ms_wp20_medium` — Metered HTTP (35 ms RTT) — WorldPop 20-Band Medium 15 km
 
 | Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |
 |---|---|---:|---:|---:|---:|---:|
-| `skarve-skv-rowgroup-http` | `class1_exact_fractional` | **704.8 ms** | 772.3 ms | 66.5 MiB | 17 (2H+15G) | 11431.5 KiB |
-| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **871.0 ms** | 987.7 ms | 105.2 MiB | 42 (1H+41G) | 16218.2 KiB |
-| `exactextract-feature` | `class1_exact_fractional` | **896.7 ms** | 1.05 s | 118.3 MiB | 42 (1H+41G) | 16218.2 KiB |
-| `rasterio-mask` | `class2_discrete_center` | **2.76 s** | 2.90 s | 138.4 MiB | 57 (1H+56G) | 21189.5 KiB |
-| `skarve-skv-http` | `class1_exact_fractional` | **3.72 s** | 3.79 s | 64.0 MiB | 207 (2H+205G) | 12212.0 KiB |
-| `skarve-native-http-tuned` | `class1_exact_fractional` | ERROR | — | — | — | `skarve.engine.EngineError: source read exceeds str` |
-| `skarve-native-http-default` | `class1_exact_fractional` | ERROR | — | — | — | `skarve.engine.EngineError: source read exceeds str` |
+| `skarve-skv-rowgroup-http` | `class1_exact_fractional` | **427.8 ms** | 501.2 ms | 66.8 MiB | 11 (2H+9G) | 11431.5 KiB |
+| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **875.3 ms** | 1.00 s | 105.1 MiB | 42 (1H+41G) | 16218.2 KiB |
+| `exactextract-feature` | `class1_exact_fractional` | **898.3 ms** | 1.06 s | 118.4 MiB | 42 (1H+41G) | 16218.2 KiB |
+| `skarve-native-http-tuned` | `class1_exact_fractional` | **1.05 s** | 1.12 s | 98.5 MiB | 84 (3H+81G) | 16441.4 KiB |
+| `skarve-skv-http` | `class1_exact_fractional` | **1.06 s** | 1.14 s | 66.5 MiB | 87 (2H+85G) | 12212.0 KiB |
+| `rasterio-mask` | `class2_discrete_center` | **2.53 s** | 2.70 s | 138.7 MiB | 57 (1H+56G) | 21189.5 KiB |
+| `skarve-native-http-default` | `class1_exact_fractional` | **3.52 s** | 3.61 s | 86.2 MiB | 88 (3H+85G) | 16202.4 KiB |
 
 ### `catG_http35ms_dem_large` — Metered HTTP (35 ms WAN RTT) — Copernicus DEM 30m Large 35 km
 
 | Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |
 |---|---|---:|---:|---:|---:|---:|
-| `skarve-native-http-tuned` | `class1_exact_fractional` | **493.1 ms** | 564.1 ms | 86.9 MiB | 19 (3H+16G) | 15243.1 KiB |
-| `rasterio-mask` | `class2_discrete_center` | **863.9 ms** | 1.02 s | 239.2 MiB | 24 (1H+23G) | 22216.5 KiB |
-| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **937.3 ms** | 1.05 s | 225.6 MiB | 24 (1H+23G) | 22216.5 KiB |
-| `exactextract-feature` | `class1_exact_fractional` | **945.1 ms** | 1.10 s | 204.2 MiB | 24 (1H+23G) | 22216.5 KiB |
-| `skarve-native-http-default` | `class1_exact_fractional` | **1.01 s** | 1.08 s | 75.8 MiB | 21 (3H+18G) | 14995.1 KiB |
-| `skarve-skv-http` | `class1_exact_fractional` | **9.60 s** | 9.67 s | 54.2 MiB | 133 (2H+131G) | 2391.9 KiB |
+| `skarve-native-http-tuned` | `class1_exact_fractional` | **531.7 ms** | 611.4 ms | 87.6 MiB | 19 (3H+16G) | 15243.1 KiB |
+| `rasterio-mask` | `class2_discrete_center` | **861.8 ms** | 1.03 s | 239.4 MiB | 24 (1H+23G) | 22216.5 KiB |
+| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **930.5 ms** | 1.06 s | 225.7 MiB | 24 (1H+23G) | 22216.5 KiB |
+| `exactextract-feature` | `class1_exact_fractional` | **939.9 ms** | 1.12 s | 204.2 MiB | 24 (1H+23G) | 22216.5 KiB |
+| `skarve-native-http-default` | `class1_exact_fractional` | **1.05 s** | 1.13 s | 76.1 MiB | 21 (3H+18G) | 14995.1 KiB |
+| `skarve-skv-http` | `class1_exact_fractional` | **2.07 s** | 2.14 s | 59.0 MiB | 89 (2H+87G) | 2391.9 KiB |
 
 ### `catG2_live_s3_worldcover` — Live AWS S3 HTTPS — ESA WorldCover 10m COG (Antwerp 10 km)
 
 | Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |
 |---|---|---:|---:|---:|---:|---:|
-| `rasterio-mask` | `class2_discrete_center` | **1.94 s** | 2.09 s | 230.0 MiB | live S3 | live S3 |
-| `exactextract-feature` | `class1_exact_fractional` | **2.16 s** | 2.31 s | 200.6 MiB | live S3 | live S3 |
-| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **2.16 s** | 2.27 s | 197.3 MiB | live S3 | live S3 |
-| `skarve-native-http-tuned` | `class1_exact_fractional` | **2.92 s** | 2.99 s | 70.4 MiB | live S3 | live S3 |
-| `skarve-native-http-default` | `class1_exact_fractional` | **7.80 s** | 7.87 s | 70.5 MiB | live S3 | live S3 |
+| `rasterio-mask` | `class2_discrete_center` | **1.65 s** | 1.82 s | 230.2 MiB | live S3 | live S3 |
+| `exactextract-feature` | `class1_exact_fractional` | **1.71 s** | 1.89 s | 200.5 MiB | live S3 | live S3 |
+| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **1.75 s** | 1.88 s | 197.2 MiB | live S3 | live S3 |
+| `skarve-native-http-tuned` | `class1_exact_fractional` | **2.23 s** | 2.30 s | 70.5 MiB | live S3 | live S3 |
+| `skarve-native-http-default` | `class1_exact_fractional` | **6.48 s** | 6.56 s | 70.3 MiB | live S3 | live S3 |
 
 ### `catG2_live_s3_dem` — Live AWS S3 HTTPS — Copernicus DEM GLO-30 COG (Namur 12 km)
 
 | Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |
 |---|---|---:|---:|---:|---:|---:|
-| `rasterio-mask` | `class2_discrete_center` | **2.00 s** | 2.15 s | 110.7 MiB | live S3 | live S3 |
-| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **2.12 s** | 2.23 s | 110.2 MiB | live S3 | live S3 |
-| `exactextract-feature` | `class1_exact_fractional` | **2.13 s** | 2.28 s | 111.2 MiB | live S3 | live S3 |
-| `skarve-native-http-tuned` | `class1_exact_fractional` | **2.65 s** | 2.72 s | 82.7 MiB | live S3 | live S3 |
-| `skarve-native-http-default` | `class1_exact_fractional` | **3.51 s** | 3.58 s | 81.0 MiB | live S3 | live S3 |
+| `exactextract-feature` | `class1_exact_fractional` | **1.59 s** | 1.76 s | 111.1 MiB | live S3 | live S3 |
+| `gdal-zonal-frac-feature` | `class1_exact_fractional` | **1.64 s** | 1.76 s | 110.1 MiB | live S3 | live S3 |
+| `rasterio-mask` | `class2_discrete_center` | **1.64 s** | 1.81 s | 110.6 MiB | live S3 | live S3 |
+| `skarve-native-http-tuned` | `class1_exact_fractional` | **2.02 s** | 2.09 s | 83.1 MiB | live S3 | live S3 |
+| `skarve-native-http-default` | `class1_exact_fractional` | **2.84 s** | 2.92 s | 81.1 MiB | live S3 | live S3 |
 
 ## 8. Mandatory Adversarial Audit — Where Skarve Loses or Underperforms
 
 | Workload | Skarve Variant | Fastest C1 Competitor | Speedup Ratio (<1 = Loss) | 95% CI | Skarve ms | Competitor ms |
 |---|---|---|---:|---|---:|---:|
-| `catG_http35ms_dem_large` | `skarve-skv-http` | `gdal-zonal-frac-feature` | **0.10×** | [0.10–0.10] | 9.60 s | 937.3 ms |
-| `catH_adv_median_quantile` | `skarve-native` | `exactextract-feature` | **0.22×** | [0.21–0.23] | 741.4 ms | 160.8 ms |
-| `catH_adv_median_quantile` | `skarve-skv` | `exactextract-feature` | **0.22×** | [0.21–0.23] | 732.9 ms | 160.8 ms |
-| `catF_wc_scale_01km` | `skarve-native` | `gdal-zonal-frac-feature` | **0.46×** | [0.45–0.47] | 26.9 ms | 12.4 ms |
-| `catAB_dem_single_small` | `skarve-native` | `gdal-zonal-frac-feature` | **0.56×** | [0.53–0.58] | 30.0 ms | 16.3 ms |
-| `catAB_wp1_single_medium` | `skarve-native` | `gdal-zonal-frac-feature` | **0.62×** | [0.61–0.63] | 33.0 ms | 20.3 ms |
-| `catH_adv_tiny_subpixel_100` | `skarve-native` | `gdal-zonal-frac-feature` | **0.62×** | [0.62–0.63] | 101.3 ms | 63.4 ms |
-| `catH_adv_single_band_rowgroup` | `skarve-native` | `gdal-zonal-frac-feature` | **0.63×** | [0.60–0.63] | 33.0 ms | 20.4 ms |
-| `catF_wc_scale_01km` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.69×** | [0.67–0.71] | 17.9 ms | 12.4 ms |
-| `catG2_live_s3_worldcover` | `skarve-native-http-tuned` | `exactextract-feature` | **0.74×** | [0.67–0.78] | 2.92 s | 2.16 s |
-| `catF_wc_scale_03km` | `skarve-native` | `gdal-zonal-frac-feature` | **0.77×** | [0.71–0.79] | 36.2 ms | 25.9 ms |
-| `catG2_live_s3_dem` | `skarve-native-http-tuned` | `gdal-zonal-frac-feature` | **0.86×** | [0.74–0.96] | 2.65 s | 2.12 s |
-| `catAB_dem_single_large_cold_os` | `skarve-native` | `gdal-zonal-frac-feature` | **0.92×** | [0.86–0.92] | 337.1 ms | 309.2 ms |
-| `catAB_dem_single_medium` | `skarve-native` | `gdal-zonal-frac-feature` | **0.93×** | [0.91–0.95] | 45.8 ms | 42.3 ms |
-| `catG_http0ms_wp20_medium` | `skarve-skv-rowgroup-http` | `gdal-zonal-frac-feature` | **0.95×** | [0.94–0.99] | 98.7 ms | 93.9 ms |
-| `catH_sum_only_vs_terra_single_dem` | `skarve-native` | `gdal-zonal-frac-feature` | **0.97×** | [0.96–0.97] | 45.0 ms | 43.8 ms |
-| `catH_adv_high_vertex_dem` | `skarve-native` | `gdal-zonal-frac-feature` | **0.99×** | [0.98–1.01] | 56.0 ms | 55.6 ms |
-| `catAB_dem_single_small` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.99×** | [0.93–1.05] | 16.9 ms | 16.3 ms |
+| `catD_wp20_repeated_25` | `skarve-native` | `gdal-zonal-frac-feature` | **0.33×** | [0.32–0.33] | 2.93 s | 956.6 ms |
+| `catF_wc_scale_01km` | `skarve-native` | `gdal-zonal-frac-feature` | **0.42×** | [0.41–0.43] | 32.9 ms | 14.1 ms |
+| `catG_http35ms_dem_large` | `skarve-skv-http` | `gdal-zonal-frac-feature` | **0.45×** | [0.45–0.45] | 2.07 s | 930.5 ms |
+| `catH_adv_tiny_subpixel_100` | `skarve-native` | `gdal-zonal-frac-feature` | **0.46×** | [0.45–0.46] | 152.6 ms | 70.0 ms |
+| `catAB_wp20_single_small` | `skarve-native` | `gdal-zonal-frac-feature` | **0.48×** | [0.47–0.48] | 168.5 ms | 80.4 ms |
+| `catG_http0ms_wp20_medium` | `skarve-native-http-tuned` | `gdal-zonal-frac-feature` | **0.48×** | [0.48–0.49] | 202.2 ms | 97.0 ms |
+| `catAB_dem_single_small` | `skarve-native` | `gdal-zonal-frac-feature` | **0.52×** | [0.52–0.53] | 36.6 ms | 19.0 ms |
+| `catAB_wp20_single_medium` | `skarve-native` | `gdal-zonal-frac-feature` | **0.52×** | [0.52–0.53] | 175.4 ms | 91.8 ms |
+| `catAB_wp20_single_large` | `skarve-native` | `gdal-zonal-frac-feature` | **0.56×** | [0.55–0.56] | 611.7 ms | 341.1 ms |
+| `catAB_wp1_single_medium` | `skarve-native` | `gdal-zonal-frac-feature` | **0.56×** | [0.56–0.57] | 40.2 ms | 22.8 ms |
+| `catH_adv_single_band_rowgroup` | `skarve-native` | `gdal-zonal-frac-feature` | **0.57×** | [0.56–0.57] | 40.3 ms | 22.7 ms |
+| `catF_wc_scale_01km` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.64×** | [0.63–0.65] | 21.7 ms | 14.1 ms |
+| `catH_adv_high_vertex_dem` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.67×** | [0.66–0.68] | 91.8 ms | 61.3 ms |
+| `catE_wp20_batch_hex_1000` | `skarve-native` | `exactextract-raster` | **0.70×** | [0.70–0.74] | 3.12 s | 2.18 s |
+| `catF_wc_scale_03km` | `skarve-native` | `gdal-zonal-frac-feature` | **0.75×** | [0.73–0.79] | 40.3 ms | 29.8 ms |
+| `catG2_live_s3_worldcover` | `skarve-native-http-tuned` | `exactextract-feature` | **0.77×** | [0.74–1.02] | 2.23 s | 1.71 s |
+| `catG2_live_s3_dem` | `skarve-native-http-tuned` | `exactextract-feature` | **0.77×** | [0.70–0.84] | 2.02 s | 1.59 s |
+| `catAB_dem_single_medium` | `skarve-native` | `gdal-zonal-frac-feature` | **0.78×** | [0.76–0.79] | 59.5 ms | 46.8 ms |
+| `catH_sum_only_vs_terra_single_dem` | `skarve-native` | `gdal-zonal-frac-feature` | **0.78×** | [0.78–0.80] | 58.8 ms | 46.5 ms |
+| `catH_sum_only_vs_terra_wp20` | `skarve-native` | `exactextract-raster` | **0.79×** | [0.78–0.79] | 3.09 s | 2.43 s |
+| `catE_wp20_batch_admin` | `skarve-native` | `exactextract-raster` | **0.83×** | [0.82–0.83] | 3.01 s | 2.49 s |
+| `catG_http35ms_wp20_medium` | `skarve-native-http-tuned` | `gdal-zonal-frac-feature` | **0.84×** | [0.83–0.84] | 1.05 s | 875.3 ms |
+| `catH_adv_high_vertex_dem` | `skarve-native` | `gdal-zonal-frac-feature` | **0.87×** | [0.86–0.89] | 70.5 ms | 61.3 ms |
+| `catG_http0ms_wp20_medium` | `skarve-skv-rowgroup-http` | `gdal-zonal-frac-feature` | **0.89×** | [0.87–0.89] | 110.6 ms | 97.0 ms |
+| `catD_dem_repeated_25` | `skarve-native` | `gdal-zonal-frac-feature` | **0.90×** | [0.87–0.90] | 610.2 ms | 547.9 ms |
+| `catAB_dem_single_small` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.91×** | [0.88–0.94] | 20.7 ms | 19.0 ms |
+| `catH_sum_only_vs_terra_dem` | `skarve-native` | `gdal-zonal-frac-raster` | **0.92×** | [0.92–0.92] | 1.55 s | 1.42 s |
+| `catAB_wp1_single_medium` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.95×** | [0.94–0.97] | 24.1 ms | 22.8 ms |
+| `catE_dem_batch_admin` | `skarve-native` | `gdal-zonal-frac-raster` | **0.95×** | [0.94–0.95] | 1.52 s | 1.44 s |
+| `catH_adv_single_band_rowgroup` | `skarve-skv` | `gdal-zonal-frac-feature` | **0.95×** | [0.93–0.96] | 24.1 ms | 22.7 ms |
+| `catAB_dem_single_large_cold_os` | `skarve-native` | `gdal-zonal-frac-feature` | **0.97×** | [0.75–1.13] | 335.1 ms | 318.8 ms |
 
 **Important structural regressions explicitly observed in protocol design**:
 1. **One-shot end-to-end (Category C)**: Compiling SKV costs seconds up front; for single-use rasters (`N = 1`), `skarve-skv` always loses on end-to-end time. Use `skarve-native` directly for one-off queries.
@@ -302,24 +341,7 @@ Metered local loopback (`0 ms`), WAN-emulated (`35 ms` RTT), and genuine live AW
 
 | Workload | Engine | Outcome / Exact Message |
 |---|---|---|
-| `catAB_wc_single_complex_real` | `skarve-skv` | `skarve.engine.EngineError: source summary predicate work budget exceeded` |
-| `catAB_wp20_single_small` | `skarve-native` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catAB_wp20_single_medium` | `skarve-native` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catAB_wp20_single_large` | `skarve-native` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catD_wc_repeated_25` | `skarve-skv` | `skarve.engine.EngineError: source summary boundary work budget exceeded` |
-| `catD_wp20_repeated_25` | `skarve-native` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catF_wc_scale_10km` | `skarve-skv` | `skarve.engine.EngineError: source summary boundary work budget exceeded` |
-| `catF_wc_scale_25km` | `skarve-skv` | `skarve.engine.EngineError: source summary boundary work budget exceeded` |
-| `catF_wc_scale_48km` | `skarve-skv` | `skarve.engine.EngineError: source summary boundary work budget exceeded` |
-| `catF_wc_scale_48km` | `skarve-skv-nosum` | `skarve.engine.EngineError: selected-cell work budget exceeded` |
-| `catF_wc_scale_48km` | `skarve-native` | `skarve.engine.EngineError: selected-cell work budget exceeded` |
-| `catG_http0ms_wp20_medium` | `skarve-native-http-tuned` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catG_http0ms_wp20_medium` | `skarve-native-http-default` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catG_http35ms_wp20_medium` | `skarve-native-http-tuned` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
-| `catG_http35ms_wp20_medium` | `skarve-native-http-default` | `skarve.engine.EngineError: source read exceeds streaming memory budget` |
 | `catH_adv_median_quantile` | `gdal-zonal-frac-feature` | `Invalid stat: median` |
-| `catH_adv_high_vertex_dem` | `skarve-skv` | `skarve.engine.EngineError: source summary predicate work budget exceeded` |
-| `catH_adv_high_vertex_wc` | `skarve-skv` | `skarve.engine.EngineError: source summary predicate work budget exceeded` |
 | `catH_sum_only_vs_terra_dem` | `terra-exact` | `Timed out after 90s` |
 | `catH_sum_only_vs_terra_wp20` | `terra-exact` | `Timed out after 90s` |
 
@@ -329,58 +351,59 @@ Metered local loopback (`0 ms`), WAN-emulated (`35 ms` RTT), and genuine live AW
 
 | Configuration | Measured Latency | Measured RSS | Measured HTTP Reqs | Annual Cost @ 100k q/mo (R2) | Annual Cost @ 1M q/mo (R2) | Annual Cost @ 10M q/mo (R2) | Annual Cost @ 10M q/mo (S3) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Skarve SKV (`skarve-skv-rowgroup-http`) | 704.8 ms | 66.5 MiB | 17 | \$10.95 | \$109.53 | \$1,095.28 | \$1,176.88 |
-| Best C1 Competitor (`gdal-zonal-frac-feature`) | 871.0 ms | 105.2 MiB | 42 | \$22.60 | \$226.03 | \$2,260.34 | \$2,461.94 |
+| Skarve SKV (`skarve-skv-rowgroup-http`) | 427.8 ms | 66.8 MiB | 11 | \$6.94 | \$69.42 | \$694.25 | \$747.05 |
+| Skarve COG (`skarve-native-http-tuned`) | 1.05 s | 98.5 MiB | 84 | \$41.65 | \$416.53 | \$4,165.30 | \$4,568.50 |
+| Best C1 Competitor (`gdal-zonal-frac-feature`) | 875.3 ms | 105.1 MiB | 42 | \$22.63 | \$226.26 | \$2,262.57 | \$2,464.17 |
 
 ## 10. Final Scientific Verdict (15 Explicit Research Questions)
 
 ### 1. Is Skarve the fastest engine for native GeoTIFF zonal statistics?
 - **Verdict**: **Competitive performance**
-- **Evidence & Scope**: Interactive single-band native GeoTIFF: GeoMean 1.07× (range 0.56–2.85×, W/L/I=2/4/0). Interactive 20-band native: n/a. Batch native: GeoMean 1.15× (range 1.06–1.22×, W/L/I=4/0/0). Without SKV preprocessing, Skarve competes closely with `exactextract` and GDAL 3.12+ `--pixels fractional` rather than dominating every native TIFF case.
+- **Evidence & Scope**: Interactive single-band native GeoTIFF: GeoMean 0.96× (range 0.52–2.88×, W/L/I=2/3/1). Interactive 20-band native: GeoMean 0.52× (range 0.48–0.56×, W/L/I=0/3/0). Batch native: GeoMean 0.88× (range 0.70–1.08×, W/L/I=1/3/0). Without SKV preprocessing, Skarve competes closely with `exactextract` and GDAL 3.12+ `--pixels fractional` rather than dominating every native TIFF case.
 
 ### 2. Is Skarve the fastest engine for exact fractional-coverage zonal statistics?
 - **Verdict**: **Conditional performance leadership**
-- **Evidence & Scope**: With SKV summaries enabled, single-band interactive: GeoMean 1.89× (range 0.99–7.20×, W/L/I=4/0/1); 20-band interactive: GeoMean 1.85× (range 1.25–2.33×, W/L/I=3/0/0); batch: GeoMean 1.50× (range 1.33–1.89×, W/L/I=4/0/0). On untouched GeoTIFF alone, leadership is workload-dependent (see Q1).
+- **Evidence & Scope**: With SKV summaries enabled, single-band interactive: GeoMean 1.88× (range 0.91–6.02×, W/L/I=4/2/0); 20-band interactive: GeoMean 1.82× (range 1.24–2.22×, W/L/I=3/0/0); batch: GeoMean 1.30× (range 1.17–1.56×, W/L/I=4/0/0). On untouched GeoTIFF alone, leadership is workload-dependent (see Q1).
 
 ### 3. Is Skarve with SKV the fastest tested solution for repeated raster aggregation?
 - **Verdict**: **Demonstrated performance leadership within the tested scope**
-- **Evidence & Scope**: Category D persistent 25-query sessions: GeoMean 1.84× (range 1.21–2.81×, W/L/I=2/0/0). Break-even points: `copernicus_dem_30m_utm`: $N^*=754$ queries (9.9s compile), `worldpop_bel_20band`: $N^*=2023$ queries (12.6s compile).
+- **Evidence & Scope**: Category D persistent 25-query sessions: GeoMean 2.87× (range 1.20–7.72×, W/L/I=3/0/0). Break-even points: `copernicus_dem_30m_utm`: $N^*=1300$ queries (17.4s compile), `worldcover_10m_cog`: $N^*=338$ queries (43.7s compile), `worldpop_bel_20band`: $N^*=3045$ queries (18.2s compile).
 
 ### 4. Is Skarve the fastest for multi-band demographic analysis?
 - **Verdict**: **Demonstrated performance leadership within the tested scope**
-- **Evidence & Scope**: 20-band WorldPop Belgium demographics — SKV (`row_group_v1`/summaries): GeoMean 1.85× (range 1.25–2.33×, W/L/I=3/0/0); native COG: n/a; 20-band remote HTTP (35 ms RTT): GeoMean 0.48× (range 0.10–1.24×, W/L/I=1/2/0).
+- **Evidence & Scope**: 20-band WorldPop Belgium demographics — SKV (`row_group_v1`/summaries): GeoMean 1.82× (range 1.24–2.22×, W/L/I=3/0/0); native COG: GeoMean 0.52× (range 0.48–0.56×, W/L/I=0/3/0); 20-band remote HTTP (35 ms RTT): GeoMean 0.93× (range 0.45–2.05×, W/L/I=1/2/0).
 
 ### 5. Is Skarve the fastest for large administrative boundary aggregation?
 - **Verdict**: **Demonstrated performance leadership within the tested scope**
-- **Evidence & Scope**: Category E real municipal & 1,000-hex batches — SKV: GeoMean 1.50× (range 1.33–1.89×, W/L/I=4/0/0); native COG: GeoMean 1.15× (range 1.06–1.22×, W/L/I=4/0/0). Check individual rows in Section 4 where `exactextract-raster` or `gdal-zonal-frac-raster` may rival or beat native COG.
+- **Evidence & Scope**: Category E real municipal & 1,000-hex batches — SKV: GeoMean 1.30× (range 1.17–1.56×, W/L/I=4/0/0); native COG: GeoMean 0.88× (range 0.70–1.08×, W/L/I=1/3/0). Check individual rows in Section 4 where `exactextract-raster` or `gdal-zonal-frac-raster` may rival or beat native COG.
 
 ### 6. Is Skarve the fastest for interactive geographical applications?
 - **Verdict**: **Demonstrated performance leadership within the tested scope**
-- **Evidence & Scope**: Combines persistent repeated queries (GeoMean 1.84× (range 1.21–2.81×, W/L/I=2/0/0)), remote WAN HTTP (`35 ms` RTT, GeoMean 0.48× (range 0.10–1.24×, W/L/I=1/2/0)), and live AWS S3 (GeoMean 0.80× (range 0.74–0.86×, W/L/I=0/2/0)).
+- **Evidence & Scope**: Combines persistent repeated queries (GeoMean 2.87× (range 1.20–7.72×, W/L/I=3/0/0)), remote WAN HTTP (`35 ms` RTT, GeoMean 0.93× (range 0.45–2.05×, W/L/I=1/2/0)), and live AWS S3 (GeoMean 0.77× (range 0.77–0.77×, W/L/I=0/1/1)).
 
 ### 7. Which engine is fastest for massive batch workloads?
 - **Verdict**: **Demonstrated performance leadership within the tested scope**
-- **Evidence & Scope**: Across our tested 581-municipality and 1,000-hex single-node batches: SKV GeoMean 1.50× (range 1.33–1.89×, W/L/I=4/0/0), native GeoMean 1.15× (range 1.06–1.22×, W/L/I=4/0/0). For cluster-scale multi-million-polygon jobs, distributed engines (Apache Sedona, Dask) were outside single-node scope (Insufficient evidence beyond 1,000 polygons).
+- **Evidence & Scope**: Across our tested 581-municipality and 1,000-hex single-node batches: SKV GeoMean 1.30× (range 1.17–1.56×, W/L/I=4/0/0), native GeoMean 0.88× (range 0.70–1.08×, W/L/I=1/3/0). For cluster-scale multi-million-polygon jobs, distributed engines (Apache Sedona, Dask) were outside single-node scope (Insufficient evidence beyond 1,000 polygons).
 
 ### 8. Which engine is most memory efficient?
 - **Verdict**: **Measured in Section 4**
-- **Evidence & Scope**: Lowest median peak RSS among Class 1 engines: `skarve-skv` (median peak RSS 52.7 MiB across 22 workloads). Full per-workload RSS is tabulated in Section 4 and `summary.csv`.
+- **Evidence & Scope**: Lowest median peak RSS among Class 1 engines: `skarve-skv` (median peak RSS 53.2 MiB across 29 workloads). Full per-workload RSS is tabulated in Section 4 and `summary.csv`.
 
 ### 9. Which engine offers the lowest end-to-end computational cost?
 - **Verdict**: **Conditional performance leadership**
-- **Evidence & Scope**: For one-shot queries ($N=1$), native zero-preprocessing engines (`skarve-native`, `exactextract`, `gdal-zonal-frac`) win because SKV compilation is unamortized. Beyond break-even $N^*$ (`copernicus_dem_30m_utm`: $N^*=754$ queries (9.9s compile), `worldpop_bel_20band`: $N^*=2023$ queries (12.6s compile)), SKV offers the lowest amortized compute + object-storage request cost (Section 9).
+- **Evidence & Scope**: For one-shot queries ($N=1$), native zero-preprocessing engines (`skarve-native`, `exactextract`, `gdal-zonal-frac`) win because SKV compilation is unamortized. Beyond break-even $N^*$ (`copernicus_dem_30m_utm`: $N^*=1300$ queries (17.4s compile), `worldcover_10m_cog`: $N^*=338$ queries (43.7s compile), `worldpop_bel_20band`: $N^*=3045$ queries (18.2s compile)), SKV offers the lowest amortized compute + object-storage request cost (Section 9).
 
 ### 10. When does SKV preprocessing become worthwhile?
 - **Verdict**: **Measured break-even**
-- **Evidence & Scope**: Measured break-even counts against the fastest Class 1 competitor: `copernicus_dem_30m_utm`: $N^*=754$ queries (9.9s compile), `worldpop_bel_20band`: $N^*=2023$ queries (12.6s compile). Worthwhile for repeated interactive/API/batch serving on static or periodically refreshed rasters; NOT worthwhile for one-shot or continuously mutated rasters.
+- **Evidence & Scope**: Measured break-even counts against the fastest Class 1 competitor: `copernicus_dem_30m_utm`: $N^*=1300$ queries (17.4s compile), `worldcover_10m_cog`: $N^*=338$ queries (43.7s compile), `worldpop_bel_20band`: $N^*=3045$ queries (18.2s compile). Worthwhile for repeated interactive/API/batch serving on static or periodically refreshed rasters; NOT worthwhile for one-shot or continuously mutated rasters.
 
 ### 11. Where does Skarve perform poorly?
 - **Verdict**: **Explicitly documented (Section 8)**
-- **Evidence & Scope**: Recorded 18 Class 1 median loss(es) across all tested variants, plus structural penalties on 1-shot E2E SKV compilation, non-summarizable exact quantiles/medians, single-band reads on `row_group_v1` SKV, and tiny sub-pixel polygons with zero interior summary skips.
+- **Evidence & Scope**: Recorded 31 Class 1 median loss(es) across all tested variants, plus structural penalties on 1-shot E2E SKV compilation, non-summarizable exact quantiles/medians, single-band reads on `row_group_v1` SKV, and tiny sub-pixel polygons with zero interior summary skips.
 
 ### 12. What is Skarve's strongest independently reproducible technical advantage?
 - **Verdict**: **Demonstrated within tested scope**
-- **Evidence & Scope**: Combining lossless self-contained SKV hierarchical summaries, compact memory footprint (~50–70 MiB vs 120–420 MiB for competitors), and bounded conditional HTTP range coalescing: empirically achieves $\alpha_{\text{native}}=0.396$ (with `skarve-skv` blocked above r=3 km by `b4cc97f`'s 100M boundary work heuristic) on WorldCover 10m (vs $\alpha=0.707$ for `exactextract` and $\alpha=0.739$ for GDAL 3.13), while cutting both latency and HTTP requests/bytes on repeated and multi-band workloads.
+- **Evidence & Scope**: Combining lossless self-contained SKV hierarchical summaries, compact memory footprint (~50–70 MiB vs 120–420 MiB for competitors), and bounded conditional HTTP range coalescing: empirically achieves $\alpha_{\text{skv}}=0.21$ on WorldCover 10m (vs $\alpha=0.692$ for `exactextract` and $\alpha=0.707$ for GDAL 3.13), while cutting both latency and HTTP requests/bytes on repeated and multi-band workloads.
 
 ### 13. What can we legitimately claim publicly?
 - **Verdict**: **Scope-bounded claims only**
@@ -396,11 +419,10 @@ Metered local loopback (`0 ms`), WAN-emulated (`35 ms` RTT), and genuine live AW
 
 ## 11. Engineering Improvement Roadmap (Measured Findings vs. Hypotheses)
 
-- **Measured (High-Impact Bug/Limit #1 — `src/stored_summary.rs:389,500`)**: The hardcoded `100_000_000` heuristic (`sum(tile_w * tile_h * vertices)`) rejects `skarve-skv` hierarchical summary queries on large high-resolution polygons (e.g. `r >= 10 km` circles on 10m WorldCover or complex coastal MultiPolygons) even though actual compute takes < 100 ms and < 70 MiB RAM. Replacing that multiplicative vertex heuristic with a true boundary-tile / decoded-byte budget immediately unlocks SKV summary acceleration on large high-res rasters.
-- **Measured (High-Impact Bug #2 — `src/streaming.rs:339-385`)**: Single-zone `carve` splits band groups to fit `TILE_BYTES` (64 MiB) only when `band_indices.len() > 20`, skipping the split for `<= 20` bands and failing with `source read exceeds streaming memory budget` on 20-band `256×256` Float32 COGs. Applying the bounded band-group split for all multi-band reads (`len > 1`) fixes native 16–20 band `carve` immediately.
-- **Measured (High-Impact Remote Bottleneck #3 — `src/stored_summary.rs` WAN Boundary Coalescing)**: On `catG_http35ms_dem_large` (64 px SKV chunks over 35 ms WAN RTT), `skarve-skv-http` transferred **9.3× less data** (2392 KiB vs 22216 KiB) yet took 9.60 s because it issued **133 small HTTP requests** (vs 19 requests / 493.1 ms for `skarve-native-http-tuned`). Batch-planning and coalescing all SKV boundary leaf byte ranges before issuing concurrent HTTP fetches (as `skarve-native-http-tuned` and `row_group_v1` already do) can eliminate >80% of WAN RTT latency on remote single-band SKV.
-- **Measured (Limit #4 — `src/coverage.rs:686` `MAX_CELLS`)**: Single-polygon queries spanning > ~64M cells (e.g. `r=48 km` on 10m WorldCover = ~72M cells) hit `selected-cell work budget exceeded`, whereas `exactextract` and GDAL 3.13 complete them cleanly. Streaming tile-by-tile coverage removes this ceiling.
-- **Measured (Non-Summarizable Quantiles)**: Exact `median`/`quantiles` (`catH_adv_median_quantile`) are ~4.6× slower than `exactextract` and capped at 1,000,000 samples. Optimizing exact weighted selection (e.g. linear-time weighted selection instead of full sort) or adding opt-in sketch reducers would close this gap.
-- **Measured (Live AWS S3 Cold Start)**: Opt-in `metadata_prefetch_bytes` + `max_concurrency=4` cut live AWS S3 WorldCover latency by **2.67×** (7.80 s → 2.92 s), narrowing the gap to GDAL `/vsicurl/`. Combining initial COG range `GET` + ETag capture (eliminating extra conditional `HEAD` round-trips) is the main remaining live-S3 opportunity.
-- **Hypothesis (untested here)**: Multi-core shared-scan parallelism inside `cleave` (`workers > 1`) would likely scale batch throughput linearly across available cores on large administrative and hex-grid workloads.
+- **Measured (Exact Quantiles Resolved — `src/reducers.rs`)**: IEEE-754 interval-certified exact quantiles with automatic `BigRational` fallback now run **2.81× faster** than `exactextract` on `catH_adv_median_quantile` (57.8 ms SKV / 75.0 ms native vs 162.5 ms `exactextract`), while preserving bit-exact equivalence to `BigRational`. The remaining scope limit is the explicit `1,000,000`-sample exact rank cap (opt-in sketch reducers remain a future option for >1M-cell quantile queries).
+- **Measured (Live AWS S3 Cold Start)**: Opt-in `metadata_prefetch_bytes` + `max_concurrency=4` cut live AWS S3 WorldCover latency by **2.91×** (6.48 s → 2.23 s) (remaining gap vs GDAL/exactextract `/vsicurl/`: 2.23 s vs 1.71 s). Combining initial COG range `GET` + ETag capture (eliminating extra conditional `HEAD` round-trips) is the main remaining live-S3 cold-start opportunity.
+- **Measured (Remote Single-Band 64px SKV over WAN RTT)**: On `catG_http35ms_dem_large`, multi-leaf wave prefetch cut `skarve-skv-http` to 2.07 s with **89 HTTP requests** and **9.3× less egress** (2392 KiB vs 22216 KiB for GDAL), while `skarve-native-http-tuned` achieves 531.7 ms (19 reqs). Using 128px/256px chunks or optional bounded gap-coalescing for tiny 64px SKV tiles on high-RTT object stores would reduce WAN request count further without sacrificing summary skip efficiency.
+- **Measured (20-Band Unprepared Native GeoTIFF Decode Overhead)**: Adaptive band-group splitting enables native 20-band `carve` cleanly (611.7 ms vs 341.1 ms GDAL on `catAB_wp20_single_large`), while `skarve-skv` achieves 153.1 ms (**2.23×** faster). Reducing conservative 2×2 block-overlap padding in `source_adapter.rs` for tile-aligned windows would let 20-band native COGs fit in a single band group without splitting.
+- **Measured (Tiny Single-Tile Queries)**: On sub-20 ms 1-tile queries (`catAB_dem_single_small`, `catF_wc_scale_01km`), Skarve's fixed session/source validation and metadata setup (~18–22 ms) exceeds minimal CLI overhead (~14–19 ms). Persistent open sessions (`catD_*`) amortize open cost across repeated requests.
+- **Hypothesis (untested here)**: Multi-core shared-scan parallelism inside `cleave` (`workers > 1`) is expected to scale batch throughput across available cores on large administrative and hex-grid workloads.
 

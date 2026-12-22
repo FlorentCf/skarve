@@ -1,12 +1,12 @@
 # Distribution decision and owner gates
 
-**Current candidate: source-built 0.1.1-alpha.4 registry packages.** Apache-2.0 licensing and publication of the separate public source repository were approved for alpha.1. The owner has now requested public Python, npm and Rust installation with fresh-host testing. The prior alpha.3 source release and local binary candidates remain immutable. Native binary archives remain outside this publication scope. The d15 benchmark remains identified as d15, not a timing claim about rebuilt artifacts.
+**Current candidate: source-built 0.2.0 cross-platform registry packages (Linux, macOS, Windows).** Apache-2.0 licensing and publication of the public source repository were established in alpha.1; prior 0.1.1-alpha.3 and 0.1.1-alpha.4 releases and historical receipts remain immutable. Native binary archives remain outside this publication scope pending the binary dependency checklist below.
 
 | Deliverable | Technical disposition | Owner gate |
 |---|---|---|
-| Curated Skarve Rust/CLI/Python/Node source and SKV v0 specification | Public Apache-2.0 source baseline; alpha.3 adds bounded large grouped SKV capacity with synthetic correctness tests | Public source baseline already established |
-| crates.io | Source-only crate eligible for publication; external consumer and clean install must pass | Registry ownership and authentication required; no upload yet |
-| npm/PyPI | Source-only packages compile the included native Rust source on the consumer host | Registry scope/name ownership, authentication and fresh-host tests required; no upload yet |
+| Curated Skarve Rust/CLI/Python/Node source and SKV v0 specification | Public Apache-2.0 cross-platform source baseline (Linux, macOS, Windows with GDAL 3.8+) | Public source baseline already established |
+| crates.io | Source-only crate eligible for publication; external consumer and clean install must pass | Registry ownership and authentication required; owner publishes separately |
+| npm/PyPI | Source-only packages compile the included native Rust source on the consumer host | PyPI uses owner-dispatched Trusted Publishing (`publish-pypi-source.yml`); npm published separately by owner |
 | Native Linux wheels/tarballs or container | Exact dynamic runtime inventory and notices retained; no container bundled | Unresolved combined-distribution obligations require appropriate review before public redistribution |
 
 ## Approved source license

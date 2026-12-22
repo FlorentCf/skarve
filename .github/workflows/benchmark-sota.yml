@@ -1,7 +1,5 @@
 name: SOTA Zonal Statistics Benchmark
 on:
-  push:
-    branches: [bench/sota-zonal-stats]
   workflow_dispatch:
     inputs:
       intensity:

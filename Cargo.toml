@@ -1,6 +1,6 @@
 [package]
 name = "skarve"
-version = "0.1.1-alpha.4"
+version = "0.2.0"
 edition = "2024"
 publish = ["crates-io"]
 description = "An embeddable raster query engine with explicit numerical semantics and bounded execution"
@@ -21,7 +21,7 @@ include = [
     "/scripts/build.py", "/scripts/test-rust-package.py",
     "/third_party/**", "/assets/brand/**", "/release/DISTRIBUTION.md",
     "!**/__pycache__/**", "!**/*.pyc",
-    "/README.md", "/LICENSE", "/NOTICE", "/THIRD_PARTY.md",
+    "/README.md", "/AGENTS.md", "/LICENSE", "/NOTICE", "/THIRD_PARTY.md",
     "/CONTRIBUTING.md", "/SECURITY.md", "/CITATION.cff",
 ]
 

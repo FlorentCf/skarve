@@ -1,34 +1,29 @@
 # Compile and serve an SKV snapshot
 
-SKV v0 is an **unstable, optional serving format** in the isolated
-0.1.1-alpha.3 experiment. The frozen0.1.0-beta.2 product and artifacts remain
-separate. An SKV stores typed source samples, original mask bytes, interpretation
-metadata and optional aggregate summaries in one file. Querying it needs neither
-the original TIFF/COG nor a sidecar. The ordinary direct source path remains valid.
+SKV v0 is an **optional, self-contained, lossless serving format** for repeated
+raster queries. An SKV stores typed source samples, original mask bytes,
+interpretation metadata, and optional hierarchical tile summaries in one file.
+Querying it needs neither the original TIFF/COG nor a sidecar. The ordinary
+direct TIFF/COG path remains valid whenever preprocessing is not worthwhile.
 
-Use the experimental artifacts and their own `SHA256SUMS` and `manifest.json`;
-see [installation](INSTALL.md). No public registry or cloud destination is implied.
-The supported binary runtime remains Ubuntu24.04/Linux x86-64/GDAL3.8.4.
+SKV builds and serves across **Linux, macOS, and Windows**. On Linux when
+`libdeflate-dev` is present at build time, SKV decodes zlib packets through
+`libdeflate` with a per-call allocator capped at 64 KiB inside the 8 MiB reader
+scratch allowance. When `libdeflate` is absent (or on macOS/Windows), Skarve
+automatically uses its built-in pure-Rust `miniz_oxide` decoder with identical
+checksums, lossless interpretation, and stored bytes. `access_layout.deflate_decoder`
+reports the active decoder. Cancellation is checked before and after each bounded
+native decode (at most 4 MiB output).
 
-Linux builds decode existing zlib packets through system libdeflate 1.19 with a
-per-call allocator capped at64 KiB, inside the existing8 MiB reader scratch
-allowance. `access_layout.deflate_decoder` reports the implementation and
-`diagnostics.metrics.libdeflate_context_peak_bytes` reports its largest payload
-decoder allocation. Other platforms retain miniz; the Linux library requires
-the runtime specified in [installation](INSTALL.md). Compression, checksums,
-lossless interpretation and stored bytes remain unchanged. Cancellation is
-checked before and after each bounded native decode (at most4 MiB output),
-so an active decode completes before cancellation is observed.
-
-Known remote SKV sources combine registration and their16 KiB bootstrap into one
-validated range request. Use an explicit `format: "skv"` when the URL has a
-non-SKV suffix. Query-boundary generation checks still contact the provider:
-conditional HEAD for URLs without a query string, or the existing uncached
-conditional byte0 GET probe for query-bearing URLs. Subsequent ranges remain
-conditional. Bootstrap success alone does not validate a provider's presigned-URL
-policy; the full query must support these ranges and generation probes. Registration requires a16 KiB range and
-download allowance even when the response cache is disabled. See the exact
-[format and transport contract](skv-format-v0.md).
+Known remote HTTP/HTTPS SKV sources combine registration and their 16 KiB
+bootstrap into one validated range request, and use bounded multi-leaf wave
+boundary coalescing + concurrent range prefetch (`http.max_concurrency` up to 8)
+with zero unselected gap bytes. Use an explicit `format: "skv"` when the URL has
+a non-SKV suffix. Query-boundary generation checks contact the provider via
+conditional `HEAD` (or uncached conditional byte-0 `GET` for query-bearing
+signed URLs). Subsequent ranges remain conditional (`If-Match`). Registration
+requires a 16 KiB range and download allowance even when the response cache is
+disabled. See the exact [format and transport contract](skv-format-v0.md).
 
 ## Installed conversion and queries
 

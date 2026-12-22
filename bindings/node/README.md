@@ -1,24 +1,52 @@
-# Skarve for Node.js
+# Skarve for Node.js & TypeScript
 
-Source-only experimental release `0.1.1-alpha.4` is available as
-`npm install @skarve/engine@0.1.1-alpha.4` on Linux x86-64 after
-installing the [system build prerequisites](https://github.com/FlorentCf/skarve/blob/main/docs/REGISTRY_PACKAGES.md).
-The installer compiles the native Rust core locally and includes Koffi. A
-clean Ubuntu 24.04 registry install passed; no prebuilt binary is provided.
+`@skarve/engine` (`0.2.0`) is a source-built Node.js / TypeScript package for
+**Linux, macOS, and Windows** (`x64` / `arm64`, Node 20+). Installing the
+package compiles the included locked Rust core locally against your system's
+GDAL 3.8+ headers (see [prerequisites](https://github.com/FlorentCf/skarve/blob/main/docs/REGISTRY_PACKAGES.md)).
 
-See the repository [installation guide](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md)
-and [source-owned workflows](https://github.com/FlorentCf/skarve/blob/main/docs/WORKFLOWS.md).
-Create a session with `new Skarve()`, register a source with `await sk.infuse(path)`,
-then call `await source.carve({zone: polygon, bands: [0], metrics: ['sum','mean']})`.
-Use `source.ward()` for optional preparation and `sk.cleave()` for shared batch
-pages. The explicit `bulkReduce` interface accepts typed selected buffers.
-Existing `RasterEngine`, `openSource`, `measure`, `prepare` and `batchPages`
-names remain available. Optional exactextract uses the same query interface with
-its own declared policy; native strict stays the default.
-Experimental SKV v0 conversion is available with `await source.compile('data.skv')`;
-the completed file can serve through `infuse`, `carve` and `cleave` without the original.
-The format is experimental and carries no permanent compatibility promise.
-Apache-2.0 applies to Skarve; bundled dependencies retain their own licenses and notices.
+```sh
+npm install @skarve/engine@0.2.0
+```
 
-For original scalar arrays and independent mask bytes, use `source.readWindow`.
-See [source-window ownership, verified queries and resource limits](https://github.com/FlorentCf/skarve/blob/main/docs/source-windows.md) before consuming raw results.
+> Do not pass `--ignore-scripts` when installing from npm: `install.mjs` compiles the native core library.
+
+## Quick example
+
+```js
+import Skarve from '@skarve/engine';
+
+const engine = new Skarve();
+try {
+  const source = await engine.infuse('example-data/original.tif');
+  try {
+    const zone = {
+      type: 'Polygon',
+      coordinates: [[[4.30, 50.80], [4.45, 50.80], [4.45, 50.90], [4.30, 50.90], [4.30, 50.80]]],
+    };
+    const result = await source.carve({
+      zone,
+      crs: 'EPSG:4326',
+      reproject: true,
+      bands: [0],
+      metrics: ['sum', 'support', 'mean', 'min', 'max'],
+    });
+    console.log(result.bands[0]);
+  } finally {
+    await source.close();
+  }
+} finally {
+  await engine.close();
+}
+```
+
+- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, or raw 2D WKB `Uint8Array`/`Buffer`.
+- **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to opt into GDAL/PROJ polygon reprojection.
+- **SKV snapshots**: `await source.compile('snapshot.skv')` creates a self-contained lossless snapshot with hierarchical summaries.
+- **Batching**: `for await (const page of engine.cleave(job, { maxRows: 128 }))` streams bounded multi-polygon / multi-slice pages.
+- **Typed buffers & raw windows**: `engine.bulkReduce(...)` and `source.readWindow(...)`.
+- **Compatibility aliases**: `RasterEngine`, `Engine`, `openSource`, `measure`, `prepare`, `batchPages` remain supported.
+
+Full documentation: [Installation](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md) · [Node & TypeScript guide](https://github.com/FlorentCf/skarve/blob/main/docs/node.md) · [Workflows](https://github.com/FlorentCf/skarve/blob/main/docs/WORKFLOWS.md) · [Source windows & HTTP limits](https://github.com/FlorentCf/skarve/blob/main/docs/source-windows.md).
+
+Licensed under Apache-2.0; bundled dependencies retain their own licenses and notices.
