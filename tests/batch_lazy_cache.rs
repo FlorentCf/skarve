@@ -105,9 +105,22 @@ fn cached_source_change_and_retry_fail_before_publication() {
     let mut job = Job::new(spec(&definition(&path)), None, 16384, 1024 << 20).unwrap();
     let cancel = AtomicBool::new(false);
     job.next(1, |_| panic!(), &cancel).unwrap();
-    let replacement = dir.path().join("replacement.tif");
-    fixture(&replacement, 100.);
-    std::fs::rename(replacement, &path).unwrap();
+    #[cfg(unix)]
+    {
+        let replacement = dir.path().join("replacement.tif");
+        fixture(&replacement, 100.);
+        std::fs::rename(replacement, &path).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"changed")
+            .unwrap();
+    }
     for _ in 0..2 {
         let error = job.next(1, |_| panic!(), &cancel).unwrap_err();
         assert!(error.to_string().contains("changed"), "{error}");
@@ -132,9 +145,22 @@ fn decoded_hit_does_not_bypass_original_source_mutation_checks() {
     job.next_with_cache(1, false, |_| panic!(), &cancel, &mut cache)
         .unwrap();
     assert!(!cache.is_empty());
-    let replacement = dir.path().join("replacement.tif");
-    fixture(&replacement, 100.);
-    std::fs::rename(replacement, &path).unwrap();
+    #[cfg(unix)]
+    {
+        let replacement = dir.path().join("replacement.tif");
+        fixture(&replacement, 100.);
+        std::fs::rename(replacement, &path).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"changed")
+            .unwrap();
+    }
     for _ in 0..2 {
         let error = job
             .next_with_cache(1, false, |_| panic!(), &cancel, &mut cache)

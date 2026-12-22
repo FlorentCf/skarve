@@ -12,7 +12,7 @@ export async function run() {
       const windows=[{bands:Array.from({length:count},(_,band)=>({id:100+band,values})),
         selection:new Uint32Array([0,1,2,3])}];
       const strict=await engine.bulkReduce(windows);
-      const ordered=await engine.bulkReduce(windows,{policy:'hm_demographics_ordered_v1'});
+      const ordered=await engine.bulkReduce(windows,{policy:'ordered_nonnegative_sum_v1'});
       assert(strict.bands.every(b=>b.sum===3&&b.valid_count===4));
       assert(ordered.bands.every(b=>b.sum===5&&b.valid_count===3));
       assert.deepEqual(strict.bands.map(b=>b.id),Array.from({length:count},(_,b)=>100+b));

@@ -685,7 +685,7 @@ impl Reducers {
         }
         Ok(())
     }
-    fn quantiles(
+    fn quantiles_exact(
         &self,
         probabilities: &[f64],
         weighted: bool,
@@ -732,6 +732,189 @@ impl Reducers {
                 if results[i].is_none() && cumulative >= *threshold {
                     results[i] = Some(sample.value);
                 }
+            }
+        }
+        ensure!(
+            results.iter().all(Option::is_some),
+            "exact quantile rank not found"
+        );
+        Ok(results)
+    }
+    fn quantiles(
+        &self,
+        probabilities: &[f64],
+        weighted: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Option<f64>>> {
+        #[inline]
+        fn next_up_nonneg(x: f64) -> f64 {
+            if x == 0. {
+                f64::from_bits(1)
+            } else {
+                f64::from_bits(x.to_bits() + 1)
+            }
+        }
+        #[inline]
+        fn next_down_nonneg(x: f64) -> f64 {
+            if x == 0. {
+                0.
+            } else {
+                f64::from_bits(x.to_bits() - 1)
+            }
+        }
+        #[inline]
+        fn add_lo(a: f64, b: f64) -> f64 {
+            let (s, err) = two_sum(a, b);
+            if err < 0. { next_down_nonneg(s) } else { s }
+        }
+        #[inline]
+        fn add_hi(a: f64, b: f64) -> f64 {
+            let (s, err) = two_sum(a, b);
+            if err > 0. { next_up_nonneg(s) } else { s }
+        }
+        #[inline]
+        fn mul_lo(a: f64, b: f64) -> f64 {
+            let p = a * b;
+            if !p.is_finite() {
+                return p;
+            }
+            if p < 1e-290 {
+                return next_down_nonneg(p);
+            }
+            let err = a.mul_add(b, -p);
+            if err < 0. { next_down_nonneg(p) } else { p }
+        }
+        #[inline]
+        fn mul_hi(a: f64, b: f64) -> f64 {
+            let p = a * b;
+            if !p.is_finite() {
+                return p;
+            }
+            if p < 1e-290 {
+                return if p == 0. && (a == 0. || b == 0.) {
+                    0.
+                } else {
+                    next_up_nonneg(p)
+                };
+            }
+            let err = a.mul_add(b, -p);
+            if err > 0. { next_up_nonneg(p) } else { p }
+        }
+        #[inline]
+        fn sample_bounds(s: &Sample, weighted: bool) -> Option<(f64, f64)> {
+            if weighted {
+                if s.weight <= 0. {
+                    return None;
+                }
+                Some((mul_lo(s.coverage, s.weight), mul_hi(s.coverage, s.weight)))
+            } else {
+                Some((s.coverage, s.coverage))
+            }
+        }
+
+        // Pass 1: rigorous IEEE-754 interval enclosure [total_lo, total_hi] of exact sum.
+        let mut total_lo = 0.0_f64;
+        let mut total_hi = 0.0_f64;
+        let mut first_active: Option<f64> = None;
+        let mut last_active: Option<f64> = None;
+        for (i, sample) in self.samples.iter().enumerate() {
+            if i % 4096 == 0 {
+                check_cancel(cancel)?;
+            }
+            let Some((w_lo, w_hi)) = sample_bounds(sample, weighted) else {
+                continue;
+            };
+            if first_active.is_none() {
+                first_active = Some(sample.value);
+            }
+            last_active = Some(sample.value);
+            total_lo = add_lo(total_lo, w_lo);
+            total_hi = add_hi(total_hi, w_hi);
+        }
+        let (Some(first_val), Some(last_val)) = (first_active, last_active) else {
+            return Ok(vec![None; probabilities.len()]);
+        };
+        if !total_hi.is_finite() || !total_lo.is_finite() {
+            return self.quantiles_exact(probabilities, weighted, cancel);
+        }
+
+        let mut results: Vec<Option<f64>> = vec![None; probabilities.len()];
+        let mut thresh_lo = vec![0.0_f64; probabilities.len()];
+        let mut thresh_hi = vec![0.0_f64; probabilities.len()];
+        let mut need_scan = false;
+        for (i, &p) in probabilities.iter().enumerate() {
+            if p == 0. {
+                results[i] = Some(first_val);
+            } else if p == 1. {
+                results[i] = Some(last_val);
+            } else {
+                let lo = mul_lo(p, total_lo);
+                let hi = mul_hi(p, total_hi);
+                if !lo.is_finite() || !hi.is_finite() {
+                    return self.quantiles_exact(probabilities, weighted, cancel);
+                }
+                thresh_lo[i] = lo;
+                thresh_hi[i] = hi;
+                need_scan = true;
+            }
+        }
+        if !need_scan {
+            return Ok(results);
+        }
+
+        // Pass 2: interval-certified scan. Because samples are sorted ascending by
+        // value, the exact crossing index k* is guaranteed to lie in
+        // [first_possible, first_certain]. Whenever both endpoints carry the exact
+        // same sample value, that value is mathematically identical to BigRational.
+        let mut first_possible: Vec<Option<f64>> = vec![None; probabilities.len()];
+        let mut first_certain: Vec<Option<f64>> = vec![None; probabilities.len()];
+        let mut cum_lo = 0.0_f64;
+        let mut cum_hi = 0.0_f64;
+        for (n, sample) in self.samples.iter().enumerate() {
+            if n % 4096 == 0 {
+                check_cancel(cancel)?;
+            }
+            let Some((w_lo, w_hi)) = sample_bounds(sample, weighted) else {
+                continue;
+            };
+            cum_lo = add_lo(cum_lo, w_lo);
+            cum_hi = add_hi(cum_hi, w_hi);
+            if !cum_hi.is_finite() {
+                return self.quantiles_exact(probabilities, weighted, cancel);
+            }
+            for i in 0..probabilities.len() {
+                if results[i].is_some() {
+                    continue;
+                }
+                if first_possible[i].is_none() && cum_hi >= thresh_lo[i] {
+                    first_possible[i] = Some(sample.value);
+                }
+                if first_certain[i].is_none() && cum_lo >= thresh_hi[i] {
+                    first_certain[i] = Some(sample.value);
+                }
+            }
+        }
+
+        let mut ambiguous_indices = Vec::new();
+        let mut ambiguous_probs = Vec::new();
+        for i in 0..probabilities.len() {
+            if results[i].is_some() {
+                continue;
+            }
+            match (first_possible[i], first_certain[i]) {
+                (Some(a), Some(b)) if a.to_bits() == b.to_bits() => {
+                    results[i] = Some(a);
+                }
+                _ => {
+                    ambiguous_indices.push(i);
+                    ambiguous_probs.push(probabilities[i]);
+                }
+            }
+        }
+        if !ambiguous_probs.is_empty() {
+            let exact = self.quantiles_exact(&ambiguous_probs, weighted, cancel)?;
+            for (idx, val) in ambiguous_indices.into_iter().zip(exact) {
+                results[idx] = val;
             }
         }
         ensure!(
@@ -855,5 +1038,140 @@ impl Reducers {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod quantile_interval_tests {
+    use super::*;
+
+    fn make_reducers(samples: Vec<Sample>, weighted: bool) -> Reducers {
+        let mut opts = Options {
+            statistics: Some(if weighted {
+                vec!["weighted_quantiles".into()]
+            } else {
+                vec!["quantiles".into()]
+            }),
+            quantiles: Some(vec![0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]),
+            quantile_max_samples: Some(MAX_QUANTILE_SAMPLES),
+            ..Options::default()
+        };
+        if weighted {
+            opts.weight_band = Some(0);
+        }
+        let mut r = Reducers::new(&opts);
+        r.samples = samples;
+        r.samples
+            .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
+        r
+    }
+
+    #[test]
+    fn interval_quantiles_match_exact_rational_on_ties_subnormals_and_overflow() {
+        let probs = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let cancel = AtomicBool::new(false);
+
+        // 1. Exact tie and 1-ULP perturbation around 0.5
+        for delta in [0.0_f64, f64::EPSILON, -f64::EPSILON, 1e-15] {
+            let samples = vec![
+                Sample {
+                    value: 10.0,
+                    coverage: 0.5 + delta,
+                    weight: 1.0,
+                },
+                Sample {
+                    value: 20.0,
+                    coverage: 0.5,
+                    weight: 1.0,
+                },
+            ];
+            for weighted in [false, true] {
+                let r = make_reducers(samples.clone(), weighted);
+                let fast = r.quantiles(&probs, weighted, &cancel).unwrap();
+                let exact = r.quantiles_exact(&probs, weighted, &cancel).unwrap();
+                assert_eq!(
+                    fast, exact,
+                    "mismatch for delta={delta}, weighted={weighted}"
+                );
+            }
+        }
+
+        // 2. Subnormal weighted products (must enclose safely / fall back to exact)
+        let sub_samples = vec![
+            Sample {
+                value: -5.0,
+                coverage: 1e-200,
+                weight: 1e-120,
+            },
+            Sample {
+                value: 3.0,
+                coverage: 1e-200,
+                weight: 1e-120,
+            },
+            Sample {
+                value: 9.0,
+                coverage: 1e-200,
+                weight: 2e-120,
+            },
+        ];
+        let r = make_reducers(sub_samples, true);
+        assert_eq!(
+            r.quantiles(&probs, true, &cancel).unwrap(),
+            r.quantiles_exact(&probs, true, &cancel).unwrap()
+        );
+
+        // 3. Overflowing weighted sum (must fall back to exact)
+        let big_samples = vec![
+            Sample {
+                value: 1.0,
+                coverage: 1.0,
+                weight: 1e308,
+            },
+            Sample {
+                value: 2.0,
+                coverage: 1.0,
+                weight: 1e308,
+            },
+            Sample {
+                value: 3.0,
+                coverage: 1.0,
+                weight: 1e308,
+            },
+        ];
+        let r = make_reducers(big_samples, true);
+        assert_eq!(
+            r.quantiles(&probs, true, &cancel).unwrap(),
+            r.quantiles_exact(&probs, true, &cancel).unwrap()
+        );
+
+        // 4. Deterministic 25,000-sample mixed interior + fractional distribution
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next_u64 = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut large = Vec::with_capacity(25_000);
+        for i in 0..25_000 {
+            let v = ((next_u64() % 100_000) as f64) * 0.01 - 250.0;
+            let cov = if i % 10 == 0 {
+                ((next_u64() % 999_999) as f64 + 1.0) / 1_000_000.0
+            } else {
+                1.0
+            };
+            let w = ((next_u64() % 10_000) as f64 + 1.0) * 0.125;
+            large.push(Sample {
+                value: v,
+                coverage: cov,
+                weight: w,
+            });
+        }
+        for weighted in [false, true] {
+            let r = make_reducers(large.clone(), weighted);
+            let fast = r.quantiles(&probs, weighted, &cancel).unwrap();
+            let exact = r.quantiles_exact(&probs, weighted, &cancel).unwrap();
+            assert_eq!(fast, exact, "25k mismatch weighted={weighted}");
+        }
     }
 }

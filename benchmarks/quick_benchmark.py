@@ -37,7 +37,7 @@ def load(path):
  with (gzip.open(path,'rt') if str(path).endswith('.gz') else open(path)) as stream:return json.load(stream)
 def core_path(library):
  # Inspection only; computation below uses the documented Engine interface.
- from raster_engine_lab import resolve_library
+ from skarve import resolve_library
  return resolve_library(library)
 def version(name):
  try:return importlib.metadata.version(name)

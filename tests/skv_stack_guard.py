@@ -65,7 +65,7 @@ def main():
             assert replies[5]["result"]["bands"]
             if args.ordered:
                 ordered = replies[6]["result"]
-                assert ordered["numerical_policy"] == "hm_demographics_ordered_v1"
+                assert ordered["numerical_policy"] == "ordered_nonnegative_sum_v1"
                 assert ordered["complete"] and ordered["rows"]
                 assert not ordered["provenance"]["summaries_used"]
                 check["ordered_bands"] = len(ordered["rows"][0]["bands"])

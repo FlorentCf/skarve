@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -19,23 +20,31 @@ class EngineError(RuntimeError):
     pass
 
 
-RUNTIME_HELP = ("Skarve Linux packages support Ubuntu 24.04 x86-64 with GDAL 3.8.4 and libdeflate 1.19. "
-                "Install the runtime with: sudo apt-get update && sudo apt-get install "
-                "libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1. "
-                "The Skarve core is bundled; no development-library path is required.")
+RUNTIME_HELP = ("Skarve requires the native library and a compatible GDAL 3.8+ runtime "
+                "(e.g., libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows). "
+                "The Skarve core can be built from source with Rust and GDAL development files.")
+
+
+def _native_library_name():
+    if sys.platform == "win32":
+        return "raster_engine.dll"
+    if sys.platform == "darwin":
+        return "libraster_engine.dylib"
+    return "libraster_engine.so"
 
 
 def resolve_library(library=None):
     selected = library or os.environ.get("SKARVE_LIBRARY") or os.environ.get("RASTER_ENGINE_LIB")
     if selected:
         return Path(selected)
-    installed = Path(__file__).resolve().parent / "skarve/_native/libraster_engine.so"
+    lib_name = _native_library_name()
+    installed = Path(__file__).resolve().parent / "_native" / lib_name
     if installed.is_file():
         return installed
-    checkout = Path(__file__).resolve().parents[2] / "target/release/libraster_engine.so"
+    checkout = Path(__file__).resolve().parents[3] / "target" / "release" / lib_name
     if checkout.is_file():
         return checkout
-    raise EngineError("Skarve native core was not found. Install the complete Linux wheel. " + RUNTIME_HELP)
+    raise EngineError("Skarve native core was not found. Build or install the native package. " + RUNTIME_HELP)
 
 
 def load_library(library=None):
@@ -43,6 +52,13 @@ def load_library(library=None):
     try:
         return ctypes.CDLL(str(path))
     except OSError as error:
+        if sys.platform == "win32":
+            # Python 3.8+ restricts default DLL search on Windows and excludes PATH;
+            # retry with standard search so GDAL runtime DLLs on PATH are resolved.
+            try:
+                return ctypes.CDLL(str(path), winmode=0)
+            except OSError as win_error:
+                error = win_error
         raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
 
 
@@ -110,22 +126,37 @@ class Source:
         return await self.engine.call_async(dict(op="measure_ordered_source", source=self.id,
                                                  request=request, numerical_policy=numerical_policy))
 
-    def carve(self, zone, *, bands=None, metrics=None, backend=None, crs=None, **options):
-        """Query a zone already in this source's CRS; no reprojection is implied.
+    def carve(self, zone, *, bands=None, metrics=None, backend=None, crs=None, reproject=False, **options):
+        """Query a zone on this source; defaults to source CRS with no implicit reprojection.
 
-        Band indices address the registered source mapping. The native engine
-        validates backend eligibility and returns the executed policy/provenance.
+        Pass ``crs=...`` with ``reproject=True`` to explicitly reproject the
+        input zone into the source's native CRS. Band indices address the
+        registered source mapping. The native engine validates backend
+        eligibility and returns the executed policy/provenance.
         """
         self._ensure_open()
-        return self.measure(zone, self._carve_crs(crs),
-                            **_carve_options(bands, metrics, backend, options))
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        if reproject and crs is None:
+            raise ValueError("reproject=True requires an explicit crs for the input zone")
+        opts = _carve_options(bands, metrics, backend, options)
+        if reproject:
+            opts["reproject"] = True
+        return self.measure(zone, self._carve_crs(crs), **opts)
 
-    async def carve_async(self, zone, *, bands=None, metrics=None, backend=None, crs=None, **options):
+    async def carve_async(self, zone, *, bands=None, metrics=None, backend=None, crs=None, reproject=False, **options):
         """Off-thread carve; cancellation drains native work before returning."""
         self._ensure_open()
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        if reproject and crs is None:
+            raise ValueError("reproject=True requires an explicit crs for the input zone")
+        opts = _carve_options(bands, metrics, backend, options)
+        if reproject:
+            opts["reproject"] = True
         return await self.engine.call_async(dict(
-            op="measure_source", source=self.id, geometry=zone, crs=self._carve_crs(crs),
-            **_carve_options(bands, metrics, backend, options)))
+            op="measure_source", source=self.id, geometry=_normalize_geometry(zone),
+            crs=self._carve_crs(crs), **opts))
 
     def _carve_crs(self, crs):
         if crs is not None:
@@ -311,13 +342,13 @@ class Engine:
     def bulk_reduce(self, windows, *, policy="strict_selected_v1", reducers=("sum",),
                     max_payload_bytes=128*1024*1024, max_contributions=268435456):
         """Reduce typed selected windows with owned bounded NumPy snapshots."""
-        from skarve_bulk import reduce
+        from skarve.bulk import reduce
         return reduce(self, windows, policy=policy, reducers=reducers,
                       max_payload_bytes=max_payload_bytes, max_contributions=max_contributions)
 
     async def bulk_reduce_async(self, windows, **options):
         """Off-thread binary reduction; cancellation waits for native cleanup."""
-        from skarve_bulk import reduce_async
+        from skarve.bulk import reduce_async
         return await reduce_async(self, windows, **options)
 
     def cancel(self):
@@ -339,11 +370,11 @@ class Engine:
     def open_raster(self, source, *, id="r"):
         return self.call({"op": "open", "id": id, **({"raster": source} if isinstance(source, dict) else {"path": str(source)})})
 
-    def compile_polygon(self, geometry, crs, *, source="r", id="p"):
-        return self.call(dict(op="compile", source=source, id=id, geometry=geometry, crs=crs))
+    def compile_polygon(self, geometry, crs, *, source="r", id="p", **options):
+        return self.call(dict(op="compile", source=source, id=id, geometry=_normalize_geometry(geometry), crs=crs, **options))
 
     def measure(self, geometry=None, *, source="r", crs=None, plan=None, **options):
-        selection = {"plan": plan} if plan is not None else {"geometry": geometry, "crs": crs}
+        selection = {"plan": plan} if plan is not None else {"geometry": _normalize_geometry(geometry), "crs": crs}
         return self.call(dict(op="measure", source=source, **selection, **options))
 
     def prepare(self, source="r", **options):
@@ -375,7 +406,7 @@ class Engine:
         return self.call(dict(op="close_source", source=source))
 
     def measure_source(self, geometry, crs, *, source="source", **options):
-        return self.call(dict(op="measure_source", source=source, geometry=geometry, crs=crs, **options))
+        return self.call(dict(op="measure_source", source=source, geometry=_normalize_geometry(geometry), crs=crs, **options))
 
     def sum_selected_source(self, request, *, source="source", numerical_policy):
         return self.call(dict(op="measure_ordered_source", source=source, request=request,
@@ -410,10 +441,10 @@ class Engine:
     def close_index(self, id="index"):
         return self.call(dict(op="close_index", id=id))
 
-    def measure_hm_population(self, geometry, *, source="source", **options):
-        """Expert HM compatibility mode, separate from ordinary planar measure."""
-        return self.call(dict(op="measure_hm_population", source=source, geometry=geometry,
-                              mode="hm_straight_lonlat_spherical_v1", **options))
+    def measure_spherical(self, geometry, *, source="source", **options):
+        """Explicit spherical lon/lat surface-area policy, separate from ordinary planar measure."""
+        return self.call(dict(op="measure_spherical", source=source, geometry=_normalize_geometry(geometry),
+                              mode="spherical_lonlat_straight_v1", **options))
 
     def prepare_source(self, index, *, source="source", **options):
         return self.call(dict(op="prepare_source", source=source, index=str(index), **options))
@@ -448,7 +479,7 @@ class Engine:
         """
         if isinstance(checkpoint_interval, bool) or not isinstance(checkpoint_interval, int) or checkpoint_interval < 1:
             raise ValueError("checkpoint_interval must be a positive integer")
-        request=dict(op="start_job", id=id, job=job)
+        request=dict(op="start_job", id=id, job=_normalize_job(job))
         if checkpoint is not None:
             request["checkpoint"]=checkpoint
         self.call(request)
@@ -477,7 +508,7 @@ class Engine:
         return self.batch_pages(_cleave_job(job), **options)
 
     def measure_file(self, geometry, crs, *, path=None, index=None, **options):
-        request=dict(op="measure_file", geometry=geometry, crs=crs, **options)
+        request=dict(op="measure_file", geometry=_normalize_geometry(geometry), crs=crs, **options)
         if path is not None:
             request["path"]=str(path)
         if index is not None:
@@ -489,6 +520,41 @@ class Engine:
 
     def __exit__(self, *_):
         self.close()
+
+
+def _normalize_geometry(geometry):
+    """Accept GeoJSON dicts, raw WKB bytes, or Shapely/GeoPandas geometry objects."""
+    if isinstance(geometry, dict) or geometry is None:
+        return geometry
+    if isinstance(geometry, (bytes, bytearray, memoryview)):
+        return {"type": "WKB", "hex": bytes(geometry).hex()}
+    wkb = getattr(geometry, "wkb", None)
+    if isinstance(wkb, (bytes, bytearray, memoryview)):
+        return {"type": "WKB", "hex": bytes(wkb).hex()}
+    geo = getattr(geometry, "__geo_interface__", None)
+    if isinstance(geo, dict):
+        return geo
+    return geometry
+
+
+def _normalize_job(job):
+    if not isinstance(job, dict):
+        return job
+    zones = job.get("zones")
+    if not isinstance(zones, list):
+        return job
+    normalized_zones = None
+    for idx, zone in enumerate(zones):
+        if isinstance(zone, dict) and "geometry" in zone:
+            geom = zone["geometry"]
+            norm = _normalize_geometry(geom)
+            if norm is not geom:
+                if normalized_zones is None:
+                    normalized_zones = list(zones)
+                normalized_zones[idx] = {**zone, "geometry": norm}
+    if normalized_zones is None:
+        return job
+    return {**job, "zones": normalized_zones}
 
 
 def _carve_options(bands, metrics, backend, options):

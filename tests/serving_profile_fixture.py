@@ -80,7 +80,7 @@ def build_profile(engine, original, compiled, output):
                                  expected_view_sha256=canonical(candidate['expected']))
     # Deliberately a fixture rule, with no performance recommendation attached.
     profile = {'schema': 'skarve_serving_profile_v1', 'profile_id': 'generated-routing-contract',
-               'view_id': 'generated-forty-native', 'numerical_policy': 'hm_demographics_ordered_v1',
+               'view_id': 'generated-forty-native', 'numerical_policy': 'ordered_nonnegative_sum_v1',
                **candidates, 'attestation': attestation,
                'accelerated_when': {'enabled': True, 'access_classes': ['fixture-qualified-local'],
                    'bands': [0, 17, 39], 'polygons': [1, 2], 'windows': [1, 4],

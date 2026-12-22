@@ -1,10 +1,10 @@
 export type Position = [number, number];
-export type Geometry = { type: 'Polygon'; coordinates: Position[][] } | { type: 'MultiPolygon'; coordinates: Position[][][] };
+export type Geometry = { type: 'Polygon'; coordinates: Position[][] } | { type: 'MultiPolygon'; coordinates: Position[][][] } | { type: 'WKB'; hex: string } | Uint8Array;
 export interface Grid { width: number; height: number; transform: [number,number,number,number,number,number]; crs: string }
 export interface Band { values: (number|null)[]; valid?: boolean[]; nodata?: number|null; scale?: number; offset?: number; unit?: string }
 export interface Raster { grid: Grid; bands: Band[] }
 export interface CallOptions { signal?: AbortSignal }
-export type BulkPolicy = 'strict_selected_v1'|'hm_demographics_ordered_v1';
+export type BulkPolicy = 'strict_selected_v1'|'ordered_nonnegative_sum_v1';
 export interface BulkBand { id?:number; values:Float32Array|Float64Array; nodata?:number; validity?:Uint8Array; validityKind?:'bytes'|'bits'; validityOffset?:number; byteOffset?:number; byteStride?:number; cellCount?:number }
 export interface BulkWindow { bands:BulkBand[]; selection?:Uint32Array|BigUint64Array|{spans:BigUint64Array} }
 export interface BulkOptions extends CallOptions { policy?:BulkPolicy; reducers?:('sum'|'min'|'max'|'mean')[]; maxPayloadBytes?:number; maxContributions?:number }
@@ -25,17 +25,17 @@ export interface BackendSelection {
   backend_options?:{strategy?:'raster-sequential'|'feature-sequential';max_cells_in_memory?:number;window_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number};
 }
 export interface BackendProvenance {selected_backend:'native'|'exactextract';requested_backend:'native'|'exactextract'|'auto';numerical_policy:NumericalPolicy;upstream_version?:string|null;source_interpretation?:string;[key:string]:unknown}
-export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
-/** Zone coordinates must already use the source CRS; omitted crs asserts that CRS. */
+export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; reproject?: boolean; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
+/** Zone coordinates default to the source CRS; pass crs with reproject: true to explicitly reproject. */
 export interface CarveOptions extends Omit<MeasureOptions,'backend'> { zone:Geometry; metrics?:Statistic[];backend?:ExecutionBackend }
-export interface SourceSpec { location:string; format?:'geotiff'|'netcdf'|'skv'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;small_read_page_bytes?:number} }
+export interface SourceSpec { location:string; format?:'geotiff'|'netcdf'|'skv'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number} }
 /** Experimental SKV v0 compilation. Bounds are validated by the native engine. */
 export interface CompileOptions extends CallOptions { chunk_edge?:64|128|256;band_group?:number;codec?:'deflate'|'none';predictor?:'none'|'byte_delta_v1';payload_layout?:'band'|'row_group_v1';compression_level?:number;summaries?:boolean;working_bytes?:number;max_output_bytes?:number }
 /** Exactly ordered center-mask selections; run ends are exclusive. No geometry or overview inference. */
 export type OrderedSourceWindow = {window:[number,number,number,number]} & ({indexes:number[];runs?:never}|{runs:[number,number][];indexes?:never});
 export interface OrderedSourceRequest { polygons:{id:string;windows:OrderedSourceWindow[]}[];bands?:number[];nodata?:(number|null)[];budget?:{working_bytes?:number;planning_bytes?:number;max_read_calls?:number;max_contributions?:number;read_materialized_bytes?:number} }
-export interface OrderedSourceOptions extends CallOptions {numerical_policy:'hm_demographics_ordered_v1'}
-export interface OrderedSourceResult { rows:{id:string;bands:BulkBandResult[]}[];complete:boolean;numerical_policy:'hm_demographics_ordered_v1';metrics:Record<string,unknown>;provenance:Record<string,unknown> }
+export interface OrderedSourceOptions extends CallOptions {numerical_policy:'ordered_nonnegative_sum_v1'}
+export interface OrderedSourceResult { rows:{id:string;bands:BulkBandResult[]}[];complete:boolean;numerical_policy:'ordered_nonnegative_sum_v1';metrics:Record<string,unknown>;provenance:Record<string,unknown> }
 /** Exact IEEE metadata bits use 16 lowercase hex digits, never lossy JS integers. */
 export interface ServingView {
   grid:{width:number;height:number;transform_f64_bits:string[];crs:string};
@@ -44,7 +44,7 @@ export interface ServingView {
 export interface ServingObjectAttestation {sha256:string;byte_length:number;selector_sha256:string;expected_view_sha256:string}
 /** Provision only from a trusted complete typed-sample, mask and interpretation comparison. */
 export interface ServingProfile {
-  schema:'skarve_serving_profile_v1';profile_id:string;view_id:string;numerical_policy:'hm_demographics_ordered_v1';
+  schema:'skarve_serving_profile_v1';profile_id:string;view_id:string;numerical_policy:'ordered_nonnegative_sum_v1';
   direct:{spec:SourceSpec;expected:ServingView};accelerated:{spec:SourceSpec;expected:ServingView};
   attestation:{kind:'owner_verified_full_view_v1';verifier:string;receipt_sha256:string;checks:('typed_sample_bits'|'mask_bytes'|'full_interpretation')[];samples_sha256:string;masks_sha256:string;interpretation_sha256:string;cells_per_band:number;direct:ServingObjectAttestation;accelerated:ServingObjectAttestation};
   accelerated_when:{enabled:boolean;access_classes:string[];bands:number[];polygons:[number,number];windows:[number,number];selected_cells:[number,number];envelope_width:[number,number];envelope_height:[number,number];envelope_cells:[number,number]};
@@ -52,7 +52,7 @@ export interface ServingProfile {
 export interface OrderedProfileOptions extends OrderedSourceOptions {view_id:string;access_class?:string}
 export interface OrderedProfileResult extends OrderedSourceResult {routing:Record<string,unknown>}
 export type Expression = {op:'band';band:number}|{op:'constant';value:number}|{op:'valid';input:Expression}|{op:'add'|'subtract'|'multiply'|'divide'|'normalized_difference'|'greater'|'greater_equal'|'less'|'and';left:Expression;right:Expression};
-export interface BatchJob extends BackendSelection { zones:{id:string;version:string;geometry:Geometry}[];slices:{id:string;time?:string;variable?:string;source?:string;spec?:SourceSpec;bands?:number[];index?:string;expected_build_id?:string}[];crs:string;options?:Omit<MeasureOptions,keyof BackendSelection|'signal'|'crs'|'strategy'>;expression?:Expression;mask?:Expression;schedule?:'feature'|'tile'|'mixed';geometry_layout?:'auto'|'compact'|'compact_shared'|'compact_rows'|'csr';tile_edge?:32|64|128|256|512;window_policy?:'fixed'|'source_layout';output_mode?:'full'|'numeric';budget?:{working_bytes?:number;geometry_bytes?:number;tile_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number;max_contributions?:number;workers?:1} }
+export interface BatchJob extends BackendSelection { zones:{id:string;version:string;geometry:Geometry}[];slices:{id:string;time?:string;variable?:string;source?:string;spec?:SourceSpec;bands?:number[];index?:string;expected_build_id?:string}[];crs:string;reproject?:boolean;options?:Omit<MeasureOptions,keyof BackendSelection|'signal'|'crs'|'strategy'>;expression?:Expression;mask?:Expression;schedule?:'feature'|'tile'|'mixed';geometry_layout?:'auto'|'compact'|'compact_shared'|'compact_rows'|'csr';tile_edge?:32|64|128|256|512;window_policy?:'fixed'|'source_layout';output_mode?:'full'|'numeric';budget?:{working_bytes?:number;geometry_bytes?:number;tile_bytes?:number;output_bytes?:number;max_windows?:number;decoded_bytes?:number;max_contributions?:number;workers?:1} }
 export interface BatchRow {result_id:string;zone_id:string;zone_version:string;slice_id:string;time?:string|null;variable?:string|null;source_id?:string;grid_id?:string;mode?:string;bands:BandResult[];provenance?:BackendProvenance}
 export interface BatchCheckpoint {version:1;fingerprint:string;next_row:number;pins:({source_id:string;grid_id:string;index_build_id:string|null}|null)[]}
 export interface NativeNumericDescriptor {schema:'skarve_numeric_six_v1';mode:string;fingerprint:string;source_id:string;grid_id:string;slice_id:string;time:string|null;variable:string|null;statistics:Statistic[];bands:{band:number;unit:string|null}[]}
@@ -73,7 +73,7 @@ export interface BandResult {
   quantiles?:{probabilities:number[];values:(number|null)[]};weighted_quantiles?:{probabilities:number[];values:(number|null)[]};
   moment_diagnostics?:{rational_fallback?:boolean;weighted_rational_fallback?:boolean};
 }
-export interface MeasureResult { bands: BandResult[]; grid: Grid; source_id: string; mode: string; strategy?: string; timing_ms: Record<string,number>; plan?: unknown;provenance?:BackendProvenance }
+export interface MeasureResult { bands: BandResult[]; grid: Grid; source_id: string; mode: string; strategy?: string; timing_ms: Record<string,number>; plan?: unknown;provenance?:BackendProvenance; reprojected_from_crs?: string }
 export class RasterEngineError extends Error { code: string }
 export class RasterEngine {
   constructor(options?: { library?: string });
@@ -82,7 +82,7 @@ export class RasterEngine {
   bulkReduce(windows:BulkWindow[],options?:BulkOptions):Promise<BulkResult>;
   request(request: Record<string,unknown>, options?: CallOptions): Promise<any>;
   open(id: string, rasterOrPath: Raster|string, options?: CallOptions): Promise<any>;
-  compile(source: string, id: string, geometry: Geometry, crs: string, options?: CallOptions & { strategy?: 'direct'|'scanline'; debug_cells?: boolean }): Promise<any>;
+  compile(source: string, id: string, geometry: Geometry, crs: string, options?: CallOptions & { strategy?: 'direct'|'scanline'; debug_cells?: boolean; reproject?: boolean }): Promise<any>;
   measure(source: string, geometryOrPlan: Geometry|string, options?: MeasureOptions): Promise<MeasureResult>;
   prepare(source: string, options?: PrepareOptions): Promise<any>;
   prepareFile(path:string,index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy'}):Promise<any>;
@@ -103,7 +103,7 @@ export class RasterEngine {
   openIndex(source:string,index:string,options?:CallOptions & {id?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<Index>;
   indexInfo(id:string,options?:CallOptions):Promise<any>;
   closeIndex(id:string,options?:CallOptions):Promise<any>;
-  measureHMPopulation(source:string,geometry:Geometry,options?:CallOptions & {index?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<any>;
+  measureSpherical(source:string,geometry:Geometry,options?:CallOptions & {index?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<any>;
   prepareSource(source:string,index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;
   batchPages(job:BatchJob,options?:BatchOptions):AsyncGenerator<BatchPage>;
   cleave(job:CleaveJob,options?:BatchOptions):AsyncGenerator<BatchPage>;

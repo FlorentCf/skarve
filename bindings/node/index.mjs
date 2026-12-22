@@ -13,7 +13,7 @@ const libraries = new Map();
 export class RasterEngineError extends Error {
   constructor(message, code = 'ENGINE_ERROR') { super(message); this.name = 'RasterEngineError'; this.code = code; }
 }
-const RUNTIME_HELP = 'Qualified binary runtime: Ubuntu 24.04 x86-64, GDAL 3.8.4 and libdeflate 1.19. Install with: sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1. The Skarve native core is bundled; no development-library path is required.';
+const RUNTIME_HELP = 'Skarve requires the native library and a compatible GDAL 3.8+ runtime (libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows).';
 const aborted = () => new RasterEngineError('Request cancelled', 'ABORTED');
 
 function nativeApi(filename) {
@@ -38,12 +38,32 @@ function nativeApi(filename) {
 function resolveLibrary(explicit) {
   const filename = explicit || process.env.SKARVE_LIBRARY || process.env.RASTER_ENGINE_LIBRARY;
   if (filename) return filename;
-  const installed = fileURLToPath(new URL('./native/linux-x64/libraster_engine.so', import.meta.url));
-  if (process.platform === 'linux' && process.arch === 'x64' && existsSync(installed)) return installed;
   const platformName = process.platform === 'win32' ? 'raster_engine.dll' : process.platform === 'darwin' ? 'libraster_engine.dylib' : 'libraster_engine.so';
+  const installed = fileURLToPath(new URL(`./native/${process.platform}-${process.arch}/${platformName}`, import.meta.url));
+  if (existsSync(installed)) return installed;
   const candidate = fileURLToPath(new URL(`../../target/release/${platformName}`, import.meta.url));
-  if (!existsSync(candidate)) throw new RasterEngineError(`Skarve native core was not found. Install the complete Linux tarball. ${RUNTIME_HELP}`, 'MISSING_LIBRARY');
+  if (!existsSync(candidate)) throw new RasterEngineError(`Skarve native core was not found. Build or install the native package. ${RUNTIME_HELP}`, 'MISSING_LIBRARY');
   return candidate;
+}
+
+function normalizeGeometry(geometry) {
+  if (geometry instanceof Uint8Array) {
+    return { type: 'WKB', hex: Buffer.from(geometry.buffer, geometry.byteOffset, geometry.byteLength).toString('hex') };
+  }
+  return geometry;
+}
+
+function normalizeJob(job) {
+  if (!job || !Array.isArray(job.zones)) return job;
+  let changed = false;
+  const zones = job.zones.map(zone => {
+    if (zone && zone.geometry instanceof Uint8Array) {
+      changed = true;
+      return { ...zone, geometry: normalizeGeometry(zone.geometry) };
+    }
+    return zone;
+  });
+  return changed ? { ...job, zones } : job;
 }
 
 /** Persistent native session. One active request per session; no hidden queue. */
@@ -61,7 +81,7 @@ export class RasterEngine {
   }
   get busy() { return this.#pending !== null; }
   get closed() { return this.#closed; }
-  /** Selected original typed values; strict default, explicit HM ordered policy.
+  /** Selected original typed values; strict default, explicit ordered nonnegative policy.
    * Snapshot ownership lasts through native completion, including abort/close.
    */
   async bulkReduce(windows, options = {}) {
@@ -174,11 +194,11 @@ export class RasterEngine {
   }
   compile(source, id, geometry, crs, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'compile', source, id, geometry, crs }, { signal });
+    return this.request({ ...nativeOptions, op: 'compile', source, id, geometry: normalizeGeometry(geometry), crs }, { signal });
   }
   measure(source, geometryOrPlan, options = {}) {
     const { signal, ...nativeOptions } = options;
-    const selection = typeof geometryOrPlan === 'string' ? { plan: geometryOrPlan } : { geometry: geometryOrPlan };
+    const selection = typeof geometryOrPlan === 'string' ? { plan: geometryOrPlan } : { geometry: normalizeGeometry(geometryOrPlan) };
     return this.request({ ...nativeOptions, ...selection, op: 'measure', source }, { signal });
   }
   prepare(source, options = {}) {
@@ -191,7 +211,7 @@ export class RasterEngine {
   }
   measureFile(geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_file', geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_file', geometry: normalizeGeometry(geometry) }, { signal });
   }
   registerFile(id, path, options) { return this.request({ op: 'register_file', id, path }, options); }
   async registerSource(id, spec, options) { const result = await this.request({ op: 'register_source', id, spec }, options); this.#readerMetadata.set(id, structuredClone(result.rawMetadata)); return result; }
@@ -238,7 +258,7 @@ export class RasterEngine {
   }
   measureSource(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_source', source, geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_source', source, geometry: normalizeGeometry(geometry) }, { signal });
   }
   sumSelectedSource(source, request, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -257,9 +277,9 @@ export class RasterEngine {
   }
   indexInfo(id, options) { return this.request({ op: 'index_info', id }, options); }
   closeIndex(id, options) { return this.request({ op: 'close_index', id }, options); }
-  measureHMPopulation(source, geometry, options = {}) {
+  measureSpherical(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_hm_population', source, geometry, mode: 'hm_straight_lonlat_spherical_v1' }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_spherical', source, geometry: normalizeGeometry(geometry), mode: 'spherical_lonlat_straight_v1' }, { signal });
   }
   prepareSource(source, index, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -267,7 +287,7 @@ export class RasterEngine {
   }
   async *batchPages(job, { id = 'batch', maxRows = 128, checkpoint, checkpointInterval = 1, signal } = {}) {
     if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 1) throw new RangeError('checkpointInterval must be a positive safe integer');
-    await this.request({ op: 'start_job', id, job, ...(checkpoint ? { checkpoint } : {}) }, { signal });
+    await this.request({ op: 'start_job', id, job: normalizeJob(job), ...(checkpoint ? { checkpoint } : {}) }, { signal });
     try {
       let pageNumber = 0;
       while (true) {
@@ -294,7 +314,7 @@ export class RasterEngine {
   configureFileCache(bytes, options) { return this.request({ op: 'configure_file_cache', bytes }, options); }
   measureRegisteredFile(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
-    return this.request({ ...nativeOptions, op: 'measure_registered_file', source, geometry }, { signal });
+    return this.request({ ...nativeOptions, op: 'measure_registered_file', source, geometry: normalizeGeometry(geometry) }, { signal });
   }
   clearFileCache(options) { return this.request({ op: 'clear_file_cache' }, options); }
   closeFile(source, options) { return this.request({ op: 'close_file', source }, options); }
@@ -341,6 +361,12 @@ export class Source {
   carve({ zone, metrics, ...options }) {
     this.assertOpen();
     if (zone === undefined) throw new TypeError('carve requires zone');
+    if (options.reproject !== undefined && typeof options.reproject !== 'boolean') {
+      throw new TypeError('reproject must be a boolean');
+    }
+    if (options.reproject && !options.crs) {
+      throw new TypeError('reproject: true requires an explicit crs');
+    }
     if (metrics !== undefined) {
       if (Object.hasOwn(options, 'statistics')) throw new TypeError('Use metrics or statistics, not both');
       options.statistics = metrics;

@@ -14,13 +14,13 @@ def build_env(target=None):
     env.setdefault('CARGO_BUILD_JOBS', '2')
     if target:
         env['CARGO_TARGET_DIR'] = str(Path(target).resolve())
-    env['RUSTFLAGS'] = f'--remap-path-prefix={ROOT}=skarve --remap-path-prefix={Path.home() / ".cargo/registry"}=registry'
-    if not shutil.which('gdal-config') and not env.get('GDAL_LIB_DIR'):
-        # Compatibility with the qualified Ubuntu runtime-only installation.
-        # Ordinary source builds should install libgdal-dev instead.
+    env['RUSTFLAGS'] = f"{env.get('RUSTFLAGS', '')} --remap-path-prefix={ROOT}=skarve --remap-path-prefix={Path.home() / '.cargo/registry'}=registry".strip()
+    if os.name == 'posix' and not shutil.which('gdal-config') and not env.get('GDAL_LIB_DIR') and not env.get('GDAL_HOME'):
+        # Compatibility with Ubuntu runtime-only installation.
+        # Ordinary source builds should install libgdal-dev (Linux) or gdal (macOS).
         system = Path('/usr/lib/x86_64-linux-gnu/libgdal.so.34')
         if not system.is_file():
-            raise SystemExit('GDAL is missing. Install libgdal-dev (Ubuntu 24.04), then retry.')
+            raise SystemExit('GDAL is missing. Install GDAL 3.8+ development headers (e.g., libgdal-dev on Linux or `brew install gdal` on macOS), then retry.')
         linkdir = Path(env.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'gdal-link'
         linkdir.mkdir(parents=True, exist_ok=True)
         link = linkdir / 'libgdal.so'

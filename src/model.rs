@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_BYTES: usize = 2 * 1024 * 1024 * 1024;
-pub const MAX_CELLS: usize = 100_000_000;
+pub const MAX_CELLS: usize = 500_000_000;
 pub const MAX_VERTICES: usize = 10_000;
 pub const MAX_ENTRIES: usize = 5_000_000;
 

@@ -304,7 +304,7 @@ console.log(JSON.stringify({passed:true,bands:result.bands.length,cells_per_band
         run('cli-serving-profile-example',[command,'sum-selected','--profile',serving_profile['profile'],
             serving_profile['request'],'--view-id',serving_profile['view_id'],
             '--access-class',serving_profile['access_class'],
-            '--numerical-policy','hm_demographics_ordered_v1'],parse=True)
+            '--numerical-policy','ordered_nonnegative_sum_v1'],parse=True)
         assert receipt['checks'][-1]['result']['rows']==serving_profile['rows']
         assert receipt['checks'][-1]['result']['routing']['selected']=='accelerated'
         receipt['serving_profile']={'passed':True,'generated_only':True,
@@ -315,20 +315,20 @@ console.log(JSON.stringify({passed:true,bands:result.bands.length,cells_per_band
             '--fixture',fixture,'--scratch',scratch/'python-ordered'],parse=True)
         ordered_python=receipt['checks'][-1]['result']
         assert ordered_python['passed'] and ordered_python['source_original_unavailable']
-        assert ordered_python['policy']=='hm_demographics_ordered_v1'
+        assert ordered_python['policy']=='ordered_nonnegative_sum_v1'
         run('node-ordered-source-example',['node',scratch/'examples/node_ordered.mjs',
             fixture,scratch/'node-ordered'],parse=True)
         ordered_node=receipt['checks'][-1]['result']
         assert ordered_node['passed'] and ordered_node['source_original_unavailable']
         assert ordered_node['rows']==ordered_python['rows']
         run('cli-ordered-source-example',[command,'sum-selected',ordered_python['source'],
-            ordered_python['selection'],'--numerical-policy','hm_demographics_ordered_v1'],parse=True)
+            ordered_python['selection'],'--numerical-policy','ordered_nonnegative_sum_v1'],parse=True)
         ordered_cli=receipt['checks'][-1]['result']
         assert ordered_cli['complete'] and ordered_cli['rows']==ordered_python['rows']
         assert ordered_cli['provenance']['summaries_used'] is False
         run('cli-ordered-requires-explicit-policy',[command,'sum-selected',ordered_python['source'],
             ordered_python['selection']],expected=1)
-        receipt['ordered_source']={'passed':True,'policy':'hm_demographics_ordered_v1',
+        receipt['ordered_source']={'passed':True,'policy':'ordered_nonnegative_sum_v1',
             'generated_only':True,'source_mapping':[2,0,1],'selected_bands':[1,0],
             'selection':'compact runs and indexes in shifted overlapping logical windows',
             'rows':ordered_python['rows'],'fractional_normalization_is_separate':True,

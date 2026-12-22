@@ -506,7 +506,15 @@ fn integer_samples_are_not_converted_to_float() {
     assert_eq!(&bytes[0..4], &u32::MAX.to_le_bytes());
     assert_eq!(&bytes[4..8], &16_777_217u32.to_le_bytes());
     assert_eq!(&bytes[12..], &[255; 3]);
-    std::fs::write(&path, b"changed").unwrap();
+    {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"changed")
+            .unwrap();
+    }
     assert!(
         source
             .read_window([0, 0, 3, 1], vec![0], &mut bytes, 128 << 20)

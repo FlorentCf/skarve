@@ -4,7 +4,7 @@ import { endianness } from 'node:os';
 export const BULK_ABI_VERSION = 1;
 export const BULK_LIMITS = Object.freeze({ bands: 64, windows: 4096, payloadBytes: 128 * 1024 * 1024,
   contributions: 268435456, globalOwnedBytes: 512 * 1024 * 1024 });
-const policies = { strict_selected_v1: 1, hm_demographics_ordered_v1: 2 };
+const policies = { strict_selected_v1: 1, ordered_nonnegative_sum_v1: 2 };
 const reducers = { sum: 1, min: 2, max: 4, mean: 8 };
 let ownedBytes = 0;
 const align = n => Math.ceil(n / 8) * 8;
@@ -25,7 +25,9 @@ function checkedView(value, classes, name) {
  * Only this module can reach the allocation; dispose after its callback.
  */
 export function prepareBulk(windows, options = {}) {
-  if (endianness() !== 'LE' || process.arch !== 'x64') throw new Error('Bulk ABI binding currently requires little-endian x86-64');
+  if (endianness() !== 'LE' || (process.arch !== 'x64' && process.arch !== 'arm64')) {
+    throw new Error('Bulk ABI binding requires a 64-bit little-endian host (x64 or arm64)');
+  }
   const policy = options.policy ?? 'strict_selected_v1';
   if (!Object.hasOwn(policies, policy)) throw new RangeError('Unknown bulk numerical policy');
   const requested = options.reducers ?? ['sum'];

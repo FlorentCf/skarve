@@ -6,7 +6,7 @@ the required logical view and the numerical policy. Skarve checks the profile,
 selects one source, opens it, executes the existing ordered kernel and closes it.
 The unused representation receives no metadata or pixel requests.
 
-This interface currently supports `hm_demographics_ordered_v1` over Float32 or
+This interface currently supports `ordered_nonnegative_sum_v1` over Float32 or
 Float64 sources. It is intended for an application that has already established
 its source year/tier, precision, exact center mask and logical window order.
 It does not choose an overview, resample a source, construct a polygon mask or
@@ -23,7 +23,7 @@ profile = json.load(open("serving-profile.json"))
 selection = json.load(open("selections.json"))
 with Skarve() as sk:
     answer = sk.sum_selected(profile, selection,
-        numerical_policy="hm_demographics_ordered_v1",
+        numerical_policy="ordered_nonnegative_sum_v1",
         view_id="the-approved-logical-view",
         access_class="the-qualified-access-environment")
 print(answer["rows"], answer["routing"])
@@ -37,7 +37,7 @@ native session directly; no Python worker is required for Node or the CLI.
 ```sh
 skarve sum-selected --profile serving-profile.json selections.json \
   --view-id the-approved-logical-view \
-  --numerical-policy hm_demographics_ordered_v1 \
+  --numerical-policy ordered_nonnegative_sum_v1 \
   --access-class the-qualified-access-environment
 ```
 

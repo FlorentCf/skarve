@@ -134,6 +134,9 @@ fn source_owned_cached_summary_rejects_mutation_but_ignores_unrelated_sidecars()
     );
     let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.write_all(b"S").unwrap();
+    #[cfg(windows)]
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(2))
+        .unwrap();
     file.sync_all().unwrap();
     let error = source
         .stored_summaries()
@@ -215,6 +218,7 @@ impl Server {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();

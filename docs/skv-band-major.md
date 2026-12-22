@@ -4,7 +4,7 @@ The experimental R12 recipe uses existing compiler options to put independently
 compressed tiles in band-major order. It is an explicit option for workloads
 using the installed exactextract backend's `raster-sequential` strategy. It does
 not replace the existing generic SKV recipe, native strict defaults, or the
-separately qualified HM ordered-selection recipe. Automatic backend selection
+separately qualified ordered-selection recipe. Automatic backend selection
 does not imply automatic format or layout selection.
 
 ## What changes
@@ -32,7 +32,7 @@ The compiler defaults remain unchanged, including `band_group=4` and
 
 Use an experimental build containing the optional exactextract backend; check
 `skarve backends`. The following examples use only the public mathematical
-fixtures, need no HM code or credentials, and demonstrate API usage rather than
+fixtures, need no credentials, and demonstrate API usage rather than
 reproduce the larger R12 performance fixtures. Every compile output must be new.
 
 ### CLI
@@ -156,7 +156,7 @@ sources must have equal grids/CRS. A forced unsupported request fails explicitly
 The explicit `exactextract_fractional_v030` policy uses Skarve's
 `skarve_normalized_f64_v1` interpretation: original mask and raw NoData, then
 scale/offset and finite-value checks. It uses raw normalized values, not native
-compensated summaries. It is neither HM's ordered sum nor a spherical population
+compensated summaries. It is neither an ordered nonnegative sum nor a spherical
 calculation. Native strict and exactextract may differ numerically; preserve
 returned backend/version/policy provenance. The [backend contract](backends.md)
 also covers cooperative cancellation, output staging and resource bounds.
@@ -183,7 +183,7 @@ and 9 of 28 raw cells. A material regression means the new median exceeds
 `max(old median * 1.05, old median + 2 ms)`; these are performance losses, not
 engine failures. A native boundary read can need all bands of one tile, whose
 payloads group1 separates across the file. That can increase requests even when
-transferred bytes are unchanged. Existing native/HM choices therefore remain.
+transferred bytes are unchanged. Existing native and ordered-selection choices therefore remain.
 
 The independent audit found exact old/new output agreement for all 284 paired
 same-path results (200 native, 84 optional). Native comparison against TIFF/COG

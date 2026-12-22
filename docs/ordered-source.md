@@ -2,7 +2,7 @@
 
 The experimental `sum_selected` / `sumSelected` interface reads original typed
 samples through Skarve's source reader and reduces explicit ordered selections.
-It supports the existing `hm_demographics_ordered_v1` policy with Float32 or
+It supports the existing `ordered_nonnegative_sum_v1` policy with Float32 or
 Float64 sources. Native fractional `carve` and `cleave` defaults are unchanged.
 This interface does not infer a geometry mask, choose a source tier/year, simplify
 a polygon, choose precision, or assemble application demographic buckets.
@@ -26,19 +26,19 @@ request = {
 with Skarve() as sk:
     with sk.infuse("example-data/original.tif") as source:
         answer = source.sum_selected(request,
-            numerical_policy="hm_demographics_ordered_v1")
+            numerical_policy="ordered_nonnegative_sum_v1")
     print(answer["rows"])
 ```
 
 The Node equivalent is `await source.sumSelected(request,
-{numerical_policy:'hm_demographics_ordered_v1', signal})`. It uses the existing
+{numerical_policy:'ordered_nonnegative_sum_v1', signal})`. It uses the existing
 native session, without a Python worker. Python also provides
 `await source.sum_selected_async(...)`, with the ordinary drain-on-cancellation
 contract. Save the request as JSON for the CLI:
 
 ```sh
 skarve sum-selected example-data/original.tif selections.json \
-  --numerical-policy hm_demographics_ordered_v1
+  --numerical-policy ordered_nonnegative_sum_v1
 ```
 
 The policy is mandatory. Fractional and exactextract policies cannot be passed

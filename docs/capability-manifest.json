@@ -104,7 +104,7 @@
       "versioned C ABI"
     ],
     "default_policy": "strict_selected_v1",
-    "explicit_ordered_policy": "hm_demographics_ordered_v1",
+    "explicit_ordered_policy": "ordered_nonnegative_sum_v1",
     "source_reader_owned_by_engine": false,
     "polygon_coverage_computed": false,
     "persistent_source_identity_established": false,
@@ -119,18 +119,18 @@
     "maximum_binding_process_snapshot_bytes": 536870912
   },
   "separate_expert_policy": {
-    "name": "hm_straight_lonlat_spherical_v1",
+    "name": "spherical_lonlat_straight_v1",
     "ordinary_planar_alias": false,
-    "scope": "Single supported normalized longitude/latitude population band, finite nonnegative values and the named straight-boundary spherical model. Consult its explicit contract before use."
+    "scope": "Single supported normalized longitude/latitude band, finite nonnegative values and the named straight-boundary spherical model. Consult its explicit contract before use."
   },
   "application_responsibilities": [
-    "dataset/year and requested meaning",
+    "dataset selection and requested meaning",
     "authorization and URL boundary",
     "overview/selection policy when supplied",
     "domain aggregation and display rounding",
     "deployment concurrency and process limits"
   ],
-  "automatic_application_demographics_replacement": false,
+  "automatic_application_policy_replacement": false,
   "optional_exactextract_backend": {
     "build_feature": "exactextract",
     "upstream": "ISciences/exactextract",

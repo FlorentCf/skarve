@@ -14,24 +14,24 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 const COMMAND_LIMIT: u64 = 4 * 1024 * 1024;
 const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n\n\
   skarve inspect SOURCE\n\
-  skarve carve SOURCE GEOMETRY.json --crs EPSG:4326 [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
+  skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
   skarve ward SOURCE INDEX [--tile-edge 64] [--boundary-source original]\n\
   skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
   skarve verify-skv SOURCE\n\
-  skarve sum-selected SOURCE SELECTIONS.json --numerical-policy hm_demographics_ordered_v1\n\
-  skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy hm_demographics_ordered_v1 [--access-class CLASS]\n\
+  skarve sum-selected SOURCE SELECTIONS.json --numerical-policy ordered_nonnegative_sum_v1\n\
+  skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy ordered_nonnegative_sum_v1 [--access-class CLASS]\n\
   skarve cleave JOB.json [--max-rows 128]\n\
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
   skarve --version | smoke | serve | run REQUEST.json\n\n\
 SOURCE is a local/HTTPS path or @SPEC.json. Band indices are zero based within\n\
-the registered reader. GEOMETRY may be a GeoJSON geometry or Feature. Commands\n\
-inspect/measure/prepare own and close their source within one process. Session\n\
-keeps readers open for JSON-line register/open, inspect, measure, prepare, batch\n\
-and close operations. measure/prepare/batch remain compatibility aliases.\n\
+the registered reader. GEOMETRY may be a GeoJSON geometry/Feature or a .wkb file.\n\
+Commands inspect/measure/prepare own and close their source within one process.\n\
+Session keeps readers open for JSON-line register/open, inspect, measure, prepare,\n\
+batch and close operations. measure/prepare/batch remain compatibility aliases.\n\
 Native batches stream with checkpoints; optional exactextract stages a bounded\n\
 complete typed job before pages and does not support resume checkpoints. No implicit\n\
-reprojection or geodesic weighting. See the installed workflow documentation.";
+reprojection (pass --reproject to explicitly reproject from --crs to the source CRS).";
 
 fn read_json(path: &str) -> Result<Value> {
     let mut bytes = Vec::new();
@@ -194,7 +194,7 @@ fn options(args: &[String]) -> Result<(Vec<String>, BTreeMap<String, String>)> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg.starts_with("--") {
-            if arg == "--no-summaries" {
+            if arg == "--no-summaries" || arg == "--reproject" {
                 ensure!(
                     flags.insert(arg.clone(), "true".into()).is_none(),
                     "duplicate option {arg}"
@@ -303,8 +303,9 @@ fn main() -> Result<()> {
                 anyhow::anyhow!("sum-selected requires explicit --numerical-policy")
             })?;
             ensure!(
-                policy == "hm_demographics_ordered_v1",
-                "sum-selected accepts only the explicit hm_demographics_ordered_v1 policy"
+                policy == raster_engine::ordered_source::POLICY,
+                "sum-selected accepts only the explicit {} policy",
+                raster_engine::ordered_source::POLICY
             );
             if let Some(profile_path) = flags.remove("--profile") {
                 ensure!(
@@ -452,21 +453,36 @@ fn main() -> Result<()> {
             let mut query = json!({"source":"cli"});
             match command {
                 "measure" => {
-                    let geometry = read_json(&positional[1])?;
                     query["op"] = "measure_source".into();
-                    query["geometry"] = if geometry["type"] == "Feature" {
-                        geometry["geometry"].clone()
+                    if positional[1].to_ascii_lowercase().ends_with(".wkb") {
+                        let mut bytes = Vec::new();
+                        File::open(&positional[1])?
+                            .take(COMMAND_LIMIT + 1)
+                            .read_to_end(&mut bytes)?;
+                        ensure!(
+                            bytes.len() as u64 <= COMMAND_LIMIT,
+                            "WKB geometry file exceeds 4 MiB CLI limit"
+                        );
+                        query["geometry"] = raster_engine::geometry::wkb_to_value(&bytes);
                     } else {
-                        geometry
-                    };
+                        let geometry = read_json(&positional[1])?;
+                        query["geometry"] = if geometry["type"] == "Feature" {
+                            geometry["geometry"].clone()
+                        } else {
+                            geometry
+                        };
+                    }
                     query["crs"] = flags
                         .remove("--crs")
                         .ok_or_else(|| {
                             anyhow::anyhow!(
-                                "measure requires --crs; CRS is never inferred or reprojected"
+                                "measure requires --crs; CRS is never inferred (pass --reproject to explicitly reproject)"
                             )
                         })?
                         .into();
+                    if flags.remove("--reproject").is_some() {
+                        query["reproject"] = true.into();
+                    }
                     if let Some(metrics) = flags.remove("--metrics") {
                         ensure!(
                             !flags.contains_key("--statistics"),

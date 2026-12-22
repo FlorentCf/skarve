@@ -2,7 +2,7 @@
 
 # Finite final comparison
 
-Status: reserved baseline, not yet frozen or executed. The subsequent HM-focused continuation requires its actual numerical/source/workload contract and policy-preserving routing gates before the final freeze. A 48-job real36 control qualification also establishes that PIXEL COG can be stronger for its all-band cases; those applicable controls must be retained in a declared supplement or dataset-specific comparison. The 1024 jobs below remain the baseline, not an assertion that this is the final expanded total.
+Status: reserved baseline, not yet frozen or executed. The subsequent ordered-selection continuation requires its actual numerical/source/workload contract and policy-preserving routing gates before the final freeze. A 48-job real36 control qualification also establishes that PIXEL COG can be stronger for its all-band cases; those applicable controls must be retained in a declared supplement or dataset-specific comparison. The 1024 jobs below remain the baseline, not an assertion that this is the final expanded total.
 
 This matrix is fixed after development qualification and before fresh final geometry seeds. Format options and the installed library are pinned in each generated `freeze.json`. It replaces repetition of every weak development control with the strongest applicable controls and a small latency sensitivity programme. All development results remain separate, including failures and storage/transfer losses.
 

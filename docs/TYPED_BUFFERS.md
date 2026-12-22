@@ -4,7 +4,7 @@ Use `engine.bulk_reduce(windows, ...)` in Python or `await engine.bulkReduce(win
 
 Each window has an ordered band list with numeric `id`, typed `values`, optional exact raw `nodata` and validity mask. Omitted selection visits every logical cell. Indices may be uint32/uint64 and may repeat; spans retain their stated order and count repeated contributions. All windows must preserve the same ordered band identities. Node spans are an interleaved `BigUint64Array` of start/count; Python uses a contiguous uint64 N-by-2 array. See the versioned C header for the native descriptor contract.
 
-`strict_selected_v1` is the default: signed finite selected values, existing compensated accumulation and explicit rejection of valid nonfinite values. `hm_demographics_ordered_v1` is an explicit compatibility policy: mask, exact NoData, nonfinite and negative exclusions in that order; binary64 left-fold per band/window, followed by the ordered fold of window partials. It does not apply overview correction or display rounding. Different window partitioning may change ordered floating-point results, so callers must preserve that partition as part of the contract.
+`strict_selected_v1` is the default: signed finite selected values, existing compensated accumulation and explicit rejection of valid nonfinite values. `ordered_nonnegative_sum_v1` is an explicit compatibility policy: mask, exact NoData, nonfinite and negative exclusions in that order; binary64 left-fold per band/window, followed by the ordered fold of window partials. It does not apply overview correction or display rounding. Different window partitioning may change ordered floating-point results, so callers must preserve that partition as part of the contract.
 
 ```python
 import numpy as np
@@ -13,7 +13,7 @@ with Engine() as engine:
     values = np.array([1.25, -2, 0, 3.75], dtype=np.float32)
     windows = [{'bands': [{'id': 100+b, 'values': values} for b in range(40)]}]
     assert engine.bulk_reduce(windows)['bands'][0]['sum'] == 3
-    assert engine.bulk_reduce(windows, policy='hm_demographics_ordered_v1')['bands'][0]['sum'] == 5
+    assert engine.bulk_reduce(windows, policy='ordered_nonnegative_sum_v1')['bands'][0]['sum'] == 5
 ```
 
 Python/Node runnable examples cover 36 and 40 bands. The limit is 64 logical bulk bands; ordinary resident raster capacity remains 20. Further limits are 4,096 windows, 268,435,456 selected band contributions and 128 MiB per-call reservation including snapshot, control and output storage. Both bindings reserve at most 512 MiB active snapshot/control memory per process. Reduce these limits for your embedding; larger caller arrays and complete process memory are additional costs.

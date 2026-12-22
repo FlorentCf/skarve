@@ -65,9 +65,9 @@ def freeze(args):
     installed_bindings={}
     environment=json.loads(subprocess.check_output([str(args.python),'-c','import sys,json,platform,rasterio; from importlib.metadata import version; print(json.dumps({"python":sys.version,"machine":platform.machine(),"system":platform.system(),"kernel":platform.release(),"packages":{name:version(name) for name in ("numpy","rasterio","exactextract")},"natural_reader_gdal":rasterio.__gdal_version__}))'],text=True))
     if not args.checkout_bindings:
-        resolved=subprocess.check_output([str(args.python),'-c','from raster_engine_lab import resolve_library; print(resolve_library())'],text=True).strip()
+        resolved=subprocess.check_output([str(args.python),'-c','from skarve import resolve_library; print(resolve_library())'],text=True).strip()
         assert Path(resolved).resolve()==args.library.resolve(),'Final timing must use the installed package native library'
-        paths=json.loads(subprocess.check_output([str(args.python),'-c','import json,skarve,raster_engine_lab; from pathlib import Path; print(json.dumps([str(p) for m in (skarve,raster_engine_lab) for p in Path(m.__file__).parent.rglob("*.py")]))'],text=True))
+        paths=json.loads(subprocess.check_output([str(args.python),'-c','import json,skarve; from pathlib import Path; print(json.dumps([str(p) for m in (skarve,) for p in Path(m.__file__).parent.rglob("*.py")]))'],text=True))
         installed_bindings={path:digest(path) for path in sorted(paths)}
     prepared=json.loads(args.prepared.read_text());selected=set(args.datasets.split(',')) if args.datasets else None;tasks=[]
     source_manifest={}
@@ -139,7 +139,7 @@ def run(args):
     frozen=json.loads((args.output/'freeze.json').read_text());assert digest(args.library)==frozen['library_sha256']
     assert frozen['bindings_mode']==('checkout-development' if args.checkout_bindings else 'installed'),'Binding scope differs from frozen programme'
     if not args.checkout_bindings:
-        resolved=subprocess.check_output([str(args.python),'-c','from raster_engine_lab import resolve_library; print(resolve_library())'],text=True).strip()
+        resolved=subprocess.check_output([str(args.python),'-c','from skarve import resolve_library; print(resolve_library())'],text=True).strip()
         assert Path(resolved).resolve()==Path(frozen['library']).resolve(),'Installed runtime path differs from freeze under the execution environment'
         assert digest(resolved)==frozen['library_sha256'],'Resolved installed runtime changed after freeze'
     assert all(digest(ROOT/path)==sha for path,sha in frozen['code_sha256'].items()),'Harness changed after freeze'

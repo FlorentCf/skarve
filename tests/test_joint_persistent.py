@@ -10,7 +10,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box, mapping, MultiPolygon, Polygon, shape
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'bindings/python'))
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 
 STATISTICS=['sum','support','mean','min','max','count']
 def fixture(path,width=65,height=49):

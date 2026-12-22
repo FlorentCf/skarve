@@ -29,7 +29,7 @@ python benchmarks/skv-v0/modern_cog.py --fixtures "$WORK/fixtures36/fixtures.jso
   --output "$WORK/fixtures36/modern.json" --block 128
 python benchmarks/skv-v0/modern_cog.py --fixtures "$WORK/fixtures40/fixtures.json" \
   --output "$WORK/fixtures40/modern.json" --block 128
-LIBRARY=$(python -c 'from raster_engine_lab import resolve_library; print(resolve_library())')
+LIBRARY=$(python -c 'from skarve import resolve_library; print(resolve_library())')
 python benchmarks/skv-v0/prepare.py \
   --fixtures "$WORK/fixtures36/modern.json" "$WORK/fixtures40/modern.json" \
   --output "$WORK/prepared" --library "$LIBRARY" \

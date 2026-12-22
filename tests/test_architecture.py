@@ -12,7 +12,7 @@ import rasterio
 from affine import Affine
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'bindings/python'))
-from raster_engine_lab import Engine, EngineError
+from skarve import Engine, EngineError
 
 @pytest.fixture
 def prepared(tmp_path):

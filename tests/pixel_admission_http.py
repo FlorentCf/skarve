@@ -2,7 +2,7 @@
 import sys,pathlib,json,threading,asyncio
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"bindings/python"))
-from raster_engine_lab import Engine,EngineError
+from skarve import Engine,EngineError
 path=pathlib.Path(sys.argv[1]);state={"etag":'"fixed"',"requests":0,"bytes":0}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass

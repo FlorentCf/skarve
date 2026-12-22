@@ -179,6 +179,8 @@ pub(crate) fn geometry(
     grid: &Grid,
     cancel: &AtomicBool,
 ) -> Result<(MultiPolygon<f64>, usize)> {
+    let normalized = crate::geometry::normalize_geometry(v, cancel)?;
+    let v = normalized.as_ref();
     let mut count = 0;
     let mut polys = Vec::new();
     match v.get("type").and_then(Value::as_str) {
@@ -382,6 +384,8 @@ pub fn compile_with_budget(
         matches!(strategy, "scanline" | "direct"),
         "unknown coverage strategy"
     );
+    let normalized = crate::geometry::normalize_geometry(input, cancel)?;
+    let input = normalized.as_ref();
     let (poly, vertices) = geometry(input, grid, cancel)?;
     compile_validated(
         grid, input, &poly, vertices, strategy, cancel, max_bytes, None, begin,
@@ -471,7 +475,7 @@ fn compile_validated(
     ensure!(
         (hi - lo)
             .checked_mul(vertices)
-            .is_some_and(|n| n <= 100_000_000),
+            .is_some_and(|n| n <= 500_000_000),
         "geometry work budget exceeded"
     );
     let xmin = (bbox.min().x.floor().max(0.).min(grid.width as f64) as usize).max(w[0]);

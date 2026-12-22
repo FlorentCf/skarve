@@ -4,6 +4,8 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
+import sysconfig
 import tempfile
 
 from setuptools import setup
@@ -11,35 +13,65 @@ from setuptools.command.build_py import build_py
 from wheel.bdist_wheel import bdist_wheel
 
 
+def _native_filenames():
+    if sys.platform == "win32":
+        return "raster_engine.dll", "raster-engine.exe", "skarve.exe"
+    if sys.platform == "darwin":
+        return "libraster_engine.dylib", "raster-engine", "skarve"
+    return "libraster_engine.so", "raster-engine", "skarve"
+
+
 class BuildWithNative(build_py):
     def run(self):
         root = Path(__file__).resolve().parent
-        library = root / "skarve/_native/libraster_engine.so"
-        binary = root / "skarve/_native/skarve"
+        lib_name, built_bin_name, installed_bin_name = _native_filenames()
+        library = root / "skarve" / "_native" / lib_name
+        binary = root / "skarve" / "_native" / installed_bin_name
         if not library.is_file() or not binary.is_file():
-            if platform.system() != "Linux" or platform.machine() != "x86_64":
-                raise RuntimeError("Skarve source installation currently supports Linux x86-64 only")
             sources = list((root / "native_source").glob("skarve-*/Cargo.toml"))
             if len(sources) != 1:
                 raise RuntimeError("Skarve source package is incomplete: missing Rust crate")
             cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
             if not Path(cargo).is_file() and not shutil.which(cargo):
-                raise RuntimeError("Skarve needs Rust 1.98.1 to build from source; install rustup first")
-            if not shutil.which("gdal-config") or not shutil.which("pkg-config"):
-                raise RuntimeError("Skarve needs GDAL and libdeflate development packages (libgdal-dev libdeflate-dev) and pkg-config")
-            if subprocess.run(["gdal-config", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-                raise RuntimeError("Skarve needs working GDAL development files (libgdal-dev)")
-            if subprocess.run(["pkg-config", "--modversion", "libdeflate"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-                raise RuntimeError("Skarve needs libdeflate development files (libdeflate-dev)")
+                raise RuntimeError("Skarve needs Rust (cargo) to build from source; install rustup first")
+            if sys.platform != "win32" and not (
+                shutil.which("gdal-config")
+                or os.environ.get("GDAL_INCLUDE_DIR")
+                or os.environ.get("GDAL_HOME")
+            ):
+                raise RuntimeError(
+                    "Skarve needs GDAL 3.8+ development packages (e.g., libgdal-dev on Linux, `brew install gdal` on macOS)"
+                )
             with tempfile.TemporaryDirectory(prefix="skarve-python-native-") as temporary:
                 env = os.environ.copy()
                 env["CARGO_TARGET_DIR"] = temporary
-                env["CARGO_BUILD_JOBS"] = "2"
-                env["RUSTFLAGS"] = f"--remap-path-prefix={sources[0].parent}=skarve"
-                subprocess.run([cargo, "build", "--locked", "--release", "-j", "2"],
+                env.setdefault("CARGO_BUILD_JOBS", "2")
+                if sys.platform != "win32" and "GDAL_VERSION" not in env:
+                    gdal_cfg = shutil.which("gdal-config")
+                    if gdal_cfg:
+                        probe = subprocess.run(
+                            [gdal_cfg, "--version"],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        parts = probe.stdout.strip().split(".")
+                        if (
+                            probe.returncode == 0
+                            and len(parts) >= 2
+                            and parts[0].isdigit()
+                            and parts[1].isdigit()
+                            and int(parts[0]) == 3
+                            and int(parts[1]) > 12
+                        ):
+                            env["GDAL_VERSION"] = "3.12.0"
+                remap = f"--remap-path-prefix={sources[0].parent}=skarve"
+                env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
+                jobs = env["CARGO_BUILD_JOBS"]
+                subprocess.run([cargo, "build", "--locked", "--release", "-j", jobs],
                                cwd=sources[0].parent, env=env, check=True)
-                built = Path(temporary) / "release/libraster_engine.so"
-                built_binary = Path(temporary) / "release/raster-engine"
+                built = Path(temporary) / "release" / lib_name
+                built_binary = Path(temporary) / "release" / built_bin_name
                 if not built.is_file() or not built_binary.is_file():
                     raise RuntimeError("Cargo did not produce the Skarve native library and CLI")
                 library.parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +86,10 @@ class PlatformWheel(bdist_wheel):
         self.root_is_pure = False
 
     def get_tag(self):
-        return "py3", "none", "linux_x86_64"
+        plat = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+        if plat == "linux_x86_64" or platform.system() == "Linux":
+            return "py3", "none", plat
+        return "py3", "none", plat
 
 
 setup(cmdclass={"bdist_wheel": PlatformWheel, "build_py": BuildWithNative})

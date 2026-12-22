@@ -55,9 +55,11 @@ fn main() -> Result<()> {
 }
 ```
 
-Coordinates must already use the source CRS. An explicit conflicting CRS is
-rejected, not reprojected. Bands are zero-based exposed source bands; omitted
-bands select all. `carve` preserves the strict
+By default, coordinates must already use the source CRS and an explicit
+conflicting CRS is rejected; set `CarveOptions { crs: Some("EPSG:4326".into()), reproject: true, .. }`
+to opt into GDAL/PROJ polygon reprojection. Zones may be GeoJSON or 2D WKB
+(`skarve::geometry::wkb_to_value(&bytes)`). Bands are zero-based exposed source
+bands; omitted bands select all. `carve` preserves the strict
 `native_grid_planar_fractional` default, masks/NoData, normalization and existing
 summary eligibility. Results retain native field names such as `fractional_sum`
 and `covered_cell_equivalents`, as well as policy and source diagnostics.

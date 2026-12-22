@@ -1,14 +1,14 @@
 # Support and execution limits
 
-The first binary qualification is Ubuntu 24.04, Linux x86-64, system GDAL 3.8.4.
-The artifact manifest records the actual linked runtime and hashes. Python uses
-ctypes; Node uses bundled Koffi. GDAL remains an external prerequisite. Tests on
-WSL2 are Linux tests on that physical host, not independent Windows or hardware
-qualification. No manylinux, macOS, Windows, GPU or WASM claim is made.
+Skarve builds and runs on Linux, macOS, and Windows with GDAL 3.8+. Release
+artifact manifests record the actual linked runtime and hashes. Python uses
+ctypes; Node uses Koffi. GDAL remains an external prerequisite; Linux builds
+optionally accelerate SKV deflate via `libdeflate` and fall back cleanly to
+pure-Rust `miniz_oxide` elsewhere.
 
 | Area | Supported contract | Explicit boundary |
 |---|---|---|
-| Geometry | Straight-edge Polygon/MultiPolygon, holes, disjoint components | North-up affine with positive X and negative Y resolution; matching CRS; no repair, rotation, reprojection, resampling or antimeridian/polar handling |
+| Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or 2D WKB/EWKB), holes, disjoint components | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation, resampling, or antimeridian/polar handling |
 | Geographic domain | Validated EPSG:4326 inputs within longitude −180…180 and latitude −85…85 | No arbitrary global spherical or wrapping query |
 | Coordinates | Finite, bounded native-cell coordinates | Absolute native-cell coordinate limit 10⁹; 10,000 vertices, 128 components, 128 holes |
 | Source values | Integer file types through 32 bits and float32/64; masks, raw NoData, scale/offset | File int64/uint64 and complex values rejected; valid normalized values must be finite |

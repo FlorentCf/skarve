@@ -13,7 +13,7 @@ RULES = {
     "github-token": re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})"),
     "aws-access-key": re.compile(rb"(?:AKIA|ASIA)[A-Z0-9]{16}"),
     "signed-credential": re.compile(rb"X-Amz-(?:Credential|Signature|Security-Token)=[^\s\"&<>]{12,}",re.I),
-    "private-cloud-locator": re.compile(rb"horizonmapper(?:worldpop)|[a-z0-9]{20,}\.r2\.cloudflarestorage\.com",re.I),
+    "private-cloud-locator": re.compile(rb"[a-z0-9]{20,}\.r2\.cloudflarestorage\.com",re.I),
 }
 SKIP = {'.git','target','dist','scratch','node_modules','.venv','__pycache__','.pytest_cache','.hypothesis'}
 MAX_MEMBER = 128 << 20

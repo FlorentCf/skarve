@@ -76,6 +76,7 @@ impl Server {
                     }
                     Err(error) => panic!("{error}"),
                 };
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
@@ -1171,4 +1172,73 @@ fn concurrent_transport_actual_skv_native_both_layouts() {
         eprintln!("parallel SKV {layout}: {}", diag["remote"]);
         assert!(diag["remote"]["parallel_batches"].as_u64().unwrap() > 0);
     }
+}
+
+#[test]
+fn summary_boundary_wave_prefetch_coalesces_across_interiors_and_runs_concurrently() {
+    let fixture =
+        Fixture::with_shape_and_layout("deflate", 4, 4, EDGE * 4, EDGE * 4, "row_group_v1");
+    let server = Server::new(fixture.bytes.clone());
+    // Protect all 4 interior tiles (rows 1..=2, cols 1..=2) against raw reads.
+    let protected: Vec<(usize, usize)> = [(1, 1), (2, 1), (1, 2), (2, 2)]
+        .into_iter()
+        .map(|(tx, ty)| fixture.interval(ty * 4 + tx, 0))
+        .collect();
+    *server.denied.lock().unwrap() = protected;
+    let polygon = rectangle(
+        1.25,
+        1.25 - (EDGE * 3) as f64,
+        (EDGE * 4 - 1) as f64 - 0.25,
+        (EDGE - 1) as f64 - 0.25,
+    );
+    let options = wide_options(4);
+    let mut eager_spec = prefetch_spec(&server, false);
+    eager_spec.http.max_concurrency = 4;
+    let eager_source = SkvSource::open(&eager_spec, &AtomicBool::new(false)).unwrap();
+    server.clear_requests();
+    let reference = wide_single(&eager_source, &polygon, &options);
+    let eager_requests = server.raw_requests();
+
+    let mut wave_spec = prefetch_spec(&server, true);
+    wave_spec.http.max_concurrency = 4;
+    let wave_source = SkvSource::open(&wave_spec, &AtomicBool::new(false)).unwrap();
+    server.clear_requests();
+    let result = wide_single(&wave_source, &polygon, &options);
+    let wave_requests = server.raw_requests();
+
+    assert_eq!(
+        serde_json::to_vec(&result["bands"]).unwrap(),
+        serde_json::to_vec(&reference["bands"]).unwrap()
+    );
+    assert!(
+        result["work"]["boundary_queue_peak_leaves"]
+            .as_u64()
+            .unwrap()
+            > 2,
+        "expected multi-leaf wave queue, got {}",
+        result["work"]
+    );
+    assert!(
+        wave_requests.len() < eager_requests.len(),
+        "expected fewer GETs with wave prefetch: {} vs {}",
+        wave_requests.len(),
+        eager_requests.len()
+    );
+    assert_eq!(
+        interval_union(wave_requests.iter().map(|r| (r.begin, r.end)).collect()),
+        interval_union(eager_requests.iter().map(|r| (r.begin, r.end)).collect())
+    );
+    assert_eq!(
+        wave_requests.iter().map(Request::body_bytes).sum::<usize>(),
+        eager_requests
+            .iter()
+            .map(Request::body_bytes)
+            .sum::<usize>()
+    );
+    assert!(
+        wave_source.diagnostics()["remote"]["parallel_batches"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
 }

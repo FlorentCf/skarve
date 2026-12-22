@@ -42,7 +42,7 @@ function fixture(Type, count, cells, policy) {
         values[cell] = ((cell * 17 + id * 13 + window * 29 + seed % 307) % 307) / 16 - 7;
         if (cell % 79 === 0) validity[cell] = 0;
         else if (cell % 97 === 0) values[cell] = -9999;
-        else if (policy === 'hm_demographics_ordered_v1' && cell % 113 === 0) values[cell] = NaN;
+        else if (policy === 'ordered_nonnegative_sum_v1' && cell % 113 === 0) values[cell] = NaN;
       }
       bands.push({ id, values, validity, nodata: -9999 });
     }
@@ -65,8 +65,8 @@ function independent(windows, policy) {
         if (policy === 'strict_selected_v1') throw new Error('Nonfinite strict contribution');
         record.excluded_nonfinite++; continue;
       }
-      if (policy === 'hm_demographics_ordered_v1' && value < 0) { record.excluded_negative++; continue; }
-      if (policy === 'hm_demographics_ordered_v1') partial += value;
+      if (policy === 'ordered_nonnegative_sum_v1' && value < 0) { record.excluded_negative++; continue; }
+      if (policy === 'ordered_nonnegative_sum_v1') partial += value;
       else {
         const next = record.sum + value;
         record.correction += Math.abs(record.sum) >= Math.abs(value) ? (record.sum - next) + value : (value - next) + record.sum;
@@ -76,7 +76,7 @@ function independent(windows, policy) {
       record.max = record.max === null ? value : Math.max(record.max, value);
       record.valid_count++;
     }
-    if (policy === 'hm_demographics_ordered_v1') record.sum += partial;
+    if (policy === 'ordered_nonnegative_sum_v1') record.sum += partial;
   }
   return out.map(record => {
     if (policy === 'strict_selected_v1') record.sum += record.correction;
@@ -90,7 +90,7 @@ function independent(windows, policy) {
 
 for (const Type of [Float32Array, Float64Array]) for (const bands of [36, 40])
 for (const cells of (smoke ? [1000] : [1000, 120000]))
-for (const policy of ['strict_selected_v1', 'hm_demographics_ordered_v1']) {
+for (const policy of ['strict_selected_v1', 'ordered_nonnegative_sum_v1']) {
   const name = `${Type.name}-${bands}x${cells}-${policy}`;
   const windows = fixture(Type, bands, cells, policy);
   const engine = new api.RasterEngine({ library });

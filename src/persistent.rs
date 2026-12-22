@@ -576,12 +576,15 @@ pub fn build_from_source(
     summaries.seek(SeekFrom::Start(0))?;
     summaries.write_all(&encode_header(&header)?)?;
     summaries.sync_all()?;
-    if let Some(raw) = &mut raw {
+    drop(summaries);
+    if let Some(mut raw) = raw {
         header.kind = "raw".into();
         raw.seek(SeekFrom::Start(0))?;
         raw.write_all(&encode_header(&header)?)?;
         raw.sync_all()?;
+        drop(raw);
     }
+    #[cfg(unix)]
     File::open(&temporary)?.sync_all()?;
     check_cancel(cancel)?;
     ensure!(
@@ -589,6 +592,7 @@ pub fn build_from_source(
         "index destination appeared during build"
     );
     fs::rename(&temporary, destination)?;
+    #[cfg(unix)]
     File::open(parent)?.sync_all()?;
     Ok(
         json!({"persistent":true,"boundary_source":boundary_source,"path":destination,"build_id":build_id,"source_id":source.metadata().source_id,"summary_bytes":index_bytes,"duplicate_raw_bytes":raw_bytes,"total_index_and_raw_bytes":index_bytes+raw_bytes,"builder_buffer_bound_bytes":working_bytes,"source_raster_io_calls":calls,"builder_windows_read":windows_read,"builder_read_policy":if striped {"source_stripes"} else {"summary_tiles"},"tile_edge":tile_edge,"band_group":group,"layout":layout,"summary_backend":summary_backend,"summary_levels":levels.len(),"parent_summary_reads":parent_reads,"preparation_ms":started.elapsed().as_secs_f64()*1000.,"atomic_complete":true}),
@@ -596,19 +600,35 @@ pub fn build_from_source(
 }
 
 fn signature(path: &Path) -> Result<String> {
-    use std::os::unix::fs::MetadataExt;
     let m = fs::metadata(path)?;
     ensure!(m.is_file(), "persistent source must be regular file");
-    Ok(format!(
-        "{}:{}:{}:{}:{}:{}:{}",
-        m.dev(),
-        m.ino(),
-        m.len(),
-        m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec()
-    ))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec()
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = m
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Ok(format!(
+            "{}:{}:{}",
+            m.len(),
+            modified.as_secs(),
+            modified.subsec_nanos()
+        ))
+    }
 }
 enum Source {
     Local {
@@ -830,7 +850,16 @@ impl PersistedIndex {
             hierarchy: None,
             joint_planner: None,
         };
-        let result = query_impl(q, geometry, crs, options, cancel, Some(source), Some(self));
+        let result = query_impl(
+            q,
+            geometry,
+            crs,
+            false,
+            options,
+            cancel,
+            Some(source),
+            Some(self),
+        );
         if result.is_err() {
             self.invalidated = true;
         }
@@ -1004,7 +1033,19 @@ pub fn query(
     options: &Options,
     cancel: &AtomicBool,
 ) -> Result<Value> {
-    query_with_boundary_source(q, geometry, crs, options, cancel, None)
+    query_with_reproject(q, geometry, crs, false, options, cancel)
+}
+
+/// File-query backend with explicit opt-in CRS reprojection (`reproject = true`).
+pub fn query_with_reproject(
+    q: QueryOptions<'_>,
+    geometry: &Value,
+    crs: &str,
+    reproject: bool,
+    options: &Options,
+    cancel: &AtomicBool,
+) -> Result<Value> {
+    query_impl(q, geometry, crs, reproject, options, cancel, None, None)
 }
 
 /// Optional caller-owned reader, useful for additional source adapters and
@@ -1017,7 +1058,16 @@ pub fn query_with_boundary_source(
     cancel: &AtomicBool,
     boundary_reader: Option<&dyn WindowSource>,
 ) -> Result<Value> {
-    query_impl(q, geometry, crs, options, cancel, boundary_reader, None)
+    query_impl(
+        q,
+        geometry,
+        crs,
+        false,
+        options,
+        cancel,
+        boundary_reader,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1025,6 +1075,7 @@ fn query_impl(
     q: QueryOptions<'_>,
     geometry: &Value,
     crs: &str,
+    reproject: bool,
     options: &Options,
     cancel: &AtomicBool,
     boundary_reader: Option<&dyn WindowSource>,
@@ -1151,6 +1202,11 @@ fn query_impl(
         .transpose()?
         .unwrap_or(0);
     let schedule_limit = h.summary_records().min(crate::range_schedule::MAX_RECORDS);
+    let requested_crs = crs;
+    let (prepared_geometry, did_reproject) =
+        crate::geometry::prepare_geometry(geometry, crs, &h.grid.crs, reproject, cancel)?;
+    let geometry = prepared_geometry.as_ref();
+    let crs = h.grid.crs.as_str();
     let vertices = vertex_preflight(geometry)?;
     let accumulator_bytes = Acc::retained_bytes(options)?
         .checked_mul(selected_bands.len())
@@ -1701,6 +1757,9 @@ fn query_impl(
     }
     options.project(&mut result);
     result["retained_index_handle"] = json!(retained_handle);
+    if did_reproject {
+        result["reprojected_from_crs"] = json!(requested_crs);
+    }
     result["index_transport_metrics_scope"] = json!(if retained_handle {
         "handle lifetime"
     } else {

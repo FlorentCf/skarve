@@ -366,10 +366,15 @@ pub trait WindowSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<(Raster, ReadMetrics)>;
-    /// Opt-in to bounded two-leaf preparation in the stored-summary consumer.
+    /// Opt-in to bounded boundary-leaf preparation in the stored-summary consumer.
     /// Other consumers and arbitrary readers retain their existing eager reads.
     fn boundary_prefetch_enabled(&self) -> bool {
         false
+    }
+    /// Maximum positive boundary leaves queued before `prefetch_boundary_wave`.
+    /// Defaults to 2 to preserve existing two-leaf implementations.
+    fn boundary_prefetch_batch_size(&self, _bands: &[usize]) -> usize {
+        2
     }
     /// Prepare only the admitted positive boundary windows and exact band set.
     /// `max_bytes` is scratch remaining after queued coverage capacity; retained
@@ -377,6 +382,30 @@ pub trait WindowSource {
     /// Implementations preserve range/identity/cancellation limits and may decline
     /// preparation without reading. This does not return or retain decoded output.
     fn prefetch_boundary_windows(
+        &self,
+        _windows: &[[usize; 4]],
+        _bands: &[usize],
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+    ) -> Result<()> {
+        Ok(())
+    }
+    /// Prepare a bounded wave of upcoming positive boundary windows and return
+    /// the number of leading windows covered by the prefetch admission.
+    fn prefetch_boundary_wave(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
+        self.prefetch_boundary_windows(windows, bands, max_bytes, cancel)?;
+        Ok(windows.len())
+    }
+    /// Optional bounded preparation for multiple upcoming source windows
+    /// (such as streamed tiles in a single query). Preserves range, cache,
+    /// identity and cancellation bounds; never returns or retains decoded data.
+    fn prepare_windows(
         &self,
         _windows: &[[usize; 4]],
         _bands: &[usize],
@@ -619,6 +648,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && spec.http.max_range_bytes <= 4 * 1024 * 1024
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
+            && (1..=8).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
                 || (remote
                     && spec.format == SourceFormat::Geotiff
@@ -706,6 +736,9 @@ pub struct HttpOptions {
     pub small_read_page_bytes: usize,
     /// Enable eligible SKV summary-HTTP boundary preparation; false is an eager ablation.
     pub boundary_read_ahead: bool,
+    /// Bounded parallel HTTP range requests (1..=8). Default 1 preserves serial
+    /// transport unless SKARVE_HTTP_CONCURRENCY overrides it.
+    pub max_concurrency: usize,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -721,6 +754,7 @@ impl Default for HttpOptions {
             metadata_prefetch_bytes: 0,
             small_read_page_bytes: 0,
             boundary_read_ahead: true,
+            max_concurrency: 1,
         }
     }
 }

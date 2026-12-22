@@ -2,7 +2,7 @@
 import sys,pathlib,json,threading,asyncio
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"bindings/python"))
-from raster_engine_lab import Engine,EngineError
+from skarve import Engine,EngineError
 path=pathlib.Path(sys.argv[1]);state={"etag":'"fixed"',"ranges":[],"reject_seed":False,"pause_seed":False}
 seed_entered=threading.Event();seed_resume=threading.Event()
 class Handler(BaseHTTPRequestHandler):

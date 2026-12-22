@@ -424,6 +424,7 @@ impl Server {
                         continue;
                     }
                 };
+                c.set_nonblocking(false).unwrap();
                 c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                 let mut data = vec![];
                 let mut byte = [0u8; 1];

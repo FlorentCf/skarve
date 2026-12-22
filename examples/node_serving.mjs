@@ -10,7 +10,7 @@ const request = JSON.parse(fs.readFileSync(requestPath, 'utf8'));
 const engine = new Skarve();
 try {
   const result = await engine.sumSelected(profile, request, {
-    numerical_policy: 'hm_demographics_ordered_v1', view_id: viewId, access_class: accessClass,
+    numerical_policy: 'ordered_nonnegative_sum_v1', view_id: viewId, access_class: accessClass,
   });
   if (!result.complete) throw new Error('Incomplete ordered result');
   console.log(JSON.stringify(result));

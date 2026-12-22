@@ -63,7 +63,7 @@ static void *run(void *argument) {
                  "\"statistics\":[\"sum\",\"support\"]}")) goto complete;
     if (context->ordered && !request(context, handle,
                  "{\"op\":\"measure_ordered_source\",\"source\":\"guard\","
-                 "\"numerical_policy\":\"hm_demographics_ordered_v1\","
+                 "\"numerical_policy\":\"ordered_nonnegative_sum_v1\","
                  "\"request\":{\"polygons\":[{\"id\":\"ordered\",\"windows\":["
                  "{\"window\":[0,0,16,16],\"runs\":[[0,256]]}]}]}}")) goto complete;
     context->success = request(context, handle, "{\"op\":\"close_source\",\"source\":\"guard\"}");

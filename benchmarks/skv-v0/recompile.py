@@ -21,7 +21,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS,(2<<30,2<<30))
     if args.checkout_bindings:sys.path.insert(0,str(ROOT/'bindings/python'))
     else:
-        from raster_engine_lab import resolve_library
+        from skarve import resolve_library
         assert Path(resolve_library()).resolve()==args.library.resolve(),'Installed conversion must use its installed library'
     from skarve import Skarve
     assert not args.output.exists(),'Fresh ablation destination required';args.output.mkdir(parents=True)

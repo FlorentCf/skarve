@@ -3,7 +3,7 @@
 //! Allocation: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.19/lib/deflate_decompress.c
 //! Zlib checks: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.19/lib/zlib_decompress.c
 //! No upstream implementation is copied. Encoder and SKV bytes remain unchanged.
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", skarve_has_libdeflate))]
 use crate::model::check_cancel;
 use anyhow::{Context, Result, ensure};
 use std::{

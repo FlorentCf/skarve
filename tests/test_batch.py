@@ -10,7 +10,7 @@ from affine import Affine
 from shapely.geometry import shape, box, mapping
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'bindings/python'))
-from raster_engine_lab import Engine,EngineError
+from skarve import Engine,EngineError
 
 def rectangle(x0,y0,x1,y1):
     return mapping(box(x0,y0,x1,y1))

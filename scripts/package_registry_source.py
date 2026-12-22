@@ -100,7 +100,7 @@ def main() -> None:
 
         python = work / "python"
         python.mkdir()
-        for name in ("pyproject.toml", "setup.py", "raster_engine_lab.py", "skarve_bulk.py"):
+        for name in ("pyproject.toml", "setup.py"):
             copy(ROOT / "bindings/python" / name, python / name)
         shutil.copytree(ROOT / "bindings/python/skarve", python / "skarve", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for name in ("LICENSE", "NOTICE", "README.md"):

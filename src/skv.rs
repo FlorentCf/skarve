@@ -4,7 +4,7 @@
 mod boundary_prefetch;
 #[path = "skv_group.rs"]
 mod group;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", skarve_has_libdeflate))]
 #[path = "skv_deflate.rs"]
 mod native_deflate;
 #[path = "skv_native.rs"]
@@ -20,7 +20,7 @@ use crate::{
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
 use anyhow::{Context, Result, ensure};
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
 use flate2::bufread::ZlibDecoder;
 use flate2::{Compression, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
@@ -420,18 +420,18 @@ fn decode_report(
         return Ok((input.to_vec(), 0));
     }
     ensure!(codec == 1, "unsupported SKV codec");
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", skarve_has_libdeflate))]
     {
         let decoded = native_deflate::decode_zlib(input, expected, cancel)?;
         Ok((decoded.bytes, decoded.context_peak_bytes))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", skarve_has_libdeflate)))]
     {
         Ok((decode_miniz(input, expected, cancel)?, 0))
     }
 }
 // Retain the existing decoder for other platforms and a differential test control.
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
 fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(input);
     let mut output = Vec::with_capacity(expected);
@@ -1883,6 +1883,17 @@ impl WindowSource for SkvSource {
                 Store::Remote(source) if source.cache_byte_capacity() >= 4096
             )
     }
+    fn boundary_prefetch_batch_size(&self, bands: &[usize]) -> usize {
+        if !self.boundary_prefetch_enabled() {
+            return 2;
+        }
+        let per_leaf = if self.header.grouped() {
+            bands.len().div_ceil(self.header.band_group.max(1)).max(1)
+        } else {
+            bands.len().max(1)
+        };
+        (128 / per_leaf).clamp(2, 64)
+    }
     fn prefetch_boundary_windows(
         &self,
         windows: &[[usize; 4]],
@@ -1890,7 +1901,34 @@ impl WindowSource for SkvSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        self.prepare_boundary_pair(windows, bands, max_bytes, cancel)
+        self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
+        Ok(())
+    }
+    fn prefetch_boundary_wave(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<usize> {
+        self.prepare_boundary_wave(windows, bands, max_bytes, cancel)
+    }
+    fn prepare_windows(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.boundary_read_ahead
+            && matches!(
+                &self.state.borrow().store,
+                Store::Remote(source) if source.cache_byte_capacity() >= 4096
+            )
+        {
+            self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
+        }
+        Ok(())
     }
     fn max_read_bands(&self) -> usize {
         64
@@ -1942,8 +1980,8 @@ impl WindowSource for SkvSource {
         "chunk_edge":self.header.chunk_edge,"band_group":self.header.band_group,"payload_layout":self.header.payload_layout,
         "maximum_group_bytes":if self.header.grouped(){Some(group::MAX_BYTES)}else{None},
         "codec":self.header.codec,"predictor":self.header.predictor,
-        "deflate_decoder":if cfg!(target_os="linux"){"system_libdeflate"}else{"miniz_oxide"},
-        "libdeflate_context_bound_bytes":if cfg!(target_os="linux"){65_536}else{0},
+        "deflate_decoder":if cfg!(all(target_os="linux", skarve_has_libdeflate)){"system_libdeflate"}else{"miniz_oxide"},
+        "libdeflate_context_bound_bytes":if cfg!(all(target_os="linux", skarve_has_libdeflate)){65_536}else{0},
         "source_overview":self.raw_metadata.source_overview,"max_read_bands":self.max_read_bands(),
         "summaries_available":self.summaries,"boundary_read_ahead_enabled":self.boundary_prefetch_enabled(),"self_contained":true,"summary_disabled_reason":self.header.summary_disabled_reason})
     }
@@ -2858,15 +2896,22 @@ pub fn compile(
     }
     let sha256 = format!("{:x}", sha.finalize());
     let content_hash_ms = hash_time.elapsed().as_secs_f64() * 1000.;
+    drop(file);
     source.verify_immutable()?;
     check_cancel(cancel)?;
     // hard_link is an atomic no-replace publication on the same filesystem.
     // Unsupported filesystems fail closed and retain no final destination.
     fs::hard_link(&temporary, &destination)
         .context("cannot atomically create SKV destination without replacement")?;
+    #[cfg(unix)]
     let directory_sync = File::open(&parent)
         .and_then(|directory| directory.sync_all())
         .is_ok();
+    #[cfg(not(unix))]
+    let directory_sync = {
+        let _ = &parent;
+        false
+    };
     let mut receipt = json!({"compiled":true,"format":"skv","version":0,"unstable":true,"output":destination,
         "build_id":build_id,"sha256":sha256,"byte_length":position,"logical_digest":header.logical_digest,
         "root_blake3":blake3::hash(&bootstrap).to_hex().to_string(),"directory_digest":header.directory_digest,
@@ -2898,7 +2943,6 @@ pub fn compile(
     receipt["predictor_encode_ms"] = json!(predictor_encode_ms);
     receipt["predictor_scratch_peak_bytes"] = json!(predictor_scratch_peak_bytes);
     drop(records);
-    drop(file);
     drop(owned);
     Ok(receipt)
 }
@@ -2907,6 +2951,40 @@ pub fn compile(
 mod tests {
     use super::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    fn set_sparse_len(file: &File, length: u64) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            const FSCTL_SET_SPARSE: u32 = 0x0009_00c4;
+            unsafe extern "system" {
+                fn DeviceIoControl(
+                    h_device: *mut std::ffi::c_void,
+                    dw_io_control_code: u32,
+                    lp_in_buffer: *mut std::ffi::c_void,
+                    n_in_buffer_size: u32,
+                    lp_out_buffer: *mut std::ffi::c_void,
+                    n_out_buffer_size: u32,
+                    lp_bytes_returned: *mut u32,
+                    lp_overlapped: *mut std::ffi::c_void,
+                ) -> i32;
+            }
+            let mut returned = 0u32;
+            // SAFETY: valid OS file handle; FSCTL_SET_SPARSE takes no input/output buffers.
+            unsafe {
+                let _ = DeviceIoControl(
+                    file.as_raw_handle(),
+                    FSCTL_SET_SPARSE,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+        file.set_len(length).unwrap();
+    }
     fn spec(path: &Path) -> SourceSpec {
         serde_json::from_value(json!({"location":path,"format":"skv"})).unwrap()
     }
@@ -3014,12 +3092,9 @@ mod tests {
         let length = header.data_offset().unwrap() + 1;
         let bytes = encode_header(&header, length, &AtomicBool::new(false)).unwrap();
         fs::write(&large, bytes).unwrap();
-        OpenOptions::new()
-            .write(true)
-            .open(&large)
-            .unwrap()
-            .set_len(length)
-            .unwrap();
+        let f = OpenOptions::new().write(true).open(&large).unwrap();
+        set_sparse_len(&f, length);
+        drop(f);
         let opened = SkvSource::open(&spec(&large), &AtomicBool::new(false)).unwrap();
         assert_eq!(opened.state.borrow().intervals.capacity(), 12696);
         assert!(opened.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
@@ -3029,12 +3104,9 @@ mod tests {
         let bytes = encode_header(&header, length, &AtomicBool::new(false)).unwrap();
         let independent = dir.path().join("large_grid-band-header.skv");
         fs::write(&independent, bytes).unwrap();
-        OpenOptions::new()
-            .write(true)
-            .open(&independent)
-            .unwrap()
-            .set_len(length)
-            .unwrap();
+        let f = OpenOptions::new().write(true).open(&independent).unwrap();
+        set_sparse_len(&f, length);
+        drop(f);
         let band_source = SkvSource::open(&spec(&independent), &AtomicBool::new(false)).unwrap();
         assert_eq!(band_source.state.borrow().intervals.capacity(), 114264);
         assert!(band_source.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
@@ -3083,7 +3155,7 @@ mod tests {
         let mut file = File::create(&target).unwrap();
         file.write_all(&encode_header(&header, length, &AtomicBool::new(false)).unwrap())
             .unwrap();
-        file.set_len(length).unwrap();
+        set_sparse_len(&file, length);
         for page_id in 0..DIRECTORY_RANGE_PAGES {
             let mut page = vec![0u8; PAGE];
             page[..4].copy_from_slice(b"SKVP");
@@ -3335,12 +3407,9 @@ mod tests {
             encode_header(&header, length, &AtomicBool::new(false)).unwrap(),
         )
         .unwrap();
-        OpenOptions::new()
-            .write(true)
-            .open(&target)
-            .unwrap()
-            .set_len(length)
-            .unwrap();
+        let f = OpenOptions::new().write(true).open(&target).unwrap();
+        set_sparse_len(&f, length);
+        drop(f);
         let opened = SkvSource::open(&spec(&target), &AtomicBool::new(false)).unwrap();
         assert_eq!(opened.state.borrow().intervals.capacity(), MAX_LEAF_RECORDS);
         assert!(opened.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);

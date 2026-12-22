@@ -161,7 +161,7 @@ existing finite/count/extrema consistency safeguards. The schema is
 `native_grid_planar_compensated_v1`; merge operations use the existing `Sum` and
 `Acc` implementation. Parent summaries merge children in the existing native
 hierarchy order. Mean derives from numerator/support, never averaged child means.
-Summary eligibility is decided by the engine; HM ordered folds, incompatible
+Summary eligibility is decided by the engine; ordered nonnegative folds, incompatible
 weights/expressions and upstream exactextract do not silently consume them.
 If an otherwise valid typed dataset produces an unrepresentable compensated
 summary, compilation preserves the raw values and disables summary use for the

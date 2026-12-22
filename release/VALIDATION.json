@@ -73,7 +73,7 @@
     "Same Ubuntu24.04 WSL2 x86-64 host; not independent hardware or Nix/Replit qualification.",
     "New source/CLI/Rust wrapper version has its own hashes; historical d15 timings are never attributed to it.",
     "Full source publication snapshot may contain later documentation/audit records; mathematical source is unchanged from the tested runtime plus the Rust facade.",
-    "Only new generated data used for ordinary installed qualification; no private HM code or credentials needed.",
+    "Only new generated data used for ordinary installed qualification; no private application code or credentials needed.",
     "The compatibility runner initially lacked the optional upstream Python test package; installing the declared benchmark dependencies resolved that prerequisite."
   ],
   "audit": {

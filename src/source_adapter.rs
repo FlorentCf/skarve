@@ -23,6 +23,7 @@ struct SourceAdapter {
     metadata_prefix_seed_bytes: u64,
     extra_encoded_cache_bytes: usize,
     decode_band_factor: usize,
+    cog_framed_tiles: bool,
     mask_blocks: Vec<(usize, usize)>,
     pixel_admission: Option<PixelAdmission>,
     decoder_cache_flushes: std::cell::Cell<u64>,
@@ -38,15 +39,18 @@ struct PixelAdmission {
     encoded: usize,
 }
 const PIXEL_CODEC_RESERVE: usize = 2 * 1024 * 1024;
+fn gdal_at_least_3_8() -> bool {
+    gdal::version::version_info("VERSION_NUM")
+        .parse::<u32>()
+        .is_ok_and(|v| v >= 3_080_000)
+}
 fn qualify_pixel(
     dataset: &Dataset,
     spec: &SourceSpec,
     cancel: &AtomicBool,
 ) -> Result<Option<PixelAdmission>> {
-    if !matches!(
-        gdal::version::version_info("VERSION_NUM").as_str(),
-        "3080400" | "3080500"
-    ) || spec.format != SourceFormat::Geotiff
+    if !gdal_at_least_3_8()
+        || spec.format != SourceFormat::Geotiff
         || spec.overview.is_some()
         || dataset.driver().short_name() != "GTiff"
         || dataset
@@ -244,17 +248,55 @@ fn open_source_with_band_limit(
             spec.format == SourceFormat::Geotiff,
             "remote NetCDF transport is not yet supported"
         );
-        let mut source = RangeSource::register_configured(
-            &spec.location,
-            RemoteLimits {
-                max_requests: spec.http.max_requests,
-                max_download_bytes: spec.http.max_download_bytes,
-                max_range_bytes: spec.http.max_range_bytes,
-                timeout_seconds: spec.http.timeout_seconds,
-            },
-            Arc::new(AtomicBool::new(false)),
-            Some(&spec.http),
-        )?;
+        let limits = RemoteLimits {
+            max_requests: spec.http.max_requests,
+            max_download_bytes: spec.http.max_download_bytes,
+            max_range_bytes: spec.http.max_range_bytes,
+            timeout_seconds: spec.http.timeout_seconds,
+        };
+        let expected_etag = spec
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.etag.as_deref());
+        let url_has_query = reqwest::Url::parse(&spec.location)
+            .ok()
+            .is_some_and(|url| url.query().is_some());
+        let verify_whole = spec
+            .identity
+            .as_ref()
+            .is_some_and(|identity| identity.policy == VerificationPolicy::Verify);
+        let prefetch = spec.http.metadata_prefetch_bytes;
+        // Fuse registration and the opt-in TIFF metadata prefix into one RTT
+        // whenever either the manifest pins an ETag (If-Match from request #1)
+        // or a signed query URL already registers with GET rather than HEAD.
+        let can_fuse_prefix = tiff_suffix
+            && prefetch > 0
+            && !verify_whole
+            && (expected_etag.is_some() || url_has_query)
+            && (prefetch as u64) <= spec.http.max_range_bytes
+            && (prefetch as u64) <= spec.http.max_download_bytes
+            && prefetch.saturating_add(128) <= spec.http.cache_bytes;
+        let mut source = if can_fuse_prefix {
+            let (mut source, prefix) = RangeSource::register_configured_prefix(
+                &spec.location,
+                limits,
+                Arc::new(AtomicBool::new(false)),
+                Some(&spec.http),
+                prefetch,
+                expected_etag,
+                cancel,
+            )?;
+            metadata_prefix_seed_bytes = prefix.bytes.len() as u64;
+            source.seed_cached_range(0, prefix.bytes);
+            source
+        } else {
+            RangeSource::register_configured(
+                &spec.location,
+                limits,
+                Arc::new(AtomicBool::new(false)),
+                Some(&spec.http),
+            )?
+        };
         check_cancel(cancel)?;
         // Unknown suffixes need a bounded magic probe. Reuse this registration
         // for either reader, so detection never adds another metadata HEAD.
@@ -311,7 +353,7 @@ fn open_source_with_band_limit(
                 verified_bytes = source.length;
             }
         }
-        if spec.http.metadata_prefetch_bytes > 0 {
+        if spec.http.metadata_prefetch_bytes > 0 && metadata_prefix_seed_bytes == 0 {
             let length = source.length.min(spec.http.metadata_prefetch_bytes as u64);
             ensure!(
                 length > 0
@@ -478,15 +520,16 @@ fn open_source_with_band_limit(
                 !source_path.contains('"'),
                 "NetCDF path contains unsupported quoting"
             );
+            let nc_path = gdal_local_path(&source_path);
             Dataset::open_ex(
-                format!("NETCDF:\"{source_path}\":{variable}"),
+                format!("NETCDF:\"{nc_path}\":{variable}"),
                 DatasetOptions {
                     open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
                     allowed_drivers: Some(&["netCDF"]),
                     ..Default::default()
                 },
             )
-            .map_err(|_| anyhow!("cannot open selected NetCDF variable"))
+            .map_err(|err| anyhow!("cannot open selected NetCDF variable: {err}"))
         }
     })();
     if prior_threads.is_empty() {
@@ -663,6 +706,20 @@ fn open_source_with_band_limit(
     } else {
         0
     };
+    let cog_framed_tiles = remote.as_ref().is_some_and(|r| {
+        spec.format == SourceFormat::Geotiff
+            && dataset.driver().short_name() == "GTiff"
+            && gdal_at_least_3_8()
+            && dataset
+                .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
+                .as_deref()
+                == Some("COG")
+            && !(dataset.raster_count() > 1 && interleave == "BAND")
+            && r.state.source.lock().ok().is_some_and(|s| {
+                s.cached_header_contains(b"BLOCK_LEADER=SIZE_AS_UINT4", 1024)
+                    && s.cached_header_contains(b"BLOCK_TRAILER=LAST_4_BYTES_REPEATED", 1024)
+            })
+    });
     if let Some(r) = &remote {
         r.check_error()?;
     }
@@ -682,14 +739,32 @@ fn open_source_with_band_limit(
         metadata_prefix_seed_bytes,
         extra_encoded_cache_bytes,
         decode_band_factor,
+        cog_framed_tiles,
         mask_blocks,
         pixel_admission,
         decoder_cache_flushes: std::cell::Cell::new(0),
         decoder_cache_reused_chunks: std::cell::Cell::new(0),
     };
-    result.verify_immutable()?;
+    // Local files lack per-read validators; re-stat after GDAL open.
+    // Remote sources already validated registration and conditional If-Match
+    // responses during open, and transport errors were checked above.
+    if result.local.is_some() {
+        result.verify_immutable()?;
+    }
     check_cancel(cancel)?;
     Ok(Box::new(result))
+}
+
+fn gdal_local_path(path: &str) -> &str {
+    #[cfg(windows)]
+    {
+        if let Some(rest) = path.strip_prefix(r"\\?\") {
+            if !rest.starts_with("UNC\\") {
+                return rest;
+            }
+        }
+    }
+    path
 }
 
 /// Validate coordinate vectors themselves; a GDAL-fitted affine alone would
@@ -703,7 +778,7 @@ fn verify_netcdf_coordinates(
 ) -> Result<Value> {
     use std::ffi::CString;
     let md = Dataset::open_ex(
-        path,
+        gdal_local_path(path),
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
             allowed_drivers: Some(&["netCDF"]),
@@ -844,6 +919,12 @@ fn verify_netcdf_coordinates(
     )
 }
 impl SourceAdapter {
+    fn remote_concurrency(&self) -> usize {
+        self.remote
+            .as_ref()
+            .and_then(|r| r.state.source.lock().ok().map(|s| s.max_concurrency()))
+            .unwrap_or(1)
+    }
     fn prepare_remote_blocks(
         &self,
         x: usize,
@@ -853,99 +934,152 @@ impl SourceAdapter {
         indices: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if !super::concurrent_transport_enabled() || self.dataset.driver().short_name() != "GTiff" {
-            return Ok(());
-        }
-        // GDAL3.8.x CacheMultiRange uses bare strile offset/size for
-        // planar-separate multi-band TIFF, including COG. Pixel-interleaved
-        // COG uses extra framing and remains planned by its actual VSI calls.
-        // Upstream: v3.8.4/frmts/gtiff/gtiffrasterband_read.cpp CacheMultiRange.
-        if self
-            .dataset
-            .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
-            .as_deref()
-            == Some("COG")
-            && !(matches!(
-                gdal::version::version_info("VERSION_NUM").as_str(),
-                "3080400" | "3080500"
-            ) && self.dataset.raster_count() > 1
-                && self
-                    .dataset
-                    .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
-                    .as_deref()
-                    == Some("BAND"))
+        self.prepare_remote_windows(&[[x, y, width, height]], indices, cancel)
+    }
+    fn prepare_remote_windows(
+        &self,
+        windows: &[[usize; 4]],
+        indices: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if windows.is_empty() || indices.is_empty() || self.dataset.driver().short_name() != "GTiff"
         {
             return Ok(());
         }
         let Some(remote) = &self.remote else {
             return Ok(());
         };
-        if remote
-            .state
-            .source
-            .lock()
-            .map_err(|_| anyhow!("source lock poisoned"))?
-            .cache_byte_capacity()
-            == 0
-        {
+        let is_cog = self
+            .dataset
+            .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
+            .as_deref()
+            == Some("COG");
+        let is_band_interleaved_multi = gdal_at_least_3_8()
+            && self.dataset.raster_count() > 1
+            && self
+                .dataset
+                .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
+                .as_deref()
+                == Some("BAND");
+        // GDAL 3.8.x uses bare strile offset/size for planar-separate
+        // multi-band TIFF/COG, and 4-byte leader + 4-byte trailer + next-leader
+        // framing for COG files with BLOCK_LEADER/BLOCK_TRAILER ghost headers.
+        // Unknown COG framing stays conservatively on GDAL's own VSI calls.
+        if is_cog && !self.cog_framed_tiles && !is_band_interleaved_multi {
             return Ok(());
         }
-        // Validate before querying driver metadata; subsequent read retains its
-        // complete checks. Mask blocks stay on the existing checked path.
-        ensure!(
-            width > 0
-                && height > 0
-                && x.checked_add(width)
-                    .is_some_and(|n| n <= self.metadata.grid.width)
-                && y.checked_add(height)
-                    .is_some_and(|n| n <= self.metadata.grid.height),
-            "window lies outside raster"
-        );
+        let (cache_capacity, file_length, range_bound) = {
+            let source = remote
+                .state
+                .source
+                .lock()
+                .map_err(|_| anyhow!("source lock poisoned"))?;
+            (
+                source.cache_byte_capacity(),
+                source.length,
+                source.limits.max_range_bytes,
+            )
+        };
+        if cache_capacity == 0 {
+            return Ok(());
+        }
+        let pixel_interleaved = self
+            .dataset
+            .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
+            .as_deref()
+            == Some("PIXEL");
+        let query_indices = if pixel_interleaved {
+            &indices[..1]
+        } else {
+            indices
+        };
+        for &[x, y, width, height] in windows {
+            ensure!(
+                width > 0
+                    && height > 0
+                    && x.checked_add(width)
+                        .is_some_and(|n| n <= self.metadata.grid.width)
+                    && y.checked_add(height)
+                        .is_some_and(|n| n <= self.metadata.grid.height),
+                "window lies outside raster"
+            );
+        }
+        // For multi-window preparation (such as streamed queries), cap collected
+        // blocks to fit comfortably in the configured response cache so the
+        // prefix is admitted rather than rejected as an oversized whole batch.
+        let byte_cap = if windows.len() > 1 {
+            cache_capacity.saturating_mul(3) / 4
+        } else {
+            usize::MAX
+        };
         let mut demands = Vec::with_capacity(128);
-        'bands: for &index in indices {
-            let mapping = *self
-                .mapping
-                .get(index)
-                .context("source band out of bounds")?;
-            let band = self.dataset.rasterband(mapping + 1)?;
-            let (bw, bh) = band.block_size();
-            ensure!(bw > 0 && bh > 0, "invalid TIFF block dimensions");
-            for by in y / bh..=(y + height - 1) / bh {
-                for bx in x / bw..=(x + width - 1) / bw {
-                    check_cancel(cancel)?;
-                    let Some(offset) = band
-                        .metadata_item(&format!("BLOCK_OFFSET_{bx}_{by}"), "TIFF")
-                        .and_then(|n| n.parse::<u64>().ok())
-                    else {
-                        return Ok(());
-                    };
-                    let Some(length) = band
-                        .metadata_item(&format!("BLOCK_SIZE_{bx}_{by}"), "TIFF")
-                        .and_then(|n| n.parse::<u64>().ok())
-                    else {
-                        return Ok(());
-                    };
-                    // Sparse TIFF zero blocks have no physical payload.
-                    if offset == 0 || length == 0 {
-                        continue;
-                    }
-                    if length > remote.range_bound() as u64 {
-                        return Ok(());
-                    }
-                    if !demands.contains(&(offset, length)) {
-                        demands.push((offset, length));
-                    }
-                    if demands.len() == 128 {
-                        break 'bands;
+        let mut estimated_bytes = 0usize;
+        'windows: for &[x, y, width, height] in windows {
+            let window_start = demands.len();
+            for &index in query_indices {
+                let mapping = *self
+                    .mapping
+                    .get(index)
+                    .context("source band out of bounds")?;
+                let band = self.dataset.rasterband(mapping + 1)?;
+                let (bw, bh) = band.block_size();
+                ensure!(bw > 0 && bh > 0, "invalid TIFF block dimensions");
+                for by in y / bh..=(y + height - 1) / bh {
+                    for bx in x / bw..=(x + width - 1) / bw {
+                        check_cancel(cancel)?;
+                        let Some(offset) = band
+                            .metadata_item(&format!("BLOCK_OFFSET_{bx}_{by}"), "TIFF")
+                            .and_then(|n| n.parse::<u64>().ok())
+                        else {
+                            return Ok(());
+                        };
+                        let Some(length) = band
+                            .metadata_item(&format!("BLOCK_SIZE_{bx}_{by}"), "TIFF")
+                            .and_then(|n| n.parse::<u64>().ok())
+                        else {
+                            return Ok(());
+                        };
+                        // Sparse TIFF zero blocks have no physical payload.
+                        if offset == 0 || length == 0 {
+                            continue;
+                        }
+                        let (start, span) = if self.cog_framed_tiles {
+                            if offset < 4 {
+                                return Ok(());
+                            }
+                            let start = offset - 4;
+                            let end = offset
+                                .checked_add(length)
+                                .and_then(|e| e.checked_add(8))
+                                .unwrap_or(file_length)
+                                .min(file_length);
+                            if end <= start {
+                                return Ok(());
+                            }
+                            (start, end - start)
+                        } else {
+                            (offset, length)
+                        };
+                        if span > range_bound {
+                            return Ok(());
+                        }
+                        if !demands.contains(&(start, span)) {
+                            let next_bytes = estimated_bytes.saturating_add(span as usize + 128);
+                            if demands.len() == 128 || (window_start > 0 && next_bytes > byte_cap) {
+                                if window_start > 0 {
+                                    demands.truncate(window_start);
+                                }
+                                break 'windows;
+                            }
+                            demands.push((start, span));
+                            estimated_bytes = next_bytes;
+                        }
                     }
                 }
             }
         }
-        demands.sort_unstable();
-        if demands
-            .windows(2)
-            .any(|w| w[0].0.checked_add(w[0].1).is_none_or(|end| end > w[1].0))
-        {
+        source_vsi::normalize_nonoverlapping_ranges(&mut demands);
+        if demands.len() < 2 {
             return Ok(());
         }
         remote.check_error()?;
@@ -1148,14 +1282,15 @@ impl WindowSource for SourceAdapter {
             None
         };
         let _mask_guard = QualifiedMaskGuard(self);
+        let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
-            if selected % 2 == 0 {
+            if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
                     x,
                     y + row,
                     w,
                     rows,
-                    &indices[selected..(selected + 2).min(indices.len())],
+                    &indices[selected..(selected + band_step).min(indices.len())],
                     cancel,
                 )
             } else {
@@ -1309,14 +1444,15 @@ impl WindowSource for SourceAdapter {
             None
         };
         let _mask_guard = QualifiedMaskGuard(self);
+        let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
-            if selected % 2 == 0 {
+            if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
                     x,
                     y + row,
                     w,
                     rows,
-                    &indices[selected..(selected + 2).min(indices.len())],
+                    &indices[selected..(selected + band_step).min(indices.len())],
                     cancel,
                 )
             } else {
@@ -1356,6 +1492,28 @@ impl WindowSource for SourceAdapter {
             );
         }
         result
+    }
+    fn prepare_windows(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        _max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.remote.is_none() || windows.is_empty() || bands.is_empty() {
+            return Ok(());
+        }
+        let _operation = self
+            .remote
+            .as_ref()
+            .map(|r| r.operation(cancel))
+            .transpose()?;
+        let _options = Some(GdalOptions::remote()?);
+        self.prepare_remote_windows(windows, bands, cancel)?;
+        if let Some(remote) = &self.remote {
+            remote.check_error()?;
+        }
+        Ok(())
     }
 }
 

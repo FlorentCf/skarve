@@ -258,30 +258,44 @@ fn one_band_floor_and_invalid_bounds_fail_before_any_source_read() {
 }
 
 #[test]
-fn at_most_twenty_and_weighted_admission_remain_unchanged() {
+fn unweighted_twenty_bands_split_adaptively_and_weighted_stays_strict() {
     let geometry = rectangle(0., 0., 300., 4.);
-    for weighted in [false, true] {
-        let source = CapacitySource::new(17);
-        let options = if weighted {
-            Options {
-                bands: (0..20).collect(),
-                weight_band: Some(19),
-                statistics: Some(vec!["weighted_sum".into()]),
-                ..Default::default()
-            }
-        } else {
-            Options {
-                bands: (0..20).collect(),
-                ..options()
-            }
-        };
-        let error = measure(&source, &geometry, &options).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "source read exceeds streaming memory budget"
-        );
-        assert!(source.reads.borrow().is_empty());
-    }
+    // Weighted queries require the weight band to coexist with output bands.
+    let weighted_source = CapacitySource::new(17);
+    let weighted_options = Options {
+        bands: (0..20).collect(),
+        weight_band: Some(19),
+        statistics: Some(vec!["weighted_sum".into()]),
+        ..Default::default()
+    };
+    let error = measure(&weighted_source, &geometry, &weighted_options).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "source read exceeds streaming memory budget"
+    );
+    assert!(weighted_source.reads.borrow().is_empty());
+
+    // Unweighted <= 20-band queries split cleanly into admitted groups when
+    // decoder + mask + transport bounds exceed TILE_BYTES (e.g. 20-band 256x256
+    // band-interleaved Float32 GeoTIFF/COG).
+    let unweighted_source = CapacitySource::new(17);
+    let control = CapacitySource::new(20);
+    let unweighted_options = Options {
+        bands: (0..20).collect(),
+        ..options()
+    };
+    let actual = measure(&unweighted_source, &geometry, &unweighted_options).unwrap();
+    let expected = measure(&control, &geometry, &unweighted_options).unwrap();
+    assert_eq!(actual["bands"], expected["bands"]);
+    assert_eq!(
+        unweighted_source
+            .reads
+            .borrow()
+            .iter()
+            .map(|read| read.4.len())
+            .collect::<Vec<_>>(),
+        [17, 3, 20]
+    );
 }
 
 #[test]
@@ -356,4 +370,24 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
     }
     assert_eq!(result["streaming"]["tile_allocation_budget"], READ_LIMIT);
     assert!(result["streaming"]["tiles_read"].as_u64().unwrap() > 2);
+
+    // Selecting exactly 20 bands must also adaptively split under READ_LIMIT.
+    let options20 = Options {
+        bands: (0..20).collect(),
+        ..options
+    };
+    let result20 = measure(source.as_ref(), &rectangle(0., 0., 256., 256.), &options20).unwrap();
+    for (row, &band) in result20["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(&options20.bands)
+    {
+        assert_eq!(row["band"], band);
+        assert_eq!(
+            row["fractional_sum"].as_f64().unwrap(),
+            ((band + 1) * 256 * 256) as f64
+        );
+    }
+    assert!(result20["streaming"]["tiles_read"].as_u64().unwrap() >= 2);
 }
