@@ -1,0 +1,1444 @@
+{
+  "schema": "skarve_sota_correctness_v1",
+  "synthetic_oracle": {
+    "cases": [
+      "aligned_box",
+      "fractional_box",
+      "subpixel_tiny",
+      "thin_sliver",
+      "polygon_with_hole",
+      "multipolygon",
+      "nan_and_nodata",
+      "partial_edge",
+      "outside_empty"
+    ],
+    "engines": {
+      "skarve-native": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-nosum": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.1288,
+          "support": 1.287e-06,
+          "mean": 4.661e-07,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.328e-08,
+          "support": 2.328e-08,
+          "mean": 2.098e-09,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-raster": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.1288,
+          "support": 1.287e-06,
+          "mean": 4.661e-07,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.328e-08,
+          "support": 2.328e-08,
+          "mean": 2.098e-09,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": false,
+        "compared_slots": 90,
+        "null_mismatches": 2,
+        "mismatch_count": 3,
+        "max_abs_err": {
+          "sum": 0.1288,
+          "support": 1.0,
+          "mean": 4.661e-07,
+          "min": 2.558e-13,
+          "max": 2.558e-13
+        },
+        "max_rel_err": {
+          "sum": 2.328e-08,
+          "support": 0.03125,
+          "mean": 2.098e-09,
+          "min": 1.807e-15,
+          "max": 1.807e-15
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "sum",
+            "actual": null,
+            "ref": 4208.2078857421875
+          },
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "support",
+            "actual": 33.0,
+            "ref": 32.0,
+            "abs_err": 1.0,
+            "rel_err": 0.03125
+          },
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": 131.50649642944336
+          }
+        ]
+      },
+      "gdal-zonal-frac-raster": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": false,
+        "compared_slots": 90,
+        "null_mismatches": 2,
+        "mismatch_count": 3,
+        "max_abs_err": {
+          "sum": 0.1288,
+          "support": 1.0,
+          "mean": 4.661e-07,
+          "min": 2.558e-13,
+          "max": 2.558e-13
+        },
+        "max_rel_err": {
+          "sum": 2.328e-08,
+          "support": 0.03125,
+          "mean": 2.098e-09,
+          "min": 1.807e-15,
+          "max": 1.807e-15
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "sum",
+            "actual": null,
+            "ref": 4208.2078857421875
+          },
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "support",
+            "actual": 33.0,
+            "ref": 32.0,
+            "abs_err": 1.0,
+            "rel_err": 0.03125
+          },
+          {
+            "zone_id": "nan_and_nodata",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": 131.50649642944336
+          }
+        ]
+      },
+      "terra-exact": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 90,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.5421,
+          "support": 5.918e-06,
+          "mean": 1.056e-05,
+          "min": 2.558e-13,
+          "max": 2.558e-13
+        },
+        "max_rel_err": {
+          "sum": 1.713e-07,
+          "support": 3.157e-08,
+          "mean": 1.479e-07,
+          "min": 1.807e-15,
+          "max": 1.807e-15
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 90,
+        "null_mismatches": 14,
+        "mismatch_count": 14,
+        "max_abs_err": {
+          "sum": 2440000.0,
+          "support": 24.4,
+          "mean": 4.863,
+          "min": 0.125,
+          "max": 0.25
+        },
+        "max_rel_err": {
+          "sum": 1.0,
+          "support": 1.0,
+          "mean": 0.02219,
+          "min": 1.25e-06,
+          "max": 2.5e-06
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "min",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "max",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": 58.639776243103874
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -238.45599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": 230.95599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100012.13513513513
+          }
+        ]
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 90,
+        "null_mismatches": 12,
+        "mismatch_count": 12,
+        "max_abs_err": {
+          "sum": 2440000.0,
+          "support": 24.4,
+          "mean": 4.863,
+          "min": 0.125,
+          "max": 0.25
+        },
+        "max_rel_err": {
+          "sum": 1.0,
+          "support": 1.0,
+          "mean": 0.02219,
+          "min": 1.25e-06,
+          "max": 2.5e-06
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "min",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "max",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": 58.639776243103874
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -238.45599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": 230.95599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100012.13513513513
+          }
+        ]
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 90,
+        "null_mismatches": 12,
+        "mismatch_count": 12,
+        "max_abs_err": {
+          "sum": 2440000.0,
+          "support": 24.4,
+          "mean": 4.863,
+          "min": 0.125,
+          "max": 0.25
+        },
+        "max_rel_err": {
+          "sum": 1.0,
+          "support": 1.0,
+          "mean": 0.02219,
+          "min": 1.25e-06,
+          "max": 2.5e-06
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": -141.54400634765625
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "min",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "subpixel_tiny",
+            "band": 1,
+            "field": "max",
+            "actual": null,
+            "ref": 100014.5
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "mean",
+            "actual": null,
+            "ref": 58.639776243103874
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "min",
+            "actual": null,
+            "ref": -238.45599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 0,
+            "field": "max",
+            "actual": null,
+            "ref": 230.95599365234375
+          },
+          {
+            "zone_id": "thin_sliver",
+            "band": 1,
+            "field": "mean",
+            "actual": null,
+            "ref": 100012.13513513513
+          }
+        ]
+      }
+    }
+  },
+  "real_checks": {
+    "worldcover_10m_scale10km": {
+      "skarve-native": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv": {
+        "ok": false,
+        "passed": false,
+        "error": "skarve.engine.EngineError: source summary boundary work budget exceeded"
+      },
+      "skarve-skv-nosum": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 8.002e-05,
+          "support": 1.723e-06,
+          "mean": 4.558e-12,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 4.416e-13,
+          "support": 2.942e-13,
+          "mean": 1.473e-13,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 8.139e-05,
+          "support": 1.809e-06,
+          "mean": 4.412e-12,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 4.491e-13,
+          "support": 3.088e-13,
+          "mean": 1.426e-13,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 661.9,
+          "support": 21.26,
+          "mean": 7.009e-07,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 3.653e-06,
+          "support": 3.63e-06,
+          "mean": 2.265e-08,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 661.9,
+          "support": 21.26,
+          "mean": 7.009e-07,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 3.653e-06,
+          "support": 3.63e-06,
+          "mean": 2.265e-08,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 661.9,
+          "support": 21.26,
+          "mean": 7.009e-07,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 3.653e-06,
+          "support": 3.63e-06,
+          "mean": 2.265e-08,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      }
+    },
+    "copernicus_dem_medium12km": {
+      "skarve-native": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-nosum": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 3.78e-05,
+          "support": 9.112e-07,
+          "mean": 3.288e-11,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 1.262e-12,
+          "support": 1.814e-12,
+          "mean": 5.515e-13,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 3.782e-05,
+          "support": 9.111e-07,
+          "mean": 3.291e-11,
+          "min": 8.882e-16,
+          "max": 1.99e-13
+        },
+        "max_rel_err": {
+          "sum": 1.263e-12,
+          "support": 1.813e-12,
+          "mean": 5.52e-13,
+          "min": 1.966e-16,
+          "max": 1.184e-15
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 1377.0,
+          "support": 11.99,
+          "mean": 0.001318,
+          "min": 8.882e-16,
+          "max": 1.99e-13
+        },
+        "max_rel_err": {
+          "sum": 4.596e-05,
+          "support": 2.385e-05,
+          "mean": 2.211e-05,
+          "min": 1.966e-16,
+          "max": 1.184e-15
+        },
+        "sample_mismatches": []
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 1378.0,
+          "support": 11.99,
+          "mean": 0.001321,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 4.602e-05,
+          "support": 2.385e-05,
+          "mean": 2.216e-05,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 1377.0,
+          "support": 11.99,
+          "mean": 0.001318,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 4.596e-05,
+          "support": 2.385e-05,
+          "mean": 2.211e-05,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "terra-exact": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0002743,
+          "support": 1.392e-06,
+          "mean": 3.804e-10,
+          "min": 4.885e-14,
+          "max": 1.99e-13
+        },
+        "max_rel_err": {
+          "sum": 9.158e-12,
+          "support": 2.769e-12,
+          "mean": 6.381e-12,
+          "min": 1.081e-14,
+          "max": 1.184e-15
+        },
+        "sample_mismatches": []
+      }
+    },
+    "copernicus_dem_admin_batch": {
+      "skarve-native": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-nosum": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0008333,
+          "support": 6.68e-06,
+          "mean": 6.414e-09,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 3.691e-09,
+          "support": 3.714e-09,
+          "mean": 2.22e-10,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0008333,
+          "support": 6.68e-06,
+          "mean": 6.414e-09,
+          "min": 5.116e-13,
+          "max": 5.116e-13
+        },
+        "max_rel_err": {
+          "sum": 3.691e-09,
+          "support": 3.714e-09,
+          "mean": 2.22e-10,
+          "min": 4.736e-15,
+          "max": 4.735e-15
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 7948.0,
+          "support": 121.7,
+          "mean": 0.1681,
+          "min": 13.42,
+          "max": 6.391
+        },
+        "max_rel_err": {
+          "sum": 0.06815,
+          "support": 0.06881,
+          "mean": 0.01351,
+          "min": 0.9787,
+          "max": 0.05831
+        },
+        "sample_mismatches": []
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 7949.0,
+          "support": 121.7,
+          "mean": 0.1681,
+          "min": 13.42,
+          "max": 6.391
+        },
+        "max_rel_err": {
+          "sum": 0.06815,
+          "support": 0.06881,
+          "mean": 0.01351,
+          "min": 0.9787,
+          "max": 0.05831
+        },
+        "sample_mismatches": []
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 7948.0,
+          "support": 121.7,
+          "mean": 0.1681,
+          "min": 13.42,
+          "max": 6.391
+        },
+        "max_rel_err": {
+          "sum": 0.06815,
+          "support": 0.06881,
+          "mean": 0.01351,
+          "min": 0.9787,
+          "max": 0.05831
+        },
+        "sample_mismatches": []
+      }
+    },
+    "worldpop_100m_medium15km": {
+      "skarve-native": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-nosum": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 2.83e-06,
+          "support": 8.992e-08,
+          "mean": 2.299e-11,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.986e-12,
+          "support": 1.274e-12,
+          "mean": 1.712e-12,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 2.83e-06,
+          "support": 8.993e-08,
+          "mean": 2.299e-11,
+          "min": 1.665e-16,
+          "max": 1.137e-13
+        },
+        "max_rel_err": {
+          "sum": 2.986e-12,
+          "support": 1.274e-12,
+          "mean": 1.712e-12,
+          "min": 6.513e-16,
+          "max": 6.327e-16
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 20.47,
+          "support": 1.451,
+          "mean": 1.394e-05,
+          "min": 0.002024,
+          "max": 1.137e-13
+        },
+        "max_rel_err": {
+          "sum": 2.16e-05,
+          "support": 2.056e-05,
+          "mean": 1.038e-06,
+          "min": 0.007916,
+          "max": 6.327e-16
+        },
+        "sample_mismatches": []
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 20.48,
+          "support": 1.451,
+          "mean": 1.409e-05,
+          "min": 0.002024,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.161e-05,
+          "support": 2.056e-05,
+          "mean": 1.049e-06,
+          "min": 0.007916,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 20.47,
+          "support": 1.451,
+          "mean": 1.394e-05,
+          "min": 0.002024,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.16e-05,
+          "support": 2.056e-05,
+          "mean": 1.038e-06,
+          "min": 0.007916,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "terra-exact": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 7.423e-06,
+          "support": 3.109e-06,
+          "mean": 4.865e-10,
+          "min": 1.582e-14,
+          "max": 1.137e-13
+        },
+        "max_rel_err": {
+          "sum": 7.833e-12,
+          "support": 4.405e-11,
+          "mean": 3.623e-11,
+          "min": 6.187e-14,
+          "max": 6.327e-16
+        },
+        "sample_mismatches": []
+      }
+    },
+    "worldpop_20band_medium15km": {
+      "skarve-skv-nosum": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "exactextract-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 9.568e-08,
+          "support": 8.992e-08,
+          "mean": 8.074e-13,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 3.158e-12,
+          "support": 1.274e-12,
+          "mean": 1.884e-12,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-frac-feature": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 9.572e-08,
+          "support": 8.993e-08,
+          "mean": 8.078e-13,
+          "min": 5.204e-18,
+          "max": 4.441e-15
+        },
+        "max_rel_err": {
+          "sum": 3.159e-12,
+          "support": 1.274e-12,
+          "mean": 1.883e-12,
+          "min": 3.425e-15,
+          "max": 1.088e-15
+        },
+        "sample_mismatches": []
+      },
+      "gdal-zonal-default": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.696,
+          "support": 1.451,
+          "mean": 9.946e-07,
+          "min": 6.744e-05,
+          "max": 4.441e-15
+        },
+        "max_rel_err": {
+          "sum": 2.29e-05,
+          "support": 2.056e-05,
+          "mean": 2.339e-06,
+          "min": 0.007916,
+          "max": 1.088e-15
+        },
+        "sample_mismatches": []
+      },
+      "rasterstats-center": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.6955,
+          "support": 1.451,
+          "mean": 1.005e-06,
+          "min": 6.744e-05,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.289e-05,
+          "support": 2.056e-05,
+          "mean": 2.334e-06,
+          "min": 0.007916,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "rasterio-mask": {
+        "ok": true,
+        "accuracy_class": "class2_discrete_center",
+        "passed": null,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.696,
+          "support": 1.451,
+          "mean": 9.946e-07,
+          "min": 6.744e-05,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 2.29e-05,
+          "support": 2.056e-05,
+          "mean": 2.339e-06,
+          "min": 0.007916,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "terra-exact": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 2.523e-07,
+          "support": 3.109e-06,
+          "mean": 1.691e-11,
+          "min": 4.805e-16,
+          "max": 4.903e-13
+        },
+        "max_rel_err": {
+          "sum": 8.303e-12,
+          "support": 4.405e-11,
+          "mean": 3.674e-11,
+          "min": 9.066e-14,
+          "max": 1.242e-13
+        },
+        "sample_mismatches": []
+      }
+    },
+    "worldpop_20band_rowgroup": {
+      "skarve-skv-nosum": {
+        "ok": true,
+        "passed": true,
+        "role": "reference"
+      },
+      "skarve-skv-rowgroup": {
+        "ok": true,
+        "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      }
+    }
+  },
+  "class1_disqualified": {
+    "gdal-zonal-frac-feature": [
+      "synthetic_oracle"
+    ],
+    "gdal-zonal-frac-raster": [
+      "synthetic_oracle"
+    ],
+    "skarve-skv": [
+      "worldcover_10m_scale10km"
+    ]
+  },
+  "all_class1_passed": false
+}
