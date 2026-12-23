@@ -16,6 +16,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -62,6 +63,46 @@ def native_names() -> tuple[str, str, str]:
     return "libraster_engine.so", "raster-engine", "skarve"
 
 
+def pe_imports(binary: Path) -> list[str]:
+    """DLL names in the import and delay-load tables of a Windows DLL or EXE."""
+    data = binary.read_bytes()
+
+    def u16(at: int) -> int:
+        return struct.unpack_from("<H", data, at)[0]
+
+    def u32(at: int) -> int:
+        return struct.unpack_from("<I", data, at)[0]
+
+    header = u32(0x3C) if data[:2] == b"MZ" else 0
+    if data[header : header + 4] != b"PE\0\0":
+        raise RuntimeError(f"{binary.name} is not a Windows binary")
+    section_count, optional_size = u16(header + 6), u16(header + 20)
+    optional = header + 24
+    # The data directories come after 96 bytes in 32-bit binaries and 112 in 64-bit ones.
+    directories = optional + {0x10B: 96, 0x20B: 112}[u16(optional)]
+    directory_count = u32(directories - 4)
+
+    def file_offset(address: int) -> int:
+        for section in range(section_count):
+            at = optional + optional_size + 40 * section
+            start, size, offset = struct.unpack_from("<3I", data, at + 12)
+            if start <= address < start + size:
+                return offset + address - start
+        raise RuntimeError(f"{binary.name} has an import table outside its sections")
+
+    names: list[str] = []
+    # Directory number, size of one entry, and where the entry holds the address of the name.
+    for directory, entry_size, name_field in ((1, 20, 12), (13, 32, 4)):
+        address = u32(directories + 8 * directory) if directory < directory_count else 0
+        if address:
+            entry = file_offset(address)
+            while name := u32(entry + name_field):
+                start = file_offset(name)
+                names.append(data[start : data.index(b"\0", start)].decode("ascii"))
+                entry += entry_size
+    return names
+
+
 def inspect_dynamic_links(binary: Path) -> list[str]:
     """Return linked shared-library names and assert zero GDAL/PROJ/GEOS/libdeflate linkage."""
     linked: list[str] = []
@@ -80,18 +121,9 @@ def inspect_dynamic_links(binary: Path) -> list[str]:
             if part and Path(part).name != binary.name:
                 linked.append(part)
     elif sys.platform == "win32":
-        dumpbin = shutil.which("dumpbin")
-        if dumpbin:
-            out = run_capture([dumpbin, "/dependents", str(binary)])
-            for line in out.splitlines():
-                s = line.strip()
-                if s.lower().endswith(".dll"):
-                    linked.append(s)
-        else:
-            raw = binary.read_bytes().lower()
-            for needle in FORBIDDEN_LINK_PATTERNS:
-                if f"{needle}".encode("ascii") + b".dll" in raw or b"lib" + f"{needle}".encode("ascii") in raw:
-                    raise RuntimeError(f"Forbidden DLL import matching '{needle}' detected in {binary.name}")
+        linked = pe_imports(binary)
+    if not linked:
+        raise RuntimeError(f"Found no linked libraries in {binary.name}, so the check proves nothing")
 
     for entry in linked:
         lower = Path(entry).name.lower()
