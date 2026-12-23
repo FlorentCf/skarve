@@ -191,9 +191,8 @@ def load_library(library=None):
 
 class Source:
     """An explicitly owned registered reader; the containing Engine must stay open."""
-    def __init__(self, engine, source_id, metadata, *, _pinned=None):
+    def __init__(self, engine, source_id, metadata):
         self.engine, self.id, self.metadata = engine, source_id, metadata
-        self._pinned = _pinned
         self.closed = False
 
     def _ensure_open(self):
@@ -341,11 +340,8 @@ class Source:
 
     def close(self):
         if not self.closed:
-            try:
-                self.engine.close_source(self.id)
-            finally:
-                self._pinned = None
-                self.closed = True
+            self.engine.close_source(self.id)
+            self.closed = True
 
     def __enter__(self):
         return self
@@ -399,6 +395,9 @@ class Engine:
         self._active_async_request = None
         self.last_call_profile = None
         self._source_sequence = 0
+        # Arrays that native sources read in place, by source ID. The native engine keeps plain
+        # pointers to them, so they stay here until it has closed the source or itself.
+        self._pinned_arrays = {}
         if not self._handle:
             raise EngineError("native allocation failed")
 
@@ -451,6 +450,8 @@ class Engine:
                 response_bytes=len(raw), native=response.get("native_timing"), native_request_ms=response.get("request_ms"))
             if not response["ok"]:
                 raise EngineError(response["error"])
+            if request.get("op") == "close_source":
+                self._pinned_arrays.pop(request.get("source"), None)
             if binary is not None:
                 formats = dict(byte="B", int8="b", uint16="H", int16="h", uint32="I", int32="i", float32="f", float64="d")
                 for band in response["result"]["bands"]:
@@ -516,6 +517,7 @@ class Engine:
                 if self._handle:
                     self._lib.re_drop(self._handle)
                     self._handle = None
+                self._pinned_arrays.clear()
         finally:
             self._guard.release()
 
@@ -570,8 +572,9 @@ class Engine:
         """Register a 2D (H, W) or 3D (B, H, W) NumPy array directly as a native WindowSource.
 
         When ``copy=False`` (default), row-contiguous little-endian arrays are
-        pinned zero-copy with a BLAKE3 immutability guard for the lifetime of
-        the returned ``Source`` handle. Accepts 6-tuple GDAL geotransforms
+        read in place with a BLAKE3 immutability guard. The engine keeps them
+        alive until the source or the engine is closed, even if the returned
+        ``Source`` handle is dropped. Accepts 6-tuple GDAL geotransforms
         ``(x0, dx, rx, y0, ry, dy)`` or ``rasterio.Affine`` objects.
         """
         import numpy as np
@@ -715,6 +718,10 @@ class Engine:
                 ctypes.POINTER(_SkarveMemoryRasterC),
             ]
             fn.restype = ctypes.c_void_p
+            # Pin first: an interrupt can be raised as soon as the native call returns.
+            pins = self._pinned_arrays.setdefault(id, [])
+            if not copy:
+                pins.append(pinned_refs)
             pointer = fn(handle, id_bytes, ctypes.byref(c_raster))
             if not pointer:
                 raise EngineError("native returned null")
@@ -723,13 +730,10 @@ class Engine:
             finally:
                 self._lib.re_free_string(pointer)
             if not response["ok"]:
+                if not copy:
+                    pins.pop()  # Another source may still use this ID and its own arrays.
                 raise EngineError(response["error"])
-            return Source(
-                self,
-                id,
-                response["result"],
-                _pinned=None if copy else pinned_refs,
-            )
+            return Source(self, id, response["result"])
         finally:
             self._guard.release()
 

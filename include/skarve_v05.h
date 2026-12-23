@@ -7,6 +7,10 @@
 extern "C" {
 #endif
 
+/* COPY: buffers are copied during registration and can be freed afterwards.
+ * PINNED: buffers are read in place. The caller must keep them allocated and unchanged until a
+ * `close_source` request for this source has succeeded or the engine has been dropped. A
+ * `close_source` that returns an error (for example because the engine is busy) releases nothing. */
 enum {
     SKARVE_MEMORY_MODE_COPY = 0,
     SKARVE_MEMORY_MODE_PINNED = 1
