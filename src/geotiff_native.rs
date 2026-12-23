@@ -882,6 +882,20 @@ impl IfdEntry {
         Ok(Some(reader.read_bytes(off, total, cancel)?))
     }
 
+    fn out_of_line_span(&self, endian: Endian) -> Option<(u64, u64)> {
+        let elem_size = tiff_type_size(self.ty)?;
+        let total = (self.count as usize).checked_mul(elem_size)?;
+        if total == 0 || total > MAX_TAG_ARRAY_BYTES || total <= self.inline_len {
+            return None;
+        }
+        let off = if self.inline_len == 4 {
+            rd_u32(&self.inline_bytes[..4], endian) as u64
+        } else {
+            rd_u64(&self.inline_bytes, endian)
+        };
+        Some((off, total as u64))
+    }
+
     fn read_u64_vec(
         &self,
         reader: &mut HeaderReader<'_>,
@@ -1048,10 +1062,60 @@ struct ParsedHeader {
     grid: Grid,
     pixel_convention: String,
     is_cog_ghost: bool,
+    source_overview: Option<usize>,
+}
+
+fn coalesce_remote_tag_pair(
+    reader: &mut HeaderReader<'_>,
+    a: &IfdEntry,
+    b: &IfdEntry,
+    endian: Endian,
+    gap_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let HeaderReader::Remote { source, .. } = reader else {
+        return Ok(());
+    };
+    let (Some((o_a, l_a)), Some((o_b, l_b))) =
+        (a.out_of_line_span(endian), b.out_of_line_span(endian))
+    else {
+        return Ok(());
+    };
+    let ((o0, l0), (o1, l1)) = if o_a <= o_b {
+        ((o_a, l_a), (o_b, l_b))
+    } else {
+        ((o_b, l_b), (o_a, l_a))
+    };
+    let end0 = o0.saturating_add(l0);
+    let end1 = o1.saturating_add(l1);
+    if end0 > o1 || end1 > source.length {
+        return Ok(());
+    }
+    let gap = o1 - end0;
+    let total_span = end1 - o0;
+    let cap = source.cache_byte_capacity();
+    if gap <= gap_bytes as u64
+        && total_span <= source.limits.max_range_bytes
+        && (total_span as usize).saturating_add(384) <= cap
+    {
+        let scratch = (source.limits.max_range_bytes as usize + crate::io::HTTP_SCRATCH_BYTES)
+            .saturating_sub(4096);
+        if gap == 0 {
+            let _ = source.prefetch_exact_ranges(&[(o0, l0), (o1, l1)], scratch, cancel)?;
+        } else {
+            let _ = source.prefetch_exact_ranges(
+                &[(o0, l0), (end0, gap), (o1, l1)],
+                scratch,
+                cancel,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_geotiff_header(
     reader: &mut HeaderReader<'_>,
+    spec: &SourceSpec,
     cancel: &AtomicBool,
 ) -> Result<Option<ParsedHeader>> {
     if reader.len() < 16 {
@@ -1085,13 +1149,15 @@ fn parse_geotiff_header(
         .windows(b"BLOCK_TRAILER=LAST_4_BYTES_REPEATED".len())
         .any(|w| w == b"BLOCK_TRAILER=LAST_4_BYTES_REPEATED");
 
-    let Some((entries, mut next_ifd)) =
+    let Some((base_entries, mut next_ifd)) =
         read_ifd_entries(reader, first_ifd, endian, bigtiff, cancel)?
     else {
         return Ok(None);
     };
 
-    // Walk remaining IFDs (headers only) to ensure no internal transparency mask IFD exists.
+    // Walk remaining IFDs (headers only) to ensure no internal transparency mask IFD exists
+    // and collect reduced-resolution overview IFDs when needed.
+    let mut overview_ifds: Vec<Vec<IfdEntry>> = Vec::new();
     let mut visited = 1usize;
     while next_ifd != 0 && visited < MAX_IFDS_TO_SCAN {
         let Some((sub_entries, next)) =
@@ -1099,13 +1165,18 @@ fn parse_geotiff_header(
         else {
             return Ok(None);
         };
+        let mut sub_type = 0u64;
         if let Some(e) = sub_entries.iter().find(|e| e.tag == TAG_NEW_SUBFILE_TYPE) {
             if let Some(vals) = e.read_u64_vec(reader, endian, cancel)? {
-                if vals.first().copied().unwrap_or(0) & 4 != 0 {
+                sub_type = vals.first().copied().unwrap_or(0);
+                if sub_type & 4 != 0 {
                     // Internal transparency/validity mask IFD present -> delegate to GDAL.
                     return Ok(None);
                 }
             }
+        }
+        if sub_type & 1 != 0 {
+            overview_ifds.push(sub_entries);
         }
         next_ifd = next;
         visited += 1;
@@ -1113,6 +1184,30 @@ fn parse_geotiff_header(
     if next_ifd != 0 {
         return Ok(None);
     }
+
+    let base_find = |tag: u16| base_entries.iter().find(|e| e.tag == tag);
+    let base_width = match base_find(TAG_IMAGE_WIDTH)
+        .and_then(|e| e.read_u64_vec(reader, endian, cancel).ok().flatten())
+    {
+        Some(v) if v.len() == 1 && v[0] > 0 => v[0] as usize,
+        _ => return Ok(None),
+    };
+    let base_height = match base_find(TAG_IMAGE_LENGTH)
+        .and_then(|e| e.read_u64_vec(reader, endian, cancel).ok().flatten())
+    {
+        Some(v) if v.len() == 1 && v[0] > 0 => v[0] as usize,
+        _ => return Ok(None),
+    };
+
+    let (entries, source_overview): (&[IfdEntry], Option<usize>) =
+        if let Some(ov_idx) = spec.overview {
+            let Some(ov_entries) = overview_ifds.get(ov_idx) else {
+                anyhow::bail!("requested GeoTIFF overview {ov_idx} is unavailable");
+            };
+            (ov_entries.as_slice(), Some(ov_idx))
+        } else {
+            (base_entries.as_slice(), None)
+        };
 
     let find = |tag: u16| entries.iter().find(|e| e.tag == tag);
 
@@ -1252,9 +1347,12 @@ fn parse_geotiff_header(
         _ => return Ok(None),
     };
 
-    // Check GDAL_METADATA for non-identity scale/offset/unit before proceeding.
-    if let Some(e) = find(TAG_GDAL_METADATA) {
-        if let Some(xml) = e.read_ascii(reader, endian, cancel)? {
+    // Check GDAL_METADATA (check both selected IFD and base IFD) for non-identity scale/offset/unit.
+    for meta_e in [find(TAG_GDAL_METADATA), base_find(TAG_GDAL_METADATA)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(xml) = meta_e.read_ascii(reader, endian, cancel)? {
             if gdal_metadata_needs_fallback(&xml) {
                 return Ok(None);
             }
@@ -1263,57 +1361,74 @@ fn parse_geotiff_header(
         }
     }
 
-    // Parse GeoKeys (CRS + pixel convention).
-    let Some(geo_keys_entry) = find(TAG_GEO_KEY_DIRECTORY) else {
-        return Ok(None);
-    };
-    let Some(geo_keys) = geo_keys_entry.read_u64_vec(reader, endian, cancel)? else {
-        return Ok(None);
-    };
-    if geo_keys.len() < 4 {
-        return Ok(None);
-    }
-    let num_keys = geo_keys[3] as usize;
-    if geo_keys.len() < 4 + num_keys * 4 {
-        return Ok(None);
-    }
+    // Parse GeoKeys (CRS + pixel convention) from base IFD.
     let mut raster_type = 1u64; // 1 = PixelIsArea, 2 = PixelIsPoint
-    let mut projected_epsg: Option<u64> = None;
-    let mut geographic_epsg: Option<u64> = None;
-    let mut user_defined_crs = false;
-    for k in 0..num_keys {
-        let base = 4 + k * 4;
-        let key_id = geo_keys[base];
-        let tiff_loc = geo_keys[base + 1];
-        let val = geo_keys[base + 3];
-        if tiff_loc != 0 {
-            continue;
+    let embedded_crs = if let Some(geo_keys_entry) = base_find(TAG_GEO_KEY_DIRECTORY) {
+        let Some(geo_keys) = geo_keys_entry.read_u64_vec(reader, endian, cancel)? else {
+            return Ok(None);
+        };
+        if geo_keys.len() < 4 {
+            return Ok(None);
         }
-        match key_id {
-            1025 => raster_type = val,
-            3072 => {
-                if val == 32767 {
-                    user_defined_crs = true;
-                } else if (1..=32766).contains(&val) {
-                    projected_epsg = Some(val);
-                }
-            }
-            2048 => {
-                if val == 32767 {
-                    user_defined_crs = true;
-                } else if (1..=32766).contains(&val) {
-                    geographic_epsg = Some(val);
-                }
-            }
-            _ => {}
+        let num_keys = geo_keys[3] as usize;
+        if geo_keys.len() < 4 + num_keys * 4 {
+            return Ok(None);
         }
-    }
-    if user_defined_crs && projected_epsg.is_none() {
-        return Ok(None);
-    }
-    let crs = match projected_epsg.or(geographic_epsg) {
-        Some(code) => format!("EPSG:{code}"),
-        None => return Ok(None),
+        let mut projected_epsg: Option<u64> = None;
+        let mut geographic_epsg: Option<u64> = None;
+        let mut user_defined_crs = false;
+        for k in 0..num_keys {
+            let base = 4 + k * 4;
+            let key_id = geo_keys[base];
+            let tiff_loc = geo_keys[base + 1];
+            let val = geo_keys[base + 3];
+            if tiff_loc != 0 {
+                continue;
+            }
+            match key_id {
+                1025 => raster_type = val,
+                3072 => {
+                    if val == 32767 {
+                        user_defined_crs = true;
+                    } else if (1..=32766).contains(&val) {
+                        projected_epsg = Some(val);
+                    }
+                }
+                2048 => {
+                    if val == 32767 {
+                        user_defined_crs = true;
+                    } else if (1..=32766).contains(&val) {
+                        geographic_epsg = Some(val);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if user_defined_crs && projected_epsg.is_none() {
+            return Ok(None);
+        }
+        projected_epsg
+            .or(geographic_epsg)
+            .map(|code| format!("EPSG:{code}"))
+    } else {
+        None
+    };
+
+    let crs = match (embedded_crs, &spec.crs) {
+        (Some(emb), Some(explicit)) => {
+            if emb.eq_ignore_ascii_case(explicit)
+                || crate::proj_native::crs_equivalent(&emb, explicit) == Some(true)
+            {
+                emb
+            } else {
+                anyhow::bail!(
+                    "explicit source CRS '{explicit}' conflicts with GeoTIFF CRS '{emb}'"
+                );
+            }
+        }
+        (Some(emb), None) => emb,
+        (None, Some(explicit)) => explicit.clone(),
+        (None, None) => return Ok(None),
     };
     let pixel_convention = match raster_type {
         1 => "Area".to_owned(),
@@ -1321,10 +1436,11 @@ fn parse_geotiff_header(
         _ => return Ok(None),
     };
 
-    // Parse north-up GeoTransform.
-    let mut transform = if let (Some(scale_e), Some(tie_e)) =
-        (find(TAG_MODEL_PIXEL_SCALE), find(TAG_MODEL_TIEPOINT))
-    {
+    // Parse GeoTransform from base IFD (including general 2D affine ModelTransformation).
+    let mut transform = if let (Some(scale_e), Some(tie_e)) = (
+        base_find(TAG_MODEL_PIXEL_SCALE),
+        base_find(TAG_MODEL_TIEPOINT),
+    ) {
         let (Some(sc), Some(tp)) = (
             scale_e.read_f64_vec(reader, endian, cancel)?,
             tie_e.read_f64_vec(reader, endian, cancel)?,
@@ -1342,21 +1458,29 @@ fn parse_geotiff_header(
             0.0,
             -sc[1],
         ]
-    } else if let Some(mat_e) = find(TAG_MODEL_TRANSFORMATION) {
+    } else if let Some(mat_e) = base_find(TAG_MODEL_TRANSFORMATION) {
         let Some(m) = mat_e.read_f64_vec(reader, endian, cancel)? else {
             return Ok(None);
         };
-        if m.len() != 16 || m[1] != 0.0 || m[4] != 0.0 || m[0] <= 0.0 || m[5] >= 0.0 {
+        if m.len() != 16 {
             return Ok(None);
         }
-        [m[3], m[0], 0.0, m[7], 0.0, m[5]]
+        [m[3], m[0], m[1], m[7], m[4], m[5]]
     } else {
         return Ok(None);
     };
     if raster_type == 2 {
         // PixelIsPoint: GDAL shifts origin by half a pixel to upper-left corner of cell (0, 0).
-        transform[0] -= 0.5 * transform[1];
-        transform[3] -= 0.5 * transform[5];
+        transform[0] -= 0.5 * transform[1] + 0.5 * transform[2];
+        transform[3] -= 0.5 * transform[4] + 0.5 * transform[5];
+    }
+    if source_overview.is_some() {
+        let sx = base_width as f64 / width as f64;
+        let sy = base_height as f64 / height as f64;
+        transform[1] *= sx;
+        transform[2] *= sy;
+        transform[4] *= sx;
+        transform[5] *= sy;
     }
 
     let grid = Grid {
@@ -1365,11 +1489,19 @@ fn parse_geotiff_header(
         transform,
         crs,
     };
-    if grid.validate().is_err() {
-        return Ok(None);
+    if let Err(err) = grid.validate_with_rotation(spec.allow_rotated) {
+        #[cfg(feature = "gdal")]
+        {
+            let _ = err;
+            return Ok(None);
+        }
+        #[cfg(not(feature = "gdal"))]
+        {
+            return Err(err);
+        }
     }
 
-    let nodata = match find(TAG_GDAL_NODATA) {
+    let nodata = match find(TAG_GDAL_NODATA).or_else(|| base_find(TAG_GDAL_NODATA)) {
         Some(e) => match e.read_ascii(reader, endian, cancel)? {
             Some(s) => match parse_gdal_nodata(&s) {
                 Some(v) => Some(v),
@@ -1380,7 +1512,7 @@ fn parse_geotiff_header(
         None => None,
     };
 
-    // Parse tiled vs stripped layout and offset/byte-count tables.
+    // Parse tiled vs stripped layout and offset/byte-count tables (coalescing remote tag pair!).
     let (is_tiled, tile_w, tile_h, tiles_x, tiles_y, tile_offsets, tile_byte_counts) =
         if let (Some(tw_e), Some(th_e), Some(off_e), Some(cnt_e)) = (
             find(TAG_TILE_WIDTH),
@@ -1388,9 +1520,21 @@ fn parse_geotiff_header(
             find(TAG_TILE_OFFSETS),
             find(TAG_TILE_BYTE_COUNTS),
         ) {
-            let (Some(tw_v), Some(th_v), Some(offs), Some(cnts)) = (
+            let (Some(tw_v), Some(th_v)) = (
                 tw_e.read_u64_vec(reader, endian, cancel)?,
                 th_e.read_u64_vec(reader, endian, cancel)?,
+            ) else {
+                return Ok(None);
+            };
+            coalesce_remote_tag_pair(
+                reader,
+                off_e,
+                cnt_e,
+                endian,
+                spec.http.coalesce_gap_bytes,
+                cancel,
+            )?;
+            let (Some(offs), Some(cnts)) = (
                 off_e.read_u64_vec(reader, endian, cancel)?,
                 cnt_e.read_u64_vec(reader, endian, cancel)?,
             ) else {
@@ -1421,6 +1565,14 @@ fn parse_geotiff_header(
                 },
                 None => height,
             };
+            coalesce_remote_tag_pair(
+                reader,
+                off_e,
+                cnt_e,
+                endian,
+                spec.http.coalesce_gap_bytes,
+                cancel,
+            )?;
             let (Some(offs), Some(cnts)) = (
                 off_e.read_u64_vec(reader, endian, cancel)?,
                 cnt_e.read_u64_vec(reader, endian, cancel)?,
@@ -1532,6 +1684,7 @@ fn parse_geotiff_header(
         grid,
         pixel_convention,
         is_cog_ghost,
+        source_overview,
     }))
 }
 
@@ -1613,6 +1766,7 @@ pub(crate) struct NativeGeoTiff {
     tile_cache: Mutex<CompactTileCache>,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
+    coalesce_gap_bytes: usize,
 }
 
 thread_local! {
@@ -1869,6 +2023,18 @@ fn selection_row_bounds(
 }
 
 impl NativeGeoTiff {
+    #[cfg(not(feature = "gdal"))]
+    pub(crate) fn remote_metrics(&self) -> Result<RemoteMetrics> {
+        match &self.backend {
+            NativeBackend::Remote { source } => Ok(source
+                .lock()
+                .map_err(|_| anyhow!("remote source lock poisoned"))?
+                .metrics
+                .clone()),
+            NativeBackend::Local { .. } => bail!("not a remote NativeGeoTiff"),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_open_local(
         spec: &SourceSpec,
@@ -1882,13 +2048,17 @@ impl NativeGeoTiff {
         cancel: &AtomicBool,
     ) -> Result<Option<Self>> {
         if spec.format != SourceFormat::Geotiff
-            || spec.overview.is_some()
-            || spec.crs.is_some()
             || spec.longitude_shift != 0
+            || (cfg!(feature = "gdal") && (spec.overview.is_some() || spec.crs.is_some()))
         {
             return Ok(None);
         }
-        // Delegate to GDAL if external mask/aux sidecars exist on disk.
+        // Delegate to GDAL if external mask/aux sidecars exist on disk (or fail closed on .ovr).
+        if spec.overview.is_some()
+            && PathBuf::from(format!("{}.ovr", path.to_string_lossy())).exists()
+        {
+            anyhow::bail!("external .ovr GeoTIFF overviews are not supported");
+        }
         for suffix in [".msk", ".aux.xml"] {
             if PathBuf::from(format!("{}{suffix}", path.to_string_lossy())).exists() {
                 return Ok(None);
@@ -1900,7 +2070,7 @@ impl NativeGeoTiff {
             file: &file,
             len: file_len,
         };
-        let Some(parsed) = parse_geotiff_header(&mut reader, cancel)? else {
+        let Some(parsed) = parse_geotiff_header(&mut reader, spec, cancel)? else {
             return Ok(None);
         };
         Self::finish_open(
@@ -1933,9 +2103,8 @@ impl NativeGeoTiff {
         cancel: &AtomicBool,
     ) -> Result<std::result::Result<Self, RangeSource>> {
         if spec.format != SourceFormat::Geotiff
-            || spec.overview.is_some()
-            || spec.crs.is_some()
             || spec.longitude_shift != 0
+            || (cfg!(feature = "gdal") && (spec.overview.is_some() || spec.crs.is_some()))
         {
             return Ok(Err(source));
         }
@@ -1945,9 +2114,9 @@ impl NativeGeoTiff {
                 source: &mut source,
                 page_bytes,
             };
-            match parse_geotiff_header(&mut reader, cancel) {
+            match parse_geotiff_header(&mut reader, spec, cancel) {
                 Ok(p) => p,
-                Err(_) if !source.is_invalidated() => None,
+                Err(_) if cfg!(feature = "gdal") && !source.is_invalidated() => None,
                 Err(e) => return Err(e),
             }
         };
@@ -2083,7 +2252,7 @@ impl NativeGeoTiff {
             bands: raw_bands,
             pixel_convention: parsed.pixel_convention,
             source_band_count: count,
-            source_overview: None,
+            source_overview: parsed.source_overview,
         };
         let table_bytes = (parsed.layout.tile_offsets.len() + parsed.layout.tile_byte_counts.len())
             .saturating_mul(8)
@@ -2119,6 +2288,7 @@ impl NativeGeoTiff {
             tile_cache: Mutex::new(CompactTileCache::default()),
             fused_open: is_remote && spec.http.fused_open,
             fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
+            coalesce_gap_bytes: spec.http.coalesce_gap_bytes,
         }))
     }
 
@@ -2332,10 +2502,12 @@ impl NativeGeoTiff {
         // Clip overlapping leader/trailer edges into strictly non-overlapping touching
         // intervals so `prefetch_exact_ranges` sees >=2 touching demands and coalesces
         // them into a single HTTP GET (even when only 2 tiles touch/overlap by trailer bytes).
-        let mut deduped: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+        let gap_cap = self.coalesce_gap_bytes as u64;
+        let mut deduped: Vec<(u64, u64)> = Vec::with_capacity(ranges.len() * 2);
+        let mut run_start = 0u64;
         for (off, len) in ranges {
-            if let Some((po, pl)) = deduped.last() {
-                let pend = *po + *pl;
+            if let Some(&(po, pl)) = deduped.last() {
+                let pend = po + pl;
                 if off < pend {
                     let end = off + len;
                     if end > pend {
@@ -2343,7 +2515,21 @@ impl NativeGeoTiff {
                     }
                     continue;
                 }
+                if off == pend {
+                    deduped.push((off, len));
+                    continue;
+                }
+                let gap = off - pend;
+                if gap_cap > 0
+                    && gap <= gap_cap
+                    && (off + len).saturating_sub(run_start) <= max_range
+                {
+                    deduped.push((pend, gap));
+                    deduped.push((off, len));
+                    continue;
+                }
             }
+            run_start = off;
             deduped.push((off, len));
         }
         if deduped.len() < 2 {
@@ -2731,6 +2917,99 @@ impl WindowSource for NativeGeoTiff {
                             }
                         }
                         pos = end;
+                    }
+                } else if let NativeBackend::Local { file, .. } = &self.backend
+                    && indices.len() * (ty1 - ty0 + 1) * (tx1 - tx0 + 1) >= 2
+                {
+                    let mut jobs =
+                        Vec::with_capacity(indices.len() * (ty1 - ty0 + 1) * (tx1 - tx0 + 1));
+                    for (out_i, &bi) in indices.iter().enumerate() {
+                        let pb = self.mapping[bi];
+                        for ty in ty0..=ty1 {
+                            for tx in tx0..=tx1 {
+                                jobs.push((out_i, ty, tx, self.layout.tile_index(pb, ty, tx)));
+                            }
+                        }
+                    }
+                    let per_tile = self.layout.expected_decoded_bytes(ty0).max(1);
+                    let max_w = ((max_bytes / 2) / per_tile).clamp(1, parallel::MAX_THREADS);
+                    let workers = parallel::effective_threads(None).min(max_w).max(1);
+                    if workers > 1 {
+                        let decoded_tiles =
+                            parallel::map_indexed(workers, jobs.len(), cancel, |ji| {
+                                let (out_i, ty, tx, cidx) = jobs[ji];
+                                let tile_y0 = ty * self.layout.tile_h;
+                                let rows = self.layout.chunk_rows(ty);
+                                let ry0 = y.max(tile_y0);
+                                let ry1 = (y + height).min(tile_y0 + rows);
+                                let row_lo = ry0 - tile_y0;
+                                let row_hi = ry1 - tile_y0;
+                                TL_DECODE_SCRATCH.with(|cell| {
+                                    let mut scratch = cell.borrow_mut();
+                                    let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
+                                    let did_io = self.decode_physical_chunk_local_rows(
+                                        file,
+                                        cidx,
+                                        ty,
+                                        row_lo,
+                                        row_hi,
+                                        tile_buf,
+                                        comp_buf,
+                                        pred_scratch,
+                                        cancel,
+                                    )?;
+                                    let tile_x0 = tx * self.layout.tile_w;
+                                    let rx0 = x.max(tile_x0);
+                                    let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
+                                    let cols = rx1 - rx0;
+                                    let sub_rows = ry1 - ry0;
+                                    let mut rect = vec![0u8; sub_rows * cols * bw];
+                                    for r in 0..sub_rows {
+                                        let src_off = ((row_lo + r) * self.layout.tile_w
+                                            + (rx0 - tile_x0))
+                                            * bw;
+                                        rect[r * cols * bw..(r + 1) * cols * bw].copy_from_slice(
+                                            &tile_buf[src_off..src_off + cols * bw],
+                                        );
+                                    }
+                                    Ok((out_i, rx0, ry0, cols, sub_rows, rect, did_io))
+                                })
+                            })?;
+                        for (out_i, rx0, ry0, cols, sub_rows, rect, did_io) in decoded_tiles {
+                            if did_io {
+                                io_calls += 1;
+                            }
+                            let dst = &mut out_bands[out_i].samples_le;
+                            for r in 0..sub_rows {
+                                let dst_off = ((ry0 + r - y) * width + (rx0 - x)) * bw;
+                                dst[dst_off..dst_off + cols * bw]
+                                    .copy_from_slice(&rect[r * cols * bw..(r + 1) * cols * bw]);
+                            }
+                        }
+                    } else {
+                        for (out_i, ty, tx, cidx) in jobs {
+                            check_cancel(cancel)?;
+                            let (tile, _hit, did_io) =
+                                self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
+                            if did_io {
+                                io_calls += 1;
+                            }
+                            let dst = &mut out_bands[out_i].samples_le;
+                            let tile_x0 = tx * self.layout.tile_w;
+                            let tile_y0 = ty * self.layout.tile_h;
+                            let rx0 = x.max(tile_x0);
+                            let ry0 = y.max(tile_y0);
+                            let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
+                            let ry1 = (y + height).min(tile_y0 + self.layout.tile_h);
+                            let cols = rx1 - rx0;
+                            for row in ry0..ry1 {
+                                let src_off =
+                                    ((row - tile_y0) * self.layout.tile_w + (rx0 - tile_x0)) * bw;
+                                let dst_off = ((row - y) * width + (rx0 - x)) * bw;
+                                dst[dst_off..dst_off + cols * bw]
+                                    .copy_from_slice(&tile[src_off..src_off + cols * bw]);
+                            }
+                        }
                     }
                 } else {
                     for (out_i, &bi) in indices.iter().enumerate() {
@@ -3952,7 +4231,7 @@ impl WindowSource for NativeGeoTiff {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gdal"))]
 mod tests {
     use super::*;
     use gdal::{

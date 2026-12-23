@@ -4,12 +4,8 @@ use crate::{
     source::{RawBandMetadata, RawBandWindow},
 };
 use anyhow::{Context, Result, ensure};
-use flate2::{Compression, write::ZlibEncoder};
-use std::{
-    cell::Cell,
-    io::{self, Write},
-    sync::atomic::AtomicBool,
-};
+use flate2::Compression;
+use std::sync::atomic::AtomicBool;
 
 /// Enough for 128x128x40 F32 samples and masks, while two packet buffers and
 /// the existing per-band inverse remain within the fixed 8 MiB scratch reserve.
@@ -470,30 +466,9 @@ pub(super) fn restore_member_native_window(
     Ok(columns * (y1 - y0) * (scalar + 1))
 }
 
-struct CappedOutput<'a> {
-    bytes: &'a mut Vec<u8>,
-    limit: usize,
-    overflow: &'a Cell<bool>,
-}
-impl Write for CappedOutput<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self
-            .bytes
-            .len()
-            .checked_add(bytes.len())
-            .is_none_or(|n| n > self.limit)
-        {
-            self.overflow.set(true);
-            return Err(io::Error::other(
-                "SKV grouped compression exceeds original byte length",
-            ));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+thread_local! {
+    static TL_GROUP_ZLIB_COMPRESS: std::cell::RefCell<Option<(u32, flate2::Compress)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// No encoded packet is larger than its decoded bytes. The bounded vector is
@@ -512,29 +487,61 @@ pub(super) fn encode(
     if codec == 0 {
         return Ok((input.to_vec(), 0));
     }
-    let overflow = Cell::new(false);
     let mut output = Vec::with_capacity(input.len());
-    let writer = CappedOutput {
-        bytes: &mut output,
-        limit: input.len(),
-        overflow: &overflow,
-    };
-    let mut encoder = ZlibEncoder::new(writer, Compression::new(level));
-    let result = (|| -> Result<()> {
+    let fallback = TL_GROUP_ZLIB_COMPRESS.with(|cell| -> Result<bool> {
+        let mut slot = cell.borrow_mut();
+        let comp = match slot.as_mut() {
+            Some((lvl, c)) if *lvl == level => {
+                c.reset();
+                c
+            }
+            _ => {
+                *slot = Some((level, flate2::Compress::new(Compression::new(level), true)));
+                &mut slot.as_mut().expect("initialized compressor").1
+            }
+        };
         for part in input.chunks(65_536) {
-            check_cancel(cancel)?;
-            encoder.write_all(part)?;
+            let mut pos = 0usize;
+            while pos < part.len() {
+                check_cancel(cancel)?;
+                if output.len() == input.len() {
+                    return Ok(true);
+                }
+                let in_before = comp.total_in();
+                let out_before = comp.total_out();
+                match comp.compress_vec(&part[pos..], &mut output, flate2::FlushCompress::None) {
+                    Ok(_) => {}
+                    Err(err) => return Err(anyhow::anyhow!("SKV group deflate error: {err}")),
+                }
+                let used_in = (comp.total_in() - in_before) as usize;
+                let used_out = (comp.total_out() - out_before) as usize;
+                pos += used_in;
+                if pos < part.len() && used_in == 0 && used_out == 0 {
+                    return Ok(true);
+                }
+            }
         }
-        encoder.finish()?;
-        Ok(())
-    })();
+        loop {
+            check_cancel(cancel)?;
+            let out_before = comp.total_out();
+            match comp.compress_vec(&[], &mut output, flate2::FlushCompress::Finish) {
+                Ok(flate2::Status::StreamEnd) => break,
+                Ok(_) => {
+                    if output.len() == input.len() || comp.total_out() == out_before {
+                        return Ok(true);
+                    }
+                }
+                Err(err) => return Err(anyhow::anyhow!("SKV group deflate finish error: {err}")),
+            }
+        }
+        Ok(false)
+    })?;
     check_cancel(cancel)?;
-    if overflow.get() {
+    if fallback {
         output.clear();
         output.extend_from_slice(input);
         return Ok((output, 0));
     }
-    result?;
     Ok((output, 1))
 }
 

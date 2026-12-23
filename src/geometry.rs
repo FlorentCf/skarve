@@ -8,6 +8,7 @@
 //! `(x, y)` / `(lon, lat)` axis order.
 use crate::model::{MAX_VERTICES, check_cancel};
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(feature = "gdal")]
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::atomic::AtomicBool};
@@ -289,7 +290,7 @@ impl<'a> WkbCursor<'a> {
         grid: &crate::model::Grid,
         cancel: &AtomicBool,
     ) -> Result<Option<geo::Polygon<f64>>> {
-        use geo::{Area, Coord, LineString, Polygon};
+        use geo::{Coord, LineString, Polygon};
         let ring_count = self.read_u32(le)? as usize;
         ensure!(
             ring_count <= MAX_RINGS_PER_POLYGON,
@@ -309,10 +310,6 @@ impl<'a> WkbCursor<'a> {
             );
         }
         let is_4326 = grid.crs.eq_ignore_ascii_case("EPSG:4326");
-        let ox = grid.transform[0];
-        let sx = grid.transform[1];
-        let oy = grid.transform[3];
-        let sy = grid.transform[5];
         let mut rings = Vec::with_capacity(ring_count);
         for _ in 0..ring_count {
             check_cancel(cancel)?;
@@ -333,6 +330,8 @@ impl<'a> WkbCursor<'a> {
                 "unexpected end of WKB ring"
             );
             let mut coords = Vec::with_capacity(point_count);
+            let mut max_dlon = 0.0_f64;
+            let mut prev_wx: Option<f64> = None;
             for i in 0..point_count {
                 if i % 1024 == 0 {
                     check_cancel(cancel)?;
@@ -345,9 +344,12 @@ impl<'a> WkbCursor<'a> {
                         (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
                         "geographic polar/longitude bounds unsupported"
                     );
+                    if let Some(px0) = prev_wx {
+                        max_dlon = max_dlon.max((x - px0).abs());
+                    }
+                    prev_wx = Some(x);
                 }
-                let px = (x - ox) / sx;
-                let py = (y - oy) / sy;
+                let (px, py) = grid.world_to_pixel(x, y);
                 ensure!(
                     px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
                     "coordinate precision budget exceeded"
@@ -359,19 +361,13 @@ impl<'a> WkbCursor<'a> {
                 "rings must be explicitly closed"
             );
             if is_4326 {
-                for pair in coords.windows(2) {
-                    ensure!(
-                        ((pair[1].x - pair[0].x) * sx).abs() <= 180.,
-                        "antimeridian edge unsupported"
-                    );
-                }
+                ensure!(max_dlon <= 180., "antimeridian edge unsupported");
             }
-            let ls = LineString(coords);
             ensure!(
-                Polygon::new(ls.clone(), vec![]).signed_area() != 0.,
+                crate::coverage::ring_signed_area(&coords) != 0.,
                 "invalid polygon: degenerate zero-area ring"
             );
-            rings.push(ls);
+            rings.push(LineString(coords));
         }
         let mut iter = rings.into_iter();
         let exterior = iter.next().expect("non-empty rings");
@@ -483,9 +479,16 @@ pub fn normalize_geometry<'a>(input: &'a Value, cancel: &AtomicBool) -> Result<C
     Ok(Cow::Borrowed(input))
 }
 
+enum Reprojector<'a> {
+    #[cfg(not(feature = "gdal"))]
+    Native { src_crs: &'a str, dst_crs: &'a str },
+    #[cfg(feature = "gdal")]
+    Gdal(CoordTransform, std::marker::PhantomData<&'a str>),
+}
+
 fn transform_ring(
     ring: &Value,
-    transform: &CoordTransform,
+    reprojector: &Reprojector<'_>,
     count: &mut usize,
     cancel: &AtomicBool,
 ) -> Result<Value> {
@@ -520,9 +523,24 @@ fn transform_ring(
     while offset < unique {
         check_cancel(cancel)?;
         let end = (offset + TRANSFORM_CHUNK).min(unique);
-        transform
-            .transform_coords(&mut xs[offset..end], &mut ys[offset..end], &mut [])
-            .context("CRS coordinate reprojection failed")?;
+        match reprojector {
+            #[cfg(not(feature = "gdal"))]
+            Reprojector::Native { src_crs, dst_crs } => {
+                crate::proj_native::transform_coords_in_place(
+                    src_crs,
+                    dst_crs,
+                    &mut xs[offset..end],
+                    &mut ys[offset..end],
+                )
+                .context("CRS coordinate reprojection failed")?;
+            }
+            #[cfg(feature = "gdal")]
+            Reprojector::Gdal(transform, _) => {
+                transform
+                    .transform_coords(&mut xs[offset..end], &mut ys[offset..end], &mut [])
+                    .context("CRS coordinate reprojection failed")?;
+            }
+        }
         offset = end;
     }
     if !xs.is_empty() {
@@ -543,7 +561,7 @@ fn transform_ring(
 
 fn transform_polygon(
     poly: &Value,
-    transform: &CoordTransform,
+    reprojector: &Reprojector<'_>,
     count: &mut usize,
     total_holes: &mut usize,
     cancel: &AtomicBool,
@@ -566,7 +584,7 @@ fn transform_polygon(
     }
     let mut out = Vec::with_capacity(rings.len());
     for ring in rings {
-        out.push(transform_ring(ring, transform, count, cancel)?);
+        out.push(transform_ring(ring, reprojector, count, cancel)?);
     }
     Ok(Value::Array(out))
 }
@@ -596,25 +614,39 @@ pub fn prepare_geometry<'a>(
         !src_crs.trim().is_empty() && !dst_crs.trim().is_empty(),
         "explicit source and target CRS definitions are required for reprojection"
     );
-    let mut src_sr = SpatialRef::from_definition(src_crs)
-        .with_context(|| format!("invalid query CRS for reprojection: {src_crs}"))?;
-    let mut dst_sr = SpatialRef::from_definition(dst_crs)
-        .with_context(|| format!("invalid source raster CRS for reprojection: {dst_crs}"))?;
-    src_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    dst_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    if src_sr == dst_sr {
-        return Ok((normalized, false));
-    }
-    let transform = CoordTransform::new(&src_sr, &dst_sr).with_context(|| {
-        format!("cannot build coordinate transform from {src_crs} to {dst_crs}")
-    })?;
+    #[cfg(feature = "gdal")]
+    let reprojector = {
+        let mut src_sr = SpatialRef::from_definition(src_crs)
+            .with_context(|| format!("invalid query CRS for reprojection: {src_crs}"))?;
+        let mut dst_sr = SpatialRef::from_definition(dst_crs)
+            .with_context(|| format!("invalid source raster CRS for reprojection: {dst_crs}"))?;
+        src_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        dst_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        if src_sr == dst_sr {
+            return Ok((normalized, false));
+        }
+        let transform = CoordTransform::new(&src_sr, &dst_sr).with_context(|| {
+            format!("cannot build coordinate transform from {src_crs} to {dst_crs}")
+        })?;
+        Reprojector::Gdal(transform, std::marker::PhantomData)
+    };
+    #[cfg(not(feature = "gdal"))]
+    let reprojector = match crate::proj_native::crs_equivalent(src_crs, dst_crs) {
+        Some(true) => return Ok((normalized, false)),
+        Some(false) => Reprojector::Native { src_crs, dst_crs },
+        None => {
+            bail!(
+                "CRS transformation requires the 'gdal' feature for CRS outside WGS84 / WebMercator / WGS84 UTM Zones 1-60 ({src_crs} -> {dst_crs})"
+            );
+        }
+    };
     let mut count = 0usize;
     let mut total_holes = 0usize;
     let reprojected = match normalized.get("type").and_then(Value::as_str) {
         Some("Polygon") => {
             let coords = transform_polygon(
                 &normalized["coordinates"],
-                &transform,
+                &reprojector,
                 &mut count,
                 &mut total_holes,
                 cancel,
@@ -633,7 +665,7 @@ pub fn prepare_geometry<'a>(
             for part in parts {
                 out.push(transform_polygon(
                     part,
-                    &transform,
+                    &reprojector,
                     &mut count,
                     &mut total_holes,
                     cancel,

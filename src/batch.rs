@@ -268,6 +268,8 @@ struct NumericRow {
     zone_version: String,
     slice_id: String,
     bands: Vec<NumericBand>,
+    #[serde(skip)]
+    selected_cell_equivalents: f64,
 }
 
 enum ReadyRow {
@@ -343,8 +345,8 @@ impl Job {
     ) -> Result<Self> {
         let setup_start = Instant::now();
         ensure!(
-            (1..=4096).contains(&spec.zones.len()) && (1..=4096).contains(&spec.slices.len()),
-            "batch requires 1..4096 zones and slices"
+            (1..=1_000_000).contains(&spec.zones.len()) && (1..=4096).contains(&spec.slices.len()),
+            "batch requires 1..1000000 zones and 1..4096 slices"
         );
         ensure!(bounded_id(&spec.crs), "invalid batch CRS");
         let mut ids = BTreeSet::new();
@@ -412,7 +414,7 @@ impl Job {
             b.geometry_bytes > 0
                 && b.tile_bytes > 0
                 && b.output_bytes > 0
-                && b.output_bytes <= 32 << 20
+                && b.output_bytes <= 256 << 20
                 && b.max_windows > 0
                 && b.max_windows <= 1_000_000
                 && b.decoded_bytes > 0
@@ -679,6 +681,146 @@ impl Job {
         self.metrics.next_ms += next_start.elapsed().as_secs_f64() * 1000.;
         page["metrics"] = serde_json::to_value(&self.metrics)?;
         Ok(page)
+    }
+
+    /// Drain the entire batch job directly into a flat columnar `ColumnarBatchTable`
+    /// without materializing intermediate per-row `serde_json::Value` trees on `Numeric` jobs.
+    pub fn pull_all_columnar<'a, F>(
+        &mut self,
+        mut open: F,
+        cancel: &AtomicBool,
+        cache: &mut TileCache,
+    ) -> Result<crate::arrow_abi::ColumnarBatchTable>
+    where
+        F: FnMut(&Slice) -> Result<Box<dyn WindowSource + 'a>>,
+    {
+        let est_bands = self.spec.options.bands.len().max(1);
+        let total_zone_slices = self.spec.zones.len().saturating_mul(self.spec.slices.len());
+        let mut table = crate::arrow_abi::ColumnarBatchTable::with_capacity(
+            total_zone_slices.saturating_mul(est_bands).min(1_048_576),
+        );
+        while self.cursor < total_zone_slices || !self.ready.is_empty() {
+            check_cancel(cancel)?;
+            if self.ready.is_empty() {
+                let slice_index = self.cursor / self.spec.zones.len();
+                let skip = self.cursor % self.spec.zones.len();
+                let acquisition_start = Instant::now();
+                let rows = if self.spec.slices[slice_index].spec.is_some() {
+                    let (cached, before) = self.take_lazy_reader(slice_index, cancel)?;
+                    self.metrics.source_acquisition_ms +=
+                        acquisition_start.elapsed().as_secs_f64() * 1000.;
+                    let result = self
+                        .run_slice(slice_index, cached.source.as_ref(), cancel, cache)
+                        .and_then(|r| {
+                            check_cancel(cancel)?;
+                            Ok(r)
+                        });
+                    self.record_source_access(&before, &cached.source.diagnostics());
+                    if result.is_ok() {
+                        self.lazy_reader = Some(cached);
+                    }
+                    result?
+                } else {
+                    self.lazy_reader = None;
+                    let source = open(&self.spec.slices[slice_index])?;
+                    self.metrics.source_acquisitions += 1;
+                    let before = source.diagnostics();
+                    self.metrics.source_acquisition_ms +=
+                        acquisition_start.elapsed().as_secs_f64() * 1000.;
+                    let result = self.run_slice(slice_index, source.as_ref(), cancel, cache);
+                    self.record_source_access(&before, &source.diagnostics());
+                    result?
+                };
+                self.ready = rows.into_iter().skip(skip).collect();
+                self.ready_bytes = self
+                    .ready
+                    .iter()
+                    .map(|(_, charge)| *charge)
+                    .sum::<usize>()
+                    .saturating_add(self.descriptor_charge);
+                ensure!(
+                    self.ready_bytes <= self.spec.budget.output_bytes,
+                    "batch output slice exceeds output budget"
+                );
+            }
+            while let Some((row, charge)) = self.ready.pop_front() {
+                self.ready_bytes = self.ready_bytes.saturating_sub(charge);
+                self.cursor += 1;
+                self.metrics.output_rows += 1;
+                match row {
+                    ReadyRow::Numeric(nr) => {
+                        for b in nr.bands {
+                            let status = if b.valid_cell_count == 0 {
+                                if nr.selected_cell_equivalents == 0.0 {
+                                    "outside"
+                                } else {
+                                    "no_valid_data"
+                                }
+                            } else {
+                                "ok"
+                            };
+                            table.zone_ids.push(nr.zone_id.clone());
+                            table.slice_ids.push(nr.slice_id.clone());
+                            table.bands.push(b.band as u32);
+                            table.status.push(status);
+                            table.fractional_sum.push(b.fractional_sum);
+                            table
+                                .covered_cell_equivalents
+                                .push(b.covered_cell_equivalents);
+                            table
+                                .selected_cell_equivalents
+                                .push(nr.selected_cell_equivalents);
+                            table.valid_cell_count.push(b.valid_cell_count as u64);
+                            table.coverage_weighted_mean.push(b.coverage_weighted_mean);
+                            table.min.push(b.min);
+                            table.max.push(b.max);
+                            table.variance.push(None);
+                            table.stddev.push(None);
+                            table.median.push(None);
+                        }
+                    }
+                    ReadyRow::Json(val) => {
+                        let zone_id = val["zone_id"].as_str().unwrap_or("").to_string();
+                        let slice_id = val["slice_id"].as_str().unwrap_or("").to_string();
+                        if let Some(bands) = val["bands"].as_array() {
+                            for b in bands {
+                                let status = match b["status"].as_str().unwrap_or("ok") {
+                                    "outside" => "outside",
+                                    "no_valid_data" => "no_valid_data",
+                                    "partial_nodata" => "partial_nodata",
+                                    _ => "ok",
+                                };
+                                table.zone_ids.push(zone_id.clone());
+                                table.slice_ids.push(slice_id.clone());
+                                table.bands.push(b["band"].as_u64().unwrap_or(0) as u32);
+                                table.status.push(status);
+                                table
+                                    .fractional_sum
+                                    .push(b["fractional_sum"].as_f64().unwrap_or(0.0));
+                                table
+                                    .covered_cell_equivalents
+                                    .push(b["covered_cell_equivalents"].as_f64().unwrap_or(0.0));
+                                table
+                                    .selected_cell_equivalents
+                                    .push(b["selected_cell_equivalents"].as_f64().unwrap_or(0.0));
+                                table
+                                    .valid_cell_count
+                                    .push(b["valid_cell_count"].as_u64().unwrap_or(0));
+                                table
+                                    .coverage_weighted_mean
+                                    .push(b["coverage_weighted_mean"].as_f64());
+                                table.min.push(b["min"].as_f64());
+                                table.max.push(b["max"].as_f64());
+                                table.variance.push(b["variance"].as_f64());
+                                table.stddev.push(b["stddev"].as_f64());
+                                table.median.push(b["median"].as_f64());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(table)
     }
 
     fn take_lazy_reader(&mut self, si: usize, cancel: &AtomicBool) -> Result<(LazyReader, Value)> {
@@ -2012,15 +2154,23 @@ impl Job {
             .transpose()?
             .unwrap_or(0);
         let mut bytes = self.descriptor_charge;
+        let mut num_buf = [0u8; 32];
         for (zi, accs) in accumulators.into_iter().enumerate() {
             check_cancel(cancel)?;
             let z = &self.spec.zones[zi];
             let measure = &geometry.zones[zi];
-            let result_id = blake3::hash(
-                format!("{}:{}:{}:{}", self.fingerprint, zi, si, pin.source_id).as_bytes(),
-            )
-            .to_hex()
-            .to_string();
+            let result_id = {
+                use std::io::Write as _;
+                let mut h = blake3::Hasher::new();
+                h.update(self.fingerprint.as_bytes());
+                h.update(b":");
+                let mut cursor = std::io::Cursor::new(&mut num_buf[..]);
+                write!(cursor, "{zi}:{si}:").expect("usize formatting fits in 32 bytes");
+                let pos = cursor.position() as usize;
+                h.update(&num_buf[..pos]);
+                h.update(pin.source_id.as_bytes());
+                h.finalize().to_hex().to_string()
+            };
             let row = if self.spec.output_mode == OutputMode::Numeric {
                 // Allocate an exact-capacity Vec<NumericBand> rather than collecting
                 // `accs.into_iter()` directly, because Rust's `InPlaceIterable`
@@ -2037,6 +2187,7 @@ impl Job {
                     zone_version: z.version.clone(),
                     slice_id: self.spec.slices[si].id.clone(),
                     bands: numeric,
+                    selected_cell_equivalents: measure.selected,
                 })
             } else {
                 let bands = accs
@@ -2422,7 +2573,11 @@ fn compile_geometry(
     let mut zones = Vec::with_capacity(spec.zones.len());
     let mut bytes = 4096usize;
     let threads = crate::parallel::effective_threads(None);
-    if threads > 1 && spec.zones.len() >= 16 && !spec.reproject {
+    if threads > 1
+        && spec.zones.len() >= 16
+        && (!spec.reproject
+            || (!cfg!(feature = "gdal") && crate::proj_native::can_transform(&spec.crs, &grid.crs)))
+    {
         let wave_size = (threads * 32).max(64);
         let mut start = 0usize;
         while start < spec.zones.len() {
@@ -2922,11 +3077,7 @@ impl WindowSource for ResidentSource<'_> {
                 && indices.iter().all(|b| *b < self.raster.bands.len()),
             "resident window budget or band invalid"
         );
-        let mut grid = self.raster.grid.clone();
-        grid.width = width;
-        grid.height = height;
-        grid.transform[0] += x as f64 * grid.transform[1];
-        grid.transform[3] += y as f64 * grid.transform[5];
+        let grid = self.raster.grid.shifted_window(x, y, width, height);
         let mut bands = Vec::new();
         for &b in indices {
             let input = &self.raster.bands[b];
@@ -3154,6 +3305,7 @@ mod output_accounting_tests {
                 zone_id: "hex_0000".into(),
                 zone_version: "1".into(),
                 slice_id: "s0".into(),
+                selected_cell_equivalents: 16.0,
                 bands,
             });
             let charge = row.output_charge().unwrap();

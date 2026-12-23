@@ -34,19 +34,22 @@ class BuildWithNative(build_py):
             cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
             if not Path(cargo).is_file() and not shutil.which(cargo):
                 raise RuntimeError("Skarve needs Rust (cargo) to build from source; install rustup first")
-            if sys.platform != "win32" and not (
+            pure_rust = os.environ.get("SKARVE_PURE_RUST") in ("1", "true", "TRUE", "yes", "YES")
+            if not pure_rust and sys.platform != "win32" and not (
                 shutil.which("gdal-config")
                 or os.environ.get("GDAL_INCLUDE_DIR")
                 or os.environ.get("GDAL_HOME")
             ):
                 raise RuntimeError(
-                    "Skarve needs GDAL 3.8+ development packages (e.g., libgdal-dev on Linux, `brew install gdal` on macOS)"
+                    "Skarve needs GDAL 3.8+ development packages (e.g., libgdal-dev on Linux, `brew install gdal` on macOS), or set SKARVE_PURE_RUST=1 for zero-C-dependency pure-Rust GeoTIFF/COG/SKV/Zarr builds"
                 )
             with tempfile.TemporaryDirectory(prefix="skarve-python-native-") as temporary:
                 env = os.environ.copy()
                 env["CARGO_TARGET_DIR"] = temporary
                 env.setdefault("CARGO_BUILD_JOBS", "2")
-                if sys.platform != "win32" and "GDAL_VERSION" not in env:
+                if pure_rust:
+                    env["SKARVE_LIBDEFLATE"] = "0"
+                elif sys.platform != "win32" and "GDAL_VERSION" not in env:
                     gdal_cfg = shutil.which("gdal-config")
                     if gdal_cfg:
                         probe = subprocess.run(
@@ -68,8 +71,10 @@ class BuildWithNative(build_py):
                 remap = f"--remap-path-prefix={sources[0].parent}=skarve"
                 env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
                 jobs = env["CARGO_BUILD_JOBS"]
-                subprocess.run([cargo, "build", "--locked", "--release", "-j", jobs],
-                               cwd=sources[0].parent, env=env, check=True)
+                cargo_cmd = [cargo, "build", "--locked", "--release", "-j", jobs]
+                if pure_rust:
+                    cargo_cmd.append("--no-default-features")
+                subprocess.run(cargo_cmd, cwd=sources[0].parent, env=env, check=True)
                 built = Path(temporary) / "release" / lib_name
                 built_binary = Path(temporary) / "release" / built_bin_name
                 if not built.is_file() or not built_binary.is_file():

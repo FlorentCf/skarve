@@ -16,26 +16,32 @@ const libName = process.platform === 'win32'
   : process.platform === 'darwin'
     ? 'libraster_engine.dylib'
     : 'libraster_engine.so';
+const prebuiltDestination = join(root, 'native', `${process.platform}-${process.arch}`, libName);
+if (existsSync(prebuiltDestination)) {
+  process.exit(0);
+}
 const sourceParent = join(root, 'native_source');
 const sourceNames = existsSync(sourceParent)
   ? readdirSync(sourceParent).filter(name => name.startsWith('skarve-') && existsSync(join(sourceParent, name, 'Cargo.toml')))
   : [];
 if (sourceNames.length !== 1) throw new Error('Skarve source package is incomplete: missing Rust crate');
 const source = join(sourceParent, sourceNames[0]);
+const pureRust = ['1', 'true', 'TRUE', 'yes', 'YES'].includes(process.env.SKARVE_PURE_RUST ?? '');
 const env = {
   ...process.env,
   PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH ?? ''}`,
   CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '2',
+  ...(pureRust ? { SKARVE_LIBDEFLATE: '0' } : {}),
 };
 function requireTool(command, args, help) {
   const result = spawnSync(command, args, { env, stdio: 'ignore', shell: process.platform === 'win32' });
   if (result.status !== 0) throw new Error(help);
 }
 requireTool('cargo', ['--version'], 'Skarve needs Rust (cargo) to build from source; install rustup first');
-if (process.platform !== 'win32' && !env.GDAL_INCLUDE_DIR && !env.GDAL_HOME) {
-  requireTool('gdal-config', ['--version'], 'Skarve needs GDAL 3.8+ development headers (e.g., libgdal-dev on Linux or `brew install gdal` on macOS)');
+if (!pureRust && process.platform !== 'win32' && !env.GDAL_INCLUDE_DIR && !env.GDAL_HOME) {
+  requireTool('gdal-config', ['--version'], 'Skarve needs GDAL 3.8+ development headers (e.g., libgdal-dev on Linux or `brew install gdal` on macOS), or set SKARVE_PURE_RUST=1');
 }
-if (process.platform !== 'win32' && !env.GDAL_VERSION) {
+if (!pureRust && process.platform !== 'win32' && !env.GDAL_VERSION) {
   const probe = spawnSync('gdal-config', ['--version'], { env, encoding: 'utf8' });
   if (probe.status === 0) {
     const parts = (probe.stdout ?? '').trim().split('.');
@@ -51,7 +57,9 @@ const target = mkdtempSync(join(tmpdir(), 'skarve-node-native-'));
 try {
   env.CARGO_TARGET_DIR = target;
   env.RUSTFLAGS = `${env.RUSTFLAGS ?? ''} --remap-path-prefix=${source}=skarve`.trim();
-  const result = spawnSync('cargo', ['build', '--locked', '--release', '--lib', '-j', env.CARGO_BUILD_JOBS],
+  const cargoArgs = ['build', '--locked', '--release', '--lib', '-j', env.CARGO_BUILD_JOBS];
+  if (pureRust) cargoArgs.push('--no-default-features');
+  const result = spawnSync('cargo', cargoArgs,
     { cwd: source, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (result.status !== 0) throw new Error(`Skarve Rust build failed (exit ${result.status ?? 'signal'}). Check Rust and GDAL 3.8+ development packages.`);
   const built = join(target, 'release', libName);

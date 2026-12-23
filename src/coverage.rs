@@ -1,9 +1,6 @@
 use crate::model::*;
 use anyhow::{Result, bail, ensure};
-use geo::{
-    Area, BoundingRect, Coord, Intersects, LineString, MultiPolygon, Polygon, RemoveRepeatedPoints,
-    Validation,
-};
+use geo::{Area, BoundingRect, Coord, Intersects, LineString, MultiPolygon, Polygon, Validation};
 use serde::Serialize;
 use serde_json::Value;
 use std::{sync::atomic::AtomicBool, time::Instant};
@@ -63,6 +60,25 @@ impl Plan {
 }
 
 pub(crate) type Ring = Vec<Coord<f64>>;
+
+#[inline]
+pub(crate) fn ring_signed_area(coords: &[Coord<f64>]) -> f64 {
+    if coords.len() < 4 {
+        return 0.0;
+    }
+    let x0 = coords[0].x;
+    let y0 = coords[0].y;
+    let mut sum = 0.0_f64;
+    for pair in coords.windows(2) {
+        let ax = pair[0].x - x0;
+        let ay = pair[0].y - y0;
+        let bx = pair[1].x - x0;
+        let by = pair[1].y - y0;
+        sum += ax * by - bx * ay;
+    }
+    sum * 0.5
+}
+
 fn parse_ring(v: &Value, grid: &Grid, count: &mut usize) -> Result<LineString<f64>> {
     let values = v
         .as_array()
@@ -70,6 +86,9 @@ fn parse_ring(v: &Value, grid: &Grid, count: &mut usize) -> Result<LineString<f6
     ensure!(values.len() >= 4, "closed ring requires >=4 coordinates");
     *count += values.len();
     ensure!(*count <= MAX_VERTICES, "vertex budget exceeded");
+    let is_4326 = grid.crs.eq_ignore_ascii_case("EPSG:4326");
+    let mut max_dlon = 0.0_f64;
+    let mut prev_wx: Option<f64> = None;
     let mut coords = Vec::with_capacity(values.len());
     for p in values {
         let xy = p
@@ -83,14 +102,17 @@ fn parse_ring(v: &Value, grid: &Grid, count: &mut usize) -> Result<LineString<f6
             .as_f64()
             .ok_or_else(|| anyhow::anyhow!("nonfinite coordinate"))?;
         ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
-        if grid.crs.eq_ignore_ascii_case("EPSG:4326") {
+        if is_4326 {
             ensure!(
                 (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
                 "geographic polar/longitude bounds unsupported"
             );
+            if let Some(px0) = prev_wx {
+                max_dlon = max_dlon.max((x - px0).abs());
+            }
+            prev_wx = Some(x);
         }
-        let px = (x - grid.transform[0]) / grid.transform[1];
-        let py = (y - grid.transform[3]) / grid.transform[5];
+        let (px, py) = grid.world_to_pixel(x, y);
         ensure!(
             px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
             "coordinate precision budget exceeded"
@@ -101,13 +123,8 @@ fn parse_ring(v: &Value, grid: &Grid, count: &mut usize) -> Result<LineString<f6
         coords.first() == coords.last(),
         "rings must be explicitly closed"
     );
-    if grid.crs.eq_ignore_ascii_case("EPSG:4326") {
-        for pair in coords.windows(2) {
-            ensure!(
-                ((pair[1].x - pair[0].x) * grid.transform[1]).abs() <= 180.,
-                "antimeridian edge unsupported"
-            );
-        }
+    if is_4326 {
+        ensure!(max_dlon <= 180., "antimeridian edge unsupported");
     }
     Ok(LineString(coords))
 }
@@ -126,7 +143,7 @@ fn parse_polygon(v: &Value, grid: &Grid, count: &mut usize) -> Result<Option<Pol
         .collect::<Result<Vec<_>>>()?;
     for ring in std::iter::once(&exterior).chain(holes.iter()) {
         ensure!(
-            Polygon::new(ring.clone(), vec![]).signed_area() != 0.,
+            ring_signed_area(&ring.0) != 0.,
             "invalid polygon: degenerate zero-area ring"
         );
     }
@@ -136,8 +153,13 @@ fn parse_polygon(v: &Value, grid: &Grid, count: &mut usize) -> Result<Option<Pol
 // bounding-box sweep to avoid invoking it on disjoint edges. Holes/components
 // retain geo's full topological relation checks. No polygon repair occurs.
 fn validate_single_ring(ring: &LineString<f64>, cancel: &AtomicBool) -> Result<()> {
+    let non_repeated = if ring.0.is_empty() {
+        0
+    } else {
+        1 + ring.0.windows(2).filter(|w| w[0] != w[1]).count()
+    };
     ensure!(
-        ring.remove_repeated_points().0.len() >= 4,
+        non_repeated >= 4,
         "invalid polygon: too few distinct ring points"
     );
     let mut edges: Vec<_> = ring
@@ -375,7 +397,21 @@ pub(crate) fn fraction(strips: &[(Ring, f64)], row: usize, col: usize) -> Result
 struct Edge {
     a: Coord<f64>,
     b: Coord<f64>,
+    min_y: f64,
+    max_y: f64,
     factor: f64,
+}
+impl Edge {
+    #[inline]
+    fn new(a: Coord<f64>, b: Coord<f64>, factor: f64) -> Self {
+        Self {
+            a,
+            b,
+            min_y: a.y.min(b.y),
+            max_y: a.y.max(b.y),
+            factor,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct RowEdge {
@@ -383,38 +419,49 @@ struct RowEdge {
     right: f64,
     dy: f64,
 }
-struct RowIntegral {
+
+/// Reusable O(E_row log E_row + B_row) Green's-theorem row integrator.
+/// Because boundary columns in `merged_boundary` are queried in strictly increasing
+/// `col` order, `split` (`edges.partition_point(|e| e.left < col + 1)`) advances
+/// monotonically and `overlapping` retains only edges straddling `(col, col + 1)`
+/// in exact `edges` index order — producing bit-identical IEEE-754 sums to a full
+/// prefix scan with zero per-row heap allocations.
+#[derive(Default)]
+struct RowIntegralScratch {
     edges: Vec<RowEdge>,
     suffix: Vec<Sum>,
+    overlapping: Vec<RowEdge>,
+    split: usize,
 }
-impl RowIntegral {
-    fn new(edges: Vec<RowEdge>) -> Self {
-        Self::new_with_tail(edges, Sum::default())
-    }
-    fn new_with_tail(mut edges: Vec<RowEdge>, right_tail: Sum) -> Self {
-        edges.sort_by(|a, b| a.left.total_cmp(&b.left));
-        let mut suffix = vec![Sum::default(); edges.len() + 1];
-        suffix[edges.len()] = right_tail;
-        for i in (0..edges.len()).rev() {
-            suffix[i] = suffix[i + 1];
-            suffix[i].add(edges[i].dy);
+impl RowIntegralScratch {
+    #[inline]
+    fn prepare(&mut self, right_tail: Sum) {
+        self.edges.sort_by(|a, b| a.left.total_cmp(&b.left));
+        self.suffix.clear();
+        self.suffix.resize(self.edges.len() + 1, Sum::default());
+        self.suffix[self.edges.len()] = right_tail;
+        for i in (0..self.edges.len()).rev() {
+            self.suffix[i] = self.suffix[i + 1];
+            self.suffix[i].add(self.edges[i].dy);
         }
-        Self { edges, suffix }
+        self.overlapping.clear();
+        self.split = 0;
     }
-    fn fraction(&self, col: usize) -> f64 {
-        // Green's theorem: integral clamp(x-col,0,1) dy around a
-        // row-clipped ring equals its area within this unit cell. Horizontal
-        // clip bridges have dy=0. For a linear edge the clamped integral is
-        // the sum of one trapezoid and a constant tail. Orientation and holes
-        // are accounted for in signed dy; no cell polygon is allocated.
+
+    #[inline]
+    fn fraction_monotonic(&mut self, col: usize) -> f64 {
         let left = col as f64;
         let right = left + 1.;
-        let split = self.edges.partition_point(|e| e.left < right);
-        let mut sum = self.suffix[split];
-        for e in &self.edges[..split] {
-            if e.right <= left {
-                continue;
+        self.overlapping.retain(|e| e.right > left);
+        while self.split < self.edges.len() && self.edges[self.split].left < right {
+            let e = self.edges[self.split];
+            if e.right > left {
+                self.overlapping.push(e);
             }
+            self.split += 1;
+        }
+        let mut sum = self.suffix[self.split];
+        for e in &self.overlapping {
             let a = e.left - left;
             let b = e.right - left;
             let width = e.right - e.left;
@@ -430,22 +477,40 @@ impl RowIntegral {
         sum.value()
     }
 }
-fn merged(mut intervals: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+
+#[inline]
+fn merge_intervals_into(intervals: &mut Vec<(usize, usize)>, out: &mut Vec<(usize, usize)>) {
+    out.clear();
+    if intervals.is_empty() {
+        return;
+    }
     intervals.sort_unstable();
-    let mut result: Vec<(usize, usize)> = Vec::new();
-    for (a, b) in intervals {
+    for &(a, b) in intervals.iter() {
         if a >= b {
             continue;
         }
-        if let Some(last) = result.last_mut() {
+        if let Some(last) = out.last_mut() {
             if a <= last.1 {
                 last.1 = last.1.max(b);
                 continue;
             }
         }
-        result.push((a, b));
+        out.push((a, b));
     }
-    result
+    intervals.clear();
+}
+
+struct HasherWrite<'a>(&'a mut blake3::Hasher);
+impl std::io::Write for HasherWrite<'_> {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 pub fn compile_polygon(
@@ -467,7 +532,7 @@ pub fn compile_with_budget(
 ) -> Result<Plan> {
     let begin = Instant::now();
     check_cancel(cancel)?;
-    grid.validate()?;
+    grid.validate_planar()?;
     ensure!(
         crs == grid.crs,
         "query CRS must exactly match source CRS; reprojection is not implicit"
@@ -490,7 +555,7 @@ pub(crate) fn compile_for_batch(
 ) -> Result<Plan> {
     let begin = Instant::now();
     check_cancel(cancel)?;
-    grid.validate()?;
+    grid.validate_planar()?;
     ensure!(
         crs == grid.crs,
         "query CRS must exactly match source CRS; reprojection is not implicit"
@@ -520,19 +585,15 @@ impl PreparedScanline {
         }
         let mut edges = Vec::with_capacity(vertices);
         for ir in &rings {
-            let signed = Polygon::new(LineString(ir.ring.clone()), vec![]).signed_area();
+            let signed = ring_signed_area(&ir.ring);
             let factor = if signed < 0. { -ir.sign } else { ir.sign };
-            edges.extend(ir.ring.windows(2).map(|e| Edge {
-                a: e[0],
-                b: e[1],
-                factor,
-            }));
+            edges.extend(ir.ring.windows(2).map(|e| Edge::new(e[0], e[1], factor)));
         }
-        edges.sort_by(|a, b| a.a.y.min(a.b.y).total_cmp(&b.a.y.min(b.b.y)));
+        edges.sort_by(|a, b| a.min_y.total_cmp(&b.min_y));
         let mut prefix_max_y = Vec::with_capacity(edges.len());
         let mut run = f64::NEG_INFINITY;
         for e in &edges {
-            run = run.max(e.a.y.max(e.b.y));
+            run = run.max(e.max_y);
             prefix_max_y.push(run);
         }
         Self {
@@ -557,29 +618,32 @@ impl PreparedScanline {
         let xmin_f = xmin as f64;
         let xmax_f = xmax as f64;
         let xmax_p1_f = (xmax + 1) as f64;
+        let width_f = grid.width as f64;
         let mut spans = Vec::new();
         let mut cells = Vec::new();
         let mut active: Vec<Edge> = Vec::new();
         let mut next_edge = self.prefix_max_y.partition_point(|&m| m < lo as f64);
         let mut boundary = Vec::new();
+        let mut merged_boundary = Vec::new();
         let mut xs = Vec::new();
-        let mut row_edges = Vec::new();
+        let mut integral = RowIntegralScratch::default();
         for row in lo..hi {
             check_cancel(cancel)?;
             let mut strips: Option<Vec<(Ring, f64)>> = None;
             boundary.clear();
+            merged_boundary.clear();
             xs.clear();
-            row_edges.clear();
+            integral.edges.clear();
             let mut left_crossings = 0usize;
             let mut right_crossings = 0usize;
             let mut right_tail = Sum::default();
-            let center = row as f64 + 0.5;
-            active.retain(|e| e.a.y.max(e.b.y) >= row as f64);
-            while next_edge < self.edges.len()
-                && self.edges[next_edge].a.y.min(self.edges[next_edge].b.y) <= (row + 1) as f64
-            {
+            let row_f = row as f64;
+            let row_p1_f = (row + 1) as f64;
+            let center = row_f + 0.5;
+            active.retain(|e| e.max_y >= row_f);
+            while next_edge < self.edges.len() && self.edges[next_edge].min_y <= row_p1_f {
                 let e = self.edges[next_edge];
-                if e.a.y.max(e.b.y) >= row as f64 {
+                if e.max_y >= row_f {
                     active.push(e);
                 }
                 next_edge += 1;
@@ -596,21 +660,25 @@ impl PreparedScanline {
                         xs.push(x);
                     }
                 }
-                let (u, v) = if a.y == b.y {
-                    (a.x, b.x)
+                let (low, high, u, v) = if a.y == b.y {
+                    (a.y, b.y, a.x, b.x)
                 } else {
-                    let low = (row as f64).max(a.y.min(b.y));
-                    let high = ((row + 1) as f64).min(a.y.max(b.y));
+                    let low = row_f.max(edge.min_y);
+                    let high = row_p1_f.min(edge.max_y);
+                    let inv_dy = b.y - a.y;
+                    let dx = b.x - a.x;
                     (
-                        a.x + (low - a.y) * (b.x - a.x) / (b.y - a.y),
-                        a.x + (high - a.y) * (b.x - a.x) / (b.y - a.y),
+                        low,
+                        high,
+                        a.x + (low - a.y) * dx / inv_dy,
+                        a.x + (high - a.y) * dx / inv_dy,
                     )
                 };
                 let e_left = u.min(v);
                 let e_right = u.max(v);
                 if e_right >= xmin_f && e_left < xmax_f {
-                    let l = e_left.floor().max(0.).min(grid.width as f64) as usize;
-                    let h = (e_right.floor() + 1.).max(0.).min(grid.width as f64) as usize;
+                    let l = e_left.floor().max(0.).min(width_f) as usize;
+                    let h = (e_right.floor() + 1.).max(0.).min(width_f) as usize;
                     let bl = l.max(xmin);
                     let bh = h.min(xmax);
                     if bl < bh {
@@ -618,14 +686,12 @@ impl PreparedScanline {
                     }
                 }
                 if a.y != b.y && e_right > xmin_f {
-                    let low = (row as f64).max(a.y.min(b.y));
-                    let high = ((row + 1) as f64).min(a.y.max(b.y));
                     let dy = (high - low) * if b.y > a.y { edge.factor } else { -edge.factor };
                     if dy != 0. {
                         if e_left >= xmax_f {
                             right_tail.add(dy);
                         } else {
-                            row_edges.push(RowEdge {
+                            integral.edges.push(RowEdge {
                                 left: e_left,
                                 right: e_right,
                                 dy,
@@ -634,14 +700,9 @@ impl PreparedScanline {
                     }
                 }
             }
-            let merged_boundary = if boundary.is_empty() {
-                Vec::new()
-            } else {
-                merged(std::mem::take(&mut boundary))
-            };
+            merge_intervals_into(&mut boundary, &mut merged_boundary);
             if !merged_boundary.is_empty() {
-                let integral =
-                    RowIntegral::new_with_tail(std::mem::take(&mut row_edges), right_tail);
+                integral.prepare(right_tail);
                 let boundary_n: usize = merged_boundary.iter().map(|(a, b)| b - a).sum();
                 ensure!(
                     cells.len() + spans.len() + boundary_n <= MAX_ENTRIES,
@@ -652,7 +713,7 @@ impl PreparedScanline {
                         if col % 1024 == 0 {
                             check_cancel(cancel)?;
                         }
-                        let fast = integral.fraction(col);
+                        let fast = integral.fraction_monotonic(col);
                         let f = if !fast.is_finite() || !(1e-10..=1. - 1e-10).contains(&fast) {
                             let ss = strips.get_or_insert_with(|| {
                                 self.rings
@@ -694,9 +755,8 @@ impl PreparedScanline {
                 xs.swap(0, 1);
             }
             for pair in xs.chunks_exact(2) {
-                let mut a =
-                    ((pair[0] - 0.5).ceil().max(0.).min(grid.width as f64) as usize).max(xmin);
-                let b = ((pair[1] - 0.5).ceil().max(0.).min(grid.width as f64) as usize).min(xmax);
+                let mut a = ((pair[0] - 0.5).ceil().max(0.).min(width_f) as usize).max(xmin);
+                let b = ((pair[1] - 0.5).ceil().max(0.).min(width_f) as usize).min(xmax);
                 for &(c, d) in &merged_boundary {
                     if d <= a {
                         continue;
@@ -792,7 +852,7 @@ fn compile_validated(
         hash.update(gid.as_bytes());
         hash.update(b"native_grid_planar:v1");
         if window.is_none() {
-            hash.update(serde_json::to_string(input)?.as_bytes());
+            serde_json::to_writer(HasherWrite(&mut hash), input)?;
         }
         (gid, hash.finalize().to_hex().to_string())
     } else {
@@ -832,14 +892,35 @@ fn compile_validated(
     if window.is_some() && xmin >= xmax {
         return Ok(plan);
     }
-    let perimeter: f64 = poly
-        .0
-        .iter()
-        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors().iter()))
-        .flat_map(|r| r.lines())
-        .map(|e| (e.end.x - e.start.x).hypot(e.end.y - e.start.y))
-        .sum();
-    if polygon_area > 0. && (polygon_area < 1e-4 || polygon_area < perimeter * 1e-7) {
+    // Fast L1 perimeter upper-bound skips `.hypot()` sqrt calls for >99.99% of polygons:
+    // since Euclidean perimeter <= L1 perimeter, if polygon_area >= 1e-4 and
+    // polygon_area >= l1_perimeter * 1e-7, then polygon_area >= euclidean_perimeter * 1e-7.
+    let needs_precise = if polygon_area <= 0. {
+        false
+    } else if polygon_area < 1e-4 {
+        true
+    } else {
+        let l1_perim: f64 = poly
+            .0
+            .iter()
+            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors().iter()))
+            .flat_map(|r| r.lines())
+            .map(|e| (e.end.x - e.start.x).abs() + (e.end.y - e.start.y).abs())
+            .sum();
+        if polygon_area >= l1_perim * 1e-7 {
+            false
+        } else {
+            let perimeter: f64 = poly
+                .0
+                .iter()
+                .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors().iter()))
+                .flat_map(|r| r.lines())
+                .map(|e| (e.end.x - e.start.x).hypot(e.end.y - e.start.y))
+                .sum();
+            polygon_area < perimeter * 1e-7
+        }
+    };
+    if needs_precise {
         // Small support can make a mean ill-conditioned even when f64 area
         // errors are far below the normal absolute coverage tolerance.
         // Expand the rounded bbox by one cell; exact arithmetic decides which
@@ -881,38 +962,40 @@ fn compile_validated(
     }
     let mut edges = Vec::with_capacity(vertices);
     for ir in &rings {
-        let signed = Polygon::new(LineString(ir.ring.clone()), vec![]).signed_area();
+        let signed = ring_signed_area(&ir.ring);
         let factor = if signed < 0. { -ir.sign } else { ir.sign };
-        edges.extend(ir.ring.windows(2).map(|e| Edge {
-            a: e[0],
-            b: e[1],
-            factor,
-        }));
+        edges.extend(ir.ring.windows(2).map(|e| Edge::new(e[0], e[1], factor)));
     }
-    edges.sort_by(|a, b| a.a.y.min(a.b.y).total_cmp(&b.a.y.min(b.b.y)));
+    edges.sort_by(|a, b| a.min_y.total_cmp(&b.min_y));
     let mut active: Vec<Edge> = Vec::new();
     let mut next_edge = 0;
     let mut selected = Sum::default();
     let mut xs = Vec::new();
+    let mut boundary = Vec::new();
+    let mut merged_boundary = Vec::new();
+    let mut integral = RowIntegralScratch::default();
+    let width_f = grid.width as f64;
+    let entry_budget = MAX_ENTRIES.min(max_bytes / 48);
     for row in lo..hi {
         check_cancel(cancel)?;
         // Lazily retain the independent clipper for direct extraction and for
         // near-zero/full or out-of-tolerance integrals. No epsilon discards
         // slivers: ambiguous fractions are recomputed by the original method.
         let mut strips: Option<Vec<(Ring, f64)>> = None;
-        let mut boundary = Vec::new();
+        boundary.clear();
+        merged_boundary.clear();
         xs.clear();
-        let mut row_edges = Vec::new();
-        let center = row as f64 + 0.5;
+        integral.edges.clear();
+        let row_f = row as f64;
+        let row_p1_f = (row + 1) as f64;
+        let center = row_f + 0.5;
         if strategy == "direct" {
             boundary.push((xmin, xmax));
         } else {
-            active.retain(|e| e.a.y.max(e.b.y) >= row as f64);
-            while next_edge < edges.len()
-                && edges[next_edge].a.y.min(edges[next_edge].b.y) <= (row + 1) as f64
-            {
+            active.retain(|e| e.max_y >= row_f);
+            while next_edge < edges.len() && edges[next_edge].min_y <= row_p1_f {
                 let e = edges[next_edge];
-                if e.a.y.max(e.b.y) >= row as f64 {
+                if e.max_y >= row_f {
                     active.push(e);
                 }
                 next_edge += 1;
@@ -922,80 +1005,97 @@ fn compile_validated(
                 if (a.y > center) != (b.y > center) {
                     xs.push(a.x + (center - a.y) * (b.x - a.x) / (b.y - a.y));
                 }
-                let (u, v) = if a.y == b.y {
-                    (a.x, b.x)
+                let (low, high, u, v) = if a.y == b.y {
+                    (a.y, b.y, a.x, b.x)
                 } else {
-                    let low = (row as f64).max(a.y.min(b.y));
-                    let high = ((row + 1) as f64).min(a.y.max(b.y));
+                    let low = row_f.max(edge.min_y);
+                    let high = row_p1_f.min(edge.max_y);
+                    let inv_dy = b.y - a.y;
+                    let dx = b.x - a.x;
                     (
-                        a.x + (low - a.y) * (b.x - a.x) / (b.y - a.y),
-                        a.x + (high - a.y) * (b.x - a.x) / (b.y - a.y),
+                        low,
+                        high,
+                        a.x + (low - a.y) * dx / inv_dy,
+                        a.x + (high - a.y) * dx / inv_dy,
                     )
                 };
-                let l = u.min(v).floor().max(0.).min(grid.width as f64) as usize;
-                let h = (u.max(v).floor() + 1.).max(0.).min(grid.width as f64) as usize;
-                boundary.push((l.max(xmin), h.min(xmax)));
+                let e_left = u.min(v);
+                let e_right = u.max(v);
+                let l = e_left.floor().max(0.).min(width_f) as usize;
+                let h = (e_right.floor() + 1.).max(0.).min(width_f) as usize;
+                let bl = l.max(xmin);
+                let bh = h.min(xmax);
+                if bl < bh {
+                    boundary.push((bl, bh));
+                }
                 if a.y != b.y {
-                    let low = (row as f64).max(a.y.min(b.y));
-                    let high = ((row + 1) as f64).min(a.y.max(b.y));
                     let dy = (high - low) * if b.y > a.y { edge.factor } else { -edge.factor };
                     if dy != 0. {
-                        row_edges.push(RowEdge {
-                            left: u.min(v),
-                            right: u.max(v),
+                        integral.edges.push(RowEdge {
+                            left: e_left,
+                            right: e_right,
                             dy,
                         });
                     }
                 }
             }
         }
-        let integral = RowIntegral::new(row_edges);
-        let boundary = merged(boundary);
-        let boundary_n: usize = boundary.iter().map(|(a, b)| b - a).sum();
-        ensure!(
-            plan.cells.len() + plan.spans.len() + boundary_n <= MAX_ENTRIES.min(max_bytes / 48),
-            "coverage plan budget exceeded"
-        );
-        for &(a, b) in &boundary {
-            for col in a..b {
-                if col % 1024 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let fast = integral.fraction(col);
-                let f = if strategy == "direct"
-                    || !fast.is_finite()
-                    || !(1e-10..=1. - 1e-10).contains(&fast)
-                {
-                    let ss = strips.get_or_insert_with(|| {
-                        rings
-                            .iter()
-                            .map(|r| (r.strip_row(row), r.sign))
-                            .filter(|(r, _)| !r.is_empty())
-                            .collect()
-                    });
-                    fraction(ss, row, col)?
-                } else {
-                    fast
-                };
-                if f > 0. {
-                    selected.add(f);
-                    plan.intersecting += 1;
-                    plan.cells.push(Cell {
-                        row,
-                        col,
-                        fraction: f,
-                    });
+        merge_intervals_into(&mut boundary, &mut merged_boundary);
+        if !merged_boundary.is_empty() {
+            integral.prepare(Sum::default());
+            let boundary_n: usize = merged_boundary.iter().map(|(a, b)| b - a).sum();
+            ensure!(
+                plan.cells.len() + plan.spans.len() + boundary_n <= entry_budget,
+                "coverage plan budget exceeded"
+            );
+            for &(a, b) in &merged_boundary {
+                for col in a..b {
+                    if col % 1024 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let fast = if strategy == "direct" {
+                        f64::NAN
+                    } else {
+                        integral.fraction_monotonic(col)
+                    };
+                    let f = if strategy == "direct"
+                        || !fast.is_finite()
+                        || !(1e-10..=1. - 1e-10).contains(&fast)
+                    {
+                        let ss = strips.get_or_insert_with(|| {
+                            rings
+                                .iter()
+                                .map(|r| (r.strip_row(row), r.sign))
+                                .filter(|(r, _)| !r.is_empty())
+                                .collect()
+                        });
+                        fraction(ss, row, col)?
+                    } else {
+                        fast
+                    };
+                    if f > 0. {
+                        selected.add(f);
+                        plan.intersecting += 1;
+                        plan.cells.push(Cell {
+                            row,
+                            col,
+                            fraction: f,
+                        });
+                    }
                 }
             }
         }
-        if strategy == "scanline" {
-            xs.sort_by(f64::total_cmp);
+        if strategy == "scanline" && !xs.is_empty() {
+            if xs.len() > 2 {
+                xs.sort_by(f64::total_cmp);
+            } else if xs.len() == 2 && xs[0] > xs[1] {
+                xs.swap(0, 1);
+            }
             ensure!(xs.len() % 2 == 0, "unpaired scanline intersections");
             for pair in xs.chunks_exact(2) {
-                let mut a =
-                    ((pair[0] - 0.5).ceil().max(0.).min(grid.width as f64) as usize).max(xmin);
-                let b = ((pair[1] - 0.5).ceil().max(0.).min(grid.width as f64) as usize).min(xmax);
-                for &(c, d) in &boundary {
+                let mut a = ((pair[0] - 0.5).ceil().max(0.).min(width_f) as usize).max(xmin);
+                let b = ((pair[1] - 0.5).ceil().max(0.).min(width_f) as usize).min(xmax);
+                for &(c, d) in &merged_boundary {
                     if d <= a {
                         continue;
                     }
@@ -1025,7 +1125,7 @@ fn compile_validated(
         }
     }
     ensure!(
-        plan.cells.len() + plan.spans.len() <= MAX_ENTRIES.min(max_bytes / 48),
+        plan.cells.len() + plan.spans.len() <= entry_budget,
         "coverage plan budget exceeded"
     );
     for s in &plan.spans {

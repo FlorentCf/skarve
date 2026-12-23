@@ -47,7 +47,7 @@ pub(crate) struct GeometryPredicate {
 impl GeometryPredicate {
     pub(crate) fn new(grid: &Grid, input: &Value, crs: &str, cancel: &AtomicBool) -> Result<Self> {
         check_cancel(cancel)?;
-        grid.validate()?;
+        grid.validate_planar()?;
         ensure!(
             crs == grid.crs,
             "query CRS must exactly match source CRS; reprojection is not implicit"
@@ -68,11 +68,25 @@ impl GeometryPredicate {
                 line,
             })
             .collect();
-        let perimeter: f64 = edge_boxes
-            .iter()
-            .map(|e| (e.line.end.x - e.line.start.x).hypot(e.line.end.y - e.line.start.y))
-            .sum();
-        let precise = area > 0. && (area < 1e-4 || area < perimeter * 1e-7);
+        let precise = if area <= 0. {
+            false
+        } else if area < 1e-4 {
+            true
+        } else {
+            let l1_perim: f64 = edge_boxes
+                .iter()
+                .map(|e| (e.max_x - e.min_x) + (e.max_y - e.min_y))
+                .sum();
+            if area >= l1_perim * 1e-7 {
+                false
+            } else {
+                let perimeter: f64 = edge_boxes
+                    .iter()
+                    .map(|e| (e.line.end.x - e.line.start.x).hypot(e.line.end.y - e.line.start.y))
+                    .sum();
+                area < perimeter * 1e-7
+            }
+        };
         let mut bounds = poly.bounding_rect().map_or([0; 4], |r| {
             [
                 r.min().x.floor().max(0.).min(grid.width as f64) as usize,

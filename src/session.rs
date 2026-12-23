@@ -112,6 +112,160 @@ impl Session {
             .saturating_sub(self.bytes())
             .saturating_sub(self.transient_reserve)
     }
+
+    /// Register an already-validated in-memory typed raster (`MemoryRasterSource`)
+    /// directly into the session without copying sample bytes through JSON.
+    pub fn register_memory_source(
+        &mut self,
+        id: String,
+        source: crate::memory_source::MemoryRasterSource,
+    ) -> Result<Value> {
+        ensure!(
+            !id.is_empty() && id.len() <= 1024,
+            "id must be 1..=1024 bytes"
+        );
+        ensure!(
+            !self.readers.contains_key(&id)
+                && !self.sources.contains_key(&id)
+                && self.readers.len() < 32,
+            "source ID already exists or reader count budget exceeded"
+        );
+        use crate::source::WindowSource;
+        ensure!(
+            source.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
+            "source retained capacity exceeds remaining session budget"
+        );
+        let boxed: Box<dyn crate::source::WindowSource> = Box::new(source);
+        let result = json!({
+            "source": id,
+            "metadata": boxed.metadata(),
+            "rawMetadata": crate::source_buffer::metadata(boxed.as_ref()),
+            "identity": boxed.identity_descriptor(),
+            "registered_http_identity": boxed.registered_http_identity(),
+            "access_layout": boxed.access_layout(),
+            "diagnostics": boxed.diagnostics(),
+        });
+        self.readers.insert(id, boxed);
+        Ok(result)
+    }
+
+    /// Execute a native batch `JobSpec` directly into a columnar `ColumnarBatchTable`
+    /// without materializing intermediate per-row JSON trees.
+    pub fn cleave_columnar(
+        &mut self,
+        job_val: Value,
+        wkb_zones: Option<Vec<(String, Vec<u8>)>>,
+        cancel: &AtomicBool,
+    ) -> Result<(crate::arrow_abi::ColumnarBatchTable, Value)> {
+        check_cancel(cancel)?;
+        let decision = crate::backend::resolve(
+            &job_val,
+            job_val["slices"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|s| s.get("index").is_some())),
+        )?;
+        ensure!(
+            decision.selected == crate::backend::Backend::Native,
+            "columnar/Arrow batch execution requires the native backend"
+        );
+        let mut specification = job_val.clone();
+        crate::backend::strip_fields(&mut specification);
+        let mut descriptor_bytes = serde_json::to_vec(&job_val)?.len().saturating_mul(4);
+        if let Some(zones) = &wkb_zones
+            && specification.get("zones").is_none()
+        {
+            specification["zones"] = json!([]);
+            descriptor_bytes = descriptor_bytes.saturating_add(
+                zones
+                    .iter()
+                    .map(|(id, wkb)| id.len() + wkb.len() * 2 + 64)
+                    .sum::<usize>(),
+            );
+        }
+        let mut spec: crate::batch::JobSpec = if wkb_zones.is_some() {
+            // Allow empty `zones` in JSON when zones are supplied via Arrow WKB buffers.
+            if specification
+                .get("zones")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+            {
+                let (first_id, first_wkb) = wkb_zones
+                    .as_ref()
+                    .and_then(|z| z.first())
+                    .ok_or_else(|| anyhow::anyhow!("Arrow WKB zones array must be non-empty"))?;
+                specification["zones"] = json!([{
+                    "id": first_id,
+                    "version": "v1",
+                    "geometry": crate::geometry::wkb_to_value(first_wkb),
+                }]);
+            }
+            serde_json::from_value(specification)?
+        } else {
+            serde_json::from_value(specification)?
+        };
+        let explicit_output_mode = job_val.get("output_mode").is_some();
+        let explicit_output_budget = job_val
+            .get("budget")
+            .and_then(|b| b.get("output_bytes"))
+            .is_some();
+        if let Some(zones) = wkb_zones {
+            ensure!(!zones.is_empty(), "Arrow WKB zones array must be non-empty");
+            spec.zones = zones
+                .into_iter()
+                .map(|(id, wkb)| crate::batch::Zone {
+                    id,
+                    version: "v1".into(),
+                    geometry: crate::geometry::wkb_to_value(&wkb),
+                })
+                .collect();
+        }
+        if !explicit_output_mode
+            && spec.options.weight_band.is_none()
+            && !spec.options.has_new_reducers()
+            && spec.options.histogram_edges.is_none()
+        {
+            spec.options.statistics = Some(
+                ["sum", "support", "mean", "min", "max", "count"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            );
+            spec.output_mode = crate::batch::OutputMode::Numeric;
+        }
+        if !explicit_output_budget {
+            spec.budget.output_bytes = spec
+                .budget
+                .output_bytes
+                .max((spec.budget.working_bytes / 8).min(128 << 20));
+        }
+        let mut job = crate::batch::Job::new(spec, None, descriptor_bytes, self.available())?;
+        let sources = &self.sources;
+        let readers = &self.readers;
+        let tile_cache = &mut self.tile_cache;
+        let table = job.pull_all_columnar(
+            |slice| {
+                if let Some(spec) = &slice.spec {
+                    return crate::io::open_source(spec, cancel);
+                }
+                let id = slice.source.as_ref().expect("validated source reference");
+                if let Some(r) = sources.get(id) {
+                    return Ok(Box::new(crate::batch::ResidentSource::new(r))
+                        as Box<dyn crate::source::WindowSource>);
+                }
+                if let Some(r) = readers.get(id) {
+                    return Ok(Box::new(crate::batch::BorrowedSource(r.as_ref()))
+                        as Box<dyn crate::source::WindowSource>);
+                }
+                bail!("unknown batch source handle")
+            },
+            cancel,
+            tile_cache,
+        )?;
+        let mut info = job.info();
+        info["provenance"] = decision.provenance;
+        Ok((table, info))
+    }
+
     pub fn call(&mut self, v: Value, cancel: &AtomicBool) -> Result<Value> {
         check_cancel(cancel)?;
         let start = Instant::now();
@@ -139,6 +293,24 @@ impl Session {
                 "access_class",
             ],
             "verify_skv" => &["op", "spec"],
+            "carve_partial" => &[
+                "op",
+                "source",
+                "spec",
+                "geometry",
+                "crs",
+                "reproject",
+                "bands",
+                "histogram_edges",
+                "weight_band",
+                "statistics",
+                "category_values",
+                "quantiles",
+                "quantile_max_samples",
+                "shard_window",
+            ],
+            "merge_partials" => &["op", "partials"],
+            "cleave_columns" => &["op", "job"],
             "register_index" => &[
                 "op",
                 "id",
@@ -568,6 +740,90 @@ impl Session {
                 );
                 let spec: crate::source::SourceSpec = serde_json::from_value(v["spec"].clone())?;
                 crate::skv::verify(&spec, cancel)
+            }
+            "carve_partial" => {
+                ensure!(
+                    v.get("source").is_some() != v.get("spec").is_some(),
+                    "carve_partial requires exactly one of 'source' or 'spec'"
+                );
+                ensure!(
+                    self.available() >= 384 * 1024 * 1024,
+                    "insufficient session partial query memory"
+                );
+                let o = options(&v)?;
+                let reproject = v["reproject"] == true;
+                let shard_window: Option<[usize; 4]> = v
+                    .get("shard_window")
+                    .filter(|w| !w.is_null())
+                    .map(|w| serde_json::from_value(w.clone()))
+                    .transpose()?;
+                let owned_reader = if let Some(spec_val) = v.get("spec") {
+                    let spec: crate::source::SourceSpec = serde_json::from_value(spec_val.clone())?;
+                    Some(crate::io::open_source(&spec, cancel)?)
+                } else {
+                    None
+                };
+                let reader: &dyn crate::source::WindowSource =
+                    if let Some(owned) = owned_reader.as_deref() {
+                        owned
+                    } else {
+                        self.readers
+                            .get(text(&v, "source")?)
+                            .ok_or_else(|| anyhow::anyhow!("unknown reader source"))?
+                            .as_ref()
+                    };
+                let crs = if let Some(c) = v.get("crs").and_then(Value::as_str) {
+                    c.to_owned()
+                } else {
+                    ensure!(
+                        !reproject,
+                        "reproject=true requires an explicit query 'crs' field"
+                    );
+                    reader.metadata().grid.crs.clone()
+                };
+                crate::partial::carve_partial_source(
+                    reader,
+                    &v["geometry"],
+                    &crs,
+                    &o,
+                    shard_window,
+                    reproject,
+                    cancel,
+                )
+            }
+            "merge_partials" => {
+                let partials = v
+                    .get("partials")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| anyhow::anyhow!("merge_partials requires 'partials' array"))?;
+                crate::partial::merge_partials(partials, cancel)
+            }
+            "cleave_columns" => {
+                let job_val = v
+                    .get("job")
+                    .ok_or_else(|| anyhow::anyhow!("cleave_columns requires 'job' object"))?
+                    .clone();
+                let (table, info) = self.cleave_columnar(job_val, None, cancel)?;
+                Ok(json!({
+                    "rows": table.len(),
+                    "info": info,
+                    "columns": {
+                        "zone_id": table.zone_ids,
+                        "slice_id": table.slice_ids,
+                        "band": table.bands,
+                        "status": table.status,
+                        "fractional_sum": table.fractional_sum,
+                        "covered_cell_equivalents": table.covered_cell_equivalents,
+                        "selected_cell_equivalents": table.selected_cell_equivalents,
+                        "valid_cell_count": table.valid_cell_count,
+                        "coverage_weighted_mean": table.coverage_weighted_mean,
+                        "min": table.min,
+                        "max": table.max,
+                        "variance": table.variance,
+                        "stddev": table.stddev,
+                        "median": table.median,
+                    }
+                }))
             }
             "close_source" => {
                 ensure!(

@@ -13,8 +13,10 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 // Bound that additional staging separately; serve/run retain the raw protocol cap.
 const COMMAND_LIMIT: u64 = 4 * 1024 * 1024;
 const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n\n\
-  skarve inspect SOURCE\n\
-  skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
+  skarve inspect SOURCE [--allow-rotated]\n\
+  skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
+  skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--bands 0,1] [--metrics sum,mean,min,max]\n\
+  skarve merge-partials PARTIAL1.json [PARTIAL2.json ...]\n\
   skarve ward SOURCE INDEX [--tile-edge 64] [--boundary-source original]\n\
   skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
   skarve verify-skv SOURCE\n\
@@ -24,8 +26,8 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
   skarve --version | smoke | serve | run REQUEST.json\n\n\
-SOURCE is a local/HTTPS path or @SPEC.json. Band indices are zero based within\n\
-the registered reader. GEOMETRY may be a GeoJSON geometry/Feature or a .wkb file.\n\
+SOURCE is a local/HTTPS GeoTIFF/COG/SKV/Zarr path or @SPEC.json. Band indices are zero based\n\
+within the registered reader. GEOMETRY may be a GeoJSON geometry/Feature or a .wkb file.\n\
 Commands inspect/measure/prepare own and close their source within one process.\n\
 Session keeps readers open for JSON-line register/open, inspect, measure, prepare,\n\
 batch and close operations. measure/prepare/batch remain compatibility aliases.\n\
@@ -194,7 +196,10 @@ fn options(args: &[String]) -> Result<(Vec<String>, BTreeMap<String, String>)> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg.starts_with("--") {
-            if arg == "--no-summaries" || arg == "--reproject" {
+            if matches!(
+                arg.as_str(),
+                "--no-summaries" | "--reproject" | "--allow-rotated"
+            ) {
                 ensure!(
                     flags.insert(arg.clone(), "true".into()).is_none(),
                     "duplicate option {arg}"
@@ -430,7 +435,30 @@ fn main() -> Result<()> {
             emit(result?)?;
             closed?;
         }
-        "inspect" | "measure" | "prepare" | "batch" | "open" | "register" => {
+        "merge-partials" => {
+            let (positional, flags) = options(&args[1..])?;
+            ensure!(
+                !positional.is_empty() && flags.is_empty(),
+                "merge-partials requires one or more PARTIAL.json files and no unknown options"
+            );
+            let mut partials = Vec::new();
+            for path in &positional {
+                let doc = read_json(path)?;
+                if let Some(arr) = doc.as_array() {
+                    partials.extend(arr.iter().cloned());
+                } else if doc.get("ok") == Some(&Value::Bool(true)) && doc.get("result").is_some() {
+                    partials.push(doc["result"].clone());
+                } else {
+                    partials.push(doc);
+                }
+            }
+            emit(native_call(
+                &mut session,
+                json!({"op":"merge_partials","partials":partials}),
+                &cancel,
+            )?)?;
+        }
+        "inspect" | "measure" | "carve-partial" | "prepare" | "batch" | "open" | "register" => {
             let (positional, mut flags) = options(&args[1..])?;
             if command == "batch" {
                 ensure!(positional.len() == 1, "batch requires JOB.json");
@@ -441,7 +469,7 @@ fn main() -> Result<()> {
                 ensure!(flags.is_empty(), "unknown batch option");
                 return batch(&mut session, read_json(&positional[0])?, max_rows, &cancel);
             }
-            let count = if matches!(command, "measure" | "prepare") {
+            let count = if matches!(command, "measure" | "carve-partial" | "prepare") {
                 2
             } else {
                 1
@@ -450,10 +478,18 @@ fn main() -> Result<()> {
                 positional.len() == count,
                 "{command} requires {count} positional argument(s); see skarve --help"
             );
+            let mut source_spec = spec(&positional[0])?;
+            if flags.remove("--allow-rotated").is_some() {
+                source_spec["allow_rotated"] = true.into();
+            }
             let mut query = json!({"source":"cli"});
             match command {
-                "measure" => {
-                    query["op"] = "measure_source".into();
+                "measure" | "carve-partial" => {
+                    query["op"] = if command == "carve-partial" {
+                        "carve_partial".into()
+                    } else {
+                        "measure_source".into()
+                    };
                     if positional[1].to_ascii_lowercase().ends_with(".wkb") {
                         let mut bytes = Vec::new();
                         File::open(&positional[1])?
@@ -476,12 +512,25 @@ fn main() -> Result<()> {
                         .remove("--crs")
                         .ok_or_else(|| {
                             anyhow::anyhow!(
-                                "measure requires --crs; CRS is never inferred (pass --reproject to explicitly reproject)"
+                                "{command} requires --crs; CRS is never inferred (pass --reproject to explicitly reproject)"
                             )
                         })?
                         .into();
                     if flags.remove("--reproject").is_some() {
                         query["reproject"] = true.into();
+                    }
+                    if command == "carve-partial"
+                        && let Some(win) = flags.remove("--shard-window")
+                    {
+                        let nums = win
+                            .split(',')
+                            .map(str::parse::<usize>)
+                            .collect::<std::result::Result<Vec<_>, _>>()?;
+                        ensure!(
+                            nums.len() == 4,
+                            "--shard-window requires four comma-separated integers x,y,w,h"
+                        );
+                        query["shard_window"] = json!([nums[0], nums[1], nums[2], nums[3]]);
                     }
                     if let Some(metrics) = flags.remove("--metrics") {
                         ensure!(
@@ -504,23 +553,26 @@ fn main() -> Result<()> {
                             };
                         }
                     }
-                    if let Some(index) = flags.remove("--index") {
-                        query["index"] = index.into();
-                    }
-                    for (flag, field) in [
-                        ("--backend", "backend"),
-                        ("--numerical-policy", "numerical_policy"),
-                        ("--execution-envelope", "execution_envelope"),
-                    ] {
-                        if let Some(value) = flags.remove(flag) {
-                            query[field] = json!(value);
+                    if command == "measure" {
+                        if let Some(index) = flags.remove("--index") {
+                            query["index"] = index.into();
                         }
-                    }
-                    if let Some(value) = flags.remove("--accepted-policies") {
-                        query["accepted_policies"] = json!(value.split(',').collect::<Vec<_>>());
-                    }
-                    if let Some(value) = flags.remove("--backend-options") {
-                        query["backend_options"] = serde_json::from_str(&value)?;
+                        for (flag, field) in [
+                            ("--backend", "backend"),
+                            ("--numerical-policy", "numerical_policy"),
+                            ("--execution-envelope", "execution_envelope"),
+                        ] {
+                            if let Some(value) = flags.remove(flag) {
+                                query[field] = json!(value);
+                            }
+                        }
+                        if let Some(value) = flags.remove("--accepted-policies") {
+                            query["accepted_policies"] =
+                                json!(value.split(',').collect::<Vec<_>>());
+                        }
+                        if let Some(value) = flags.remove("--backend-options") {
+                            query["backend_options"] = serde_json::from_str(&value)?;
+                        }
                     }
                 }
                 "prepare" => {
@@ -547,7 +599,7 @@ fn main() -> Result<()> {
             );
             native_call(
                 &mut session,
-                json!({"op":"register_source","id":"cli","spec":spec(&positional[0])?}),
+                json!({"op":"register_source","id":"cli","spec":source_spec}),
                 &cancel,
             )?;
             let result = native_call(&mut session, query, &cancel);

@@ -1,5 +1,6 @@
 """Skarve native-grid planar raster engine."""
 from skarve.engine import (
+    ArrowCResult,
     Skarve,
     Engine,
     EngineError,
@@ -9,8 +10,9 @@ from skarve.engine import (
     resolve_library,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = [
+    "ArrowCResult",
     "Skarve",
     "Engine",
     "EngineError",

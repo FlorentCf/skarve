@@ -51,6 +51,116 @@ def resolve_library(library=None):
 _LOADED_LIBS: dict[str, ctypes.CDLL] = {}
 _LOADED_LIBS_LOCK = threading.Lock()
 
+SKARVE_MEMORY_MODE_COPY = 0
+SKARVE_MEMORY_MODE_PINNED = 1
+
+_NUMPY_KIND_SIZE_TO_SCALAR = {
+    ("u", 1): 0,  # Byte
+    ("i", 1): 1,  # Int8
+    ("u", 2): 2,  # UInt16
+    ("i", 2): 3,  # Int16
+    ("u", 4): 4,  # UInt32
+    ("i", 4): 5,  # Int32
+    ("f", 4): 6,  # Float32
+    ("f", 8): 7,  # Float64
+}
+
+
+class _SkarveMemoryBandC(ctypes.Structure):
+    _fields_ = [
+        ("data", ctypes.c_void_p),
+        ("data_len", ctypes.c_size_t),
+        ("row_stride_bytes", ctypes.c_size_t),
+        ("mask", ctypes.c_void_p),
+        ("mask_len", ctypes.c_size_t),
+        ("mask_row_stride_bytes", ctypes.c_size_t),
+        ("scalar_type", ctypes.c_uint32),
+        ("has_nodata", ctypes.c_uint32),
+        ("nodata", ctypes.c_double),
+        ("scale", ctypes.c_double),
+        ("offset", ctypes.c_double),
+        ("unit", ctypes.c_char_p),
+        ("description", ctypes.c_char_p),
+    ]
+
+
+class _SkarveMemoryRasterC(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_size_t),
+        ("height", ctypes.c_size_t),
+        ("transform", ctypes.c_double * 6),
+        ("crs", ctypes.c_char_p),
+        ("bands", ctypes.POINTER(_SkarveMemoryBandC)),
+        ("band_count", ctypes.c_size_t),
+        ("mode", ctypes.c_uint32),
+        ("allow_rotated", ctypes.c_uint32),
+    ]
+
+
+_ARROW_RELEASE_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+
+
+class _ArrowSchema(ctypes.Structure):
+    _fields_ = [
+        ("format", ctypes.c_char_p),
+        ("name", ctypes.c_char_p),
+        ("metadata", ctypes.c_void_p),
+        ("flags", ctypes.c_int64),
+        ("n_children", ctypes.c_int64),
+        ("children", ctypes.c_void_p),
+        ("dictionary", ctypes.c_void_p),
+        ("release", _ARROW_RELEASE_CB),
+        ("private_data", ctypes.c_void_p),
+    ]
+
+
+class _ArrowArray(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_int64),
+        ("null_count", ctypes.c_int64),
+        ("offset", ctypes.c_int64),
+        ("n_buffers", ctypes.c_int64),
+        ("n_children", ctypes.c_int64),
+        ("buffers", ctypes.c_void_p),
+        ("children", ctypes.c_void_p),
+        ("dictionary", ctypes.c_void_p),
+        ("release", _ARROW_RELEASE_CB),
+        ("private_data", ctypes.c_void_p),
+    ]
+
+
+def _release_arrow_pair(array: _ArrowArray, schema: _ArrowSchema):
+    if ctypes.cast(array.release, ctypes.c_void_p).value:
+        array.release(ctypes.addressof(array))
+    if ctypes.cast(schema.release, ctypes.c_void_p).value:
+        schema.release(ctypes.addressof(schema))
+
+
+class ArrowCResult:
+    """Zero-dependency holder for an unconsumed Arrow C Data Interface RecordBatch."""
+    def __init__(self, array: _ArrowArray, schema: _ArrowSchema, info: dict):
+        self._array = array
+        self._schema = schema
+        self.info = info
+        self.rows = int(array.length)
+
+    @property
+    def array_address(self) -> int:
+        return ctypes.addressof(self._array)
+
+    @property
+    def schema_address(self) -> int:
+        return ctypes.addressof(self._schema)
+
+    def close(self):
+        _release_arrow_pair(self._array, self._schema)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
 
 def load_library(library=None):
     path = resolve_library(library)
@@ -81,8 +191,9 @@ def load_library(library=None):
 
 class Source:
     """An explicitly owned registered reader; the containing Engine must stay open."""
-    def __init__(self, engine, source_id, metadata):
+    def __init__(self, engine, source_id, metadata, *, _pinned=None):
         self.engine, self.id, self.metadata = engine, source_id, metadata
+        self._pinned = _pinned
         self.closed = False
 
     def _ensure_open(self):
@@ -180,6 +291,27 @@ class Source:
             return crs
         return self.metadata["metadata"]["grid"]["crs"]
 
+    def carve_partial(self, zone, *, bands=None, metrics=None, crs=None, reproject=False,
+                      shard_window=None, **options):
+        """Compute a BLAKE3-authenticated distributed partial accumulator on this source."""
+        self._ensure_open()
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        if reproject and crs is None:
+            raise ValueError("reproject=True requires an explicit crs for the input zone")
+        opts = _carve_options(bands, metrics, None, options)
+        if reproject:
+            opts["reproject"] = True
+        if shard_window is not None:
+            opts["shard_window"] = list(shard_window)
+        return self.engine.call(dict(
+            op="carve_partial",
+            source=self.id,
+            geometry=_normalize_geometry(zone),
+            crs=self._carve_crs(crs),
+            **opts,
+        ))
+
     def prepare(self, index, **options):
         self._ensure_open()
         return self.engine.prepare_source(index, source=self.id, **options)
@@ -209,8 +341,11 @@ class Source:
 
     def close(self):
         if not self.closed:
-            self.engine.close_source(self.id)
-            self.closed = True
+            try:
+                self.engine.close_source(self.id)
+            finally:
+                self._pinned = None
+                self.closed = True
 
     def __enter__(self):
         return self
@@ -416,6 +551,455 @@ class Engine:
             id = f"__skarve_source_{self._source_sequence}"
         return self.open_source(source, id=id)
 
+    def infuse_array(
+        self,
+        array,
+        transform,
+        crs,
+        *,
+        id=None,
+        mask=None,
+        nodata=None,
+        scale=1.0,
+        offset=0.0,
+        unit=None,
+        description="",
+        allow_rotated=False,
+        copy=False,
+    ):
+        """Register a 2D (H, W) or 3D (B, H, W) NumPy array directly as a native WindowSource.
+
+        When ``copy=False`` (default), row-contiguous little-endian arrays are
+        pinned zero-copy with a BLAKE3 immutability guard for the lifetime of
+        the returned ``Source`` handle. Accepts 6-tuple GDAL geotransforms
+        ``(x0, dx, rx, y0, ry, dy)`` or ``rasterio.Affine`` objects.
+        """
+        import numpy as np
+
+        if id is None:
+            self._source_sequence += 1
+            id = f"__skarve_mem_{self._source_sequence}"
+        if hasattr(transform, "to_gdal"):
+            transform = transform.to_gdal()
+        transform_vals = [float(v) for v in transform]
+        if len(transform_vals) != 6:
+            raise ValueError("transform must be a 6-element GDAL geotransform or rasterio.Affine")
+        if not isinstance(crs, str) or not crs.strip():
+            raise ValueError("crs must be a non-empty string")
+        if not isinstance(allow_rotated, bool) or not isinstance(copy, bool):
+            raise TypeError("allow_rotated and copy must be booleans")
+
+        arr = np.asarray(array)
+        if arr.ndim == 2:
+            band_arrays = [arr]
+        elif arr.ndim == 3:
+            band_arrays = [arr[b] for b in range(arr.shape[0])]
+        else:
+            raise ValueError("infuse_array requires a 2D (H, W) or 3D (B, H, W) array")
+        if not (1 <= len(band_arrays) <= 64):
+            raise ValueError("infuse_array supports 1..=64 bands")
+        height, width = int(band_arrays[0].shape[0]), int(band_arrays[0].shape[1])
+        if height <= 0 or width <= 0:
+            raise ValueError("array height and width must be positive")
+
+        scalar_code = _NUMPY_KIND_SIZE_TO_SCALAR.get((arr.dtype.kind, arr.dtype.itemsize))
+        if scalar_code is None:
+            raise TypeError(f"Unsupported NumPy dtype {arr.dtype}; supported: uint8, int8, uint16, int16, uint32, int32, float32, float64")
+
+        mask_bands = None
+        if mask is not None:
+            m_arr = np.asarray(mask, dtype=np.uint8)
+            if m_arr.ndim == 2:
+                if m_arr.shape != (height, width):
+                    raise ValueError(f"2D mask shape {m_arr.shape} must match ({height}, {width})")
+                mask_bands = [m_arr] * len(band_arrays)
+            elif m_arr.ndim == 3:
+                if m_arr.shape != (len(band_arrays), height, width):
+                    raise ValueError(f"3D mask shape {m_arr.shape} must match ({len(band_arrays)}, {height}, {width})")
+                mask_bands = [m_arr[b] for b in range(len(band_arrays))]
+            else:
+                raise ValueError("mask must be 2D (H, W) or 3D (B, H, W)")
+
+        def _per_band(val, count, default):
+            if val is None:
+                return [default] * count
+            if isinstance(val, (list, tuple)) and not isinstance(val, (str, bytes)):
+                if len(val) != count:
+                    raise ValueError(f"per-band sequence length {len(val)} does not match band count {count}")
+                return list(val)
+            return [val] * count
+
+        nodata_list = _per_band(nodata, len(band_arrays), None)
+        scale_list = [float(x) for x in _per_band(scale, len(band_arrays), 1.0)]
+        offset_list = [float(x) for x in _per_band(offset, len(band_arrays), 0.0)]
+        unit_list = _per_band(unit, len(band_arrays), None)
+        desc_list = _per_band(description, len(band_arrays), "")
+
+        pinned_refs = []
+        c_bands = (_SkarveMemoryBandC * len(band_arrays))()
+        for idx, b_arr in enumerate(band_arrays):
+            itemsize = int(b_arr.dtype.itemsize)
+            is_native_le = b_arr.dtype.byteorder in ("<", "|") or (
+                b_arr.dtype.byteorder == "=" and sys.byteorder == "little"
+            )
+            if (
+                not is_native_le
+                or b_arr.strides[1] != itemsize
+                or b_arr.strides[0] < width * itemsize
+            ):
+                b_arr = np.ascontiguousarray(b_arr, dtype=b_arr.dtype.newbyteorder("<"))
+            pinned_refs.append(b_arr)
+            row_stride = int(b_arr.strides[0])
+            accessible_bytes = (height - 1) * row_stride + width * itemsize
+
+            m_ptr = None
+            m_len = 0
+            m_stride = 0
+            if mask_bands is not None:
+                mb = mask_bands[idx]
+                if mb.strides[1] != 1 or mb.strides[0] < width:
+                    mb = np.ascontiguousarray(mb, dtype=np.uint8)
+                pinned_refs.append(mb)
+                m_ptr = int(mb.ctypes.data)
+                m_stride = int(mb.strides[0])
+                m_len = (height - 1) * m_stride + width
+
+            unit_bytes = None if unit_list[idx] is None else str(unit_list[idx]).encode("utf-8")
+            desc_bytes = str(desc_list[idx] or "").encode("utf-8")
+            if unit_bytes is not None:
+                pinned_refs.append(unit_bytes)
+            pinned_refs.append(desc_bytes)
+
+            nd = nodata_list[idx]
+            c_bands[idx] = _SkarveMemoryBandC(
+                data=int(b_arr.ctypes.data),
+                data_len=accessible_bytes,
+                row_stride_bytes=row_stride,
+                mask=m_ptr,
+                mask_len=m_len,
+                mask_row_stride_bytes=m_stride,
+                scalar_type=scalar_code,
+                has_nodata=0 if nd is None else 1,
+                nodata=0.0 if nd is None else float(nd),
+                scale=scale_list[idx],
+                offset=offset_list[idx],
+                unit=unit_bytes,
+                description=desc_bytes,
+            )
+
+        crs_bytes = crs.encode("utf-8")
+        id_bytes = id.encode("utf-8")
+        c_transform = (ctypes.c_double * 6)(*transform_vals)
+        c_raster = _SkarveMemoryRasterC(
+            width=width,
+            height=height,
+            transform=c_transform,
+            crs=crs_bytes,
+            bands=c_bands,
+            band_count=len(band_arrays),
+            mode=SKARVE_MEMORY_MODE_COPY if copy else SKARVE_MEMORY_MODE_PINNED,
+            allow_rotated=1 if allow_rotated else 0,
+        )
+
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            fn = self._lib.re_register_memory_source
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.POINTER(_SkarveMemoryRasterC),
+            ]
+            fn.restype = ctypes.c_void_p
+            pointer = fn(handle, id_bytes, ctypes.byref(c_raster))
+            if not pointer:
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+            if not response["ok"]:
+                raise EngineError(response["error"])
+            return Source(
+                self,
+                id,
+                response["result"],
+                _pinned=None if copy else pinned_refs,
+            )
+        finally:
+            self._guard.release()
+
+    def infuse_xarray(self, data_array, *, id=None, allow_rotated=False, copy=False):
+        """Register an ``xarray.DataArray`` (2D ``(y, x)`` or 3D ``(band, y, x)``) directly in memory."""
+        import numpy as np
+
+        crs_str = None
+        transform = None
+        nodata = None
+
+        rio = getattr(data_array, "rio", None)
+        if rio is not None:
+            try:
+                if rio.crs is not None:
+                    crs_str = str(rio.crs)
+            except Exception:
+                pass
+            try:
+                transform = rio.transform().to_gdal()
+            except Exception:
+                pass
+            try:
+                nodata = rio.nodata
+            except Exception:
+                pass
+
+        attrs = getattr(data_array, "attrs", {}) or {}
+        if crs_str is None:
+            for key in ("crs", "crs_wkt", "spatial_ref"):
+                val = attrs.get(key)
+                if isinstance(val, str) and val.strip():
+                    crs_str = val
+                    break
+        if crs_str is None and hasattr(data_array, "coords") and "spatial_ref" in data_array.coords:
+            sr_attrs = getattr(data_array.coords["spatial_ref"], "attrs", {}) or {}
+            for key in ("crs_wkt", "spatial_ref", "proj4"):
+                val = sr_attrs.get(key)
+                if isinstance(val, str) and val.strip():
+                    crs_str = val
+                    break
+        if crs_str is None:
+            raise ValueError("Could not determine explicit CRS from DataArray (.rio.crs, .attrs['crs'], or coords['spatial_ref'])")
+
+        if nodata is None:
+            for key in ("_FillValue", "nodata", "missing_value"):
+                if key in attrs and attrs[key] is not None:
+                    nodata = float(attrs[key])
+                    break
+
+        if transform is None:
+            dims = list(data_array.dims)
+            if len(dims) not in (2, 3):
+                raise ValueError(f"Expected 2D or 3D DataArray, got dims={dims}")
+            y_dim, x_dim = dims[-2], dims[-1]
+            xs = np.asarray(data_array.coords[x_dim].values, dtype=np.float64)
+            ys = np.asarray(data_array.coords[y_dim].values, dtype=np.float64)
+            if xs.ndim != 1 or ys.ndim != 1 or len(xs) < 1 or len(ys) < 1:
+                raise ValueError("DataArray requires 1D x and y coordinates")
+            dx = float(xs[1] - xs[0]) if len(xs) > 1 else 1.0
+            dy = float(ys[1] - ys[0]) if len(ys) > 1 else -1.0
+            if len(xs) > 2 and not np.allclose(np.diff(xs), dx, rtol=1e-9, atol=abs(dx) * 1e-9):
+                raise ValueError("DataArray x coordinate spacing is non-uniform")
+            if len(ys) > 2 and not np.allclose(np.diff(ys), dy, rtol=1e-9, atol=abs(dy) * 1e-9):
+                raise ValueError("DataArray y coordinate spacing is non-uniform")
+            transform = (float(xs[0]) - 0.5 * dx, dx, 0.0, float(ys[0]) - 0.5 * dy, 0.0, dy)
+
+        scale = float(attrs.get("scale_factor", 1.0))
+        offset = float(attrs.get("add_offset", 0.0))
+        unit = attrs.get("units")
+        return self.infuse_array(
+            data_array.values,
+            transform,
+            crs_str,
+            id=id,
+            nodata=nodata,
+            scale=scale,
+            offset=offset,
+            unit=unit,
+            allow_rotated=allow_rotated,
+            copy=copy,
+        )
+
+    def carve_partial(self, zone, *, source=None, spec=None, bands=None, metrics=None,
+                      crs=None, reproject=False, shard_window=None, **options):
+        """Compute a BLAKE3-authenticated distributed partial accumulator on a source or spec."""
+        if (source is None) == (spec is None):
+            raise ValueError("Provide exactly one of source or spec")
+        if not isinstance(reproject, bool):
+            raise TypeError("reproject must be a bool")
+        opts = _carve_options(bands, metrics, None, options)
+        if reproject:
+            if crs is None:
+                raise ValueError("reproject=True requires an explicit crs")
+            opts["reproject"] = True
+        if crs is not None:
+            opts["crs"] = crs
+        if shard_window is not None:
+            opts["shard_window"] = list(shard_window)
+        req = dict(op="carve_partial", geometry=_normalize_geometry(zone), **opts)
+        if source is not None:
+            req["source"] = source
+        else:
+            req["spec"] = {"location": str(spec)} if isinstance(spec, (str, Path)) else spec
+        return self.call(req)
+
+    def merge_partials(self, partials):
+        """Merge BLAKE3-authenticated distributed partial accumulators with 0.00e+00 bit-exactness."""
+        return self.call(dict(op="merge_partials", partials=list(partials)))
+
+    def cleave_columns(self, job):
+        """Execute a shared-scan batch job and return compact columnar arrays."""
+        return self.call(dict(op="cleave_columns", job=_normalize_job(_cleave_job(job))))
+
+    def cleave_arrow(self, job, *, as_capsule=False):
+        """Execute a shared-scan batch job directly into an Apache Arrow RecordBatch via C Data Interface.
+
+        Returns a ``pyarrow.RecordBatch`` when ``pyarrow`` is installed and
+        ``as_capsule=False``, or an ``ArrowCResult`` holder otherwise.
+        ``job['zones']`` may also be a ``geopandas.GeoDataFrame`` or a
+        ``pyarrow.Array`` of WKB binary geometries!
+        """
+        job_dict = dict(_cleave_job(job))
+        zones = job_dict.get("zones")
+        wkb_pa_array = None
+        custom_zone_ids = None
+
+        # Detect GeoDataFrame / GeoSeries / PyArrow binary array for zero-JSON WKB import!
+        if zones is not None and not isinstance(zones, list):
+            try:
+                import pyarrow as pa
+            except ImportError:
+                pa = None
+            geom_series = getattr(zones, "geometry", None)
+            if geom_series is not None and hasattr(geom_series, "to_wkb") and pa is not None:
+                wkb_values = geom_series.to_wkb()
+                wkb_pa_array = pa.array(wkb_values, type=pa.binary())
+                if hasattr(zones, "columns") and "id" in zones.columns:
+                    custom_zone_ids = [str(v) for v in zones["id"].tolist()]
+                elif hasattr(zones, "index"):
+                    custom_zone_ids = [str(v) for v in zones.index.tolist()]
+                job_dict["zones"] = []
+            elif pa is not None and isinstance(zones, pa.Array):
+                wkb_pa_array = zones
+                job_dict["zones"] = []
+
+        if wkb_pa_array is None:
+            job_dict = _normalize_job(job_dict)
+
+        encoded = json.dumps(job_dict, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if len(encoded) > 64 * 1024 * 1024:
+            raise EngineError("job exceeds 64 MiB")
+
+        out_array = _ArrowArray()
+        out_schema = _ArrowSchema()
+
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            if wkb_pa_array is not None:
+                in_array = _ArrowArray()
+                in_schema = _ArrowSchema()
+                wkb_pa_array._export_to_c(ctypes.addressof(in_array), ctypes.addressof(in_schema))
+                try:
+                    fn = self._lib.re_cleave_arrow_wkb
+                    fn.argtypes = [
+                        ctypes.c_void_p,
+                        ctypes.c_char_p,
+                        ctypes.POINTER(_ArrowArray),
+                        ctypes.POINTER(_ArrowSchema),
+                        ctypes.c_char_p,
+                        ctypes.POINTER(_ArrowArray),
+                        ctypes.POINTER(_ArrowSchema),
+                    ]
+                    fn.restype = ctypes.c_void_p
+                    pointer = fn(
+                        handle,
+                        encoded,
+                        ctypes.byref(in_array),
+                        ctypes.byref(in_schema),
+                        b"z",
+                        ctypes.byref(out_array),
+                        ctypes.byref(out_schema),
+                    )
+                finally:
+                    _release_arrow_pair(in_array, in_schema)
+            else:
+                fn = self._lib.re_cleave_arrow
+                fn.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.POINTER(_ArrowArray),
+                    ctypes.POINTER(_ArrowSchema),
+                ]
+                fn.restype = ctypes.c_void_p
+                pointer = fn(handle, encoded, ctypes.byref(out_array), ctypes.byref(out_schema))
+
+            if not pointer:
+                _release_arrow_pair(out_array, out_schema)
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+            if not response["ok"]:
+                _release_arrow_pair(out_array, out_schema)
+                raise EngineError(response["error"])
+        finally:
+            self._guard.release()
+
+        if as_capsule:
+            return ArrowCResult(out_array, out_schema, response["result"])
+        try:
+            import pyarrow as pa
+        except ImportError:
+            return ArrowCResult(out_array, out_schema, response["result"])
+
+        try:
+            batch = pa.RecordBatch._import_from_c(
+                ctypes.addressof(out_array), ctypes.addressof(out_schema)
+            )
+        except Exception:
+            _release_arrow_pair(out_array, out_schema)
+            raise
+
+        if custom_zone_ids is not None and batch.num_rows > 0:
+            # Map generated "z0".."z{k-1}" back to caller's GeoDataFrame IDs
+            raw_ids = batch.column("zone_id").to_pylist()
+            mapped = pa.array([custom_zone_ids[int(s[1:])] for s in raw_ids], type=pa.string())
+            col_idx = batch.schema.get_field_index("zone_id")
+            cols = [mapped if i == col_idx else batch.column(i) for i in range(batch.num_columns)]
+            batch = pa.RecordBatch.from_arrays(cols, schema=batch.schema)
+        return batch
+
+    def cleave_dataframe(self, job, *, backend="auto"):
+        """Execute a shared-scan batch job and return a ``pandas.DataFrame`` or ``polars.DataFrame``."""
+        if backend not in ("auto", "pandas", "polars"):
+            raise ValueError("backend must be 'auto', 'pandas', or 'polars'")
+        batch = self.cleave_arrow(job)
+        if not isinstance(batch, ArrowCResult):
+            if backend == "polars":
+                import polars as pl
+                return pl.from_arrow(batch)
+            if backend == "pandas":
+                return batch.to_pandas()
+            try:
+                return batch.to_pandas()
+            except ImportError:
+                import polars as pl
+                return pl.from_arrow(batch)
+        # Fallback when pyarrow is not installed: construct DataFrame from cleave_columns
+        batch.close()
+        cols = self.cleave_columns(job)["columns"]
+        if backend == "polars":
+            import polars as pl
+            return pl.DataFrame(cols)
+        if backend == "pandas":
+            import pandas as pd
+            return pd.DataFrame(cols)
+        try:
+            import pandas as pd
+            return pd.DataFrame(cols)
+        except ImportError:
+            import polars as pl
+            return pl.DataFrame(cols)
+
     def inspect_source(self, source="source"):
         return self.call(dict(op="source_info", source=source))
 
@@ -588,13 +1172,18 @@ def _carve_options(bands, metrics, backend, options):
 
 
 def _cleave_job(job):
-    if "metrics" not in job:
+    if "metrics" not in job and "bands" not in job:
         return job
     job = dict(job)
     options = dict(job.get("options", {}))
-    if "statistics" in options:
-        raise TypeError("Use metrics or options.statistics, not both")
-    options["statistics"] = job.pop("metrics")
+    if "metrics" in job:
+        if "statistics" in options:
+            raise TypeError("Use metrics or options.statistics, not both")
+        options["statistics"] = job.pop("metrics")
+    if "bands" in job:
+        if "bands" in options:
+            raise TypeError("Use bands or options.bands, not both")
+        options["bands"] = job.pop("bands")
     job["options"] = options
     return job
 

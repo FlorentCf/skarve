@@ -74,7 +74,7 @@ impl Prepared {
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
     pub bands: Vec<usize>,
@@ -111,6 +111,45 @@ impl Options {
     }
     pub fn summaries_eligible(&self) -> bool {
         self.histogram_edges.is_none() && self.weight_band.is_none() && !self.has_new_reducers()
+    }
+    /// Eligible for Spatial Interval Order-Statistic Summary Pruning on SKV / `.rsi`:
+    /// unweighted `median` and/or `quantiles` (optionally combined with `sum`/`support`/`mean`/`min`/`max`/`count`)
+    /// when no explicit per-pixel `quantile_max_samples` ceiling is enforced.
+    pub fn summaries_order_stat_eligible(&self) -> bool {
+        self.histogram_edges.is_none()
+            && self.weight_band.is_none()
+            && self.quantile_max_samples.is_none()
+            && self.needs_unweighted_quantiles()
+            && ![
+                "variance",
+                "stddev",
+                "weighted_variance",
+                "weighted_stddev",
+                "categories",
+                "majority",
+                "variety",
+                "weighted_median",
+                "weighted_quantiles",
+            ]
+            .iter()
+            .any(|s| self.wants_new(s))
+    }
+    pub fn target_unweighted_probabilities(&self) -> Vec<f64> {
+        let mut probs = Vec::new();
+        if self.wants_new("median") {
+            probs.push(0.5);
+        }
+        if self.wants_new("quantiles") {
+            if let Some(qs) = &self.quantiles {
+                for &p in qs {
+                    if !probs.iter().any(|&q| q == p) {
+                        probs.push(p);
+                    }
+                }
+            }
+        }
+        probs.sort_by(f64::total_cmp);
+        probs
     }
     pub fn needs_unweighted_quantiles(&self) -> bool {
         self.wants_new("median") || self.wants_new("quantiles")
@@ -347,24 +386,24 @@ pub(crate) struct NumericBand {
 
 #[doc(hidden)]
 pub struct Acc {
-    sum: Sum,
-    valid: Sum,
-    count: usize,
-    min: f64,
-    max: f64,
-    hist: Vec<Sum>,
-    under: Sum,
-    over: Sum,
-    weighted: Sum,
-    weights: Sum,
-    weighted_valid: Sum,
-    reduce_sum: bool,
-    reduce_min: bool,
-    reduce_max: bool,
-    reduce_weighted: bool,
-    reduce_weights: bool,
-    extensions: Option<crate::reducers::Reducers>,
-    merge_key: Arc<str>,
+    pub(crate) sum: Sum,
+    pub(crate) valid: Sum,
+    pub(crate) count: usize,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) hist: Vec<Sum>,
+    pub(crate) under: Sum,
+    pub(crate) over: Sum,
+    pub(crate) weighted: Sum,
+    pub(crate) weights: Sum,
+    pub(crate) weighted_valid: Sum,
+    pub(crate) reduce_sum: bool,
+    pub(crate) reduce_min: bool,
+    pub(crate) reduce_max: bool,
+    pub(crate) reduce_weighted: bool,
+    pub(crate) reduce_weights: bool,
+    pub(crate) extensions: Option<crate::reducers::Reducers>,
+    pub(crate) merge_key: Arc<str>,
 }
 impl Acc {
     /// Retained state for one output band and polygon, including rare states.
@@ -401,9 +440,12 @@ impl Acc {
     pub(crate) fn new(bins: usize, options: &Options) -> Self {
         Self::new_shared(bins, options, Arc::from(options.reducer_identity()))
     }
-    /// Batch callers serialize the immutable reducer identity once per slice.
-    /// Pointer sharing changes allocation only; merge still compares contents.
+    /// Batch and parallel callers serialize the immutable reducer identity once.
+    /// Pointer sharing changes allocation only; merge still falls back to content comparison.
     pub(crate) fn new_shared(bins: usize, options: &Options, merge_key: Arc<str>) -> Self {
+        let extensions = options
+            .has_new_reducers()
+            .then(|| crate::reducers::Reducers::new_with_identity(options, merge_key.clone()));
         Self {
             sum: Sum::default(),
             valid: Sum::default(),
@@ -421,9 +463,7 @@ impl Acc {
             reduce_max: options.needs_max(),
             reduce_weighted: options.needs_weighted_sum(),
             reduce_weights: options.needs_weight_sum(),
-            extensions: options
-                .has_new_reducers()
-                .then(|| crate::reducers::Reducers::new(options)),
+            extensions,
             merge_key,
         }
     }
@@ -595,7 +635,8 @@ impl Acc {
     /// The job owns source/geometry identity and exactly-once task accounting.
     pub(crate) fn merge_acc(&mut self, rhs: Self) -> Result<()> {
         ensure!(
-            self.merge_key == rhs.merge_key && self.hist.len() == rhs.hist.len(),
+            (Arc::ptr_eq(&self.merge_key, &rhs.merge_key) || self.merge_key == rhs.merge_key)
+                && self.hist.len() == rhs.hist.len(),
             "accumulator configurations differ"
         );
         match (&mut self.extensions, rhs.extensions) {

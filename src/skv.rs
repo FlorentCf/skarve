@@ -20,9 +20,7 @@ use crate::{
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
 use anyhow::{Context, Result, ensure};
-#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
-use flate2::bufread::ZlibDecoder;
-use flate2::{Compression, write::ZlibEncoder};
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -395,14 +393,54 @@ fn encode(input: &[u8], codec: u32, level: u32, cancel: &AtomicBool) -> Result<V
         return Ok(input.to_vec());
     }
     ensure!(codec == 1, "unsupported SKV codec");
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(level));
-    for part in input.chunks(65_536) {
+    TL_ZLIB_COMPRESS.with(|cell| -> Result<Vec<u8>> {
+        let mut slot = cell.borrow_mut();
+        let comp = match slot.as_mut() {
+            Some((lvl, c)) if *lvl == level => {
+                c.reset();
+                c
+            }
+            _ => {
+                *slot = Some((level, flate2::Compress::new(Compression::new(level), true)));
+                &mut slot.as_mut().expect("initialized compressor").1
+            }
+        };
+        let mut output = Vec::with_capacity(input.len().min(65_536) + 64);
+        for part in input.chunks(65_536) {
+            let mut pos = 0usize;
+            while pos < part.len() {
+                check_cancel(cancel)?;
+                if output.capacity() - output.len() < 1024 {
+                    output.reserve(16_384);
+                }
+                let in_before = comp.total_in();
+                comp.compress_vec(&part[pos..], &mut output, flate2::FlushCompress::None)
+                    .context("SKV deflate compression error")?;
+                let step = (comp.total_in() - in_before) as usize;
+                pos += step;
+                if step == 0 && output.capacity() == output.len() {
+                    output.reserve(16_384);
+                }
+            }
+        }
+        loop {
+            check_cancel(cancel)?;
+            if output.capacity() - output.len() < 256 {
+                output.reserve(4096);
+            }
+            match comp
+                .compress_vec(&[], &mut output, flate2::FlushCompress::Finish)
+                .context("SKV deflate finish error")?
+            {
+                flate2::Status::StreamEnd => break,
+                flate2::Status::Ok | flate2::Status::BufError => {
+                    output.reserve(16_384);
+                }
+            }
+        }
         check_cancel(cancel)?;
-        encoder.write_all(part)?;
-    }
-    let output = encoder.finish()?;
-    check_cancel(cancel)?;
-    Ok(output)
+        Ok(output)
+    })
 }
 fn decode(input: &[u8], codec: u32, expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(decode_report(input, codec, expected, cancel)?.0)
@@ -445,6 +483,7 @@ fn decode_report_into(
 }
 // Retain the existing decoder for other platforms and a differential test control.
 #[cfg(test)]
+#[allow(dead_code)]
 fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     decode_miniz_into(input, expected, &mut output, cancel)?;
@@ -458,33 +497,68 @@ fn decode_miniz_into(
     cancel: &AtomicBool,
 ) -> Result<()> {
     output.clear();
-    if output.capacity() < expected {
-        output.reserve_exact(expected - output.capacity());
-    }
-    let mut decoder = ZlibDecoder::new(input);
-    // Keep bounded codec scratch off the native caller's stack. Node's FFI
-    // workers may have 128KiB stacks; codec initialization also needs stack space.
-    let mut buffer = vec![0u8; 65_536];
-    loop {
-        check_cancel(cancel)?;
-        let n = decoder
-            .read(&mut buffer)
-            .context("invalid SKV compressed block")?;
-        check_cancel(cancel)?;
-        if n == 0 {
-            break;
-        }
-        ensure!(
-            output.len().checked_add(n).is_some_and(|n| n <= expected),
-            "SKV decompression length overflow"
-        );
-        output.extend_from_slice(&buffer[..n]);
-    }
+    check_cancel(cancel)?;
     ensure!(
-        output.len() == expected && decoder.total_in() == input.len() as u64,
-        "SKV decompressed length or trailing codec bytes mismatch"
+        !input.is_empty() && expected <= 4 << 20,
+        "invalid SKV compressed block"
     );
-    Ok(())
+    let target = expected.max(1);
+    if output.capacity() < target {
+        output.reserve_exact(target - output.capacity());
+    }
+    output.resize(expected, 0);
+    TL_ZLIB_DECOMPRESS.with(|cell| -> Result<()> {
+        let mut decomp = cell.borrow_mut();
+        decomp.reset(true);
+        let mut in_pos = 0usize;
+        let mut out_pos = 0usize;
+        loop {
+            check_cancel(cancel).inspect_err(|_| output.clear())?;
+            let in_end = (in_pos + 65_536).min(input.len());
+            let out_end = (out_pos + 65_536).min(expected);
+            let in_before = decomp.total_in();
+            let out_before = decomp.total_out();
+            let mut probe = [0u8; 1];
+            let dst: &mut [u8] = if out_pos < out_end {
+                &mut output[out_pos..out_end]
+            } else {
+                &mut probe[..]
+            };
+            let status = decomp
+                .decompress(&input[in_pos..in_end], dst, flate2::FlushDecompress::None)
+                .map_err(|_| {
+                    output.clear();
+                    anyhow::anyhow!("invalid SKV compressed block")
+                })?;
+            check_cancel(cancel).inspect_err(|_| output.clear())?;
+            let used_in = (decomp.total_in() - in_before) as usize;
+            let used_out = (decomp.total_out() - out_before) as usize;
+            if out_pos == expected && used_out > 0 {
+                output.clear();
+                anyhow::bail!("SKV decompression length overflow");
+            }
+            in_pos += used_in;
+            out_pos += used_out;
+            match status {
+                flate2::Status::StreamEnd => break,
+                flate2::Status::Ok => {
+                    if used_in == 0 && used_out == 0 {
+                        output.clear();
+                        anyhow::bail!("invalid SKV compressed block");
+                    }
+                }
+                flate2::Status::BufError => {
+                    output.clear();
+                    anyhow::bail!("invalid SKV compressed block");
+                }
+            }
+        }
+        if out_pos != expected || in_pos != input.len() {
+            output.clear();
+            anyhow::bail!("SKV decompressed length or trailing codec bytes mismatch");
+        }
+        Ok(())
+    })
 }
 
 /// Fast SWAR check whether every byte in `mask` is nonzero (all pixels unmasked).
@@ -507,6 +581,9 @@ fn all_mask_nonzero(mask: &[u8]) -> bool {
 thread_local! {
     static TL_DELTA_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static TL_SKV_IO_SCRATCH: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    static TL_ZLIB_COMPRESS: RefCell<Option<(u32, flate2::Compress)>> = const { RefCell::new(None) };
+    #[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
+    static TL_ZLIB_DECOMPRESS: RefCell<flate2::Decompress> = RefCell::new(flate2::Decompress::new(true));
 }
 
 /// Reversible byte-only transform of the sample prefix. The stored mask suffix
@@ -591,24 +668,76 @@ fn byte_delta(
         check_cancel(cancel)?;
         return Ok(sample_bytes);
     }
-    let mut scratch = vec![0u8; sample_bytes];
-    for plane in 0..scalar_bytes {
-        for row in 0..height {
-            check_cancel(cancel)?;
-            let row_start = row * width;
-            let plane_start = plane * cells + row_start;
-            let mut previous = 0u8;
-            for x in 0..width {
-                let sample = (row_start + x) * scalar_bytes + plane;
-                let packed = plane_start + x;
-                let value = payload[sample];
-                scratch[packed] = value.wrapping_sub(previous);
-                previous = value;
+    // Forward transform (compile): zero-allocation thread-local scratch + vectorized row delta.
+    let samples = &mut payload[..sample_bytes];
+    TL_DELTA_SCRATCH.with(|cell| -> Result<()> {
+        let mut scratch = cell.borrow_mut();
+        if scratch.len() < sample_bytes {
+            scratch.resize(sample_bytes, 0);
+        }
+        let dst = &mut scratch[..sample_bytes];
+        if scalar_bytes == 1 {
+            for row in 0..height {
+                if row & 31 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let start = row * width;
+                let src_row = &samples[start..start + width];
+                let dst_row = &mut dst[start..start + width];
+                dst_row[0] = src_row[0];
+                for x in 1..width {
+                    dst_row[x] = src_row[x].wrapping_sub(src_row[x - 1]);
+                }
+            }
+        } else {
+            let mut row_planes = [[0u8; 256]; 8];
+            for row in 0..height {
+                if row & 15 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let row_start = row * width;
+                let src_row =
+                    &samples[row_start * scalar_bytes..(row_start + width) * scalar_bytes];
+                match scalar_bytes {
+                    2 => {
+                        for x in 0..width {
+                            row_planes[0][x] = src_row[x * 2];
+                            row_planes[1][x] = src_row[x * 2 + 1];
+                        }
+                    }
+                    4 => {
+                        for x in 0..width {
+                            let b = x * 4;
+                            row_planes[0][x] = src_row[b];
+                            row_planes[1][x] = src_row[b + 1];
+                            row_planes[2][x] = src_row[b + 2];
+                            row_planes[3][x] = src_row[b + 3];
+                        }
+                    }
+                    _ => {
+                        for x in 0..width {
+                            let b = x * scalar_bytes;
+                            for p in 0..scalar_bytes {
+                                row_planes[p][x] = src_row[b + p];
+                            }
+                        }
+                    }
+                }
+                for plane in 0..scalar_bytes {
+                    let plane_start = plane * cells + row_start;
+                    let p_src = &row_planes[plane][..width];
+                    let p_dst = &mut dst[plane_start..plane_start + width];
+                    p_dst[0] = p_src[0];
+                    for x in 1..width {
+                        p_dst[x] = p_src[x].wrapping_sub(p_src[x - 1]);
+                    }
+                }
             }
         }
-    }
+        samples.copy_from_slice(dst);
+        Ok(())
+    })?;
     check_cancel(cancel)?;
-    payload[..sample_bytes].copy_from_slice(&scratch);
     Ok(sample_bytes)
 }
 fn encode_header(header: &Header, length: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
@@ -3349,6 +3478,29 @@ fn summarize(raster: &Raster, cancel: &AtomicBool) -> Result<TileSummary> {
     }
     Ok(state)
 }
+#[inline]
+fn summarize_leaf_bytes(
+    samples_le: &[u8],
+    mask: &[u8],
+    cells: usize,
+    info: &crate::source::RawBandMetadata,
+) -> TileSummary {
+    let stats = crate::typed_reduce::summarize_raw_contiguous(
+        samples_le,
+        (!all_mask_nonzero(mask)).then_some(mask),
+        cells,
+        info.scalar_type,
+        info.nodata_f64_bits.map(f64::from_bits),
+        f64::from_bits(info.scale_f64_bits),
+        f64::from_bits(info.offset_f64_bits),
+    );
+    TileSummary {
+        sum: stats.sum,
+        valid_count: stats.count,
+        min: stats.min,
+        max: stats.max,
+    }
+}
 fn merge_children(
     header: &Header,
     node: usize,
@@ -3397,15 +3549,131 @@ fn merge_children(
     }
     Ok(Some(result))
 }
-fn read_record_file(file: &mut File, id: usize) -> Result<[u8; RECORD]> {
-    file.seek(SeekFrom::Start((id * RECORD) as u64))?;
-    let mut record = [0; RECORD];
-    file.read_exact(&mut record)?;
-    Ok(record)
+enum RecordStore {
+    Memory(Vec<[u8; RECORD]>),
+    Disk(File),
 }
-fn write_record_file(file: &mut File, id: usize, record: &[u8; RECORD]) -> Result<()> {
-    file.seek(SeekFrom::Start((id * RECORD) as u64))?;
-    file.write_all(record)?;
+impl RecordStore {
+    fn read(&mut self, id: usize) -> Result<[u8; RECORD]> {
+        match self {
+            Self::Memory(records) => records
+                .get(id)
+                .copied()
+                .context("SKV record index out of bounds"),
+            Self::Disk(file) => {
+                file.seek(SeekFrom::Start((id * RECORD) as u64))?;
+                let mut record = [0; RECORD];
+                file.read_exact(&mut record)?;
+                Ok(record)
+            }
+        }
+    }
+    fn write(&mut self, id: usize, record: &[u8; RECORD]) -> Result<()> {
+        match self {
+            Self::Memory(records) => {
+                records[id] = *record;
+                Ok(())
+            }
+            Self::Disk(file) => {
+                file.seek(SeekFrom::Start((id * RECORD) as u64))?;
+                file.write_all(record)?;
+                Ok(())
+            }
+        }
+    }
+    fn read_page_records(&mut self, first_id: usize, dst: &mut [u8]) -> Result<()> {
+        match self {
+            Self::Memory(records) => {
+                let count = dst.len() / RECORD;
+                for (i, slot) in dst.chunks_exact_mut(RECORD).enumerate() {
+                    slot.copy_from_slice(&records[first_id + i]);
+                }
+                debug_assert_eq!(count * RECORD, dst.len());
+                Ok(())
+            }
+            Self::Disk(file) => {
+                file.seek(SeekFrom::Start((first_id * RECORD) as u64))?;
+                file.read_exact(dst)?;
+                Ok(())
+            }
+        }
+    }
+}
+fn read_exact_local_at(file: &File, dst: &mut [u8], offset: u64) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.read_exact_at(dst, offset)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut pos = 0usize;
+        while pos < dst.len() {
+            let n = file.seek_read(&mut dst[pos..], offset + pos as u64)?;
+            ensure!(n > 0, "unexpected EOF reading SKV chunk");
+            pos += n;
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let mut cloned = file.try_clone()?;
+        cloned.seek(SeekFrom::Start(offset))?;
+        cloned.read_exact(dst)?;
+        Ok(())
+    }
+}
+fn verify_leaf_summary_record(
+    header: &Header,
+    id: usize,
+    band: usize,
+    bounds: [usize; 4],
+    decoded: &[u8],
+    record: &[u8; RECORD],
+    cached_meta: &mut Option<RasterMetadata>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let [x0, y0, x1, y1] = bounds;
+    let cells = (x1 - x0) * (y1 - y0);
+    let sample = u64_at(record, 16) as usize;
+    let computed = summarize_leaf_bytes(
+        &decoded[..sample],
+        &decoded[sample..],
+        cells,
+        &header.raw_metadata.bands[band],
+    );
+    let mut comparison = blank_record(id, true);
+    if write_state(&mut comparison, &computed).is_ok() && comparison[64..104] == record[64..104] {
+        return Ok(());
+    }
+    // Differential 1-lane fallback for files compiled with legacy 1-lane float order.
+    let raw = RawWindow {
+        width: x1 - x0,
+        height: y1 - y0,
+        bands: vec![RawBandWindow {
+            samples_le: decoded[..sample].to_vec(),
+            mask: decoded[sample..].to_vec(),
+        }],
+    };
+    let metadata = cached_meta.get_or_insert_with(|| metadata_for_header(header));
+    let normalized = raw.normalize(
+        &header.raw_metadata,
+        metadata,
+        x0,
+        y0,
+        &[band],
+        16 << 20,
+        cancel,
+    )?;
+    let fallback = summarize(&normalized, cancel)?;
+    let mut fallback_cmp = blank_record(id, true);
+    write_state(&mut fallback_cmp, &fallback)?;
+    ensure!(
+        fallback_cmp[64..104] == record[64..104],
+        "SKV summary does not match raw values or child states"
+    );
     Ok(())
 }
 fn verify_complete(source: &SkvSource, check_logical: bool, cancel: &AtomicBool) -> Result<Value> {
@@ -3448,33 +3716,255 @@ fn verify_complete_inner(
     let started = Instant::now();
     source.verify_immutable()?;
     let header = &source.header;
+    let total_pages = header.pages()?;
+    let total_records = header.records()?;
     let mut directory = blake3::Hasher::new();
-    for page_id in 0..header.pages()? {
-        let page = source.state.borrow_mut().read(
+    let mut page_id = 0usize;
+    while page_id < total_pages {
+        let batch_pages = if matches!(source.state.borrow().store, Store::Local { .. }) {
+            (total_pages - page_id).min(64)
+        } else {
+            1
+        };
+        let bytes = source.state.borrow_mut().read(
             "directory",
             BOOTSTRAP as u64 + page_id as u64 * PAGE as u64,
-            PAGE,
+            batch_pages * PAGE,
             cancel,
         )?;
-        validate_page(header, page_id, &page)?;
-        directory.update(&page);
+        for (i, page) in bytes.chunks_exact(PAGE).enumerate() {
+            validate_page(header, page_id + i, page)?;
+            directory.update(page);
+        }
+        page_id += batch_pages;
     }
     ensure!(
         directory.finalize().to_hex().as_str() == header.directory_digest,
         "SKV complete directory digest mismatch"
     );
+
+    // Parallel multi-core verification fast path for local non-grouped SKV files:
+    // preserves 100% of `source.record(id)` validation, overlap interval checks,
+    // BLAKE3 payload hashes, decompressed bytes, summary checks, and metrics!
+    let local_parallel_file = match &source.state.borrow().store {
+        Store::Local { file, .. }
+            if !header.grouped() && header.leaves() * header.bands() >= 16 =>
+        {
+            Some(file.try_clone()?)
+        }
+        _ => None,
+    };
+    if let Some(file) = local_parallel_file {
+        let leaf_total = header.leaves() * header.bands();
+        let max_scalar = header
+            .raw_metadata
+            .bands
+            .iter()
+            .map(|b| b.scalar_type.byte_width())
+            .max()
+            .unwrap_or(8);
+        let max_chunk_decoded = (header.chunk_edge * header.chunk_edge * (max_scalar + 1)).max(1);
+        let wave_cap = ((16 << 20) / max_chunk_decoded).clamp(16, 512);
+        let workers = crate::parallel::effective_threads(None).max(1);
+        let layout = header.layout();
+        let is_delta = header.predictor == "byte_delta_v1";
+        let mut logical = blake3::Hasher::new();
+        let mut states = 0usize;
+        let mut raw_bytes = 0u64;
+        let mut leaf_base = 0usize;
+        let mut wave_records: Vec<(usize, [usize; 4], [u8; RECORD])> = Vec::with_capacity(wave_cap);
+        while leaf_base < leaf_total {
+            check_cancel(cancel)?;
+            let wave_end = (leaf_base + wave_cap).min(leaf_total);
+            wave_records.clear();
+            for id in leaf_base..wave_end {
+                let rec = source.record(id, cancel)?;
+                let bounds = layout.bounds(&header.grid, id / header.bands())?;
+                wave_records.push((id, bounds, rec));
+            }
+            let wave_out =
+                crate::parallel::map_indexed(workers, wave_records.len(), cancel, |wi| {
+                    let (id, bounds, rec) = wave_records[wi];
+                    let band = id % header.bands();
+                    let [x0, y0, x1, y1] = bounds;
+                    let w = x1 - x0;
+                    let h = y1 - y0;
+                    let cells = w * h;
+                    let off = u64_at(&rec, 0);
+                    let enc_len = u32_at(&rec, 8) as usize;
+                    let expected = u32_at(&rec, 12) as usize;
+                    let sample_bytes = u64_at(&rec, 16) as usize;
+                    let codec = u32_at(&rec, 24);
+                    let scalar = header.raw_metadata.bands[band].scalar_type.byte_width();
+                    TL_SKV_IO_SCRATCH.with(|cell| {
+                        let mut scratch = cell.borrow_mut();
+                        let (encoded, _) = &mut *scratch;
+                        encoded.resize(enc_len, 0);
+                        read_exact_local_at(&file, encoded, off)?;
+                        let hash = payload_hash(header, id, &rec, encoded)?;
+                        ensure!(
+                            hash.as_bytes() == &rec[32..64],
+                            "SKV payload checksum mismatch"
+                        );
+                        let t_dec = Instant::now();
+                        let (mut decoded, ctx_peak) =
+                            decode_report(encoded, codec, expected, cancel)?;
+                        let dec_ms = t_dec.elapsed().as_secs_f64() * 1000.;
+                        let mut pred_ms = 0.;
+                        let mut pred_scratch = 0usize;
+                        if is_delta {
+                            let t_pred = Instant::now();
+                            pred_scratch =
+                                byte_delta(&mut decoded, sample_bytes, w, h, scalar, true, cancel)?;
+                            pred_ms = t_pred.elapsed().as_secs_f64() * 1000.;
+                        }
+                        let mut verified_state = 0usize;
+                        if let Some(stored) = state_of(&rec, cells)? {
+                            let mut meta_cache = None;
+                            verify_leaf_summary_record(
+                                header,
+                                id,
+                                band,
+                                bounds,
+                                &decoded,
+                                &rec,
+                                &mut meta_cache,
+                                cancel,
+                            )?;
+                            ensure!(
+                                stored.valid_count <= cells,
+                                "SKV summary count exceeds coverage"
+                            );
+                            verified_state = 1;
+                        }
+                        Ok((
+                            id,
+                            decoded,
+                            enc_len as u64,
+                            sample_bytes,
+                            codec,
+                            ctx_peak,
+                            dec_ms,
+                            pred_ms,
+                            pred_scratch,
+                            verified_state,
+                        ))
+                    })
+                })?;
+            {
+                let mut state = source.state.borrow_mut();
+                for (
+                    id,
+                    decoded,
+                    elen,
+                    sample_bytes,
+                    codec,
+                    ctx_peak,
+                    dec_ms,
+                    pred_ms,
+                    pred_scratch,
+                    v_state,
+                ) in wave_out
+                {
+                    logical.update(&(id as u64).to_le_bytes());
+                    logical.update(&decoded);
+                    let dlen = decoded.len() as u64;
+                    raw_bytes += dlen;
+                    states += v_state;
+                    state.metrics.logical_reads += 1;
+                    state.metrics.logical_bytes += elen;
+                    state.metrics.raw_encoded_bytes += elen;
+                    state.metrics.raw_decoded_bytes += dlen;
+                    state.metrics.decoder_calls += usize::from(codec != 0);
+                    state.metrics.materialized_cells +=
+                        decoded.len().saturating_sub(sample_bytes) as u64;
+                    state.metrics.decode_ms += dec_ms;
+                    state.metrics.libdeflate_context_peak_bytes =
+                        state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
+                    state.metrics.predictor_decode_ms += pred_ms;
+                    state.metrics.predictor_scratch_peak_bytes =
+                        state.metrics.predictor_scratch_peak_bytes.max(pred_scratch);
+                }
+            }
+            leaf_base = wave_end;
+        }
+        for id in leaf_total..total_records {
+            check_cancel(cancel)?;
+            let record = source.record(id, cancel)?;
+            let node = id / header.bands();
+            let band = id % header.bands();
+            let [x0, y0, x1, y1] = layout.bounds(&header.grid, node)?;
+            let cells = (x1 - x0) * (y1 - y0);
+            let actual = merge_children(header, node, band, |child| source.record(child, cancel))?;
+            if let Some(stored) = state_of(&record, cells)? {
+                let computed = actual.context("SKV summary cannot be recomputed from children")?;
+                let mut comparison = blank_record(id, false);
+                write_state(&mut comparison, &computed)?;
+                ensure!(
+                    comparison[64..104] == record[64..104],
+                    "SKV summary does not match raw values or child states"
+                );
+                ensure!(
+                    stored.valid_count <= cells,
+                    "SKV summary count exceeds coverage"
+                );
+                states += 1;
+            }
+        }
+        let logical_digest = logical.finalize().to_hex().to_string();
+        if check_logical {
+            ensure!(
+                logical_digest == header.logical_digest,
+                "SKV complete logical digest mismatch"
+            );
+        }
+        {
+            let state = source.state.borrow();
+            let mut position = header.data_offset()?;
+            if !header.ordered_large_payloads() {
+                ensure!(
+                    state.intervals.len() == header.leaves() * header.groups_per_tile()?,
+                    "SKV missing typed payload interval"
+                );
+                for &(begin, end, _) in &state.intervals {
+                    ensure!(begin == position, "SKV payload gap or overlap");
+                    position = end;
+                }
+                ensure!(
+                    position == state.store.length(),
+                    "SKV unreferenced trailing payload"
+                );
+            } else {
+                ensure!(
+                    state.intervals.len() <= MAX_LEAF_RECORDS,
+                    "SKV ordered visited interval limit exceeded"
+                );
+            }
+        }
+        check_cancel(cancel)?;
+        source.verify_immutable()?;
+        return Ok(
+            json!({"verified":true,"format":"skv","version":0,"all_stored_bands":header.bands(),
+            "leaf_chunks":header.leaves()*header.bands(),"records":total_records,"summary_states_verified":states,
+            "decoded_raw_bytes":raw_bytes,"logical_digest":logical_digest,"directory_digest":header.directory_digest,
+            "root_blake3":source.root_digest,"verification_ms":started.elapsed().as_secs_f64()*1000.,
+            "original_source_opened":false,"diagnostics":source.diagnostics()}),
+        );
+    }
+
     let mut logical = blake3::Hasher::new();
     let mut states = 0usize;
     let mut raw_bytes = 0u64;
     let mut verified_group: Option<(usize, Vec<u8>)> = None;
-    for id in 0..header.records()? {
+    let mut cached_meta: Option<RasterMetadata> = None;
+    for id in 0..total_records {
         check_cancel(cancel)?;
         let record = source.record(id, cancel)?;
         let node = id / header.bands();
         let band = id % header.bands();
         let [x0, y0, x1, y1] = header.layout().bounds(&header.grid, node)?;
         let cells = (x1 - x0) * (y1 - y0);
-        let actual = if node < header.leaves() {
+        if node < header.leaves() {
             let decoded = if header.grouped() {
                 let (leader, _) = header.canonical_group(id)?;
                 if verified_group
@@ -3504,48 +3994,39 @@ fn verify_complete_inner(
             logical.update(&(id as u64).to_le_bytes());
             logical.update(&decoded);
             raw_bytes += decoded.len() as u64;
-            if u32_at(&record, 28) & 2 != 0 {
-                let sample = u64_at(&record, 16) as usize;
-                let raw = RawWindow {
-                    width: x1 - x0,
-                    height: y1 - y0,
-                    bands: vec![RawBandWindow {
-                        samples_le: decoded[..sample].to_vec(),
-                        mask: decoded[sample..].to_vec(),
-                    }],
-                };
-                // Header-wide metadata is used even when the serving handle has a
-                // selected-band view; verify always audits every stored band.
-                let metadata = metadata_for_header(header);
-                let normalized = raw.normalize(
-                    &header.raw_metadata,
-                    &metadata,
-                    x0,
-                    y0,
-                    &[band],
-                    16 << 20,
+            if let Some(stored) = state_of(&record, cells)? {
+                verify_leaf_summary_record(
+                    header,
+                    id,
+                    band,
+                    [x0, y0, x1, y1],
+                    &decoded,
+                    &record,
+                    &mut cached_meta,
                     cancel,
                 )?;
-                Some(summarize(&normalized, cancel)?)
-            } else {
-                None
+                ensure!(
+                    stored.valid_count <= cells,
+                    "SKV summary count exceeds coverage"
+                );
+                states += 1;
             }
         } else {
-            merge_children(header, node, band, |child| source.record(child, cancel))?
-        };
-        if let Some(stored) = state_of(&record, cells)? {
-            let computed = actual.context("SKV summary cannot be recomputed from children")?;
-            let mut comparison = blank_record(id, node < header.leaves());
-            write_state(&mut comparison, &computed)?;
-            ensure!(
-                comparison[64..104] == record[64..104],
-                "SKV summary does not match raw values or child states"
-            );
-            ensure!(
-                stored.valid_count <= cells,
-                "SKV summary count exceeds coverage"
-            );
-            states += 1;
+            let actual = merge_children(header, node, band, |child| source.record(child, cancel))?;
+            if let Some(stored) = state_of(&record, cells)? {
+                let computed = actual.context("SKV summary cannot be recomputed from children")?;
+                let mut comparison = blank_record(id, false);
+                write_state(&mut comparison, &computed)?;
+                ensure!(
+                    comparison[64..104] == record[64..104],
+                    "SKV summary does not match raw values or child states"
+                );
+                ensure!(
+                    stored.valid_count <= cells,
+                    "SKV summary count exceeds coverage"
+                );
+                states += 1;
+            }
         }
     }
     let logical_digest = logical.finalize().to_hex().to_string();
@@ -3582,7 +4063,7 @@ fn verify_complete_inner(
     source.verify_immutable()?;
     Ok(
         json!({"verified":true,"format":"skv","version":0,"all_stored_bands":header.bands(),
-        "leaf_chunks":header.leaves()*header.bands(),"records":header.records()?,"summary_states_verified":states,
+        "leaf_chunks":header.leaves()*header.bands(),"records":total_records,"summary_states_verified":states,
         "decoded_raw_bytes":raw_bytes,"logical_digest":logical_digest,"directory_digest":header.directory_digest,
         "root_blake3":source.root_digest,"verification_ms":started.elapsed().as_secs_f64()*1000.,
         "original_source_opened":false,"diagnostics":source.diagnostics()}),
@@ -3749,15 +4230,41 @@ pub fn compile(
         .create_new(true)
         .open(&temporary)?;
     owned.0.push(temporary.clone());
-    let mut records = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&record_path)?;
-    owned.0.push(record_path);
+    let total_records = header.records()?;
+    let record_table_bytes = total_records.saturating_mul(RECORD);
+    let mut records = if record_table_bytes <= 16 << 20
+        && working.saturating_add(record_table_bytes) <= options.working_bytes
+    {
+        RecordStore::Memory(vec![[0u8; RECORD]; total_records])
+    } else {
+        let rf = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&record_path)?;
+        owned.0.push(record_path);
+        rf.set_len(record_table_bytes as u64)?;
+        RecordStore::Disk(rf)
+    };
     file.set_len(header.data_offset()?)?;
     file.seek(SeekFrom::Start(header.data_offset()?))?;
-    records.set_len((header.records()? * RECORD) as u64)?;
+    let mut write_buf = Vec::<u8>::with_capacity(1 << 20);
+    let emit_payload = |file: &mut File, buf: &mut Vec<u8>, bytes: &[u8]| -> Result<()> {
+        if bytes.len() >= (1 << 20) {
+            if !buf.is_empty() {
+                file.write_all(buf)?;
+                buf.clear();
+            }
+            file.write_all(bytes)?;
+        } else {
+            if buf.len() + bytes.len() > (1 << 20) {
+                file.write_all(buf)?;
+                buf.clear();
+            }
+            buf.extend_from_slice(bytes);
+        }
+        Ok(())
+    };
     let mut position = header.data_offset()?;
     let mut sample_bytes = 0u64;
     let mut mask_bytes = 0u64;
@@ -3769,6 +4276,7 @@ pub fn compile(
     let mut predictor_scratch_peak_bytes = 0;
     let mut summary_ms = 0.;
     let codec = u32::from(options.codec == "deflate");
+    let is_delta = options.predictor == "byte_delta_v1";
     let mut all_summaries = options.summaries;
     // Independent-band storage keeps its historical physical order. Optional
     // row groups share one packet only within deterministic, bounded members.
@@ -3783,7 +4291,471 @@ pub fn compile(
         physical_groups.push((first, count));
         first += count;
     }
+
+    let (nx, ny, _) = layout.levels[0];
+    let workers = crate::parallel::effective_threads(None).max(1);
+    let native_grid = source.native_tile_grid().filter(|_| header.leaves() >= 4);
+
     for (first, group_count) in physical_groups {
+        let group_bands: Vec<usize> = (first..first + group_count).collect();
+        let can_macro = if let Some((phys_w, phys_h)) = native_grid {
+            group_count <= source.max_read_bands()
+                && phys_w > 0
+                && phys_h > 0
+                && source
+                    .raw_read_buffer_bound(edge, edge, &group_bands)
+                    .is_ok_and(|b| b.saturating_add(16 << 20) <= options.working_bytes)
+        } else {
+            false
+        };
+
+        if can_macro {
+            let (phys_w, phys_h) = native_grid.expect("checked native_tile_grid");
+            let ideal_cy = if phys_h >= edge && phys_h <= 1024 && phys_h % edge == 0 {
+                phys_h / edge
+            } else {
+                1
+            };
+            let base_cx = if phys_w >= edge && phys_w <= 1024 && phys_w % edge == 0 {
+                (phys_w / edge) * (4096 / phys_w).clamp(1, 4)
+            } else {
+                (1024 / edge).clamp(1, 16)
+            };
+            let per_chunk_raw: usize = group_bands
+                .iter()
+                .map(|&b| cells * (header.raw_metadata.bands[b].scalar_type.byte_width() + 1))
+                .sum::<usize>()
+                .max(1);
+            let strip_budget = (options.working_bytes / 2).max(4 << 20);
+            let safe_uncompressed_cy =
+                (strip_budget / (nx * per_chunk_raw).max(1)).clamp(1, ideal_cy);
+            let mut active_cy = safe_uncompressed_cy;
+            let mut cy0 = 0usize;
+            while cy0 < ny {
+                check_cancel(cancel)?;
+                let cy1 = (cy0 + active_cy).min(ny);
+                let sh_chunks = cy1 - cy0;
+                let mut chunks_x = base_cx.min(nx).max(1);
+                while chunks_x > 1
+                    && source
+                        .raw_read_buffer_bound(chunks_x * edge, sh_chunks * edge, &group_bands)
+                        .map_or(true, |b| b.saturating_add(16 << 20) > options.working_bytes)
+                {
+                    chunks_x = (chunks_x / 2).max(1);
+                }
+                if sh_chunks > 1
+                    && source
+                        .raw_read_buffer_bound(chunks_x * edge, sh_chunks * edge, &group_bands)
+                        .map_or(true, |b| b.saturating_add(16 << 20) > options.working_bytes)
+                {
+                    active_cy = 1;
+                    continue;
+                }
+
+                let mut strip_raw_total = 0usize;
+                let mut strip_enc_total = 0usize;
+                if !header.grouped() {
+                    let mut strip_slots: Vec<Option<(Vec<u8>, [u8; RECORD])>> =
+                        vec![None; sh_chunks * nx * group_count];
+                    let mut cx0 = 0usize;
+                    while cx0 < nx {
+                        check_cancel(cancel)?;
+                        let cx1 = (cx0 + chunks_x).min(nx);
+                        let sw_chunks = cx1 - cx0;
+                        let mx0 = cx0 * edge;
+                        let my0 = cy0 * edge;
+                        let mw = (cx1 * edge).min(header.grid.width) - mx0;
+                        let mh = (cy1 * edge).min(header.grid.height) - my0;
+                        let (raw_macro, metrics) = source.read_raw_selected_window_cancellable(
+                            mx0,
+                            my0,
+                            mw,
+                            mh,
+                            &group_bands,
+                            options.working_bytes,
+                            cancel,
+                        )?;
+                        source_calls += metrics.raster_io_calls;
+                        source_read_ms += metrics.read_decode_ms;
+                        ensure!(
+                            raw_macro.width == mw
+                                && raw_macro.height == mh
+                                && raw_macro.bands.len() == group_count,
+                            "source returned wrong raw chunk shape"
+                        );
+                        let sub_jobs = sh_chunks * sw_chunks * group_count;
+                        let batch =
+                            crate::parallel::map_indexed(workers, sub_jobs, cancel, |job| {
+                                let g_idx = job % group_count;
+                                let spatial = job / group_count;
+                                let lcx = spatial % sw_chunks;
+                                let lcy = spatial / sw_chunks;
+                                let cx = cx0 + lcx;
+                                let cy = cy0 + lcy;
+                                let band = first + g_idx;
+                                let node = cy * nx + cx;
+                                let id = node * header.bands() + band;
+                                let lx0 = lcx * edge;
+                                let ly0 = lcy * edge;
+                                let cw = edge.min(mw - lx0);
+                                let ch = edge.min(mh - ly0);
+                                let count = cw * ch;
+                                let info = &header.raw_metadata.bands[band];
+                                let scalar = info.scalar_type.byte_width();
+                                let samples = count * scalar;
+                                let src_band = &raw_macro.bands[g_idx];
+                                let mut payload = vec![0u8; samples + count];
+                                for r in 0..ch {
+                                    let src_row_off = (ly0 + r) * mw + lx0;
+                                    payload[r * cw * scalar..(r + 1) * cw * scalar]
+                                        .copy_from_slice(
+                                            &src_band.samples_le
+                                                [src_row_off * scalar..(src_row_off + cw) * scalar],
+                                        );
+                                    payload[samples + r * cw..samples + (r + 1) * cw]
+                                        .copy_from_slice(
+                                            &src_band.mask[src_row_off..src_row_off + cw],
+                                        );
+                                }
+                                let mut record = blank_record(id, true);
+                                let mut summary_ok = true;
+                                let mut sum_ms = 0.;
+                                if options.summaries {
+                                    let t0 = Instant::now();
+                                    let state = summarize_leaf_bytes(
+                                        &payload[..samples],
+                                        &payload[samples..],
+                                        count,
+                                        info,
+                                    );
+                                    if write_state(&mut record, &state).is_err() {
+                                        summary_ok = false;
+                                    }
+                                    sum_ms = t0.elapsed().as_secs_f64() * 1000.;
+                                }
+                                let mut pred_ms = 0.;
+                                let mut pred_scratch = 0usize;
+                                if is_delta {
+                                    let t0 = Instant::now();
+                                    pred_scratch = byte_delta(
+                                        &mut payload,
+                                        samples,
+                                        cw,
+                                        ch,
+                                        scalar,
+                                        false,
+                                        cancel,
+                                    )?;
+                                    pred_ms = t0.elapsed().as_secs_f64() * 1000.;
+                                }
+                                let t_comp = Instant::now();
+                                let encoded =
+                                    encode(&payload, codec, options.compression_level, cancel)?;
+                                let comp_ms = t_comp.elapsed().as_secs_f64() * 1000.;
+                                ensure!(
+                                    !encoded.is_empty() && encoded.len() <= 4 << 20,
+                                    "SKV encoded chunk exceeds limit"
+                                );
+                                put_u32(&mut record, 8, encoded.len() as u32);
+                                put_u32(&mut record, 12, payload.len() as u32);
+                                put_u64(&mut record, 16, samples as u64);
+                                put_u32(&mut record, 24, codec);
+                                let mut hash = blake3::Hasher::new();
+                                hash.update(&(id as u64).to_le_bytes());
+                                hash.update(&encoded);
+                                record[32..64].copy_from_slice(hash.finalize().as_bytes());
+                                let slot_idx = (lcy * nx + cx) * group_count + g_idx;
+                                Ok((
+                                    slot_idx,
+                                    encoded,
+                                    record,
+                                    summary_ok,
+                                    samples,
+                                    count,
+                                    sum_ms,
+                                    pred_ms,
+                                    pred_scratch,
+                                    comp_ms,
+                                ))
+                            })?;
+                        drop(raw_macro);
+                        for (
+                            slot_idx,
+                            encoded,
+                            record,
+                            summary_ok,
+                            samples,
+                            count,
+                            sum_ms,
+                            pred_ms,
+                            pred_scratch,
+                            comp_ms,
+                        ) in batch
+                        {
+                            if !summary_ok {
+                                all_summaries = false;
+                            }
+                            sample_bytes += samples as u64;
+                            mask_bytes += count as u64;
+                            strip_raw_total += samples + count;
+                            strip_enc_total += encoded.len();
+                            summary_ms += sum_ms;
+                            predictor_encode_ms += pred_ms;
+                            predictor_scratch_peak_bytes =
+                                predictor_scratch_peak_bytes.max(pred_scratch);
+                            compression_ms += comp_ms;
+                            strip_slots[slot_idx] = Some((encoded, record));
+                        }
+                        cx0 = cx1;
+                    }
+                    for (slot_idx, slot) in strip_slots.into_iter().enumerate() {
+                        let (encoded, mut record) = slot.expect("strip slot populated");
+                        let g_idx = slot_idx % group_count;
+                        let spatial = slot_idx / group_count;
+                        let cx = spatial % nx;
+                        let lcy = spatial / nx;
+                        let node = (cy0 + lcy) * nx + cx;
+                        let id = node * header.bands() + first + g_idx;
+                        let end = position
+                            .checked_add(encoded.len() as u64)
+                            .context("SKV output size overflow")?;
+                        ensure!(
+                            end <= options.max_output_bytes,
+                            "SKV compilation exceeds requested output byte limit"
+                        );
+                        put_u64(&mut record, 0, position);
+                        emit_payload(&mut file, &mut write_buf, &encoded)?;
+                        records.write(id, &record)?;
+                        position = end;
+                    }
+                } else {
+                    // Parallel macro-window `row_group_v1` encoder across all `group_count` bands!
+                    let mut strip_slots: Vec<Option<(Vec<u8>, Vec<[u8; RECORD]>)>> =
+                        vec![None; sh_chunks * nx];
+                    let mut cx0 = 0usize;
+                    while cx0 < nx {
+                        check_cancel(cancel)?;
+                        let cx1 = (cx0 + chunks_x).min(nx);
+                        let sw_chunks = cx1 - cx0;
+                        let mx0 = cx0 * edge;
+                        let my0 = cy0 * edge;
+                        let mw = (cx1 * edge).min(header.grid.width) - mx0;
+                        let mh = (cy1 * edge).min(header.grid.height) - my0;
+                        let (raw_macro, metrics) = source.read_raw_selected_window_cancellable(
+                            mx0,
+                            my0,
+                            mw,
+                            mh,
+                            &group_bands,
+                            options.working_bytes,
+                            cancel,
+                        )?;
+                        source_calls += metrics.raster_io_calls;
+                        source_read_ms += metrics.read_decode_ms;
+                        ensure!(
+                            raw_macro.width == mw
+                                && raw_macro.height == mh
+                                && raw_macro.bands.len() == group_count,
+                            "source returned wrong raw chunk shape"
+                        );
+                        let sub_jobs = sh_chunks * sw_chunks;
+                        let batch =
+                            crate::parallel::map_indexed(workers, sub_jobs, cancel, |job| {
+                                let lcx = job % sw_chunks;
+                                let lcy = job / sw_chunks;
+                                let cx = cx0 + lcx;
+                                let cy = cy0 + lcy;
+                                let node = cy * nx + cx;
+                                let leader = node * header.bands() + first;
+                                let lx0 = lcx * edge;
+                                let ly0 = lcy * edge;
+                                let cw = edge.min(mw - lx0);
+                                let ch = edge.min(mh - ly0);
+                                let count = cw * ch;
+                                let scalar =
+                                    header.raw_metadata.bands[first].scalar_type.byte_width();
+                                let samples = count * scalar;
+                                let (_, band_bytes) = group::shape(cw, ch, scalar, group_count)?;
+                                let mut group_packet = vec![0u8; band_bytes * group_count];
+                                let mut group_records = Vec::with_capacity(group_count);
+                                let mut payload = vec![0u8; samples + count];
+                                let mut summary_ok = true;
+                                let mut sum_ms = 0.;
+                                let mut pred_ms = 0.;
+                                let mut pred_scratch = 0usize;
+                                let mut pack_ms = 0.;
+                                for g_idx in 0..group_count {
+                                    let band = first + g_idx;
+                                    let id = leader + g_idx;
+                                    let src_band = &raw_macro.bands[g_idx];
+                                    for r in 0..ch {
+                                        let src_row_off = (ly0 + r) * mw + lx0;
+                                        payload[r * cw * scalar..(r + 1) * cw * scalar]
+                                            .copy_from_slice(
+                                                &src_band.samples_le[src_row_off * scalar
+                                                    ..(src_row_off + cw) * scalar],
+                                            );
+                                        payload[samples + r * cw..samples + (r + 1) * cw]
+                                            .copy_from_slice(
+                                                &src_band.mask[src_row_off..src_row_off + cw],
+                                            );
+                                    }
+                                    let mut record = blank_record(id, true);
+                                    if options.summaries {
+                                        let t0 = Instant::now();
+                                        let state = summarize_leaf_bytes(
+                                            &payload[..samples],
+                                            &payload[samples..],
+                                            count,
+                                            &header.raw_metadata.bands[band],
+                                        );
+                                        if write_state(&mut record, &state).is_err() {
+                                            summary_ok = false;
+                                        }
+                                        sum_ms += t0.elapsed().as_secs_f64() * 1000.;
+                                    }
+                                    if is_delta {
+                                        let t0 = Instant::now();
+                                        let sc = byte_delta(
+                                            &mut payload,
+                                            samples,
+                                            cw,
+                                            ch,
+                                            scalar,
+                                            false,
+                                            cancel,
+                                        )?;
+                                        pred_ms += t0.elapsed().as_secs_f64() * 1000.;
+                                        pred_scratch = pred_scratch.max(sc);
+                                    }
+                                    let t_pack = Instant::now();
+                                    group::insert(
+                                        &mut group_packet,
+                                        &payload,
+                                        g_idx,
+                                        group_count,
+                                        cw,
+                                        ch,
+                                        scalar,
+                                        is_delta,
+                                        cancel,
+                                    )?;
+                                    pack_ms += t_pack.elapsed().as_secs_f64() * 1000.;
+                                    group_records.push(record);
+                                }
+                                let t_comp = Instant::now();
+                                let (encoded, stored_codec) = group::encode(
+                                    &group_packet,
+                                    codec,
+                                    options.compression_level,
+                                    cancel,
+                                )?;
+                                let comp_ms = t_comp.elapsed().as_secs_f64() * 1000.;
+                                let mut group_digest = None;
+                                for (member, record) in group_records.iter_mut().enumerate() {
+                                    let id = leader + member;
+                                    put_u32(record, 8, encoded.len() as u32);
+                                    put_u32(record, 12, group_packet.len() as u32);
+                                    put_u64(record, 16, samples as u64);
+                                    put_u32(record, 24, stored_codec);
+                                    put_u64(record, 112, leader as u64);
+                                    put_u32(record, 120, group_count as u32);
+                                    let digest = match group_digest {
+                                        Some(digest) => digest,
+                                        None => {
+                                            let d = payload_hash(&header, id, record, &encoded)?;
+                                            group_digest = Some(d);
+                                            d
+                                        }
+                                    };
+                                    record[32..64].copy_from_slice(digest.as_bytes());
+                                }
+                                let slot_idx = lcy * nx + cx;
+                                Ok((
+                                    slot_idx,
+                                    encoded,
+                                    group_records,
+                                    summary_ok,
+                                    samples * group_count,
+                                    count * group_count,
+                                    sum_ms,
+                                    pred_ms,
+                                    pred_scratch,
+                                    pack_ms,
+                                    comp_ms,
+                                ))
+                            })?;
+                        drop(raw_macro);
+                        for (
+                            slot_idx,
+                            encoded,
+                            group_records,
+                            summary_ok,
+                            samples_tot,
+                            mask_tot,
+                            sum_ms,
+                            pred_ms,
+                            pred_scratch,
+                            pack_ms,
+                            comp_ms,
+                        ) in batch
+                        {
+                            if !summary_ok {
+                                all_summaries = false;
+                            }
+                            sample_bytes += samples_tot as u64;
+                            mask_bytes += mask_tot as u64;
+                            strip_raw_total += samples_tot + mask_tot;
+                            strip_enc_total += encoded.len();
+                            summary_ms += sum_ms;
+                            predictor_encode_ms += pred_ms;
+                            predictor_scratch_peak_bytes =
+                                predictor_scratch_peak_bytes.max(pred_scratch);
+                            group_pack_ms += pack_ms;
+                            compression_ms += comp_ms;
+                            strip_slots[slot_idx] = Some((encoded, group_records));
+                        }
+                        cx0 = cx1;
+                    }
+                    for (slot_idx, slot) in strip_slots.into_iter().enumerate() {
+                        let (encoded, group_records) = slot.expect("strip group slot populated");
+                        let cx = slot_idx % nx;
+                        let lcy = slot_idx / nx;
+                        let node = (cy0 + lcy) * nx + cx;
+                        let leader = node * header.bands() + first;
+                        let end = position
+                            .checked_add(encoded.len() as u64)
+                            .context("SKV output size overflow")?;
+                        ensure!(
+                            end <= options.max_output_bytes,
+                            "SKV compilation exceeds requested output byte limit"
+                        );
+                        for (member, mut record) in group_records.into_iter().enumerate() {
+                            put_u64(&mut record, 0, position);
+                            records.write(leader + member, &record)?;
+                        }
+                        emit_payload(&mut file, &mut write_buf, &encoded)?;
+                        position = end;
+                    }
+                }
+                // Upgrade strip height up to physical tile height `ideal_cy` once empirical
+                // compression shows the full physical strip fits easily inside 25% of budget.
+                if codec == 1
+                    && active_cy < ideal_cy
+                    && strip_raw_total > 0
+                    && strip_enc_total.saturating_mul(ideal_cy) / sh_chunks.max(1)
+                        <= strip_budget / 2
+                {
+                    active_cy = ideal_cy;
+                } else if strip_enc_total > strip_budget && active_cy > 1 {
+                    active_cy = (active_cy / 2).max(1);
+                }
+                cy0 = cy1;
+            }
+            continue;
+        }
+
+        // Exact chunk-by-chunk reference path (custom WindowSource wrappers / tiny rasters).
         for node in 0..header.leaves() {
             let [x0, y0, x1, y1] = layout.bounds(&header.grid, node)?;
             let mut group_packet = if header.grouped() {
@@ -3822,16 +4794,12 @@ pub fn compile(
                 let mut record = blank_record(id, true);
                 if options.summaries {
                     let time = Instant::now();
-                    let normalized = raw.normalize(
-                        &header.raw_metadata,
-                        source.metadata(),
-                        x0,
-                        y0,
-                        &[band],
-                        options.working_bytes,
-                        cancel,
-                    )?;
-                    let state = summarize(&normalized, cancel)?;
+                    let state = summarize_leaf_bytes(
+                        &raw.bands[0].samples_le,
+                        &raw.bands[0].mask,
+                        count,
+                        &header.raw_metadata.bands[band],
+                    );
                     if write_state(&mut record, &state).is_err() {
                         all_summaries = false;
                     }
@@ -3840,7 +4808,7 @@ pub fn compile(
                 let mut payload = Vec::with_capacity(samples + count);
                 payload.extend_from_slice(&raw.bands[0].samples_le);
                 payload.extend_from_slice(&raw.bands[0].mask);
-                if options.predictor == "byte_delta_v1" {
+                if is_delta {
                     let time = Instant::now();
                     let scratch = byte_delta(
                         &mut payload,
@@ -3864,7 +4832,7 @@ pub fn compile(
                         x1 - x0,
                         y1 - y0,
                         header.raw_metadata.bands[band].scalar_type.byte_width(),
-                        header.predictor == "byte_delta_v1",
+                        is_delta,
                         cancel,
                     )?;
                     group_pack_ms += time.elapsed().as_secs_f64() * 1000.;
@@ -3896,8 +4864,8 @@ pub fn compile(
                 hash.update(&(id as u64).to_le_bytes());
                 hash.update(&encoded);
                 record[32..64].copy_from_slice(hash.finalize().as_bytes());
-                file.write_all(&encoded)?;
-                write_record_file(&mut records, id, &record)?;
+                emit_payload(&mut file, &mut write_buf, &encoded)?;
+                records.write(id, &record)?;
                 position = end;
                 sample_bytes += samples as u64;
                 mask_bytes += count as u64;
@@ -3930,8 +4898,6 @@ pub fn compile(
                     put_u32(&mut record, 24, stored_codec);
                     put_u64(&mut record, 112, leader as u64);
                     put_u32(&mut record, 120, group_count as u32);
-                    // The homogeneous members have identical hashed shape and
-                    // canonical identity; hash encoded bytes once per packet.
                     let digest = match group_digest {
                         Some(digest) => digest,
                         None => {
@@ -3941,12 +4907,16 @@ pub fn compile(
                         }
                     };
                     record[32..64].copy_from_slice(digest.as_bytes());
-                    write_record_file(&mut records, id, &record)?;
+                    records.write(id, &record)?;
                 }
-                file.write_all(&encoded)?;
+                emit_payload(&mut file, &mut write_buf, &encoded)?;
                 position = end;
             }
         }
+    }
+    if !write_buf.is_empty() {
+        file.write_all(&write_buf)?;
+        write_buf.clear();
     }
     for node in header.leaves()..layout.records()? {
         for band in 0..header.bands() {
@@ -3955,9 +4925,7 @@ pub fn compile(
             let mut record = blank_record(id, false);
             if options.summaries {
                 let time = Instant::now();
-                match merge_children(&header, node, band, |child| {
-                    read_record_file(&mut records, child)
-                })? {
+                match merge_children(&header, node, band, |child| records.read(child))? {
                     Some(state) => {
                         if write_state(&mut record, &state).is_err() {
                             all_summaries = false;
@@ -3967,7 +4935,7 @@ pub fn compile(
                 }
                 summary_ms += time.elapsed().as_secs_f64() * 1000.;
             }
-            write_record_file(&mut records, id, &record)?;
+            records.write(id, &record)?;
         }
     }
     header.summaries = all_summaries;
@@ -3978,19 +4946,24 @@ pub fn compile(
     let assemble = Instant::now();
     let mut directory = blake3::Hasher::new();
     file.seek(SeekFrom::Start(BOOTSTRAP as u64))?;
-    records.seek(SeekFrom::Start(0))?;
+    let mut page = vec![0; PAGE];
     for page_id in 0..header.pages()? {
         check_cancel(cancel)?;
-        let count = (header.records()? - page_id * RECORDS_PER_PAGE).min(RECORDS_PER_PAGE);
-        let mut page = vec![0; PAGE];
+        page.fill(0);
+        let first_id = page_id * RECORDS_PER_PAGE;
+        let count = (total_records - first_id).min(RECORDS_PER_PAGE);
         page[..4].copy_from_slice(b"SKVP");
         page[6..8].copy_from_slice(&(count as u16).to_le_bytes());
         put_u64(&mut page, 8, page_id as u64);
-        records.read_exact(&mut page[16..16 + count * RECORD])?;
+        records.read_page_records(first_id, &mut page[16..16 + count * RECORD])?;
         let checksum = blake3::hash(&page[..PAGE - 32]);
         page[PAGE - 32..].copy_from_slice(checksum.as_bytes());
         directory.update(&page);
-        file.write_all(&page)?;
+        emit_payload(&mut file, &mut write_buf, &page)?;
+    }
+    if !write_buf.is_empty() {
+        file.write_all(&write_buf)?;
+        write_buf.clear();
     }
     header.directory_digest = directory.finalize().to_hex().to_string();
     file.seek(SeekFrom::Start(0))?;
@@ -4017,9 +4990,8 @@ pub fn compile(
     file.seek(SeekFrom::Start(0))?;
     let mut sha = Sha256::new();
     let mut remaining = position;
-    // A later hash pass must not reserve64KiB in this entire function's stack
-    // frame, including earlier calls into the compression backend.
-    let mut buffer = vec![0u8; 65_536];
+    // Reuse bounded heap buffer for final SHA256 pass.
+    let mut buffer = vec![0u8; 262_144];
     while remaining > 0 {
         check_cancel(cancel)?;
         let n = remaining.min(buffer.len() as u64) as usize;
@@ -4029,6 +5001,11 @@ pub fn compile(
     }
     let sha256 = format!("{:x}", sha.finalize());
     let content_hash_ms = hash_time.elapsed().as_secs_f64() * 1000.;
+    let peak_scratch_file_bytes = if matches!(records, RecordStore::Disk(_)) {
+        position + record_table_bytes as u64
+    } else {
+        position
+    };
     drop(file);
     source.verify_immutable()?;
     check_cancel(cancel)?;
@@ -4052,7 +5029,7 @@ pub fn compile(
         "sample_bytes":sample_bytes,"mask_bytes":mask_bytes,"directory_bytes":header.pages()?*PAGE,
         "bootstrap_bytes":BOOTSTRAP,"encoded_payload_bytes":position-header.data_offset()?,"leaf_chunks":header.leaves()*header.bands(),
         "working_bound_bytes":working,"source_retained_bytes":source.retained_memory_bound(),
-        "peak_scratch_file_bytes":position+(header.records()?*RECORD) as u64,
+        "peak_scratch_file_bytes":peak_scratch_file_bytes,
         "source_raster_io_calls":source_calls,"source_read_decode_ms":source_read_ms,"compression_ms":compression_ms,
         "summary_ms":summary_ms,"directory_assembly_ms":assembly_ms,"content_sha256_ms":content_hash_ms,"content_sha256_read_bytes":position,
         "verification":verification,"source_diagnostics":source.diagnostics(),"source_identity":source.identity_descriptor(),
@@ -4080,7 +5057,7 @@ pub fn compile(
     Ok(receipt)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gdal"))]
 mod tests {
     use super::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};

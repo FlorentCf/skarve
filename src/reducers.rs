@@ -263,6 +263,106 @@ impl Moments {
         }
         self.sample(value, effective)
     }
+    pub(crate) fn add_constant_unit_run(&mut self, value: f64, count: u64) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        ensure!(value.is_finite(), "invalid moment input");
+        if self.exact.is_some() || count > (1u64 << 53) {
+            return self.merge_exact(&ExactMoments {
+                weight: BigRational::from_integer(BigInt::from(count)),
+                mean: rational(value),
+                m2: BigRational::zero(),
+            });
+        }
+        let w = count as f64;
+        let scale = power_scale(w);
+        let mut state = Self {
+            scale,
+            mean: Mean { hi: value, lo: 0. },
+            ..Self::default()
+        };
+        state.weight.add(w / scale);
+        self.merge(&state)
+    }
+
+    /// Vectorizable 2-pass compensated block accumulation for unit-weight (`fraction == 1.0`)
+    /// interior spans, eliminating per-pixel `fdiv` and `fsqrt` in `merge_float` while falling
+    /// back to exact per-sample accumulation near subnormal/overflow boundaries.
+    pub(crate) fn add_unit_slice(&mut self, values: &[f64]) -> Result<()> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        if values.len() < 8 || self.exact.is_some() {
+            for &v in values {
+                self.sample(v, 1.0)?;
+            }
+            return Ok(());
+        }
+        let mut vmin = f64::INFINITY;
+        let mut vmax = f64::NEG_INFINITY;
+        let mut s = Sum::default();
+        for &v in values {
+            if !v.is_finite() {
+                anyhow::bail!("invalid moment input");
+            }
+            vmin = vmin.min(v);
+            vmax = vmax.max(v);
+            s.add(v);
+        }
+        if vmin == vmax {
+            return self.add_constant_unit_run(vmin, values.len() as u64);
+        }
+        let spread = vmax - vmin;
+        // Guard against extreme exponents where (v - mean)^2 could underflow to subnormal
+        // (< 1e-145^2) or overflow (> 1e145^2); delegate those rare cases to sample().
+        if !spread.is_finite() || spread < 1e-140 || vmax.abs() > 1e140 || vmin.abs() > 1e140 {
+            for &v in values {
+                self.sample(v, 1.0)?;
+            }
+            return Ok(());
+        }
+        let n = values.len() as f64;
+        let sp = s.parts();
+        let mean_hi = sp[0] / n;
+        let rem = sp[0].mul_add(-1.0, mean_hi * n); // -(sp[0] - mean_hi * n) -> careful sign:
+        let _ = rem;
+        let residual = (sp[0] - mean_hi * n) + sp[1];
+        let mean_lo = residual / n;
+        let (m_hi, m_lo) = two_sum(mean_hi, mean_lo);
+        let block_mean = Mean { hi: m_hi, lo: m_lo };
+        let mut m2 = Sum::default();
+        let mut c_err = Sum::default();
+        for &v in values {
+            let d = (v - m_hi) - m_lo;
+            c_err.add(d);
+            m2.add(d * d);
+        }
+        // Two-pass correction: sum((x_i - mu_hat)^2) - (sum(x_i - mu_hat))^2 / n
+        let corr = (c_err.value() * c_err.value()) / n;
+        if corr > 0.0 && corr < m2.value() {
+            m2.add(-corr);
+        }
+        if !m2.value().is_finite() || m2.value() <= 0.0 || m2.value().is_subnormal() {
+            for &v in values {
+                self.sample(v, 1.0)?;
+            }
+            return Ok(());
+        }
+        let scale = power_scale(n);
+        let mut w_sum = Sum::default();
+        w_sum.add(n / scale);
+        let m2_scaled = scaled_sum(m2, 1.0 / scale)?;
+        let block = Self {
+            scale,
+            weight: w_sum,
+            mean: block_mean,
+            m2: m2_scaled,
+            exact: None,
+        };
+        self.merge(&block)
+    }
+
     fn sample(&mut self, value: f64, weight: f64) -> Result<()> {
         ensure!(
             value.is_finite() && weight.is_finite() && weight >= 0.,
@@ -394,16 +494,28 @@ impl Moments {
     }
 }
 
-/// Exact integer mass in units of 2^-1074 for binary64 coverage fractions.
-/// Unlike comparing rounded totals, this preserves arbitrarily close ties.
+/// Exact integer mass in units of 1 (`whole` interior cells) plus 2^-1074 (`frac`
+/// boundary fractional cells). Separating `whole: u128` eliminates heap `BigUint`
+/// allocation on every interior span pixel while remaining bit-exact.
 #[derive(Clone, Default)]
-struct CoverageMass(BigUint);
+pub(crate) struct CoverageMass {
+    pub(crate) whole: u128,
+    pub(crate) frac: BigUint,
+}
 impl CoverageMass {
+    #[inline]
     fn add(&mut self, f: f64) -> Result<()> {
         ensure!(
             f.is_finite() && f > 0. && f <= 1.,
             "invalid categorical coverage"
         );
+        if f == 1.0 {
+            self.whole = self
+                .whole
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("categorical support budget exceeded"))?;
+            return Ok(());
+        }
         let bits = f.to_bits();
         let exponent = (bits >> 52) as usize;
         let fraction = bits & ((1u64 << 52) - 1);
@@ -412,12 +524,33 @@ impl CoverageMass {
         } else {
             BigUint::from(fraction | (1u64 << 52)) << (exponent - 1)
         };
-        self.0 += term;
-        ensure!(self.0.bits() <= 1152, "categorical support budget exceeded");
+        self.frac += term;
+        ensure!(
+            self.frac.bits() <= 1152,
+            "categorical support budget exceeded"
+        );
         Ok(())
     }
-    fn value(&self) -> Result<f64> {
-        BigRational::new(BigInt::from(self.0.clone()), BigInt::from(1u8) << 1074)
+    #[inline]
+    fn add_count(&mut self, count: u64) -> Result<()> {
+        self.whole = self
+            .whole
+            .checked_add(count as u128)
+            .ok_or_else(|| anyhow::anyhow!("categorical support budget exceeded"))?;
+        Ok(())
+    }
+    pub(crate) fn total_units_2m1074(&self) -> Result<BigUint> {
+        let mut total = if self.whole == 0 {
+            self.frac.clone()
+        } else {
+            (BigUint::from(self.whole) << 1074) + &self.frac
+        };
+        ensure!(total.bits() <= 1152, "categorical support budget exceeded");
+        let _ = &mut total;
+        Ok(total)
+    }
+    fn value_from_units(units: &BigUint) -> Result<f64> {
+        BigRational::new(BigInt::from(units.clone()), BigInt::from(1u8) << 1074)
             .to_f64()
             .filter(|v| v.is_finite())
             .ok_or_else(|| anyhow::anyhow!("nonfinite categorical support"))
@@ -425,9 +558,9 @@ impl CoverageMass {
 }
 
 #[derive(Clone)]
-struct Categories {
-    domain: Vec<f64>,
-    support: Vec<CoverageMass>,
+pub(crate) struct Categories {
+    pub(crate) domain: Vec<f64>,
+    pub(crate) support: Vec<CoverageMass>,
 }
 #[derive(Serialize)]
 pub struct CategoryResult {
@@ -437,6 +570,7 @@ pub struct CategoryResult {
     pub tie_rule: &'static str,
 }
 impl Categories {
+    #[inline]
     fn add(&mut self, value: f64, f: f64) -> Result<()> {
         let value = if value == 0. { 0. } else { value };
         let index = self
@@ -445,35 +579,64 @@ impl Categories {
             .map_err(|_| anyhow::anyhow!("valid value {value} is outside category_values"))?;
         self.support[index].add(f)
     }
+    #[inline]
+    fn add_count(&mut self, value: f64, count: u64) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        let value = if value == 0. { 0. } else { value };
+        let index = self
+            .domain
+            .binary_search_by(|v| v.total_cmp(&value))
+            .map_err(|_| anyhow::anyhow!("valid value {value} is outside category_values"))?;
+        self.support[index].add_count(count)
+    }
     fn merge(&mut self, rhs: &Self) -> Result<()> {
         ensure!(self.domain == rhs.domain, "categorical domains differ");
         for (a, b) in self.support.iter_mut().zip(&rhs.support) {
-            a.0 += &b.0;
-            ensure!(a.0.bits() <= 1152, "categorical support budget exceeded");
+            a.whole = a
+                .whole
+                .checked_add(b.whole)
+                .ok_or_else(|| anyhow::anyhow!("categorical support budget exceeded"))?;
+            if !b.frac.is_zero() {
+                a.frac += &b.frac;
+            }
+            let check_bits = if a.whole == 0 {
+                a.frac.bits()
+            } else {
+                1074 + (128 - a.whole.leading_zeros() as u64)
+            };
+            ensure!(check_bits <= 1153, "categorical support budget exceeded");
         }
         Ok(())
     }
     fn finish(self) -> Result<(CategoryResult, Option<f64>, usize)> {
-        let total: BigUint = self.support.iter().map(|s| &s.0).sum();
+        let mut units = Vec::with_capacity(self.support.len());
+        let mut total = BigUint::zero();
+        for s in &self.support {
+            let u = s.total_units_2m1074()?;
+            total += &u;
+            units.push(u);
+        }
         let mut majority = None;
         let mut best = BigUint::zero();
         let mut variety = 0;
         let mut counts = Vec::with_capacity(self.domain.len());
         let mut fractions = Vec::with_capacity(self.domain.len());
-        for (&value, support) in self.domain.iter().zip(&self.support) {
-            if !support.0.is_zero() {
+        for (&value, u) in self.domain.iter().zip(&units) {
+            if !u.is_zero() {
                 variety += 1;
-                if support.0 > best {
-                    best = support.0.clone();
+                if *u > best {
+                    best = u.clone();
                     majority = Some(value);
                 }
             }
-            counts.push(support.value()?);
+            counts.push(CoverageMass::value_from_units(u)?);
             fractions.push(if total.is_zero() {
                 None
             } else {
                 Some(
-                    BigRational::new(BigInt::from(support.0.clone()), BigInt::from(total.clone()))
+                    BigRational::new(BigInt::from(u.clone()), BigInt::from(total.clone()))
                         .to_f64()
                         .ok_or_else(|| anyhow::anyhow!("categorical fraction conversion failed"))?,
                 )
@@ -493,10 +656,10 @@ impl Categories {
 }
 
 #[derive(Clone, Copy)]
-struct Sample {
-    value: f64,
-    coverage: f64,
-    weight: f64,
+pub(crate) struct Sample {
+    pub(crate) value: f64,
+    pub(crate) coverage: f64,
+    pub(crate) weight: f64,
 }
 #[derive(Serialize)]
 pub struct QuantileResult {
@@ -542,13 +705,19 @@ pub struct ReducerResult {
     pub weighted_quantiles: Option<QuantileResult>,
 }
 
+/// Auto-compaction threshold & hard physical cap when `quantile_max_samples` is omitted (`None`).
+const AUTO_COMPACT_SAMPLES: usize = 131_072;
+const AUTO_MAX_DISTINCT_SAMPLES: usize = 8_388_608;
+
 pub(crate) struct Reducers {
-    options: Options,
+    pub(crate) options: Options,
+    identity: std::sync::Arc<str>,
     moments: Option<Moments>,
     weighted_moments: Option<Moments>,
-    categories: Option<Categories>,
-    samples: Vec<Sample>,
-    error: Option<String>,
+    pub(crate) categories: Option<Categories>,
+    pub(crate) samples: Vec<Sample>,
+    pub(crate) explicit_sample_count: usize,
+    pub(crate) error: Option<String>,
 }
 impl Reducers {
     pub(crate) fn retained_bytes(options: &Options) -> Result<usize> {
@@ -586,9 +755,14 @@ impl Reducers {
                 0
             }
     }
+    #[cfg(test)]
     pub(crate) fn new(options: &Options) -> Self {
+        Self::new_with_identity(options, std::sync::Arc::from(options.reducer_identity()))
+    }
+    pub(crate) fn new_with_identity(options: &Options, identity: std::sync::Arc<str>) -> Self {
         Self {
             options: options.clone(),
+            identity,
             moments: (options.wants_new("variance") || options.wants_new("stddev"))
                 .then(Moments::default),
             weighted_moments: (options.wants_new("weighted_variance")
@@ -602,8 +776,84 @@ impl Reducers {
                 support: vec![CoverageMass::default(); values.len()],
             }),
             samples: vec![],
+            explicit_sample_count: 0,
             error: None,
         }
+    }
+    pub(crate) fn export_moments_exact(
+        &self,
+    ) -> Result<(
+        Option<(Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+        Option<(Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    )> {
+        fn pack(m: &Moments) -> Result<(Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+            let ex = m.as_exact()?;
+            let (_, wn) = ex.weight.numer().to_bytes_le();
+            let (_, wd) = ex.weight.denom().to_bytes_le();
+            let (ms, mn) = ex.mean.numer().to_bytes_le();
+            let (_, md) = ex.mean.denom().to_bytes_le();
+            let (_, qn) = ex.m2.numer().to_bytes_le();
+            let (_, qd) = ex.m2.denom().to_bytes_le();
+            let sign = match ms {
+                num_bigint::Sign::Minus => -1i8,
+                num_bigint::Sign::NoSign => 0i8,
+                num_bigint::Sign::Plus => 1i8,
+            };
+            Ok((wn, wd, sign, mn, md, qn, qd))
+        }
+        let u = match &self.moments {
+            Some(m) => Some(pack(m)?),
+            None => None,
+        };
+        let w = match &self.weighted_moments {
+            Some(m) => Some(pack(m)?),
+            None => None,
+        };
+        Ok((u, w))
+    }
+    pub(crate) fn import_moments_exact(
+        &mut self,
+        unweighted: Option<(Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+        weighted: Option<(Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    ) -> Result<()> {
+        fn unpack(
+            t: (Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>),
+        ) -> Result<ExactMoments> {
+            let (wn, wd, sign, mn, md, qn, qd) = t;
+            let s = match sign {
+                -1 => num_bigint::Sign::Minus,
+                0 => num_bigint::Sign::NoSign,
+                1 => num_bigint::Sign::Plus,
+                _ => anyhow::bail!("invalid exact moment sign"),
+            };
+            let wd_bi = BigInt::from_bytes_le(num_bigint::Sign::Plus, &wd);
+            let md_bi = BigInt::from_bytes_le(num_bigint::Sign::Plus, &md);
+            let qd_bi = BigInt::from_bytes_le(num_bigint::Sign::Plus, &qd);
+            ensure!(
+                !wd_bi.is_zero() && !md_bi.is_zero() && !qd_bi.is_zero(),
+                "zero denominator in partial moments"
+            );
+            let weight =
+                BigRational::new(BigInt::from_bytes_le(num_bigint::Sign::Plus, &wn), wd_bi);
+            let mean = if s == num_bigint::Sign::NoSign {
+                BigRational::zero()
+            } else {
+                BigRational::new(BigInt::from_bytes_le(s, &mn), md_bi)
+            };
+            let m2 = BigRational::new(BigInt::from_bytes_le(num_bigint::Sign::Plus, &qn), qd_bi);
+            let ex = ExactMoments { weight, mean, m2 };
+            ex.validate()?;
+            Ok(ex)
+        }
+        if let (Some(dst), Some(src)) = (&mut self.moments, unweighted) {
+            let ex = unpack(src)?;
+            dst.merge_exact(&ex)?;
+        }
+        if let (Some(dst), Some(src)) = (&mut self.weighted_moments, weighted) {
+            let ex = unpack(src)?;
+            dst.merge_exact(&ex)?;
+        }
+        Ok(())
     }
     pub(crate) fn check_error(&self) -> Result<()> {
         if let Some(error) = &self.error {
@@ -611,6 +861,162 @@ impl Reducers {
         }
         Ok(())
     }
+    /// Exact lossless collapse of duplicate-value integer-coverage unweighted samples
+    /// (`c1 + c2 <= 2^53` is bit-exact in binary64 and BigRational). Keeps discrete
+    /// `u8`/`i8`/`u16`/`i16` and plateau rasters in O(|distinct|) memory regardless
+    /// of total pixel count!
+    pub(crate) fn compact_unweighted_samples(&mut self) {
+        if self.samples.len() < 2
+            || self.options.wants_new("weighted_median")
+            || self.options.wants_new("weighted_quantiles")
+        {
+            return;
+        }
+        self.samples
+            .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
+        let max_exact_int = (1u64 << 53) as f64;
+        let mut write = 0usize;
+        for read in 1..self.samples.len() {
+            let cur = self.samples[read];
+            let prev = &mut self.samples[write];
+            if prev.value.to_bits() == cur.value.to_bits()
+                && prev.coverage.fract() == 0.0
+                && cur.coverage.fract() == 0.0
+                && prev.coverage + cur.coverage <= max_exact_int
+            {
+                prev.coverage += cur.coverage;
+            } else {
+                write += 1;
+                if write != read {
+                    self.samples[write] = cur;
+                }
+            }
+        }
+        self.samples.truncate(write + 1);
+    }
+
+    #[inline]
+    fn push_quantile_sample(
+        &mut self,
+        value: f64,
+        coverage: f64,
+        weight: Option<f64>,
+    ) -> Result<()> {
+        if let Some(limit) = self.options.quantile_max_samples {
+            // Explicit caller sample budget: enforce per-sample count strictly.
+            let add_n = if coverage > 1.0 && coverage.fract() == 0.0 {
+                coverage as usize
+            } else {
+                1
+            };
+            ensure!(
+                self.explicit_sample_count
+                    .checked_add(add_n)
+                    .is_some_and(|n| n <= limit),
+                "exact quantile sample budget exceeded ({limit})"
+            );
+            self.explicit_sample_count += add_n;
+            if self.samples.len() == self.samples.capacity() {
+                self.samples
+                    .try_reserve_exact((limit.saturating_sub(self.samples.len())).clamp(1, 4096))?;
+            }
+        } else {
+            // Default automatic mode: compact exact integer-mass duplicates before growing.
+            if self.samples.len() >= AUTO_COMPACT_SAMPLES && self.samples.len().is_power_of_two() {
+                self.compact_unweighted_samples();
+            }
+            ensure!(
+                self.samples.len() < AUTO_MAX_DISTINCT_SAMPLES,
+                "exact quantile sample budget exceeded ({AUTO_MAX_DISTINCT_SAMPLES})"
+            );
+            if self.samples.len() == self.samples.capacity() {
+                let grow = self.samples.len().clamp(4096, 65_536);
+                self.samples.try_reserve(grow)?;
+            }
+        }
+        self.samples.push(Sample {
+            value: if value == 0. { 0. } else { value },
+            coverage,
+            weight: weight.unwrap_or(-1.),
+        });
+        Ok(())
+    }
+
+    /// Fast bulk accumulation for `count` unweighted interior (`fraction == 1.0`) pixels
+    /// carrying the exact same decoded finite `value` (e.g. `u8`/`i8`/`u16` span histograms
+    /// or constant SKV summary nodes).
+    pub(crate) fn add_unweighted_count(&mut self, value: f64, count: u64) {
+        if count == 0 || self.error.is_some() {
+            return;
+        }
+        if let Err(err) = self.try_add_unweighted_count(value, count) {
+            self.error = Some(err.to_string());
+        }
+    }
+
+    fn try_add_unweighted_count(&mut self, value: f64, count: u64) -> Result<()> {
+        ensure!(
+            value.is_finite() && count <= (1u64 << 53),
+            "invalid reducer contribution"
+        );
+        if let Some(m) = &mut self.moments {
+            m.add_constant_unit_run(value, count)?;
+        }
+        if let Some(c) = &mut self.categories {
+            c.add_count(value, count)?;
+        }
+        if self.options.needs_unweighted_quantiles() {
+            self.push_quantile_sample(value, count as f64, None)?;
+        }
+        Ok(())
+    }
+
+    /// Fast bulk accumulation for a contiguous slice of finite unit-weight (`fraction == 1.0`)
+    /// unweighted samples (used by `typed_reduce.rs` for interior spans).
+    pub(crate) fn add_unweighted_unit_slice(&mut self, values: &[f64]) {
+        if values.is_empty() || self.error.is_some() {
+            return;
+        }
+        if let Err(err) = self.try_add_unweighted_unit_slice(values) {
+            self.error = Some(err.to_string());
+        }
+    }
+
+    fn try_add_unweighted_unit_slice(&mut self, values: &[f64]) -> Result<()> {
+        if let Some(m) = &mut self.moments {
+            m.add_unit_slice(values)?;
+        }
+        if let Some(c) = &mut self.categories {
+            for &v in values {
+                c.add_count(v, 1)?;
+            }
+        }
+        if self.options.needs_unweighted_quantiles() {
+            for &v in values {
+                self.push_quantile_sample(v, 1.0, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Record an exact integer count of pruned interior pixels known strictly to lie
+    /// at or below `representative_value <= x_lo` (or at or above `representative_value >= x_hi`)
+    /// during spatial order-statistic summary/radix pruning.
+    pub(crate) fn push_pruned_quantile_mass(
+        &mut self,
+        representative_value: f64,
+        count: u64,
+    ) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        ensure!(
+            representative_value.is_finite() && count <= (1u64 << 53),
+            "invalid pruned quantile mass"
+        );
+        self.push_quantile_sample(representative_value, count as f64, None)
+    }
+
     pub(crate) fn cell(&mut self, value: f64, fraction: f64, weight: Option<f64>) {
         if self.error.is_none() {
             if let Err(error) = self.try_cell(value, fraction, weight) {
@@ -636,52 +1042,60 @@ impl Reducers {
         if self.options.needs_quantiles()
             && (self.options.needs_unweighted_quantiles() || weight.is_some_and(|w| w > 0.))
         {
-            let limit = self.options.quantile_limit();
-            ensure!(
-                self.samples.len() < limit,
-                "exact quantile sample budget exceeded ({limit})"
-            );
-            if self.samples.len() == self.samples.capacity() {
-                self.samples
-                    .try_reserve_exact((limit - self.samples.len()).min(4096))?;
-            }
-            self.samples.push(Sample {
-                value: if value == 0. { 0. } else { value },
-                coverage: fraction,
-                weight: weight.unwrap_or(-1.),
-            });
+            self.push_quantile_sample(value, fraction, weight)?;
         }
         Ok(())
     }
-    pub(crate) fn merge(&mut self, rhs: Self) -> Result<()> {
+    pub(crate) fn merge(&mut self, mut rhs: Self) -> Result<()> {
         if let Some(error) = self.error.as_ref().or(rhs.error.as_ref()) {
             anyhow::bail!("{error}");
         }
         ensure!(
-            self.options.reducer_identity() == rhs.options.reducer_identity(),
+            std::sync::Arc::ptr_eq(&self.identity, &rhs.identity) || self.identity == rhs.identity,
             "reducer configurations differ"
         );
-        if let (Some(a), Some(b)) = (&mut self.moments, rhs.moments) {
+        if let (Some(a), Some(b)) = (&mut self.moments, rhs.moments.take()) {
             a.merge(&b)?;
         }
-        if let (Some(a), Some(b)) = (&mut self.weighted_moments, rhs.weighted_moments) {
+        if let (Some(a), Some(b)) = (&mut self.weighted_moments, rhs.weighted_moments.take()) {
             a.merge(&b)?;
         }
-        if let (Some(a), Some(b)) = (&mut self.categories, rhs.categories) {
+        if let (Some(a), Some(b)) = (&mut self.categories, rhs.categories.take()) {
             a.merge(&b)?;
         }
         if !rhs.samples.is_empty() {
-            let total = self
-                .samples
-                .len()
-                .checked_add(rhs.samples.len())
-                .ok_or_else(|| anyhow::anyhow!("quantile sample count overflow"))?;
-            ensure!(
-                total <= self.options.quantile_limit(),
-                "exact quantile sample budget exceeded on merge"
-            );
-            self.samples.try_reserve_exact(rhs.samples.len())?;
-            self.samples.extend(rhs.samples);
+            if let Some(limit) = self.options.quantile_max_samples {
+                let total = self
+                    .explicit_sample_count
+                    .checked_add(rhs.explicit_sample_count)
+                    .ok_or_else(|| anyhow::anyhow!("quantile sample count overflow"))?;
+                ensure!(
+                    total <= limit,
+                    "exact quantile sample budget exceeded on merge"
+                );
+                self.explicit_sample_count = total;
+                self.samples.try_reserve_exact(rhs.samples.len())?;
+                self.samples.extend(rhs.samples);
+            } else {
+                if self.samples.len() + rhs.samples.len() >= AUTO_COMPACT_SAMPLES {
+                    self.compact_unweighted_samples();
+                    rhs.compact_unweighted_samples();
+                }
+                let total = self
+                    .samples
+                    .len()
+                    .checked_add(rhs.samples.len())
+                    .ok_or_else(|| anyhow::anyhow!("quantile sample count overflow"))?;
+                ensure!(
+                    total <= AUTO_MAX_DISTINCT_SAMPLES,
+                    "exact quantile sample budget exceeded on merge"
+                );
+                self.samples.try_reserve(rhs.samples.len())?;
+                self.samples.extend(rhs.samples);
+                if self.samples.len() >= AUTO_COMPACT_SAMPLES {
+                    self.compact_unweighted_samples();
+                }
+            }
         }
         Ok(())
     }
