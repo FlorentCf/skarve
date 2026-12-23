@@ -109,6 +109,8 @@ pub fn coverage(
             <= max_bytes,
         "exact precision fallback memory budget exceeded"
     );
+    let normalized = crate::geometry::normalize_geometry(input, cancel)?;
+    let input = normalized.as_ref();
     let mut rings = Vec::new();
     let polygons: Vec<&Value> = if input["type"] == "Polygon" {
         vec![&input["coordinates"]]

@@ -179,30 +179,33 @@ pub(crate) fn geometry(
     grid: &Grid,
     cancel: &AtomicBool,
 ) -> Result<(MultiPolygon<f64>, usize)> {
-    let normalized = crate::geometry::normalize_geometry(v, cancel)?;
-    let v = normalized.as_ref();
-    let mut count = 0;
-    let mut polys = Vec::new();
-    match v.get("type").and_then(Value::as_str) {
-        Some("Polygon") => {
-            if let Some(p) = parse_polygon(&v["coordinates"], grid, &mut count)? {
-                polys.push(p);
-            }
-        }
-        Some("MultiPolygon") => {
-            let parts = v["coordinates"]
-                .as_array()
-                .ok_or_else(|| anyhow::anyhow!("multipolygon coordinates must be array"))?;
-            ensure!(parts.len() <= 128, "component-count budget exceeded");
-            for p in parts {
-                if let Some(p) = parse_polygon(p, grid, &mut count)? {
-                    polys.push(p);
+    let (multi, count) =
+        if let Some(parsed) = crate::geometry::try_parse_wkb_to_grid(v, grid, cancel)? {
+            parsed
+        } else {
+            let mut count = 0;
+            let mut polys = Vec::new();
+            match v.get("type").and_then(Value::as_str) {
+                Some("Polygon") => {
+                    if let Some(p) = parse_polygon(&v["coordinates"], grid, &mut count)? {
+                        polys.push(p);
+                    }
                 }
+                Some("MultiPolygon") => {
+                    let parts = v["coordinates"]
+                        .as_array()
+                        .ok_or_else(|| anyhow::anyhow!("multipolygon coordinates must be array"))?;
+                    ensure!(parts.len() <= 128, "component-count budget exceeded");
+                    for p in parts {
+                        if let Some(p) = parse_polygon(p, grid, &mut count)? {
+                            polys.push(p);
+                        }
+                    }
+                }
+                _ => bail!("only GeoJSON Polygon/MultiPolygon supported"),
             }
-        }
-        _ => bail!("only GeoJSON Polygon/MultiPolygon supported"),
-    }
-    let multi = MultiPolygon(polys);
+            (MultiPolygon(polys), count)
+        };
     ensure!(
         multi.0.iter().map(|p| p.interiors().len()).sum::<usize>() <= 128,
         "total hole-count budget exceeded"

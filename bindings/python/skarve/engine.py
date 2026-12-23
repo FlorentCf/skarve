@@ -7,6 +7,7 @@ JSON registration and serialization/copy costs remain explicit.
 from __future__ import annotations
 
 import asyncio
+import base64
 import ctypes
 import json
 import os
@@ -543,10 +544,10 @@ def _normalize_geometry(geometry):
     if isinstance(geometry, dict) or geometry is None:
         return geometry
     if isinstance(geometry, (bytes, bytearray, memoryview)):
-        return {"type": "WKB", "hex": bytes(geometry).hex()}
+        return {"type": "WKB", "base64": base64.b64encode(geometry).decode("ascii")}
     wkb = getattr(geometry, "wkb", None)
     if isinstance(wkb, (bytes, bytearray, memoryview)):
-        return {"type": "WKB", "hex": bytes(wkb).hex()}
+        return {"type": "WKB", "base64": base64.b64encode(wkb).decode("ascii")}
     geo = getattr(geometry, "__geo_interface__", None)
     if isinstance(geo, dict):
         return geo

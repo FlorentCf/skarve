@@ -708,3 +708,124 @@ fn serving_profile_remote_uses_single_open_and_single_final_verification() {
         serde_json::from_str(&request(&mut session, &cmd.to_string(), &cancel)).unwrap();
     assert_eq!(fail["ok"], false);
 }
+
+#[test]
+fn fused_open_eliminates_open_and_initial_head_while_verifying_final_etag() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("public_cog.tif");
+    make_cog(&path, 256, 256, 2, 128, false);
+    let raw = fs::read(&path).unwrap();
+    let srv = MockRangeServer::start(raw, false);
+    let cancel = AtomicBool::new(false);
+
+    // Public COG spec with fused_open=true (no trusted_manifest required).
+    let spec = json!({
+        "location": format!("http://127.0.0.1:{}/public_cog.tif", srv.port),
+        "format": "geotiff",
+        "http": {
+            "allow_http": true,
+            "cache_bytes": 4 << 20,
+            "metadata_prefetch_bytes": 16384,
+            "max_range_bytes": 8 << 20,
+            "max_concurrency": 4,
+            "fused_open": true
+        }
+    });
+    let poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[10.5, 10.5], [140.25, 10.5], [140.25, 140.25], [10.5, 140.25], [10.5, 10.5]]]
+    });
+    let mut session = Session::default();
+    let open_resp: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({"op": "register_source", "id": "pub_cog", "spec": spec}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_resp["ok"], true, "{open_resp}");
+
+    // Opening with fused_open=true must start with GET (no initial HEAD).
+    let open_reqs = srv.drain();
+    assert!(!open_reqs.is_empty());
+    assert_eq!(
+        open_reqs[0].method, "GET",
+        "fused_open must issue GET first instead of HEAD: {open_reqs:?}"
+    );
+    assert!(
+        open_reqs.iter().all(|r| r.method == "GET"),
+        "fused_open should not issue HEAD during open: {open_reqs:?}"
+    );
+
+    // First query skips redundant start-of-query HEAD, sends If-Match on payload GETs,
+    // and finishes with mandatory final HEAD verification.
+    let q1: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({
+            "op": "measure_source",
+            "source": "pub_cog",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(q1["ok"], true, "{q1}");
+    let q1_reqs = srv.drain();
+    let q1_heads: Vec<_> = q1_reqs.iter().filter(|r| r.method == "HEAD").collect();
+    assert_eq!(
+        q1_heads.len(),
+        1,
+        "first query after fused_open must issue exactly 1 final HEAD: {q1_reqs:?}"
+    );
+    assert_eq!(q1_reqs.last().unwrap().method, "HEAD");
+    for r in &q1_reqs {
+        assert_eq!(
+            r.if_match.as_deref(),
+            Some("\"etag-v1\""),
+            "every post-open request must pin strong ETag: {r:?}"
+        );
+    }
+
+    // Second query on same handle verifies at both start and end (2 HEADs).
+    let q2: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({
+            "op": "measure_source",
+            "source": "pub_cog",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(q2["ok"], true, "{q2}");
+    assert_eq!(q1["result"]["bands"], q2["result"]["bands"]);
+    let q2_reqs = srv.drain();
+    let q2_heads: Vec<_> = q2_reqs.iter().filter(|r| r.method == "HEAD").collect();
+    assert_eq!(
+        q2_heads.len(),
+        2,
+        "subsequent queries must verify immutable ETag at start and end: {q2_reqs:?}"
+    );
+
+    // Mutated ETag on server must fail closed immediately.
+    srv.set_etag("\"etag-v2\"");
+    let q3: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({
+            "op": "measure_source",
+            "source": "pub_cog",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(q3["ok"], false, "mutated ETag must fail closed: {q3}");
+}

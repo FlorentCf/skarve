@@ -336,3 +336,86 @@ fn native_geotiff_skv_and_batch_match_across_threads_and_codecs() {
         "second query on same NativeGeoTiff should hit built-in compact tile cache"
     );
 }
+
+#[test]
+fn round2_rebucket_and_589_zone_20_band_single_slice_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+
+    // 256x256 tiled 20-band Float32 COG with initial tile_edge=128
+    // (forces source_layout promotion 128 -> 256 via rebucket_geometry).
+    let path = dir.path().join("f32_20b_256.tif");
+    build_multi_band_f32_cog(&path, 20, "DEFLATE", "BAND");
+    let spec: SourceSpec = serde_json::from_value(json!({"location": path})).unwrap();
+
+    // 589 zones (matching Belgian municipalities count) across the 640x640 raster.
+    let mut zones = Vec::with_capacity(589);
+    for i in 0..589usize {
+        let gx = (i % 25) as f64 * 24.0 + 5.25;
+        let gy = (i / 25) as f64 * 24.0 + 5.75;
+        zones.push(json!({
+            "id": format!("muni_{i:04}"),
+            "version": "1",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[gx, gy], [gx + 21.5, gy], [gx + 21.5, gy + 20.25], [gx, gy + 20.25], [gx, gy]]]
+            }
+        }));
+    }
+
+    let make_job = |window_policy: &str| -> JobSpec {
+        serde_json::from_value(json!({
+            "zones": zones,
+            "slices": [{"id": "s0", "source": "src"}],
+            "crs": "EPSG:3857",
+            "tile_edge": 128,
+            "window_policy": window_policy,
+            "output_mode": "numeric",
+            "options": {"statistics": ["sum", "support", "mean", "min", "max", "count"]},
+            "budget": {
+                "working_bytes": 512 << 20,
+                "geometry_bytes": 128 << 20,
+                "tile_bytes": 128 << 20,
+                "output_bytes": 32 << 20,
+                "max_windows": 100000,
+                "decoded_bytes": 4u64 << 30,
+                "max_contributions": 1_000_000_000,
+                "workers": 1
+            }
+        }))
+        .unwrap()
+    };
+
+    // Single slice of 589 zones x 20 bands must fit cleanly inside 32 MiB output_bytes
+    // and rebucket_geometry promotion must match fixed-edge batch bit-for-bit.
+    let mut job_promo = Job::new(make_job("source_layout"), None, 256 << 10, 768 << 20).unwrap();
+    let page_promo = job_promo
+        .next(1024, |_| open_source(&spec, &cancel), &cancel)
+        .unwrap();
+    assert_eq!(page_promo["complete"], true);
+    let rows_promo = page_promo["rows"].as_array().unwrap();
+    assert_eq!(rows_promo.len(), 589);
+    assert_eq!(rows_promo[0]["bands"].as_array().unwrap().len(), 20);
+    assert_eq!(
+        page_promo["metrics"]["window_policy_promotions"]
+            .as_u64()
+            .unwrap(),
+        1,
+        "expected source_layout promotion from 128 -> 256"
+    );
+
+    let mut job_fixed = Job::new(make_job("fixed"), None, 256 << 10, 768 << 20).unwrap();
+    let page_fixed = job_fixed
+        .next(1024, |_| open_source(&spec, &cancel), &cancel)
+        .unwrap();
+    let rows_fixed = page_fixed["rows"].as_array().unwrap();
+    assert_eq!(rows_fixed.len(), 589);
+
+    for i in [0, 17, 250, 588] {
+        assert_bands_close(
+            &rows_promo[i],
+            &rows_fixed[i],
+            &format!("589x20 rebucket vs fixed zone {i}"),
+        );
+    }
+}

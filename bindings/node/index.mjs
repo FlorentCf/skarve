@@ -48,7 +48,7 @@ function resolveLibrary(explicit) {
 
 function normalizeGeometry(geometry) {
   if (geometry instanceof Uint8Array) {
-    return { type: 'WKB', hex: Buffer.from(geometry.buffer, geometry.byteOffset, geometry.byteLength).toString('hex') };
+    return { type: 'WKB', base64: Buffer.from(geometry.buffer, geometry.byteOffset, geometry.byteLength).toString('base64') };
   }
   return geometry;
 }

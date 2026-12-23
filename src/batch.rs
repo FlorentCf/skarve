@@ -170,6 +170,7 @@ struct Tile {
     shared: Vec<Piece>,
     rows: BTreeMap<usize, Vec<(usize, usize)>>,
 }
+#[derive(Clone)]
 struct ZoneMeasure {
     selected: f64,
     area: f64,
@@ -260,13 +261,66 @@ struct LazyReader {
     source: Box<dyn WindowSource>,
 }
 
+#[derive(Serialize)]
+struct NumericRow {
+    result_id: String,
+    zone_id: String,
+    zone_version: String,
+    slice_id: String,
+    bands: Vec<NumericBand>,
+}
+
+enum ReadyRow {
+    Json(Value),
+    Numeric(NumericRow),
+}
+
+impl ReadyRow {
+    fn output_charge(&self) -> Result<usize> {
+        match self {
+            ReadyRow::Json(v) => output_charge(v),
+            ReadyRow::Numeric(r) => {
+                let retained = std::mem::size_of::<ReadyRow>()
+                    .saturating_add(r.result_id.capacity())
+                    .saturating_add(r.zone_id.capacity())
+                    .saturating_add(r.zone_version.capacity())
+                    .saturating_add(r.slice_id.capacity())
+                    .saturating_add(
+                        r.bands
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<NumericBand>()),
+                    );
+                let wire = 96usize
+                    .saturating_add(
+                        (r.result_id.len()
+                            + r.zone_id.len()
+                            + r.zone_version.len()
+                            + r.slice_id.len())
+                        .saturating_mul(6),
+                    )
+                    .saturating_add(r.bands.len().saturating_mul(384));
+                Ok(retained
+                    .saturating_add(wire.saturating_mul(2))
+                    .saturating_add(256))
+            }
+        }
+    }
+
+    fn into_value(self) -> Result<Value> {
+        match self {
+            ReadyRow::Json(v) => Ok(v),
+            ReadyRow::Numeric(r) => Ok(serde_json::to_value(r)?),
+        }
+    }
+}
+
 pub struct Job {
     spec: JobSpec,
     fingerprint: String,
     pins: Vec<Option<Pin>>,
     cursor: usize,
     geometries: BTreeMap<String, Geometry>,
-    ready: VecDeque<(Value, usize)>,
+    ready: VecDeque<(ReadyRow, usize)>,
     ready_bytes: usize,
     descriptor: Option<Value>,
     descriptor_charge: usize,
@@ -601,7 +655,7 @@ impl Job {
                 self.ready_bytes = self.ready_bytes.saturating_sub(charge);
                 self.metrics.output_accounting_ms +=
                     accounting_start.elapsed().as_secs_f64() * 1000.;
-                rows.push(row);
+                rows.push(row.into_value()?);
                 self.cursor += 1;
                 self.metrics.output_rows += 1;
             } else {
@@ -742,7 +796,7 @@ impl Job {
         source: &dyn WindowSource,
         cancel: &AtomicBool,
         cache: &mut TileCache,
-    ) -> Result<Vec<(Value, usize)>> {
+    ) -> Result<Vec<(ReadyRow, usize)>> {
         let verification_start = Instant::now();
         source.verify_immutable()?;
         let meta = source.metadata();
@@ -977,13 +1031,27 @@ impl Job {
                         let compile_start = Instant::now();
                         // Both geometries coexist only inside an explicitly reduced
                         // budget. Optional rejection preserves the valid base plan.
-                        match compile_geometry(
-                            &self.spec,
-                            &meta.grid,
-                            decision.selected_edge,
-                            remaining.saturating_sub(planner),
-                            cancel,
-                        ) {
+                        let promoted = if decision.selected_edge > edge
+                            && decision.selected_edge % edge == 0
+                        {
+                            rebucket_geometry(
+                                &g,
+                                &self.spec,
+                                &meta.grid,
+                                decision.selected_edge,
+                                remaining.saturating_sub(planner),
+                                cancel,
+                            )
+                        } else {
+                            compile_geometry(
+                                &self.spec,
+                                &meta.grid,
+                                decision.selected_edge,
+                                remaining.saturating_sub(planner),
+                                cancel,
+                            )
+                        };
+                        match promoted {
                             Ok(replacement) => {
                                 self.metrics.peak_tracked_bytes =
                                     self.metrics.peak_tracked_bytes.max(
@@ -1932,7 +2000,13 @@ impl Job {
                     .map(|(i, a)| a.finish_numeric(output_bands[i], cancel))
                     .collect::<Result<_>>()?;
                 self.metrics.numeric_results_direct += numeric.len();
-                json!({"result_id":result_id,"zone_id":z.id,"zone_version":z.version,"slice_id":self.spec.slices[si].id,"bands":numeric})
+                ReadyRow::Numeric(NumericRow {
+                    result_id,
+                    zone_id: z.id.clone(),
+                    zone_version: z.version.clone(),
+                    slice_id: self.spec.slices[si].id.clone(),
+                    bands: numeric,
+                })
             } else {
                 let bands = accs
                     .into_iter()
@@ -1957,10 +2031,10 @@ impl Job {
                     "time":self.spec.slices[si].time,"variable":self.spec.slices[si].variable,"source_id":pin.source_id,"grid_id":pin.grid_id,
                     "mode":"native_grid_planar","bands":bands});
                 options.project(&mut row);
-                row
+                ReadyRow::Json(row)
             };
             let accounting_start = Instant::now();
-            let charge = output_charge(&row)?;
+            let charge = row.output_charge()?;
             bytes += charge;
             self.metrics.output_accounting_ms += accounting_start.elapsed().as_secs_f64() * 1000.;
             ensure!(
@@ -2058,13 +2132,18 @@ fn compile_one_zone(
     usize,
     usize,
 )> {
-    let (prepared, _) = crate::geometry::prepare_geometry(
-        &zone.geometry,
-        &spec.crs,
-        &grid.crs,
-        spec.reproject,
-        cancel,
-    )?;
+    let prepared = if spec.crs == grid.crs {
+        std::borrow::Cow::Borrowed(&zone.geometry)
+    } else {
+        crate::geometry::prepare_geometry(
+            &zone.geometry,
+            &spec.crs,
+            &grid.crs,
+            spec.reproject,
+            cancel,
+        )?
+        .0
+    };
     let plan = coverage::compile_with_budget(
         grid,
         &prepared,
@@ -2249,6 +2328,19 @@ fn compile_geometry(
             zones.push(measure);
         }
     }
+    finalize_geometry_tiles(spec, grid, edge, zones, tiles, bytes, budget, cancel)
+}
+
+fn finalize_geometry_tiles(
+    spec: &JobSpec,
+    grid: &Grid,
+    edge: usize,
+    zones: Vec<ZoneMeasure>,
+    mut tiles: BTreeMap<(usize, usize), Tile>,
+    mut bytes: usize,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Geometry> {
     if spec.geometry_layout == GeometryLayout::CompactRows
         || (spec.geometry_layout == GeometryLayout::Auto
             && spec.options.summaries_eligible()
@@ -2404,6 +2496,112 @@ fn compile_geometry(
         tiles,
         bytes,
     })
+}
+
+/// Re-bucket an already-compiled `Geometry` into a coarser multiple tile edge
+/// (`new_edge = base.edge * factor`) in O(spans + cells) without re-parsing
+/// geometries or re-running polygon scanlines.
+fn rebucket_geometry(
+    base: &Geometry,
+    spec: &JobSpec,
+    grid: &Grid,
+    new_edge: usize,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Geometry> {
+    let old_edge = base.edge;
+    let factor = new_edge / old_edge;
+    let mut grouped: BTreeMap<(usize, usize), BTreeMap<usize, Selection>> = BTreeMap::new();
+    let mut bytes = 4096usize;
+    for (&(old_ty, old_tx), old_tile) in &base.tiles {
+        check_cancel(cancel)?;
+        let new_key = (old_ty / factor, old_tx / factor);
+        let dy = (old_ty % factor) * old_edge;
+        let dx = (old_tx % factor) * old_edge;
+        let bucket = grouped.entry(new_key).or_default();
+        for sel in &old_tile.selections {
+            let entry = bucket.entry(sel.zone).or_insert_with(|| {
+                bytes = bytes.saturating_add(1536);
+                Selection {
+                    zone: sel.zone,
+                    ..Default::default()
+                }
+            });
+            for s in &sel.spans {
+                entry.spans.push(Span {
+                    row: s.row + dy,
+                    start: s.start + dx,
+                    end: s.end + dx,
+                });
+            }
+            for c in &sel.cells {
+                entry.cells.push(Cell {
+                    row: c.row + dy,
+                    col: c.col + dx,
+                    fraction: c.fraction,
+                });
+            }
+            bytes = bytes.saturating_add(
+                sel.spans
+                    .len()
+                    .saturating_add(sel.cells.len())
+                    .saturating_mul(48),
+            );
+            ensure!(bytes <= budget, "batch geometry budget exceeded");
+        }
+    }
+    let mut tiles: BTreeMap<(usize, usize), Tile> = BTreeMap::new();
+    for (key, zone_map) in grouped {
+        check_cancel(cancel)?;
+        let tile_w = new_edge.min(grid.width - key.1 * new_edge);
+        let tile_h = new_edge.min(grid.height - key.0 * new_edge);
+        let full = tile_w * tile_h;
+        let mut selections = Vec::with_capacity(zone_map.len());
+        for (_, mut s) in zone_map {
+            if s.spans.len() > 1 {
+                s.spans.sort_unstable_by_key(|sp| (sp.row, sp.start));
+                let mut write = 0usize;
+                for read in 1..s.spans.len() {
+                    if s.spans[write].row == s.spans[read].row
+                        && s.spans[write].end == s.spans[read].start
+                    {
+                        s.spans[write].end = s.spans[read].end;
+                    } else {
+                        write += 1;
+                        s.spans.swap(write, read);
+                    }
+                }
+                s.spans.truncate(write + 1);
+            }
+            if s.cells.len() > 1 {
+                s.cells.sort_unstable_by_key(|c| (c.row, c.col));
+            }
+            s.whole = s.cells.is_empty()
+                && s.spans.iter().map(|sp| sp.end - sp.start).sum::<usize>() == full;
+            if spec.geometry_layout == GeometryLayout::Csr {
+                s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+            }
+            selections.push(s);
+        }
+        tiles.insert(
+            key,
+            Tile {
+                selections,
+                shared: Vec::new(),
+                rows: BTreeMap::new(),
+            },
+        );
+    }
+    finalize_geometry_tiles(
+        spec,
+        grid,
+        new_edge,
+        base.zones.clone(),
+        tiles,
+        bytes,
+        budget,
+        cancel,
+    )
 }
 
 /// Zero-copy source ownership with bounded copied windows; useful for resident arrays.

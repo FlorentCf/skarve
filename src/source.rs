@@ -254,6 +254,13 @@ pub struct ReadMetrics {
 pub trait WindowSource {
     fn metadata(&self) -> &RasterMetadata;
     fn verify_immutable(&self) -> Result<()>;
+    /// Pre-query identity check. Defaults to full `verify_immutable()`; readers
+    /// opened with explicit `http.fused_open: true` may skip the duplicate
+    /// pre-query HEAD on the very first query after open while retaining
+    /// `If-Match` on every payload GET and mandatory post-query `verify_immutable()`.
+    fn verify_before_query(&self) -> Result<()> {
+        self.verify_immutable()
+    }
     /// Explicit request boundary for a retained source. Local/default readers
     /// only verify; HTTP readers renew the original traffic limits while keeping
     /// cumulative counters and refusing invalidated or cancelled handles.
@@ -752,14 +759,18 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && spec.http.max_download_bytes > 0
             && spec.http.max_download_bytes <= 768 * 1024 * 1024
             && spec.http.max_range_bytes > 0
-            && spec.http.max_range_bytes <= 4 * 1024 * 1024
+            && (spec.http.max_range_bytes <= 4 * 1024 * 1024
+                || (remote
+                    && spec.format == SourceFormat::Geotiff
+                    && spec.http.max_range_bytes <= 8 * 1024 * 1024))
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
             && (1..=8).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
                 || (remote
                     && spec.format == SourceFormat::Geotiff
-                    && spec.http.cache_bytes <= 16 * 1024 * 1024)),
+                    && spec.http.cache_bytes <= 16 * 1024 * 1024))
+            && (!spec.http.fused_open || (remote && spec.format == SourceFormat::Geotiff)),
         "source transport limits exceed supported budget"
     );
     ensure!(
@@ -846,6 +857,11 @@ pub struct HttpOptions {
     /// Bounded parallel HTTP range requests (1..=8). Default 1 preserves serial
     /// transport unless SKARVE_HTTP_CONCURRENCY overrides it.
     pub max_concurrency: usize,
+    /// Opt-in single-request fused open (GET 0..metadata_prefetch_bytes) for
+    /// public HTTP/HTTPS COGs without a separate opening HEAD roundtrip.
+    /// Still requires strong ETag + 206 Partial Content + If-Match on every
+    /// payload GET + mandatory post-query HEAD verification.
+    pub fused_open: bool,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -862,6 +878,7 @@ impl Default for HttpOptions {
             small_read_page_bytes: 0,
             boundary_read_ahead: true,
             max_concurrency: 1,
+            fused_open: false,
         }
     }
 }

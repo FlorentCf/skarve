@@ -68,7 +68,7 @@ pub fn measure_cached_source(
     }
     let start = Instant::now();
     let source_access_before = source.diagnostics();
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     let identity_ms = start.elapsed().as_secs_f64() * 1000.;
     let band_indices =
         crate::stored_summary::selected_bands(options, source.metadata().bands.len())?;

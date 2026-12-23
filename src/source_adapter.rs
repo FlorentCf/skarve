@@ -272,7 +272,7 @@ fn open_source_with_band_limit(
         let can_fuse_prefix = tiff_suffix
             && prefetch > 0
             && !verify_whole
-            && (expected_etag.is_some() || url_has_query)
+            && (expected_etag.is_some() || url_has_query || spec.http.fused_open)
             && (prefetch as u64) <= spec.http.max_range_bytes
             && (prefetch as u64) <= spec.http.max_download_bytes
             && prefetch.saturating_add(128) <= spec.http.cache_bytes;

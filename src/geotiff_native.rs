@@ -1497,6 +1497,8 @@ pub(crate) struct NativeGeoTiff {
     is_cog_ghost: bool,
     tile_cache_cap: usize,
     tile_cache: Mutex<CompactTileCache>,
+    fused_open: bool,
+    fresh_remote_open: AtomicBool,
 }
 
 thread_local! {
@@ -1954,6 +1956,7 @@ impl NativeGeoTiff {
                 .saturating_sub(table_bytes)
                 .saturating_sub(remote_in_base)
         };
+        let is_remote = matches!(backend, NativeBackend::Remote { .. });
         Ok(Some(Self {
             backend,
             layout: parsed.layout,
@@ -1969,6 +1972,8 @@ impl NativeGeoTiff {
             is_cog_ghost: parsed.is_cog_ghost,
             tile_cache_cap,
             tile_cache: Mutex::new(CompactTileCache::default()),
+            fused_open: is_remote && spec.http.fused_open,
+            fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
         }))
     }
 
@@ -2157,25 +2162,19 @@ impl NativeGeoTiff {
             return Ok(());
         }
         ranges.sort_unstable();
-        // Deduplicate strictly overlapping intervals without exceeding max_range_bytes;
-        // touching intervals (`off == pend`) are left for `prefetch_exact_ranges` to coalesce.
+        // Clip overlapping leader/trailer edges into strictly non-overlapping touching
+        // intervals so `prefetch_exact_ranges` sees >=2 touching demands and coalesces
+        // them into a single HTTP GET (even when only 2 tiles touch/overlap by trailer bytes).
         let mut deduped: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
         for (off, len) in ranges {
-            if let Some((po, pl)) = deduped.last_mut() {
+            if let Some((po, pl)) = deduped.last() {
                 let pend = *po + *pl;
                 if off < pend {
-                    let end = (off + len).max(pend);
-                    if end - *po <= max_range {
-                        *pl = end - *po;
-                        continue;
-                    } else {
-                        let clipped_start = pend;
-                        let clipped_end = off + len;
-                        if clipped_end > clipped_start {
-                            deduped.push((clipped_start, clipped_end - clipped_start));
-                        }
-                        continue;
+                    let end = off + len;
+                    if end > pend {
+                        deduped.push((pend, end - pend));
                     }
+                    continue;
                 }
             }
             deduped.push((off, len));
@@ -2276,6 +2275,17 @@ impl WindowSource for NativeGeoTiff {
             }
             NativeBackend::Remote { source } => source.lock().unwrap().verify_remote(),
         }
+    }
+
+    fn verify_before_query(&self) -> Result<()> {
+        if self.fused_open
+            && self
+                .fresh_remote_open
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            return Ok(());
+        }
+        self.verify_immutable()
     }
 
     fn begin_query_budget(&self) -> Result<()> {

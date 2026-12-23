@@ -95,7 +95,8 @@ impl GeometryPredicate {
             );
             // Obtain the exact affine-derived area without enumerating any cell.
             area = crate::precise::coverage(grid, input, [0; 4], vertices, MAX_BYTES, cancel)?.2;
-            Some(serde_json::json!({"type": input["type"], "coordinates": input["coordinates"]}))
+            let norm = crate::geometry::normalize_geometry(input, cancel)?;
+            Some(serde_json::json!({"type": norm["type"], "coordinates": norm["coordinates"]}))
         } else {
             None
         };
