@@ -137,7 +137,7 @@ pub fn measure_cached_source(
     // Aligns directly to the source's physical tile grid (e.g., 1024x1024 for WorldCover COGs,
     // 256x256 for DEM/WorldPop), eliminates Vec<f64>+Vec<bool> Raster allocations, and executes
     // across bounded CPU cores with exact deterministic tile merge order.
-    if let Some((tile_w, tile_h)) = source.native_tile_grid() {
+    if let Some((tile_w, tile_h)) = source.native_tile_grid().filter(|_| cache.limit() == 0) {
         let mut min_ty = usize::MAX;
         let mut max_ty = 0usize;
         let mut min_tx = usize::MAX;

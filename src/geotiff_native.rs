@@ -315,8 +315,125 @@ fn decompress_packbits_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
 // SIMD-friendly TIFF Predictor decoding & Endianness normalization to LE
 // ============================================================================
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn prefix_sum_bytes_ssse3(row: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let len = row.len();
+    let ptr = row.as_mut_ptr();
+    let mut carry = _mm_setzero_si128();
+    let bcast15 = _mm_set1_epi8(15);
+    let mut i = 0usize;
+    while i + 16 <= len {
+        let mut v = unsafe { _mm_loadu_si128(ptr.add(i).cast()) };
+        v = _mm_add_epi8(v, _mm_slli_si128::<1>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<2>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<4>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<8>(v));
+        v = _mm_add_epi8(v, carry);
+        unsafe { _mm_storeu_si128(ptr.add(i).cast(), v) };
+        carry = _mm_shuffle_epi8(v, bcast15);
+        i += 16;
+    }
+    if i < len {
+        let mut acc = if i > 0 { row[i - 1] } else { 0u8 };
+        for b in &mut row[i..] {
+            acc = acc.wrapping_add(*b);
+            *b = acc;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn prefix_sum_bytes_sse2(row: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let len = row.len();
+    let ptr = row.as_mut_ptr();
+    let mut carry = _mm_setzero_si128();
+    let mut i = 0usize;
+    while i + 16 <= len {
+        let mut v = unsafe { _mm_loadu_si128(ptr.add(i).cast()) };
+        v = _mm_add_epi8(v, _mm_slli_si128::<1>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<2>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<4>(v));
+        v = _mm_add_epi8(v, _mm_slli_si128::<8>(v));
+        v = _mm_add_epi8(v, carry);
+        unsafe { _mm_storeu_si128(ptr.add(i).cast(), v) };
+        let last = ((_mm_extract_epi16::<7>(v) >> 8) & 0xFF) as i8;
+        carry = _mm_set1_epi8(last);
+        i += 16;
+    }
+    if i < len {
+        let mut acc = if i > 0 { row[i - 1] } else { 0u8 };
+        for b in &mut row[i..] {
+            acc = acc.wrapping_add(*b);
+            *b = acc;
+        }
+    }
+}
+
+#[inline]
+fn prefix_sum_bytes_stride1(row: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if row.len() >= 32 {
+            if is_x86_feature_detected!("ssse3") {
+                unsafe { prefix_sum_bytes_ssse3(row) };
+                return;
+            }
+            unsafe { prefix_sum_bytes_sse2(row) };
+            return;
+        }
+    }
+    let mut acc = 0u8;
+    for b in row.iter_mut() {
+        acc = acc.wrapping_add(*b);
+        *b = acc;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn unshuffle_f32_planes_sse2(p0: &[u8], p1: &[u8], p2: &[u8], p3: &[u8], dst: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let samples = p0.len();
+    let mut k = 0usize;
+    let dptr = dst.as_mut_ptr();
+    while k + 16 <= samples {
+        let b0 = unsafe { _mm_loadu_si128(p3.as_ptr().add(k).cast()) };
+        let b1 = unsafe { _mm_loadu_si128(p2.as_ptr().add(k).cast()) };
+        let b2 = unsafe { _mm_loadu_si128(p1.as_ptr().add(k).cast()) };
+        let b3 = unsafe { _mm_loadu_si128(p0.as_ptr().add(k).cast()) };
+        let lo01 = _mm_unpacklo_epi8(b0, b1);
+        let hi01 = _mm_unpackhi_epi8(b0, b1);
+        let lo23 = _mm_unpacklo_epi8(b2, b3);
+        let hi23 = _mm_unpackhi_epi8(b2, b3);
+        let out0 = _mm_unpacklo_epi16(lo01, lo23);
+        let out1 = _mm_unpackhi_epi16(lo01, lo23);
+        let out2 = _mm_unpacklo_epi16(hi01, hi23);
+        let out3 = _mm_unpackhi_epi16(hi01, hi23);
+        let base = k * 4;
+        unsafe {
+            _mm_storeu_si128(dptr.add(base).cast(), out0);
+            _mm_storeu_si128(dptr.add(base + 16).cast(), out1);
+            _mm_storeu_si128(dptr.add(base + 32).cast(), out2);
+            _mm_storeu_si128(dptr.add(base + 48).cast(), out3);
+        }
+        k += 16;
+    }
+    while k < samples {
+        let idx = k * 4;
+        dst[idx] = p3[k];
+        dst[idx + 1] = p2[k];
+        dst[idx + 2] = p1[k];
+        dst[idx + 3] = p0[k];
+        k += 1;
+    }
+}
+
 fn undo_predictor_and_endian(
-    buf: &mut [u8],
+    buf: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
     layout: &TiffLayout,
     rows: usize,
@@ -325,15 +442,16 @@ fn undo_predictor_and_endian(
     let spp = layout.samples_in_chunk();
     let bps = layout.scalar_type.byte_width();
     let row_bytes = width * spp * bps;
+    let total_bytes = rows * row_bytes;
     ensure!(
-        buf.len() >= rows * row_bytes,
+        buf.len() >= total_bytes,
         "decoded TIFF chunk shorter than expected"
     );
 
     match layout.predictor {
         Predictor::None => {
             if layout.endian == Endian::Big && bps > 1 {
-                swap_endian_inplace(&mut buf[..rows * row_bytes], bps);
+                swap_endian_inplace(&mut buf[..total_bytes], bps);
             }
         }
         Predictor::Horizontal => match bps {
@@ -341,11 +459,7 @@ fn undo_predictor_and_endian(
                 for r in 0..rows {
                     let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
                     if spp == 1 {
-                        let mut acc = 0u8;
-                        for b in row.iter_mut() {
-                            acc = acc.wrapping_add(*b);
-                            *b = acc;
-                        }
+                        prefix_sum_bytes_stride1(row);
                     } else {
                         for i in spp..row_bytes {
                             row[i] = row[i].wrapping_add(row[i - spp]);
@@ -355,7 +469,7 @@ fn undo_predictor_and_endian(
             }
             2 => {
                 if layout.endian == Endian::Big {
-                    swap_endian_inplace(&mut buf[..rows * row_bytes], 2);
+                    swap_endian_inplace(&mut buf[..total_bytes], 2);
                 }
                 let stride = spp * 2;
                 for r in 0..rows {
@@ -371,7 +485,7 @@ fn undo_predictor_and_endian(
             }
             4 => {
                 if layout.endian == Endian::Big {
-                    swap_endian_inplace(&mut buf[..rows * row_bytes], 4);
+                    swap_endian_inplace(&mut buf[..total_bytes], 4);
                 }
                 let stride = spp * 4;
                 for r in 0..rows {
@@ -391,7 +505,7 @@ fn undo_predictor_and_endian(
             }
             8 => {
                 if layout.endian == Endian::Big {
-                    swap_endian_inplace(&mut buf[..rows * row_bytes], 8);
+                    swap_endian_inplace(&mut buf[..total_bytes], 8);
                 }
                 let stride = spp * 8;
                 for r in 0..rows {
@@ -412,59 +526,60 @@ fn undo_predictor_and_endian(
                 bps == 4 || bps == 8,
                 "floating-point predictor requires 32-bit or 64-bit floats"
             );
-            scratch.resize(row_bytes, 0);
+            scratch.resize(buf.len(), 0);
             let samples = width * spp;
             for r in 0..rows {
                 let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
                 // Step 1: horizontal byte undifferencing across full row with stride = spp.
                 if spp == 1 {
-                    let mut acc = 0u8;
-                    for b in row.iter_mut() {
-                        acc = acc.wrapping_add(*b);
-                        *b = acc;
-                    }
+                    prefix_sum_bytes_stride1(row);
                 } else {
                     for i in spp..row_bytes {
                         row[i] = row[i].wrapping_add(row[i - spp]);
                     }
                 }
-                // Step 2: unshuffle MSB-first byte planes into Little-Endian IEEE-754 floats.
+                // Step 2: unshuffle MSB-first byte planes directly into destination tile buffer.
+                let dst = &mut scratch[r * row_bytes..(r + 1) * row_bytes];
                 if bps == 4 {
                     let (p0, rest) = row.split_at(samples);
                     let (p1, rest) = rest.split_at(samples);
                     let (p2, p3) = rest.split_at(samples);
-                    let dst = &mut scratch[..row_bytes];
-                    let mut k = 0usize;
-                    while k + 8 <= samples {
-                        for j in 0..8 {
-                            let idx = (k + j) * 4;
-                            dst[idx] = p3[k + j];
-                            dst[idx + 1] = p2[k + j];
-                            dst[idx + 2] = p1[k + j];
-                            dst[idx + 3] = p0[k + j];
+                    #[cfg(target_arch = "x86_64")]
+                    {
+                        unsafe { unshuffle_f32_planes_sse2(p0, p1, p2, p3, dst) };
+                    }
+                    #[cfg(not(target_arch = "x86_64"))]
+                    {
+                        let mut k = 0usize;
+                        while k + 8 <= samples {
+                            for j in 0..8 {
+                                let idx = (k + j) * 4;
+                                dst[idx] = p3[k + j];
+                                dst[idx + 1] = p2[k + j];
+                                dst[idx + 2] = p1[k + j];
+                                dst[idx + 3] = p0[k + j];
+                            }
+                            k += 8;
                         }
-                        k += 8;
+                        while k < samples {
+                            let idx = k * 4;
+                            dst[idx] = p3[k];
+                            dst[idx + 1] = p2[k];
+                            dst[idx + 2] = p1[k];
+                            dst[idx + 3] = p0[k];
+                            k += 1;
+                        }
                     }
-                    while k < samples {
-                        let idx = k * 4;
-                        dst[idx] = p3[k];
-                        dst[idx + 1] = p2[k];
-                        dst[idx + 2] = p1[k];
-                        dst[idx + 3] = p0[k];
-                        k += 1;
-                    }
-                    row.copy_from_slice(dst);
                 } else {
-                    let dst = &mut scratch[..row_bytes];
                     for k in 0..samples {
                         let idx = k * 8;
                         for plane in 0..8 {
                             dst[idx + (7 - plane)] = row[plane * samples + k];
                         }
                     }
-                    row.copy_from_slice(dst);
                 }
             }
+            std::mem::swap(buf, scratch);
         }
     }
     Ok(())
@@ -1449,20 +1564,126 @@ fn fill_sparse_chunk(buf: &mut [u8], layout: &TiffLayout) {
     }
 }
 
+fn apply_nodata_mask(mask: &mut [u8], samples_le: &[u8], scalar: RawScalarType, nd: f64) {
+    match scalar {
+        RawScalarType::Byte => {
+            if nd.is_finite() && nd.fract() == 0.0 && (0.0..=255.0).contains(&nd) {
+                let target = nd as u8;
+                for (m, &v) in mask.iter_mut().zip(samples_le) {
+                    if v == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::Int8 => {
+            if nd.is_finite() && nd.fract() == 0.0 && (-128.0..=127.0).contains(&nd) {
+                let target = (nd as i8) as u8;
+                for (m, &v) in mask.iter_mut().zip(samples_le) {
+                    if v == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::UInt16 => {
+            if nd.is_finite() && nd.fract() == 0.0 && (0.0..=65535.0).contains(&nd) {
+                let target = (nd as u16).to_le_bytes();
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(2)) {
+                    if c == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::Int16 => {
+            if nd.is_finite() && nd.fract() == 0.0 && (-32768.0..=32767.0).contains(&nd) {
+                let target = (nd as i16).to_le_bytes();
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(2)) {
+                    if c == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::UInt32 => {
+            if nd.is_finite() && nd.fract() == 0.0 && (0.0..=(u32::MAX as f64)).contains(&nd) {
+                let target = (nd as u32).to_le_bytes();
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(4)) {
+                    if c == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::Int32 => {
+            if nd.is_finite()
+                && nd.fract() == 0.0
+                && ((i32::MIN as f64)..=(i32::MAX as f64)).contains(&nd)
+            {
+                let target = (nd as i32).to_le_bytes();
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(4)) {
+                    if c == target {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+        RawScalarType::Float32 => {
+            if nd.is_nan() {
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(4)) {
+                    let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                    if v.is_nan() {
+                        *m = 0;
+                    }
+                }
+            } else {
+                let f = nd as f32;
+                if (f as f64) == nd {
+                    for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(4)) {
+                        let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                        if v == f {
+                            *m = 0;
+                        }
+                    }
+                }
+            }
+        }
+        RawScalarType::Float64 => {
+            if nd.is_nan() {
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(8)) {
+                    let v = f64::from_le_bytes(c.try_into().unwrap());
+                    if v.is_nan() {
+                        *m = 0;
+                    }
+                }
+            } else {
+                for (m, c) in mask.iter_mut().zip(samples_le.chunks_exact(8)) {
+                    let v = f64::from_le_bytes(c.try_into().unwrap());
+                    if v == nd {
+                        *m = 0;
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn decode_compressed_chunk(
     compressed: &[u8],
-    out: &mut [u8],
+    out: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
     layout: &TiffLayout,
     rows: usize,
 ) -> Result<()> {
     match layout.compression {
         Compression::None => {
+            let out_len = out.len();
             ensure!(
-                compressed.len() >= out.len(),
+                compressed.len() >= out_len,
                 "uncompressed GeoTIFF chunk shorter than expected"
             );
-            out.copy_from_slice(&compressed[..out.len()]);
+            out.copy_from_slice(&compressed[..out_len]);
         }
         Compression::Deflate => {
             let n = decompress_deflate_into(compressed, out)?;
@@ -1725,9 +1946,14 @@ impl NativeGeoTiff {
             NativeBackend::Local { .. } => 0,
         };
         let remote_in_base = remote_cache.min(8 * 1024 * 1024);
-        let tile_cache_cap = crate::source::NATIVE_SOURCE_RETAINED_BYTES
-            .saturating_sub(table_bytes)
-            .saturating_sub(remote_in_base);
+        let tile_cache_cap = if matches!(backend, NativeBackend::Remote { .. }) && remote_cache == 0
+        {
+            0
+        } else {
+            crate::source::NATIVE_SOURCE_RETAINED_BYTES
+                .saturating_sub(table_bytes)
+                .saturating_sub(remote_in_base)
+        };
         Ok(Some(Self {
             backend,
             layout: parsed.layout,
@@ -1858,10 +2084,29 @@ impl NativeGeoTiff {
         Ok((arc, false, did_io))
     }
 
+    fn remote_transport_bound(&self) -> usize {
+        match &self.backend {
+            NativeBackend::Remote { source } => {
+                (source.lock().unwrap().limits.max_range_bytes as usize).saturating_add(65536)
+            }
+            NativeBackend::Local { .. } => 0,
+        }
+    }
+
+    fn remote_cache_wave_cap(&self) -> Option<usize> {
+        match &self.backend {
+            NativeBackend::Remote { source } => {
+                let cap = source.lock().unwrap().cache_byte_capacity();
+                (cap > 0).then(|| (cap * 3 / 4).max(1))
+            }
+            NativeBackend::Local { .. } => None,
+        }
+    }
+
     fn prefetch_remote_chunks(
         &self,
         chunk_indices: &[usize],
-        scratch_limit: usize,
+        _scratch_limit: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
         let NativeBackend::Remote { source } = &self.backend else {
@@ -1935,26 +2180,49 @@ impl NativeGeoTiff {
             }
             deduped.push((off, len));
         }
-        if deduped.is_empty() {
+        if deduped.len() < 2 {
+            return Ok(());
+        }
+        // Only prefetch ranges that fit simultaneously inside RangeSource's cache so
+        // earlier prefetched entries are never evicted before consumption. Within that
+        // cache-safe prefix, issue <=128-demand batches (RangeSource::MAX_PREFETCH_DEMANDS)
+        // without splitting contiguous touching runs when avoidable.
+        let wave_cap = (cap * 3 / 4).max(1);
+        let mut total_end = 0usize;
+        let mut wave_bytes = 0usize;
+        while total_end < deduped.len() {
+            let b = (deduped[total_end].1 as usize).saturating_add(128);
+            if total_end > 0 && wave_bytes.saturating_add(b) > wave_cap {
+                break;
+            }
+            wave_bytes = wave_bytes.saturating_add(b);
+            total_end += 1;
+        }
+        if total_end < 2 {
             return Ok(());
         }
         let mut guard = source.lock().unwrap();
-        let wave_cap = (cap * 3 / 4).max(1);
-        let mut start = 0usize;
-        while start < deduped.len() {
+        let scratch = (guard.limits.max_range_bytes as usize + crate::io::HTTP_SCRATCH_BYTES)
+            .saturating_sub(128 * 16 + 4096);
+        let mut pos = 0usize;
+        while pos < total_end {
             check_cancel(cancel)?;
-            let mut end = start;
-            let mut wave_bytes = 0usize;
-            while end < deduped.len() {
-                let b = (deduped[end].1 as usize).saturating_add(128);
-                if end > start && wave_bytes.saturating_add(b) > wave_cap {
-                    break;
+            let mut end = (pos + 128).min(total_end);
+            if end < total_end {
+                // Back up slightly if we would otherwise split a contiguous touching run.
+                let mut back = end;
+                while back > pos + 2 && deduped[back - 1].0 + deduped[back - 1].1 == deduped[back].0
+                {
+                    back -= 1;
                 }
-                wave_bytes = wave_bytes.saturating_add(b);
-                end += 1;
+                if back > pos + 2 && deduped[back - 1].0 + deduped[back - 1].1 != deduped[back].0 {
+                    end = back;
+                }
             }
-            let _ = guard.prefetch_exact_ranges(&deduped[start..end], scratch_limit, cancel)?;
-            start = end;
+            if end - pos >= 2 {
+                let _ = guard.prefetch_exact_ranges(&deduped[pos..end], scratch, cancel)?;
+            }
+            pos = end;
         }
         Ok(())
     }
@@ -2114,6 +2382,7 @@ impl WindowSource for NativeGeoTiff {
         let chunk = self.layout.expected_decoded_bytes(0);
         out.checked_add(chunk)
             .and_then(|n| n.checked_add(crate::source::source_window_overhead(indices.len())))
+            .and_then(|n| n.checked_add(self.remote_transport_bound()))
             .context("window buffer bound overflow")
     }
 
@@ -2138,6 +2407,7 @@ impl WindowSource for NativeGeoTiff {
         let chunk = self.layout.expected_decoded_bytes(0);
         out.checked_add(chunk)
             .and_then(|n| n.checked_add(crate::source::source_window_overhead(indices.len())))
+            .and_then(|n| n.checked_add(self.remote_transport_bound()))
             .context("raw window buffer bound overflow")
     }
 
@@ -2224,25 +2494,50 @@ impl WindowSource for NativeGeoTiff {
         let ty0 = y / self.layout.tile_h;
         let ty1 = (y + height - 1) / self.layout.tile_h;
 
-        // Prefetch remote ranges for this window in parallel.
-        self.prepare_windows(&[[x, y, width, height]], indices, max_bytes, cancel)?;
-
         let mut io_calls = 0usize;
         let cache_limit = 16 << 20;
+        let remote_wave_cap = self.remote_cache_wave_cap();
+
         match self.layout.planar {
             PlanarConfig::Band => {
-                for (out_i, &bi) in indices.iter().enumerate() {
-                    let pb = self.mapping[bi];
-                    let dst = &mut out_bands[out_i].samples_le;
-                    for ty in ty0..=ty1 {
-                        for tx in tx0..=tx1 {
+                if let Some(wave_cap) = remote_wave_cap {
+                    let mut items =
+                        Vec::with_capacity(indices.len() * (ty1 - ty0 + 1) * (tx1 - tx0 + 1));
+                    for (out_i, &bi) in indices.iter().enumerate() {
+                        let pb = self.mapping[bi];
+                        for ty in ty0..=ty1 {
+                            for tx in tx0..=tx1 {
+                                items.push((out_i, ty, tx, self.layout.tile_index(pb, ty, tx)));
+                            }
+                        }
+                    }
+                    let mut wave_cidxs = Vec::new();
+                    let mut pos = 0usize;
+                    while pos < items.len() {
+                        check_cancel(cancel)?;
+                        wave_cidxs.clear();
+                        let mut end = pos;
+                        let mut bytes = 0usize;
+                        while end < items.len() && wave_cidxs.len() < 128 {
+                            let cidx = items[end].3;
+                            let enc =
+                                (self.layout.tile_byte_counts[cidx] as usize).saturating_add(128);
+                            if end > pos && bytes.saturating_add(enc) > wave_cap {
+                                break;
+                            }
+                            bytes = bytes.saturating_add(enc);
+                            wave_cidxs.push(cidx);
+                            end += 1;
+                        }
+                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        for &(out_i, ty, tx, cidx) in &items[pos..end] {
                             check_cancel(cancel)?;
-                            let cidx = self.layout.tile_index(pb, ty, tx);
                             let (tile, _hit, did_io) =
                                 self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
                             if did_io {
                                 io_calls += 1;
                             }
+                            let dst = &mut out_bands[out_i].samples_le;
                             let tile_x0 = tx * self.layout.tile_w;
                             let tile_y0 = ty * self.layout.tile_h;
                             let rx0 = x.max(tile_x0);
@@ -2258,42 +2553,142 @@ impl WindowSource for NativeGeoTiff {
                                     .copy_from_slice(&tile[src_off..src_off + cols * bw]);
                             }
                         }
+                        pos = end;
                     }
-                }
-            }
-            PlanarConfig::Pixel => {
-                let stride = self.layout.samples_per_pixel * bw;
-                for ty in ty0..=ty1 {
-                    for tx in tx0..=tx1 {
-                        check_cancel(cancel)?;
-                        let cidx = self.layout.tile_index(0, ty, tx);
-                        let (tile, _hit, did_io) =
-                            self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
-                        if did_io {
-                            io_calls += 1;
-                        }
-                        let tile_x0 = tx * self.layout.tile_w;
-                        let tile_y0 = ty * self.layout.tile_h;
-                        let rx0 = x.max(tile_x0);
-                        let ry0 = y.max(tile_y0);
-                        let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
-                        let ry1 = (y + height).min(tile_y0 + self.layout.tile_h);
-                        for row in ry0..ry1 {
-                            for col in rx0..rx1 {
-                                let src_px = ((row - tile_y0) * self.layout.tile_w
-                                    + (col - tile_x0))
-                                    * stride;
-                                let dst_px = ((row - y) * width + (col - x)) * bw;
-                                for (out_i, &bi) in indices.iter().enumerate() {
-                                    let pb = self.mapping[bi];
-                                    let s = src_px + pb * bw;
-                                    out_bands[out_i].samples_le[dst_px..dst_px + bw]
-                                        .copy_from_slice(&tile[s..s + bw]);
+                } else {
+                    for (out_i, &bi) in indices.iter().enumerate() {
+                        let pb = self.mapping[bi];
+                        let dst = &mut out_bands[out_i].samples_le;
+                        for ty in ty0..=ty1 {
+                            for tx in tx0..=tx1 {
+                                check_cancel(cancel)?;
+                                let cidx = self.layout.tile_index(pb, ty, tx);
+                                let (tile, _hit, did_io) =
+                                    self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
+                                if did_io {
+                                    io_calls += 1;
+                                }
+                                let tile_x0 = tx * self.layout.tile_w;
+                                let tile_y0 = ty * self.layout.tile_h;
+                                let rx0 = x.max(tile_x0);
+                                let ry0 = y.max(tile_y0);
+                                let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
+                                let ry1 = (y + height).min(tile_y0 + self.layout.tile_h);
+                                let cols = rx1 - rx0;
+                                for row in ry0..ry1 {
+                                    let src_off = ((row - tile_y0) * self.layout.tile_w
+                                        + (rx0 - tile_x0))
+                                        * bw;
+                                    let dst_off = ((row - y) * width + (rx0 - x)) * bw;
+                                    dst[dst_off..dst_off + cols * bw]
+                                        .copy_from_slice(&tile[src_off..src_off + cols * bw]);
                                 }
                             }
                         }
                     }
                 }
+            }
+            PlanarConfig::Pixel => {
+                let stride = self.layout.samples_per_pixel * bw;
+                if let Some(wave_cap) = remote_wave_cap {
+                    let mut items = Vec::with_capacity((ty1 - ty0 + 1) * (tx1 - tx0 + 1));
+                    for ty in ty0..=ty1 {
+                        for tx in tx0..=tx1 {
+                            items.push((ty, tx, self.layout.tile_index(0, ty, tx)));
+                        }
+                    }
+                    let mut wave_cidxs = Vec::new();
+                    let mut pos = 0usize;
+                    while pos < items.len() {
+                        check_cancel(cancel)?;
+                        wave_cidxs.clear();
+                        let mut end = pos;
+                        let mut bytes = 0usize;
+                        while end < items.len() && wave_cidxs.len() < 128 {
+                            let cidx = items[end].2;
+                            let enc =
+                                (self.layout.tile_byte_counts[cidx] as usize).saturating_add(128);
+                            if end > pos && bytes.saturating_add(enc) > wave_cap {
+                                break;
+                            }
+                            bytes = bytes.saturating_add(enc);
+                            wave_cidxs.push(cidx);
+                            end += 1;
+                        }
+                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        for &(ty, tx, cidx) in &items[pos..end] {
+                            check_cancel(cancel)?;
+                            let (tile, _hit, did_io) =
+                                self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
+                            if did_io {
+                                io_calls += 1;
+                            }
+                            let tile_x0 = tx * self.layout.tile_w;
+                            let tile_y0 = ty * self.layout.tile_h;
+                            let rx0 = x.max(tile_x0);
+                            let ry0 = y.max(tile_y0);
+                            let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
+                            let ry1 = (y + height).min(tile_y0 + self.layout.tile_h);
+                            for row in ry0..ry1 {
+                                for col in rx0..rx1 {
+                                    let src_px = ((row - tile_y0) * self.layout.tile_w
+                                        + (col - tile_x0))
+                                        * stride;
+                                    let dst_px = ((row - y) * width + (col - x)) * bw;
+                                    for (out_i, &bi) in indices.iter().enumerate() {
+                                        let pb = self.mapping[bi];
+                                        let s = src_px + pb * bw;
+                                        out_bands[out_i].samples_le[dst_px..dst_px + bw]
+                                            .copy_from_slice(&tile[s..s + bw]);
+                                    }
+                                }
+                            }
+                        }
+                        pos = end;
+                    }
+                } else {
+                    for ty in ty0..=ty1 {
+                        for tx in tx0..=tx1 {
+                            check_cancel(cancel)?;
+                            let cidx = self.layout.tile_index(0, ty, tx);
+                            let (tile, _hit, did_io) =
+                                self.read_or_cache_chunk(cidx, ty, cache_limit, cancel)?;
+                            if did_io {
+                                io_calls += 1;
+                            }
+                            let tile_x0 = tx * self.layout.tile_w;
+                            let tile_y0 = ty * self.layout.tile_h;
+                            let rx0 = x.max(tile_x0);
+                            let ry0 = y.max(tile_y0);
+                            let rx1 = (x + width).min(tile_x0 + self.layout.tile_w);
+                            let ry1 = (y + height).min(tile_y0 + self.layout.tile_h);
+                            for row in ry0..ry1 {
+                                for col in rx0..rx1 {
+                                    let src_px = ((row - tile_y0) * self.layout.tile_w
+                                        + (col - tile_x0))
+                                        * stride;
+                                    let dst_px = ((row - y) * width + (col - x)) * bw;
+                                    for (out_i, &bi) in indices.iter().enumerate() {
+                                        let pb = self.mapping[bi];
+                                        let s = src_px + pb * bw;
+                                        out_bands[out_i].samples_le[dst_px..dst_px + bw]
+                                            .copy_from_slice(&tile[s..s + bw]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(nd) = self.layout.nodata {
+            for band in &mut out_bands {
+                apply_nodata_mask(
+                    &mut band.mask,
+                    &band.samples_le,
+                    self.layout.scalar_type,
+                    nd,
+                );
             }
         }
         self.verify_local_unchanged()?;
