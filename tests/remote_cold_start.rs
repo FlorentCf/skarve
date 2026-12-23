@@ -892,3 +892,151 @@ fn remote_streaming_multi_wave_prefetch_covers_all_tiles() {
     );
     assert_eq!(heads, 1, "expected exactly 1 final HEAD after fused_open");
 }
+
+#[test]
+fn remote_skv_fused_open_and_single_wave_prefetch() {
+    let dir = tempfile::tempdir().unwrap();
+    let tif_path = dir.path().join("skv_remote_src.tif");
+    // 1024x1024 Float32 TIFF compiled to fine 64x64 SKV chunks (256 leaves) with summaries
+    // so a large circle hits dozens of interior summaries + >50 boundary leaves!
+    make_band_tiled_tiff(&tif_path, 1024, 1024, 1, 128);
+    let cancel = AtomicBool::new(false);
+    let local_tif = open_source(
+        &serde_json::from_value(json!({"location": tif_path})).unwrap(),
+        &cancel,
+    )
+    .unwrap();
+    let skv_path = dir.path().join("skv_remote.skv");
+    compile(
+        local_tif.as_ref(),
+        skv_path.to_str().unwrap(),
+        &CompileOptions {
+            chunk_edge: 64,
+            summaries: true,
+            codec: "deflate".into(),
+            compression_level: 3,
+            predictor: "byte_delta_v1".into(),
+            ..Default::default()
+        },
+        &cancel,
+    )
+    .unwrap();
+
+    // Large circular polygon covering ~60% of the raster (both interior summaries & many boundary leaves).
+    let mut ring = Vec::with_capacity(65);
+    for i in 0..64 {
+        let th = (i as f64) * std::f64::consts::TAU / 64.0;
+        ring.push(vec![512.0 + 380.0 * th.cos(), 512.0 + 380.0 * th.sin()]);
+    }
+    ring.push(ring[0].clone());
+    let poly = json!({"type": "Polygon", "coordinates": [ring]});
+
+    // Local SKV ground truth.
+    let mut local_sess = Session::default();
+    let open_local: Value = serde_json::from_str(&request(
+        &mut local_sess,
+        &json!({
+            "op": "register_source",
+            "id": "local_skv",
+            "spec": {"location": skv_path, "format": "skv", "use_summaries": true}
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_local["ok"], true, "{open_local}");
+    let expected: Value = serde_json::from_str(&request(
+        &mut local_sess,
+        &json!({
+            "op": "measure_source",
+            "source": "local_skv",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(expected["ok"], true, "{expected}");
+
+    // Remote SKV with fused_open + boundary_read_ahead + max_concurrency=8.
+    let srv = MockRangeServer::start(fs::read(&skv_path).unwrap(), false);
+    let mut remote_sess = Session::default();
+    let open_remote: Value = serde_json::from_str(&request(
+        &mut remote_sess,
+        &json!({
+            "op": "register_source",
+            "id": "remote_skv",
+            "spec": {
+                "location": format!("http://127.0.0.1:{}/skv_remote.skv", srv.port),
+                "format": "skv",
+                "use_summaries": true,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "boundary_read_ahead": true,
+                    "fused_open": true,
+                    "max_concurrency": 8
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_remote["ok"], true, "{open_remote}");
+    let open_reqs = srv.drain();
+    assert_eq!(
+        open_reqs.iter().filter(|r| r.method == "HEAD").count(),
+        0,
+        "fused_open SKV must skip initial HEAD: {open_reqs:?}"
+    );
+    assert_eq!(
+        open_reqs.iter().filter(|r| r.method == "GET").count(),
+        1,
+        "fused_open SKV must open with a single bootstrap GET: {open_reqs:?}"
+    );
+
+    let actual: Value = serde_json::from_str(&request(
+        &mut remote_sess,
+        &json!({
+            "op": "measure_source",
+            "source": "remote_skv",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual["ok"], true, "{actual}");
+    assert_eq!(actual["result"]["bands"], expected["result"]["bands"]);
+    let query_reqs = srv.drain();
+    assert_eq!(
+        query_reqs.iter().filter(|r| r.method == "HEAD").count(),
+        1,
+        "first query after fused_open SKV must execute exactly 1 final HEAD: {query_reqs:?}"
+    );
+
+    // Mutated ETag on server must fail closed on the next query.
+    srv.set_etag("\"etag-v2\"");
+    let failed: Value = serde_json::from_str(&request(
+        &mut remote_sess,
+        &json!({
+            "op": "measure_source",
+            "source": "remote_skv",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        failed["ok"], false,
+        "mutated SKV ETag must fail closed: {failed}"
+    );
+}

@@ -152,7 +152,7 @@ def collect_host_info(rt: RuntimeConfig, work: Path) -> dict:
             "MKL_NUM_THREADS": "1",
             "GDAL_NUM_THREADS": "1",
             "GDAL_CACHEMAX": "64 MiB",
-            "skarve_http_tuned_concurrency": 4,
+            "skarve_http_tuned_concurrency": 8,
         },
     }
 

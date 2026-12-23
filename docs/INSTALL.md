@@ -1,6 +1,6 @@
 # Install Skarve
 
-Skarve **0.3.0** builds and runs on **Linux, macOS, and Windows** with **GDAL 3.8+** development headers and a pinned Rust toolchain ([`rust-toolchain.toml`](../rust-toolchain.toml)).
+Skarve **0.4.0** builds and runs on **Linux, macOS, and Windows** with **GDAL 3.8+** development headers and a pinned Rust toolchain ([`rust-toolchain.toml`](../rust-toolchain.toml)).
 
 - **Python (`skarve-engine`)**: Python 3.10+ (`import skarve`, plus installs the `skarve` CLI)
 - **Node.js / TypeScript (`@skarve/engine`)**: Node 20+ (default export and named `Skarve`/`RasterEngine` exports, bundled `.d.ts` types)
@@ -48,17 +48,17 @@ Also install the Rust toolchain via [rustup](https://rustup.rs/) (MSVC toolchain
 ```sh
 # Python + `skarve` CLI (use a fresh virtual environment)
 python3 -m venv .venv
-.venv/bin/python -m pip install skarve-engine==0.3.0
+.venv/bin/python -m pip install skarve-engine==0.4.0
 .venv/bin/skarve --version
 
 # Node.js / TypeScript
-npm install @skarve/engine@0.3.0
+npm install @skarve/engine@0.4.0
 
 # Rust CLI
-cargo install skarve --version 0.3.0 --locked
+cargo install skarve --version 0.4.0 --locked
 ```
 
-Rust library consumers add `skarve = "0.3.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
+Rust library consumers add `skarve = "0.4.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
 
 Normal source operations require neither NumPy nor rasterio. Python bulk typed-buffer operations additionally require NumPy; original source-window reads return Python `memoryview` objects without NumPy.
 

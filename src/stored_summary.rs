@@ -104,6 +104,16 @@ pub trait StoredSummarySource {
     /// Includes encoded input, decoding scratch and returned states. At most20
     /// bands are requested at once; all allocations are charged before reading.
     fn summary_read_buffer_bound(&self, bands: &[usize]) -> Result<usize>;
+    /// Optional bounded remote directory prefetch for already-required interior
+    /// summary nodes. Must never fetch unselected raw payloads or skip checksums.
+    fn prefetch_summary_nodes(
+        &self,
+        _nodes: &[usize],
+        _bands: &[usize],
+        _cancel: &AtomicBool,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Shared persistent-state validation. On-disk empty extrema are zero; Acc's
@@ -684,6 +694,28 @@ fn flush_boundary_wave(
     *wave_cell_bytes = 0;
     *wave_max_read_bound = 0;
     let mut leaves: Vec<Option<BoundaryLeaf>> = raw_leaves.into_iter().map(Some).collect();
+    let nx = layout.levels.first().map_or(0, |&(nx, _, _)| nx);
+    let edge = layout.tile_edge;
+    let mut dir_nodes: Vec<usize> = Vec::with_capacity(steps.len());
+    for step in &steps {
+        match *step {
+            WaveStep::Inside { record, .. } => dir_nodes.push(record),
+            WaveStep::Boundary(idx) => {
+                if nx > 0
+                    && edge > 0
+                    && let Some(leaf) = leaves[idx].as_ref()
+                {
+                    let [x0, y0, ..] = leaf.bounds;
+                    if x0 % edge == 0 && y0 % edge == 0 {
+                        dir_nodes.push((y0 / edge) * nx + (x0 / edge));
+                    }
+                }
+            }
+        }
+    }
+    if !dir_nodes.is_empty() {
+        provider.prefetch_summary_nodes(&dir_nodes, bands, cancel)?;
+    }
     let mut prefetched_until = 0usize;
     for step in steps {
         match step {
@@ -785,7 +817,7 @@ pub(crate) fn measure(
     const READ_BYTES: usize = BOUNDARY_READ_BYTES;
     let started = Instant::now();
     check_cancel(cancel)?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     ensure!(
         options.summaries_eligible(),
         "source summaries cannot answer requested statistics"
@@ -898,13 +930,20 @@ pub(crate) fn measure(
         let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
         if relation == Relation::Inside {
             if use_wave_queue {
-                if wave_leaves.is_empty() {
-                    consume_inside(
+                wave_steps.push(WaveStep::Inside { record, bounds });
+                if wave_steps.len() >= 2048 {
+                    flush_boundary_wave(
+                        source,
                         provider,
                         layout,
                         &bands,
-                        record,
-                        bounds,
+                        options,
+                        &mut wave_steps,
+                        &mut wave_leaves,
+                        &mut wave_cell_bytes,
+                        &mut wave_max_read_bound,
+                        &cache_identity,
+                        cache,
                         cancel,
                         &mut accumulators,
                         &mut selected,
@@ -912,34 +951,10 @@ pub(crate) fn measure(
                         &mut summary_reads,
                         &mut full,
                         &mut nodes,
+                        &mut boundary,
+                        &mut preparation_ms,
+                        &mut preparation_calls,
                     )?;
-                } else {
-                    wave_steps.push(WaveStep::Inside { record, bounds });
-                    if wave_steps.len() >= 1024 {
-                        flush_boundary_wave(
-                            source,
-                            provider,
-                            layout,
-                            &bands,
-                            options,
-                            &mut wave_steps,
-                            &mut wave_leaves,
-                            &mut wave_cell_bytes,
-                            &mut wave_max_read_bound,
-                            &cache_identity,
-                            cache,
-                            cancel,
-                            &mut accumulators,
-                            &mut selected,
-                            &mut intersecting,
-                            &mut summary_reads,
-                            &mut full,
-                            &mut nodes,
-                            &mut boundary,
-                            &mut preparation_ms,
-                            &mut preparation_calls,
-                        )?;
-                    }
                 }
                 continue;
             }

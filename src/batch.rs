@@ -1085,24 +1085,52 @@ impl Job {
             let digest_start = Instant::now();
             let mut digest = blake3::Hasher::new();
             digest.update(self.metrics.geometry_layout_digest.as_bytes());
-            digest.update(&g.edge.to_le_bytes());
+            let mut buf = [0u8; 4096];
+            let mut pos = 0usize;
+            let flush = |d: &mut blake3::Hasher, b: &[u8; 4096], p: &mut usize| {
+                if *p > 0 {
+                    d.update(&b[..*p]);
+                    *p = 0;
+                }
+            };
+            let push_usize =
+                |d: &mut blake3::Hasher, b: &mut [u8; 4096], p: &mut usize, v: usize| {
+                    let bytes = v.to_le_bytes();
+                    if *p + bytes.len() > b.len() {
+                        d.update(&b[..*p]);
+                        *p = 0;
+                    }
+                    b[*p..*p + bytes.len()].copy_from_slice(&bytes);
+                    *p += bytes.len();
+                };
+            let push_u64 = |d: &mut blake3::Hasher, b: &mut [u8; 4096], p: &mut usize, v: u64| {
+                let bytes = v.to_le_bytes();
+                if *p + bytes.len() > b.len() {
+                    d.update(&b[..*p]);
+                    *p = 0;
+                }
+                b[*p..*p + bytes.len()].copy_from_slice(&bytes);
+                *p += bytes.len();
+            };
+            push_usize(&mut digest, &mut buf, &mut pos, g.edge);
             for ((ty, tx), tile) in &g.tiles {
-                digest.update(&ty.to_le_bytes());
-                digest.update(&tx.to_le_bytes());
+                push_usize(&mut digest, &mut buf, &mut pos, *ty);
+                push_usize(&mut digest, &mut buf, &mut pos, *tx);
                 for selection in &tile.selections {
-                    digest.update(&selection.zone.to_le_bytes());
+                    push_usize(&mut digest, &mut buf, &mut pos, selection.zone);
                     for span in &selection.spans {
-                        digest.update(&span.row.to_le_bytes());
-                        digest.update(&span.start.to_le_bytes());
-                        digest.update(&span.end.to_le_bytes());
+                        push_usize(&mut digest, &mut buf, &mut pos, span.row);
+                        push_usize(&mut digest, &mut buf, &mut pos, span.start);
+                        push_usize(&mut digest, &mut buf, &mut pos, span.end);
                     }
                     for cell in &selection.cells {
-                        digest.update(&cell.row.to_le_bytes());
-                        digest.update(&cell.col.to_le_bytes());
-                        digest.update(&cell.fraction.to_bits().to_le_bytes());
+                        push_usize(&mut digest, &mut buf, &mut pos, cell.row);
+                        push_usize(&mut digest, &mut buf, &mut pos, cell.col);
+                        push_u64(&mut digest, &mut buf, &mut pos, cell.fraction.to_bits());
                     }
                 }
             }
+            flush(&mut digest, &buf, &mut pos);
             self.metrics.geometry_layout_digest = digest.finalize().to_hex().to_string();
             self.metrics.geometry_tasks += g.tiles.len();
             self.metrics.compilation_ms += digest_start.elapsed().as_secs_f64() * 1000.;
@@ -2129,12 +2157,7 @@ fn compile_one_zone(
     zone: &Zone,
     remaining_budget: usize,
     cancel: &AtomicBool,
-) -> Result<(
-    BTreeMap<(usize, usize), Selection>,
-    ZoneMeasure,
-    usize,
-    usize,
-)> {
+) -> Result<(Vec<((usize, usize), Selection)>, ZoneMeasure, usize, usize)> {
     let prepared = if spec.crs == grid.crs {
         std::borrow::Cow::Borrowed(&zone.geometry)
     } else {
@@ -2147,27 +2170,202 @@ fn compile_one_zone(
         )?
         .0
     };
-    let plan = coverage::compile_with_budget(
-        grid,
-        &prepared,
-        &grid.crs,
-        "scanline",
-        cancel,
-        remaining_budget,
-    )?;
+    let plan = coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?;
     let temporary = plan.bytes();
     ensure!(
         temporary <= remaining_budget,
         "batch geometry budget exceeded"
     );
-    let mut delta = 0usize;
-    let mut selections: BTreeMap<(usize, usize), Selection> = BTreeMap::new();
+    let measure = ZoneMeasure {
+        selected: plan.selected,
+        area: plan.polygon_area,
+        intersecting: plan.intersecting,
+    };
+    let mut min_ty = usize::MAX;
+    let mut max_ty = 0usize;
+    let mut min_tx = usize::MAX;
+    let mut max_tx = 0usize;
     for s in &plan.spans {
-        check_cancel(cancel)?;
-        let mut col = s.start;
-        while col < s.end {
-            let key = (s.row / edge, col / edge);
-            let end = s.end.min((key.1 + 1) * edge);
+        if s.start >= s.end {
+            continue;
+        }
+        let ty = s.row / edge;
+        let tx0 = s.start / edge;
+        let tx1 = (s.end - 1) / edge;
+        min_ty = min_ty.min(ty);
+        max_ty = max_ty.max(ty);
+        min_tx = min_tx.min(tx0);
+        max_tx = max_tx.max(tx1);
+    }
+    for c in &plan.cells {
+        let ty = c.row / edge;
+        let tx = c.col / edge;
+        min_ty = min_ty.min(ty);
+        max_ty = max_ty.max(ty);
+        min_tx = min_tx.min(tx);
+        max_tx = max_tx.max(tx);
+    }
+    if min_ty == usize::MAX {
+        return Ok((Vec::new(), measure, 0, temporary));
+    }
+
+    let mut delta = 0usize;
+    let grid_h = max_ty - min_ty + 1;
+    let grid_w = max_tx - min_tx + 1;
+    let grid_len = grid_h.saturating_mul(grid_w);
+
+    let out = if grid_len <= 4096 {
+        let mut slots: Vec<Option<Selection>> = Vec::with_capacity(grid_len);
+        slots.resize_with(grid_len, || None);
+        for s in &plan.spans {
+            check_cancel(cancel)?;
+            let ty = s.row / edge;
+            let local_row = s.row % edge;
+            let row_base = (ty - min_ty) * grid_w;
+            let mut col = s.start;
+            while col < s.end {
+                let tx = col / edge;
+                let end = s.end.min((tx + 1) * edge);
+                let slot = &mut slots[row_base + (tx - min_tx)];
+                let selection = if let Some(existing) = slot.as_mut() {
+                    existing
+                } else {
+                    delta = delta.saturating_add(1024);
+                    ensure!(
+                        delta.saturating_add(temporary) <= remaining_budget,
+                        "batch selection allocation budget exceeded"
+                    );
+                    slot.insert(Selection {
+                        zone: zi,
+                        ..Default::default()
+                    })
+                };
+                if spec.geometry_layout == GeometryLayout::Csr {
+                    delta = delta.saturating_add((end - col).saturating_mul(48));
+                    ensure!(
+                        delta.saturating_add(temporary) <= remaining_budget,
+                        "batch CSR allocation budget exceeded"
+                    );
+                    for c in col..end {
+                        selection.cells.push(Cell {
+                            row: local_row,
+                            col: c % edge,
+                            fraction: 1.,
+                        });
+                    }
+                } else {
+                    selection.spans.push(Span {
+                        row: local_row,
+                        start: col % edge,
+                        end: end - tx * edge,
+                    });
+                    delta = delta.saturating_add(48);
+                }
+                ensure!(
+                    delta.saturating_add(temporary) <= remaining_budget,
+                    "batch geometry budget exceeded"
+                );
+                col = end;
+            }
+        }
+        for c in &plan.cells {
+            let ty = c.row / edge;
+            let tx = c.col / edge;
+            let slot = &mut slots[(ty - min_ty) * grid_w + (tx - min_tx)];
+            let selection = if let Some(existing) = slot.as_mut() {
+                existing
+            } else {
+                delta = delta.saturating_add(1024);
+                ensure!(
+                    delta.saturating_add(temporary) <= remaining_budget,
+                    "batch selection allocation budget exceeded"
+                );
+                slot.insert(Selection {
+                    zone: zi,
+                    ..Default::default()
+                })
+            };
+            selection.cells.push(Cell {
+                row: c.row % edge,
+                col: c.col % edge,
+                fraction: c.fraction,
+            });
+            delta = delta.saturating_add(48);
+            ensure!(
+                delta.saturating_add(temporary) <= remaining_budget,
+                "batch geometry budget exceeded"
+            );
+        }
+        let mut out = Vec::new();
+        for (idx, slot) in slots.into_iter().enumerate() {
+            let Some(mut s) = slot else {
+                continue;
+            };
+            let key = (min_ty + idx / grid_w, min_tx + idx % grid_w);
+            let full = edge.min(grid.width - key.1 * edge) * edge.min(grid.height - key.0 * edge);
+            s.whole = s.cells.is_empty()
+                && s.spans.iter().map(|s| s.end - s.start).sum::<usize>() == full;
+            // CSR is an expanded representation of the same exact full-cell plan.
+            if spec.geometry_layout == GeometryLayout::Csr {
+                s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+            }
+            delta = delta.saturating_add(512);
+            ensure!(
+                delta.saturating_add(temporary) <= remaining_budget,
+                "batch geometry budget exceeded"
+            );
+            out.push((key, s));
+        }
+        out
+    } else {
+        let mut selections: BTreeMap<(usize, usize), Selection> = BTreeMap::new();
+        for s in &plan.spans {
+            check_cancel(cancel)?;
+            let mut col = s.start;
+            while col < s.end {
+                let key = (s.row / edge, col / edge);
+                let end = s.end.min((key.1 + 1) * edge);
+                if !selections.contains_key(&key) {
+                    delta = delta.saturating_add(1024);
+                    ensure!(
+                        delta.saturating_add(temporary) <= remaining_budget,
+                        "batch selection allocation budget exceeded"
+                    );
+                }
+                let selection = selections.entry(key).or_insert_with(|| Selection {
+                    zone: zi,
+                    ..Default::default()
+                });
+                if spec.geometry_layout == GeometryLayout::Csr {
+                    delta = delta.saturating_add((end - col).saturating_mul(48));
+                    ensure!(
+                        delta.saturating_add(temporary) <= remaining_budget,
+                        "batch CSR allocation budget exceeded"
+                    );
+                    for c in col..end {
+                        selection.cells.push(Cell {
+                            row: s.row % edge,
+                            col: c % edge,
+                            fraction: 1.,
+                        });
+                    }
+                } else {
+                    selection.spans.push(Span {
+                        row: s.row % edge,
+                        start: col % edge,
+                        end: end - key.1 * edge,
+                    });
+                    delta = delta.saturating_add(48);
+                }
+                ensure!(
+                    delta.saturating_add(temporary) <= remaining_budget,
+                    "batch geometry budget exceeded"
+                );
+                col = end;
+            }
+        }
+        for c in &plan.cells {
+            let key = (c.row / edge, c.col / edge);
             if !selections.contains_key(&key) {
                 delta = delta.saturating_add(1024);
                 ensure!(
@@ -2175,85 +2373,42 @@ fn compile_one_zone(
                     "batch selection allocation budget exceeded"
                 );
             }
-            let selection = selections.entry(key).or_insert_with(|| Selection {
-                zone: zi,
-                ..Default::default()
-            });
-            if spec.geometry_layout == GeometryLayout::Csr {
-                delta = delta.saturating_add((end - col).saturating_mul(48));
-                ensure!(
-                    delta.saturating_add(temporary) <= remaining_budget,
-                    "batch CSR allocation budget exceeded"
-                );
-                for c in col..end {
-                    selection.cells.push(Cell {
-                        row: s.row % edge,
-                        col: c % edge,
-                        fraction: 1.,
-                    });
-                }
-            } else {
-                selection.spans.push(Span {
-                    row: s.row % edge,
-                    start: col % edge,
-                    end: end - key.1 * edge,
+            selections
+                .entry(key)
+                .or_insert_with(|| Selection {
+                    zone: zi,
+                    ..Default::default()
+                })
+                .cells
+                .push(Cell {
+                    row: c.row % edge,
+                    col: c.col % edge,
+                    fraction: c.fraction,
                 });
-                delta = delta.saturating_add(48);
-            }
+            delta = delta.saturating_add(48);
             ensure!(
                 delta.saturating_add(temporary) <= remaining_budget,
                 "batch geometry budget exceeded"
             );
-            col = end;
         }
-    }
-    for c in &plan.cells {
-        let key = (c.row / edge, c.col / edge);
-        if !selections.contains_key(&key) {
-            delta = delta.saturating_add(1024);
+        let mut out = Vec::with_capacity(selections.len());
+        for (key, mut s) in selections {
+            let full = edge.min(grid.width - key.1 * edge) * edge.min(grid.height - key.0 * edge);
+            s.whole = s.cells.is_empty()
+                && s.spans.iter().map(|s| s.end - s.start).sum::<usize>() == full;
+            if spec.geometry_layout == GeometryLayout::Csr {
+                s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+            }
+            delta = delta.saturating_add(512);
             ensure!(
                 delta.saturating_add(temporary) <= remaining_budget,
-                "batch selection allocation budget exceeded"
+                "batch geometry budget exceeded"
             );
+            out.push((key, s));
         }
-        selections
-            .entry(key)
-            .or_insert_with(|| Selection {
-                zone: zi,
-                ..Default::default()
-            })
-            .cells
-            .push(Cell {
-                row: c.row % edge,
-                col: c.col % edge,
-                fraction: c.fraction,
-            });
-        delta = delta.saturating_add(48);
-        ensure!(
-            delta.saturating_add(temporary) <= remaining_budget,
-            "batch geometry budget exceeded"
-        );
-    }
-    for (&key, s) in &mut selections {
-        let full = edge.min(grid.width - key.1 * edge) * edge.min(grid.height - key.0 * edge);
-        s.whole =
-            s.cells.is_empty() && s.spans.iter().map(|s| s.end - s.start).sum::<usize>() == full;
-        // CSR is an expanded representation of the same exact full-cell plan.
-        if spec.geometry_layout == GeometryLayout::Csr {
-            s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
-        }
-        delta = delta.saturating_add(512);
-        ensure!(
-            delta.saturating_add(temporary) <= remaining_budget,
-            "batch geometry budget exceeded"
-        );
-    }
-    let measure = ZoneMeasure {
-        selected: plan.selected,
-        area: plan.polygon_area,
-        intersecting: plan.intersecting,
+        out
     };
-    Ok((selections, measure, delta, temporary))
+    Ok((out, measure, delta, temporary))
 }
 
 fn compile_geometry(
@@ -2268,7 +2423,7 @@ fn compile_geometry(
     let mut bytes = 4096usize;
     let threads = crate::parallel::effective_threads(None);
     if threads > 1 && spec.zones.len() >= 16 && !spec.reproject {
-        let wave_size = (threads * 4).max(16);
+        let wave_size = (threads * 32).max(64);
         let mut start = 0usize;
         while start < spec.zones.len() {
             let end = (start + wave_size).min(spec.zones.len());
@@ -2501,65 +2656,98 @@ fn finalize_geometry_tiles(
     })
 }
 
-/// Re-bucket an already-compiled `Geometry` into a coarser multiple tile edge
-/// (`new_edge = base.edge * factor`) in O(spans + cells) without re-parsing
-/// geometries or re-running polygon scanlines.
-fn rebucket_geometry(
-    base: &Geometry,
+fn rebucket_one_tile(
+    key: (usize, usize),
+    sources: &[(usize, usize, &Tile)],
     spec: &JobSpec,
     grid: &Grid,
     new_edge: usize,
-    budget: usize,
+    tile_budget: usize,
     cancel: &AtomicBool,
-) -> Result<Geometry> {
-    let old_edge = base.edge;
-    let factor = new_edge / old_edge;
-    let mut grouped: BTreeMap<(usize, usize), BTreeMap<usize, Selection>> = BTreeMap::new();
-    let mut bytes = 4096usize;
-    for (&(old_ty, old_tx), old_tile) in &base.tiles {
-        check_cancel(cancel)?;
-        let new_key = (old_ty / factor, old_tx / factor);
-        let dy = (old_ty % factor) * old_edge;
-        let dx = (old_tx % factor) * old_edge;
-        let bucket = grouped.entry(new_key).or_default();
+) -> Result<(Tile, usize)> {
+    check_cancel(cancel)?;
+    let tile_w = new_edge.min(grid.width - key.1 * new_edge);
+    let tile_h = new_edge.min(grid.height - key.0 * new_edge);
+    let full = tile_w * tile_h;
+    let mut tile_bytes = 0usize;
+    let selections = if sources.len() == 1 {
+        let (dy, dx, old_tile) = sources[0];
+        let mut sels = Vec::with_capacity(old_tile.selections.len());
         for sel in &old_tile.selections {
-            let entry = bucket.entry(sel.zone).or_insert_with(|| {
-                bytes = bytes.saturating_add(1536);
-                Selection {
-                    zone: sel.zone,
-                    ..Default::default()
-                }
-            });
-            for s in &sel.spans {
-                entry.spans.push(Span {
-                    row: s.row + dy,
-                    start: s.start + dx,
-                    end: s.end + dx,
-                });
-            }
-            for c in &sel.cells {
-                entry.cells.push(Cell {
-                    row: c.row + dy,
-                    col: c.col + dx,
-                    fraction: c.fraction,
-                });
-            }
-            bytes = bytes.saturating_add(
+            tile_bytes = tile_bytes.saturating_add(1536).saturating_add(
                 sel.spans
                     .len()
                     .saturating_add(sel.cells.len())
                     .saturating_mul(48),
             );
-            ensure!(bytes <= budget, "batch geometry budget exceeded");
+            ensure!(tile_bytes <= tile_budget, "batch geometry budget exceeded");
+            let mut spans = Vec::with_capacity(sel.spans.len());
+            for s in &sel.spans {
+                spans.push(Span {
+                    row: s.row + dy,
+                    start: s.start + dx,
+                    end: s.end + dx,
+                });
+            }
+            let mut cells = Vec::with_capacity(sel.cells.len());
+            for c in &sel.cells {
+                cells.push(Cell {
+                    row: c.row + dy,
+                    col: c.col + dx,
+                    fraction: c.fraction,
+                });
+            }
+            let whole = if spec.geometry_layout == GeometryLayout::Csr {
+                cells.len() == full && cells.iter().all(|c| c.fraction == 1.)
+            } else {
+                cells.is_empty() && spans.iter().map(|sp| sp.end - sp.start).sum::<usize>() == full
+            };
+            sels.push(Selection {
+                zone: sel.zone,
+                whole,
+                spans,
+                cells,
+            });
         }
-    }
-    let mut tiles: BTreeMap<(usize, usize), Tile> = BTreeMap::new();
-    for (key, zone_map) in grouped {
-        check_cancel(cancel)?;
-        let tile_w = new_edge.min(grid.width - key.1 * new_edge);
-        let tile_h = new_edge.min(grid.height - key.0 * new_edge);
-        let full = tile_w * tile_h;
-        let mut selections = Vec::with_capacity(zone_map.len());
+        sels
+    } else {
+        let mut zone_map: BTreeMap<usize, Selection> = BTreeMap::new();
+        for &(dy, dx, old_tile) in sources {
+            check_cancel(cancel)?;
+            for sel in &old_tile.selections {
+                let entry = zone_map.entry(sel.zone).or_insert_with(|| {
+                    tile_bytes = tile_bytes.saturating_add(1536);
+                    Selection {
+                        zone: sel.zone,
+                        ..Default::default()
+                    }
+                });
+                entry.spans.reserve(sel.spans.len());
+                for s in &sel.spans {
+                    entry.spans.push(Span {
+                        row: s.row + dy,
+                        start: s.start + dx,
+                        end: s.end + dx,
+                    });
+                }
+                entry.cells.reserve(sel.cells.len());
+                for c in &sel.cells {
+                    entry.cells.push(Cell {
+                        row: c.row + dy,
+                        col: c.col + dx,
+                        fraction: c.fraction,
+                    });
+                }
+                tile_bytes = tile_bytes.saturating_add(
+                    sel.spans
+                        .len()
+                        .saturating_add(sel.cells.len())
+                        .saturating_mul(48),
+                );
+                ensure!(tile_bytes <= tile_budget, "batch geometry budget exceeded");
+            }
+        }
+        let mut sels = Vec::with_capacity(zone_map.len());
         for (_, mut s) in zone_map {
             if s.spans.len() > 1 {
                 s.spans.sort_unstable_by_key(|sp| (sp.row, sp.start));
@@ -2584,16 +2772,84 @@ fn rebucket_geometry(
             if spec.geometry_layout == GeometryLayout::Csr {
                 s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
             }
-            selections.push(s);
+            sels.push(s);
         }
-        tiles.insert(
-            key,
-            Tile {
-                selections,
-                shared: Vec::new(),
-                rows: BTreeMap::new(),
-            },
-        );
+        sels
+    };
+    Ok((
+        Tile {
+            selections,
+            shared: Vec::new(),
+            rows: BTreeMap::new(),
+        },
+        tile_bytes,
+    ))
+}
+
+/// Re-bucket an already-compiled `Geometry` into a coarser multiple tile edge
+/// (`new_edge = base.edge * factor`) in O(spans + cells) without re-parsing
+/// geometries or re-running polygon scanlines.
+fn rebucket_geometry(
+    base: &Geometry,
+    spec: &JobSpec,
+    grid: &Grid,
+    new_edge: usize,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Geometry> {
+    let old_edge = base.edge;
+    let factor = new_edge / old_edge;
+    let mut target_sources: BTreeMap<(usize, usize), Vec<(usize, usize, &Tile)>> = BTreeMap::new();
+    for (&(old_ty, old_tx), old_tile) in &base.tiles {
+        check_cancel(cancel)?;
+        let new_key = (old_ty / factor, old_tx / factor);
+        let dy = (old_ty % factor) * old_edge;
+        let dx = (old_tx % factor) * old_edge;
+        target_sources
+            .entry(new_key)
+            .or_default()
+            .push((dy, dx, old_tile));
+    }
+    let targets: Vec<((usize, usize), Vec<(usize, usize, &Tile)>)> =
+        target_sources.into_iter().collect();
+    let mut bytes = 4096usize;
+    let mut tiles: BTreeMap<(usize, usize), Tile> = BTreeMap::new();
+    let threads = crate::parallel::effective_threads(None);
+    let per_worker = budget.saturating_sub(bytes) / threads.max(1);
+    if threads > 1 && targets.len() >= 4 && per_worker >= (1 << 20) {
+        match crate::parallel::map_indexed(threads, targets.len(), cancel, |idx| {
+            let (key, ref sources) = targets[idx];
+            rebucket_one_tile(key, sources, spec, grid, new_edge, per_worker, cancel)
+        }) {
+            Ok(built) => {
+                for ((key, _), (tile, tile_bytes)) in targets.into_iter().zip(built) {
+                    bytes = bytes.saturating_add(tile_bytes);
+                    ensure!(bytes <= budget, "batch geometry budget exceeded");
+                    tiles.insert(key, tile);
+                }
+                return finalize_geometry_tiles(
+                    spec,
+                    grid,
+                    new_edge,
+                    base.zones.clone(),
+                    tiles,
+                    bytes,
+                    budget,
+                    cancel,
+                );
+            }
+            Err(_) => {
+                check_cancel(cancel)?;
+            }
+        }
+    }
+    for (key, sources) in targets {
+        let rem = budget.saturating_sub(bytes);
+        let (tile, tile_bytes) =
+            rebucket_one_tile(key, &sources, spec, grid, new_edge, rem, cancel)?;
+        bytes = bytes.saturating_add(tile_bytes);
+        ensure!(bytes <= budget, "batch geometry budget exceeded");
+        tiles.insert(key, tile);
     }
     finalize_geometry_tiles(
         spec,

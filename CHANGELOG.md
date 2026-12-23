@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0
+
+**Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).
+
+### Remote HTTP/S3 & SKV WAN latency
+- **Bounded sliding-window HTTP worker pool (`src/io.rs`)**: Replaced lock-step concurrent HTTP range batches in `RangeSource::prefetch_exact_ranges` with a dynamic atomic-cursor `thread::scope` pool (`prefetch_parallel_sliding`) within the existing scratch cap, eliminating head-of-line tail blocking and repeated worker spawns while preserving canonical cache insertion order.
+- **Single-request `fused_open` & parallel coalesced directory/boundary prefetch for remote SKV (`src/source.rs`, `src/skv.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`)**:
+  - Enabled opt-in `http.fused_open: true` on remote SKV sources (eliminating duplicate open/start-of-query `HEAD`s while retaining conditional `If-Match` and mandatory post-query strong `ETag` verification).
+  - Combined `Inside` summary nodes and `Boundary` leaf directory pages into a single parallel coalesced `prefetch_directory_for_records` burst, and expanded boundary prefetch waves up to 256 leaves with strictly touching run merging (zero unselected gap bytes, zero interior fetches).
+  - Turned `catG_http35ms_dem_large` `skarve-skv-http` from `0.47×` (`2.05 s`) to **`1.21×` faster than GDAL (`767.4 ms` vs `927.1 ms`)** while keeping **9.3× less bandwidth** (`2.39 MiB` vs `22.2 MiB`), and cut 20-band `skarve-skv-rowgroup-http` over 35 ms WAN RTT to **`244.5 ms` (`3.58×` faster than GDAL, 7 total HTTP requests)**.
+
+### Native GeoTIFF/COG, batch `cleave` & SIMD SKV engine speedups
+- **AVX2 256-bit byte-plane unshuffle, row-range Predictor skipping & zero-thrash `TileCache` (`src/geotiff_native.rs`)**: Added AVX2 `unshuffle_4_planes` + SSE2 `unshuffle_2_planes`, restricted TIFF Predictor 2/3 & endian decoding to touched row ranges (`undo_predictor_and_endian_rows`), and bypassed guaranteed-evicted `TileCache` insertions on large single-pass local queries.
+- **Batch compilation, X-pruned scanline windows & parallel `rebucket_geometry` (`src/coverage.rs`, `src/batch.rs`)**: Removed redundant GeoJSON normalization before zero-DOM WKB parsing in `compile_with_budget`, added `compile_for_batch` + X-bounds pruning in `PreparedScanline::compile_window_parts`, switched `compile_one_zone` to `O(1)` dense bounding-box tile slots, buffered BLAKE3 layout digest hashing, and parallelized `rebucket_geometry` across target tiles (lifting 4-core `catI_mt_wc_batch_hex_1000` to **`215.6 ms` = `22.3×` vs `exactextract` / `16.1×` vs GDAL MT**).
+- **AVX2 masked Float32 reduction & zero-alloc SIMD SKV (`src/typed_reduce.rs`, `src/skv.rs`, `src/skv_deflate.rs`, `src/skv_group.rs`)**:
+  - Added AVX2 4-lane masked Float32 Knuth TwoSum (`reduce_f32_avx2_masked`) with zero-mask fast skip and SWAR `all_mask_nonzero` unmasked SIMD bypass.
+  - Vectorized SKV inverse `byte_delta` with shared SIMD prefix-sum + AVX2/SSE2 unshuffle and thread-local scratch, added reusable-buffer `decode_zlib_into` and zero-alloc direct local SKV reductions (both 1-core and multi-core), and added cache-linear multi-member `restore_group_windows_bulk` for `row_group_v1` (lifting single-core SKV speedups to **`4.89×`** 20-band interactive, **`11.67×`** single-band interactive, **`3.59×`** batch, and **`92.70×`** on 48 km WorldCover 10 m).
+- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51301916462)**: Archived `v0.3.0` (`51243002369`) under `benchmarks/sota/results/v0.3.0_51243002369/` while retaining immutable `baseline_b4cc97f/` and `v0.2.0_50930714621/`.
+
 ## 0.3.0
 
 **Hyper-Native GeoTIFF/COG Engine & Deterministic Multi-Core Release** — makes Skarve the fastest exact fractional-coverage zonal statistics engine directly on **plain, untouched GeoTIFF/COGs** (34/34 single-core workloads faster than or tied with the fastest Class 1 competitor including metered WAN HTTP and live AWS S3, plus 6/6 multi-core Category I wins up to **127.8×** on plain COGs and **168.1×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely oracle and across thread counts).

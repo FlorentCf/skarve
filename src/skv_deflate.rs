@@ -213,20 +213,52 @@ impl Drop for Decompressor {
     }
 }
 
+#[cfg(test)]
 pub(super) struct Decoded {
     pub bytes: Vec<u8>,
     pub context_peak_bytes: usize,
 }
 
+#[cfg(test)]
 pub(super) fn decode_zlib(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Decoded> {
-    decode_with_limit(input, expected, cancel, CONTEXT_BOUND)
+    let mut output = Vec::new();
+    let context_peak_bytes =
+        decode_with_limit_into(input, expected, &mut output, cancel, CONTEXT_BOUND)?;
+    Ok(Decoded {
+        bytes: output,
+        context_peak_bytes,
+    })
 }
+pub(super) fn decode_zlib_into(
+    input: &[u8],
+    expected: usize,
+    output: &mut Vec<u8>,
+    cancel: &AtomicBool,
+) -> Result<usize> {
+    decode_with_limit_into(input, expected, output, cancel, CONTEXT_BOUND)
+}
+#[cfg(test)]
 fn decode_with_limit(
     input: &[u8],
     expected: usize,
     cancel: &AtomicBool,
     limit: usize,
 ) -> Result<Decoded> {
+    let mut output = Vec::new();
+    let context_peak_bytes = decode_with_limit_into(input, expected, &mut output, cancel, limit)?;
+    Ok(Decoded {
+        bytes: output,
+        context_peak_bytes,
+    })
+}
+fn decode_with_limit_into(
+    input: &[u8],
+    expected: usize,
+    output: &mut Vec<u8>,
+    cancel: &AtomicBool,
+    limit: usize,
+) -> Result<usize> {
+    output.clear();
     check_cancel(cancel)?;
     ensure!(
         !input.is_empty() && input.len() <= MAX_BLOCK && expected <= MAX_BLOCK,
@@ -247,10 +279,12 @@ fn decode_with_limit(
         pointer,
         _same_thread: PhantomData,
     };
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(expected.max(1))
-        .context("SKV decoder output allocation failed")?;
+    let target = expected.max(1);
+    if output.capacity() < target {
+        output
+            .try_reserve_exact(target - output.capacity())
+            .context("SKV decoder output allocation failed")?;
+    }
     output.resize(expected, 0);
     check_cancel(cancel)?;
     let (mut consumed, mut written) = (0usize, 0usize);
@@ -269,19 +303,24 @@ fn decode_with_limit(
         )
     };
     // The full-buffer native call is the cancellation unit (at most4MiB).
-    check_cancel(cancel)?;
-    ensure!(
-        status == 0,
-        "invalid SKV zlib stream (libdeflate status {status})"
-    );
-    ensure!(consumed == input.len(), "SKV compressed trailing data");
-    ensure!(written == expected, "SKV decoded length mismatch");
+    if check_cancel(cancel).is_err() {
+        output.clear();
+        return Err(anyhow::anyhow!("cancelled"));
+    }
+    if status != 0 {
+        output.clear();
+        anyhow::bail!("invalid SKV zlib stream (libdeflate status {status})");
+    }
+    if consumed != input.len() {
+        output.clear();
+        anyhow::bail!("SKV compressed trailing data");
+    }
+    if written != expected {
+        output.clear();
+        anyhow::bail!("SKV decoded length mismatch");
+    }
     drop(context);
-    let context_peak_bytes = budget.finish()?;
-    Ok(Decoded {
-        bytes: output,
-        context_peak_bytes,
-    })
+    budget.finish()
 }
 
 #[cfg(test)]
