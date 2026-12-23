@@ -38,6 +38,7 @@ pub mod partial;
 pub mod persistent;
 mod precise;
 pub mod proj_native;
+mod quantile_select;
 mod range_schedule;
 pub mod reducers;
 pub mod serving_profile;

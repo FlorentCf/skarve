@@ -333,6 +333,10 @@ fn export_acc(
 ) -> Result<PartialBandPayload> {
     let extensions = if let Some(ext) = &mut acc.extensions {
         ext.check_error()?;
+        ensure!(
+            ext.uncertain_spans.is_empty(),
+            "partial accumulators cannot export pruned quantile state"
+        );
         if !has_weights {
             ext.compact_unweighted_samples();
         }

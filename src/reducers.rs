@@ -705,6 +705,16 @@ pub struct ReducerResult {
     pub weighted_quantiles: Option<QuantileResult>,
 }
 
+/// Values in `(above, through]` that pruning reduced to a count.
+///
+/// Ranks outside the span stay exact. A quantile inside it would not be, so
+/// [`Reducers::finish`] rejects it instead of returning it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UncertainSpan {
+    above: f64,
+    through: f64,
+}
+
 /// Auto-compaction threshold & hard physical cap when `quantile_max_samples` is omitted (`None`).
 const AUTO_COMPACT_SAMPLES: usize = 131_072;
 const AUTO_MAX_DISTINCT_SAMPLES: usize = 8_388_608;
@@ -716,6 +726,9 @@ pub(crate) struct Reducers {
     weighted_moments: Option<Moments>,
     pub(crate) categories: Option<Categories>,
     pub(crate) samples: Vec<Sample>,
+    /// Compact again once this many samples are held, so that sorting stays amortized.
+    compact_at: usize,
+    pub(crate) uncertain_spans: Vec<UncertainSpan>,
     pub(crate) explicit_sample_count: usize,
     pub(crate) error: Option<String>,
 }
@@ -759,6 +772,10 @@ impl Reducers {
     pub(crate) fn new(options: &Options) -> Self {
         Self::new_with_identity(options, std::sync::Arc::from(options.reducer_identity()))
     }
+    pub(crate) fn set_options(&mut self, options: &Options, identity: std::sync::Arc<str>) {
+        self.options = options.clone();
+        self.identity = identity;
+    }
     pub(crate) fn new_with_identity(options: &Options, identity: std::sync::Arc<str>) -> Self {
         Self {
             options: options.clone(),
@@ -776,6 +793,8 @@ impl Reducers {
                 support: vec![CoverageMass::default(); values.len()],
             }),
             samples: vec![],
+            compact_at: AUTO_COMPACT_SAMPLES,
+            uncertain_spans: vec![],
             explicit_sample_count: 0,
             error: None,
         }
@@ -866,10 +885,13 @@ impl Reducers {
     /// `u8`/`i8`/`u16`/`i16` and plateau rasters in O(|distinct|) memory regardless
     /// of total pixel count!
     pub(crate) fn compact_unweighted_samples(&mut self) {
-        if self.samples.len() < 2
-            || self.options.wants_new("weighted_median")
-            || self.options.wants_new("weighted_quantiles")
+        if self.options.wants_new("weighted_median") || self.options.wants_new("weighted_quantiles")
         {
+            // Weighted samples are never combined, so don't try again on every push.
+            self.compact_at = usize::MAX;
+            return;
+        }
+        if self.samples.len() < 2 {
             return;
         }
         self.samples
@@ -893,10 +915,12 @@ impl Reducers {
             }
         }
         self.samples.truncate(write + 1);
+        self.compact_at =
+            (2 * self.samples.len()).clamp(AUTO_COMPACT_SAMPLES, AUTO_MAX_DISTINCT_SAMPLES);
     }
 
     #[inline]
-    fn push_quantile_sample(
+    pub(crate) fn push_quantile_sample(
         &mut self,
         value: f64,
         coverage: f64,
@@ -922,7 +946,7 @@ impl Reducers {
             }
         } else {
             // Default automatic mode: compact exact integer-mass duplicates before growing.
-            if self.samples.len() >= AUTO_COMPACT_SAMPLES && self.samples.len().is_power_of_two() {
+            if self.samples.len() >= self.compact_at {
                 self.compact_unweighted_samples();
             }
             ensure!(
@@ -1017,6 +1041,44 @@ impl Reducers {
         self.push_quantile_sample(representative_value, count as f64, None)
     }
 
+    /// Record `count` pruned pixels known only by their exact minimum and maximum.
+    pub(crate) fn push_pruned_quantile_block(
+        &mut self,
+        min: f64,
+        max: f64,
+        count: u64,
+    ) -> Result<()> {
+        if count < 2 || min == max {
+            return self.push_pruned_quantile_mass(min, count);
+        }
+        self.push_pruned_quantile_mass(min, 1)?;
+        self.push_pruned_quantile_mass(max, count - 1)?;
+        self.uncertain_spans.push(UncertainSpan {
+            above: min,
+            through: max,
+        });
+        Ok(())
+    }
+
+    /// Fail closed if a quantile lies where pruning kept only a count. This does not rely on the
+    /// code that decided what to prune.
+    fn certify_unweighted(&self, probabilities: &[f64], values: &[Option<f64>]) -> Result<()> {
+        for (&p, value) in probabilities.iter().zip(values) {
+            // Pruned blocks keep their extrema, so the overall minimum and maximum are exact.
+            let Some(v) = value.filter(|_| p > 0. && p < 1.) else {
+                continue;
+            };
+            ensure!(
+                !self
+                    .uncertain_spans
+                    .iter()
+                    .any(|s| s.above < v && v <= s.through),
+                "exact quantile certification failed: probability {p} selected a pruned value"
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn cell(&mut self, value: f64, fraction: f64, weight: Option<f64>) {
         if self.error.is_none() {
             if let Err(error) = self.try_cell(value, fraction, weight) {
@@ -1063,6 +1125,7 @@ impl Reducers {
         if let (Some(a), Some(b)) = (&mut self.categories, rhs.categories.take()) {
             a.merge(&b)?;
         }
+        self.uncertain_spans.append(&mut rhs.uncertain_spans);
         if !rhs.samples.is_empty() {
             if let Some(limit) = self.options.quantile_max_samples {
                 let total = self
@@ -1077,7 +1140,8 @@ impl Reducers {
                 self.samples.try_reserve_exact(rhs.samples.len())?;
                 self.samples.extend(rhs.samples);
             } else {
-                if self.samples.len() + rhs.samples.len() >= AUTO_COMPACT_SAMPLES {
+                let combined = self.samples.len().saturating_add(rhs.samples.len());
+                if combined >= self.compact_at.min(AUTO_MAX_DISTINCT_SAMPLES) {
                     self.compact_unweighted_samples();
                     rhs.compact_unweighted_samples();
                 }
@@ -1092,9 +1156,6 @@ impl Reducers {
                 );
                 self.samples.try_reserve(rhs.samples.len())?;
                 self.samples.extend(rhs.samples);
-                if self.samples.len() >= AUTO_COMPACT_SAMPLES {
-                    self.compact_unweighted_samples();
-                }
             }
         }
         Ok(())
@@ -1411,6 +1472,9 @@ impl Reducers {
                 };
                 if self.options.wants_new(median_name) && shared_median_index.is_none() {
                     let v = self.quantiles(&[0.5], weighted, cancel)?[0];
+                    if !weighted {
+                        self.certify_unweighted(&[0.5], &[v])?;
+                    }
                     if weighted {
                         out.weighted_median = Some(v);
                     } else {
@@ -1423,9 +1487,13 @@ impl Reducers {
                         .quantiles
                         .as_ref()
                         .expect("validated quantiles");
+                    let values = self.quantiles(probabilities, weighted, cancel)?;
+                    if !weighted {
+                        self.certify_unweighted(probabilities, &values)?;
+                    }
                     let result = QuantileResult {
                         probabilities: probabilities.clone(),
-                        values: self.quantiles(probabilities, weighted, cancel)?,
+                        values,
                         method: "inverted_cdf",
                         weighting: if weighted {
                             "coverage_times_weight"

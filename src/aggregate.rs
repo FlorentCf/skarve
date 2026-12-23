@@ -151,6 +151,20 @@ impl Options {
         probs.sort_by(f64::total_cmp);
         probs
     }
+    /// The same request without unweighted medians and quantiles, for callers that select those
+    /// separately.
+    pub(crate) fn without_unweighted_quantiles(&self) -> Self {
+        let mut statistics = self.statistics.clone().unwrap_or_default();
+        statistics.retain(|s| s != "median" && s != "quantiles");
+        if statistics.is_empty() {
+            statistics.push("count".into());
+        }
+        Self {
+            statistics: Some(statistics),
+            quantiles: None,
+            ..self.clone()
+        }
+    }
     pub fn needs_unweighted_quantiles(&self) -> bool {
         self.wants_new("median") || self.wants_new("quantiles")
     }
@@ -466,6 +480,20 @@ impl Acc {
             extensions,
             merge_key,
         }
+    }
+    /// Turn a state built with [`Options::without_unweighted_quantiles`] into one for `options`.
+    /// The caller still has to add the quantile samples to the returned reducers.
+    pub(crate) fn add_unweighted_quantiles(
+        &mut self,
+        options: &Options,
+        merge_key: &Arc<str>,
+    ) -> &mut crate::reducers::Reducers {
+        self.merge_key = Arc::clone(merge_key);
+        let reducers = self.extensions.get_or_insert_with(|| {
+            crate::reducers::Reducers::new_with_identity(options, Arc::clone(merge_key))
+        });
+        reducers.set_options(options, Arc::clone(merge_key));
+        reducers
     }
     /// Finish the existing six-field numeric lane without constructing and
     /// discarding rich status/unit/extension output. Same finite checks as full.

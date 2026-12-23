@@ -64,15 +64,14 @@ fn band_f32(values: &[f32]) -> MemoryBandInput {
     MemoryBandInput::new(RawScalarType::Float32, MemoryStorage::owned(bytes))
 }
 
-/// The value whose cumulative count first reaches `p * n`, with `p` taken as its exact binary value.
-fn expected(sorted: &[f32], p: f64) -> f64 {
-    let n = sorted.len();
+/// The smallest whole number that reaches `p * n`, with `p` taken as its exact binary value.
+fn rank(p: f64, n: usize) -> usize {
     let product = p * n as f64;
     let mut rank = product.ceil() as usize;
     if product.fract() == 0.0 && p.mul_add(n as f64, -product) > 0.0 {
         rank += 1;
     }
-    f64::from(sorted[rank.clamp(1, n) - 1])
+    rank.clamp(1, n)
 }
 
 fn quantiles(source: &mut raster_engine::Source<'_>, zone: &Value, p: &[f64]) -> Vec<f64> {
@@ -128,7 +127,8 @@ fn assert_skv_matches_memory(seed: u64, noise: f64) {
             .collect()
     };
     for (p, got) in PROBABILITIES.iter().zip(&reference[0]) {
-        assert_eq!(*got, expected(&sorted, *p), "in-memory reference, p={p}");
+        let expected = f64::from(sorted[rank(*p, sorted.len()) - 1]);
+        assert_eq!(*got, expected, "in-memory reference, p={p}");
     }
     let mut skv = engine.infuse(path.to_str().unwrap()).unwrap();
     for (zone, reference) in zones.iter().zip(&reference) {
@@ -154,4 +154,64 @@ fn skv_quantiles_match_memory_on_a_noisy_raster() {
 #[test]
 fn skv_quantiles_match_memory_when_noise_dominates() {
     assert_skv_matches_memory(9, 400.0);
+}
+
+/// Above two million pixels the values are no longer all kept: tiles are read again until the
+/// interval around each quantile is small enough. Check the results against the definition.
+fn assert_large_zone_is_exact(edge: usize, probabilities: &[f64], values: &[f32]) {
+    assert!(values.len() > 2_000_000);
+    let mut engine = Skarve::new();
+    let mut memory = engine
+        .infuse_memory(grid(edge), vec![band_f32(values)], false)
+        .unwrap();
+    let got = quantiles(&mut memory, &whole(edge), probabilities);
+    for (&p, got) in probabilities.iter().zip(got) {
+        let below = values.iter().filter(|v| f64::from(**v) < got).count();
+        let through = values.iter().filter(|v| f64::from(**v) <= got).count();
+        let rank = rank(p, values.len());
+        assert!(
+            below < rank && rank <= through,
+            "p={p} returned {got}, which has rank {below}..={through} instead of {rank}"
+        );
+    }
+}
+
+/// Nearly constant tiles below every quantile must be counted once, even if they are read again.
+#[test]
+fn a_large_zone_with_flat_and_noisy_tiles_is_exact() {
+    const EDGE: usize = 2304;
+    let mut random = Random(10);
+    let values: Vec<f32> = (0..EDGE * EDGE)
+        .map(|i| {
+            let tile = (i / EDGE / 256) * (EDGE / 256) + i % EDGE / 256;
+            let (low, width) = if tile < 14 { (1.0, 0.05) } else { (2.0, 998.0) };
+            (low + width * random.unit()) as f32
+        })
+        .collect();
+    assert_large_zone_is_exact(EDGE, &[0.25, 0.5, 0.75], &values);
+}
+
+/// Intervals that touch must each keep their own rank.
+#[test]
+fn nearby_probabilities_in_a_large_zone_are_exact() {
+    const EDGE: usize = 2100;
+    let mut random = Random(11);
+    let values: Vec<f32> = (0..EDGE * EDGE)
+        .map(|_| (1.0 + 999.0 * random.unit()) as f32)
+        .collect();
+    assert_large_zone_is_exact(EDGE, &[0.5, 0.52, 0.75, 0.77], &values);
+}
+
+/// Exactly half of the pixels are negative, so the median is the largest negative value.
+#[test]
+fn a_large_zone_split_evenly_around_zero_is_exact() {
+    const EDGE: usize = 1536;
+    let mut random = Random(12);
+    let values: Vec<f32> = (0..EDGE * EDGE)
+        .map(|i| {
+            let magnitude = (1.0 + 9.0 * random.unit()) as f32;
+            if i % 2 == 0 { -magnitude } else { magnitude }
+        })
+        .collect();
+    assert_large_zone_is_exact(EDGE, &[0.5, 0.500_001], &values);
 }
