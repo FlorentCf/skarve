@@ -79,9 +79,9 @@ band. Sum, support, mean, min, max and count are always filled. Variance,
 standard deviation and median are null unless you request them. Other statistics
 have no column and are refused: use `cleave` for them.
 
-`job['zones']` may be a GeoDataFrame for `cleave_arrow` and `cleave_dataframe`.
-Its CRS must be the job's `crs`. If the rasters use another CRS, add
-`'reproject': True`.
+With pyarrow installed, `job['zones']` may be a GeoDataFrame for `cleave_arrow` and
+`cleave_dataframe`. Its CRS must be the job's `crs`. If the rasters use another
+CRS, add `'reproject': True`.
 
 ## One zone, several workers
 

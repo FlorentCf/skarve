@@ -21,6 +21,8 @@ Prerequisites on the installing machine:
 
 ## Installing published packages
 
+If a registry doesn't offer 0.5.0 yet, use [local archives](#testing-local-candidate-archives) instead.
+
 ```sh
 # Python + `skarve` CLI
 python3 -m venv skarve-env

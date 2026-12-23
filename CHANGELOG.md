@@ -6,7 +6,7 @@
 
 ### 1. Distributed & multi-file cluster scale (`src/mosaic_source.rs`, `src/partial.rs`)
 - **Seamless virtual native-grid mosaics (`format: "mosaic"`, `locations: [...]`)**: Queries collections of phase-aligned GeoTIFF/COG, SKV, or Zarr shards as a single virtual `WindowSource` (`1..=4,096` shards) with 2D tile-bin indexing, deterministic first-shard-wins overlap priority, zero-I/O sparse NoData gap synthesis, and parallel multi-shard `reduce_native_tiles` (`0.00e+00` parity vs merged single-file raster).
-- **BLAKE3-authenticated distributed partial Map-Reduce (`carve_partial` + `merge_partials`)**: Workers compute authenticated partial accumulators (`skarve_partial_carve_v1`) over independent files or sub-windows (`shard_window`), packing compacted quantile samples into bounded DEFLATE+base64 binary buffers and exact rational central moments (`ExactMoments`), then merge in canonical spatial order with `0.00e+00` arrival-order invariance across all 21 statistics.
+- **Distributed partial Map-Reduce (`carve_partial` + `merge_partials`)**: Workers compute checksummed partial accumulators (`skarve_partial_carve_v2`) over independent files or sub-windows (`shard_window`), packing compacted quantile samples into bounded DEFLATE+base64 binary buffers and exact rational central moments (`ExactMoments`), then merge in canonical spatial order, so the result does not depend on arrival order.
 
 ### 2. Universal grid & format support (`src/coverage.rs`, `src/hierarchy.rs`, `src/precise.rs`, `src/zarr_native.rs`, `src/memory_source.rs`)
 - **Opt-in analytical 2D affine pullback for rotated, sheared & south-up rasters (`allow_rotated: true`)**: Pulls world polygons into fractional pixel space via exact $2\times 2$ inverse affine transforms $A^{-1}(P)$ (with exact `BigRational` $2\times 2$ inversion in `src/precise.rs` for thin/subpixel polygons) — zero resampling, while preserving strict fail-closed rejection by default (`allow_rotated: false`).
@@ -19,13 +19,37 @@
 
 ### 4. Unbounded exact order statistics, SKV quantile pruning & 1M-zone Arrow ABI (`src/stored_summary.rs`, `src/streaming.rs`, `src/reducers.rs`, `src/arrow_abi.rs`, `src/batch.rs`)
 - **Spatial Interval Order-Statistic Summary Pruning (`measure_order_stats`)**: Uses SKV hierarchical quadtree `(valid_count, min, max)` bounds as an interval order-statistic tree to prune non-straddling and constant interior tiles in $O(1)$ on unweighted `median` and `quantiles`.
-- **Unbounded-pixel exact `median` & `quantiles` (`quantile_max_samples: None`)**: Combines 4-way 256-bin histograms for `u8`/`i8`, duplicate integer-mass compaction, and a certified 2-pass spatial-interval + 16-bit order-preserving IEEE-754 radix selection pass in `<= 16 MiB` RAM for multi-hundred-million-pixel zones (explicit `quantile_max_samples: Some(limit)` continues to fail closed).
+- **Unbounded-pixel exact `median` & `quantiles` (`quantile_max_samples: None`)**: Combines 4-way 256-bin histograms for `u8`/`i8`, duplicate integer-mass compaction, and a selection that narrows an interval around each quantile with 16-bit histograms until the remaining values fit in memory, whatever the size of the zone (explicit `quantile_max_samples: Some(limit)` continues to fail closed).
 - **Zero-dependency Apache Arrow C Data Interface (`src/arrow_abi.rs`) & `1,000,000`-zone batch scale**: Exports `cleave` results directly as Arrow `RecordBatch` structs (`re_cleave_arrow`, Python `cleave_arrow` / `cleave_dataframe` / `cleave_columns`, Node `cleaveColumns`), imports GeoArrow WKB (`re_cleave_arrow_wkb`) without JSON serialization, and raises the batch zone limit from `4,096` to `1,000,000`.
 
 ### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `src/proj_native.rs`, `scripts/package_wheel.py`)
 - **Optional `gdal` Cargo feature (`default = ["gdal"]`) & pure-Rust `proj_native`**: `--no-default-features` (`SKARVE_LIBDEFLATE=0`) builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
 - **Cross-platform prebuilt wheel, Node prebuilt & standalone CLI builder (`scripts/package_wheel.py`, `.github/workflows/build-wheels.yml`)**: Builds and dynamically audits zero-GDAL wheels (`py3-none-*`), Node prebuilts, and standalone CLI archives across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), alongside `SKARVE_PURE_RUST=1` zero-GDAL source builds in `setup.py` and `install.mjs`.
-- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
+- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138, before the fixes in section 6)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
+
+### 6. Fixes from the review of 0.5.0 ([issue 10](https://github.com/FlorentCf/skarve/issues/10))
+
+These returned wrong results without an error:
+
+- **Medians and quantiles** were wrong on some zones above two million pixels and on some SKV snapshots. Both now use the same new code (`src/quantile_select.rs`), which is also faster: on one thread, the median of 4,096 × 4,096 pixels of noise in an SKV snapshot takes 0.9 s instead of 7.3 s.
+- **NoData** in Float32 GeoTIFF files and NumPy arrays was counted as data if Float32 can only approximate the declared value, as with `-9999.9` or `-3.4028235e+38`.
+- **Zarr** stores were read without the NoData value that xarray and GDAL keep in `fill_value`. Stores that xarray had sliced, flipped or coarsened were measured in the wrong place. Rewritten chunks could go unnoticed. See [Zarr stores](docs/sources-and-caching.md#zarr-stores).
+- **`merge_partials`** accepted parts of different zones or rasters. It also didn't say when a part was missing, which the new field `complete` does. To merge parts measured on copies of one raster, give them the same `dataset_id`. See [One zone, several workers](docs/batch.md#one-zone-several-workers).
+- **`cleave_columns`, `cleave_arrow` and `cleave_dataframe`** left out statistics that have no column, returned a sum of 0.0 if only a median was requested, and gave partly covered zones the status `ok`. Zones in a GeoDataFrame were used without a look at their CRS.
+
+Other fixes:
+
+- `infuse_array(copy=False)` could read freed memory if the program dropped the source, or closed it during a query.
+- Zarr v3 stores that xarray wrote with a NoData value for floats could not be opened.
+- The unit of a GeoTIFF band was lost if the band had no scale or offset, also in SKV snapshots of the file.
+- When a parallel worker fails, the error now names the cause.
+- Windows wheels can be built again.
+
+What to do after updating:
+
+- **SKV snapshots** with such a Float32 NoData value were compiled with wrong summaries. They are refused, so compile them again. To get a missing band unit back, compile the snapshot again too.
+- **Saved indexes** of Zarr stores, and of GeoTIFF files with such a NoData value or a band unit, are refused. Build them again.
+- **Partial results** in the earlier format are refused. Measure them again.
 
 ## 0.4.0
 

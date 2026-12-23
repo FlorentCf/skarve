@@ -871,8 +871,9 @@ class Engine:
 
         Returns a ``pyarrow.RecordBatch`` when ``pyarrow`` is installed and
         ``as_capsule=False``, or an ``ArrowCResult`` holder otherwise.
-        ``job['zones']`` may also be a ``geopandas.GeoDataFrame``, whose CRS must
-        be the job's ``crs``, or a ``pyarrow.Array`` of WKB binary geometries.
+        With ``pyarrow``, ``job['zones']`` may also be a ``geopandas.GeoDataFrame``,
+        whose CRS must be the job's ``crs``, or a ``pyarrow.Array`` of WKB binary
+        geometries.
 
         The columns of sum, support, mean, min, max and count are always filled.
         Those of variance, stddev and median are null unless requested. Other

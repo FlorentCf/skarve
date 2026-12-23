@@ -61,6 +61,25 @@ npm install @skarve/engine@0.5.0
 cargo install skarve --version 0.5.0 --locked
 ```
 
+### From a checkout
+
+If a registry doesn't offer this version yet, build its packages from the source.
+Run this in a clean Git checkout:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r scripts/packaging-requirements.txt
+.venv/bin/python scripts/package_registry_source.py --output-dir dist/registry-source
+```
+
+Then install the one you need. As above, `SKARVE_PURE_RUST=1` builds it without GDAL:
+
+```sh
+python3 -m pip install dist/registry-source/skarve_engine-0.5.0.tar.gz
+npm install /path/to/skarve/dist/registry-source/skarve-engine-0.5.0.tgz
+cargo install --path . --locked
+```
+
 Rust library consumers add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
 
 Normal source operations require neither NumPy nor rasterio. Python bulk typed-buffer operations additionally require NumPy; original source-window reads return Python `memoryview` objects without NumPy.

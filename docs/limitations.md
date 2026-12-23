@@ -25,7 +25,8 @@
   band groups for any band count `1..=64`. Difficult positive thin native
   intersections trigger exact rational fallback (`src/precise.rs`); optional
   `exactextract` has its own declared fractional policy and known
-  finite-precision differences.
+  finite-precision differences. Medians and quantiles have
+  [limits of their own](NUMERICS.md#quantiles).
 - **Memory & cancellation**: Tracked cache/window/output budgets do not bound
   every GDAL/GEOS/allocator allocation. Embedded execution is cooperative,
   without a hard kill guarantee.

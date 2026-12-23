@@ -11,13 +11,15 @@ contract. The engine does not repair invalid geometry or implicitly reproject
 coordinates (explicit polygon reprojection into the raster's native CRS is
 opt-in via `reproject=true`).
 
-Raw NoData and masks exclude a value before scale and offset. Supported finite
-signed values, including zero, are retained. A band's fractional sum is the sum
-of normalized values times positive coverage; support is the sum of valid
-coverage; the mean is their ratio. Min/max and valid cell count use positive
-coverage, not a minimum coverage threshold. Empty means and extrema are null;
-empty sums and valid support are zero. Missing, selected and outside support
-remain distinct result fields rather than being silently filled with zero values.
+Raw NoData and masks exclude a value before scale and offset. A NoData value is
+first rounded to the type of the band, as in GDAL: `-9999.9` excludes the
+Float32 sample closest to it. Supported finite signed values, including zero,
+are retained. A band's fractional sum is the sum of normalized values times
+positive coverage; support is the sum of valid coverage; the mean is their
+ratio. Min/max and valid cell count use positive coverage, not a minimum
+coverage threshold. Empty means and extrema are null; empty sums and valid
+support are zero. Missing, selected and outside support remain distinct result
+fields rather than being silently filled with zero values.
 
 Floating-point arithmetic normally handles coverage. Difficult thin or
 ill-conditioned intersections have a bounded exact-rational fallback using the
@@ -33,10 +35,34 @@ Extended reducers are explicit: stable population variance and standard
 deviation, aligned weights, fixed-bin histograms, exact categorical support and
 bounded inverse-CDF quantiles. A quantile uses the first value whose cumulative
 effective weight reaches the requested fraction; it is not an interpolated
-sample percentile. Domains, alignment and budgets are validated. Prepared
-summaries supply only the states they can support; other requested statistics
-require original values. No implicit approximation, unbounded spilling or
-silently dropped tiny support is introduced.
+sample percentile (see [Quantiles](#quantiles)). Domains, alignment and budgets
+are validated. Prepared summaries supply only the states they can support; other
+requested statistics require original values. No implicit approximation,
+unbounded spilling or silently dropped tiny support is introduced.
+
+[Partial results](batch.md#one-zone-several-workers) merge to the same result in
+any order. Compared with a single query, the last digits of variance and
+standard deviation can differ. If each part has its own file, so can those of
+sum, support and mean.
+
+## Quantiles
+
+The requested fraction counts with its exact binary value. `0.1` is slightly more
+than a tenth, so it selects the second of 10 equal pixels. NumPy's `inverted_cdf`
+method rounds before it selects, and returns the first.
+
+`carve` takes unweighted medians and quantiles of any number of pixels. It counts
+the values that are certainly too low or too high, and reads undecided tiles again
+until the remaining values fit in memory. This needs about 12 MiB for the median
+of a band in a local raster, and at most 256 MiB for all bands and quantiles
+together. Remote rasters use that memory to download less.
+
+Other quantile requests keep all distinct values of a zone, and fail if a band
+has more than 8,388,608 of them. These are requests with a weight band,
+`cleave`, `carve_partial`, and rasters that only GDAL can read.
+
+`quantile_max_samples` sets a limit on the pixels of a zone instead, up to
+1,000,000. A larger zone then fails.
 
 ## Selected-buffer policies
 
