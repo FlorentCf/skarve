@@ -601,6 +601,7 @@ mod ffi {
             );
             let key = window_key(&self.keys[group], [x, y, w, h], &[band]);
             let raster = if let Some(cached) = self.cache.get(&key) {
+                source.verify_window([x, y, w, h], &[band], self.cancel)?;
                 cached
             } else {
                 let required = if self.limits.rasterio_compatible {

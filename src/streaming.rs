@@ -742,6 +742,7 @@ pub fn measure_cached_source(
                 let cached = cache.get(&key);
                 cache_ms += io_start.elapsed().as_secs_f64() * 1000.;
                 let raster = if let Some(raster) = cached {
+                    source.verify_window([x, y, width, height], read_bands, cancel)?;
                     cache_hits += 1;
                     raster
                 } else {

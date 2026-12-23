@@ -645,6 +645,27 @@ impl WindowSource for MosaicSource {
         Ok(())
     }
 
+    fn verify_window(
+        &self,
+        [x, y, width, height]: [usize; 4],
+        bands: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let shards = match self.route_window(x, y, width, height) {
+            WindowRouting::Empty => Vec::new(),
+            WindowRouting::Single(shard) => vec![shard],
+            WindowRouting::Composite(shards) => shards,
+        };
+        for s in shards {
+            let p = &self.placements[s];
+            let (x0, y0) = (x.max(p.x0), y.max(p.y0));
+            let (x1, y1) = ((x + width).min(p.x1), (y + height).min(p.y1));
+            let window = [x0 - p.x0, y0 - p.y0, x1 - x0, y1 - y0];
+            self.shards[s].verify_window(window, bands, cancel)?;
+        }
+        Ok(())
+    }
+
     fn verify_before_query(&self) -> Result<()> {
         for shard in &self.shards {
             shard.verify_before_query()?;

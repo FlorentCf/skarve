@@ -1750,6 +1750,7 @@ impl Job {
                     let cached = cache.get(&cache_key);
                     self.metrics.decoded_cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
                     let raster = if let Some(raster) = cached {
+                        source.verify_window([x, y, width, height], &read_bands, cancel)?;
                         self.metrics.decoded_cache_hits += 1;
                         raster
                     } else {
@@ -3163,6 +3164,14 @@ impl WindowSource for BorrowedSource<'_> {
     }
     fn verify_immutable(&self) -> Result<()> {
         self.0.verify_immutable()
+    }
+    fn verify_window(
+        &self,
+        window: [usize; 4],
+        bands: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.0.verify_window(window, bands, cancel)
     }
     fn diagnostics(&self) -> Value {
         self.0.diagnostics()

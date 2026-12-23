@@ -71,7 +71,7 @@ fn decode_hex(hex: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+pub(crate) fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let raw = input.as_bytes();
     ensure!(
         !raw.is_empty() && raw.len() % 4 == 0,

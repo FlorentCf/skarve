@@ -1434,6 +1434,10 @@ fn query_impl(
                 scheduled.push((level, tx, ty));
                 continue;
             }
+            if let Some(source) = original_reader {
+                let [x0, y0, x1, y1] = bounds;
+                source.verify_window([x0, y0, x1 - x0, y1 - y0], &selected_bands, cancel)?;
+            }
             let page = if let Some(execution) = joint_execution.as_mut() {
                 execution.read(
                     &mut index,

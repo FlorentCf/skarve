@@ -18,6 +18,43 @@ Source registration returns identity, metadata and access-layout diagnostics;
 the operation. Index handles remain tied to their verified source and build ID.
 Do not suppress these checks to keep a retained cache warm.
 
+## Zarr stores
+
+**Position.** The transform comes from the `GeoTransform` or `proj:transform`
+attribute (of the array, its `grid_mapping` variable or the root group), and
+otherwise from evenly spaced `x`/`y` coordinates. If a store has both, they must
+describe the same cells, or opening it fails. This happens when xarray slices,
+flips or coarsens a dataset: the coordinates follow, but `GeoTransform` still
+describes the original raster and would misplace every polygon. Write the
+transform again before saving (`ds.rio.write_transform()` in rioxarray), or
+remove the attribute to use the coordinates. Coordinates may name the centers of
+the cells or their first corners.
+
+**NoData.** The first of these that applies is used:
+
+1. the `_FillValue`, `missing_value` or `nodata` attribute; if there are several,
+   they must agree;
+2. a `fill_value` other than zero in the array metadata;
+3. a `fill_value` of zero, if GDAL wrote the store, or xarray in Zarr v2. Both
+   write `null` when a raster has no NoData value.
+
+Other writers put a zero there by default, so it is not treated as NoData. If zero
+means NoData in such a store, set its `_FillValue` attribute.
+
+**Changes.** Opening a local store records the size and times of every file of the
+array. A chunk is compared with that record each time its values are used, also
+when they come from the decoded cache or a saved index, and a difference stops the
+query. Unchanged parts of the array remain usable. An array with more than 65,536
+files is not recorded: any chunk with a change time after the opening is refused
+instead (on Windows, its modification time). Such a source has a different identity
+each time it is opened, so a saved index only works in the session that built it.
+
+For a remote store, only the ETag of its metadata is checked around each query.
+Rewriting chunks at the same URLs without changing the metadata goes unnoticed, so
+publish a new store instead of updating one in place.
+
+## Cancellation, caches and remote access
+
 Cancellation during a remote GDAL read can leave that reader in a failed state.
 Await cancellation until the call drains, close the reader, then use `infuse`
 with the original verified source specification to continue in the same session.

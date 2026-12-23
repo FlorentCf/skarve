@@ -286,6 +286,17 @@ pub trait WindowSource {
     fn end_verified_query(&self) -> Result<()> {
         self.verify_immutable()
     }
+    /// Check what holds these bands in `[x, y, width, height]`, for a caller that uses values kept
+    /// from an earlier read, such as a saved summary, instead of reading the window again. Sources
+    /// whose `verify_immutable` covers every sample have nothing left to check.
+    fn verify_window(
+        &self,
+        _window: [usize; 4],
+        _bands: &[usize],
+        _cancel: &AtomicBool,
+    ) -> Result<()> {
+        Ok(())
+    }
     /// Optional HTTP registration identity. It never asserts freshness alone.
     /// Only successful end_verified_query followed by this record can supply
     /// a final verification receipt for this exact owned source handle.

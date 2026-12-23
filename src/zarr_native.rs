@@ -13,8 +13,9 @@
 //!   shard-index table lookup at shard start or end).
 //! - **Strict contracts**: GeoZarr / rioxarray / GDAL / STAC `proj:*` / CF 1D coordinate array
 //!   georeferencing, explicit CRS conflict detection, bounded HTTP budgets with strong `ETag` /
-//!   conditional `If-Match` shard reads, local directory metadata fingerprinting, `<= 16 MiB`
-//!   bounded LRU caches, and deterministic multi-core `WindowSource` native-tile reduction.
+//!   conditional `If-Match` shard reads, change detection for every file of a local array,
+//!   `<= 16 MiB` bounded LRU caches, and deterministic multi-core `WindowSource` native-tile
+//!   reduction. `docs/sources-and-caching.md` has the rules for transforms, NoData and changes.
 
 use crate::{
     aggregate::{Acc, Options},
@@ -29,7 +30,7 @@ use crate::{
         BandMetadata, HttpOptions, NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction,
         NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata,
         RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec,
-        VerificationPolicy, WindowSource, source_window_overhead,
+        VerificationPolicy, WindowSource, nodata_as_stored, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -39,27 +40,29 @@ use reqwest::{blocking::Client, header};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Maximum uncompressed byte size admitted for a single Zarr chunk (`64 MiB`).
 const MAX_DECODED_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum byte size admitted for a Zarr metadata JSON document (`16 MiB`).
 const MAX_METADATA_JSON_BYTES: usize = 16 * 1024 * 1024;
-/// Decoded chunk cache budget (`14 MiB`) + shard index cache budget (`2 MiB`) <= `16 MiB`.
+/// Decoded chunk cache budget (`14 MiB`), next to `2 MiB` for shard indexes and file stamps.
 const MAX_DECODED_CACHE_BYTES: usize = 14 * 1024 * 1024;
-/// Maximum retained byte budget for parsed Zarr v3 shard index tables (`2 MiB`).
+/// Maximum retained byte budget for parsed Zarr v3 shard index tables (`2 MiB`, or `1 MiB` for a
+/// local array, whose file stamps take the rest).
 const MAX_SHARD_INDEX_CACHE_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum number of directory entries stat-fingerprinted per local Zarr array directory.
-const MAX_LOCAL_FINGERPRINT_ENTRIES: usize = 2048;
+/// Largest local array, in files, whose files are all recorded on opening (16 bytes each, `1 MiB`).
+const MAX_STAMPED_FILES: usize = 65_536;
 
 // Blosc v1 header flag bits (`blosc.h` / `blosc-common.h`).
 const BLOSC_DOSHUFFLE: u8 = 0x01;
@@ -858,8 +861,8 @@ fn update_stat_digest(digest: &mut Sha256, tag: &str, meta: &fs::Metadata) -> Re
     Ok(())
 }
 
-/// Deterministic metadata + bounded directory stat fingerprint for local Zarr immutability.
-fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<String> {
+/// Digest of the directories and metadata files that define how a local array is read.
+fn digest_zarr_metadata(root_dir: &Path, array_prefix: &str) -> Result<String> {
     let mut digest = Sha256::new();
     let root_meta = fs::metadata(root_dir).context("Zarr root directory unavailable")?;
     ensure!(root_meta.is_dir(), "local Zarr path must be a directory");
@@ -872,9 +875,7 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
         }
     }
 
-    let array_dir = if array_prefix.is_empty() {
-        root_dir.to_path_buf()
-    } else {
+    if !array_prefix.is_empty() {
         validate_rel_key(array_prefix)?;
         let sub = root_dir.join(array_prefix);
         let sub_meta = fs::metadata(&sub).context("Zarr variable directory unavailable")?;
@@ -885,92 +886,185 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
                 update_stat_digest(&mut digest, &format!("{array_prefix}/{name}"), &m)?;
             }
         }
-        sub
-    };
-
-    // Include sorted immediate entries of the array directory (up to MAX_LOCAL_FINGERPRINT_ENTRIES)
-    // so in-place chunk overwrites that do not alter directory mtime are detected deterministically.
-    // Query `fs::metadata(entry.path())` directly so Windows NTFS reads the authoritative MFT record
-    // rather than a stale `$I30` `FindNextFileW` directory index cache entry.
-    let mut entries = BTreeMap::new();
-    let mut total_entries = 0usize;
-    for entry_res in fs::read_dir(&array_dir).context("cannot read Zarr array directory")? {
-        let entry = entry_res?;
-        total_entries += 1;
-        if entries.len() < MAX_LOCAL_FINGERPRINT_ENTRIES {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let meta = fs::metadata(entry.path())?;
-            entries.insert(name, meta);
-        }
     }
-    digest.update((total_entries as u64).to_le_bytes());
-    if total_entries <= MAX_LOCAL_FINGERPRINT_ENTRIES {
-        for (name, meta) in &entries {
-            update_stat_digest(&mut digest, &format!("entry:{name}"), meta)?;
-            // If shards/chunks live inside a `c/` subdirectory (Zarr v3 default chunk key encoding),
-            // also stat up to the remaining budget inside `c/`.
-            if name == "c" && meta.is_dir() {
-                let mut sub_entries = BTreeMap::new();
-                filter_dir_tree_bounded(
-                    &array_dir.join("c"),
-                    "c",
-                    MAX_LOCAL_FINGERPRINT_ENTRIES - entries.len(),
-                    &mut sub_entries,
-                )?;
-                for (sname, smeta) in &sub_entries {
-                    update_stat_digest(&mut digest, &format!("sub:{sname}"), smeta)?;
-                }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Everything the file system reports that changes when a file is rewritten or replaced.
+fn file_stamp(meta: &fs::Metadata) -> Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    update_stat_digest(&mut digest, "file", meta)?;
+    Ok(digest.finalize().into())
+}
+
+/// Stamp every file below the array's directory, in order of its key, or return `None` if there are
+/// more than `max_files`. Directories count too.
+fn stamp_array_files(
+    root_dir: &Path,
+    array_prefix: &str,
+    max_files: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<(String, [u8; 32])>>> {
+    let mut keys = Vec::new();
+    let mut directories = vec![array_prefix.to_owned()];
+    let mut entries = 0usize;
+    while let Some(directory) = directories.pop() {
+        check_cancel(cancel)?;
+        let listing =
+            fs::read_dir(root_dir.join(&directory)).context("cannot read Zarr array directory")?;
+        for entry in listing {
+            let entry = entry?;
+            entries += 1;
+            if entries > max_files {
+                return Ok(None);
+            }
+            let key = join_prefix_key(&directory, &entry.file_name().to_string_lossy());
+            let kind = entry.file_type()?;
+            if kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()) {
+                directories.push(key);
+            } else {
+                keys.push(key);
             }
         }
     }
-
-    Ok(format!("local-zarr-stat-sha256:{:x}", digest.finalize()))
+    keys.sort_unstable();
+    let mut files = Vec::with_capacity(keys.len());
+    for key in keys {
+        if files.len() % 256 == 0 {
+            check_cancel(cancel)?;
+        }
+        // The listing has these details as well, but on Windows they can be out of date.
+        match fs::metadata(root_dir.join(&key)) {
+            Ok(meta) => {
+                let stamp = file_stamp(&meta)?;
+                files.push((key, stamp));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("cannot stat Zarr array file"),
+        }
+    }
+    Ok(Some(files))
 }
 
-fn filter_dir_tree_bounded(
-    dir: &Path,
-    prefix: &str,
-    budget: usize,
-    out: &mut BTreeMap<String, fs::Metadata>,
-) -> Result<()> {
-    if out.len() >= budget {
-        return Ok(());
+/// When a file last changed. Programs can set a file's modification time, but not the change time
+/// that Unix keeps next to it.
+fn changed_at(meta: &fs::Metadata) -> Result<SystemTime> {
+    #[cfg(unix)]
+    {
+        use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
+        let seconds = u64::try_from(meta.ctime()).unwrap_or(0);
+        let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+        Ok(UNIX_EPOCH + Duration::new(seconds, nanos))
     }
-    let mut local = Vec::new();
-    for entry_res in fs::read_dir(dir)? {
-        let entry = entry_res?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let meta = fs::metadata(&path)?;
-        local.push((name, path, meta));
+    #[cfg(not(unix))]
+    {
+        Ok(meta.modified()?)
     }
-    local.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, path, meta) in local {
-        if out.len() >= budget {
-            break;
-        }
-        let rel = format!("{prefix}/{name}");
-        let is_dir = meta.is_dir();
-        out.insert(rel.clone(), meta);
-        if is_dir && out.len() < budget {
-            filter_dir_tree_bounded(&path, &rel, budget, out)?;
-        }
-    }
-    Ok(())
+}
+
+/// How to tell that a chunk file is the one that was there when the source was opened.
+enum ChunkFiles {
+    /// `(path hash, stamp)` of every file of the array, sorted.
+    Stamped(Vec<(u64, u64)>),
+    /// The array has too many files to record. None may have changed after this time.
+    OpenedAt(SystemTime),
+}
+
+fn path_hash(rel_key: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    rel_key.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn short_stamp(stamp: &[u8; 32]) -> u64 {
+    u64::from_le_bytes(stamp[..8].try_into().expect("a stamp has 32 bytes"))
 }
 
 struct LocalZarrStore {
     root_dir: PathBuf,
     array_prefix: String,
-    signature: String,
+    metadata_digest: String,
+    chunk_files: ChunkFiles,
 }
 
 impl LocalZarrStore {
+    fn new(root_dir: PathBuf) -> Self {
+        Self {
+            root_dir,
+            array_prefix: String::new(),
+            metadata_digest: String::new(),
+            chunk_files: ChunkFiles::Stamped(Vec::new()),
+        }
+    }
+
+    /// Record the files that later reads must still find, and return the identity they give.
+    fn pin(&mut self, array_prefix: &str, max_files: usize, cancel: &AtomicBool) -> Result<String> {
+        let opened_at = SystemTime::now();
+        self.array_prefix = array_prefix.to_owned();
+        self.metadata_digest = digest_zarr_metadata(&self.root_dir, array_prefix)?;
+        let mut identity = Sha256::new();
+        identity.update(&self.metadata_digest);
+        self.chunk_files = match stamp_array_files(&self.root_dir, array_prefix, max_files, cancel)?
+        {
+            Some(files) => {
+                let mut stamps = Vec::with_capacity(files.len());
+                for (key, stamp) in &files {
+                    identity.update((key.len() as u64).to_le_bytes());
+                    identity.update(key);
+                    identity.update(stamp);
+                    stamps.push((path_hash(key), short_stamp(stamp)));
+                }
+                stamps.sort_unstable();
+                ChunkFiles::Stamped(stamps)
+            }
+            None => {
+                // Nothing here tells whether a chunk was rewritten between two openings, so they
+                // must not share an identity: a saved index could be out of date.
+                identity.update(format!("{opened_at:?}"));
+                ChunkFiles::OpenedAt(opened_at)
+            }
+        };
+        Ok(format!("local-zarr-stat-sha256:{:x}", identity.finalize()))
+    }
+
+    /// Fail if the metadata changed. Chunks are checked one by one, as they are used.
     fn verify_unchanged(&self) -> Result<()> {
-        let current = fingerprint_zarr_directory(&self.root_dir, &self.array_prefix)?;
         ensure!(
-            current == self.signature,
+            digest_zarr_metadata(&self.root_dir, &self.array_prefix)? == self.metadata_digest,
             "local Zarr source changed since registration"
+        );
+        Ok(())
+    }
+
+    /// Fail unless this chunk file is, or is missing, as it was when the source was opened. Call it
+    /// after reading the file, so that a change during the read is noticed too.
+    fn ensure_chunk_unchanged(&self, rel_key: &str) -> Result<()> {
+        let path = self.root_dir.join(rel_key);
+        let current = match fs::metadata(&path) {
+            Ok(meta) => Some(meta).filter(fs::Metadata::is_file),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("failed to stat Zarr key {rel_key}")),
+        };
+        let unchanged = match &self.chunk_files {
+            ChunkFiles::Stamped(files) => {
+                let recorded = files
+                    .binary_search_by_key(&path_hash(rel_key), |file| file.0)
+                    .ok()
+                    .map(|i| files[i].1);
+                let current = current.map(|meta| file_stamp(&meta)).transpose()?;
+                recorded == current.as_ref().map(short_stamp)
+            }
+            ChunkFiles::OpenedAt(opened_at) => {
+                // Creating or deleting a file changes the directory that holds it.
+                let meta = current
+                    .or_else(|| path.ancestors().skip(1).find_map(|p| fs::metadata(p).ok()))
+                    .context("Zarr root directory unavailable")?;
+                changed_at(&meta)? <= *opened_at
+            }
+        };
+        ensure!(
+            unchanged,
+            "local Zarr source changed since registration: {rel_key}"
         );
         Ok(())
     }
@@ -1963,13 +2057,15 @@ impl ChunkLruCache {
 struct ShardIndexLruCache {
     entries: VecDeque<(ChunkKey, Arc<Vec<(u64, u64)>>)>,
     resident_bytes: usize,
+    limit: usize,
 }
 
 impl ShardIndexLruCache {
-    fn new() -> Self {
+    fn new(limit: usize) -> Self {
         Self {
             entries: VecDeque::new(),
             resident_bytes: 0,
+            limit,
         }
     }
 
@@ -1983,7 +2079,7 @@ impl ShardIndexLruCache {
 
     fn insert(&mut self, key: ChunkKey, val: Arc<Vec<(u64, u64)>>) {
         let charge = val.len().saturating_mul(16).saturating_add(128);
-        if charge > MAX_SHARD_INDEX_CACHE_BYTES {
+        if charge > self.limit {
             return;
         }
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
@@ -1992,7 +2088,7 @@ impl ShardIndexLruCache {
                 .resident_bytes
                 .saturating_sub(removed.1.len().saturating_mul(16).saturating_add(128));
         }
-        while self.resident_bytes + charge > MAX_SHARD_INDEX_CACHE_BYTES {
+        while self.resident_bytes + charge > self.limit {
             let Some(evicted) = self.entries.pop_front() else {
                 break;
             };
@@ -2127,15 +2223,11 @@ fn parse_json_number_or_special_float(val: &Value) -> Result<Option<f64>> {
     }
 }
 
-fn encode_fill_le_bytes(
-    scalar_type: RawScalarType,
-    fill_val: Option<f64>,
-) -> Result<(Vec<u8>, bool)> {
+fn encode_fill_le_bytes(scalar_type: RawScalarType, fill_val: Option<f64>) -> Result<Vec<u8>> {
     let Some(v) = fill_val else {
-        return Ok((vec![0u8; scalar_type.byte_width()], false));
+        return Ok(vec![0u8; scalar_type.byte_width()]);
     };
-    let is_nan = v.is_nan();
-    let bytes = match scalar_type {
+    Ok(match scalar_type {
         RawScalarType::Byte => {
             ensure!(
                 v.is_finite() && (0.0..=255.0).contains(&v),
@@ -2180,8 +2272,7 @@ fn encode_fill_le_bytes(
         }
         RawScalarType::Float32 => (v as f32).to_le_bytes().to_vec(),
         RawScalarType::Float64 => v.to_le_bytes().to_vec(),
-    };
-    Ok((bytes, is_nan))
+    })
 }
 
 fn parse_usize_vec(val: &Value, field: &str) -> Result<Vec<usize>> {
@@ -2199,26 +2290,54 @@ fn parse_usize_vec(val: &Value, field: &str) -> Result<Vec<usize>> {
     Ok(out)
 }
 
-fn extract_band_interpretation(
-    attrs: &Map<String, Value>,
-    fill_is_nan: bool,
-) -> Result<(Option<f64>, f64, f64, Option<String>)> {
-    let mut nodata: Option<f64> = None;
-    for key in ["_FillValue", "missing_value", "nodata"] {
-        if let Some(v) = attrs.get(key) {
-            if !v.is_null() {
-                let parsed = parse_json_number_or_special_float(v)?;
-                if let (Some(existing), Some(new_nd)) = (nodata, parsed) {
-                    let same = existing == new_nd || (existing.is_nan() && new_nd.is_nan());
-                    ensure!(same, "conflicting Zarr NoData / _FillValue attributes");
-                }
-                nodata = parsed.or(nodata);
+/// A NoData attribute: a number, a name such as `"NaN"`, or the Base64 text of a little-endian
+/// Float64, which is how xarray writes a floating-point `_FillValue` in Zarr v3.
+fn parse_nodata_attribute(value: &Value) -> Result<Option<f64>> {
+    // Eight bytes always give eleven characters and one `=`, so no number looks like this.
+    if let Some(text) = value.as_str().filter(|t| t.len() == 12 && t.ends_with('=')) {
+        if let Ok(bytes) = crate::geometry::decode_base64(text, &AtomicBool::new(false)) {
+            if let Ok(bytes) = <[u8; 8]>::try_from(bytes) {
+                return Ok(Some(f64::from_le_bytes(bytes)));
             }
         }
     }
-    if nodata.is_none() && fill_is_nan {
-        nodata = Some(f64::NAN);
+    parse_json_number_or_special_float(value)
+}
+
+/// The NoData value that `fill_value` stands for when no attribute names one.
+///
+/// xarray (in Zarr v2) and GDAL store a raster's NoData value only there. Zero is ambiguous, because
+/// it is also what other writers put there by default. xarray and GDAL write `null` instead, so
+/// their zero is a NoData value. Any other zero stays data.
+fn nodata_from_fill_value(
+    zarr_format: u8,
+    fill_value: Option<f64>,
+    attrs: &Map<String, Value>,
+) -> Option<f64> {
+    let null_without_nodata =
+        attrs.contains_key("_CRS") || (zarr_format == 2 && attrs.contains_key("_ARRAY_DIMENSIONS"));
+    fill_value.filter(|&value| value != 0.0 || null_without_nodata)
+}
+
+fn extract_band_interpretation(
+    attrs: &Map<String, Value>,
+    scalar_type: RawScalarType,
+    fill_nodata: Option<f64>,
+) -> Result<(Option<f64>, f64, f64, Option<String>)> {
+    let mut nodata: Option<f64> = None;
+    for key in ["_FillValue", "missing_value", "nodata"] {
+        let parsed = attrs.get(key).map(parse_nodata_attribute).transpose()?;
+        let Some(new_nd) = parsed.flatten() else {
+            continue;
+        };
+        let new_nd = nodata_as_stored(new_nd, scalar_type);
+        if let Some(existing) = nodata {
+            let same = existing == new_nd || (existing.is_nan() && new_nd.is_nan());
+            ensure!(same, "conflicting Zarr NoData / _FillValue attributes");
+        }
+        nodata = Some(new_nd);
     }
+    let nodata = nodata.or(fill_nodata.map(|value| nodata_as_stored(value, scalar_type)));
 
     let scale = match attrs.get("scale_factor") {
         Some(v) if !v.is_null() => v
@@ -2306,7 +2425,7 @@ fn parse_zarr_v2_array(
         .map(parse_json_number_or_special_float)
         .transpose()?
         .flatten();
-    let (fill_le_bytes, fill_is_nan) = encode_fill_le_bytes(scalar_type, fill_raw)?;
+    let fill_le_bytes = encode_fill_le_bytes(scalar_type, fill_raw)?;
 
     let sep_str = obj
         .get("dimension_separator")
@@ -2380,7 +2499,9 @@ fn parse_zarr_v2_array(
                 .collect::<Option<Vec<_>>>()
         });
 
-    let (nodata, scale, offset, unit) = extract_band_interpretation(&array_attrs, fill_is_nan)?;
+    let fill_nodata = nodata_from_fill_value(2, fill_raw, &array_attrs);
+    let (nodata, scale, offset, unit) =
+        extract_band_interpretation(&array_attrs, scalar_type, fill_nodata)?;
 
     Ok(ParsedZarrArray {
         zarr_format: 2,
@@ -2560,7 +2681,7 @@ fn parse_zarr_v3_array(
         .map(parse_json_number_or_special_float)
         .transpose()?
         .flatten();
-    let (fill_le_bytes, fill_is_nan) = encode_fill_le_bytes(scalar_type, fill_raw)?;
+    let fill_le_bytes = encode_fill_le_bytes(scalar_type, fill_raw)?;
 
     let cke = obj
         .get("chunk_key_encoding")
@@ -2751,7 +2872,9 @@ fn parse_zarr_v3_array(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let (nodata, scale, offset, unit) = extract_band_interpretation(&array_attrs, fill_is_nan)?;
+    let fill_nodata = nodata_from_fill_value(3, fill_raw, &array_attrs);
+    let (nodata, scale, offset, unit) =
+        extract_band_interpretation(&array_attrs, scalar_type, fill_nodata)?;
 
     Ok(ParsedZarrArray {
         zarr_format: 3,
@@ -2980,99 +3103,160 @@ fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Resul
     }
 }
 
-/// Decode a 1D coordinate sub-array (`x`/`lon` or `y`/`lat`) into `Vec<f64>` and verify
-/// uniform finite pixel-center spacing.
-fn read_1d_coordinate_array(
+/// Sample type of a coordinate variable. xarray often writes whole-number coordinates as 64-bit
+/// integers, a type that rasters do not support.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CoordinateType {
+    Raster(RawScalarType),
+    Int64,
+    UInt64,
+}
+
+impl CoordinateType {
+    /// The raster type with the same width, which is all that decoding needs.
+    fn layout(self) -> RawScalarType {
+        match self {
+            Self::Raster(scalar_type) => scalar_type,
+            Self::Int64 | Self::UInt64 => RawScalarType::Float64,
+        }
+    }
+
+    fn read(self, bytes: &[u8]) -> f64 {
+        let word = || bytes.try_into().expect("64-bit coordinates have 8 bytes");
+        match self {
+            Self::Raster(scalar_type) => read_le_scalar_as_f64(bytes, scalar_type),
+            Self::Int64 => i64::from_le_bytes(word()) as f64,
+            Self::UInt64 => u64::from_le_bytes(word()) as f64,
+        }
+    }
+}
+
+/// A 1D coordinate variable (`x`/`lon` or `y`/`lat`), read one chunk at a time.
+struct CoordinateArray {
+    name: String,
+    len: usize,
+    chunk_len: usize,
+    value_type: CoordinateType,
+    fill: f64,
+    scale: f64,
+    offset: f64,
+    key_encoding: ChunkKeyEncoding,
+    pipeline: LeafCodecPipeline,
+}
+
+/// Array document and attributes of a coordinate variable, if the store has it.
+fn load_coordinate_metadata(
     backend: &ZarrBackend,
     consolidated_v2: Option<&Map<String, Value>>,
     consolidated_v3: Option<&Map<String, Value>>,
     zarr_format: u8,
-    coord_name: &str,
-    expected_len: usize,
+    name: &str,
     cancel: &AtomicBool,
-) -> Result<Option<Vec<f64>>> {
+) -> Result<Option<(Value, Map<String, Value>)>> {
     check_cancel(cancel)?;
-    if expected_len > 10_000_000 {
-        bail!("1D coordinate array length exceeds 10,000,000 budget");
+    let load = |key: &str| backend.get_key(key, MAX_METADATA_JSON_BYTES, cancel);
+    if zarr_format == 2 {
+        if let Some(cons) = consolidated_v2 {
+            let attrs = cons
+                .get(&format!("{name}/.zattrs"))
+                .and_then(Value::as_object);
+            return Ok(cons
+                .get(&format!("{name}/.zarray"))
+                .map(|doc| (doc.clone(), attrs.cloned().unwrap_or_default())));
+        }
+        let Some(doc) = load(&format!("{name}/.zarray"))? else {
+            return Ok(None);
+        };
+        let doc = serde_json::from_slice(&doc).context("invalid 1D coordinate .zarray JSON")?;
+        let attrs = load(&format!("{name}/.zattrs"))?
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|v| v.as_object().cloned());
+        return Ok(Some((doc, attrs.unwrap_or_default())));
     }
-
-    let (chunk_len, scalar_type, fill_val, scale, offset, key_enc, pipeline) = if zarr_format == 2 {
-        let zarray_val = if let Some(cons) = consolidated_v2 {
-            let Some(v) = cons.get(&format!("{coord_name}/.zarray")) else {
-                return Ok(None);
-            };
-            v.clone()
-        } else {
-            let Some(bytes) = backend.get_key(
-                &format!("{coord_name}/.zarray"),
-                MAX_METADATA_JSON_BYTES,
-                cancel,
-            )?
-            else {
-                return Ok(None);
-            };
-            serde_json::from_slice(&bytes).context("invalid 1D coordinate .zarray JSON")?
+    let doc: Value = if let Some(cons) = consolidated_v3 {
+        let Some(doc) = cons.get(name) else {
+            return Ok(None);
         };
-        let zattrs_map = if let Some(cons) = consolidated_v2 {
-            cons.get(&format!("{coord_name}/.zattrs"))
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default()
-        } else if let Some(bytes) = backend.get_key(
-            &format!("{coord_name}/.zattrs"),
-            MAX_METADATA_JSON_BYTES,
-            cancel,
-        )? {
-            serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default()
-        } else {
-            Map::new()
+        doc.clone()
+    } else {
+        let Some(doc) = load(&format!("{name}/zarr.json"))? else {
+            return Ok(None);
         };
+        serde_json::from_slice(&doc).context("invalid 1D coordinate zarr.json")?
+    };
+    let attrs = doc.get("attributes").and_then(Value::as_object).cloned();
+    Ok(Some((doc, attrs.unwrap_or_default())))
+}
 
-        let obj = zarray_val
+impl CoordinateArray {
+    /// Interpret the metadata, or return `None` for a variable that does not label `len` cells.
+    fn parse(
+        zarr_format: u8,
+        name: &str,
+        doc: &Value,
+        attrs: &Map<String, Value>,
+        len: usize,
+    ) -> Result<Option<Self>> {
+        let obj = doc
             .as_object()
-            .context("1D .zarray must be object")?;
-        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
-        if shape.len() != 1 || shape[0] != expected_len {
+            .context("1D coordinate metadata must be a JSON object")?;
+        if zarr_format == 3 && obj.get("node_type").and_then(Value::as_str) != Some("array") {
             return Ok(None);
         }
-        let chunks = parse_usize_vec(
-            obj.get("chunks").context("1D coord missing chunks")?,
-            "chunks",
-        )?;
+        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
+        if shape.len() != 1 || shape[0] != len || len == 0 {
+            return Ok(None);
+        }
+        let chunks = if zarr_format == 2 {
+            obj.get("chunks")
+        } else {
+            obj.get("chunk_grid")
+                .and_then(|g| g.get("configuration"))
+                .and_then(|c| c.get("chunk_shape"))
+        };
+        let chunks = parse_usize_vec(chunks.context("1D coord missing chunks")?, "chunks")?;
         ensure!(
             chunks.len() == 1 && chunks[0] > 0,
             "invalid 1D coordinate chunks"
         );
-        let (st, endian) = parse_v2_dtype(
-            obj.get("dtype")
-                .and_then(Value::as_str)
-                .context("invalid 1D coord dtype")?,
-        )?;
         let fill = obj
             .get("fill_value")
             .map(parse_json_number_or_special_float)
             .transpose()?
             .flatten()
             .unwrap_or(0.0);
-        let sep = match obj
-            .get("dimension_separator")
-            .and_then(Value::as_str)
-            .unwrap_or(".")
-        {
-            "/" => '/',
-            _ => '.',
-        };
-        let mut bcodecs = Vec::new();
-        if let Some(comp) = obj.get("compressor") {
-            if !comp.is_null() {
+
+        let (value_type, key_encoding, pipeline) = if zarr_format == 2 {
+            let dtype = obj
+                .get("dtype")
+                .and_then(Value::as_str)
+                .context("invalid 1D coord dtype")?;
+            let (value_type, endian) = match dtype {
+                "<i8" => (CoordinateType::Int64, Endian::Little),
+                ">i8" => (CoordinateType::Int64, Endian::Big),
+                "<u8" => (CoordinateType::UInt64, Endian::Little),
+                ">u8" => (CoordinateType::UInt64, Endian::Big),
+                _ => {
+                    let (scalar_type, endian) = parse_v2_dtype(dtype)?;
+                    (CoordinateType::Raster(scalar_type), endian)
+                }
+            };
+            let sep = match obj.get("dimension_separator").and_then(Value::as_str) {
+                Some("/") => '/',
+                _ => '.',
+            };
+            let filters = obj.get("filters").filter(|f| !f.is_null());
+            ensure!(
+                filters.is_none_or(|f| f.as_array().is_some_and(Vec::is_empty)),
+                "unsupported 1D coord filters"
+            );
+            let mut bytes_codecs = Vec::new();
+            if let Some(comp) = obj.get("compressor").filter(|c| !c.is_null()) {
                 let cid = comp
                     .get("id")
                     .and_then(Value::as_str)
                     .context("1D coord compressor missing id")?;
-                bcodecs.push(match cid {
+                bytes_codecs.push(match cid {
                     "blosc" => BytesCodec::Blosc,
                     "zstd" => BytesCodec::Zstd,
                     "zlib" => BytesCodec::Zlib,
@@ -3080,121 +3264,205 @@ fn read_1d_coordinate_array(
                     other => bail!("unsupported 1D coord compressor '{other}'"),
                 });
             }
-        }
-        let (_, sc, off, _) = extract_band_interpretation(&zattrs_map, false)?;
-        (
-            chunks[0],
-            st,
-            fill,
-            sc,
-            off,
-            ChunkKeyEncoding::V2 { sep },
-            LeafCodecPipeline {
+            let pipeline = LeafCodecPipeline {
                 transpose_order: None,
                 endian,
                 byte_shuffle_elem_size: None,
-                bytes_codecs: bcodecs,
-            },
-        )
-    } else {
-        let zjson = if let Some(cons) = consolidated_v3 {
-            let Some(v) = cons.get(coord_name) else {
-                return Ok(None);
+                bytes_codecs,
             };
-            v.clone()
+            (value_type, ChunkKeyEncoding::V2 { sep }, pipeline)
         } else {
-            let Some(bytes) = backend.get_key(
-                &format!("{coord_name}/zarr.json"),
-                MAX_METADATA_JSON_BYTES,
-                cancel,
-            )?
-            else {
-                return Ok(None);
+            let value_type = match obj.get("data_type").and_then(Value::as_str) {
+                Some("int64") => CoordinateType::Int64,
+                Some("uint64") => CoordinateType::UInt64,
+                Some(other) => CoordinateType::Raster(parse_v3_data_type(other)?),
+                None => bail!("1D coord missing data_type"),
             };
-            serde_json::from_slice(&bytes).context("invalid 1D coordinate zarr.json")?
+            let cke = obj.get("chunk_key_encoding");
+            let separator = cke
+                .and_then(|c| c.get("configuration"))
+                .and_then(|c| c.get("separator"))
+                .and_then(Value::as_str);
+            let key_encoding = match cke.and_then(|c| c.get("name")).and_then(Value::as_str) {
+                Some("v2") => ChunkKeyEncoding::V2 {
+                    sep: if separator == Some("/") { '/' } else { '.' },
+                },
+                _ => ChunkKeyEncoding::V3Default {
+                    sep: if separator == Some(".") { '.' } else { '/' },
+                },
+            };
+            let codecs = obj
+                .get("codecs")
+                .and_then(Value::as_array)
+                .context("1D coord missing codecs")?;
+            let pipeline = parse_v3_leaf_codecs(codecs, 1, value_type.layout())?;
+            (value_type, key_encoding, pipeline)
         };
-        let obj = zjson.as_object().context("1D zarr.json must be object")?;
-        if obj.get("node_type").and_then(Value::as_str) != Some("array") {
-            return Ok(None);
-        }
-        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
-        if shape.len() != 1 || shape[0] != expected_len {
-            return Ok(None);
-        }
-        let chunks = parse_usize_vec(
-            obj.get("chunk_grid")
-                .and_then(|g| g.get("configuration"))
-                .and_then(|c| c.get("chunk_shape"))
-                .context("1D coord missing chunk_shape")?,
-            "chunk_shape",
-        )?;
-        ensure!(
-            chunks.len() == 1 && chunks[0] > 0,
-            "invalid 1D coord chunk_shape"
-        );
-        let st = parse_v3_data_type(
-            obj.get("data_type")
-                .and_then(Value::as_str)
-                .context("1D coord missing data_type")?,
-        )?;
-        let fill = obj
-            .get("fill_value")
-            .map(parse_json_number_or_special_float)
-            .transpose()?
-            .flatten()
-            .unwrap_or(0.0);
-        let cke = obj.get("chunk_key_encoding").and_then(Value::as_object);
-        let cke_name = cke
-            .and_then(|c| c.get("name"))
-            .and_then(Value::as_str)
-            .unwrap_or("default");
-        let sep_s = cke
-            .and_then(|c| c.get("configuration"))
-            .and_then(|c| c.get("separator"))
-            .and_then(Value::as_str);
-        let key_enc = if cke_name == "v2" {
-            ChunkKeyEncoding::V2 {
-                sep: if sep_s == Some("/") { '/' } else { '.' },
-            }
-        } else {
-            ChunkKeyEncoding::V3Default {
-                sep: if sep_s == Some(".") { '.' } else { '/' },
-            }
-        };
-        let codecs_arr = obj
-            .get("codecs")
-            .and_then(Value::as_array)
-            .context("1D coord missing codecs")?;
-        let pipe = parse_v3_leaf_codecs(codecs_arr, 1, st)?;
-        let attrs = obj
-            .get("attributes")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let (_, sc, off, _) = extract_band_interpretation(&attrs, false)?;
-        (chunks[0], st, fill, sc, off, key_enc, pipe)
-    };
-
-    let n_chunks = expected_len.div_ceil(chunk_len);
-    let bw = scalar_type.byte_width();
-    let mut coords = Vec::with_capacity(expected_len);
-    for ci in 0..n_chunks {
-        check_cancel(cancel)?;
-        let ckey = join_prefix_key(coord_name, &key_enc.encode(&[ci]));
-        let take = chunk_len.min(expected_len - ci * chunk_len);
-        if let Some(enc) = backend.get_key(&ckey, MAX_DECODED_CHUNK_BYTES, cancel)? {
-            let dec = decode_leaf_chunk(&enc, &[chunk_len], scalar_type, &pipeline)?;
-            for i in 0..take {
-                let raw = read_le_scalar_as_f64(&dec[i * bw..(i + 1) * bw], scalar_type);
-                coords.push(raw * scale + offset);
-            }
-        } else {
-            for _ in 0..take {
-                coords.push(fill_val * scale + offset);
-            }
-        }
+        let (_, scale, offset, _) = extract_band_interpretation(attrs, value_type.layout(), None)?;
+        Ok(Some(Self {
+            name: name.to_owned(),
+            len,
+            chunk_len: chunks[0],
+            value_type,
+            fill,
+            scale,
+            offset,
+            key_encoding,
+            pipeline,
+        }))
     }
-    Ok(Some(coords))
+
+    fn read_chunk(
+        &self,
+        backend: &ZarrBackend,
+        index: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f64>> {
+        check_cancel(cancel)?;
+        let cells = self.chunk_len.min(self.len - index * self.chunk_len);
+        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
+        let Some(encoded) = backend.get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)? else {
+            return Ok(vec![self.fill * self.scale + self.offset; cells]);
+        };
+        let layout = self.value_type.layout();
+        let decoded = decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline)?;
+        Ok(decoded
+            .chunks_exact(layout.byte_width())
+            .take(cells)
+            .map(|bytes| self.value_type.read(bytes) * self.scale + self.offset)
+            .collect())
+    }
+
+    fn read_all(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<Vec<f64>> {
+        ensure!(
+            self.len <= 10_000_000,
+            "1D coordinate array length exceeds 10,000,000 budget"
+        );
+        let mut values = Vec::with_capacity(self.len);
+        for index in 0..self.len.div_ceil(self.chunk_len) {
+            values.extend(self.read_chunk(backend, index, cancel)?);
+        }
+        Ok(values)
+    }
+
+    /// The first and the last coordinate.
+    fn read_ends(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<(f64, f64)> {
+        let first = self.read_chunk(backend, 0, cancel)?;
+        let last_index = (self.len - 1) / self.chunk_len;
+        let end = |values: &[f64]| *values.last().expect("a coordinate chunk has values");
+        if last_index == 0 {
+            return Ok((first[0], end(&first)));
+        }
+        Ok((
+            first[0],
+            end(&self.read_chunk(backend, last_index, cancel)?),
+        ))
+    }
+}
+
+/// Check a stored transform against the coordinate variables of the raster's own dimensions, and
+/// return the names of those that confirm it.
+///
+/// xarray carries attributes along when it slices, flips or coarsens, so a stored `GeoTransform` can
+/// describe another raster, while coordinates always follow the data. They may name the centers of
+/// the cells or their first corners, so this only settles which cells they belong to.
+fn check_transform_against_coordinates(
+    backend: &ZarrBackend,
+    parsed: &ParsedZarrArray,
+    cons_v2: Option<&Map<String, Value>>,
+    cons_v3: Option<&Map<String, Value>>,
+    transform: &[f64; 6],
+    cancel: &AtomicBool,
+) -> Result<Vec<String>> {
+    let Some([.., y_dim, x_dim]) = parsed.dim_names.as_deref() else {
+        return Ok(Vec::new());
+    };
+    // Only variables in the same group label this array, and a rotated grid cannot have any.
+    let north_up = transform[2] == 0.0 && transform[4] == 0.0;
+    if parsed.array_prefix.is_empty() || !north_up || transform[1] * transform[5] == 0.0 {
+        return Ok(Vec::new());
+    }
+    /// The coordinate that names one cell, and where it lies in that cell according to the
+    /// transform: 0 for the first corner, 0.5 for the center.
+    struct Label {
+        variable: String,
+        cell: String,
+        coordinate: f64,
+        center: f64,
+        position: f64,
+        tolerance: f64,
+    }
+    let group = parsed.array_prefix.rsplit_once('/').map_or("", |g| g.0);
+    let mut labels = Vec::new();
+    let mut names = Vec::new();
+    let mut only_numbered = true;
+    for (dim, axis, cells, origin, step) in [
+        (x_dim, "column", parsed.width, transform[0], transform[1]),
+        (y_dim, "row", parsed.height, transform[3], transform[5]),
+    ] {
+        let name = join_prefix_key(group, dim);
+        if validate_rel_key(&name).is_err() {
+            continue;
+        }
+        let Some((doc, attrs)) =
+            load_coordinate_metadata(backend, cons_v2, cons_v3, parsed.zarr_format, &name, cancel)?
+        else {
+            continue;
+        };
+        // A variable that is not readable here, such as text, cannot contradict the transform.
+        let Ok(Some(array)) =
+            CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells)
+        else {
+            continue;
+        };
+        let (first, last) = array.read_ends(backend, cancel)?;
+        if !first.is_finite() || !last.is_finite() {
+            continue;
+        }
+        let rounding = match array.value_type {
+            CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
+            _ => f64::EPSILON,
+        };
+        for (index, coordinate) in [(0, first), (cells - 1, last)] {
+            only_numbered &= coordinate == index as f64;
+            labels.push(Label {
+                variable: name.clone(),
+                cell: format!("{axis} {index}"),
+                coordinate,
+                center: origin + (index as f64 + 0.5) * step,
+                position: (coordinate - origin) / step - index as f64,
+                tolerance: 0.1 + (coordinate.abs().max(origin.abs()) * rounding / step).abs(),
+            });
+        }
+        names.push(name);
+    }
+    // Cells that are simply numbered have no location to compare.
+    if only_numbered {
+        return Ok(Vec::new());
+    }
+    let all_at = |position: f64| {
+        labels
+            .iter()
+            .all(|label| (label.position - position).abs() <= label.tolerance)
+    };
+    if all_at(0.5) || all_at(0.0) {
+        return Ok(names);
+    }
+    let distance = |label: &Label| (label.position - 0.5).abs();
+    let worst = labels
+        .iter()
+        .max_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .expect("without labels all cells count as numbered");
+    bail!(
+        "Zarr transform does not match the coordinates: it puts the center of {} at {}, but '{}' \
+         says {}. The transform probably describes another raster, as it does after slicing with \
+         xarray. Write it again (rioxarray: `ds.rio.write_transform()`) or remove it to use the \
+         coordinates",
+        worst.cell,
+        worst.center,
+        worst.variable,
+        worst.coordinate
+    )
 }
 
 fn affine_from_1d_centers(xs: &[f64], ys: &[f64]) -> Result<[f64; 6]> {
@@ -3394,12 +3662,10 @@ impl ZarrSource {
                 fs::canonicalize(&spec.location).context("local Zarr path is unavailable")?;
             let meta = fs::metadata(&root_dir).context("cannot stat local Zarr path")?;
             ensure!(meta.is_dir(), "local Zarr source must be a directory");
-            let store = LocalZarrStore {
-                root_dir,
-                array_prefix: String::new(),
-                signature: String::new(),
-            };
-            (ZarrBackend::Local(store), Vec::new())
+            (
+                ZarrBackend::Local(LocalZarrStore::new(root_dir)),
+                Vec::new(),
+            )
         };
 
         // Discover Zarr v2 / v3 metadata with minimum I/O (1 GET for consolidated `.zmetadata` or `zarr.json`).
@@ -3419,10 +3685,7 @@ impl ZarrSource {
                     spec.identity.is_none(),
                     "single-file SHA-256 ContentIdentity manifest is unsupported for multi-file local Zarr directories"
                 );
-                store.array_prefix = parsed.array_prefix.clone();
-                let sig = fingerprint_zarr_directory(&store.root_dir, &store.array_prefix)?;
-                store.signature = sig.clone();
-                sig
+                store.pin(&parsed.array_prefix, MAX_STAMPED_FILES, cancel)?
             }
             ZarrBackend::Remote(remote) => {
                 let etag = pinned_etag.ok_or_else(|| {
@@ -3616,6 +3879,10 @@ impl ZarrSource {
             source_overview: None,
         };
 
+        let shard_index_bytes = match &backend {
+            ZarrBackend::Local(_) => MAX_SHARD_INDEX_CACHE_BYTES / 2,
+            ZarrBackend::Remote(_) => MAX_SHARD_INDEX_CACHE_BYTES,
+        };
         let result = Self {
             backend,
             zarr_format: parsed.zarr_format,
@@ -3644,7 +3911,7 @@ impl ZarrSource {
             verified_bytes,
             verification_ms,
             chunk_cache: Mutex::new(ChunkLruCache::new()),
-            shard_index_cache: Mutex::new(ShardIndexLruCache::new()),
+            shard_index_cache: Mutex::new(ShardIndexLruCache::new(shard_index_bytes)),
         };
 
         if matches!(result.backend, ZarrBackend::Local(_)) {
@@ -3697,6 +3964,28 @@ impl ZarrSource {
         }
     }
 
+    /// Key of the file that holds a leaf chunk: its own, or the shard it is part of.
+    fn chunk_file_key(&self, (band, ty, tx): ChunkKey) -> String {
+        let mut coords = if self.is_3d {
+            vec![band, ty, tx]
+        } else {
+            vec![ty, tx]
+        };
+        if let Some(sharding) = &self.sharding {
+            for (coord, chunks) in coords.iter_mut().zip(&sharding.chunks_per_shard) {
+                *coord /= chunks;
+            }
+        }
+        join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&coords))
+    }
+
+    fn ensure_chunk_unchanged(&self, key: ChunkKey) -> Result<()> {
+        match &self.backend {
+            ZarrBackend::Local(store) => store.ensure_chunk_unchanged(&self.chunk_file_key(key)),
+            ZarrBackend::Remote(_) => Ok(()),
+        }
+    }
+
     fn read_or_cache_leaf_chunk(
         &self,
         band_chunk_idx: usize,
@@ -3709,7 +3998,9 @@ impl ZarrSource {
         let effective_limit = cache_limit.min(MAX_DECODED_CACHE_BYTES);
         let key = (band_chunk_idx, ty, tx);
         if effective_limit > 0 {
-            if let Some(hit) = self.chunk_cache.lock().unwrap().get(key) {
+            let hit = self.chunk_cache.lock().unwrap().get(key);
+            if let Some(hit) = hit {
+                self.ensure_chunk_unchanged(key)?;
                 return Ok((hit, true, 0));
             }
         }
@@ -3717,12 +4008,7 @@ impl ZarrSource {
         let (decoded, io_calls) = if let Some(sharding) = &self.sharding {
             self.decode_sharded_inner_chunk(sharding, band_chunk_idx, ty, tx, cancel)?
         } else {
-            let coords = if self.is_3d {
-                vec![band_chunk_idx, ty, tx]
-            } else {
-                vec![ty, tx]
-            };
-            let rel_key = join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&coords));
+            let rel_key = self.chunk_file_key(key);
             match self
                 .backend
                 .get_key(&rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
@@ -3740,6 +4026,7 @@ impl ZarrSource {
                 None => (Arc::clone(&self.fill_chunk_template), 0),
             }
         };
+        self.ensure_chunk_unchanged(key)?;
 
         if effective_limit > 0 && !Arc::ptr_eq(&decoded, &self.fill_chunk_template) {
             self.chunk_cache
@@ -4360,7 +4647,13 @@ fn resolve_georeferencing(
     }
 
     let mut coord_receipt = Value::Null;
-    if transform.is_none() && !parsed.array_prefix.is_empty() {
+    if let Some(stored) = &transform {
+        let names =
+            check_transform_against_coordinates(backend, parsed, cons_v2, cons_v3, stored, cancel)?;
+        if !names.is_empty() {
+            coord_receipt = json!({"transform_confirmed_by": names});
+        }
+    } else if !parsed.array_prefix.is_empty() {
         // Attempt 1D coordinate array discovery (`x`/`lon`/`longitude` and `y`/`lat`/`latitude`).
         let mut y_names = Vec::new();
         let mut x_names = Vec::new();
@@ -4381,36 +4674,28 @@ fn resolve_georeferencing(
             }
         }
 
-        let mut xs_found = None;
-        for xn in &x_names {
-            if let Some(vals) = read_1d_coordinate_array(
-                backend,
-                cons_v2,
-                cons_v3,
-                parsed.zarr_format,
-                xn,
-                parsed.width,
-                cancel,
-            )? {
-                xs_found = Some((xn.clone(), vals));
-                break;
+        let find = |names: &[String], cells: usize| -> Result<Option<(String, Vec<f64>)>> {
+            for name in names {
+                let Some((doc, attrs)) = load_coordinate_metadata(
+                    backend,
+                    cons_v2,
+                    cons_v3,
+                    parsed.zarr_format,
+                    name,
+                    cancel,
+                )?
+                else {
+                    continue;
+                };
+                let array = CoordinateArray::parse(parsed.zarr_format, name, &doc, &attrs, cells)?;
+                if let Some(array) = array {
+                    return Ok(Some((name.clone(), array.read_all(backend, cancel)?)));
+                }
             }
-        }
-        let mut ys_found = None;
-        for yn in &y_names {
-            if let Some(vals) = read_1d_coordinate_array(
-                backend,
-                cons_v2,
-                cons_v3,
-                parsed.zarr_format,
-                yn,
-                parsed.height,
-                cancel,
-            )? {
-                ys_found = Some((yn.clone(), vals));
-                break;
-            }
-        }
+            Ok(None)
+        };
+        let xs_found = find(&x_names, parsed.width)?;
+        let ys_found = find(&y_names, parsed.height)?;
 
         if let (Some((x_axis, xs)), Some((y_axis, ys))) = (xs_found, ys_found) {
             let derived = affine_from_1d_centers(&xs, &ys)?;
@@ -4456,6 +4741,40 @@ impl WindowSource for ZarrSource {
             ZarrBackend::Local(s) => s.verify_unchanged(),
             ZarrBackend::Remote(r) => r.verify_immutable(&uncancelled),
         }
+    }
+
+    fn verify_window(
+        &self,
+        [x, y, width, height]: [usize; 4],
+        bands: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if matches!(self.backend, ZarrBackend::Remote(_)) || width == 0 || height == 0 {
+            return Ok(());
+        }
+        // Leaf chunks per file along each axis.
+        let (file_b, file_y, file_x) = match &self.sharding {
+            None => (1, 1, 1),
+            Some(sharding) => match sharding.chunks_per_shard[..] {
+                [b, y, x] => (b, y, x),
+                [y, x] => (1, y, x),
+                _ => bail!("unsupported Zarr shard rank"),
+            },
+        };
+        let (file_h, file_w) = (file_y * self.tile_h, file_x * self.tile_w);
+        let file_bands: BTreeSet<usize> = bands
+            .iter()
+            .map(|&band| self.mapping[band] / (file_b * self.chunk_b))
+            .collect();
+        for b in file_bands {
+            for row in y / file_h..=(y + height - 1) / file_h {
+                check_cancel(cancel)?;
+                for column in x / file_w..=(x + width - 1) / file_w {
+                    self.ensure_chunk_unchanged((b * file_b, row * file_y, column * file_x))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn verify_before_query(&self) -> Result<()> {
@@ -4598,7 +4917,6 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<(RawWindow, ReadMetrics)> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         ensure!(
             width > 0
                 && height > 0
@@ -4680,7 +4998,6 @@ impl WindowSource for ZarrSource {
             }
         }
 
-        self.verify_local_unchanged()?;
         Ok((
             RawWindow {
                 width,
@@ -4740,7 +5057,6 @@ impl WindowSource for ZarrSource {
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         ensure!(
             tile_x < self.tiles_x && tile_y < self.tiles_y,
             "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
@@ -4795,7 +5111,6 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
         if tasks.is_empty() {
             let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
@@ -4890,7 +5205,6 @@ impl WindowSource for ZarrSource {
                 aggregation_ms += ams;
                 max_res = max_res.max(dlen);
             }
-            self.verify_local_unchanged()?;
             return Ok(Some(NativeTileReduction {
                 accumulators,
                 tiles_read: cache_misses,
@@ -5033,7 +5347,6 @@ impl WindowSource for ZarrSource {
             max_res = max_res.max(mr);
         }
 
-        self.verify_local_unchanged()?;
         Ok(Some(NativeTileReduction {
             accumulators,
             tiles_read: cache_misses,
@@ -5059,7 +5372,6 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeBatchReduction>> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         if tiles.is_empty() || bands.is_empty() {
             return Ok(Some(NativeBatchReduction::default()));
         }
@@ -5140,7 +5452,6 @@ impl WindowSource for ZarrSource {
                     total_red_ms += t1.elapsed().as_secs_f64() * 1000.0;
                 }
             }
-            self.verify_local_unchanged()?;
             return Ok(Some(NativeBatchReduction {
                 raster_io_calls: total_io_calls,
                 read_decode_ms: total_read_ms,
@@ -5227,7 +5538,6 @@ impl WindowSource for ZarrSource {
             }
         }
 
-        self.verify_local_unchanged()?;
         Ok(Some(NativeBatchReduction {
             raster_io_calls: total_io_calls,
             read_decode_ms: total_read_ms,
@@ -5603,7 +5913,480 @@ mod tests {
 
         // Verify local directory immutability fails closed if a chunk is added or modified!
         fs::write(root.join("dem/1.1"), [0u8; 4]).unwrap();
-        assert!(dem_src.verify_immutable().is_err());
+        assert!(dem_src.verify_window([0, 0, 8, 8], &[0], &cancel).is_err());
+        let read = dem_src.read_selected_window_cancellable(0, 0, 8, 8, &[0], 16 << 20, &cancel);
+        assert!(read.is_err());
+    }
+
+    /// Write a store from its metadata documents and chunks. The root is a group.
+    fn write_store(files: &[(&str, Value)], chunks: &[(&str, Vec<u8>)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = if files.iter().any(|(key, _)| key.ends_with("zarr.json")) {
+            let group = json!({"zarr_format": 3, "node_type": "group", "attributes": {}});
+            ("zarr.json", group)
+        } else {
+            (".zgroup", json!({"zarr_format": 2}))
+        };
+        let documents = files
+            .iter()
+            .chain([&root])
+            .map(|(key, doc)| (*key, serde_json::to_vec(doc).unwrap()));
+        for (key, bytes) in documents.chain(chunks.iter().cloned()) {
+            let path = dir.path().join(key);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        dir
+    }
+
+    fn open(dir: &tempfile::TempDir) -> Result<ZarrSource> {
+        let location = dir.path().to_str().unwrap();
+        let spec = json!({"location": location, "variable": "v", "crs": "EPSG:32631"});
+        ZarrSource::open(&make_spec(spec), &AtomicBool::new(false))
+    }
+
+    fn array_v2(shape: &[usize], chunks: &[usize], dtype: &str, fill: Value) -> Value {
+        json!({
+            "zarr_format": 2, "shape": shape, "chunks": chunks, "dtype": dtype, "fill_value": fill,
+            "order": "C", "filters": null, "dimension_separator": ".", "compressor": null
+        })
+    }
+
+    fn array_v3(
+        shape: &[usize],
+        chunks: &[usize],
+        dtype: &str,
+        fill: Value,
+        dims: Value,
+        attributes: Value,
+    ) -> Value {
+        json!({
+            "zarr_format": 3, "node_type": "array", "shape": shape, "data_type": dtype,
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": chunks}},
+            "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+            "fill_value": fill, "attributes": attributes, "dimension_names": dims,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+            "storage_transformers": []
+        })
+    }
+
+    fn le<const N: usize, T: Copy>(values: &[T], bytes: fn(T) -> [u8; N]) -> Vec<u8> {
+        values.iter().flat_map(|&value| bytes(value)).collect()
+    }
+
+    const TRANSFORM: &str = "500000 10 0 6000000 0 -10";
+
+    #[test]
+    fn nodata_is_found_where_each_writer_puts_it() {
+        let xarray = json!({"_ARRAY_DIMENSIONS": ["y", "x"], "GeoTransform": TRANSFORM});
+        let gdal = json!({
+            "_CRS": {"url": "http://www.opengis.net/def/crs/EPSG/0/32631"},
+            "_ARRAY_DIMENSIONS": ["Y", "X"], "GeoTransform": TRANSFORM
+        });
+        let bare = json!({"GeoTransform": TRANSFORM});
+        let with = |base: &Value, name: &str, value: Value| {
+            let mut attributes = base.clone();
+            attributes[name] = value;
+            attributes
+        };
+        let float = f64::from(-9999.9_f32);
+        for (format, dtype, fill, attributes, expected) in [
+            // xarray and GDAL keep a v2 NoData value in `fill_value`, and write null without one.
+            (2, "<i2", json!(-9999), &xarray, Some(-9999.0)),
+            (2, "<i2", json!(0), &xarray, Some(0.0)),
+            (2, "<i2", json!(null), &xarray, None),
+            (2, "<f4", json!(-9999.9), &gdal, Some(float)),
+            // zarr-python fills with zero unless it is told otherwise.
+            (2, "<i2", json!(0), &bare, None),
+            (2, "<i2", json!(-1), &bare, Some(-1.0)),
+            // GDAL does the same in v3.
+            (3, "int16", json!(-9999), &gdal, Some(-9999.0)),
+            (3, "int16", json!(0), &gdal, Some(0.0)),
+            (3, "int16", json!(null), &gdal, None),
+            // xarray v3 has an attribute, in Base64 for floats. Its `fill_value` means nothing.
+            (3, "int16", json!(0), &bare, None),
+            (
+                3,
+                "int16",
+                json!(0),
+                &with(&bare, "_FillValue", json!(-9999)),
+                Some(-9999.0),
+            ),
+            (
+                3,
+                "float32",
+                json!("NaN"),
+                &with(&bare, "_FillValue", json!("AAAAAICHw8A=")),
+                Some(-9999.0),
+            ),
+            (
+                3,
+                "float64",
+                json!(0.0),
+                &with(&bare, "_FillValue", json!("AAAAAAAAAAA=")),
+                Some(0.0),
+            ),
+            // An attribute wins over `fill_value`.
+            (
+                2,
+                "<i2",
+                json!(0),
+                &with(&xarray, "missing_value", json!(5)),
+                Some(5.0),
+            ),
+        ] {
+            let what = format!("v{format} {dtype} fill_value {fill} {attributes}");
+            let metadata = if format == 2 {
+                vec![
+                    ("v/.zarray", array_v2(&[2, 2], &[2, 2], dtype, fill)),
+                    ("v/.zattrs", attributes.clone()),
+                ]
+            } else {
+                let dims = json!(["y", "x"]);
+                let array = array_v3(&[2, 2], &[2, 2], dtype, fill, dims, attributes.clone());
+                vec![("v/zarr.json", array)]
+            };
+            // One NoData cell, or a plain -9999 where there is none.
+            let cells = [expected.unwrap_or(-9999.0), 7.0, 8.0, 9.0];
+            let samples = match &dtype[dtype.len() - 2..] {
+                "i2" | "16" => le(&cells.map(|v| v as i16), i16::to_le_bytes),
+                "f4" | "32" => le(&cells.map(|v| v as f32), f32::to_le_bytes),
+                _ => le(&cells, f64::to_le_bytes),
+            };
+            let key = if format == 2 { "v/0.0" } else { "v/c/0/0" };
+            let store = write_store(&metadata, &[(key, samples)]);
+            let source = open(&store).expect(&what);
+            let band = &source.metadata().bands[0];
+            assert_eq!(band.nodata, expected, "{what}");
+            let (read, _) = source
+                .read_selected_window_cancellable(
+                    0,
+                    0,
+                    2,
+                    2,
+                    &[0],
+                    1 << 20,
+                    &AtomicBool::new(false),
+                )
+                .expect(&what);
+            assert_eq!(
+                read.bands[0].valid,
+                [expected.is_none(), true, true, true],
+                "{what}"
+            );
+        }
+
+        // NaN is not equal to itself, so it needs its own check.
+        let attributes = with(&bare, "_FillValue", json!("AAAAAAAA+H8="));
+        let array = array_v3(
+            &[2, 2],
+            &[2, 2],
+            "float32",
+            json!(0),
+            json!(null),
+            attributes,
+        );
+        let source = open(&write_store(&[("v/zarr.json", array)], &[])).unwrap();
+        assert!(source.metadata().bands[0].nodata.unwrap().is_nan());
+
+        let mut conflict = with(&bare, "_FillValue", json!(1));
+        conflict["missing_value"] = json!(2);
+        for attributes in [conflict, with(&bare, "_FillValue", json!("no number"))] {
+            let array = array_v2(&[2, 2], &[2, 2], "<i2", json!(null));
+            let store = write_store(&[("v/.zarray", array), ("v/.zattrs", attributes)], &[]);
+            assert!(open(&store).is_err());
+        }
+    }
+
+    #[test]
+    fn a_stored_transform_must_match_the_coordinates() {
+        let store = |transform: Option<&str>, x: (&str, Vec<u8>), y: (&str, Vec<u8>)| {
+            let dims = json!({"_ARRAY_DIMENSIONS": ["y", "x"], "grid_mapping": "spatial_ref"});
+            let mut grid_mapping = json!({"crs_wkt": "EPSG:32631"});
+            if let Some(transform) = transform {
+                grid_mapping["GeoTransform"] = json!(transform);
+            }
+            write_store(
+                &[
+                    ("v/.zarray", array_v2(&[2, 3], &[2, 3], "|u1", json!(null))),
+                    ("v/.zattrs", dims),
+                    (
+                        "spatial_ref/.zarray",
+                        array_v2(&[], &[], "<i8", json!(null)),
+                    ),
+                    ("spatial_ref/.zattrs", grid_mapping),
+                    ("x/.zarray", array_v2(&[3], &[2], x.0, json!(null))),
+                    ("x/.zattrs", json!({"_ARRAY_DIMENSIONS": ["x"]})),
+                    ("y/.zarray", array_v2(&[2], &[2], y.0, json!(null))),
+                    ("y/.zattrs", json!({"_ARRAY_DIMENSIONS": ["y"]})),
+                ],
+                &[
+                    ("x/0", x.1[..x.1.len() / 3 * 2].to_vec()),
+                    // The last chunk is written in full, with a cell that does not exist.
+                    ("x/1", x.1[x.1.len() / 3 * 2..].repeat(2)),
+                    ("y/0", y.1),
+                    ("v/0.0", vec![1, 2, 3, 4, 5, 6]),
+                ],
+            )
+        };
+        let ints = |values: &[i64]| ("<i8", le(values, i64::to_le_bytes));
+        let floats = |values: &[f32]| ("<f4", le(values, f32::to_le_bytes));
+        let grid = [500_000.0, 10.0, 0.0, 6_000_000.0, 0.0, -10.0];
+        let centers_x = [500_005, 500_015, 500_025];
+        let centers_y = [5_999_995, 5_999_985];
+
+        let matching = open(&store(Some(TRANSFORM), ints(&centers_x), ints(&centers_y))).unwrap();
+        assert_eq!(matching.metadata().grid.transform, grid);
+        assert_eq!(
+            matching.access_layout()["coordinate_validation"],
+            json!({"transform_confirmed_by": ["x", "y"]})
+        );
+        // 64-bit integers are what xarray writes for whole numbers.
+        let derived = open(&store(None, ints(&centers_x), ints(&centers_y))).unwrap();
+        assert_eq!(derived.metadata().grid.transform, grid);
+
+        for (what, transform, x, y) in [
+            (
+                "labels at the first corner",
+                TRANSFORM,
+                ints(&[500_000, 500_010, 500_020]),
+                ints(&[6_000_000, 5_999_990]),
+            ),
+            ("numbered cells", TRANSFORM, ints(&[0, 1, 2]), ints(&[0, 1])),
+            (
+                "Float32 coordinates that cannot hold the northing",
+                "500000 0.25 0 6000000 0 -0.25",
+                floats(&[500_000.12, 500_000.38, 500_000.62]),
+                floats(&[5_999_999.9, 5_999_999.6]),
+            ),
+            (
+                "text",
+                TRANSFORM,
+                ("|S1", b"abc".to_vec()),
+                ("|S1", b"ab".to_vec()),
+            ),
+        ] {
+            assert!(open(&store(Some(transform), x, y)).is_ok(), "{what}");
+        }
+        for (what, x, y) in [
+            (
+                "one column sliced off",
+                ints(&[500_015, 500_025, 500_035]),
+                ints(&centers_y),
+            ),
+            (
+                "one row sliced off",
+                ints(&centers_x),
+                ints(&[5_999_985, 5_999_975]),
+            ),
+            (
+                "every second column kept",
+                ints(&[500_005, 500_025, 500_045]),
+                ints(&centers_y),
+            ),
+            (
+                "rows flipped",
+                ints(&centers_x),
+                ints(&[5_999_985, 5_999_995]),
+            ),
+            (
+                "coarsened",
+                ints(&[500_010, 500_030, 500_050]),
+                ints(&[5_999_990, 5_999_970]),
+            ),
+        ] {
+            let error = open(&store(Some(TRANSFORM), x, y)).err().expect(what);
+            assert!(
+                error.to_string().contains("does not match the coordinates"),
+                "{what}: {error}"
+            );
+        }
+    }
+
+    /// Rewrite a file, with a time that differs on file systems with coarse clocks too.
+    fn rewrite(path: &Path, bytes: &[u8]) {
+        fs::write(path, bytes).unwrap();
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(10))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_changed_chunk_fails_where_it_is_used_and_nowhere_else() {
+        let cancel = AtomicBool::new(false);
+        let attributes = json!({"GeoTransform": TRANSFORM, "_FillValue": 0});
+        let dims = json!(["y", "x"]);
+        let flat = [
+            ("v/.zarray", array_v2(&[2, 8], &[2, 2], "|u1", json!(0))),
+            ("v/.zattrs", attributes.clone()),
+        ];
+        let nested = [(
+            "v/zarr.json",
+            array_v3(&[2, 8], &[2, 2], "uint8", json!(0), dims, attributes),
+        )];
+        for (metadata, keys) in [
+            (&flat[..], ["v/0.0", "v/0.1", "v/0.2", "v/0.3"]),
+            (&nested[..], ["v/c/0/0", "v/c/0/1", "v/c/0/2", "v/c/0/3"]),
+        ] {
+            // The last chunk is missing, which stands for NoData.
+            let chunks: Vec<_> = keys[..3].iter().map(|key| (*key, vec![7; 4])).collect();
+            let store = write_store(metadata, &chunks);
+            let path = |column: usize| store.path().join(keys[column]);
+            let read = |source: &ZarrSource, column: usize| {
+                source
+                    .read_selected_window_cancellable(column * 2, 0, 2, 2, &[0], 1 << 20, &cancel)
+                    .map(|(raster, _)| raster.bands[0].valid[0].then(|| raster.bands[0].values[0]))
+            };
+            let check = |source: &ZarrSource, changed: usize| {
+                for column in 0..4 {
+                    let window = [column * 2, 0, 2, 2];
+                    let kept = source.verify_window(window, &[0], &cancel);
+                    let result = read(source, column);
+                    if column == changed {
+                        let error = result.expect_err(keys[column]).to_string();
+                        assert!(error.contains("changed since registration"), "{error}");
+                        assert!(kept.is_err());
+                    } else {
+                        let expected = (column < 3).then_some(7.0);
+                        assert_eq!(result.unwrap(), expected, "{}", keys[column]);
+                        kept.unwrap();
+                    }
+                }
+                assert!(source.verify_window([0, 0, 8, 2], &[0], &cancel).is_err());
+            };
+
+            // Overwritten, both before its first use and after it was decoded and kept.
+            let (fresh, used) = (open(&store).unwrap(), open(&store).unwrap());
+            for column in 0..4 {
+                read(&used, column).unwrap();
+            }
+            used.verify_window([0, 0, 8, 2], &[0], &cancel).unwrap();
+            rewrite(&path(1), &[8; 4]);
+            check(&fresh, 1);
+            check(&used, 1);
+            rewrite(&path(1), &[7; 4]);
+
+            // Deleted. A missing chunk would otherwise read as NoData.
+            let source = open(&store).unwrap();
+            fs::remove_file(path(1)).unwrap();
+            check(&source, 1);
+
+            // Replaced by renaming another file over it.
+            rewrite(&path(1), &[7; 4]);
+            let source = open(&store).unwrap();
+            let elsewhere = tempfile::tempdir().unwrap();
+            rewrite(&elsewhere.path().join("new"), &[8; 4]);
+            fs::rename(elsewhere.path().join("new"), path(1)).unwrap();
+            check(&source, 1);
+            rewrite(&path(1), &[7; 4]);
+
+            // Written where there was none.
+            let source = open(&store).unwrap();
+            rewrite(&path(3), &[8; 4]);
+            check(&source, 3);
+        }
+    }
+
+    #[test]
+    fn a_shard_is_checked_as_one_file() {
+        let cancel = AtomicBool::new(false);
+        let attributes = json!({"GeoTransform": TRANSFORM});
+        let mut array = array_v3(
+            &[3, 4, 8],
+            &[2, 4, 4],
+            "uint8",
+            json!(0),
+            json!(["t", "y", "x"]),
+            attributes,
+        );
+        let codec = json!({"name": "bytes", "configuration": {"endian": "little"}});
+        array["codecs"] = json!([{"name": "sharding_indexed", "configuration": {
+            "chunk_shape": [1, 2, 2], "codecs": [codec], "index_codecs": [codec],
+            "index_location": "end"
+        }}]);
+        // Eight chunks of four cells, then an offset and a length for each.
+        let shard = |value: u8| {
+            let index = (0..8_u64).flat_map(|i| [i * 4, 4]).collect::<Vec<_>>();
+            [vec![value; 32], le(&index, u64::to_le_bytes)].concat()
+        };
+        let keys = ["v/c/0/0/0", "v/c/0/0/1", "v/c/1/0/0", "v/c/1/0/1"];
+        let chunks: Vec<_> = keys.iter().map(|key| (*key, shard(7))).collect();
+        let store = write_store(&[("v/zarr.json", array)], &chunks);
+        let source = open(&store).unwrap();
+        let read = |x: usize, band: usize| {
+            source
+                .read_selected_window_cancellable(x, 1, 2, 2, &[band], 1 << 20, &cancel)
+                .map(|(raster, _)| raster.bands[0].values.clone())
+        };
+        for (x, band) in [(0, 0), (4, 0), (0, 2), (4, 2)] {
+            assert_eq!(read(x, band).unwrap(), [7.0; 4]);
+        }
+        rewrite(&store.path().join(keys[1]), &shard(8));
+        for band in 0..3 {
+            for x in 0..7 {
+                let touched = band < 2 && x + 2 > 4;
+                let kept = source.verify_window([x, 1, 2, 2], &[band], &cancel);
+                assert_eq!(read(x, band).is_err(), touched, "x {x}, band {band}");
+                assert_eq!(kept.is_err(), touched, "x {x}, band {band}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_chunk_counts_for_the_identity_of_a_large_array() {
+        // The files were once counted instead of examined when there were more than 2,048.
+        let array = array_v2(&[2100, 1], &[1, 1], "|u1", json!(null));
+        let attributes = json!({"GeoTransform": TRANSFORM});
+        let store = write_store(&[("v/.zarray", array), ("v/.zattrs", attributes)], &[]);
+        for row in 0..2100 {
+            fs::write(store.path().join(format!("v/{row}.0")), [7]).unwrap();
+        }
+        let identity = || open(&store).unwrap().metadata().source_id.clone();
+        let before = identity();
+        assert_eq!(identity(), before);
+        rewrite(&store.path().join("v/2099.0"), &[8]);
+        assert_ne!(identity(), before);
+    }
+
+    #[test]
+    fn too_many_files_to_record_are_checked_by_their_time() {
+        let cancel = AtomicBool::new(false);
+        let chunks: Vec<_> = ["v/0/0", "v/0/1", "v/1/0"]
+            .iter()
+            .map(|key| (*key, vec![7; 4]))
+            .collect();
+        let store = write_store(&[], &chunks);
+        let pin = |max_files| {
+            let mut local = LocalZarrStore::new(store.path().to_owned());
+            let identity = local.pin("v", max_files, &cancel).unwrap();
+            (local, identity)
+        };
+        // Two directories and three files.
+        assert!(matches!(pin(5).0.chunk_files, ChunkFiles::Stamped(files) if files.len() == 3));
+        assert_eq!(pin(5).1, pin(5).1);
+
+        let (local, identity) = pin(4);
+        assert!(matches!(local.chunk_files, ChunkFiles::OpenedAt(_)));
+        assert_ne!(
+            identity,
+            pin(4).1,
+            "nothing proves that no chunk was rewritten"
+        );
+        let changed = |key: &str| local.ensure_chunk_unchanged(key).is_err();
+        for key in ["v/0/0", "v/0/1", "v/1/0", "v/1/1", "v/9/9"] {
+            assert!(!changed(key), "{key}");
+        }
+        // The clock behind file times can lag a little.
+        thread::sleep(Duration::from_millis(50));
+        rewrite(&store.path().join("v/0/0"), &[8; 4]);
+        assert!(changed("v/0/0") && !changed("v/0/1") && !changed("v/1/1"));
+        rewrite(&store.path().join("v/1/1"), &[8; 4]);
+        assert!(changed("v/1/1") && !changed("v/1/0"));
+        #[cfg(unix)]
+        {
+            fs::remove_file(store.path().join("v/1/0")).unwrap();
+            assert!(changed("v/1/0") && !changed("v/0/1"));
+        }
     }
 
     #[test]
