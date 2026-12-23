@@ -16,6 +16,7 @@ pub mod api;
 pub use api::{Batch, Cancellation, CarveOptions, Skarve, Source};
 
 pub mod aggregate;
+pub mod arrow_abi;
 pub mod backend;
 pub mod batch;
 pub mod bulk;
@@ -28,11 +29,15 @@ pub mod geometry;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
+pub mod memory_source;
 pub mod model;
+pub mod mosaic_source;
 pub mod ordered_source;
 pub mod parallel;
+pub mod partial;
 pub mod persistent;
 mod precise;
+pub mod proj_native;
 mod range_schedule;
 pub mod reducers;
 pub mod serving_profile;
@@ -46,6 +51,7 @@ pub mod stored_summary;
 pub mod streaming;
 pub mod tile_cache;
 pub(crate) mod typed_reduce;
+pub mod zarr_native;
 
 use std::{
     ffi::{CStr, CString, c_char},
@@ -97,6 +103,155 @@ pub unsafe extern "C" fn re_call(handle: *mut Handle, input: *const c_char) -> *
         .expect("JSON contains no NUL")
         .into_raw()
 }
+
+/// Register an in-memory typed raster (`SkarveMemoryRasterC`, copied or pinned zero-copy)
+/// directly into `handle` under `id`, returning a JSON result envelope freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle; `id` must be a valid NUL-terminated UTF-8 string;
+/// `raster` must point to a valid `SkarveMemoryRasterC` descriptor whose referenced buffers
+/// stay valid (and immutable through `close_source` / `re_drop` when `mode == SKARVE_MEMORY_MODE_PINNED`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_register_memory_source(
+    handle: *mut Handle,
+    id: *const c_char,
+    raster: *const memory_source::SkarveMemoryRasterC,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(
+                !handle.is_null() && !id.is_null() && !raster.is_null(),
+                "null handle/id/raster pointer"
+            );
+            let h = unsafe { &*handle };
+            let mut session = h
+                .session
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+            h.cancel.store(false, Ordering::Relaxed);
+            let id_str = unsafe { CStr::from_ptr(id) }
+                .to_str()
+                .map_err(|_| anyhow::anyhow!("source id is not valid UTF-8"))?
+                .to_owned();
+            let mem_source =
+                unsafe { memory_source::MemoryRasterSource::from_c_descriptor(raster, &h.cancel) }?;
+            session.register_memory_source(id_str, mem_source)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Execute a batch `cleave` job and export the results directly into Apache Arrow C Data Interface
+/// `ArrowArray` + `ArrowSchema` structs (`"+s"` struct/RecordBatch).
+/// Returns a JSON metadata envelope freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle; `job_json` must be a valid NUL-terminated UTF-8 JSON string;
+/// `out_array` and `out_schema` must point to writable `ArrowArray` and `ArrowSchema` structs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_cleave_arrow(
+    handle: *mut Handle,
+    job_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    unsafe {
+        re_cleave_arrow_wkb(
+            handle,
+            job_json,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            out_array,
+            out_schema,
+        )
+    }
+}
+
+/// Execute a batch `cleave` job where input polygon zones may optionally be imported zero-JSON
+/// from an Arrow C Data Interface WKB binary column (`zones_array` + `zones_schema`), exporting
+/// the output directly into `out_array` + `out_schema` (`"+s"` RecordBatch).
+///
+/// # Safety
+/// Same safety invariants as `re_cleave_arrow`; when `zones_array` and `zones_schema` are non-null,
+/// they must point to a valid live Arrow Binary (`"z"`) or LargeBinary (`"Z"`) WKB column.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_cleave_arrow_wkb(
+    handle: *mut Handle,
+    job_json: *const c_char,
+    zones_array: *const arrow_abi::ArrowArray,
+    zones_schema: *const arrow_abi::ArrowSchema,
+    id_prefix: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(
+                !handle.is_null()
+                    && !job_json.is_null()
+                    && !out_array.is_null()
+                    && !out_schema.is_null(),
+                "null handle/job_json/out_array/out_schema pointer"
+            );
+            anyhow::ensure!(
+                zones_array.is_null() == zones_schema.is_null(),
+                "zones_array and zones_schema must both be null or both be non-null"
+            );
+            let h = unsafe { &*handle };
+            let mut session = h
+                .session
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+            h.cancel.store(false, Ordering::Relaxed);
+            let text = unsafe { CStr::from_ptr(job_json) }
+                .to_str()
+                .map_err(|_| anyhow::anyhow!("job_json is not valid UTF-8"))?;
+            anyhow::ensure!(
+                text.len() <= 64 * 1024 * 1024,
+                "job_json exceeds 64 MiB protocol limit"
+            );
+            let job_val: serde_json::Value = serde_json::from_str(text)?;
+            let wkb_zones = if !zones_array.is_null() {
+                let prefix = if id_prefix.is_null() {
+                    "z"
+                } else {
+                    unsafe { CStr::from_ptr(id_prefix) }
+                        .to_str()
+                        .map_err(|_| anyhow::anyhow!("id_prefix is not valid UTF-8"))?
+                };
+                Some(unsafe {
+                    arrow_abi::import_wkb_zones_from_arrow(
+                        zones_array,
+                        zones_schema,
+                        prefix,
+                        1_000_000,
+                    )
+                }?)
+            } else {
+                None
+            };
+            let (table, info) = session.cleave_columnar(job_val, wkb_zones, &h.cancel)?;
+            let rows = table.len();
+            arrow_abi::export_table_to_arrow(table, out_array, out_schema)?;
+            Ok(serde_json::json!({"rows": rows, "info": info}))
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
 /// # Safety
 /// handle must remain live until all re_call/re_cancel invocations complete.
 #[unsafe(no_mangle)]

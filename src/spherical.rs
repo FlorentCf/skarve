@@ -44,18 +44,19 @@ impl Work {
         Ok(())
     }
 }
-fn clip(
+fn clip_into(
     ring: &[Point],
     axis: usize,
     bound: f64,
     lower: bool,
+    out: &mut Vec<Point>,
     work: &mut Work,
     cancel: &AtomicBool,
-) -> Result<Vec<Point>> {
+) -> Result<()> {
     work.charge(ring.len(), cancel)?;
-    let mut out = Vec::with_capacity(ring.len().saturating_mul(2));
+    out.clear();
     let Some(mut prev) = ring.last().copied() else {
-        return Ok(out);
+        return Ok(());
     };
     let inside = |p: Point| {
         if lower {
@@ -79,18 +80,21 @@ fn clip(
         }
         prev = next;
     }
-    Ok(out)
+    Ok(())
 }
-fn clip_rect(
+fn clip_rect_into<'a>(
     ring: &[Point],
     rect: [f64; 4],
+    buf_a: &'a mut Vec<Point>,
+    buf_b: &'a mut Vec<Point>,
     work: &mut Work,
     cancel: &AtomicBool,
-) -> Result<Vec<Point>> {
-    let a = clip(ring, 0, rect[0], true, work, cancel)?;
-    let b = clip(&a, 0, rect[2], false, work, cancel)?;
-    let c = clip(&b, 1, rect[1], true, work, cancel)?;
-    clip(&c, 1, rect[3], false, work, cancel)
+) -> Result<&'a [Point]> {
+    clip_into(ring, 0, rect[0], true, buf_a, work, cancel)?;
+    clip_into(buf_a, 0, rect[2], false, buf_b, work, cancel)?;
+    clip_into(buf_b, 1, rect[1], true, buf_a, work, cancel)?;
+    clip_into(buf_a, 1, rect[3], false, buf_b, work, cancel)?;
+    Ok(buf_b.as_slice())
 }
 /// Twice the unit-sphere area. Radius and common factor cancel in fractions.
 /// Green's theorem integrates sin(latitude) along straight lon/lat edges.
@@ -288,6 +292,8 @@ fn fraction(
     rings: &Rings,
     exact: Option<&QRings>,
     rect: [f64; 4],
+    buf_a: &mut Vec<Point>,
+    buf_b: &mut Vec<Point>,
     work: &mut Work,
     cancel: &AtomicBool,
 ) -> Result<f64> {
@@ -296,7 +302,8 @@ fn fraction(
         covered.add(qoverlap(q, rect, work, cancel)?);
     } else {
         for (ring, sign) in rings {
-            covered.add(sign * ring_area(&clip_rect(ring, rect, work, cancel)?));
+            let clipped = clip_rect_into(ring, rect, buf_a, buf_b, work, cancel)?;
+            covered.add(sign * ring_area(clipped));
         }
     }
     let rad = std::f64::consts::PI / 180.;
@@ -440,12 +447,23 @@ pub fn measure(
         "spherical polygon area unrepresentable"
     );
     let mut work = Work::default();
+    let max_ring_len = rings.iter().map(|r| r.0.len()).max().unwrap_or(16);
+    let mut clip_buf_a: Vec<Point> = Vec::with_capacity(max_ring_len.saturating_mul(2));
+    let mut clip_buf_b: Vec<Point> = Vec::with_capacity(max_ring_len.saturating_mul(2));
     let mut clipped_area = Sum::default();
     if let Some(q) = &exact {
         clipped_area.add(qoverlap(q, extent, &mut work, cancel)?);
     } else {
         for (ring, sign) in &rings {
-            clipped_area.add(sign * ring_area(&clip_rect(ring, extent, &mut work, cancel)?));
+            let clipped = clip_rect_into(
+                ring,
+                extent,
+                &mut clip_buf_a,
+                &mut clip_buf_b,
+                &mut work,
+                cancel,
+            )?;
+            clipped_area.add(sign * ring_area(clipped));
         }
     }
     let footprint = (clipped_area.value() / total_area).clamp(0., 1.);
@@ -481,6 +499,8 @@ pub fn measure(
             &rings,
             exact.as_ref().filter(|_| c.fraction < 1e-7),
             bounds(grid, c.col, c.row, 1, 1),
+            &mut clip_buf_a,
+            &mut clip_buf_b,
             &mut work,
             cancel,
         )?;

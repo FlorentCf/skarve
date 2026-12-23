@@ -223,6 +223,159 @@ export class RasterEngine {
     id ??= `__skarve_source_${++this.#sourceSequence}`;
     return this.openSource(source, { id, signal });
   }
+  async infuseBuffer(descriptor, { id, signal } = {}) {
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
+    if (signal?.aborted) throw aborted();
+    if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1 || (process.arch !== 'x64' && process.arch !== 'arm64')) {
+      throw new RasterEngineError('infuseBuffer requires a 64-bit little-endian host (x64 or arm64)');
+    }
+    if (!descriptor || typeof descriptor !== 'object') throw new TypeError('infuseBuffer requires a descriptor object');
+    const { width, height, transform, crs, bands, allowRotated = false } = descriptor;
+    if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) {
+      throw new RangeError('width and height must be positive safe integers');
+    }
+    if (!Array.isArray(transform) || transform.length !== 6 || !transform.every(v => typeof v === 'number')) {
+      throw new TypeError('transform must be a 6-number affine array');
+    }
+    if (typeof crs !== 'string' || !crs.trim()) throw new TypeError('crs must be a non-empty string');
+    if (!Array.isArray(bands) || bands.length < 1 || bands.length > 64) {
+      throw new RangeError('bands must be an array of 1..64 band descriptors');
+    }
+    if (typeof allowRotated !== 'boolean') throw new TypeError('allowRotated must be a boolean');
+    id ??= `__skarve_mem_${++this.#sourceSequence}`;
+
+    const scalarCodes = new Map([
+      [Uint8Array, 0], [Int8Array, 1], [Uint16Array, 2], [Int16Array, 3],
+      [Uint32Array, 4], [Int32Array, 5], [Float32Array, 6], [Float64Array, 7],
+    ]);
+    const align8 = n => Math.ceil(n / 8) * 8;
+    const chunks = [];
+    let dataSize = 0;
+    const pushBytes = bytes => {
+      const offset = dataSize;
+      dataSize += align8(bytes.byteLength);
+      chunks.push({ bytes, offset });
+      return offset;
+    };
+    const pushCString = str => {
+      const buf = Buffer.from(`${str}\0`, 'utf8');
+      return pushBytes(buf);
+    };
+
+    const crsOffset = pushCString(crs);
+    const cells = width * height;
+    const stagedBands = bands.map((b, idx) => {
+      if (!b || typeof b !== 'object') throw new TypeError(`Band ${idx} must be an object`);
+      let scalarType = null, TypeCtor = null;
+      for (const [Ctor, code] of scalarCodes.entries()) {
+        if (b.values instanceof Ctor) { scalarType = code; TypeCtor = Ctor; break; }
+      }
+      if (scalarType === null) throw new TypeError(`Band ${idx} values must be a supported TypedArray`);
+      if (b.values.length !== cells) {
+        throw new RangeError(`Band ${idx} values length ${b.values.length} does not match ${width}x${height} (${cells})`);
+      }
+      const sampleBytes = new Uint8Array(b.values.buffer, b.values.byteOffset, b.values.byteLength);
+      const dataOff = pushBytes(sampleBytes);
+      let maskOff = null, maskLen = 0;
+      if (b.mask !== undefined && b.mask !== null) {
+        if (!(b.mask instanceof Uint8Array) || b.mask.length !== cells) {
+          throw new TypeError(`Band ${idx} mask must be a Uint8Array of length ${cells}`);
+        }
+        maskOff = pushBytes(b.mask);
+        maskLen = b.mask.byteLength;
+      }
+      const hasNodata = b.nodata !== undefined && b.nodata !== null;
+      if (hasNodata && typeof b.nodata !== 'number') throw new TypeError(`Band ${idx} nodata must be a number`);
+      const scale = b.scale ?? 1.0;
+      const offset = b.offset ?? 0.0;
+      const unitOff = b.unit !== undefined && b.unit !== null ? pushCString(String(b.unit)) : null;
+      const descOff = pushCString(String(b.description ?? ''));
+      return {
+        dataOff, dataLen: sampleBytes.byteLength, rowStride: width * TypeCtor.BYTES_PER_ELEMENT,
+        maskOff, maskLen, maskStride: maskOff !== null ? width : 0,
+        scalarType, hasNodata: hasNodata ? 1 : 0, nodata: hasNodata ? b.nodata : 0.0,
+        scale, offset, unitOff, descOff,
+      };
+    });
+
+    const headerOffset = 0;
+    const bandsOffset = 96;
+    const payloadBaseOffset = align8(bandsOffset + stagedBands.length * 96);
+    const totalAlloc = payloadBaseOffset + dataSize;
+    if (totalAlloc > 512 * 1024 * 1024) throw new RangeError('infuseBuffer staging payload exceeds 512 MiB');
+
+    this.#api.registerMemory ??= this.#api.lib.func('void *re_register_memory_source(void *session, const char *id, uint64_t raster_ptr)');
+    const cBlock = koffi.alloc('uint8_t', totalAlloc);
+    if (!cBlock) throw new RasterEngineError('Native staging allocation failed');
+    let cancelRepeater = null, cancelRequested = false;
+    const cancel = () => {
+      cancelRequested = true;
+      this.#api.cancel(this.#handle);
+      cancelRepeater ??= setInterval(() => this.#api.cancel(this.#handle), 10);
+      cancelRepeater.unref();
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    this.#cancelRequest = cancel;
+    try {
+      const base = koffi.address(cBlock);
+      const mem = Buffer.from(koffi.view(cBlock, totalAlloc));
+      mem.fill(0, 0, payloadBaseOffset);
+      for (const chunk of chunks) mem.set(chunk.bytes, payloadBaseOffset + chunk.offset);
+      const u64 = (off, v) => mem.writeBigUInt64LE(BigInt(v), off);
+      const ptr = (off, rel) => u64(off, base + BigInt(rel));
+
+      u64(headerOffset + 0, width);
+      u64(headerOffset + 8, height);
+      for (let i = 0; i < 6; i++) mem.writeDoubleLE(transform[i], headerOffset + 16 + i * 8);
+      ptr(headerOffset + 64, payloadBaseOffset + crsOffset);
+      ptr(headerOffset + 72, bandsOffset);
+      u64(headerOffset + 80, stagedBands.length);
+      mem.writeUInt32LE(0, headerOffset + 88); // SKARVE_MEMORY_MODE_COPY (safe across V8 GC)
+      mem.writeUInt32LE(allowRotated ? 1 : 0, headerOffset + 92);
+
+      stagedBands.forEach((sb, bi) => {
+        const bo = bandsOffset + bi * 96;
+        ptr(bo + 0, payloadBaseOffset + sb.dataOff);
+        u64(bo + 8, sb.dataLen);
+        u64(bo + 16, sb.rowStride);
+        if (sb.maskOff !== null) ptr(bo + 24, payloadBaseOffset + sb.maskOff);
+        u64(bo + 32, sb.maskLen);
+        u64(bo + 40, sb.maskStride);
+        mem.writeUInt32LE(sb.scalarType, bo + 48);
+        mem.writeUInt32LE(sb.hasNodata, bo + 52);
+        mem.writeDoubleLE(sb.nodata, bo + 56);
+        mem.writeDoubleLE(sb.scale, bo + 64);
+        mem.writeDoubleLE(sb.offset, bo + 72);
+        if (sb.unitOff !== null) ptr(bo + 80, payloadBaseOffset + sb.unitOff);
+        ptr(bo + 88, payloadBaseOffset + sb.descOff);
+      });
+
+      this.#pending = new Promise((resolve, reject) => {
+        this.#api.registerMemory.async(this.#handle, id, base, (ffiErr, pointer) => {
+          try {
+            if (ffiErr) throw ffiErr;
+            if (!pointer) throw new RasterEngineError('Native request returned a null pointer');
+            const text = koffi.decode.string(pointer);
+            const envelope = JSON.parse(text);
+            if (signal?.aborted || cancelRequested) throw aborted();
+            if (!envelope.ok) throw new RasterEngineError(envelope.error || 'Native memory registration failed');
+            resolve(envelope.result);
+          } catch (err) { reject(err); }
+          finally { if (pointer) this.#api.freeString(pointer); }
+        });
+      });
+      const metadata = await this.#pending;
+      this.#readerMetadata.set(id, structuredClone(metadata.rawMetadata));
+      return new Source(this, id, metadata);
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      if (cancelRepeater !== null) clearInterval(cancelRepeater);
+      this.#pending = null;
+      this.#cancelRequest = null;
+      koffi.free(cBlock);
+    }
+  }
   async closeReader(source, options) { const result = await this.request({ op: 'close_source', source }, options); this.#readerMetadata.delete(source); return result; }
   readWindowSource(source, request, options = {}) {
     if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
@@ -259,6 +412,34 @@ export class RasterEngine {
   measureSource(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
     return this.request({ ...nativeOptions, op: 'measure_source', source, geometry: normalizeGeometry(geometry) }, { signal });
+  }
+  carvePartial(geometry, options = {}) {
+    const { signal, metrics, ...nativeOptions } = options;
+    if (metrics !== undefined) {
+      if (Object.hasOwn(nativeOptions, 'statistics')) throw new TypeError('Use metrics or statistics, not both');
+      nativeOptions.statistics = metrics;
+    }
+    if (typeof nativeOptions.spec === 'string') nativeOptions.spec = { location: nativeOptions.spec };
+    return this.request({ ...nativeOptions, op: 'carve_partial', geometry: normalizeGeometry(geometry) }, { signal });
+  }
+  mergePartials(partials, options = {}) {
+    return this.request({ op: 'merge_partials', partials }, options);
+  }
+  cleaveColumns(job, options = {}) {
+    if (Object.hasOwn(job, 'metrics') || Object.hasOwn(job, 'bands')) {
+      if (Object.hasOwn(job, 'metrics') && Object.hasOwn(job.options ?? {}, 'statistics')) {
+        throw new TypeError('Use metrics or options.statistics, not both');
+      }
+      if (Object.hasOwn(job, 'bands') && Object.hasOwn(job.options ?? {}, 'bands')) {
+        throw new TypeError('Use bands or options.bands, not both');
+      }
+      const { metrics, bands, ...rest } = job;
+      const nextOpts = { ...job.options };
+      if (metrics !== undefined) nextOpts.statistics = metrics;
+      if (bands !== undefined) nextOpts.bands = bands;
+      job = { ...rest, options: nextOpts };
+    }
+    return this.request({ op: 'cleave_columns', job: normalizeJob(job) }, options);
   }
   sumSelectedSource(source, request, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -304,10 +485,18 @@ export class RasterEngine {
     for await (const page of this.batchPages(job, options)) yield* page.rows;
   }
   cleave(job, options) {
-    if (Object.hasOwn(job, 'metrics')) {
-      if (Object.hasOwn(job.options ?? {}, 'statistics')) throw new TypeError('Use metrics or options.statistics, not both');
-      const { metrics, ...rest } = job;
-      job = { ...rest, options: { ...job.options, statistics: metrics } };
+    if (Object.hasOwn(job, 'metrics') || Object.hasOwn(job, 'bands')) {
+      if (Object.hasOwn(job, 'metrics') && Object.hasOwn(job.options ?? {}, 'statistics')) {
+        throw new TypeError('Use metrics or options.statistics, not both');
+      }
+      if (Object.hasOwn(job, 'bands') && Object.hasOwn(job.options ?? {}, 'bands')) {
+        throw new TypeError('Use bands or options.bands, not both');
+      }
+      const { metrics, bands, ...rest } = job;
+      const nextOpts = { ...job.options };
+      if (metrics !== undefined) nextOpts.statistics = metrics;
+      if (bands !== undefined) nextOpts.bands = bands;
+      job = { ...rest, options: nextOpts };
     }
     return this.batchPages(job, options);
   }
@@ -373,6 +562,19 @@ export class Source {
     }
     options.crs ??= this.metadata.metadata.grid.crs;
     return this.measure(zone, options);
+  }
+  carvePartial({ zone, metrics, shardWindow, ...options }) {
+    this.assertOpen();
+    if (zone === undefined) throw new TypeError('carvePartial requires zone');
+    if (options.reproject !== undefined && typeof options.reproject !== 'boolean') {
+      throw new TypeError('reproject must be a boolean');
+    }
+    if (options.reproject && !options.crs) {
+      throw new TypeError('reproject: true requires an explicit crs');
+    }
+    if (shardWindow !== undefined) options.shard_window = shardWindow;
+    options.crs ??= this.metadata.metadata.grid.crs;
+    return this.engine.carvePartial(zone, { ...options, metrics, source: this.id });
   }
   prepare(index, options) { this.assertOpen(); return this.engine.prepareSource(this.id, index, options); }
   ward(index, options) { return this.prepare(index, options); }

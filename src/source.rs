@@ -222,11 +222,7 @@ impl RawWindow {
             }
             bands.push(output);
         }
-        let mut grid = metadata.grid.clone();
-        grid.width = self.width;
-        grid.height = self.height;
-        grid.transform[0] += x as f64 * grid.transform[1];
-        grid.transform[3] += y as f64 * grid.transform[5];
+        let grid = metadata.grid.shifted_window(x, y, self.width, self.height);
         check_cancel(cancel)?;
         Ok(Raster {
             grid,
@@ -685,7 +681,11 @@ pub const NATIVE_SOURCE_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSpec {
+    #[serde(default)]
     pub location: String,
+    /// Multi-shard locations for `format: "mosaic"` (`1..=4096` phase-aligned shards).
+    #[serde(default)]
+    pub locations: Option<Vec<String>>,
     #[serde(default)]
     pub format: SourceFormat,
     #[serde(default)]
@@ -710,6 +710,11 @@ pub struct SourceSpec {
     /// and interpretation. This is an execution ablation, not a new dataset.
     #[serde(default = "source_summaries_enabled")]
     pub use_summaries: bool,
+    /// Explicit opt-in for general invertible 2D affine grids (rotated, sheared,
+    /// or south-up rasters) using exact analytical affine pullback without resampling.
+    /// Default `false` strictly enforces north-up grids.
+    #[serde(default)]
+    pub allow_rotated: bool,
     #[serde(default)]
     pub identity: Option<ContentIdentity>,
     #[serde(default)]
@@ -718,40 +723,81 @@ pub struct SourceSpec {
 fn source_summaries_enabled() -> bool {
     true
 }
-#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFormat {
     #[default]
     Geotiff,
     Netcdf,
     Skv,
+    Zarr,
+    Mosaic,
 }
 
 /// Shared source admission, including callers that open SKV directly for full
 /// verification instead of registering an ordinary source handle first.
 pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
+    let remote = if spec.format == SourceFormat::Mosaic {
+        let locs = spec
+            .locations
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("mosaic source requires 'locations' array"))?;
+        ensure!(
+            (1..=4096).contains(&locs.len()) && spec.location.is_empty(),
+            "mosaic requires 1..=4096 entries in 'locations' and empty 'location'"
+        );
+        let mut any_remote = false;
+        for loc in locs {
+            ensure!(
+                !loc.is_empty() && loc.len() <= 16384,
+                "source location exceeds budget"
+            );
+            ensure!(!loc.contains(['\0', '\n', '\r']), "invalid source location");
+            let r = loc.starts_with("https://") || loc.starts_with("http://");
+            ensure!(
+                r || (!loc.contains("://") && !loc.starts_with("/vsi")),
+                "unsupported source transport"
+            );
+            any_remote |= r;
+        }
+        any_remote
+    } else {
+        ensure!(
+            spec.locations.is_none(),
+            "locations list requires format 'mosaic'"
+        );
+        ensure!(
+            !spec.location.is_empty() && spec.location.len() <= 16384,
+            "source location exceeds budget"
+        );
+        ensure!(
+            !spec.location.contains(['\0', '\n', '\r']),
+            "invalid source location"
+        );
+        let r = spec.location.starts_with("https://") || spec.location.starts_with("http://");
+        ensure!(
+            r || (!spec.location.contains("://") && !spec.location.starts_with("/vsi")),
+            "unsupported source transport"
+        );
+        r
+    };
     ensure!(
-        !spec.location.is_empty() && spec.location.len() <= 16384,
-        "source location exceeds budget"
+        !spec.allow_rotated || spec.format != SourceFormat::Skv,
+        "SKV v0 requires north-up grids"
     );
-    ensure!(
-        !spec.location.contains(['\0', '\n', '\r']),
-        "invalid source location"
-    );
-    let remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");
     ensure!(
         spec.overview
             .is_none_or(|level| level < 64 && spec.format == SourceFormat::Geotiff),
         "overview requires a GeoTIFF source and a zero-based index below64"
     );
     ensure!(
-        remote || (!spec.location.contains("://") && !spec.location.starts_with("/vsi")),
-        "unsupported source transport"
-    );
-    ensure!(
         [-360, 0, 360].contains(&spec.longitude_shift)
             && (spec.longitude_shift == 0 || spec.format == SourceFormat::Netcdf),
         "longitude shift requires NetCDF and0 or plus/minus360 degrees"
+    );
+    let allows_large_http = matches!(
+        spec.format,
+        SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
     );
     ensure!(
         spec.http.max_requests > 0
@@ -760,25 +806,33 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && spec.http.max_download_bytes <= 768 * 1024 * 1024
             && spec.http.max_range_bytes > 0
             && (spec.http.max_range_bytes <= 4 * 1024 * 1024
-                || (remote
-                    && spec.format == SourceFormat::Geotiff
-                    && spec.http.max_range_bytes <= 8 * 1024 * 1024))
+                || (remote && allows_large_http && spec.http.max_range_bytes <= 8 * 1024 * 1024))
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
             && (1..=8).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
-                || (remote
-                    && spec.format == SourceFormat::Geotiff
-                    && spec.http.cache_bytes <= 16 * 1024 * 1024))
+                || (remote && allows_large_http && spec.http.cache_bytes <= 16 * 1024 * 1024))
             && (!spec.http.fused_open
-                || (remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Skv))),
+                || (remote
+                    && matches!(
+                        spec.format,
+                        SourceFormat::Geotiff
+                            | SourceFormat::Skv
+                            | SourceFormat::Zarr
+                            | SourceFormat::Mosaic
+                    ))),
         "source transport limits exceed supported budget"
     );
     ensure!(
         spec.http.metadata_prefetch_bytes <= 512 * 1024
             && (spec.http.metadata_prefetch_bytes == 0
-                || (remote && spec.format == SourceFormat::Geotiff)),
+                || (remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Mosaic))),
         "metadata prefetch requires an HTTP original TIFF source and at most512KiB"
+    );
+    ensure!(
+        spec.http.coalesce_gap_bytes <= 256 * 1024
+            && (spec.http.coalesce_gap_bytes == 0 || (remote && allows_large_http)),
+        "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic and at most 256KiB (strictly 0 on SKV)"
     );
     ensure!(
         spec.http.small_read_page_bytes == 0
@@ -863,6 +917,9 @@ pub struct HttpOptions {
     /// Still requires strong ETag + 206 Partial Content + If-Match on every
     /// payload GET + mandatory post-query HEAD verification.
     pub fused_open: bool,
+    /// Opt-in maximum byte gap bridged when coalescing adjacent remote COG/Zarr
+    /// tile HTTP range requests (0..=262144; default 0; strictly 0 on SKV).
+    pub coalesce_gap_bytes: usize,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -880,6 +937,7 @@ impl Default for HttpOptions {
             boundary_read_ahead: true,
             max_concurrency: 1,
             fused_open: false,
+            coalesce_gap_bytes: 0,
         }
     }
 }
@@ -934,11 +992,7 @@ fn validate_window_with(
                 .is_some_and(|end| end <= metadata.grid.height),
         "source returned out-of-bounds native window"
     );
-    let mut expected_grid = metadata.grid.clone();
-    expected_grid.width = width;
-    expected_grid.height = height;
-    expected_grid.transform[0] += x as f64 * metadata.grid.transform[1];
-    expected_grid.transform[3] += y as f64 * metadata.grid.transform[5];
+    let expected_grid = metadata.grid.shifted_window(x, y, width, height);
     ensure!(
         raster.grid == expected_grid,
         "source changed native window alignment"

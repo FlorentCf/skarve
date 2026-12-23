@@ -56,6 +56,11 @@ jobs:
         if: matrix.backend == 'native'
         run: |
           SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --lib skv --target-dir target/no-libdeflate
+      - name: Pure-Rust zero-C-dependency (--no-default-features) unit & wheel verification
+        if: matrix.backend == 'native'
+        run: |
+          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
+          python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal --skip-node
       - name: HTTP transport configuration matrix
         env:
           OPTIONAL_BACKEND: ${{ matrix.backend }}
@@ -65,7 +70,7 @@ jobs:
           for pool in 0 1; do
             for concurrency in 1 2; do
               SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --lib range_prefetch_tests
-              SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --test source_execution --test skv_coalescing --test remote_cold_start --test geometry_ergonomics
+              SKARVE_HTTP_SHARED_POOL=$pool SKARVE_HTTP_CONCURRENCY=$concurrency cargo test --locked -j 2 "${features[@]}" --test source_execution --test skv_coalescing --test remote_cold_start --test geometry_ergonomics --test v05_capabilities
             done
           done
       - name: Generated source-window and TIFF admission contracts
@@ -78,7 +83,7 @@ jobs:
         run: |
           python -m pytest -q tests
           node --test bindings/node/*.test.mjs bindings/node/test.mjs tests/product_api.test.mjs
-          cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
+          cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -include skarve_v05.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
       - name: Build immutable packages and test fresh installed consumers
         run: |
           python scripts/package_release.py --local-use-only --output-dir dist/ci
@@ -140,9 +145,9 @@ jobs:
       - name: Smoke test CLI, C ABI, Python and Node bindings on macOS
         run: |
           ./target/release/raster-engine --version
-          cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
+          cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -include skarve_v05.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
           PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
-          node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
+          node --test bindings/node/*.test.mjs bindings/node/test.mjs
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -205,7 +210,7 @@ jobs:
           $env:PYTHONPATH = "bindings\python"
           python -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test bindings/node/bulk.test.mjs bindings/node/test.mjs
+          node --test bindings/node/bulk.test.mjs bindings/node/v05.test.mjs bindings/node/test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   dependency-review:
     if: github.event_name == 'pull_request'

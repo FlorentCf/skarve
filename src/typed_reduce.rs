@@ -95,11 +95,11 @@ fn decode_scalar_le(bytes: &[u8], off: usize, scalar_type: RawScalarType) -> f64
 }
 
 #[derive(Clone, Copy)]
-struct SpanStats {
-    sum: Sum,
-    count: usize,
-    min: f64,
-    max: f64,
+pub(crate) struct SpanStats {
+    pub(crate) sum: Sum,
+    pub(crate) count: usize,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
 }
 
 impl Default for SpanStats {
@@ -943,11 +943,426 @@ fn reduce_f32_portable<const NEED_SUM: bool, const NEED_MIN: bool, const NEED_MA
     out
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn reduce_f64_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    bytes: &[u8],
+    nodata: Option<f64>,
+) -> SpanStats {
+    use std::arch::x86_64::*;
+    let n = bytes.len() / 8;
+    let ptr = bytes.as_ptr() as *const f64;
+    let finite_nd = nodata.filter(|v| v.is_finite());
+    let has_nd = finite_nd.is_some();
+    let v_nd = _mm256_set1_pd(finite_nd.unwrap_or(0.0));
+    let v_zero = _mm256_setzero_pd();
+    let v_pos_inf = _mm256_set1_pd(f64::INFINITY);
+    let v_neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
+
+    let mut v_sum = _mm256_setzero_pd();
+    let mut v_comp = _mm256_setzero_pd();
+    let mut v_min = v_pos_inf;
+    let mut v_max = v_neg_inf;
+    let mut count = 0usize;
+
+    let mut i = 0usize;
+    while i + 4 <= n {
+        let v = unsafe { _mm256_loadu_pd(ptr.add(i)) };
+        let diff = _mm256_sub_pd(v, v);
+        let mut valid_mask = _mm256_cmp_pd::<_CMP_EQ_OQ>(diff, v_zero);
+        if has_nd {
+            let not_nd = _mm256_cmp_pd::<_CMP_NEQ_UQ>(v, v_nd);
+            valid_mask = _mm256_and_pd(valid_mask, not_nd);
+        }
+        let bits = _mm256_movemask_pd(valid_mask) as u32;
+        if bits != 0 {
+            count += bits.count_ones() as usize;
+            if NEED_SUM {
+                let x = _mm256_and_pd(v, valid_mask);
+                let s = _mm256_add_pd(v_sum, x);
+                let vv = _mm256_sub_pd(s, v_sum);
+                let err = _mm256_add_pd(
+                    _mm256_sub_pd(v_sum, _mm256_sub_pd(s, vv)),
+                    _mm256_sub_pd(x, vv),
+                );
+                v_sum = s;
+                v_comp = _mm256_add_pd(v_comp, err);
+            }
+            if NEED_MIN {
+                let cand = _mm256_blendv_pd(v_pos_inf, v, valid_mask);
+                v_min = _mm256_min_pd(v_min, cand);
+            }
+            if NEED_MAX {
+                let cand = _mm256_blendv_pd(v_neg_inf, v, valid_mask);
+                v_max = _mm256_max_pd(v_max, cand);
+            }
+        }
+        i += 4;
+    }
+
+    let mut s_arr = [0.0f64; 4];
+    let mut c_arr = [0.0f64; 4];
+    let mut mn_arr = [f64::INFINITY; 4];
+    let mut mx_arr = [f64::NEG_INFINITY; 4];
+    unsafe {
+        _mm256_storeu_pd(s_arr.as_mut_ptr(), v_sum);
+        _mm256_storeu_pd(c_arr.as_mut_ptr(), v_comp);
+        if NEED_MIN {
+            _mm256_storeu_pd(mn_arr.as_mut_ptr(), v_min);
+        }
+        if NEED_MAX {
+            _mm256_storeu_pd(mx_arr.as_mut_ptr(), v_max);
+        }
+    }
+
+    while i < n {
+        let lane = i & 3;
+        let v = unsafe { ptr.add(i).read_unaligned() };
+        if v.is_finite() && finite_nd != Some(v) {
+            if NEED_SUM {
+                two_sum_step(&mut s_arr[lane], &mut c_arr[lane], v);
+            }
+            count += 1;
+            if NEED_MIN {
+                mn_arr[lane] = mn_arr[lane].min(v);
+            }
+            if NEED_MAX {
+                mx_arr[lane] = mx_arr[lane].max(v);
+            }
+        }
+        i += 1;
+    }
+
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM && count > 0 {
+        for k in 0..4 {
+            out.sum.add(s_arr[k]);
+            out.sum.add(c_arr[k]);
+        }
+    }
+    if NEED_MIN && count > 0 {
+        out.min = mn_arr[0].min(mn_arr[1]).min(mn_arr[2]).min(mn_arr[3]);
+    }
+    if NEED_MAX && count > 0 {
+        out.max = mx_arr[0].max(mx_arr[1]).max(mx_arr[2]).max(mx_arr[3]);
+    }
+    out
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn reduce_u16_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    bytes: &[u8],
+    nodata: Option<u16>,
+) -> SpanStats {
+    use std::arch::x86_64::*;
+    let n = bytes.len() / 2;
+    let ptr = bytes.as_ptr() as *const u16;
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_epi32(nodata.unwrap_or(0) as i32);
+    let v_one = _mm256_set1_epi32(1);
+    let v_max_init = _mm256_setzero_si256();
+    let v_min_init = _mm256_set1_epi32(u16::MAX as i32);
+
+    let mut sum_lo = _mm256_setzero_si256();
+    let mut sum_hi = _mm256_setzero_si256();
+    let mut cnt_vec = _mm256_setzero_si256();
+    let mut min_vec = v_min_init;
+    let mut max_vec = v_max_init;
+    let mut blocks_in_cnt = 0usize;
+    let mut total_count = 0usize;
+
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let raw128 = unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) };
+        let v32 = _mm256_cvtepu16_epi32(raw128);
+        if has_nd {
+            let eq = _mm256_cmpeq_epi32(v32, v_nd);
+            let valid = _mm256_andnot_si256(eq, _mm256_set1_epi32(-1));
+            cnt_vec = _mm256_add_epi32(cnt_vec, _mm256_and_si256(valid, v_one));
+            if NEED_SUM {
+                let masked = _mm256_and_si256(v32, valid);
+                let lo = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(masked));
+                let hi = _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(masked));
+                sum_lo = _mm256_add_epi64(sum_lo, lo);
+                sum_hi = _mm256_add_epi64(sum_hi, hi);
+            }
+            if NEED_MIN {
+                let cand = _mm256_blendv_epi8(v_min_init, v32, valid);
+                min_vec = _mm256_min_epu32(min_vec, cand);
+            }
+            if NEED_MAX {
+                let cand = _mm256_blendv_epi8(v_max_init, v32, valid);
+                max_vec = _mm256_max_epu32(max_vec, cand);
+            }
+            blocks_in_cnt += 1;
+            if blocks_in_cnt == (1 << 28) {
+                let mut cbuf = [0i32; 8];
+                unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+                total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+                cnt_vec = _mm256_setzero_si256();
+                blocks_in_cnt = 0;
+            }
+        } else {
+            total_count += 8;
+            if NEED_SUM {
+                let lo = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(v32));
+                let hi = _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(v32));
+                sum_lo = _mm256_add_epi64(sum_lo, lo);
+                sum_hi = _mm256_add_epi64(sum_hi, hi);
+            }
+            if NEED_MIN {
+                min_vec = _mm256_min_epu32(min_vec, v32);
+            }
+            if NEED_MAX {
+                max_vec = _mm256_max_epu32(max_vec, v32);
+            }
+        }
+        i += 8;
+    }
+
+    if has_nd && blocks_in_cnt > 0 {
+        let mut cbuf = [0i32; 8];
+        unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+        total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+    }
+    let mut s_lo = [0i64; 4];
+    let mut s_hi = [0i64; 4];
+    let mut mn_buf = [u16::MAX as u32; 8];
+    let mut mx_buf = [0u32; 8];
+    unsafe {
+        if NEED_SUM {
+            _mm256_storeu_si256(s_lo.as_mut_ptr() as *mut __m256i, sum_lo);
+            _mm256_storeu_si256(s_hi.as_mut_ptr() as *mut __m256i, sum_hi);
+        }
+        if NEED_MIN {
+            _mm256_storeu_si256(mn_buf.as_mut_ptr() as *mut __m256i, min_vec);
+        }
+        if NEED_MAX {
+            _mm256_storeu_si256(mx_buf.as_mut_ptr() as *mut __m256i, max_vec);
+        }
+    }
+    let mut sum_i128: i128 = s_lo.iter().map(|&x| x as i128).sum::<i128>()
+        + s_hi.iter().map(|&x| x as i128).sum::<i128>();
+    let mut min_v: u16 = if NEED_MIN {
+        mn_buf.iter().copied().min().unwrap_or(u16::MAX as u32) as u16
+    } else {
+        u16::MAX
+    };
+    let mut max_v: u16 = if NEED_MAX {
+        mx_buf.iter().copied().max().unwrap_or(0) as u16
+    } else {
+        0
+    };
+
+    while i < n {
+        let v = u16::from_le(unsafe { ptr.add(i).read_unaligned() });
+        if nodata != Some(v) {
+            total_count += 1;
+            if NEED_SUM {
+                sum_i128 += v as i128;
+            }
+            if NEED_MIN && v < min_v {
+                min_v = v;
+            }
+            if NEED_MAX && v > max_v {
+                max_v = v;
+            }
+        }
+        i += 1;
+    }
+
+    SpanStats {
+        sum: if NEED_SUM && total_count > 0 {
+            i128_to_sum(sum_i128)
+        } else {
+            Sum::default()
+        },
+        count: total_count,
+        min: if NEED_MIN && total_count > 0 {
+            min_v as f64
+        } else {
+            f64::INFINITY
+        },
+        max: if NEED_MAX && total_count > 0 {
+            max_v as f64
+        } else {
+            f64::NEG_INFINITY
+        },
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn reduce_i16_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    bytes: &[u8],
+    nodata: Option<i16>,
+) -> SpanStats {
+    use std::arch::x86_64::*;
+    let n = bytes.len() / 2;
+    let ptr = bytes.as_ptr() as *const i16;
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_epi32(nodata.unwrap_or(0) as i32);
+    let v_one = _mm256_set1_epi32(1);
+    let v_min_init = _mm256_set1_epi32(i16::MAX as i32);
+    let v_max_init = _mm256_set1_epi32(i16::MIN as i32);
+
+    let mut sum_lo = _mm256_setzero_si256();
+    let mut sum_hi = _mm256_setzero_si256();
+    let mut cnt_vec = _mm256_setzero_si256();
+    let mut min_vec = v_min_init;
+    let mut max_vec = v_max_init;
+    let mut blocks_in_cnt = 0usize;
+    let mut total_count = 0usize;
+
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let raw128 = unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) };
+        let v32 = _mm256_cvtepi16_epi32(raw128);
+        if has_nd {
+            let eq = _mm256_cmpeq_epi32(v32, v_nd);
+            let valid = _mm256_andnot_si256(eq, _mm256_set1_epi32(-1));
+            cnt_vec = _mm256_add_epi32(cnt_vec, _mm256_and_si256(valid, v_one));
+            if NEED_SUM {
+                let masked = _mm256_and_si256(v32, valid);
+                let lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(masked));
+                let hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(masked));
+                sum_lo = _mm256_add_epi64(sum_lo, lo);
+                sum_hi = _mm256_add_epi64(sum_hi, hi);
+            }
+            if NEED_MIN {
+                let cand = _mm256_blendv_epi8(v_min_init, v32, valid);
+                min_vec = _mm256_min_epi32(min_vec, cand);
+            }
+            if NEED_MAX {
+                let cand = _mm256_blendv_epi8(v_max_init, v32, valid);
+                max_vec = _mm256_max_epi32(max_vec, cand);
+            }
+            blocks_in_cnt += 1;
+            if blocks_in_cnt == (1 << 28) {
+                let mut cbuf = [0i32; 8];
+                unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+                total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+                cnt_vec = _mm256_setzero_si256();
+                blocks_in_cnt = 0;
+            }
+        } else {
+            total_count += 8;
+            if NEED_SUM {
+                let lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(v32));
+                let hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(v32));
+                sum_lo = _mm256_add_epi64(sum_lo, lo);
+                sum_hi = _mm256_add_epi64(sum_hi, hi);
+            }
+            if NEED_MIN {
+                min_vec = _mm256_min_epi32(min_vec, v32);
+            }
+            if NEED_MAX {
+                max_vec = _mm256_max_epi32(max_vec, v32);
+            }
+        }
+        i += 8;
+    }
+
+    if has_nd && blocks_in_cnt > 0 {
+        let mut cbuf = [0i32; 8];
+        unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+        total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+    }
+    let mut s_lo = [0i64; 4];
+    let mut s_hi = [0i64; 4];
+    let mut mn_buf = [i16::MAX as i32; 8];
+    let mut mx_buf = [i16::MIN as i32; 8];
+    unsafe {
+        if NEED_SUM {
+            _mm256_storeu_si256(s_lo.as_mut_ptr() as *mut __m256i, sum_lo);
+            _mm256_storeu_si256(s_hi.as_mut_ptr() as *mut __m256i, sum_hi);
+        }
+        if NEED_MIN {
+            _mm256_storeu_si256(mn_buf.as_mut_ptr() as *mut __m256i, min_vec);
+        }
+        if NEED_MAX {
+            _mm256_storeu_si256(mx_buf.as_mut_ptr() as *mut __m256i, max_vec);
+        }
+    }
+    let mut sum_i128: i128 = s_lo.iter().map(|&x| x as i128).sum::<i128>()
+        + s_hi.iter().map(|&x| x as i128).sum::<i128>();
+    let mut min_v: i16 = if NEED_MIN {
+        mn_buf.iter().copied().min().unwrap_or(i16::MAX as i32) as i16
+    } else {
+        i16::MAX
+    };
+    let mut max_v: i16 = if NEED_MAX {
+        mx_buf.iter().copied().max().unwrap_or(i16::MIN as i32) as i16
+    } else {
+        i16::MIN
+    };
+
+    while i < n {
+        let v = i16::from_le(unsafe { ptr.add(i).read_unaligned() });
+        if nodata != Some(v) {
+            total_count += 1;
+            if NEED_SUM {
+                sum_i128 += v as i128;
+            }
+            if NEED_MIN && v < min_v {
+                min_v = v;
+            }
+            if NEED_MAX && v > max_v {
+                max_v = v;
+            }
+        }
+        i += 1;
+    }
+
+    SpanStats {
+        sum: if NEED_SUM && total_count > 0 {
+            i128_to_sum(sum_i128)
+        } else {
+            Sum::default()
+        },
+        count: total_count,
+        min: if NEED_MIN && total_count > 0 {
+            min_v as f64
+        } else {
+            f64::INFINITY
+        },
+        max: if NEED_MAX && total_count > 0 {
+            max_v as f64
+        } else {
+            f64::NEG_INFINITY
+        },
+    }
+}
+
 fn reduce_f64_contiguous<const NEED_SUM: bool, const NEED_MIN: bool, const NEED_MAX: bool>(
     bytes: &[u8],
     mask: Option<&[u8]>,
     nodata: Option<f64>,
 ) -> SpanStats {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if mask.is_none() && is_x86_feature_detected!("avx2") {
+            return unsafe {
+                reduce_f64_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(bytes, nodata)
+            };
+        }
+    }
     let n = bytes.len() / 8;
     let mut s = [0.0f64; 4];
     let mut c = [0.0f64; 4];
@@ -1184,18 +1599,28 @@ fn reduce_span_fast_dispatch<const NEED_SUM: bool, const NEED_MIN: bool, const N
                 );
             }
             RawScalarType::UInt16 => {
-                return reduce_u16_contiguous::<NEED_SUM, NEED_MIN, NEED_MAX>(
-                    slice,
-                    mask,
-                    exact_u16_nodata(view.nodata),
-                );
+                let nd = exact_u16_nodata(view.nodata);
+                #[cfg(target_arch = "x86_64")]
+                {
+                    if mask.is_none() && is_x86_feature_detected!("avx2") {
+                        return unsafe {
+                            reduce_u16_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, nd)
+                        };
+                    }
+                }
+                return reduce_u16_contiguous::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, mask, nd);
             }
             RawScalarType::Int16 => {
-                return reduce_i16_contiguous::<NEED_SUM, NEED_MIN, NEED_MAX>(
-                    slice,
-                    mask,
-                    exact_i16_nodata(view.nodata),
-                );
+                let nd = exact_i16_nodata(view.nodata);
+                #[cfg(target_arch = "x86_64")]
+                {
+                    if mask.is_none() && is_x86_feature_detected!("avx2") {
+                        return unsafe {
+                            reduce_i16_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, nd)
+                        };
+                    }
+                }
+                return reduce_i16_contiguous::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, mask, nd);
             }
             RawScalarType::UInt32 => {
                 return reduce_u32_contiguous::<NEED_SUM, NEED_MIN, NEED_MAX>(
@@ -1221,24 +1646,74 @@ fn reduce_span_fast_dispatch<const NEED_SUM: bool, const NEED_MIN: bool, const N
         }
     }
 
-    // General strided (PIXEL-interleaved) or non-identity affine scale/offset path.
-    let mut out = SpanStats::default();
-    for col in start..end {
+    // 4-lane ILP general strided (PIXEL-interleaved) or non-identity affine scale/offset path.
+    let mut s = [0.0f64; 4];
+    let mut c = [0.0f64; 4];
+    let mut mn = [f64::INFINITY; 4];
+    let mut mx = [f64::NEG_INFINITY; 4];
+    let mut count = 0usize;
+    for (k, col) in (start..end).enumerate() {
+        let lane = k & 3;
         let (v, valid) = view.sample_normalized(row, col);
         if valid {
             if NEED_SUM {
-                out.sum.add(v);
+                two_sum_step(&mut s[lane], &mut c[lane], v);
             }
-            out.count += 1;
+            count += 1;
             if NEED_MIN {
-                out.min = out.min.min(v);
+                mn[lane] = mn[lane].min(v);
             }
             if NEED_MAX {
-                out.max = out.max.max(v);
+                mx[lane] = mx[lane].max(v);
             }
         }
     }
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM && count > 0 {
+        for k in 0..4 {
+            out.sum.add(s[k]);
+            out.sum.add(c[k]);
+        }
+    }
+    if NEED_MIN && count > 0 {
+        out.min = mn[0].min(mn[1]).min(mn[2]).min(mn[3]);
+    }
+    if NEED_MAX && count > 0 {
+        out.max = mx[0].max(mx[1]).max(mx[2]).max(mx[3]);
+    }
     out
+}
+
+/// Zero-allocation AVX2 summary reduction over a flat contiguous raw band buffer
+/// (`width * height` samples + optional mask), used by SKV compilation and verification.
+pub(crate) fn summarize_raw_contiguous(
+    samples_le: &[u8],
+    mask: Option<&[u8]>,
+    count_cells: usize,
+    scalar_type: RawScalarType,
+    nodata: Option<f64>,
+    scale: f64,
+    offset: f64,
+) -> SpanStats {
+    if count_cells == 0 {
+        return SpanStats::default();
+    }
+    let view = TypedBandView {
+        samples_le,
+        mask,
+        width: count_cells,
+        height: 1,
+        scalar_type,
+        pixel_stride_bytes: scalar_type.byte_width(),
+        band_offset_bytes: 0,
+        nodata,
+        scale,
+        offset,
+    };
+    reduce_span_fast_dispatch::<true, true, true>(&view, 0, 0, count_cells)
 }
 
 /// Reduce a tile's interior full-weight `spans` and boundary fractional `cells` directly
@@ -1334,8 +1809,167 @@ pub(crate) fn reduce_typed_tile_into_offset(
         return Ok(());
     }
 
-    // Extended reducers (quantiles, median, variance, stddev, histogram, categories, weighted):
-    // still zero full-tile allocation — decodes only touched cells directly from the raw tile!
+    // Fast path for unweighted extended reducers (median, quantiles, variance, stddev,
+    // categories, majority, variety) without fixed-bin histogram_edges:
+    if weights.is_none() && edges.is_none() && !spans.is_empty() {
+        if matches!(view.scalar_type, RawScalarType::Byte | RawScalarType::Int8)
+            && view.is_contiguous()
+            && options.quantile_max_samples.is_none()
+        {
+            // 4-way interleaved 256-bin histogram collapses arbitrary-length u8/i8 spans
+            // into <= 256 exact counts in O(N) without store-to-load stalls or per-pixel branches!
+            let mut h0 = [0u64; 256];
+            let mut h1 = [0u64; 256];
+            let mut h2 = [0u64; 256];
+            let mut h3 = [0u64; 256];
+            for (si, s) in spans.iter().enumerate() {
+                if si & 63 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let idx0 = (s.row + row_offset) * view.width + (s.start + col_offset);
+                let idx1 = (s.row + row_offset) * view.width + (s.end + col_offset);
+                let slice = &view.samples_le[idx0..idx1];
+                if let Some(m) = view.mask.map(|m| &m[idx0..idx1]) {
+                    for (&b, &mb) in slice.iter().zip(m) {
+                        if mb != 0 {
+                            h0[b as usize] += 1;
+                        }
+                    }
+                } else {
+                    let mut i = 0usize;
+                    while i + 4 <= slice.len() {
+                        h0[slice[i] as usize] += 1;
+                        h1[slice[i + 1] as usize] += 1;
+                        h2[slice[i + 2] as usize] += 1;
+                        h3[slice[i + 3] as usize] += 1;
+                        i += 4;
+                    }
+                    while i < slice.len() {
+                        h0[slice[i] as usize] += 1;
+                        i += 1;
+                    }
+                }
+            }
+            let mut sum = Sum::default();
+            let mut total_count = 0usize;
+            let mut vmin = f64::INFINITY;
+            let mut vmax = f64::NEG_INFINITY;
+            for code in 0..256usize {
+                let cnt = h0[code] + h1[code] + h2[code] + h3[code];
+                if cnt == 0 {
+                    continue;
+                }
+                let raw = if view.scalar_type == RawScalarType::Byte {
+                    code as f64
+                } else {
+                    (code as u8 as i8) as f64
+                };
+                let (v, valid) =
+                    normalize_raw_sample(raw, 255, view.nodata, view.scale, view.offset);
+                if !valid {
+                    continue;
+                }
+                total_count += cnt as usize;
+                if options.needs_sum() {
+                    sum.add(v * (cnt as f64));
+                }
+                if options.needs_min() {
+                    vmin = vmin.min(v);
+                }
+                if options.needs_max() {
+                    vmax = vmax.max(v);
+                }
+                if let Some(reducers) = &mut acc.extensions {
+                    reducers.add_unweighted_count(v, cnt);
+                }
+            }
+            if total_count > 0 {
+                acc.merge_summary(sum, total_count, vmin, vmax);
+            }
+            for (n, c) in cells.iter().enumerate() {
+                if n & 4095 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
+                if valid {
+                    acc.add_valid_sample(v, c.fraction, None, None);
+                }
+            }
+            return Ok(());
+        }
+
+        // Block-buffered 256-sample interior span reduction for f32/f64/u16/i16/u32/i32:
+        // uses 4-lane compensated sum + 2-pass block Moments (eliminating per-pixel fdiv+fsqrt).
+        let mut buf = [0.0f64; 256];
+        let mut buf_len = 0usize;
+        let mut s_lanes = [0.0f64; 4];
+        let mut c_lanes = [0.0f64; 4];
+        let mut vmin = f64::INFINITY;
+        let mut vmax = f64::NEG_INFINITY;
+        let mut total_count = 0usize;
+        let need_sum = options.needs_sum();
+        let need_min = options.needs_min();
+        let need_max = options.needs_max();
+
+        for s in spans {
+            check_cancel(cancel)?;
+            let row = s.row + row_offset;
+            for col in s.start..s.end {
+                if (col - s.start) & 4095 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let (v, valid) = view.sample_normalized(row, col + col_offset);
+                if valid {
+                    let lane = total_count & 3;
+                    if need_sum {
+                        two_sum_step(&mut s_lanes[lane], &mut c_lanes[lane], v);
+                    }
+                    if need_min {
+                        vmin = vmin.min(v);
+                    }
+                    if need_max {
+                        vmax = vmax.max(v);
+                    }
+                    total_count += 1;
+                    buf[buf_len] = v;
+                    buf_len += 1;
+                    if buf_len == 256 {
+                        if let Some(reducers) = &mut acc.extensions {
+                            reducers.add_unweighted_unit_slice(&buf);
+                        }
+                        buf_len = 0;
+                    }
+                }
+            }
+        }
+        if buf_len > 0 {
+            if let Some(reducers) = &mut acc.extensions {
+                reducers.add_unweighted_unit_slice(&buf[..buf_len]);
+            }
+        }
+        if total_count > 0 {
+            let mut sum = Sum::default();
+            if need_sum {
+                for k in 0..4 {
+                    sum.add(s_lanes[k]);
+                    sum.add(c_lanes[k]);
+                }
+            }
+            acc.merge_summary(sum, total_count, vmin, vmax);
+        }
+        for (n, c) in cells.iter().enumerate() {
+            if n & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
+            if valid {
+                acc.add_valid_sample(v, c.fraction, None, None);
+            }
+        }
+        return Ok(());
+    }
+
+    // Weighted or fixed-bin histogram extended reducers:
     for s in spans {
         check_cancel(cancel)?;
         let row = s.row + row_offset;

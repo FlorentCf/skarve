@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skarve-engine"
-version = "0.4.0"
+version = "0.5.0"
 description = "Skarve cross-platform raster query engine"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -17,4 +17,4 @@ skarve = "skarve.cli:main"
 packages = ["skarve"]
 
 [tool.setuptools.package-data]
-skarve = ["_native/*", "_native/notices/*"]
+skarve = ["_native/*", "_native/notices/*", "_native/notices/**/*"]

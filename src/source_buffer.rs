@@ -178,11 +178,7 @@ pub fn read(
     // must not consume it until this complete operation passes its final check.
     source.verify_immutable()?;
     check_cancel(cancel)?;
-    let mut grid = metadata.grid.clone();
-    grid.width = width;
-    grid.height = height;
-    grid.transform[0] += x as f64 * grid.transform[1];
-    grid.transform[3] += y as f64 * grid.transform[5];
+    let grid = metadata.grid.shifted_window(x, y, width, height);
     Ok(
         json!({"abiVersion":1,"width":width,"height":height,"bands":bands,"byteLength":needed,"grid":grid,
         "identity":source.identity_descriptor(),"diagnostics":source.diagnostics(),"readMetrics":metrics,"rawReadGroups":groups.len(),

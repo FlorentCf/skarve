@@ -7,23 +7,24 @@ This document gives human contributors and AI coding agents a fast, accurate map
 Skarve (`skarve` crate / `raster_engine` library, `skarve-engine` on PyPI, `@skarve/engine` on npm, `skarve` / `raster-engine` CLI) is a cross-platform (Linux, macOS, Windows) raster zonal statistics engine written in Rust with bindings for Python, Node.js/TypeScript, Rust, and a C ABI.
 
 Core capabilities:
-- **Direct native-grid execution** via a pure-Rust SIMD GeoTIFF/BigTIFF/COG engine (`src/geotiff_native.rs`, `src/typed_reduce.rs`) with GDAL 3.8+ fallback for non-standard TIFFs and supported CF NetCDF grids, plus bounded remote HTTP/HTTPS COG transport (`fused_open`, multi-wave coalescing, up to 8 MiB range coalescing).
-- **Deterministic multi-core scaling (`src/parallel.rs`, `SKARVE_THREADS`)** with bounded per-worker scratch and canonical merge order (`0.00e+00` parity between 1 thread and N threads).
-- **Optional lossless SKV v0 snapshots** (`compile`): self-contained chunked raster + mask + optional hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Serving SKV requires neither the original raster nor a sidecar.
-- **Shared-scan batch execution (`cleave`)** across many polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, and compact typed `ReadyRow::Numeric` buffering under explicit memory/IO/output budgets.
-- **Exact fractional pixel coverage** with exact `i128`/compensated `f64` summation, bounded rational fallback for central moments, and IEEE-754 interval-certified exact inverted-CDF quantiles/medians.
+- **Direct native-grid execution** via pure-Rust SIMD GeoTIFF/BigTIFF/COG (`src/geotiff_native.rs`), pure-Rust Zarr v2/v3 (`src/zarr_native.rs`), zero-copy/owned in-memory buffers (`src/memory_source.rs`), multi-file virtual mosaics (`src/mosaic_source.rs`), and optional GDAL 3.8+ fallback (`--features gdal`, default) for non-standard TIFFs and supported CF NetCDF grids, plus bounded remote HTTP/HTTPS transport (`fused_open`, multi-wave coalescing, up to 8 MiB range coalescing + opt-in `coalesce_gap_bytes` on COG/Zarr).
+- **Deterministic multi-core (`src/parallel.rs`, `SKARVE_THREADS`) & distributed Map-Reduce (`src/partial.rs`)** with bounded per-worker scratch, BLAKE3-authenticated partial accumulators (`carve_partial` + `merge_partials`), and canonical merge order (`0.00e+00` parity).
+- **Optional lossless SKV v0 snapshots** (`compile`): multi-core SIMD compilation into self-contained chunked raster + mask + hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`), including spatial-interval order-statistic pruning (`measure_order_stats`) on unweighted `median`/`quantiles`.
+- **1,000,000-zone shared-scan batch execution (`cleave`) & zero-copy Apache Arrow C Data Interface (`src/arrow_abi.rs`)** across polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, GeoArrow WKB import, and Arrow `RecordBatch` export.
+- **Exact fractional pixel coverage** (including opt-in analytical $2\times 2$ affine pullback `allow_rotated: true` for rotated/sheared/south-up grids) with exact `i128`/compensated `f64` summation, bounded rational fallback for central moments, and unbounded-pixel IEEE-754 interval-certified exact inverted-CDF quantiles/medians (`<= 16 MiB` RAM).
+- **Optional zero-C-dependency pure-Rust build (`--no-default-features`, `SKARVE_LIBDEFLATE=0`)** with pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator reprojection (`src/proj_native.rs`) and cross-platform prebuilt wheel / standalone CLI packaging (`scripts/package_wheel.py`).
 
 ## 2. Repository Map
 
 | Path | Role |
 |---|---|
 | `src/` | Rust core engine (`raster_engine` lib + `raster-engine` CLI binary) |
-| `include/` | Public C ABI header (`raster_engine.h`) |
-| `bindings/python/` | `skarve-engine` Python package (`ctypes` wrapper + `setup.py` source builder) |
-| `bindings/node/` | `@skarve/engine` Node.js/TypeScript package (`koffi` async FFI + `install.mjs` source builder) |
+| `include/` | Public C ABI headers (`skarve_v05.h`, `skarve_bulk.h`, `skarve_source_buffer.h`) |
+| `bindings/python/` | `skarve-engine` Python package (`ctypes` wrapper + `setup.py` source/prebuilt builder) |
+| `bindings/node/` | `@skarve/engine` Node.js/TypeScript package (`koffi` async FFI + `install.mjs` source/prebuilt builder) |
 | `tests/` | Rust integration tests (`tests/*.rs`) and Python test suites (`tests/test_*.py`, `tests/standalone_suite.py`) |
 | `examples/` | Self-contained Rust, Python, Node, and fixture-generation examples (zero private data) |
-| `scripts/` | Build (`build.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
+| `scripts/` | Build (`build.py`), prebuilt pure-Rust wheels (`package_wheel.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
 | `benchmarks/sota/` | Reproducible SOTA zonal-statistics benchmark suite (GitHub Actions `benchmark-sota.yml` + local; Categories A–I) |
 | `benchmarks/native-skv/` | Earlier native SKV benchmark archive (retained immutable for history) |
 | `native/exactextract/` | Opt-in pinned upstream `exactextract` 0.3.0 C++ bridge (never required for native builds) |
@@ -33,17 +34,18 @@ Core capabilities:
 ### Rust Module Architecture (`src/`)
 
 ```text
-Input Geometry (GeoJSON / direct zero-DOM 2D WKB hex|base64 / optional GDAL reproject)
+Input Geometry (GeoJSON / direct zero-DOM 2D WKB / GeoArrow WKB / GDAL or proj_native reproject)
         │
         ▼
-  geometry.rs ──► coverage.rs (IndexedRing scanline + clipper) ──► precise.rs (exact rational)
+  geometry.rs ──► coverage.rs (IndexedRing + 2x2 affine pullback) ──► precise.rs (BigRational 2x2)
         │                                                            │
         ▼                                                            ▼
   hierarchy.rs (EdgeBox O(log E) Inside / Outside / Boundary)        │
         │                                                            │
-        ├──► stored_summary.rs ──► skv.rs / skv_prefetch.rs          │ (SKV summary-accelerated)
-        ├──► streaming.rs      ──► geotiff_native.rs / io.rs         │ (Pure-Rust SIMD GeoTIFF/COG)
-        └──► batch.rs          ──► shared_rows.rs / parallel.rs      │ (Shared multi-zone / multi-core)
+        ├──► stored_summary.rs ──► skv.rs / skv_prefetch.rs          │ (SKV summary + order-stat pruning)
+        ├──► streaming.rs      ──► geotiff_native / zarr / memory    │ (Pure-Rust SIMD + 2-pass radix quantiles)
+        ├──► partial.rs        ──► mosaic_source.rs                  │ (Distributed Map-Reduce & virtual mosaics)
+        └──► batch.rs          ──► shared_rows / arrow_abi / parallel│ (1M-zone batch + Arrow RecordBatch ABI)
                                        │
                                        ▼
                 typed_reduce.rs (AVX2/SSE2) + aggregate.rs + reducers.rs + spherical.rs
@@ -53,14 +55,19 @@ Input Geometry (GeoJSON / direct zero-DOM 2D WKB hex|base64 / optional GDAL repr
 ```
 
 Key files by task:
-- **Pure-Rust SIMD GeoTIFF/BigTIFF/COG reader, SIMD Predictor 2/3, tile cache & remote waves**: `src/geotiff_native.rs`
+- **Pure-Rust SIMD GeoTIFF/BigTIFF/COG reader, overviews, SIMD Predictor 2/3, tile cache & remote waves**: `src/geotiff_native.rs`
+- **Pure-Rust Zarr v2/v3 reader (consolidated `.zmetadata`, `sharding_indexed`, Blosc v1, HTTP/S3/R2)**: `src/zarr_native.rs`
+- **Zero-copy (`PinnedExternal` + BLAKE3 guard) & `Owned` in-memory rasters**: `src/memory_source.rs`
+- **Virtual multi-file native-grid mosaics & distributed BLAKE3 partial Map-Reduce**: `src/mosaic_source.rs`, `src/partial.rs`
+- **Zero-dependency Apache Arrow C Data Interface (`RecordBatch` export & GeoArrow WKB import)**: `src/arrow_abi.rs`
+- **Pure-Rust Krüger 6th-order WGS84 ↔ UTM 1–60 N/S & WebMercator reprojection (`--no-default-features`)**: `src/proj_native.rs`
 - **Direct typed AVX2/SSE2 span & boundary reducers (exact `i128` + 4-lane Knuth TwoSum)**: `src/typed_reduce.rs`
 - **Bounded deterministic multi-core pool (`SKARVE_THREADS`)**: `src/parallel.rs`
-- **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
-- **Multi-zone / multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
-- **SKV format, writer, reader, deflate, row-groups, HTTP wave prefetch**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
+- **Single-polygon streaming, band-group splitting & 2-pass unbounded exact quantiles**: `src/streaming.rs`
+- **1M-zone / multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
+- **SKV format, multi-core SIMD writer/verifier, reader, deflate, row-groups, order-stat pruning**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
-- **Polygon parsing, direct zero-DOM WKB (hex/base64), opt-in CRS reprojection, exact fractional coverage**: `src/geometry.rs`, `src/coverage.rs`, `src/hierarchy.rs`, `src/precise.rs`
+- **Polygon parsing, direct zero-DOM WKB (hex/base64), opt-in CRS reprojection, analytical affine pullback**: `src/geometry.rs`, `src/coverage.rs`, `src/hierarchy.rs`, `src/precise.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`
 - **Optional `exactextract` backend**: `src/backend.rs`, `src/exactextract.rs`, `src/exactextract_job.rs`

@@ -16,6 +16,21 @@ pub struct Grid {
     pub crs: String,
 }
 impl Grid {
+    #[inline]
+    pub fn is_north_up(&self) -> bool {
+        self.transform[1] > 0.0
+            && self.transform[5] < 0.0
+            && self.transform[2] == 0.0
+            && self.transform[4] == 0.0
+    }
+    #[inline]
+    pub fn determinant(&self) -> f64 {
+        if self.transform[2] == 0.0 && self.transform[4] == 0.0 {
+            self.transform[1] * self.transform[5]
+        } else {
+            self.transform[1].mul_add(self.transform[5], -(self.transform[2] * self.transform[4]))
+        }
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.width > 0 && self.height > 0,
@@ -29,13 +44,7 @@ impl Grid {
             self.transform.iter().all(|v| v.is_finite()),
             "nonfinite affine transform"
         );
-        ensure!(
-            self.transform[1] > 0.0
-                && self.transform[5] < 0.0
-                && self.transform[2] == 0.0
-                && self.transform[4] == 0.0,
-            "only north-up affine grids supported"
-        );
+        ensure!(self.is_north_up(), "only north-up affine grids supported");
         ensure!(!self.crs.trim().is_empty(), "explicit CRS required");
         ensure!(self.crs.len() <= 4096, "CRS metadata exceeds 4096 bytes");
         ensure!(
@@ -44,6 +53,92 @@ impl Grid {
             "grid precision cannot resolve a cell"
         );
         Ok(())
+    }
+    /// Validate any invertible 2D planar affine grid (including rotated, sheared,
+    /// or south-up rasters when explicitly opted in via `allow_rotated: true`).
+    pub fn validate_planar(&self) -> Result<()> {
+        if self.is_north_up() {
+            return self.validate();
+        }
+        ensure!(
+            self.width > 0 && self.height > 0,
+            "grid dimensions must be positive"
+        );
+        ensure!(
+            self.width <= 10_000_000 && self.height <= 10_000_000,
+            "grid dimension budget exceeded"
+        );
+        ensure!(
+            self.transform.iter().all(|v| v.is_finite()),
+            "nonfinite affine transform"
+        );
+        let det = self.determinant();
+        ensure!(
+            det.is_finite() && det.abs() > 1e-300,
+            "degenerate non-invertible affine transform"
+        );
+        ensure!(!self.crs.trim().is_empty(), "explicit CRS required");
+        ensure!(self.crs.len() <= 4096, "CRS metadata exceeds 4096 bytes");
+        let resolves_x = (self.transform[0] + self.transform[1] != self.transform[0])
+            || (self.transform[0] + self.transform[2] != self.transform[0]);
+        let resolves_y = (self.transform[3] + self.transform[4] != self.transform[3])
+            || (self.transform[3] + self.transform[5] != self.transform[3]);
+        ensure!(
+            resolves_x && resolves_y,
+            "grid precision cannot resolve a cell"
+        );
+        Ok(())
+    }
+    #[inline]
+    pub fn validate_with_rotation(&self, allow_rotated: bool) -> Result<()> {
+        if allow_rotated {
+            self.validate_planar()
+        } else {
+            self.validate()
+        }
+    }
+    #[inline]
+    pub fn world_to_pixel(&self, x: f64, y: f64) -> (f64, f64) {
+        if self.transform[2] == 0.0 && self.transform[4] == 0.0 {
+            (
+                (x - self.transform[0]) / self.transform[1],
+                (y - self.transform[3]) / self.transform[5],
+            )
+        } else {
+            let dx = x - self.transform[0];
+            let dy = y - self.transform[3];
+            let det = self.determinant();
+            (
+                (self.transform[5] * dx - self.transform[2] * dy) / det,
+                (-self.transform[4] * dx + self.transform[1] * dy) / det,
+            )
+        }
+    }
+    #[inline]
+    pub fn pixel_to_world(&self, px: f64, py: f64) -> (f64, f64) {
+        (
+            self.transform[0] + px * self.transform[1] + py * self.transform[2],
+            self.transform[3] + px * self.transform[4] + py * self.transform[5],
+        )
+    }
+    #[inline]
+    pub fn shifted_window(&self, x: usize, y: usize, width: usize, height: usize) -> Self {
+        self.shifted_window_offset(x as f64, y as f64, width, height)
+    }
+    #[inline]
+    pub fn shifted_window_offset(&self, xf: f64, yf: f64, width: usize, height: usize) -> Self {
+        let mut g = self.clone();
+        g.width = width;
+        g.height = height;
+        g.transform[0] += xf * self.transform[1];
+        if self.transform[2] != 0.0 {
+            g.transform[0] += yf * self.transform[2];
+        }
+        if self.transform[4] != 0.0 {
+            g.transform[3] += xf * self.transform[4];
+        }
+        g.transform[3] += yf * self.transform[5];
+        g
     }
     pub fn cells(&self) -> Result<usize> {
         self.width
@@ -71,6 +166,7 @@ pub struct Raster {
 }
 impl Raster {
     pub fn validate(&self) -> Result<()> {
+        self.grid.validate()?;
         self.validate_band_limit(20)
     }
     /// Source-owned transient windows can be wider than the resident API when
@@ -100,7 +196,7 @@ impl Raster {
         band_limit: usize,
         validate_values: impl Fn(&Band) -> Result<()>,
     ) -> Result<()> {
-        self.grid.validate()?;
+        self.grid.validate_planar()?;
         ensure!(
             self.source_id.len() <= 1024,
             "source identity exceeds 1024 bytes"

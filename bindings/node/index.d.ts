@@ -28,7 +28,11 @@ export interface BackendProvenance {selected_backend:'native'|'exactextract';req
 export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; reproject?: boolean; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
 /** Zone coordinates default to the source CRS; pass crs with reproject: true to explicitly reproject. */
 export interface CarveOptions extends Omit<MeasureOptions,'backend'> { zone:Geometry; metrics?:Statistic[];backend?:ExecutionBackend }
-export interface SourceSpec { location:string; format?:'geotiff'|'netcdf'|'skv'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean} }
+export interface CarvePartialOptions extends Omit<CarveOptions,'backend'> { shardWindow?:[number,number,number,number] }
+export interface MemoryBandDescriptor { values:RawScalarValues; mask?:Uint8Array|null; nodata?:number|null; scale?:number; offset?:number; unit?:string|null; description?:string }
+export interface MemoryRasterDescriptor { width:number; height:number; transform:[number,number,number,number,number,number]; crs:string; bands:MemoryBandDescriptor[]; allowRotated?:boolean }
+export interface CleaveColumnsResult { rows:number; info:Record<string,unknown>; columns:{ zone_id:string[]; slice_id:string[]; band:number[]; status:string[]; fractional_sum:number[]; covered_cell_equivalents:number[]; selected_cell_equivalents:number[]; valid_cell_count:number[]; coverage_weighted_mean:(number|null)[]; min:(number|null)[]; max:(number|null)[]; variance:(number|null)[]; stddev:(number|null)[]; median:(number|null)[] } }
+export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean} }
 /** Experimental SKV v0 compilation. Bounds are validated by the native engine. */
 export interface CompileOptions extends CallOptions { chunk_edge?:64|128|256;band_group?:number;codec?:'deflate'|'none';predictor?:'none'|'byte_delta_v1';payload_layout?:'band'|'row_group_v1';compression_level?:number;summaries?:boolean;working_bytes?:number;max_output_bytes?:number }
 /** Exactly ordered center-mask selections; run ends are exclusive. No geometry or overview inference. */
@@ -92,10 +96,14 @@ export class RasterEngine {
   sourceInfo(source:string,options?:CallOptions):Promise<any>;
   openSource(spec:SourceSpec|string,options?:CallOptions & {id?:string}):Promise<Source>;
   infuse(source:SourceSpec|string,options?:CallOptions & {id?:string}):Promise<Source>;
+  infuseBuffer(descriptor:MemoryRasterDescriptor,options?:CallOptions & {id?:string}):Promise<Source>;
   compileSource(source:string,output:string,options?:CompileOptions):Promise<Record<string,unknown>>;
   verifySkv(source:SourceSpec|string,options?:CallOptions):Promise<Record<string,unknown>>;
   closeReader(source:string,options?:CallOptions):Promise<any>;
   measureSource(source:string,geometry:Geometry,options:MeasureOptions & {crs:string;index?:string;index_handle?:string;expected_build_id?:string;read_memory_bytes?:number;forbidden_raw_tiles?:number[];joint_planner?:JointPlannerOptions}):Promise<MeasureResult>;
+  carvePartial(geometry:Geometry,options?:Omit<MeasureOptions,'backend'|'strategy'> & {source?:string;spec?:SourceSpec|string;metrics?:Statistic[];shard_window?:[number,number,number,number]}):Promise<Record<string,unknown>>;
+  mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult>;
+  cleaveColumns(job:CleaveJob,options?:CallOptions):Promise<CleaveColumnsResult>;
   readWindowSource(source:string,request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelectedSource(source:string,request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
   sumSelected(profile:ServingProfile,request:OrderedSourceRequest,options:OrderedProfileOptions):Promise<OrderedProfileResult>;
@@ -130,6 +138,7 @@ export class Source {
   readWindow(request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelected(request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
   carve(options:CarveOptions & {index?:string;index_handle?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<MeasureResult>;
+  carvePartial(options:CarvePartialOptions):Promise<Record<string,unknown>>;
   openIndex(index:string,options?:CallOptions & {id?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<Index>;
   prepare(index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;
   ward(index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;

@@ -61,10 +61,17 @@ pub fn measure_cached_source(
     cache: &mut TileCache,
     open_ms: f64,
 ) -> Result<Value> {
-    if source.stored_summaries().is_some() && options.summaries_eligible() {
-        return crate::stored_summary::measure(
-            source, geometry, crs, options, cancel, cache, open_ms,
-        );
+    if source.stored_summaries().is_some() {
+        if options.summaries_eligible() {
+            return crate::stored_summary::measure(
+                source, geometry, crs, options, cancel, cache, open_ms,
+            );
+        }
+        if !source.boundary_prefetch_enabled() && options.summaries_order_stat_eligible() {
+            return crate::stored_summary::measure_order_stats(
+                source, geometry, crs, options, cancel, cache, open_ms,
+            );
+        }
     }
     let start = Instant::now();
     let source_access_before = source.diagnostics();
@@ -368,16 +375,42 @@ pub fn measure_cached_source(
         );
         let threads = crate::parallel::effective_threads(None);
         let exec_start = Instant::now();
-        if let Some(reduction) = source.reduce_native_tiles(
-            &tasks,
-            &band_indices,
-            options.weight_band,
-            &tile_options,
-            TILE_BYTES,
-            cache.limit(),
-            threads,
-            cancel,
-        )? {
+        let use_huge_radix_quantiles = tile_options.quantile_max_samples.is_none()
+            && tile_options.needs_unweighted_quantiles()
+            && !tile_options.wants_new("weighted_median")
+            && !tile_options.wants_new("weighted_quantiles")
+            && options.weight_band.is_none()
+            && plan.intersecting > 2_000_000
+            && band_indices.iter().any(|&bi| {
+                matches!(
+                    source.metadata().bands[bi].data_type.as_str(),
+                    "Float32" | "Float64" | "UInt32" | "Int32"
+                )
+            });
+        let native_reduction = if use_huge_radix_quantiles {
+            reduce_huge_unweighted_quantiles(
+                source,
+                &tasks,
+                &band_indices,
+                &tile_options,
+                TILE_BYTES,
+                cache.limit(),
+                threads,
+                cancel,
+            )?
+        } else {
+            source.reduce_native_tiles(
+                &tasks,
+                &band_indices,
+                options.weight_band,
+                &tile_options,
+                TILE_BYTES,
+                cache.limit(),
+                threads,
+                cancel,
+            )?
+        };
+        if let Some(reduction) = native_reduction {
             let io_ms = open_ms + exec_start.elapsed().as_secs_f64() * 1000.;
             source.verify_immutable()?;
             let source_access_after = source.diagnostics();
@@ -829,4 +862,617 @@ pub fn measure_cached_source(
             "source_open":open_ms,"source_identity":identity_ms,"cache":cache_ms,"read_decode":read_decode_ms,
             "normalization":normalization_ms,"io":io_ms,"aggregation":aggregation_ms,"total":start.elapsed().as_secs_f64()*1000.+open_ms}}),
     )
+}
+
+#[inline]
+fn f64_to_sortable_u64(v: f64) -> u64 {
+    let b = if v == 0.0 { 0u64 } else { v.to_bits() };
+    if (b >> 63) != 0 { !b } else { b ^ (1u64 << 63) }
+}
+
+#[inline]
+fn sortable_u64_to_f64(u: u64) -> f64 {
+    let b = if (u >> 63) != 0 { u ^ (1u64 << 63) } else { !u };
+    f64::from_bits(b)
+}
+
+#[derive(Clone, Copy, Default)]
+struct TileSpanBound {
+    min_u: u64,
+    max_u: u64,
+    count: u64,
+}
+
+fn merge_u64_intervals(mut intervals: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    if intervals.is_empty() {
+        return intervals;
+    }
+    intervals.sort_unstable_by_key(|&(a, b)| (a, b));
+    let mut merged = Vec::with_capacity(intervals.len());
+    let (mut cur_a, mut cur_b) = intervals[0];
+    for &(a, b) in &intervals[1..] {
+        if a <= cur_b.saturating_add(1) {
+            cur_b = cur_b.max(b);
+        } else {
+            merged.push((cur_a, cur_b));
+            cur_a = a;
+            cur_b = b;
+        }
+    }
+    merged.push((cur_a, cur_b));
+    merged
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_huge_unweighted_quantiles(
+    source: &dyn WindowSource,
+    tasks: &[crate::source::NativeTileTask],
+    band_indices: &[usize],
+    tile_options: &Options,
+    max_bytes: usize,
+    cache_limit: usize,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<crate::source::NativeTileReduction>> {
+    // Strip unweighted `median` and `quantiles` for multi-core SIMD Pass 1 over all other stats.
+    let mut pass1_stats: Vec<String> = tile_options
+        .statistics
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s != "median" && s != "quantiles")
+        .collect();
+    if pass1_stats.is_empty() {
+        pass1_stats.push("count".to_string());
+    }
+    let pass1_options = Options {
+        statistics: Some(pass1_stats),
+        category_values: tile_options.category_values.clone(),
+        quantiles: None,
+        quantile_max_samples: None,
+        bands: tile_options.bands.clone(),
+        histogram_edges: tile_options.histogram_edges.clone(),
+        weight_band: None,
+    };
+    let Some(mut reduction) = source.reduce_native_tiles(
+        tasks,
+        band_indices,
+        None,
+        &pass1_options,
+        max_bytes,
+        cache_limit,
+        threads,
+        cancel,
+    )?
+    else {
+        return Ok(None);
+    };
+
+    let mut probs = Vec::new();
+    if tile_options.wants_new("median") {
+        probs.push(0.5f64);
+    }
+    if let Some(qs) = &tile_options.quantiles {
+        for &p in qs {
+            probs.push(p);
+        }
+    }
+    probs.sort_by(|a, b| a.total_cmp(b));
+    probs.dedup_by(|a, b| a.to_bits() == b.to_bits());
+
+    let nb = band_indices.len();
+    let nt = tasks.len();
+    let mut tile_bounds = vec![vec![TileSpanBound::default(); nt]; nb];
+    let mut boundary_cells: Vec<Vec<(u64, f64, f64)>> = vec![Vec::new(); nb];
+
+    let t_io0 = Instant::now();
+    for (ti, task) in tasks.iter().enumerate() {
+        check_cancel(cancel)?;
+        let Some(metrics) = source.visit_native_tile(
+            task.tile_y,
+            task.tile_x,
+            band_indices,
+            max_bytes,
+            cancel,
+            &mut |views| {
+                for (bp, view) in views.iter().enumerate() {
+                    for cell in &task.cells {
+                        if cell.fraction > 0.0 {
+                            let (v, valid) = view.sample_normalized(cell.row, cell.col);
+                            if valid {
+                                let cv = if v == 0.0 { 0.0 } else { v };
+                                boundary_cells[bp].push((
+                                    f64_to_sortable_u64(cv),
+                                    cv,
+                                    cell.fraction,
+                                ));
+                            }
+                        }
+                    }
+                    let mut min_v = f64::INFINITY;
+                    let mut max_v = f64::NEG_INFINITY;
+                    let mut cnt = 0u64;
+                    for s in &task.spans {
+                        for col in s.start..s.end {
+                            let (v, valid) = view.sample_normalized(s.row, col);
+                            if valid {
+                                let cv = if v == 0.0 { 0.0 } else { v };
+                                min_v = min_v.min(cv);
+                                max_v = max_v.max(cv);
+                                cnt += 1;
+                            }
+                        }
+                    }
+                    if cnt > 0 {
+                        tile_bounds[bp][ti] = TileSpanBound {
+                            min_u: f64_to_sortable_u64(min_v),
+                            max_u: f64_to_sortable_u64(max_v),
+                            count: cnt,
+                        };
+                    }
+                }
+                Ok(())
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        reduction.raster_io_calls += metrics.raster_io_calls;
+    }
+    reduction.read_decode_ms += t_io0.elapsed().as_secs_f64() * 1000.0;
+
+    let t_agg0 = Instant::now();
+    // Compute certified `[u_lo(p), u_hi(p)]` brackets per band.
+    let mut band_brackets: Vec<Vec<(u64, u64)>> = vec![Vec::new(); nb];
+    let mut band_targets: Vec<Vec<(f64, f64)>> = vec![Vec::new(); nb];
+    let mut band_active: Vec<bool> = vec![false; nb];
+
+    for bp in 0..nb {
+        let mut c_int = 0u64;
+        let mut global_min_u = u64::MAX;
+        let mut global_max_u = 0u64;
+        for tb in &tile_bounds[bp] {
+            if tb.count > 0 {
+                c_int += tb.count;
+                global_min_u = global_min_u.min(tb.min_u);
+                global_max_u = global_max_u.max(tb.max_u);
+            }
+        }
+        let mut b_sum = Sum::default();
+        for &(u, _, f) in &boundary_cells[bp] {
+            b_sum.add(f);
+            global_min_u = global_min_u.min(u);
+            global_max_u = global_max_u.max(u);
+        }
+        if c_int == 0 && boundary_cells[bp].is_empty() {
+            continue;
+        }
+        band_active[bp] = true;
+        let b_val = b_sum.value().max(0.0);
+        let b_err = (boundary_cells[bp].len() as f64 + 4.0) * f64::EPSILON * b_val.max(1.0);
+        let w_lo = (b_val - b_err).max(0.0) + c_int as f64;
+        let w_hi = (b_val + b_err) + c_int as f64;
+
+        // Upper-mass events `(min_u, mass_hi)` for lower quantile bracket `u_lo(p)`.
+        let mut ev_min: Vec<(u64, f64)> = Vec::with_capacity(nt + boundary_cells[bp].len());
+        // Lower-mass events `(max_u, mass_lo)` for upper quantile bracket `u_hi(p)`.
+        let mut ev_max: Vec<(u64, f64)> = Vec::with_capacity(nt + boundary_cells[bp].len());
+        for tb in &tile_bounds[bp] {
+            if tb.count > 0 {
+                ev_min.push((tb.min_u, tb.count as f64));
+                ev_max.push((tb.max_u, tb.count as f64));
+            }
+        }
+        for &(u, _, f) in &boundary_cells[bp] {
+            ev_min.push((u, f * (1.0 + 2.0 * f64::EPSILON)));
+            ev_max.push((u, (f * (1.0 - 2.0 * f64::EPSILON)).max(0.0)));
+        }
+        ev_min.sort_unstable_by_key(|e| e.0);
+        ev_max.sort_unstable_by_key(|e| e.0);
+
+        let mut raw_intervals = Vec::with_capacity(probs.len());
+        let mut targets = Vec::with_capacity(probs.len());
+        for &p in &probs {
+            if p <= 0.0 {
+                raw_intervals.push((global_min_u, global_min_u));
+                targets.push((0.0, 0.0));
+                continue;
+            }
+            if p >= 1.0 {
+                raw_intervals.push((global_max_u, global_max_u));
+                targets.push((w_lo, w_hi));
+                continue;
+            }
+            let t_lo = (p * w_lo * (1.0 - 8.0 * f64::EPSILON)).max(0.0);
+            let t_hi = p * w_hi * (1.0 + 8.0 * f64::EPSILON);
+            targets.push((t_lo, t_hi));
+
+            let mut acc_hi = 0.0f64;
+            let mut u_lo = global_min_u;
+            for &(u, m) in &ev_min {
+                acc_hi = (acc_hi + m) * (1.0 + f64::EPSILON);
+                if acc_hi >= t_lo {
+                    u_lo = u;
+                    break;
+                }
+            }
+            let mut acc_lo = 0.0f64;
+            let mut u_hi = global_max_u;
+            for &(u, m) in &ev_max {
+                acc_lo = (acc_lo + m) * (1.0 - f64::EPSILON);
+                if acc_lo > t_hi {
+                    u_hi = u;
+                    break;
+                }
+            }
+            if u_lo > u_hi {
+                std::mem::swap(&mut u_lo, &mut u_hi);
+            }
+            raw_intervals.push((u_lo, u_hi));
+        }
+        band_brackets[bp] = merge_u64_intervals(raw_intervals);
+        band_targets[bp] = targets;
+    }
+
+    // Optional 16-bit IEEE-754 order-preserving radix narrowing if straddling interior pixels > 4M.
+    for shift in [48u32, 32, 16] {
+        let mut need_radix_band = vec![false; nb];
+        let mut any_radix = false;
+        for bp in 0..nb {
+            if !band_active[bp] {
+                continue;
+            }
+            let mut straddling_px = 0u64;
+            for tb in &tile_bounds[bp] {
+                if tb.count > 0
+                    && band_brackets[bp]
+                        .iter()
+                        .any(|&(l, r)| tb.min_u <= r && tb.max_u >= l)
+                {
+                    straddling_px += tb.count;
+                }
+            }
+            if straddling_px > 4_000_000
+                && band_brackets[bp]
+                    .iter()
+                    .any(|&(l, r)| (l >> shift) != (r >> shift))
+            {
+                need_radix_band[bp] = true;
+                any_radix = true;
+            }
+        }
+        if !any_radix {
+            break;
+        }
+        // For each band needing radix refinement at `shift`, histogram top-(64-shift) or 16-bit slice
+        // when `(l >> (shift + 16)) == (r >> (shift + 16))` (always true from top-down 48 -> 32 -> 16!).
+        for bp in 0..nb {
+            if !need_radix_band[bp] {
+                continue;
+            }
+            let old_brackets = band_brackets[bp].clone();
+            let mut hist_per_bracket = vec![vec![0u64; 65_536]; old_brackets.len()];
+            let mut below_per_bracket = vec![0u64; old_brackets.len()];
+
+            for (ti, task) in tasks.iter().enumerate() {
+                let tb = tile_bounds[bp][ti];
+                if tb.count == 0 {
+                    continue;
+                }
+                let overlaps = old_brackets
+                    .iter()
+                    .any(|&(l, r)| tb.min_u <= r && tb.max_u >= l);
+                if !overlaps {
+                    for (bi_idx, &(l, _)) in old_brackets.iter().enumerate() {
+                        let base = if shift == 48 {
+                            0
+                        } else {
+                            l & !((1u64 << (shift + 16)) - 1)
+                        };
+                        if tb.max_u < base {
+                            below_per_bracket[bi_idx] += tb.count;
+                        } else if tb.max_u < l
+                            && (shift == 48 || (tb.min_u >> (shift + 16)) == (l >> (shift + 16)))
+                            && (tb.min_u >> shift) == (tb.max_u >> shift)
+                        {
+                            let bucket = ((tb.min_u >> shift) & 0xFFFF) as usize;
+                            hist_per_bracket[bi_idx][bucket] += tb.count;
+                        }
+                    }
+                    if old_brackets.iter().all(|&(l, _)| {
+                        let base = if shift == 48 {
+                            0
+                        } else {
+                            l & !((1u64 << (shift + 16)) - 1)
+                        };
+                        tb.max_u < base
+                            || tb.min_u
+                                > (if shift == 48 {
+                                    u64::MAX
+                                } else {
+                                    base | ((1u64 << (shift + 16)) - 1)
+                                })
+                    }) {
+                        continue;
+                    }
+                }
+                check_cancel(cancel)?;
+                let single_band = [band_indices[bp]];
+                source.visit_native_tile(
+                    task.tile_y,
+                    task.tile_x,
+                    &single_band,
+                    max_bytes,
+                    cancel,
+                    &mut |views| {
+                        let view = &views[0];
+                        for s in &task.spans {
+                            for col in s.start..s.end {
+                                let (v, valid) = view.sample_normalized(s.row, col);
+                                if valid {
+                                    let u = f64_to_sortable_u64(if v == 0.0 { 0.0 } else { v });
+                                    for (bi_idx, &(l, _)) in old_brackets.iter().enumerate() {
+                                        let prefix_match = shift == 48
+                                            || (u >> (shift + 16)) == (l >> (shift + 16));
+                                        if prefix_match {
+                                            let bucket = ((u >> shift) & 0xFFFF) as usize;
+                                            hist_per_bracket[bi_idx][bucket] += 1;
+                                        } else if u < l {
+                                            below_per_bracket[bi_idx] += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+
+            let mut narrowed = Vec::new();
+            for (&p, &(t_lo, t_hi)) in probs.iter().zip(&band_targets[bp]) {
+                if p <= 0.0 || p >= 1.0 {
+                    // Already exact single-point bracket.
+                    for &(l, r) in &old_brackets {
+                        if l == r {
+                            narrowed.push((l, r));
+                        }
+                    }
+                    continue;
+                }
+                for (bi_idx, &(l, r)) in old_brackets.iter().enumerate() {
+                    let prefix = if shift == 48 {
+                        0u64
+                    } else {
+                        l & !((1u64 << (shift + 16)) - 1)
+                    };
+                    let mut b_below_hi = 0.0f64;
+                    let mut b_below_lo = 0.0f64;
+                    let mut b_hist_hi = vec![0.0f64; 65_536];
+                    let mut b_hist_lo = vec![0.0f64; 65_536];
+                    for &(u, _, f) in &boundary_cells[bp] {
+                        let f_hi = f * (1.0 + 2.0 * f64::EPSILON);
+                        let f_lo = (f * (1.0 - 2.0 * f64::EPSILON)).max(0.0);
+                        if shift == 48 || (u >> (shift + 16)) == (l >> (shift + 16)) {
+                            let bk = ((u >> shift) & 0xFFFF) as usize;
+                            b_hist_hi[bk] += f_hi;
+                            b_hist_lo[bk] += f_lo;
+                        } else if u < prefix {
+                            b_below_hi += f_hi;
+                            b_below_lo += f_lo;
+                        }
+                    }
+                    let mut cum_hi = below_per_bracket[bi_idx] as f64 + b_below_hi;
+                    let mut cum_lo = below_per_bracket[bi_idx] as f64 + b_below_lo;
+                    let mut bk_lo = ((l >> shift) & 0xFFFF) as usize;
+                    let mut bk_hi = ((r >> shift) & 0xFFFF) as usize;
+                    let mut found_lo = false;
+                    let mut found_hi = false;
+                    for bk in 0..65_536 {
+                        cum_hi = (cum_hi + hist_per_bracket[bi_idx][bk] as f64 + b_hist_hi[bk])
+                            * (1.0 + f64::EPSILON);
+                        if !found_lo && cum_hi >= t_lo {
+                            bk_lo = bk;
+                            found_lo = true;
+                        }
+                        cum_lo = (cum_lo + hist_per_bracket[bi_idx][bk] as f64 + b_hist_lo[bk])
+                            * (1.0 - f64::EPSILON);
+                        if !found_hi && cum_lo > t_hi {
+                            bk_hi = bk;
+                            found_hi = true;
+                        }
+                    }
+                    if found_lo {
+                        let cand_l = (prefix | ((bk_lo as u64) << shift)).max(l);
+                        let cand_r = if found_hi {
+                            (prefix | (((bk_hi as u64) << shift) | ((1u64 << shift) - 1))).min(r)
+                        } else {
+                            r
+                        };
+                        if cand_l <= cand_r {
+                            narrowed.push((cand_l, cand_r));
+                        }
+                    }
+                }
+            }
+            if !narrowed.is_empty() {
+                band_brackets[bp] = merge_u64_intervals(narrowed);
+            }
+        }
+    }
+
+    // Final exact collection over straddling tiles + witness collapse for all pruned tiles/gaps.
+    let mut exact_maps: Vec<std::collections::BTreeMap<u64, u64>> =
+        vec![std::collections::BTreeMap::new(); nb];
+    let mut gap_counts: Vec<Vec<u64>> = band_brackets
+        .iter()
+        .map(|br| vec![0u64; br.len() + 1])
+        .collect();
+    let mut gap_reps: Vec<Vec<Option<f64>>> = band_brackets
+        .iter()
+        .map(|br| vec![None; br.len() + 1])
+        .collect();
+
+    let mut need_tile = vec![false; nt];
+    for bp in 0..nb {
+        if !band_active[bp] {
+            continue;
+        }
+        let br = &band_brackets[bp];
+        for (ti, tb) in tile_bounds[bp].iter().enumerate() {
+            if tb.count == 0 {
+                continue;
+            }
+            // Check if `[tb.min_u, tb.max_u]` falls strictly inside a single exterior gap!
+            let mut single_gap = None;
+            for (g, &(l, r)) in br.iter().enumerate() {
+                if tb.max_u < l {
+                    let prev_ok = g == 0 || tb.min_u > br[g - 1].1;
+                    if prev_ok {
+                        single_gap = Some(g);
+                    }
+                    break;
+                }
+                if g + 1 == br.len() && tb.min_u > r {
+                    single_gap = Some(br.len());
+                }
+            }
+            if let Some(g) = single_gap {
+                gap_counts[bp][g] += tb.count;
+                if gap_reps[bp][g].is_none() {
+                    gap_reps[bp][g] = Some(sortable_u64_to_f64(tb.min_u));
+                }
+            } else if tb.min_u == tb.max_u {
+                *exact_maps[bp].entry(tb.min_u).or_insert(0) += tb.count;
+            } else {
+                need_tile[ti] = true;
+            }
+        }
+    }
+
+    for (ti, task) in tasks.iter().enumerate() {
+        if !need_tile[ti] {
+            continue;
+        }
+        check_cancel(cancel)?;
+        let Some(metrics) = source.visit_native_tile(
+            task.tile_y,
+            task.tile_x,
+            band_indices,
+            max_bytes,
+            cancel,
+            &mut |views| {
+                for (bp, view) in views.iter().enumerate() {
+                    if !band_active[bp] {
+                        continue;
+                    }
+                    let tb = tile_bounds[bp][ti];
+                    if tb.count == 0 || tb.min_u == tb.max_u {
+                        continue;
+                    }
+                    let br = &band_brackets[bp];
+                    let in_single_gap = br.iter().enumerate().any(|(g, &(l, r))| {
+                        (tb.max_u < l && (g == 0 || tb.min_u > br[g - 1].1))
+                            || (g + 1 == br.len() && tb.min_u > r)
+                    });
+                    if in_single_gap {
+                        continue;
+                    }
+                    for s in &task.spans {
+                        for col in s.start..s.end {
+                            let (v, valid) = view.sample_normalized(s.row, col);
+                            if valid {
+                                let cv = if v == 0.0 { 0.0 } else { v };
+                                let u = f64_to_sortable_u64(cv);
+                                let mut matched_bracket = false;
+                                let mut placed_gap = None;
+                                for (g, &(l, r)) in br.iter().enumerate() {
+                                    if u < l {
+                                        placed_gap = Some(g);
+                                        break;
+                                    }
+                                    if u <= r {
+                                        matched_bracket = true;
+                                        break;
+                                    }
+                                }
+                                if matched_bracket {
+                                    *exact_maps[bp].entry(u).or_insert(0) += 1;
+                                } else {
+                                    let g = placed_gap.unwrap_or(br.len());
+                                    gap_counts[bp][g] += 1;
+                                    if gap_reps[bp][g].is_none() {
+                                        gap_reps[bp][g] = Some(cv);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        reduction.raster_io_calls += metrics.raster_io_calls;
+    }
+
+    // Build quantile-only `Reducers` per band and transplant exact quantile samples into Pass 1 `Acc`.
+    let q_only_options = Options {
+        statistics: Some(
+            tile_options
+                .statistics
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| s == "median" || s == "quantiles")
+                .collect(),
+        ),
+        category_values: None,
+        quantiles: tile_options.quantiles.clone(),
+        quantile_max_samples: None,
+        bands: vec![0],
+        histogram_edges: None,
+        weight_band: None,
+    };
+    let full_merge_key: Arc<str> = Arc::from(tile_options.reducer_identity());
+    for bp in 0..nb {
+        let mut q_red = crate::reducers::Reducers::new_with_identity(
+            &q_only_options,
+            Arc::clone(&full_merge_key),
+        );
+        for &(_, val, frac) in &boundary_cells[bp] {
+            q_red.cell(val, frac, None);
+        }
+        for (&cnt, &rep) in gap_counts[bp].iter().zip(&gap_reps[bp]) {
+            if cnt > 0 {
+                let rv = rep.expect("nonzero gap has representative value");
+                q_red.push_pruned_quantile_mass(rv, cnt)?;
+            }
+        }
+        for (&u, &cnt) in &exact_maps[bp] {
+            q_red.push_pruned_quantile_mass(sortable_u64_to_f64(u), cnt)?;
+        }
+        q_red.check_error()?;
+
+        // Upgrade `reduction.accumulators[bp]`'s options/extensions to include the exact quantiles.
+        let acc = &mut reduction.accumulators[bp];
+        acc.merge_key = Arc::clone(&full_merge_key);
+        if let Some(ext) = &mut acc.extensions {
+            ext.options = tile_options.clone();
+            ext.samples = q_red.samples;
+            ext.explicit_sample_count = q_red.explicit_sample_count;
+        } else {
+            let mut ext = crate::reducers::Reducers::new_with_identity(
+                tile_options,
+                Arc::clone(&full_merge_key),
+            );
+            ext.samples = q_red.samples;
+            ext.explicit_sample_count = q_red.explicit_sample_count;
+            acc.extensions = Some(ext);
+        }
+    }
+    reduction.aggregation_ms += t_agg0.elapsed().as_secs_f64() * 1000.0;
+    Ok(Some(reduction))
 }

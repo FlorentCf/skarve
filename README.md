@@ -2,38 +2,38 @@
 
 **Fast, exact, cross-platform raster zonal statistics — direct GeoTIFF/COG or optional lossless SKV snapshots.**
 
-Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** with GDAL 3.8+ on any north-up GeoTIFF, Cloud Optimized GeoTIFF (COG), supported CF NetCDF grid, or self-contained **SKV** snapshot.
+Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** — either in **100% pure-Rust zero-C-dependency mode** (`--no-default-features` / prebuilt wheels) or with optional GDAL 3.8+ fallback — across GeoTIFF/BigTIFF/COG (including opt-in rotated/south-up affine grids), **Zarr v2 & v3**, **in-memory NumPy/xarray/TypedArray buffers**, **multi-file virtual mosaics**, supported CF NetCDF grids, or self-contained **SKV** snapshots.
 
-- **Pure-Rust SIMD GeoTIFF/COG engine + exact fractional coverage** — reads local and remote GeoTIFF/BigTIFF/COGs directly in pure Rust with AVX2/SSE2 vectorized reductions, SIMD TIFF Predictor 2/3, exact integer/Knuth-TwoSum binary64 accumulation, bounded rational central moments, and IEEE-754 interval-certified exact quantiles/medians. Never silently approximates with pixel-center rasterization.
-- **Deterministic multi-core scaling (`SKARVE_THREADS`)** — automatically utilizes available CPU cores with bounded per-worker scratch and canonical tile merge ordering, delivering bit-exact (`0.00e+00`) parity between single-core and multi-core runs.
-- **Zero preprocessing required — fast everywhere** — query local GeoTIFFs or remote HTTP/HTTPS COGs (S3, Cloudflare R2, GCS, any range server) directly with opt-in single-request `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB contiguous range coalescing, and conditional `ETag`/`If-Match` verification.
-- **Optional lossless SKV snapshots (`compile`)** — for repeated queries against the same raster, compile once into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$, turning large-area queries from $O(\text{area})$ into $O(\text{perimeter})$.
-- **Shared-scan batch execution (`cleave`)** — aggregate hundreds or thousands of polygons across multi-band or multi-date stacks in physical-tile-grouped passes with compact numeric buffering (~52–68 MiB median RSS).
-- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas objects (Python), or direct zero-DOM 2D WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`).
+- **Pure-Rust SIMD GeoTIFF/COG & Zarr v2/v3 engine + exact fractional coverage** — reads local and remote GeoTIFF/BigTIFF/COGs and Zarr v2/v3 arrays directly in pure Rust with AVX2/SSE2 vectorized reductions, SIMD TIFF Predictor 2/3 & Blosc v1, opt-in exact $2\times 2$ analytical pullback for rotated/sheared/south-up rasters (`allow_rotated=True`), exact integer/Knuth-TwoSum binary64 accumulation, bounded rational central moments, and unbounded-pixel IEEE-754 interval-certified exact quantiles/medians (`<= 16 MiB` RAM). Never silently approximates with pixel-center rasterization.
+- **Deterministic multi-core (`SKARVE_THREADS`) & distributed Map-Reduce (`carve_partial` / `merge_partials`)** — scales across local CPU cores and distributed workers/shards (plus seamless virtual mosaics `format="mosaic"`) with BLAKE3-authenticated partial accumulators and `0.00e+00` arrival-order invariance across all 21 statistics.
+- **Zero preprocessing required — fast everywhere, including zero-copy in-memory arrays** — query local files, remote HTTP/HTTPS COGs & Zarrs (S3, Cloudflare R2, GCS) with `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB range coalescing + opt-in `coalesce_gap_bytes`, or zero-copy NumPy/xarray (`infuse_array` / `infuse_xarray`) and Node `TypedArray` (`infuseBuffer`) buffers.
+- **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
+- **1,000,000-zone shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate up to 1M polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
+- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or direct zero-DOM 2D WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`, powered by GDAL/PROJ or pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator in zero-GDAL builds).
 
 ---
 
-## Install (`v0.4.0`)
+## Install (`v0.5.0`)
 
-Install system prerequisites (**Rust** + **GDAL 3.8+ development headers**):
-- **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev` accelerates deflate on Linux; pure-Rust SIMD `zlib-rs` is used automatically everywhere else)*
-- **macOS**: `brew install gdal pkg-config` *(Python & Node installers automatically handle Homebrew GDAL 3.13+)*
-- **Windows**: `conda-forge` `libgdal>=3.8,<3.13` with GDAL env vars on `PATH` — see [Windows setup](docs/INSTALL.md#windows-x64)
-
-Then install Skarve for your language (source-built packages — no prebuilt binaries yet):
+Skarve supports both **zero-C-dependency pure-Rust builds/wheels** (`SKARVE_PURE_RUST=1` / `scripts/package_wheel.py`, requiring zero GDAL/PROJ/C libraries) and **full GDAL 3.8+ source builds**:
+- **Pure-Rust zero-GDAL mode** (GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, Mosaic, Memory, WGS84/UTM/WebMercator): requires only Rust (`SKARVE_PURE_RUST=1 pip install ...` or prebuilt wheels from `.github/workflows/build-wheels.yml`).
+- **Optional GDAL 3.8+ headers** (adds NetCDF fallback & full EPSG database reprojection):
+  - **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev`)*
+  - **macOS**: `brew install gdal pkg-config` *(Python & Node installers automatically handle Homebrew GDAL 3.13+)*
+  - **Windows**: `conda-forge` `libgdal>=3.8,<3.13` with GDAL env vars on `PATH` — see [Windows setup](docs/INSTALL.md#windows-x64)
 
 ```sh
 # Python 3.10+ (installs `skarve` module + `skarve` CLI)
-pip install skarve-engine==0.4.0
+pip install skarve-engine==0.5.0
 
 # Node.js 20+ / TypeScript
-npm install @skarve/engine@0.4.0
+npm install @skarve/engine@0.5.0
 
-# Rust CLI (`raster-engine`)
-cargo install skarve --version 0.4.0 --locked
+# Rust CLI (`raster-engine`) — add `--no-default-features` for zero-C-dependency pure-Rust build
+cargo install skarve --version 0.5.0 --locked
 ```
 
-Rust library consumers add `skarve = "0.4.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. Full instructions: [docs/INSTALL.md](docs/INSTALL.md) · [docs/REGISTRY_PACKAGES.md](docs/REGISTRY_PACKAGES.md).
+Rust library consumers add `skarve = "0.5.0"` (or `skarve = { version = "0.5.0", default-features = false }` for pure-Rust) to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. Full instructions: [docs/INSTALL.md](docs/INSTALL.md) · [docs/REGISTRY_PACKAGES.md](docs/REGISTRY_PACKAGES.md).
 
 ---
 

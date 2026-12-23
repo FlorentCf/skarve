@@ -1,6 +1,6 @@
 # Source-built registry packages
 
-Skarve **0.4.0** publishes three source-only registry packages:
+Skarve **0.5.0** publishes three source-only registry packages:
 - **Rust crate**: `skarve` on crates.io (library name `raster_engine`, CLI binary `raster-engine`)
 - **Python sdist**: `skarve-engine` on PyPI (module `skarve`, CLI binary `skarve`)
 - **Node.js tarball**: `@skarve/engine` on npm (ESM + TypeScript declarations)
@@ -24,18 +24,18 @@ Prerequisites on the installing machine:
 ```sh
 # Python + `skarve` CLI
 python3 -m venv skarve-env
-skarve-env/bin/python -m pip install skarve-engine==0.4.0
+skarve-env/bin/python -m pip install skarve-engine==0.5.0
 skarve-env/bin/skarve --version
 
 # Node.js / TypeScript (do NOT pass --ignore-scripts; install.mjs compiles the native core)
-npm install @skarve/engine@0.4.0
+npm install @skarve/engine@0.5.0
 
 # Rust CLI
-cargo install skarve --version 0.4.0 --locked
+cargo install skarve --version 0.5.0 --locked
 raster-engine --version
 ```
 
-Rust library consumers add `skarve = "0.4.0"` to `Cargo.toml`.
+Rust library consumers add `skarve = "0.5.0"` to `Cargo.toml`.
 
 ## Testing local candidate archives
 
@@ -47,18 +47,18 @@ python3 scripts/package_registry_source.py --output-dir dist/registry-source
 Verify checksums and install locally into fresh environments:
 ```sh
 (cd dist/registry-source && sha256sum -c SHA256SUMS)
-skarve-env/bin/python -m pip install ./dist/registry-source/skarve_engine-0.4.0.tar.gz
-npm install ./dist/registry-source/skarve-engine-0.4.0.tgz
+skarve-env/bin/python -m pip install ./dist/registry-source/skarve_engine-0.5.0.tar.gz
+npm install ./dist/registry-source/skarve-engine-0.5.0.tgz
 ```
 
-For Cargo, extract `skarve-0.4.0.crate` and run `cargo install --path ./skarve-0.4.0 --locked`. Both Python and npm installers limit Cargo to `CARGO_BUILD_JOBS=2` by default (override via `CARGO_BUILD_JOBS`) and check for `cargo` and GDAL headers before compiling.
+For Cargo, extract `skarve-0.5.0.crate` and run `cargo install --path ./skarve-0.5.0 --locked`. Both Python and npm installers limit Cargo to `CARGO_BUILD_JOBS=2` by default (override via `CARGO_BUILD_JOBS`) and check for `cargo` and GDAL headers before compiling.
 
 ## Publishing workflow (maintainers)
 
-1. Tag a verified clean commit on `main` matching `Cargo.toml` (for example `v0.4.0`).
-2. Validate the tag on Linux, macOS, and Windows via GitHub Actions workflow `.github/workflows/release.yml` (`workflow_dispatch`, `tag: v0.4.0`).
-3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.4.0`. It rebuilds and verifies the sdist in an unprivileged build job, then publishes via PyPI Trusted Publishing in the `pypi` environment.
+1. Tag a verified clean commit on `main` matching `Cargo.toml` (for example `v0.5.0`).
+2. Validate the tag on Linux, macOS, and Windows via GitHub Actions workflow `.github/workflows/release.yml` (`workflow_dispatch`, `tag: v0.5.0`).
+3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.5.0`. It rebuilds and verifies the sdist in an unprivileged build job, then publishes via PyPI Trusted Publishing in the `pypi` environment.
 4. **crates.io (`skarve`)**: From the clean tagged checkout, run `cargo publish --locked`.
-5. **npm (`@skarve/engine`)**: Build the verified candidate tarball with `python3 scripts/package_registry_source.py --output-dir dist/registry-source` and publish with `npm publish dist/registry-source/skarve-engine-0.4.0.tgz --access public`.
+5. **npm (`@skarve/engine`)**: Build the verified candidate tarball with `python3 scripts/package_registry_source.py --output-dir dist/registry-source` and publish with `npm publish dist/registry-source/skarve-engine-0.5.0.tgz --access public`.
 
 Historical release receipts remain immutable under [`release/`](../release/).

@@ -1,20 +1,30 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
-use crate::model::{Band, Grid, Raster, check_cancel};
+#[cfg(feature = "gdal")]
+use crate::model::Band;
+use crate::model::{Grid, Raster, check_cancel};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+#[cfg(feature = "gdal")]
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use reqwest::{blocking::Client, header};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "gdal"))]
+use std::net::TcpListener;
+#[cfg(feature = "gdal")]
+use std::net::TcpStream;
+#[cfg(feature = "gdal")]
+use std::sync::atomic::AtomicU64;
+#[cfg(any(test, feature = "gdal"))]
+use std::thread::JoinHandle;
 use std::{
     fs,
     io::{Read, Write},
-    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -22,6 +32,7 @@ use std::{
 pub(crate) mod geotiff_native;
 #[path = "source_adapter.rs"]
 mod source_adapter;
+#[cfg(feature = "gdal")]
 #[path = "source_vsi.rs"]
 mod source_vsi;
 pub use source_adapter::{open_source, open_source_for_compile};
@@ -1353,6 +1364,7 @@ fn read_bounded_response(
     Ok(body)
 }
 
+#[cfg(feature = "gdal")]
 struct Gateway {
     address: String,
     path: String,
@@ -1361,6 +1373,7 @@ struct Gateway {
     source: Arc<Mutex<RangeSource>>,
     error: Arc<Mutex<Option<String>>>,
 }
+#[cfg(feature = "gdal")]
 impl Gateway {
     fn start(source: RangeSource) -> Result<Self> {
         // GDAL's /vsicurl cache is process-global. An ephemeral TCP port can be
@@ -1408,6 +1421,7 @@ impl Gateway {
         })
     }
 }
+#[cfg(feature = "gdal")]
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -1416,6 +1430,7 @@ impl Drop for Gateway {
         }
     }
 }
+#[cfg(feature = "gdal")]
 fn serve_connection(
     connection: &mut TcpStream,
     shared: &Arc<Mutex<RangeSource>>,
@@ -1486,7 +1501,9 @@ fn serve_connection(
     connection.write_all(&body)?;
     Ok(())
 }
+#[cfg(feature = "gdal")]
 struct GdalOptions(Vec<(&'static str, String)>);
+#[cfg(feature = "gdal")]
 impl GdalOptions {
     fn remote() -> Result<Self> {
         let mut prior = Vec::new();
@@ -1504,6 +1521,7 @@ impl GdalOptions {
         Ok(Self(prior))
     }
 }
+#[cfg(feature = "gdal")]
 impl Drop for GdalOptions {
     fn drop(&mut self) {
         for (key, value) in &self.0 {
@@ -1538,6 +1556,7 @@ pub fn open_remote_window(
 }
 /// Cooperative cancellation around native/HTTP calls and between 64 KiB body chunks.
 /// An in-flight blocking HTTP read remains bounded by the configured request timeout.
+#[cfg(feature = "gdal")]
 pub fn open_remote_window_cancellable(
     url: &str,
     x: usize,
@@ -1579,10 +1598,64 @@ pub fn open_remote_window_cancellable(
     Ok((raster, metrics))
 }
 
+#[cfg(not(feature = "gdal"))]
+pub fn open_remote_window_cancellable(
+    url: &str,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    max_bytes: usize,
+    limits: RemoteLimits,
+    cancel: Arc<AtomicBool>,
+) -> Result<(Raster, RemoteMetrics)> {
+    check_cancel(&cancel)?;
+    let spec = crate::source::SourceSpec {
+        location: url.to_owned(),
+        locations: None,
+        format: crate::source::SourceFormat::Geotiff,
+        variable: None,
+        overview: None,
+        crs: None,
+        longitude_shift: 0,
+        bands: None,
+        use_summaries: true,
+        allow_rotated: false,
+        identity: None,
+        http: crate::source::HttpOptions {
+            allow_http: url.starts_with("http://"),
+            max_requests: limits.max_requests,
+            max_download_bytes: limits.max_download_bytes,
+            max_range_bytes: limits.max_range_bytes,
+            timeout_seconds: limits.timeout_seconds,
+            ..Default::default()
+        },
+    };
+    let source = RangeSource::register_cancellable(url, limits, cancel.clone())?;
+    let id = source.source_id.clone();
+    let native = geotiff_native::NativeGeoTiff::try_open_remote(
+        &spec, source, &id, 0, 0.0, 0, 0, 20, &cancel,
+    )?
+    .map_err(|_| anyhow!("remote GeoTIFF requires the 'gdal' feature"))?;
+    let indices: Vec<usize> = (0..native.metadata().bands.len()).collect();
+    let (raster, _) = native
+        .read_selected_window_cancellable(x, y, width, height, &indices, max_bytes, &cancel)?;
+    let metrics = native.remote_metrics()?;
+    Ok((raster, metrics))
+}
+
 pub use crate::source::{BandMetadata, RasterMetadata, ReadMetrics, WindowSource};
 /// Stable open dataset. The caller must keep source and sidecars immutable.
+#[cfg(feature = "gdal")]
 pub struct LocalSource {
     dataset: Dataset,
+    path: PathBuf,
+    signature: String,
+    pub metadata: RasterMetadata,
+}
+#[cfg(not(feature = "gdal"))]
+pub struct LocalSource {
+    inner: Box<dyn WindowSource>,
     path: PathBuf,
     signature: String,
     pub metadata: RasterMetadata,
@@ -1625,6 +1698,7 @@ fn fingerprint(path: &Path) -> Result<String> {
 pub(crate) fn registration_signature(path: &str) -> Result<String> {
     fingerprint(&fs::canonicalize(path).context("local raster path does not exist")?)
 }
+#[cfg(feature = "gdal")]
 fn open_gtiff(path: &str) -> Result<Dataset> {
     Dataset::open_ex(
         path,
@@ -1636,10 +1710,12 @@ fn open_gtiff(path: &str) -> Result<Dataset> {
     )
     .context("cannot open supported GeoTIFF source")
 }
+#[cfg(feature = "gdal")]
 fn metadata(dataset: &Dataset, source_id: String) -> Result<RasterMetadata> {
     let indices: Vec<_> = (0..dataset.raster_count()).collect();
     metadata_selected(dataset, source_id, &indices)
 }
+#[cfg(feature = "gdal")]
 fn metadata_selected(
     dataset: &Dataset,
     source_id: String,
@@ -1647,6 +1723,7 @@ fn metadata_selected(
 ) -> Result<RasterMetadata> {
     metadata_selected_with_crs(dataset, source_id, indices, None)
 }
+#[cfg(feature = "gdal")]
 fn metadata_selected_with_crs(
     dataset: &Dataset,
     source_id: String,
@@ -1655,12 +1732,31 @@ fn metadata_selected_with_crs(
 ) -> Result<RasterMetadata> {
     metadata_selected_with_crs_limit(dataset, source_id, indices, crs_override, 20)
 }
+#[cfg(feature = "gdal")]
 fn metadata_selected_with_crs_limit(
     dataset: &Dataset,
     source_id: String,
     indices: &[usize],
     crs_override: Option<&str>,
     max_bands: usize,
+) -> Result<RasterMetadata> {
+    metadata_selected_with_crs_limit_rot(
+        dataset,
+        source_id,
+        indices,
+        crs_override,
+        max_bands,
+        false,
+    )
+}
+#[cfg(feature = "gdal")]
+fn metadata_selected_with_crs_limit_rot(
+    dataset: &Dataset,
+    source_id: String,
+    indices: &[usize],
+    crs_override: Option<&str>,
+    max_bands: usize,
+    allow_rotated: bool,
 ) -> Result<RasterMetadata> {
     let (width, height) = dataset.raster_size();
     ensure!(width > 0 && height > 0, "raster dimensions must be nonzero");
@@ -1671,14 +1767,16 @@ fn metadata_selected_with_crs_limit(
         transform.iter().all(|v| v.is_finite()),
         "nonfinite raster transform"
     );
-    ensure!(
-        transform[2] == 0.0 && transform[4] == 0.0,
-        "rotated/skewed raster grids are unsupported"
-    );
-    ensure!(
-        transform[1] > 0.0 && transform[5] < 0.0,
-        "only north-up grids with dx > 0 and dy < 0 are supported"
-    );
+    if !allow_rotated {
+        ensure!(
+            transform[2] == 0.0 && transform[4] == 0.0,
+            "rotated/skewed raster grids are unsupported"
+        );
+        ensure!(
+            transform[1] > 0.0 && transform[5] < 0.0,
+            "only north-up grids with dx > 0 and dy < 0 are supported"
+        );
+    }
     let spatial_ref = if let Some(definition) = crs_override {
         ensure!(
             !definition.is_empty() && definition.len() <= 4096,
@@ -1757,7 +1855,7 @@ fn metadata_selected_with_crs_limit(
         transform,
         crs,
     };
-    grid.validate()?;
+    grid.validate_with_rotation(allow_rotated)?;
     ensure!(
         !spatial_ref.is_geographic() || grid.crs == "EPSG:4326",
         "only EPSG:4326 is supported for geographic raster coordinates"
@@ -1768,6 +1866,7 @@ fn metadata_selected_with_crs_limit(
         source_id,
     })
 }
+#[cfg(feature = "gdal")]
 impl LocalSource {
     /// Check even on an all-cache-hit request; immutable source changes fail closed.
     pub fn verify_immutable(&self) -> Result<()> {
@@ -1865,6 +1964,100 @@ impl LocalSource {
         Ok(raster)
     }
 }
+#[cfg(not(feature = "gdal"))]
+impl LocalSource {
+    pub fn verify_immutable(&self) -> Result<()> {
+        ensure!(
+            fingerprint(&self.path)? == self.signature,
+            "source changed since opening"
+        );
+        self.inner.verify_immutable()
+    }
+    pub fn read_selected_window_cancellable(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        indices: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Raster, ReadMetrics)> {
+        self.verify_immutable()?;
+        let result = self
+            .inner
+            .read_selected_window_cancellable(x, y, width, height, indices, max_bytes, cancel)?;
+        self.verify_immutable()?;
+        Ok(result)
+    }
+    pub fn open(path: &str) -> Result<Self> {
+        ensure!(
+            !path.starts_with("/vsi") && !path.contains("://"),
+            "local adapter accepts regular local paths only"
+        );
+        let canonical = fs::canonicalize(path).context("local raster path does not exist")?;
+        let signature = fingerprint(&canonical)?;
+        let cancel = AtomicBool::new(false);
+        let spec = crate::source::SourceSpec {
+            location: canonical
+                .to_str()
+                .ok_or_else(|| anyhow!("path must be UTF-8"))?
+                .to_owned(),
+            locations: None,
+            format: crate::source::SourceFormat::Geotiff,
+            variable: None,
+            overview: None,
+            crs: None,
+            longitude_shift: 0,
+            bands: None,
+            use_summaries: true,
+            allow_rotated: false,
+            identity: None,
+            http: crate::source::HttpOptions::default(),
+        };
+        let native = geotiff_native::NativeGeoTiff::try_open_local(
+            &spec, &canonical, &signature, &signature, 0, 0.0, 0, 20, &cancel,
+        )?
+        .ok_or_else(|| anyhow!("cannot open GeoTIFF without 'gdal' feature"))?;
+        ensure!(
+            fingerprint(&canonical)? == signature,
+            "source changed while opening"
+        );
+        let mut metadata = native.metadata().clone();
+        metadata.source_id = signature.clone();
+        Ok(Self {
+            inner: Box::new(native),
+            path: canonical,
+            signature,
+            metadata,
+        })
+    }
+    pub fn read_window(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        max_bytes: usize,
+    ) -> Result<Raster> {
+        self.read_window_cancellable(x, y, width, height, max_bytes, &AtomicBool::new(false))
+    }
+    pub fn read_window_cancellable(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Raster> {
+        let indices: Vec<usize> = (0..self.metadata.bands.len()).collect();
+        let (mut raster, _) = self
+            .read_selected_window_cancellable(x, y, width, height, &indices, max_bytes, cancel)?;
+        raster.source_id = self.metadata.source_id.clone();
+        Ok(raster)
+    }
+}
 pub fn inspect_local(path: &str) -> Result<RasterMetadata> {
     Ok(LocalSource::open(path)?.metadata)
 }
@@ -1893,6 +2086,7 @@ pub fn open_window(
 ) -> Result<Raster> {
     LocalSource::open(path)?.read_window(x, y, width, height, max_bytes)
 }
+#[cfg(feature = "gdal")]
 fn read_window(
     dataset: &Dataset,
     meta: &RasterMetadata,
@@ -1951,6 +2145,7 @@ fn selected_window_buffer_bound(
         .context("raster allocation overflow")?;
     Ok(required)
 }
+#[cfg(feature = "gdal")]
 fn read_selected_window(
     dataset: &Dataset,
     meta: &RasterMetadata,
@@ -1966,6 +2161,7 @@ fn read_selected_window(
         dataset, meta, x, y, width, height, indices, max_bytes, cancel, None, None,
     )
 }
+#[cfg(feature = "gdal")]
 #[allow(clippy::too_many_arguments)]
 fn read_selected_window_mapped(
     dataset: &Dataset,
@@ -2002,11 +2198,7 @@ fn read_selected_window_mapped(
         required <= max_bytes,
         "raster window exceeds memory budget: needs at least {required} bytes, budget {max_bytes}"
     );
-    let mut grid = meta.grid.clone();
-    grid.width = width;
-    grid.height = height;
-    grid.transform[0] += x as f64 * grid.transform[1];
-    grid.transform[3] += y as f64 * grid.transform[5];
+    let grid = meta.grid.shifted_window(x, y, width, height);
     let mut bands: Vec<Band> = indices
         .iter()
         .map(|&i| Band {
@@ -2167,9 +2359,16 @@ impl WindowSource for LocalSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<(Raster, ReadMetrics)> {
-        LocalSource::read_selected_window_cancellable(
+        let (mut raster, metrics) = LocalSource::read_selected_window_cancellable(
             self, x, y, width, height, indices, max_bytes, cancel,
-        )
+        )?;
+        #[cfg(not(feature = "gdal"))]
+        {
+            raster.source_id = self.metadata.source_id.clone();
+        }
+        #[cfg(feature = "gdal")]
+        let _ = &mut raster;
+        Ok((raster, metrics))
     }
 }
 

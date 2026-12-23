@@ -1,8 +1,8 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "d9974f292179632c9799eb75fa54c554a61193890ad65d79938224b2ae39d408",
-  "node_lock_sha256": "5677c5553e61a5a87f05f09cef4a88790620879f84389c204eae68113768302f",
+  "cargo_lock_sha256": "25f973dfbae83b73de8fe1cdaf5a31dc2511d319480e338c99b6c73d4b6747c6",
+  "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
   "packages": [

@@ -123,6 +123,51 @@ impl Skarve {
         })
     }
 
+    /// Register an in-memory typed raster (`MemoryRasterSource`) directly into the session
+    /// without serializing sample bytes through JSON.
+    pub fn infuse_memory(
+        &mut self,
+        grid: crate::model::Grid,
+        bands: Vec<crate::memory_source::MemoryBandInput>,
+        allow_rotated: bool,
+    ) -> Result<Source<'_>> {
+        let id = self.id()?;
+        let mem = crate::memory_source::MemoryRasterSource::new_cancellable(
+            grid,
+            bands,
+            allow_rotated,
+            &self.cancellation.0,
+        )?;
+        let metadata = self.session.register_memory_source(id.clone(), mem)?;
+        Ok(Source {
+            engine: self,
+            id,
+            metadata,
+            closed: false,
+        })
+    }
+
+    /// Merge BLAKE3-authenticated distributed partial accumulators (`carve_partial`)
+    /// into an algebraically exact final `carve` result (`0.00e+00` bit-exactness).
+    pub fn merge_partials(&mut self, partials: &[Value]) -> Result<Value> {
+        crate::partial::merge_partials(partials, &self.cancellation.0)
+    }
+
+    /// Execute a shared-scan batch `cleave` job directly into a columnar
+    /// [`crate::arrow_abi::ColumnarBatchTable`] ready for Arrow C Data Interface export.
+    pub fn cleave_columnar(
+        &mut self,
+        job: Value,
+    ) -> Result<(crate::arrow_abi::ColumnarBatchTable, Value)> {
+        self.session
+            .cleave_columnar(job, None, &self.cancellation.0)
+    }
+
+    /// Execute a shared-scan batch `cleave` job and return compact columnar JSON arrays.
+    pub fn cleave_columns(&mut self, job: Value) -> Result<Value> {
+        self.request(json!({"op": "cleave_columns", "job": job}))
+    }
+
     /// Start a genuine shared-scan polygon × raster-slice job.
     ///
     /// `job` uses the documented `zones`, `slices`, `crs`, `options` and `budget`
@@ -212,6 +257,37 @@ impl Source<'_> {
             request["reproject"] = json!(true);
         }
         self.carve_with_options(zone, request)
+    }
+
+    /// Compute a BLAKE3-authenticated distributed partial accumulator (`skarve_partial_carve_v1`)
+    /// over this source (or an explicit `[x, y, w, h]` sub-window) for `Skarve::merge_partials`.
+    pub fn carve_partial(
+        &mut self,
+        zone: &Value,
+        options: &CarveOptions,
+        shard_window: Option<[usize; 4]>,
+    ) -> Result<Value> {
+        let mut request = json!({
+            "op": "carve_partial",
+            "source": self.id,
+            "geometry": zone,
+            "bands": options.bands,
+        });
+        if !options.metrics.is_empty() {
+            request["statistics"] = json!(options.metrics);
+        }
+        if let Some(crs) = &options.crs {
+            request["crs"] = json!(crs);
+        } else if options.reproject {
+            anyhow::bail!("reproject=true requires an explicit CarveOptions.crs");
+        }
+        if options.reproject {
+            request["reproject"] = json!(true);
+        }
+        if let Some(win) = shard_window {
+            request["shard_window"] = json!(win);
+        }
+        self.engine.request(request)
     }
 
     /// Query with advanced options, including explicitly selected backend/policy.

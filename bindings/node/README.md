@@ -1,12 +1,12 @@
 # Skarve for Node.js & TypeScript
 
-`@skarve/engine` (`0.4.0`) is a source-built Node.js / TypeScript package for
+`@skarve/engine` (`0.5.0`) is a source-built Node.js / TypeScript package for
 **Linux, macOS, and Windows** (`x64` / `arm64`, Node 20+). Installing the
 package compiles the included locked Rust core locally against your system's
 GDAL 3.8+ headers (see [prerequisites](https://github.com/FlorentCf/skarve/blob/main/docs/REGISTRY_PACKAGES.md)).
 
 ```sh
-npm install @skarve/engine@0.4.0
+npm install @skarve/engine@0.5.0
 ```
 
 > Do not pass `--ignore-scripts` when installing from npm: `install.mjs` compiles the native core library.

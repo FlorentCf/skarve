@@ -60,77 +60,6 @@ impl Expr {
         }
         Ok(bands.into_iter().collect())
     }
-    fn value(&self, raster: &Raster, mapping: &[usize], cell: usize) -> Option<f64> {
-        let binary = |left: &Expr, right: &Expr| -> Option<(f64, f64)> {
-            Some((
-                left.value(raster, mapping, cell)?,
-                right.value(raster, mapping, cell)?,
-            ))
-        };
-        let result = match self {
-            Self::Band { band } => {
-                let b = &raster.bands[mapping.iter().position(|v| v == band)?];
-                return b.valid[cell].then_some(b.values[cell]);
-            }
-            Self::Constant { value } => *value,
-            Self::Valid { input } => {
-                return Some(if input.value(raster, mapping, cell).is_some() {
-                    1.
-                } else {
-                    0.
-                });
-            }
-            Self::Add { left, right } => {
-                let (a, b) = binary(left, right)?;
-                a + b
-            }
-            Self::Subtract { left, right } => {
-                let (a, b) = binary(left, right)?;
-                a - b
-            }
-            Self::Multiply { left, right } => {
-                let (a, b) = binary(left, right)?;
-                a * b
-            }
-            Self::Divide { left, right } => {
-                let (a, b) = binary(left, right)?;
-                if b == 0. {
-                    return None;
-                }
-                a / b
-            }
-            Self::NormalizedDifference { left, right } => {
-                let (a, b) = binary(left, right)?;
-                // Scaling prevents avoidable overflow in both sum and difference.
-                let scale = a.abs().max(b.abs());
-                if scale == 0. {
-                    return None;
-                }
-                let (a, b) = (a / scale, b / scale);
-                if a + b == 0. {
-                    return None;
-                }
-                (a - b) / (a + b)
-            }
-            Self::Greater { left, right } => {
-                let (a, b) = binary(left, right)?;
-                if a > b { 1. } else { 0. }
-            }
-            Self::GreaterEqual { left, right } => {
-                let (a, b) = binary(left, right)?;
-                if a >= b { 1. } else { 0. }
-            }
-            Self::Less { left, right } => {
-                let (a, b) = binary(left, right)?;
-                if a < b { 1. } else { 0. }
-            }
-            Self::And { left, right } => {
-                let (a, b) = binary(left, right)?;
-                if a != 0. && b != 0. { 1. } else { 0. }
-            }
-        };
-        result.is_finite().then_some(result)
-    }
     /// A mask-only caller may reuse these admission bytes within one source
     /// window. The caller reserves the payload and Vec header before reading.
     pub(crate) fn evaluate_mask(
@@ -141,15 +70,22 @@ impl Expr {
     ) -> Result<Vec<u8>> {
         check_cancel(cancel)?;
         let count = raster.grid.cells()?;
-        let mut mask = Vec::with_capacity(count);
-        for i in 0..count {
-            if i % 4096 == 0 {
+        let prog = CompiledExpr::compile(self, raster, mapping);
+        let mut mask = vec![0u8; count];
+        let mut vals = [0.0f64; 256];
+        let mut oks = [0u8; 256];
+        let mut base = 0usize;
+        while base < count {
+            if base & 4095 == 0 {
                 check_cancel(cancel)?;
             }
-            mask.push(u8::from(
-                self.value(raster, mapping, i)
-                    .is_some_and(|value| value != 0.),
-            ));
+            let len = (count - base).min(256);
+            prog.eval_block(raster, base, len, &mut vals[..len], &mut oks[..len]);
+            let dst = &mut mask[base..base + len];
+            for k in 0..len {
+                dst[k] = u8::from(oks[k] != 0 && vals[k] != 0.0);
+            }
+            base += len;
         }
         Ok(mask)
     }
@@ -160,26 +96,350 @@ impl Expr {
         mapping: &[usize],
         cancel: &AtomicBool,
     ) -> Result<Band> {
+        check_cancel(cancel)?;
         let count = raster.grid.cells()?;
-        let mut values = Vec::with_capacity(count);
-        let mut valid = Vec::with_capacity(count);
-        for i in 0..count {
-            if i % 4096 == 0 {
+        let prog = CompiledExpr::compile(self, raster, mapping);
+        let mask_prog = mask.map(|m| CompiledExpr::compile(m, raster, mapping));
+        let mut values = vec![0.0f64; count];
+        let mut valid = vec![false; count];
+        let mut vals = [0.0f64; 256];
+        let mut oks = [0u8; 256];
+        let mut m_vals = [0.0f64; 256];
+        let mut m_oks = [0u8; 256];
+        let mut base = 0usize;
+        while base < count {
+            if base & 4095 == 0 {
                 check_cancel(cancel)?;
             }
-            let value = if mask.is_none_or(|m| m.value(raster, mapping, i).is_some_and(|v| v != 0.))
-            {
-                self.value(raster, mapping, i)
-            } else {
-                None
-            };
-            values.push(value.unwrap_or(0.));
-            valid.push(value.is_some());
+            let len = (count - base).min(256);
+            prog.eval_block(raster, base, len, &mut vals[..len], &mut oks[..len]);
+            if let Some(mp) = &mask_prog {
+                mp.eval_block(raster, base, len, &mut m_vals[..len], &mut m_oks[..len]);
+                for k in 0..len {
+                    if m_oks[k] == 0 || m_vals[k] == 0.0 {
+                        oks[k] = 0;
+                    }
+                }
+            }
+            let v_dst = &mut values[base..base + len];
+            let ok_dst = &mut valid[base..base + len];
+            for k in 0..len {
+                let is_ok = oks[k] != 0;
+                v_dst[k] = if is_ok { vals[k] } else { 0.0 };
+                ok_dst[k] = is_ok;
+            }
+            base += len;
         }
         Ok(Band {
             values,
             valid,
             unit: None,
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RpnOp {
+    LoadBand(usize),
+    InvalidBand,
+    LoadConst(f64),
+    Valid,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    NormDiff,
+    Gt,
+    Ge,
+    Lt,
+    And,
+}
+
+struct CompiledExpr {
+    ops: Vec<RpnOp>,
+}
+
+impl CompiledExpr {
+    fn compile(expr: &Expr, raster: &Raster, mapping: &[usize]) -> Self {
+        let mut ops = Vec::with_capacity(16);
+        Self::emit(expr, raster, mapping, &mut ops);
+        Self { ops }
+    }
+
+    fn emit(expr: &Expr, raster: &Raster, mapping: &[usize], ops: &mut Vec<RpnOp>) {
+        match expr {
+            Expr::Band { band } => {
+                if let Some(pos) = mapping
+                    .iter()
+                    .position(|v| v == band)
+                    .filter(|&p| p < raster.bands.len())
+                {
+                    ops.push(RpnOp::LoadBand(pos));
+                } else {
+                    ops.push(RpnOp::InvalidBand);
+                }
+            }
+            Expr::Constant { value } => {
+                if value.is_finite() {
+                    ops.push(RpnOp::LoadConst(*value));
+                } else {
+                    ops.push(RpnOp::InvalidBand);
+                }
+            }
+            Expr::Valid { input } => {
+                Self::emit(input, raster, mapping, ops);
+                ops.push(RpnOp::Valid);
+            }
+            Expr::Add { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Add);
+            }
+            Expr::Subtract { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Sub);
+            }
+            Expr::Multiply { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Mul);
+            }
+            Expr::Divide { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Div);
+            }
+            Expr::NormalizedDifference { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::NormDiff);
+            }
+            Expr::Greater { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Gt);
+            }
+            Expr::GreaterEqual { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Ge);
+            }
+            Expr::Less { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::Lt);
+            }
+            Expr::And { left, right } => {
+                Self::emit(left, raster, mapping, ops);
+                Self::emit(right, raster, mapping, ops);
+                ops.push(RpnOp::And);
+            }
+        }
+    }
+
+    fn eval_block(
+        &self,
+        raster: &Raster,
+        base: usize,
+        len: usize,
+        out_vals: &mut [f64],
+        out_oks: &mut [u8],
+    ) {
+        // Max AST depth <= 12 (nodes <= 64); 16 stack registers always suffice.
+        let mut v_stack = [[0.0f64; 256]; 16];
+        let mut o_stack = [[0u8; 256]; 16];
+        let mut sp = 0usize;
+        for &op in &self.ops {
+            match op {
+                RpnOp::LoadBand(pos) => {
+                    let b = &raster.bands[pos];
+                    let vs = &b.values[base..base + len];
+                    let oks = &b.valid[base..base + len];
+                    let dv = &mut v_stack[sp][..len];
+                    let do_ = &mut o_stack[sp][..len];
+                    dv.copy_from_slice(vs);
+                    for k in 0..len {
+                        do_[k] = u8::from(oks[k] && vs[k].is_finite());
+                    }
+                    sp += 1;
+                }
+                RpnOp::InvalidBand => {
+                    v_stack[sp][..len].fill(0.0);
+                    o_stack[sp][..len].fill(0);
+                    sp += 1;
+                }
+                RpnOp::LoadConst(c) => {
+                    v_stack[sp][..len].fill(c);
+                    o_stack[sp][..len].fill(1);
+                    sp += 1;
+                }
+                RpnOp::Valid => {
+                    let top = sp - 1;
+                    let dv = &mut v_stack[top][..len];
+                    let do_ = &mut o_stack[top][..len];
+                    for k in 0..len {
+                        dv[k] = if do_[k] != 0 { 1.0 } else { 0.0 };
+                        do_[k] = 1;
+                    }
+                }
+                RpnOp::Add => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        let r = lv[k] + rv[k];
+                        let ok = (lo[k] & ro[k]) != 0 && r.is_finite();
+                        lv[k] = r;
+                        lo[k] = u8::from(ok);
+                    }
+                }
+                RpnOp::Sub => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        let r = lv[k] - rv[k];
+                        let ok = (lo[k] & ro[k]) != 0 && r.is_finite();
+                        lv[k] = r;
+                        lo[k] = u8::from(ok);
+                    }
+                }
+                RpnOp::Mul => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        let r = lv[k] * rv[k];
+                        let ok = (lo[k] & ro[k]) != 0 && r.is_finite();
+                        lv[k] = r;
+                        lo[k] = u8::from(ok);
+                    }
+                }
+                RpnOp::Div => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        if (lo[k] & ro[k]) != 0 && rv[k] != 0.0 {
+                            let r = lv[k] / rv[k];
+                            lv[k] = r;
+                            lo[k] = u8::from(r.is_finite());
+                        } else {
+                            lo[k] = 0;
+                        }
+                    }
+                }
+                RpnOp::NormDiff => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        if (lo[k] & ro[k]) != 0 {
+                            let scale = lv[k].abs().max(rv[k].abs());
+                            if scale != 0.0 {
+                                let a = lv[k] / scale;
+                                let b = rv[k] / scale;
+                                let denom = a + b;
+                                if denom != 0.0 {
+                                    let r = (a - b) / denom;
+                                    lv[k] = r;
+                                    lo[k] = u8::from(r.is_finite());
+                                } else {
+                                    lo[k] = 0;
+                                }
+                            } else {
+                                lo[k] = 0;
+                            }
+                        } else {
+                            lo[k] = 0;
+                        }
+                    }
+                }
+                RpnOp::Gt => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        lo[k] &= ro[k];
+                        lv[k] = if lv[k] > rv[k] { 1.0 } else { 0.0 };
+                    }
+                }
+                RpnOp::Ge => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        lo[k] &= ro[k];
+                        lv[k] = if lv[k] >= rv[k] { 1.0 } else { 0.0 };
+                    }
+                }
+                RpnOp::Lt => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        lo[k] &= ro[k];
+                        lv[k] = if lv[k] < rv[k] { 1.0 } else { 0.0 };
+                    }
+                }
+                RpnOp::And => {
+                    sp -= 1;
+                    let (left_s, right_s) = v_stack.split_at_mut(sp);
+                    let (lo_s, ro_s) = o_stack.split_at_mut(sp);
+                    let lv = &mut left_s[sp - 1][..len];
+                    let rv = &right_s[0][..len];
+                    let lo = &mut lo_s[sp - 1][..len];
+                    let ro = &ro_s[0][..len];
+                    for k in 0..len {
+                        lo[k] &= ro[k];
+                        lv[k] = if lv[k] != 0.0 && rv[k] != 0.0 {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+            }
+        }
+        if sp > 0 {
+            out_vals.copy_from_slice(&v_stack[0][..len]);
+            out_oks.copy_from_slice(&o_stack[0][..len]);
+        } else {
+            out_vals.fill(0.0);
+            out_oks.fill(0);
+        }
     }
 }

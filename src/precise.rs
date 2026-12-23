@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use num_rational::BigRational as R;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
@@ -117,6 +117,20 @@ pub fn coverage(
     } else {
         input["coordinates"].as_array().unwrap().iter().collect()
     };
+    let general_affine = grid.transform[2] != 0.0 || grid.transform[4] != 0.0;
+    let t0 = f(grid.transform[0]);
+    let t1 = f(grid.transform[1]);
+    let t2 = f(grid.transform[2]);
+    let t3 = f(grid.transform[3]);
+    let t4 = f(grid.transform[4]);
+    let t5 = f(grid.transform[5]);
+    let det = if general_affine {
+        let d = &t1 * &t5 - &t2 * &t4;
+        ensure!(!d.is_zero(), "degenerate non-invertible affine transform");
+        d
+    } else {
+        R::one()
+    };
     for polygon in polygons {
         for (index, ring) in polygon.as_array().unwrap().iter().enumerate() {
             let coordinates = ring.as_array().unwrap();
@@ -125,10 +139,22 @@ pub fn coverage(
                 if coordinate_index % 64 == 0 {
                     check_cancel(cancel)?;
                 }
-                points.push(Point {
-                    x: (f(v[0].as_f64().unwrap()) - f(grid.transform[0])) / f(grid.transform[1]),
-                    y: (f(v[1].as_f64().unwrap()) - f(grid.transform[3])) / f(grid.transform[5]),
-                });
+                let wx = f(v[0].as_f64().unwrap());
+                let wy = f(v[1].as_f64().unwrap());
+                let point = if !general_affine {
+                    Point {
+                        x: (wx - &t0) / &t1,
+                        y: (wy - &t3) / &t5,
+                    }
+                } else {
+                    let dx = wx - &t0;
+                    let dy = wy - &t3;
+                    Point {
+                        x: (&t5 * &dx - &t2 * &dy) / &det,
+                        y: (-&t4 * &dx + &t1 * &dy) / &det,
+                    }
+                };
+                points.push(point);
             }
             rings.push((points, if index == 0 { 1 } else { -1 }));
         }
