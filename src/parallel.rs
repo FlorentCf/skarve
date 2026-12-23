@@ -106,31 +106,61 @@ where
         return Ok(out);
     }
     let failed = AtomicBool::new(false);
-    let results: Vec<Result<T>> = install(workers, || {
+    // `None` marks a task that was skipped because another one had failed.
+    let results: Vec<Option<Result<T>>> = install(workers, || {
         (0..count)
             .into_par_iter()
             .map(|i| {
                 if failed.load(Ordering::Relaxed) {
-                    anyhow::bail!("aborted after sibling worker failure");
+                    return None;
                 }
-                if cancel.load(Ordering::Relaxed) {
+                let result = check_cancel(cancel).and_then(|()| f(i));
+                if result.is_err() {
                     failed.store(true, Ordering::Relaxed);
-                    anyhow::bail!("cancelled");
                 }
-                match f(i) {
-                    Ok(v) => Ok(v),
-                    Err(err) => {
-                        failed.store(true, Ordering::Relaxed);
-                        Err(err)
-                    }
-                }
+                Some(result)
             })
             .collect()
     })?;
     check_cancel(cancel)?;
     let mut out = Vec::with_capacity(count);
-    for item in results {
-        out.push(item?);
+    for result in results.into_iter().flatten() {
+        out.push(result?);
     }
+    anyhow::ensure!(out.len() == count, "a worker task was skipped");
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread::sleep, time::Duration};
+
+    #[test]
+    fn a_failure_is_reported_with_its_cause() {
+        // The task in the middle fails while tasks before it have yet to start.
+        let error = map_indexed(4, 64, &AtomicBool::new(false), |i| {
+            sleep(Duration::from_millis(2));
+            anyhow::ensure!(i != 32, "the cause");
+            Ok(i)
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "the cause");
+    }
+
+    #[test]
+    fn results_keep_their_order_and_cancellation_wins() {
+        let cancel = AtomicBool::new(false);
+        let doubled = map_indexed(4, 100, &cancel, |i| Ok(2 * i)).unwrap();
+        assert!(doubled.iter().enumerate().all(|(i, &value)| value == 2 * i));
+        let error = map_indexed(4, 64, &cancel, |i| {
+            cancel.store(true, Ordering::Relaxed);
+            anyhow::bail!("task {i} failed") as Result<()>
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            check_cancel(&cancel).unwrap_err().to_string()
+        );
+    }
 }
