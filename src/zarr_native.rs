@@ -837,13 +837,19 @@ fn read_exact_at_file(file: &File, offset: u64, dst: &mut [u8]) -> Result<()> {
 }
 
 fn update_stat_digest(digest: &mut Sha256, tag: &str, meta: &fs::Metadata) -> Result<()> {
+    let is_dir = meta.is_dir();
     digest.update(tag.as_bytes());
-    digest.update([0u8]);
-    digest.update(meta.len().to_le_bytes());
-    digest.update(format!("{:?}", meta.modified()?).as_bytes());
+    digest.update([0u8, u8::from(is_dir)]);
+    if !is_dir {
+        digest.update(meta.len().to_le_bytes());
+        digest.update(format!("{:?}", meta.modified()?).as_bytes());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        if is_dir {
+            digest.update(format!("{:?}", meta.modified()?).as_bytes());
+        }
         digest.update(meta.dev().to_le_bytes());
         digest.update(meta.ino().to_le_bytes());
         digest.update(meta.ctime().to_le_bytes());
@@ -884,6 +890,8 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
 
     // Include sorted immediate entries of the array directory (up to MAX_LOCAL_FINGERPRINT_ENTRIES)
     // so in-place chunk overwrites that do not alter directory mtime are detected deterministically.
+    // Query `fs::metadata(entry.path())` directly so Windows NTFS reads the authoritative MFT record
+    // rather than a stale `$I30` `FindNextFileW` directory index cache entry.
     let mut entries = BTreeMap::new();
     let mut total_entries = 0usize;
     for entry_res in fs::read_dir(&array_dir).context("cannot read Zarr array directory")? {
@@ -891,7 +899,7 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
         total_entries += 1;
         if entries.len() < MAX_LOCAL_FINGERPRINT_ENTRIES {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let meta = entry.metadata()?;
+            let meta = fs::metadata(entry.path())?;
             entries.insert(name, meta);
         }
     }
@@ -932,7 +940,9 @@ fn filter_dir_tree_bounded(
     for entry_res in fs::read_dir(dir)? {
         let entry = entry_res?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        local.push((name, entry.path(), entry.metadata()?));
+        let path = entry.path();
+        let meta = fs::metadata(&path)?;
+        local.push((name, path, meta));
     }
     local.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, path, meta) in local {

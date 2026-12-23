@@ -109,7 +109,7 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     meta = json.loads(
         run_capture(
-            [cargo, "metadata", "--locked", "--offline", "--no-default-features", "--format-version=1"]
+            [cargo, "metadata", "--locked", "--no-default-features", "--format-version=1"]
         )
     )
     reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))

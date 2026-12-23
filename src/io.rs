@@ -1,13 +1,15 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
 #[cfg(feature = "gdal")]
-use crate::model::Band;
-use crate::model::{Grid, Raster, check_cancel};
+use crate::model::{Band, Grid};
+use crate::model::{Raster, check_cancel};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 #[cfg(feature = "gdal")]
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use reqwest::{blocking::Client, header};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "gdal"))]
+use std::io::Write;
 #[cfg(any(test, feature = "gdal"))]
 use std::net::TcpListener;
 #[cfg(feature = "gdal")]
@@ -18,7 +20,7 @@ use std::sync::atomic::AtomicU64;
 use std::thread::JoinHandle;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -621,6 +623,7 @@ impl RangeSource {
             .max(self.metrics.cache_resident_bytes);
     }
     /// Inspect already-cached bytes at file offset 0 without issuing any I/O.
+    #[cfg(feature = "gdal")]
     pub(crate) fn cached_header_contains(&self, needle: &[u8], limit: usize) -> bool {
         if needle.is_empty() {
             return true;

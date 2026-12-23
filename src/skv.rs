@@ -483,6 +483,7 @@ fn decode_report_into(
 }
 // Retain the existing decoder for other platforms and a differential test control.
 #[cfg(test)]
+#[allow(dead_code)]
 fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     decode_miniz_into(input, expected, &mut output, cancel)?;
