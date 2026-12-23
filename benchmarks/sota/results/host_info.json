@@ -1,7 +1,7 @@
 {
   "schema": "skarve_sota_host_v1",
-  "recorded_utc": "2026-12-23T04:13:02.455563+00:00",
-  "skarve_git_sha": "aa8aadd0b5f2f9d059ed83f26ac7fd94ec146fd1",
+  "recorded_utc": "2026-12-23T09:58:46.229960+00:00",
+  "skarve_git_sha": "22d80f4911f2bf64190efa8b2aa5cd9b929383de",
   "skarve_git_dirty": false,
   "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
   "skarve_linked_gdal": "3.8.4",
@@ -23,7 +23,7 @@
     "system": "Linux",
     "release": "7.0.0-1020-azure",
     "machine": "x86_64",
-    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
     "logical_cpus": 4,
     "mem_total_gib": 15.61,
     "disk_free_gib": 79.49,
@@ -31,17 +31,17 @@
     "runner_arch": "X64",
     "image_os": "ubuntu24",
     "image_version": "20261129.29.1",
-    "github_run_id": "51243002369",
-    "github_run_url": "https://github.com/FlorentCf/skarve/actions/runs/51243002369",
+    "github_run_id": "51301916462",
+    "github_run_url": "https://github.com/FlorentCf/skarve/actions/runs/51301916462",
     "drop_caches_supported": true,
     "lscpu_summary": [
       "CPU(s):                                  4",
-      "Model name:                              AMD EPYC 7763 64-Core Processor",
+      "Model name:                              AMD EPYC 9V74 80-Core Processor",
       "Thread(s) per core:                      2",
       "Core(s) per socket:                      2",
       "Hypervisor vendor:                       Microsoft",
       "L1d cache:                               64 KiB (2 instances)",
-      "L2 cache:                                1 MiB (2 instances)",
+      "L2 cache:                                2 MiB (2 instances)",
       "L3 cache:                                32 MiB (1 instance)"
     ]
   },
@@ -51,6 +51,6 @@
     "MKL_NUM_THREADS": "1",
     "GDAL_NUM_THREADS": "1",
     "GDAL_CACHEMAX": "64 MiB",
-    "skarve_http_tuned_concurrency": 4
+    "skarve_http_tuned_concurrency": 8
   }
 }

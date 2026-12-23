@@ -14,12 +14,12 @@ built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder.
 ```toml
 # Your application's Cargo.toml
 [dependencies]
-skarve = "0.3.0"
+skarve = "0.4.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
 
-When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.3.0" }`.
+When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.4.0" }`.
 
 The **package name is `skarve`**. Its **library crate name is `raster_engine`**,
 retained for Rust and C ABI compatibility. Import the public branded types as
