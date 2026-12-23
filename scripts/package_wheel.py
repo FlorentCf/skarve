@@ -16,6 +16,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -62,6 +63,63 @@ def native_names() -> tuple[str, str, str]:
     return "libraster_engine.so", "raster-engine", "skarve"
 
 
+def parse_pe_imports(raw: bytes) -> list[str]:
+    """Parse Windows PE32/PE32+ IMAGE_DIRECTORY_ENTRY_IMPORT DLL names without dumpbin."""
+    if len(raw) < 0x40 or raw[:2] != b"MZ":
+        raise RuntimeError("Invalid Windows PE header (missing MZ signature)")
+    pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
+    if pe_off + 24 > len(raw) or raw[pe_off : pe_off + 4] != b"PE\x00\x00":
+        raise RuntimeError("Invalid Windows PE header (missing PE\\0\\0 signature)")
+    coff_off = pe_off + 4
+    _, num_sections, _, _, _, opt_size, _ = struct.unpack_from("<HHIIIHH", raw, coff_off)
+    opt_off = coff_off + 20
+    magic = struct.unpack_from("<H", raw, opt_off)[0]
+    if magic == 0x20B:
+        num_rva = struct.unpack_from("<I", raw, opt_off + 108)[0]
+        dd_off = opt_off + 112
+    elif magic == 0x10B:
+        num_rva = struct.unpack_from("<I", raw, opt_off + 92)[0]
+        dd_off = opt_off + 96
+    else:
+        raise RuntimeError(f"Unsupported PE optional header magic: 0x{magic:x}")
+
+    sec_off = opt_off + opt_size
+    sections: list[tuple[int, int, int, int]] = []
+    for idx in range(num_sections):
+        base = sec_off + idx * 40
+        vsize, vrva, raw_size, raw_ptr = struct.unpack_from("<IIII", raw, base + 8)
+        sections.append((vrva, max(vsize, raw_size), raw_size, raw_ptr))
+
+    def rva_to_off(rva: int) -> int | None:
+        for vrva, span, raw_size, raw_ptr in sections:
+            if vrva <= rva < vrva + span:
+                delta = rva - vrva
+                return (raw_ptr + delta) if delta < raw_size else None
+        return None
+
+    if num_rva < 2:
+        return []
+    imp_rva, _ = struct.unpack_from("<II", raw, dd_off + 8)
+    if imp_rva == 0:
+        return []
+    desc_off = rva_to_off(imp_rva)
+    if desc_off is None:
+        return []
+
+    dlls: list[str] = []
+    while desc_off + 20 <= len(raw):
+        orig_thunk, _, _, name_rva, first_thunk = struct.unpack_from("<IIIII", raw, desc_off)
+        if (orig_thunk | name_rva | first_thunk) == 0:
+            break
+        name_off = rva_to_off(name_rva)
+        if name_off is not None and name_off < len(raw):
+            end = raw.find(b"\x00", name_off)
+            if end != -1:
+                dlls.append(raw[name_off:end].decode("ascii", errors="replace"))
+        desc_off += 20
+    return dlls
+
+
 def inspect_dynamic_links(binary: Path) -> list[str]:
     """Return linked shared-library names and assert zero GDAL/PROJ/GEOS/libdeflate linkage."""
     linked: list[str] = []
@@ -88,10 +146,7 @@ def inspect_dynamic_links(binary: Path) -> list[str]:
                 if s.lower().endswith(".dll"):
                     linked.append(s)
         else:
-            raw = binary.read_bytes().lower()
-            for needle in FORBIDDEN_LINK_PATTERNS:
-                if f"{needle}".encode("ascii") + b".dll" in raw or b"lib" + f"{needle}".encode("ascii") in raw:
-                    raise RuntimeError(f"Forbidden DLL import matching '{needle}' detected in {binary.name}")
+            linked.extend(parse_pe_imports(binary.read_bytes()))
 
     for entry in linked:
         lower = Path(entry).name.lower()
@@ -230,7 +285,7 @@ def main() -> None:
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     lib_name, built_bin_name, cli_name = native_names()
 
-    with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
         cargo_target = args.target_dir.resolve() if args.target_dir else (work / "cargo-target")
         env = os.environ.copy()
