@@ -52,21 +52,21 @@ ENGINE_META: dict[str, dict] = {
         "color": "#0f766e",
     },
     "skarve-native-http-tuned": {
-        "label": "Skarve COG HTTP (Cold-Start Tuned, c=4)",
+        "label": "Skarve COG HTTP (Cold-Start Tuned, c=8)",
         "accuracy_class": "class1_exact_fractional",
         "preprocessed": False,
         "family": "skarve",
         "color": "#0284c7",
     },
     "skarve-skv-http": {
-        "label": "Skarve SKV HTTP (Summaries, c=4)",
+        "label": "Skarve SKV HTTP (Summaries, c=8)",
         "accuracy_class": "class1_exact_fractional",
         "preprocessed": True,
         "family": "skarve",
         "color": "#0d9488",
     },
     "skarve-skv-rowgroup-http": {
-        "label": "Skarve SKV Row-Group HTTP (c=4)",
+        "label": "Skarve SKV Row-Group HTTP (c=8)",
         "accuracy_class": "class1_exact_fractional",
         "preprocessed": True,
         "family": "skarve",
@@ -244,7 +244,7 @@ def run_engine(
         elif engine in ("skarve-native-http-default", "skarve-native-http-tuned"):
             cmd.extend(["--format", "geotiff"])
         if engine in ("skarve-native-http-tuned", "skarve-skv-http", "skarve-skv-rowgroup-http"):
-            cmd.extend(["--http-tuned", "--http-concurrency", "4"])
+            cmd.extend(["--http-tuned", "--http-concurrency", "8"])
         if return_rows:
             cmd.append("--return-rows")
         env = rt.skarve_env()

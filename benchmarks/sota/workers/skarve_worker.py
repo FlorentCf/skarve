@@ -112,6 +112,7 @@ def build_source_spec(args) -> dict:
             if args.format == "skv":
                 http_opts["cache_bytes"] = 8 << 20
                 http_opts["boundary_read_ahead"] = True
+                http_opts["fused_open"] = True
             else:
                 http_opts["cache_bytes"] = 16 << 20
                 http_opts["metadata_prefetch_bytes"] = 32768
@@ -148,7 +149,7 @@ def main() -> int:
     parser.add_argument("--format", default=None, choices=[None, "geotiff", "skv"])
     parser.add_argument("--use-summaries", default=None, choices=[None, "true", "false"])
     parser.add_argument("--http-tuned", action="store_true")
-    parser.add_argument("--http-concurrency", type=int, default=4)
+    parser.add_argument("--http-concurrency", type=int, default=8)
     parser.add_argument("--return-rows", action="store_true")
     args = parser.parse_args()
 

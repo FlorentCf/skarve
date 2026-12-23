@@ -149,6 +149,73 @@ impl SkvSource {
         Ok(ranges)
     }
 
+    /// Prefetch missing aligned directory blocks for a batch of already-required
+    /// record IDs using the existing bounded response cache and parallel HTTP pool.
+    /// Never fetches unselected raw payload bytes and never bypasses page checksums.
+    pub(super) fn prefetch_directory_for_records(
+        &self,
+        ids: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        check_cancel(cancel)?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let total_pages = self.header.pages()?;
+        let mut blocks: Vec<(u64, u64)> = Vec::new();
+        {
+            let state = self.state.borrow();
+            let Store::Remote(remote) = &state.store else {
+                return Ok(());
+            };
+            if remote.cache_byte_capacity() < PAGE + 128 {
+                return Ok(());
+            }
+            let cap = state.store.directory_range_pages();
+            if cap == 0 {
+                return Ok(());
+            }
+            let mut needed_firsts: Vec<usize> = Vec::new();
+            for &id in ids {
+                let page_id = id / RECORDS_PER_PAGE;
+                if page_id >= total_pages {
+                    continue;
+                }
+                if state.pages.iter().any(|(n, _)| *n == page_id) {
+                    continue;
+                }
+                let first = page_id / cap * cap;
+                needed_firsts.push(first);
+            }
+            if needed_firsts.is_empty() {
+                return Ok(());
+            }
+            needed_firsts.sort_unstable();
+            needed_firsts.dedup();
+            for first in needed_firsts {
+                let count = cap.min(total_pages - first);
+                let offset = BOOTSTRAP as u64 + first as u64 * PAGE as u64;
+                let length = (count * PAGE) as u64;
+                blocks.push((offset, length));
+            }
+        }
+        if blocks.len() < 2 {
+            return Ok(());
+        }
+        let mut state = self.state.borrow_mut();
+        let Store::Remote(remote) = &mut state.store else {
+            return Ok(());
+        };
+        let scratch = (8 << 20) - (256 << 10);
+        for chunk in blocks.chunks(128) {
+            if chunk.len() < 2 {
+                break;
+            }
+            let _ = remote.prefetch_exact_ranges(chunk, scratch, cancel)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_boundary_wave(
         &self,
         windows: &[[usize; 4]],
@@ -163,7 +230,7 @@ impl SkvSource {
                 Store::Remote(remote) if self.boundary_read_ahead => remote.cache_byte_capacity(),
                 _ => 0,
             };
-            if cache_capacity < 4096 || windows.len() < 2 || windows.len() > 64 {
+            if cache_capacity < 4096 || windows.len() < 2 || windows.len() > 256 {
                 return Ok(windows.len());
             }
             self.state.borrow_mut().metrics.boundary_prefetch_calls += 1;
@@ -172,8 +239,8 @@ impl SkvSource {
             // input/copies and the transport planner plus largest response. The
             // response-cache capacity remains in retained_memory_bound(), unchanged.
             const RESERVE: usize = 8 << 20;
-            const DESCRIPTORS: usize = 128 * std::mem::size_of::<Pending>()
-                + 256 * std::mem::size_of::<(u64, u64)>()
+            const DESCRIPTORS: usize = 256 * std::mem::size_of::<Pending>()
+                + 512 * std::mem::size_of::<(u64, u64)>()
                 + PAGE * 10
                 + 65_536;
             const _: () = assert!(DESCRIPTORS < 256 << 10);
@@ -198,6 +265,18 @@ impl SkvSource {
                 }
                 tiles.push(tile);
             }
+            // Prefetch all missing directory pages for the queued boundary tiles
+            // in one parallel/coalesced pass before scanning leaf descriptors.
+            {
+                let mut dir_ids = Vec::with_capacity(tiles.len().saturating_mul(bands.len()));
+                let total_bands = self.header.bands();
+                for &tile in &tiles {
+                    for &band in bands {
+                        dir_ids.push(tile * total_bands + self.mapping[band]);
+                    }
+                }
+                self.prefetch_directory_for_records(&dir_ids, cancel)?;
+            }
             let mut limit = self.state.borrow().store.raw_range_limit();
             if self.header.grouped() {
                 limit = limit.min(group::MAX_BYTES);
@@ -205,8 +284,8 @@ impl SkvSource {
             // Keep multi-leaf waves comfortably within the response cache so earlier
             // prefetched leaves in the wave are not evicted before consumption.
             let wave_byte_budget = (cache_capacity as u64).saturating_mul(3) / 4;
-            let mut demands: Vec<(u64, u64)> =
-                Vec::with_capacity((bands.len() * tiles.len()).min(128));
+            let mut raw_demands: Vec<(u64, u64)> =
+                Vec::with_capacity((bands.len() * tiles.len()).min(256));
             let mut covered = 0usize;
             let mut wave_bytes = 0u64;
             for &tile in &tiles {
@@ -214,18 +293,18 @@ impl SkvSource {
                 let mut add_count = 0usize;
                 let mut add_bytes = 0u64;
                 for &range in &tile_ranges {
-                    if !demands.contains(&range) {
+                    if !raw_demands.contains(&range) {
                         add_count += 1;
                         add_bytes = add_bytes.saturating_add(range.1).saturating_add(128);
                     }
                 }
                 if covered >= 2
-                    && (demands.len() + add_count > 128
+                    && (raw_demands.len() + add_count > 256
                         || wave_bytes.saturating_add(add_bytes) > wave_byte_budget)
                 {
                     break;
                 }
-                if demands.len() + add_count > 128 {
+                if raw_demands.len() + add_count > 256 {
                     ensure!(
                         covered == 0 && tiles.len() == 2,
                         "SKV boundary prefetch descriptor budget exceeded"
@@ -233,8 +312,8 @@ impl SkvSource {
                     break;
                 }
                 for range in tile_ranges {
-                    if !demands.contains(&range) {
-                        demands.push(range);
+                    if !raw_demands.contains(&range) {
+                        raw_demands.push(range);
                     }
                 }
                 wave_bytes = wave_bytes.saturating_add(add_bytes);
@@ -243,8 +322,42 @@ impl SkvSource {
             if covered < 2 {
                 return Ok(windows.len());
             }
-            demands.sort_unstable();
-            demands.dedup();
+            raw_demands.sort_unstable();
+            raw_demands.dedup();
+            // When >128 raw leaf ranges are queued (e.g. a large perimeter on fine
+            // 64x64 chunks), pre-merge strictly touching runs (zero gap bytes!) so
+            // the entire boundary fits in one <=128-demand prefetch_exact_ranges call.
+            let mut pre_merged_savings = 0usize;
+            let demands: Vec<(u64, u64)> = if raw_demands.len() > 128 {
+                let max_len = limit as u64;
+                let mut merged: Vec<(u64, u64)> = Vec::with_capacity(raw_demands.len());
+                for (off, len) in raw_demands {
+                    if let Some((prev_off, prev_len)) = merged.last_mut()
+                        && prev_off.checked_add(*prev_len) == Some(off)
+                        && prev_len.checked_add(len).is_some_and(|n| n <= max_len)
+                    {
+                        *prev_len += len;
+                        pre_merged_savings += 1;
+                    } else {
+                        merged.push((off, len));
+                    }
+                }
+                if merged.len() == 1 && merged[0].1 >= 2 {
+                    // Preserve >=2 touching pieces so serial concurrency=1 still admits it.
+                    let (off, len) = merged[0];
+                    let half = len / 2;
+                    merged.clear();
+                    merged.push((off, half));
+                    merged.push((off + half, len - half));
+                    pre_merged_savings = pre_merged_savings.saturating_sub(1);
+                }
+                if merged.len() > 128 {
+                    merged.truncate(128);
+                }
+                merged
+            } else {
+                raw_demands
+            };
             ensure!(
                 demands.len() <= 128,
                 "SKV boundary prefetch descriptor budget exceeded"
@@ -270,8 +383,13 @@ impl SkvSource {
             state.metrics.boundary_prefetch_plan_ms += prepared.planning_ms;
             state.metrics.boundary_prefetch_fetch_ms += prepared.fetch_ms;
             state.metrics.boundary_prefetch_admissions += usize::from(prepared.admitted);
-            state.metrics.boundary_prefetch_planned_request_savings +=
-                prepared.planned_request_savings;
+            state.metrics.boundary_prefetch_planned_request_savings += prepared
+                .planned_request_savings
+                + if prepared.admitted {
+                    pre_merged_savings
+                } else {
+                    0
+                };
             if prepared.admitted {
                 state.metrics.boundary_prefetch_scratch_bound_bytes = RESERVE;
                 state

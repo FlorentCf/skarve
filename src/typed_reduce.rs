@@ -583,6 +583,148 @@ unsafe fn reduce_f32_avx2_nomask<
     out
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn reduce_f32_avx2_masked<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    bytes: &[u8],
+    mask: &[u8],
+    nodata: Option<f32>,
+) -> SpanStats {
+    use std::arch::x86_64::*;
+
+    let n = bytes.len() / 4;
+    let mut sum_v = _mm256_setzero_pd();
+    let mut comp_v = _mm256_setzero_pd();
+    let mut min_v = _mm256_set1_pd(f64::INFINITY);
+    let mut max_v = _mm256_set1_pd(f64::NEG_INFINITY);
+    let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fff_ffff_ffff_ffffu64 as i64));
+    let pos_inf = _mm256_set1_pd(f64::INFINITY);
+    let zero_i = _mm256_setzero_si256();
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_pd(nodata.unwrap_or(0.0) as f64);
+
+    let mut count = 0usize;
+    let mut i = 0usize;
+    let base = bytes.as_ptr();
+    while i + 4 <= n {
+        let m4 = u32::from_le_bytes([mask[i], mask[i + 1], mask[i + 2], mask[i + 3]]);
+        if m4 == 0 {
+            i += 4;
+            continue;
+        }
+        let f4 = unsafe { _mm_loadu_ps(base.add(i * 4).cast()) };
+        let x = _mm256_cvtps_pd(f4);
+        let abs_x = _mm256_and_pd(x, abs_mask);
+        let mut valid = _mm256_cmp_pd(abs_x, pos_inf, _CMP_LT_OQ);
+        if has_nd {
+            let neq_nd = _mm256_cmp_pd(x, v_nd, _CMP_NEQ_OQ);
+            valid = _mm256_and_pd(valid, neq_nd);
+        }
+        let m_u64 = _mm256_cvtepu8_epi64(_mm_cvtsi32_si128(m4 as i32));
+        let m_nz = _mm256_castsi256_pd(_mm256_cmpgt_epi64(m_u64, zero_i));
+        valid = _mm256_and_pd(valid, m_nz);
+        let bits = _mm256_movemask_pd(valid) as u32;
+        if bits == 0xF {
+            count += 4;
+            if NEED_SUM {
+                let s = _mm256_add_pd(sum_v, x);
+                let v = _mm256_sub_pd(s, sum_v);
+                let err = _mm256_add_pd(
+                    _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
+                    _mm256_sub_pd(x, v),
+                );
+                sum_v = s;
+                comp_v = _mm256_add_pd(comp_v, err);
+            }
+            if NEED_MIN {
+                min_v = _mm256_min_pd(min_v, x);
+            }
+            if NEED_MAX {
+                max_v = _mm256_max_pd(max_v, x);
+            }
+        } else if bits != 0 {
+            count += bits.count_ones() as usize;
+            if NEED_SUM {
+                let vx = _mm256_and_pd(x, valid);
+                let s = _mm256_add_pd(sum_v, vx);
+                let v = _mm256_sub_pd(s, sum_v);
+                let err = _mm256_add_pd(
+                    _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
+                    _mm256_sub_pd(vx, v),
+                );
+                sum_v = s;
+                comp_v = _mm256_add_pd(comp_v, err);
+            }
+            if NEED_MIN {
+                let cand = _mm256_blendv_pd(min_v, x, valid);
+                min_v = _mm256_min_pd(min_v, cand);
+            }
+            if NEED_MAX {
+                let cand = _mm256_blendv_pd(max_v, x, valid);
+                max_v = _mm256_max_pd(max_v, cand);
+            }
+        }
+        i += 4;
+    }
+
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM {
+        let mut s_arr = [0.0f64; 4];
+        let mut c_arr = [0.0f64; 4];
+        unsafe {
+            _mm256_storeu_pd(s_arr.as_mut_ptr(), sum_v);
+            _mm256_storeu_pd(c_arr.as_mut_ptr(), comp_v);
+        }
+        for k in 0..4 {
+            out.sum.add(s_arr[k]);
+            out.sum.add(c_arr[k]);
+        }
+    }
+    if NEED_MIN {
+        let mut arr = [f64::INFINITY; 4];
+        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), min_v) };
+        for v in arr {
+            out.min = out.min.min(v);
+        }
+    }
+    if NEED_MAX {
+        let mut arr = [f64::NEG_INFINITY; 4];
+        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), max_v) };
+        for v in arr {
+            out.max = out.max.max(v);
+        }
+    }
+    while i < n {
+        if mask[i] != 0 {
+            let off = i * 4;
+            let v =
+                f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+            if v.is_finite() && nodata != Some(v) {
+                let vf = v as f64;
+                if NEED_SUM {
+                    out.sum.add(vf);
+                }
+                out.count += 1;
+                if NEED_MIN {
+                    out.min = out.min.min(vf);
+                }
+                if NEED_MAX {
+                    out.max = out.max.max(vf);
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 // ============================================================================
 // Portable fast unrolled kernels (used on ARM/NEON, non-AVX2, and all types)
 // ============================================================================
@@ -1021,7 +1163,12 @@ fn reduce_span_fast_dispatch<const NEED_SUM: bool, const NEED_MIN: bool, const N
                 let nd = exact_f32_nodata(view.nodata);
                 #[cfg(target_arch = "x86_64")]
                 {
-                    if mask.is_none() && is_x86_feature_detected!("avx2") {
+                    if is_x86_feature_detected!("avx2") {
+                        if let Some(m) = mask {
+                            return unsafe {
+                                reduce_f32_avx2_masked::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, m, nd)
+                            };
+                        }
                         return unsafe {
                             reduce_f32_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(slice, nd)
                         };
@@ -1454,6 +1601,41 @@ mod tests {
             f32_bytes.clone(),
             None,
             Some(-9999.0),
+            1.0,
+            0.0,
+            w,
+            h,
+            spans.clone(),
+            cells.clone(),
+            &["sum", "support", "mean", "min", "max"],
+        );
+        check_parity(
+            RawScalarType::Float32,
+            f32_bytes.clone(),
+            Some(mask.clone()),
+            Some(-9999.0),
+            1.0,
+            0.0,
+            w,
+            h,
+            spans.clone(),
+            cells.clone(),
+            &["sum", "support", "mean", "min", "max"],
+        );
+        let mixed_mask: Vec<u8> = (0..n)
+            .map(|i| match i % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 127,
+                3 => 128,
+                _ => 255,
+            })
+            .collect();
+        check_parity(
+            RawScalarType::Float32,
+            f32_bytes.clone(),
+            Some(mixed_mask),
+            None,
             1.0,
             0.0,
             w,

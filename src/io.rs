@@ -790,25 +790,36 @@ impl RangeSource {
             let wave = if concurrency > 1 && remaining >= 2 {
                 let max_k = concurrency.min(remaining);
                 (2..=max_k).rev().find_map(|k| {
-                    let batch = &planned[next..next + k];
                     let overhead = concurrent_control_bytes(k)
-                        .saturating_add(worker_identity_bytes.saturating_mul(2 * k));
-                    let charge = batch
-                        .iter()
-                        .try_fold(0usize, |sum, r| sum.checked_add(r.1 as usize))?
-                        .checked_add(overhead)?
+                        .saturating_add(worker_identity_bytes.saturating_mul(2 * k))
                         .checked_add(PREFETCH_CONTROL_BYTES)?;
-                    (charge <= scratch_limit).then_some((k, charge))
+                    if overhead > scratch_limit {
+                        return None;
+                    }
+                    let byte_cap = scratch_limit - overhead;
+                    let mut sum = 0usize;
+                    let mut span = 0usize;
+                    for &(_, len) in &planned[next..] {
+                        let Some(next_sum) = sum.checked_add(len as usize) else {
+                            break;
+                        };
+                        if next_sum > byte_cap {
+                            break;
+                        }
+                        sum = next_sum;
+                        span += 1;
+                    }
+                    (span >= k).then_some((k, span, sum + overhead))
                 })
             } else {
                 None
             };
-            if let Some((k, charge)) = wave {
-                let batch = &planned[next..next + k];
+            if let Some((k, span, charge)) = wave {
+                let batch = &planned[next..next + span];
                 let event_started = Instant::now();
                 self.metrics.parallel_scratch_bound_peak_bytes =
                     self.metrics.parallel_scratch_bound_peak_bytes.max(charge);
-                self.prefetch_parallel_batch(batch, cancel)?;
+                self.prefetch_parallel_sliding(batch, k, cancel)?;
                 for &(offset, length) in batch {
                     result.events.push((
                         offset,
@@ -817,7 +828,7 @@ impl RangeSource {
                         event_started.elapsed().as_secs_f64() * 1000.,
                     ));
                 }
-                next += k;
+                next += span;
             } else {
                 let (offset, length) = planned[next];
                 let event_started = Instant::now();
@@ -836,20 +847,26 @@ impl RangeSource {
     }
     #[cfg(test)]
     fn prefetch_parallel_pair(&mut self, ranges: &[(u64, u64)], cancel: &AtomicBool) -> Result<()> {
-        self.prefetch_parallel_batch(ranges, cancel)
+        self.prefetch_parallel_sliding(ranges, ranges.len(), cancel)
     }
     // Called only after the entire plan's request/download/cache reservation.
-    // Each worker owns response bytes and metrics; no source/cache/native handle
-    // is shared mutably. All workers join before any cache result is published.
-    fn prefetch_parallel_batch(
+    // Bounded worker threads pull ranges dynamically via an atomic cursor so fast
+    // responses never block behind slow tails; all workers join before any cache
+    // result is published in canonical `ranges` order.
+    fn prefetch_parallel_sliding(
         &mut self,
         ranges: &[(u64, u64)],
+        workers: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let (outcomes, mut failed) = thread::scope(|scope| {
+        use std::sync::atomic::AtomicUsize;
+        let worker_count = workers.clamp(1, ranges.len().max(1));
+        let cursor = AtomicUsize::new(0);
+        let aborted = AtomicBool::new(false);
+        let (worker_batches, mut failed) = thread::scope(|scope| {
             let mut failure = None;
-            let mut handles = Vec::with_capacity(ranges.len());
-            for &(offset, length) in ranges {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
                 let mut worker = Self {
                     client: self.client.clone(),
                     headers: self.headers.clone(),
@@ -866,44 +883,72 @@ impl RangeSource {
                     verified_query: false,
                     max_concurrency: 1,
                 };
+                let cursor_ref = &cursor;
+                let aborted_ref = &aborted;
                 let spawned = thread::Builder::new()
                     .name("skarve-range".into())
                     .stack_size(TRANSPORT_WORKER_STACK)
                     .spawn_scoped(scope, move || {
-                        let result = worker.read_uncached_range(offset, length, cancel);
-                        (offset, length, result, worker.metrics)
+                        let mut local = Vec::new();
+                        loop {
+                            if aborted_ref.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
+                            if idx >= ranges.len() {
+                                break;
+                            }
+                            let (offset, length) = ranges[idx];
+                            let result = worker.read_uncached_range(offset, length, cancel);
+                            let is_err = result.is_err();
+                            local.push((idx, offset, length, result));
+                            if is_err {
+                                aborted_ref.store(true, Ordering::Release);
+                                break;
+                            }
+                        }
+                        (local, worker.metrics)
                     });
                 match spawned {
                     Ok(handle) => handles.push(handle),
                     Err(e) => {
+                        aborted.store(true, Ordering::Release);
                         failure = Some(anyhow!("HTTP worker creation failed: {e}"));
                         break;
                     }
                 }
             }
-            let mut outcomes = Vec::with_capacity(handles.len());
+            let mut results = Vec::with_capacity(handles.len());
             for handle in handles {
                 match handle.join() {
-                    Ok(outcome) => outcomes.push(outcome),
+                    Ok(outcome) => results.push(outcome),
                     Err(_) => {
                         failure = Some(anyhow!("HTTP worker panicked"));
                     }
                 }
             }
-            (outcomes, failure)
+            (results, failure)
         });
-        for (_, _, result, metrics) in &outcomes {
+        let mut ordered: Vec<Option<(u64, u64, Vec<u8>)>> = vec![None; ranges.len()];
+        for (local, metrics) in worker_batches {
             self.metrics.requests += metrics.requests;
             self.metrics.get_requests += metrics.get_requests;
             self.metrics.received_bytes += metrics.received_bytes;
             self.metrics.accepted_bytes += metrics.accepted_bytes;
             self.metrics.failed_requests += metrics.failed_requests;
             self.metrics.request_ms += metrics.request_ms;
-            self.metrics.ranges.extend(metrics.ranges.iter().cloned());
-            self.metrics.cache_misses += 1;
-            self.logical_reads += 1;
-            if let Err(error) = result {
-                failed = Some(anyhow!("{error:#}"));
+            self.metrics.ranges.extend(metrics.ranges.into_iter());
+            for (idx, offset, length, result) in local {
+                self.metrics.cache_misses += 1;
+                self.logical_reads += 1;
+                match result {
+                    Ok(bytes) => ordered[idx] = Some((offset, length, bytes)),
+                    Err(error) => {
+                        if failed.is_none() {
+                            failed = Some(anyhow!("{error:#}"));
+                        }
+                    }
+                }
             }
         }
         if let Some(error) = failed
@@ -917,8 +962,8 @@ impl RangeSource {
         }
         self.metrics.parallel_batches += 1;
         self.metrics.parallel_requests += ranges.len() as u64;
-        for (offset, length, result, _) in outcomes {
-            let bytes = result.expect("all responses checked");
+        for slot in ordered {
+            let (offset, length, bytes) = slot.expect("all responses checked");
             let charge = bytes.len() + 128;
             while self.metrics.cache_resident_bytes + charge > self.cache_byte_capacity()
                 || self.cache.len() >= 2048

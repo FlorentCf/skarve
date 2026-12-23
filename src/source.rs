@@ -770,7 +770,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
                 || (remote
                     && spec.format == SourceFormat::Geotiff
                     && spec.http.cache_bytes <= 16 * 1024 * 1024))
-            && (!spec.http.fused_open || (remote && spec.format == SourceFormat::Geotiff)),
+            && (!spec.http.fused_open
+                || (remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Skv))),
         "source transport limits exceed supported budget"
     );
     ensure!(

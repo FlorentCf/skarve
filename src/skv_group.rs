@@ -171,35 +171,216 @@ pub(super) fn restore_member_window(
         "invalid SKV grouped restore destination"
     );
     let group_samples = cells * scalar * count;
+    let cols = x1 - x0;
+    let row_stride = width * count;
+    let mut planes = [[0u8; 256]; 8];
     for y in y0..y1 {
         check_cancel(cancel)?;
         let target = (ty + y - y0) * ow + tx;
         for plane in 0..scalar {
-            let input = (y * scalar + plane) * width * count + member;
+            let base = (y * scalar + plane) * row_stride;
+            let row_slice = &packed[base..base + x1 * count];
+            let pbuf = &mut planes[plane][..x1];
             if predicted {
-                let mut previous = 0u8;
-                // This prefix is required even when its cells are masked or
-                // lie outside the requested window. It operates only on bits.
-                for x in 0..x0 {
-                    previous = previous.wrapping_add(packed[input + x * count]);
-                }
-                for x in x0..x1 {
-                    previous = previous.wrapping_add(packed[input + x * count]);
-                    output.samples_le[(target + x - x0) * scalar + plane] = previous;
+                let mut acc = 0u8;
+                for (x, slot) in pbuf.iter_mut().enumerate() {
+                    acc = acc.wrapping_add(row_slice[x * count + member]);
+                    *slot = acc;
                 }
             } else {
                 for x in x0..x1 {
-                    output.samples_le[(target + x - x0) * scalar + plane] =
-                        packed[input + x * count];
+                    pbuf[x] = row_slice[x * count + member];
                 }
             }
         }
-        for x in x0..x1 {
-            output.mask[target + x - x0] = packed[group_samples + (y * width + x) * count + member];
+        let dst = &mut output.samples_le[target * scalar..(target + cols) * scalar];
+        match scalar {
+            1 => dst.copy_from_slice(&planes[0][x0..x1]),
+            2 => crate::io::geotiff_native::unshuffle_2_planes(
+                &planes[0][x0..x1],
+                &planes[1][x0..x1],
+                dst,
+            ),
+            4 => crate::io::geotiff_native::unshuffle_4_planes(
+                &planes[0][x0..x1],
+                &planes[1][x0..x1],
+                &planes[2][x0..x1],
+                &planes[3][x0..x1],
+                dst,
+            ),
+            _ => {
+                for x in 0..cols {
+                    let off = x * scalar;
+                    for plane in 0..scalar {
+                        dst[off + plane] = planes[plane][x0 + x];
+                    }
+                }
+            }
+        }
+        let mask_base = group_samples + y * row_stride;
+        let mask_slice = &packed[mask_base..mask_base + x1 * count];
+        let mask_dst = &mut output.mask[target..target + cols];
+        for (dx, slot) in mask_dst.iter_mut().enumerate() {
+            *slot = mask_slice[(x0 + dx) * count + member];
         }
     }
     check_cancel(cancel)?;
-    Ok((x1 - x0) * (y1 - y0) * (scalar + 1))
+    Ok(cols * (y1 - y0) * (scalar + 1))
+}
+
+/// Restore multiple (typically all) selected members of one `row_group_v1` packet
+/// in a single sequential pass over `packed`, vectorizing the inner `0..count`
+/// member prefix sum across bands and eliminating `count`-way cache thrashing.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn restore_group_windows_bulk(
+    packed: &[u8],
+    members: &[(usize, usize)], // (member_in_group, out_band_index)
+    count: usize,
+    width: usize,
+    height: usize,
+    scalar: usize,
+    predicted: bool,
+    region: CopyRegion,
+    outputs: &mut [RawBandWindow],
+    cancel: &AtomicBool,
+) -> Result<usize> {
+    check_cancel(cancel)?;
+    let (cells, band_bytes) = shape(width, height, scalar, count)?;
+    let [x0, y0, x1, y1] = region.source;
+    let [tx, ty] = region.target;
+    let [ow, oh] = region.output_shape;
+    ensure!(
+        !members.is_empty()
+            && packed.len() == band_bytes * count
+            && x0 < x1
+            && x1 <= width
+            && y0 < y1
+            && y1 <= height,
+        "invalid SKV grouped bulk restore region"
+    );
+    let output_cells = ow.checked_mul(oh).context("SKV restore output overflow")?;
+    ensure!(
+        ow > 0
+            && oh > 0
+            && tx.checked_add(x1 - x0).is_some_and(|v| v <= ow)
+            && ty.checked_add(y1 - y0).is_some_and(|v| v <= oh),
+        "invalid SKV grouped bulk restore destination"
+    );
+    for &(member, out_idx) in members {
+        ensure!(
+            member < count && out_idx < outputs.len(),
+            "invalid SKV grouped bulk member index"
+        );
+        let out = &outputs[out_idx];
+        ensure!(
+            output_cells.checked_mul(scalar) == Some(out.samples_le.len())
+                && output_cells == out.mask.len(),
+            "invalid SKV grouped bulk restore output length"
+        );
+    }
+
+    let group_samples = cells * scalar * count;
+    let cols = x1 - x0;
+    let row_stride = width * count;
+    // L1-resident scratch: [plane][x * count + m], at most 8 * 256 * 64 = 128 KiB
+    // (typically 4 * 128 * 20 = 10 KiB for 20-band F32 tiles).
+    let mut row_buf = vec![0u8; scalar * cols * count];
+    let mut plane_tmp = [[0u8; 256]; 4];
+    for y in y0..y1 {
+        check_cancel(cancel)?;
+        let target = (ty + y - y0) * ow + tx;
+        // Pass 1: linear sequential scan over `packed`, computing horizontal delta
+        // prefix sums across ALL `count` bands in parallel SIMD lanes.
+        for plane in 0..scalar {
+            let base = (y * scalar + plane) * row_stride;
+            let dst_plane = &mut row_buf[plane * cols * count..(plane + 1) * cols * count];
+            if predicted {
+                let mut acc = [0u8; 64];
+                let acc_slice = &mut acc[..count];
+                for x in 0..x0 {
+                    let src = &packed[base + x * count..base + (x + 1) * count];
+                    for m in 0..count {
+                        acc_slice[m] = acc_slice[m].wrapping_add(src[m]);
+                    }
+                }
+                for x in x0..x1 {
+                    let src = &packed[base + x * count..base + (x + 1) * count];
+                    let out_x = &mut dst_plane[(x - x0) * count..(x - x0 + 1) * count];
+                    for m in 0..count {
+                        let v = acc_slice[m].wrapping_add(src[m]);
+                        acc_slice[m] = v;
+                        out_x[m] = v;
+                    }
+                }
+            } else {
+                dst_plane.copy_from_slice(&packed[base + x0 * count..base + x1 * count]);
+            }
+        }
+        // Pass 2: transpose from L1-resident `row_buf` into each selected member's output.
+        let mask_base = group_samples + y * row_stride + x0 * count;
+        let mask_row = &packed[mask_base..mask_base + cols * count];
+        for &(member, out_idx) in members {
+            let out = &mut outputs[out_idx];
+            let dst = &mut out.samples_le[target * scalar..(target + cols) * scalar];
+            match scalar {
+                1 => {
+                    for x in 0..cols {
+                        dst[x] = row_buf[x * count + member];
+                    }
+                }
+                2 => {
+                    let p0_src = &row_buf[0..cols * count];
+                    let p1_src = &row_buf[cols * count..2 * cols * count];
+                    for x in 0..cols {
+                        plane_tmp[0][x] = p0_src[x * count + member];
+                        plane_tmp[1][x] = p1_src[x * count + member];
+                    }
+                    crate::io::geotiff_native::unshuffle_2_planes(
+                        &plane_tmp[0][..cols],
+                        &plane_tmp[1][..cols],
+                        dst,
+                    );
+                }
+                4 => {
+                    let stride = cols * count;
+                    let p0_src = &row_buf[0..stride];
+                    let p1_src = &row_buf[stride..2 * stride];
+                    let p2_src = &row_buf[2 * stride..3 * stride];
+                    let p3_src = &row_buf[3 * stride..4 * stride];
+                    for x in 0..cols {
+                        let idx = x * count + member;
+                        plane_tmp[0][x] = p0_src[idx];
+                        plane_tmp[1][x] = p1_src[idx];
+                        plane_tmp[2][x] = p2_src[idx];
+                        plane_tmp[3][x] = p3_src[idx];
+                    }
+                    crate::io::geotiff_native::unshuffle_4_planes(
+                        &plane_tmp[0][..cols],
+                        &plane_tmp[1][..cols],
+                        &plane_tmp[2][..cols],
+                        &plane_tmp[3][..cols],
+                        dst,
+                    );
+                }
+                _ => {
+                    let stride = cols * count;
+                    for x in 0..cols {
+                        let off = x * scalar;
+                        let idx = x * count + member;
+                        for plane in 0..scalar {
+                            dst[off + plane] = row_buf[plane * stride + idx];
+                        }
+                    }
+                }
+            }
+            let mask_dst = &mut out.mask[target..target + cols];
+            for x in 0..cols {
+                mask_dst[x] = mask_row[x * count + member];
+            }
+        }
+    }
+    check_cancel(cancel)?;
+    Ok(members.len() * cols * (y1 - y0) * (scalar + 1))
 }
 
 /// Restore one selected member row into bounded scratch, then normalize into
