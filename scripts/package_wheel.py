@@ -389,7 +389,12 @@ def main() -> None:
 
         if sys.platform == "win32":
             cli_archive = output / f"{cli_stem}.zip"
-            with zipfile.ZipFile(cli_archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            with zipfile.ZipFile(
+                cli_archive,
+                "w",
+                compression=zipfile.ZIP_DEFLATED,
+                strict_timestamps=False,
+            ) as zf:
                 for item in sorted(cli_stage.rglob("*")):
                     if item.is_file():
                         zf.write(item, item.relative_to(work).as_posix())
@@ -399,7 +404,7 @@ def main() -> None:
                 tf.add(cli_stage, arcname=cli_stem)
 
         # 3. Optional prebuilt Node.js tarball
-        npm = shutil.which("npm")
+        npm = shutil.which("npm.cmd" if sys.platform == "win32" else "npm") or shutil.which("npm")
         if not args.skip_node and npm:
             node_stage = work / "node"
             node_stage.mkdir()
