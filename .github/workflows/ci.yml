@@ -52,7 +52,7 @@ jobs:
           else
             python scripts/build.py --test
           fi
-      - name: Portable miniz_oxide deflate fallback check
+      - name: Portable SIMD zlib-rs deflate fallback check
         if: matrix.backend == 'native'
         run: |
           SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --lib skv --target-dir target/no-libdeflate

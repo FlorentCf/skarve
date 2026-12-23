@@ -1,6 +1,6 @@
 # Install Skarve
 
-Skarve **0.2.0** builds and runs on **Linux, macOS, and Windows** with **GDAL 3.8+** development headers and a pinned Rust toolchain ([`rust-toolchain.toml`](../rust-toolchain.toml)).
+Skarve **0.3.0** builds and runs on **Linux, macOS, and Windows** with **GDAL 3.8+** development headers and a pinned Rust toolchain ([`rust-toolchain.toml`](../rust-toolchain.toml)).
 
 - **Python (`skarve-engine`)**: Python 3.10+ (`import skarve`, plus installs the `skarve` CLI)
 - **Node.js / TypeScript (`@skarve/engine`)**: Node 20+ (default export and named `Skarve`/`RasterEngine` exports, bundled `.d.ts` types)
@@ -17,7 +17,7 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential pkg-config libgdal-dev gdal-data libdeflate-dev
 ```
-`libdeflate-dev` is optional and auto-detected on Linux to accelerate SKV deflate decoding; when absent, Skarve falls back cleanly to its built-in pure-Rust `miniz_oxide` decoder.
+`libdeflate-dev` is optional and auto-detected on Linux to accelerate GeoTIFF and SKV deflate decoding; when absent, Skarve falls back cleanly to its built-in pure-Rust SIMD `zlib-rs` decoder.
 
 ### macOS (Apple Silicon or Intel)
 ```sh
@@ -48,17 +48,17 @@ Also install the Rust toolchain via [rustup](https://rustup.rs/) (MSVC toolchain
 ```sh
 # Python + `skarve` CLI (use a fresh virtual environment)
 python3 -m venv .venv
-.venv/bin/python -m pip install skarve-engine==0.2.0
+.venv/bin/python -m pip install skarve-engine==0.3.0
 .venv/bin/skarve --version
 
 # Node.js / TypeScript
-npm install @skarve/engine@0.2.0
+npm install @skarve/engine@0.3.0
 
 # Rust CLI
-cargo install skarve --version 0.2.0 --locked
+cargo install skarve --version 0.3.0 --locked
 ```
 
-Rust library consumers add `skarve = "0.2.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
+Rust library consumers add `skarve = "0.3.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
 
 Normal source operations require neither NumPy nor rasterio. Python bulk typed-buffer operations additionally require NumPy; original source-window reads return Python `memoryview` objects without NumPy.
 

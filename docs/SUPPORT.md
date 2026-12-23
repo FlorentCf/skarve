@@ -3,8 +3,8 @@
 Skarve builds and runs on Linux, macOS, and Windows with GDAL 3.8+. Release
 artifact manifests record the actual linked runtime and hashes. Python uses
 ctypes; Node uses Koffi. GDAL remains an external prerequisite; Linux builds
-optionally accelerate SKV deflate via `libdeflate` and fall back cleanly to
-pure-Rust `miniz_oxide` elsewhere.
+optionally accelerate deflate via `libdeflate` and fall back cleanly to
+pure-Rust SIMD `zlib-rs` (`flate2`) elsewhere.
 
 | Area | Supported contract | Explicit boundary |
 |---|---|---|

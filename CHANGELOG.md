@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+**Hyper-Native GeoTIFF/COG Engine & Deterministic Multi-Core Release** — makes Skarve the fastest exact fractional-coverage zonal statistics engine directly on **plain, untouched GeoTIFF/COGs** (34/34 single-core workloads faster than or tied with the fastest Class 1 competitor including metered WAN HTTP and live AWS S3, plus 6/6 multi-core Category I wins up to **127.8×** on plain COGs and **168.1×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely oracle and across thread counts).
+
+### Pure-Rust GeoTIFF/COG engine, SIMD kernels & deterministic parallelism
+- **Pure-Rust zero-copy GeoTIFF/BigTIFF/COG reader (`src/geotiff_native.rs`)**: Reads local and remote tiled/stripped GeoTIFF/COGs directly in Rust without GDAL per-tile normalization copies. Supports DEFLATE (`libdeflate` on Linux + pure-Rust SIMD `zlib-rs` everywhere else), LZW (`weezl`), ZSTD (`ruzstd`), PackBits, and SSE2/SSSE3 vectorized TIFF Predictors 2 & 3 (`u8`/`u16`/`u32`/`f32` byte-plane unshuffle), with compact LRU decoded tile caching and recycled decode scratch.
+- **Direct typed AVX2 + portable SIMD reductions (`src/typed_reduce.rs`)**: Reduces raw `u8`/`i8`/`u16`/`i16`/`u32`/`i32`/`f32`/`f64` tiles directly into accumulators with exact `i128` integer accumulation and 4-lane branchless Knuth TwoSum compensated binary64 summation (`0.00e+00` error vs scalar oracle), powering both native GeoTIFF/COGs and SKV tiles (`src/skv.rs`, `src/stored_summary.rs`).
+- **Deterministic multi-core execution (`src/parallel.rs`, `SKARVE_THREADS`)**: Bounded worker pool respecting `SKARVE_THREADS` → `OMP_NUM_THREADS` → `GDAL_NUM_THREADS` → available CPUs with canonical tile merge ordering for bit-exact (`0.00e+00`) single-thread vs multi-thread parity.
+- **Geometry, scanline & batch throughput (`src/coverage.rs`, `src/hierarchy.rs`, `src/geometry.rs`, `src/batch.rs`)**:
+  - `IndexedRing` 32-vertex block-skipping scanlines, `O(log E)` `EdgeBox` quadtree pruning, and `O(1)` dense tile partitioning.
+  - Direct zero-DOM 2D WKB parser accepting both `{"type":"WKB","hex":...}` and compact `{"type":"WKB","base64":...}` envelopes (33% smaller wire payload across Python/Node bindings) with lazy rational fallback (`src/precise.rs`).
+  - Zero-recompile `rebucket_geometry` on `window_policy: "source_layout"` promotions, physical-tile-grouped multi-core batch reduction, and exact-capacity typed `ReadyRow::Numeric` buffering (`1,000 × 20` bands in a single slice inside `32 MiB`).
+- **Remote HTTP/S3 cold-start & multi-wave coalescing (`src/source.rs`, `src/source_adapter.rs`, `src/geotiff_native.rs`)**:
+  - Opt-in single-request `http.fused_open: true` fusing open metadata probe + prefix seed and skipping duplicate start-of-query `HEAD` while preserving `If-Match` strong `ETag` pinning and mandatory post-query `HEAD` verification.
+  - Expanded remote GeoTIFF `max_range_bytes` up to `8 MiB`, clipped overlapping COG leader/trailer edges for reliable 2-tile range coalescing, and switched multi-wave remote streaming to physical-offset-sorted cache-bounded prefetch-then-decode waves.
+- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51243002369)**: Archived `v0.2.0` under `benchmarks/sota/results/v0.2.0_50930714621/` (keeping `baseline_b4cc97f/` immutable) and added Category I multi-core scaling benchmarks + `C1-MT` dashboard filter.
+
 ## 0.2.0
 
 First cross-platform public release (**Linux, macOS, and Windows** with GDAL 3.8+) across **Rust**, **Python (`skarve-engine`)**, **Node.js / TypeScript (`@skarve/engine`)**, **CLI (`skarve` / `raster-engine`)**, and the **C ABI**.

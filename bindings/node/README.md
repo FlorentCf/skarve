@@ -1,12 +1,12 @@
 # Skarve for Node.js & TypeScript
 
-`@skarve/engine` (`0.2.0`) is a source-built Node.js / TypeScript package for
+`@skarve/engine` (`0.3.0`) is a source-built Node.js / TypeScript package for
 **Linux, macOS, and Windows** (`x64` / `arm64`, Node 20+). Installing the
 package compiles the included locked Rust core locally against your system's
 GDAL 3.8+ headers (see [prerequisites](https://github.com/FlorentCf/skarve/blob/main/docs/REGISTRY_PACKAGES.md)).
 
 ```sh
-npm install @skarve/engine@0.2.0
+npm install @skarve/engine@0.3.0
 ```
 
 > Do not pass `--ignore-scripts` when installing from npm: `install.mjs` compiles the native core library.
@@ -40,7 +40,7 @@ try {
 }
 ```
 
-- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, or raw 2D WKB `Uint8Array`/`Buffer`.
+- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, `{ type: 'WKB', base64 }`, or raw 2D WKB `Uint8Array`/`Buffer`.
 - **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to opt into GDAL/PROJ polygon reprojection.
 - **SKV snapshots**: `await source.compile('snapshot.skv')` creates a self-contained lossless snapshot with hierarchical summaries.
 - **Batching**: `for await (const page of engine.cleave(job, { maxRows: 128 }))` streams bounded multi-polygon / multi-slice pages.
