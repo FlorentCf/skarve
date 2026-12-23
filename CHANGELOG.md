@@ -25,6 +25,7 @@
 ### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `src/proj_native.rs`, `scripts/package_wheel.py`)
 - **Optional `gdal` Cargo feature (`default = ["gdal"]`) & pure-Rust `proj_native`**: `--no-default-features` (`SKARVE_LIBDEFLATE=0`) builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
 - **Cross-platform prebuilt wheel, Node prebuilt & standalone CLI builder (`scripts/package_wheel.py`, `.github/workflows/build-wheels.yml`)**: Builds and dynamically audits zero-GDAL wheels (`py3-none-*`), Node prebuilts, and standalone CLI archives across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), alongside `SKARVE_PURE_RUST=1` zero-GDAL source builds in `setup.py` and `install.mjs`.
+- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
 
 ## 0.4.0
 

@@ -1,0 +1,56 @@
+{
+  "schema": "skarve_sota_host_v1",
+  "recorded_utc": "2026-12-23T09:58:46.229960+00:00",
+  "skarve_git_sha": "22d80f4911f2bf64190efa8b2aa5cd9b929383de",
+  "skarve_git_dirty": false,
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "skarve_linked_gdal": "3.8.4",
+  "competitor_versions": {
+    "python": "3.12.16",
+    "gdal": "3.13.3",
+    "rasterio": "1.5.2",
+    "rasterio_gdal": "3.13.3",
+    "shapely": "2.2.0",
+    "geos": "3.14.1",
+    "numpy": "2.5.5",
+    "exactextract": "0.3.0",
+    "rasterstats": "0.23.0",
+    "pyproj": "3.8.0",
+    "r": "Rscript (R) version 4.6.2 (2026-10-29)",
+    "r_terra": "1.9.50"
+  },
+  "host": {
+    "system": "Linux",
+    "release": "7.0.0-1020-azure",
+    "machine": "x86_64",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "mem_total_gib": 15.61,
+    "disk_free_gib": 79.49,
+    "runner_os": "Linux",
+    "runner_arch": "X64",
+    "image_os": "ubuntu24",
+    "image_version": "20261129.29.1",
+    "github_run_id": "51301916462",
+    "github_run_url": "https://github.com/FlorentCf/skarve/actions/runs/51301916462",
+    "drop_caches_supported": true,
+    "lscpu_summary": [
+      "CPU(s):                                  4",
+      "Model name:                              AMD EPYC 9V74 80-Core Processor",
+      "Thread(s) per core:                      2",
+      "Core(s) per socket:                      2",
+      "Hypervisor vendor:                       Microsoft",
+      "L1d cache:                               64 KiB (2 instances)",
+      "L2 cache:                                2 MiB (2 instances)",
+      "L3 cache:                                32 MiB (1 instance)"
+    ]
+  },
+  "thread_policy": {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "GDAL_NUM_THREADS": "1",
+    "GDAL_CACHEMAX": "64 MiB",
+    "skarve_http_tuned_concurrency": 8
+  }
+}
