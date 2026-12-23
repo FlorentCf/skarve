@@ -1,18 +1,17 @@
 """Cells that GDAL calls NoData must be NoData for every Skarve reader."""
 
+import json
 from pathlib import Path
 import struct
-import sys
+import zlib
 
+from blake3 import blake3
 import numpy as np
 import pytest
 import rasterio
 from rasterio.transform import Affine
 
 from skarve import EngineError, Skarve
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from skv_corruption import change_metadata
 
 EDGE = 96
 CRS = "EPSG:32631"
@@ -59,19 +58,33 @@ def test_float32_nodata_matches_gdal(tmp_path, nodata):
             assert summary(array) == expected
 
 
+def with_nodata_bits(snapshot, bits):
+    """The snapshot with another NoData value in its header, as in docs/skv-format-v0.md."""
+    data, checksum = bytearray(snapshot), 16_384 - 32
+    length = struct.unpack_from("<I", data, 24)[0]
+    header = json.loads(zlib.decompress(data[64 : 64 + length]))
+    header["raw_metadata"]["bands"][0]["nodata_f64_bits"] = bits
+    text = json.dumps(header, separators=(",", ":")).encode()
+    packed = zlib.compress(text)
+    data[24:32] = struct.pack("<II", len(packed), len(text))
+    data[64:checksum] = packed.ljust(checksum - 64, b"\0")
+    data[checksum : checksum + 32] = blake3(bytes(data[:checksum])).digest()
+    return bytes(data)
+
+
 def test_a_snapshot_with_nodata_counted_as_data_is_refused(tmp_path):
     values = np.full((EDGE, EDGE), 7, dtype=np.float32)
     values[10:40, 10:40] = -9999.9
-    path, old = str(tmp_path / "a.skv"), str(tmp_path / "old.skv")
+    path = str(tmp_path / "a.skv")
     with Skarve() as sk:
         with sk.infuse_array(values, TRANSFORM, CRS, nodata=-9999.9) as array:
             array.compile(path)
         # Earlier versions recorded the NoData value without rounding it, and missed its cells.
-        for nodata, accepted in ((-9999.9, False), (1e39, True), (float("nan"), True), (None, True)):
+        cases = ((-9999.9, False), (1e39, True), (float("nan"), True), (None, True))
+        for i, (nodata, accepted) in enumerate(cases):
             bits = None if nodata is None else struct.unpack("<Q", struct.pack("<d", nodata))[0]
-            data = bytearray(Path(path).read_bytes())
-            change_metadata(data, lambda header: header["raw_metadata"]["bands"][0].update(nodata_f64_bits=bits))
-            Path(old).write_bytes(data)
+            old = str(tmp_path / f"{i}.skv")
+            Path(old).write_bytes(with_nodata_bits(Path(path).read_bytes(), bits))
             if accepted:
                 sk.infuse(old).close()
             else:
