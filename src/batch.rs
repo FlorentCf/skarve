@@ -1994,11 +1994,14 @@ impl Job {
             .to_hex()
             .to_string();
             let row = if self.spec.output_mode == OutputMode::Numeric {
-                let numeric: Vec<NumericBand> = accs
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, a)| a.finish_numeric(output_bands[i], cancel))
-                    .collect::<Result<_>>()?;
+                // Allocate an exact-capacity Vec<NumericBand> rather than collecting
+                // `accs.into_iter()` directly, because Rust's `InPlaceIterable`
+                // specialization would otherwise reuse the oversized `Vec<Acc>` buffer
+                // (size_of::<Acc>() >> size_of::<NumericBand>()) and retain ~11x slack.
+                let mut numeric = Vec::with_capacity(accs.len());
+                for (i, a) in accs.into_iter().enumerate() {
+                    numeric.push(a.finish_numeric(output_bands[i], cancel)?);
+                }
                 self.metrics.numeric_results_direct += numeric.len();
                 ReadyRow::Numeric(NumericRow {
                     result_id,
@@ -2873,6 +2876,36 @@ mod output_accounting_tests {
                 assert!(json_wire_bound(&row) >= actual);
                 assert!(output_charge(&row).unwrap() >= retained_json(&row) + 2 * actual + 256);
             }
+        }
+    }
+
+    #[test]
+    fn numeric_row_output_charge_matches_bounds() {
+        for nb in [1usize, 10, 20] {
+            let bands: Vec<NumericBand> = (0..nb)
+                .map(|i| NumericBand {
+                    band: i,
+                    fractional_sum: 1234.5,
+                    covered_cell_equivalents: 16.0,
+                    valid_cell_count: 16,
+                    coverage_weighted_mean: Some(77.15625),
+                    min: Some(1.0),
+                    max: Some(99.5),
+                })
+                .collect();
+            let row = ReadyRow::Numeric(NumericRow {
+                result_id: "a".repeat(64),
+                zone_id: "hex_0000".into(),
+                zone_version: "1".into(),
+                slice_id: "s0".into(),
+                bands,
+            });
+            let charge = row.output_charge().unwrap();
+            let actual = serde_json::to_vec(&row.into_value().unwrap())
+                .unwrap()
+                .len();
+            eprintln!("nb={nb}: charge={charge} actual_json={actual}");
+            assert!(charge >= 2 * actual + 256);
         }
     }
 }

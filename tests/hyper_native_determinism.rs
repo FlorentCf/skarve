@@ -338,7 +338,7 @@ fn native_geotiff_skv_and_batch_match_across_threads_and_codecs() {
 }
 
 #[test]
-fn round2_rebucket_and_589_zone_20_band_single_slice_batch() {
+fn round2_rebucket_and_1000_zone_20_band_single_slice_batch() {
     let dir = tempfile::tempdir().unwrap();
     let cancel = AtomicBool::new(false);
 
@@ -348,17 +348,17 @@ fn round2_rebucket_and_589_zone_20_band_single_slice_batch() {
     build_multi_band_f32_cog(&path, 20, "DEFLATE", "BAND");
     let spec: SourceSpec = serde_json::from_value(json!({"location": path})).unwrap();
 
-    // 589 zones (matching Belgian municipalities count) across the 640x640 raster.
-    let mut zones = Vec::with_capacity(589);
-    for i in 0..589usize {
-        let gx = (i % 25) as f64 * 24.0 + 5.25;
-        let gy = (i / 25) as f64 * 24.0 + 5.75;
+    // 1,000 zones (matching H3 hex_1000 batch) across the 640x640 raster.
+    let mut zones = Vec::with_capacity(1000);
+    for i in 0..1000usize {
+        let gx = (i % 32) as f64 * 19.0 + 4.25;
+        let gy = (i / 32) as f64 * 19.0 + 4.75;
         zones.push(json!({
-            "id": format!("muni_{i:04}"),
+            "id": format!("hex_{i:04}"),
             "version": "1",
             "geometry": {
                 "type": "Polygon",
-                "coordinates": [[[gx, gy], [gx + 21.5, gy], [gx + 21.5, gy + 20.25], [gx, gy + 20.25], [gx, gy]]]
+                "coordinates": [[[gx, gy], [gx + 16.5, gy], [gx + 16.5, gy + 15.25], [gx, gy + 15.25], [gx, gy]]]
             }
         }));
     }
@@ -386,15 +386,15 @@ fn round2_rebucket_and_589_zone_20_band_single_slice_batch() {
         .unwrap()
     };
 
-    // Single slice of 589 zones x 20 bands must fit cleanly inside 32 MiB output_bytes
+    // Single slice of 1,000 zones x 20 bands must fit cleanly inside 32 MiB output_bytes
     // and rebucket_geometry promotion must match fixed-edge batch bit-for-bit.
-    let mut job_promo = Job::new(make_job("source_layout"), None, 256 << 10, 768 << 20).unwrap();
+    let mut job_promo = Job::new(make_job("source_layout"), None, 512 << 10, 768 << 20).unwrap();
     let page_promo = job_promo
         .next(1024, |_| open_source(&spec, &cancel), &cancel)
         .unwrap();
     assert_eq!(page_promo["complete"], true);
     let rows_promo = page_promo["rows"].as_array().unwrap();
-    assert_eq!(rows_promo.len(), 589);
+    assert_eq!(rows_promo.len(), 1000);
     assert_eq!(rows_promo[0]["bands"].as_array().unwrap().len(), 20);
     assert_eq!(
         page_promo["metrics"]["window_policy_promotions"]
@@ -404,18 +404,18 @@ fn round2_rebucket_and_589_zone_20_band_single_slice_batch() {
         "expected source_layout promotion from 128 -> 256"
     );
 
-    let mut job_fixed = Job::new(make_job("fixed"), None, 256 << 10, 768 << 20).unwrap();
+    let mut job_fixed = Job::new(make_job("fixed"), None, 512 << 10, 768 << 20).unwrap();
     let page_fixed = job_fixed
         .next(1024, |_| open_source(&spec, &cancel), &cancel)
         .unwrap();
     let rows_fixed = page_fixed["rows"].as_array().unwrap();
-    assert_eq!(rows_fixed.len(), 589);
+    assert_eq!(rows_fixed.len(), 1000);
 
-    for i in [0, 17, 250, 588] {
+    for i in [0, 17, 500, 999] {
         assert_bands_close(
             &rows_promo[i],
             &rows_fixed[i],
-            &format!("589x20 rebucket vs fixed zone {i}"),
+            &format!("1000x20 rebucket vs fixed zone {i}"),
         );
     }
 }

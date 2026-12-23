@@ -2791,8 +2791,14 @@ impl WindowSource for NativeGeoTiff {
         let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
         let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
-        // Remote backend: prefetch all needed tile ranges in coalesced parallel waves upfront.
-        if matches!(self.backend, NativeBackend::Remote { .. }) {
+        // Remote backend: for Pixel-interleaved or weighted Band queries, prefetch upfront.
+        // Unweighted Band-planar remote queries execute in physical-offset-sorted cache-bounded
+        // prefetch-then-decode waves below so every wave fits inside RangeSource's cache without
+        // evictions and never falls back to sequential un-prefetched single-tile GETs.
+        let use_remote_band_waves = self.layout.planar == PlanarConfig::Band
+            && weight_band.is_none()
+            && self.remote_cache_wave_cap().is_some();
+        if matches!(self.backend, NativeBackend::Remote { .. }) && !use_remote_band_waves {
             let mut needed_chunks = Vec::with_capacity(tasks.len() * bands.len().max(1));
             for task in tasks {
                 match self.layout.planar {
@@ -2846,7 +2852,7 @@ impl WindowSource for NativeGeoTiff {
             } else {
                 Vec::new()
             };
-            let partial = parallel::map_indexed(effective_workers, total_jobs, cancel, |job| {
+            let run_job = |job: usize| -> Result<(usize, Acc, f64, f64, bool, bool, usize)> {
                 let task_idx = job / bands.len();
                 let band_pos = job % bands.len();
                 let task = &tasks[task_idx];
@@ -2956,7 +2962,65 @@ impl WindowSource for NativeGeoTiff {
                     agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 }
                 Ok((band_pos, acc, read_ms, agg_ms, hit, did_io, decoded_len))
-            })?;
+            };
+
+            let partial: Vec<(usize, Acc, f64, f64, bool, bool, usize)> =
+                if let Some(wave_cap) = self.remote_cache_wave_cap() {
+                    let mut slots: Vec<Option<(usize, Acc, f64, f64, bool, bool, usize)>> =
+                        (0..total_jobs).map(|_| None).collect();
+                    let mut uncached: Vec<(u64, usize, usize)> = Vec::with_capacity(total_jobs);
+                    for job in 0..total_jobs {
+                        if pre_cached.get(job).and_then(|o| o.as_ref()).is_some() {
+                            slots[job] = Some(run_job(job)?);
+                        } else {
+                            let task = &tasks[job / bands.len()];
+                            let phys_band = self.mapping[bands[job % bands.len()]];
+                            let cidx = self.layout.tile_index(phys_band, task.tile_y, task.tile_x);
+                            uncached.push((self.layout.tile_offsets[cidx], cidx, job));
+                        }
+                    }
+                    uncached.sort_unstable_by_key(|&(off, cidx, job)| (off, cidx, job));
+                    let mut wave_cidxs = Vec::new();
+                    let mut pos = 0usize;
+                    while pos < uncached.len() {
+                        check_cancel(cancel)?;
+                        wave_cidxs.clear();
+                        let mut end = pos;
+                        let mut bytes = 0usize;
+                        let mut last_cidx = usize::MAX;
+                        while end < uncached.len() && wave_cidxs.len() < 128 {
+                            let cidx = uncached[end].1;
+                            if cidx != last_cidx {
+                                let enc = (self.layout.tile_byte_counts[cidx] as usize)
+                                    .saturating_add(128);
+                                if end > pos && bytes.saturating_add(enc) > wave_cap {
+                                    break;
+                                }
+                                bytes = bytes.saturating_add(enc);
+                                wave_cidxs.push(cidx);
+                                last_cidx = cidx;
+                            }
+                            end += 1;
+                        }
+                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        let wave = &uncached[pos..end];
+                        let wave_out =
+                            parallel::map_indexed(effective_workers, wave.len(), cancel, |wi| {
+                                let job = wave[wi].2;
+                                Ok((job, run_job(job)?))
+                            })?;
+                        for (job, item) in wave_out {
+                            slots[job] = Some(item);
+                        }
+                        pos = end;
+                    }
+                    slots
+                        .into_iter()
+                        .map(|o| o.expect("all jobs completed"))
+                        .collect()
+                } else {
+                    parallel::map_indexed(effective_workers, total_jobs, cancel, run_job)?
+                };
 
             let mut accumulators: Vec<Acc> = bands
                 .iter()

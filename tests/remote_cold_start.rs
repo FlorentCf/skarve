@@ -829,3 +829,66 @@ fn fused_open_eliminates_open_and_initial_head_while_verifying_final_etag() {
     .unwrap();
     assert_eq!(q3["ok"], false, "mutated ETag must fail closed: {q3}");
 }
+
+#[test]
+fn remote_streaming_multi_wave_prefetch_covers_all_tiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multiwave_band.tif");
+    // 512x512, 4 bands, 128x128 tiles = 64 tiles total (~1.5 MiB compressed/uncompressed)
+    // With cache_bytes = 256 KiB (wave_cap = 192 KiB), query spans multiple waves!
+    make_band_tiled_tiff(&path, 512, 512, 4, 128);
+    let raw = fs::read(&path).unwrap();
+    let srv = MockRangeServer::start(raw, false);
+    let cancel = AtomicBool::new(false);
+
+    let spec = json!({
+        "location": format!("http://127.0.0.1:{}/multiwave_band.tif", srv.port),
+        "format": "geotiff",
+        "http": {
+            "allow_http": true,
+            "cache_bytes": 256 << 10,
+            "metadata_prefetch_bytes": 16384,
+            "max_range_bytes": 4 << 20,
+            "max_concurrency": 4,
+            "fused_open": true
+        }
+    });
+    let poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[10.5, 10.5], [500.25, 10.5], [500.25, 500.25], [10.5, 500.25], [10.5, 10.5]]]
+    });
+    let mut session = Session::default();
+    let open_resp: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({"op": "register_source", "id": "mw", "spec": spec}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_resp["ok"], true, "{open_resp}");
+    let _ = srv.drain();
+
+    let q1: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({
+            "op": "measure_source",
+            "source": "mw",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(q1["ok"], true, "{q1}");
+    let reqs = srv.drain();
+    let gets = reqs.iter().filter(|r| r.method == "GET").count();
+    let heads = reqs.iter().filter(|r| r.method == "HEAD").count();
+    // 64 physical tiles coalesced across multiple cache-bounded waves must take far fewer
+    // than 64 single-tile GETs (typically ~6-12 coalesced GETs) and exactly 1 final HEAD!
+    assert!(
+        gets <= 20,
+        "multi-wave prefetch should coalesce all 64 tiles across waves, got {gets} GETs"
+    );
+    assert_eq!(heads, 1, "expected exactly 1 final HEAD after fused_open");
+}
