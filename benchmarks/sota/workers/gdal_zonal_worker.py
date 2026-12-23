@@ -193,15 +193,16 @@ def main() -> int:
 
     from osgeo import gdal
 
+    gdal_threads = os.environ.get("GDAL_NUM_THREADS", "1")
     gdal.UseExceptions()
     gdal.SetConfigOption("GDAL_CACHEMAX", "64")
-    gdal.SetConfigOption("GDAL_NUM_THREADS", "1")
+    gdal.SetConfigOption("GDAL_NUM_THREADS", gdal_threads)
     gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
     gdal.SetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif,.TIF")
     gdal.SetConfigOption("VSI_CACHE", "TRUE")
 
     os.environ["GDAL_CACHEMAX"] = "64"
-    os.environ["GDAL_NUM_THREADS"] = "1"
+    os.environ["GDAL_NUM_THREADS"] = gdal_threads
     os.environ["GDAL_DISABLE_READDIR_ON_OPEN"] = "EMPTY_DIR"
     os.environ["CPL_VSIL_CURL_ALLOWED_EXTENSIONS"] = ".tif,.TIF"
     os.environ["VSI_CACHE"] = "TRUE"

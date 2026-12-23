@@ -100,6 +100,27 @@ ENGINE_META: dict[str, dict] = {
         "family": "gdal",
         "color": "#6d28d9",
     },
+    "skarve-native-mt": {
+        "label": "Skarve Native (COG/TIFF, Multi-Core)",
+        "accuracy_class": "class1_multicore",
+        "preprocessed": False,
+        "family": "skarve",
+        "color": "#047857",
+    },
+    "skarve-skv-mt": {
+        "label": "Skarve SKV (Summaries, Multi-Core)",
+        "accuracy_class": "class1_multicore",
+        "preprocessed": True,
+        "family": "skarve",
+        "color": "#059669",
+    },
+    "gdal-zonal-frac-mt": {
+        "label": "GDAL 3.12+ zonal-stats (frac, Multi-Core)",
+        "accuracy_class": "class1_multicore",
+        "preprocessed": False,
+        "family": "gdal",
+        "color": "#5b21b6",
+    },
     "terra-exact": {
         "label": "R terra (exact=TRUE)",
         "accuracy_class": "class1_exact_fractional",
@@ -216,7 +237,7 @@ def run_engine(
             "--stat-profile", stat_profile,
             "--bands", bands,
         ]
-        if engine in ("skarve-skv", "skarve-skv-rowgroup", "skarve-skv-http", "skarve-skv-rowgroup-http"):
+        if engine in ("skarve-skv", "skarve-skv-mt", "skarve-skv-rowgroup", "skarve-skv-http", "skarve-skv-rowgroup-http"):
             cmd.extend(["--format", "skv", "--use-summaries", "true"])
         elif engine == "skarve-skv-nosum":
             cmd.extend(["--format", "skv", "--use-summaries", "false"])
@@ -227,6 +248,8 @@ def run_engine(
         if return_rows:
             cmd.append("--return-rows")
         env = rt.skarve_env()
+        if engine.endswith("-mt"):
+            env["SKARVE_THREADS"] = str(os.cpu_count() or 4)
     elif engine.startswith("exactextract-"):
         strategy = "feature-sequential" if engine.endswith("feature") else "raster-sequential"
         cmd = [
@@ -249,6 +272,8 @@ def run_engine(
             pixels, strategy = "default", "feature"
         elif engine == "gdal-zonal-frac-raster":
             pixels, strategy = "fractional", "raster"
+        elif engine == "gdal-zonal-frac-mt":
+            pixels, strategy = "fractional", "raster" if mode == "batch" else "feature"
         else:
             pixels, strategy = "fractional", "feature"
         cmd = [
@@ -271,6 +296,9 @@ def run_engine(
         if return_rows:
             cmd.append("--return-rows")
         env = rt.competitor_env()
+        if engine == "gdal-zonal-frac-mt":
+            env["GDAL_NUM_THREADS"] = "ALL_CPUS"
+            env["OMP_NUM_THREADS"] = str(os.cpu_count() or 4)
     elif engine in ("rasterstats-center", "rasterio-mask"):
         cmd = [
             rt.competitor_python,

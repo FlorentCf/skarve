@@ -119,7 +119,9 @@ def main() -> int:
     if args.use_summaries is not None:
         args.use_summaries = args.use_summaries == "true"
 
-    from skarve import Skarve
+    from skarve import Skarve, load_library
+
+    load_library()
 
     zones = load_zones(args.zones_geojson)
     bands = None if args.bands == "all" else [int(x) for x in args.bands.split(",") if x.strip()]

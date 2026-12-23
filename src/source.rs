@@ -414,6 +414,113 @@ pub trait WindowSource {
     ) -> Result<()> {
         Ok(())
     }
+    /// Physical native tile dimensions `(tile_w, tile_h)` when the source supports
+    /// direct zero-copy typed tile execution via `reduce_native_tiles` / `visit_native_tile`.
+    fn native_tile_grid(&self) -> Option<(usize, usize)> {
+        None
+    }
+    /// Optional direct zero-copy typed reduction over physical-tile tasks aligned
+    /// to `native_tile_grid()`. Preserves exact numerical semantics, immutability,
+    /// memory bounds, and deterministic merge order across `threads`.
+    #[allow(clippy::too_many_arguments)]
+    fn reduce_native_tiles(
+        &self,
+        _tasks: &[NativeTileTask],
+        _bands: &[usize],
+        _weight_band: Option<usize>,
+        _options: &crate::aggregate::Options,
+        _max_bytes: usize,
+        _cache_budget_bytes: usize,
+        _threads: usize,
+        _cancel: &AtomicBool,
+    ) -> Result<Option<NativeTileReduction>> {
+        Ok(None)
+    }
+    /// Optional borrowed zero-copy callback over a single physical tile's decoded
+    /// typed band views for shared-scan multi-zone batch execution.
+    #[allow(clippy::too_many_arguments)]
+    fn visit_native_tile(
+        &self,
+        _tile_y: usize,
+        _tile_x: usize,
+        _bands: &[usize],
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+        _visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        Ok(None)
+    }
+    /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
+    /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
+    /// across `threads` in bounded waves, and merges into `accumulators` in exact
+    /// canonical order for bit-for-bit determinism across thread counts.
+    #[allow(clippy::too_many_arguments)]
+    fn reduce_native_batch_tiles(
+        &self,
+        _tiles: &[NativeBatchTile<'_>],
+        _bands: &[usize],
+        _band_offset: usize,
+        _options: &crate::aggregate::Options,
+        _max_bytes: usize,
+        _threads: usize,
+        _accumulators: &mut [Vec<crate::aggregate::Acc>],
+        _cancel: &AtomicBool,
+    ) -> Result<Option<NativeBatchReduction>> {
+        Ok(None)
+    }
+}
+
+/// One physical-tile coverage selection aligned to `WindowSource::native_tile_grid()`.
+pub struct NativeTileTask {
+    pub tile_y: usize,
+    pub tile_x: usize,
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+    pub spans: Vec<crate::coverage::Span>,
+    pub cells: Vec<crate::coverage::Cell>,
+}
+
+/// Output of direct zero-copy typed native-tile reduction.
+pub struct NativeTileReduction {
+    pub(crate) accumulators: Vec<crate::aggregate::Acc>,
+    pub tiles_read: usize,
+    pub cache_hits: usize,
+    pub cache_misses: usize,
+    pub decoded_bytes: u64,
+    pub raster_io_calls: usize,
+    pub read_decode_ms: f64,
+    pub aggregation_ms: f64,
+    pub max_tile_resident_bytes: usize,
+}
+
+/// Borrowed per-zone spans and boundary cells within one batch window.
+pub struct NativeBatchSelection<'a> {
+    pub zone: usize,
+    pub spans: &'a [crate::coverage::Span],
+    pub cells: &'a [crate::coverage::Cell],
+}
+
+/// One batch window contained inside a single physical source tile `(phys_tile_y, phys_tile_x)`
+/// at sub-window offset `(local_y, local_x)`.
+pub struct NativeBatchTile<'a> {
+    pub phys_tile_y: usize,
+    pub phys_tile_x: usize,
+    pub local_y: usize,
+    pub local_x: usize,
+    pub width: usize,
+    pub height: usize,
+    pub selections: Vec<NativeBatchSelection<'a>>,
+}
+
+/// Timing and I/O receipt for `WindowSource::reduce_native_batch_tiles`.
+#[derive(Default)]
+pub struct NativeBatchReduction {
+    pub raster_io_calls: usize,
+    pub read_decode_ms: f64,
+    pub reduction_ms: f64,
+    pub raw_band_cell_visits: u64,
 }
 
 /// Physical-window policy receipt. Incidents count native data-block/window

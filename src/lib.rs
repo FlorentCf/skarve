@@ -30,6 +30,7 @@ pub mod io;
 pub mod joint_plan;
 pub mod model;
 pub mod ordered_source;
+pub mod parallel;
 pub mod persistent;
 mod precise;
 mod range_schedule;
@@ -44,6 +45,7 @@ pub mod spherical;
 pub mod stored_summary;
 pub mod streaming;
 pub mod tile_cache;
+pub(crate) mod typed_reduce;
 
 use std::{
     ffi::{CStr, CString, c_char},
