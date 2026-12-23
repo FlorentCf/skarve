@@ -1,11 +1,71 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "e3dfcc97cc7c1c06dc9f2d7393bf728e023fb6e15409e0e9d227a62b82e5b51d",
-  "node_lock_sha256": "e706a609767aa272511019a255a9db1a2177309deda8dbb6f29948d984f1eb69",
+  "cargo_lock_sha256": "d9ae06865dc33d023776fec3edbfbfea10ec2794147128ffb6cc48dfd1fe6e3c",
+  "node_lock_sha256": "01d2f2dece906622a5d5bc141d76577a106f3f57748b6575791c8ed3a2f33605",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
   "packages": [
+    {
+      "ecosystem": "C++",
+      "name": "exactextract",
+      "version": "0.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Pinned unmodified upstream core statically linked only when feature exactextract is enabled; system GEOS remains external.",
+      "repository": "https://github.com/isciences/exactextract",
+      "notices": [
+        {
+          "path": "third_party/notices/cpp/exactextract-0.3.0/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Node",
+      "name": "@koromix/koffi-linux-x64",
+      "version": "3.2.1",
+      "license_expression": "MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "bundled third-party FFI runtime",
+      "notices": [
+        {
+          "path": "third_party/notices/node/koffi/LICENSE.txt",
+          "sha256": "22bcbbbacd739b026a8dc484f62a31484ce4c4e31f3408b60b29b4e41d62b290",
+          "coverage": "Koffi root MIT notice covers platform package; same pinned version"
+        }
+      ],
+      "notice_coverage": "root and nested vendor notices"
+    },
+    {
+      "ecosystem": "Node",
+      "name": "koffi",
+      "version": "3.2.1",
+      "license_expression": "MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "bundled third-party FFI runtime",
+      "notices": [
+        {
+          "path": "third_party/notices/node/koffi/LICENSE.txt",
+          "sha256": "22bcbbbacd739b026a8dc484f62a31484ce4c4e31f3408b60b29b4e41d62b290"
+        },
+        {
+          "path": "third_party/notices/node/koffi/vendor/node-addon-api/LICENSE.md",
+          "sha256": "89024017b88a9f2b763f79b941a4f2db3b4428edfcacdc0b23866b2da633ad0c"
+        },
+        {
+          "path": "third_party/notices/node/koffi/vendor/node-api-headers/LICENSE",
+          "sha256": "a553508f516031c91f3af1148d44970cb81bbae6c4f091be6835d39cc252238c"
+        }
+      ],
+      "notice_coverage": "root and nested vendor notices"
+    },
     {
       "ecosystem": "Rust",
       "name": "adler2",
@@ -451,6 +511,69 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "crossbeam-deque",
+      "version": "0.8.8",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/crossbeam-rs/crossbeam",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/crossbeam-deque-0.8.8/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/crossbeam-deque-0.8.8/LICENSE-MIT",
+          "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "crossbeam-epoch",
+      "version": "0.9.21",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/crossbeam-rs/crossbeam",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/crossbeam-epoch-0.9.21/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/crossbeam-epoch-0.9.21/LICENSE-MIT",
+          "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "crossbeam-utils",
+      "version": "0.8.23",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/crossbeam-rs/crossbeam",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/crossbeam-utils-0.8.23/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/crossbeam-utils-0.8.23/LICENSE-MIT",
+          "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "crypto-common",
       "version": "0.1.7",
       "license_expression": "MIT OR Apache-2.0",
@@ -509,6 +632,27 @@
         {
           "path": "third_party/notices/rust/displaydoc-0.2.7/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "either",
+      "version": "1.19.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rayon-rs/either",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/either-1.19.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/either-1.19.0/LICENSE-MIT",
+          "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
         }
       ]
     },
@@ -592,6 +736,27 @@
         },
         {
           "path": "third_party/notices/rust/flate2-1.1.10/LICENSE-MIT",
+          "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "flate2",
+      "version": "1.1.11",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-lang/flate2-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/flate2-1.1.11/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/flate2-1.1.11/LICENSE-MIT",
           "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
         }
       ]
@@ -1947,6 +2112,48 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "rayon",
+      "version": "1.12.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rayon-rs/rayon",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rayon-1.12.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/rayon-1.12.0/LICENSE-MIT",
+          "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "rayon-core",
+      "version": "1.13.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rayon-rs/rayon",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rayon-core-1.13.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/rayon-core-1.13.0/LICENSE-MIT",
+          "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "reqwest",
       "version": "0.12.28",
       "license_expression": "MIT OR Apache-2.0",
@@ -2155,6 +2362,23 @@
         {
           "path": "third_party/notices/rust/rustls-webpki-0.103.15/LICENSE",
           "sha256": "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "ruzstd",
+      "version": "0.9.1",
+      "license_expression": "MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/KillingSpark/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/ruzstd-0.9.1/LICENSE",
+          "sha256": "d715eb0d9cfe1cc0cc22577e387436aa568b31ca272a7c837004dc0cdde925b5"
         }
       ]
     },
@@ -2851,6 +3075,23 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "twox-hash",
+      "version": "2.1.5",
+      "license_expression": "MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/shepmaster/twox-hash",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/twox-hash-2.1.5/LICENSE.txt",
+          "sha256": "f59bcb1c02654665f78a5f290bae76b6358137675f6459f51e6d474a4623d8ea"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "typenum",
       "version": "1.20.1",
       "license_expression": "MIT OR Apache-2.0",
@@ -3015,6 +3256,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "weezl",
+      "version": "0.2.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/image-rs/weezl",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/weezl-0.2.1/LICENSE-APACHE",
+          "sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+        },
+        {
+          "path": "third_party/notices/rust/weezl-0.2.1/LICENSE-MIT",
+          "sha256": "573f5227db835cd30bbdd3aed3f82615f80119a4d5c82b4daf642dbfe2b6afde"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "writeable",
       "version": "0.6.4",
       "license_expression": "Unicode-3.0",
@@ -3172,6 +3434,23 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "zlib-rs",
+      "version": "0.6.10",
+      "license_expression": "Zlib",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/trifectatechfoundation/zlib-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zlib-rs-0.6.10/LICENSE",
+          "sha256": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "zmij",
       "version": "1.0.23",
       "license_expression": "MIT",
@@ -3184,66 +3463,6 @@
         {
           "path": "third_party/notices/rust/zmij-1.0.23/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Node",
-      "name": "koffi",
-      "version": "3.2.1",
-      "license_expression": "MIT",
-      "scopes": [
-        "runtime"
-      ],
-      "relationship": "bundled third-party FFI runtime",
-      "notices": [
-        {
-          "path": "third_party/notices/node/koffi/LICENSE.txt",
-          "sha256": "22bcbbbacd739b026a8dc484f62a31484ce4c4e31f3408b60b29b4e41d62b290"
-        },
-        {
-          "path": "third_party/notices/node/koffi/vendor/node-addon-api/LICENSE.md",
-          "sha256": "89024017b88a9f2b763f79b941a4f2db3b4428edfcacdc0b23866b2da633ad0c"
-        },
-        {
-          "path": "third_party/notices/node/koffi/vendor/node-api-headers/LICENSE",
-          "sha256": "a553508f516031c91f3af1148d44970cb81bbae6c4f091be6835d39cc252238c"
-        }
-      ],
-      "notice_coverage": "root and nested vendor notices"
-    },
-    {
-      "ecosystem": "Node",
-      "name": "@koromix/koffi-linux-x64",
-      "version": "3.2.1",
-      "license_expression": "MIT",
-      "scopes": [
-        "runtime"
-      ],
-      "relationship": "bundled third-party FFI runtime",
-      "notices": [
-        {
-          "path": "third_party/notices/node/koffi/LICENSE.txt",
-          "sha256": "22bcbbbacd739b026a8dc484f62a31484ce4c4e31f3408b60b29b4e41d62b290",
-          "coverage": "Koffi root MIT notice covers platform package; same pinned version"
-        }
-      ],
-      "notice_coverage": "root and nested vendor notices"
-    },
-    {
-      "ecosystem": "C++",
-      "name": "exactextract",
-      "version": "0.3.0",
-      "license_expression": "Apache-2.0",
-      "scopes": [
-        "optional runtime"
-      ],
-      "relationship": "Pinned unmodified upstream core statically linked only when feature exactextract is enabled; system GEOS remains external.",
-      "repository": "https://github.com/isciences/exactextract",
-      "notices": [
-        {
-          "path": "third_party/notices/cpp/exactextract-0.3.0/LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
         }
       ]
     }

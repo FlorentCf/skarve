@@ -323,7 +323,9 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
             ]
         else:
             eng_specs = [
+                ("skarve-native-mt", rmeta["path"], 1e-12, 1e-12),
                 ("skarve-skv", skv_path, 1e-8, 1e-9),
+                ("skarve-skv-mt", skv_path, 1e-12, 1e-12),
                 ("skarve-skv-nosum", skv_path, 1e-8, 1e-9),
                 ("exactextract-feature", rmeta["path"], 1e-3, 1e-4),
                 ("gdal-zonal-frac-feature", rmeta["path"], 1e-3, 1e-4),

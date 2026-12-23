@@ -7,6 +7,7 @@ JSON registration and serialization/copy costs remain explicit.
 from __future__ import annotations
 
 import asyncio
+import base64
 import ctypes
 import json
 import os
@@ -47,19 +48,35 @@ def resolve_library(library=None):
     raise EngineError("Skarve native core was not found. Build or install the native package. " + RUNTIME_HELP)
 
 
+_LOADED_LIBS: dict[str, ctypes.CDLL] = {}
+_LOADED_LIBS_LOCK = threading.Lock()
+
+
 def load_library(library=None):
     path = resolve_library(library)
-    try:
-        return ctypes.CDLL(str(path))
-    except OSError as error:
-        if sys.platform == "win32":
-            # Python 3.8+ restricts default DLL search on Windows and excludes PATH;
-            # retry with standard search so GDAL runtime DLLs on PATH are resolved.
-            try:
-                return ctypes.CDLL(str(path), winmode=0)
-            except OSError as win_error:
-                error = win_error
-        raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
+    key = str(path.resolve()) if path.exists() else str(path)
+    cached = _LOADED_LIBS.get(key)
+    if cached is not None:
+        return cached
+    with _LOADED_LIBS_LOCK:
+        cached = _LOADED_LIBS.get(key)
+        if cached is not None:
+            return cached
+        try:
+            lib = ctypes.CDLL(str(path))
+        except OSError as error:
+            if sys.platform == "win32":
+                # Python 3.8+ restricts default DLL search on Windows and excludes PATH;
+                # retry with standard search so GDAL runtime DLLs on PATH are resolved.
+                try:
+                    lib = ctypes.CDLL(str(path), winmode=0)
+                except OSError as win_error:
+                    error = win_error
+                    raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
+            else:
+                raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
+        _LOADED_LIBS[key] = lib
+        return lib
 
 
 class Source:
@@ -527,10 +544,10 @@ def _normalize_geometry(geometry):
     if isinstance(geometry, dict) or geometry is None:
         return geometry
     if isinstance(geometry, (bytes, bytearray, memoryview)):
-        return {"type": "WKB", "hex": bytes(geometry).hex()}
+        return {"type": "WKB", "base64": base64.b64encode(geometry).decode("ascii")}
     wkb = getattr(geometry, "wkb", None)
     if isinstance(wkb, (bytes, bytearray, memoryview)):
-        return {"type": "WKB", "hex": bytes(wkb).hex()}
+        return {"type": "WKB", "base64": base64.b64encode(wkb).decode("ascii")}
     geo = getattr(geometry, "__geo_interface__", None)
     if isinstance(geo, dict):
         return geo

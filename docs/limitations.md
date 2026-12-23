@@ -1,8 +1,8 @@
 # Supported scope and limitations
 
 - **Supported platforms**: Linux, macOS, and Windows with GDAL 3.8+ (`libdeflate`
-  acceleration is optional and auto-detected on Linux with pure-Rust `miniz_oxide`
-  fallback everywhere else).
+  acceleration is optional and auto-detected on Linux with pure-Rust SIMD
+  `zlib-rs` (`flate2`) fallback everywhere else).
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
   (Python), or 2D WKB/EWKB and default to strict native-grid CRS matching; pass

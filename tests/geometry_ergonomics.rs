@@ -690,3 +690,156 @@ fn opt_in_crs_reprojection_matches_preprojected_bit_for_bit_across_apis() {
     assert_eq!(cli_json["result"]["reprojected_from_crs"], "EPSG:4326");
     assert_eq!(cli_json["result"]["bands"], ref_3857["bands"]);
 }
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[test]
+fn wkb_base64_and_direct_zero_dom_parity_and_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let tif = dir.path().join("wkb_b64.tif");
+    write_projected_tiff(&tif, 3857, 0.0, 200.0, 10.0, -10.0, 20, 20);
+    let cancel = AtomicBool::new(false);
+
+    // 1. Polygon with hole
+    let outer = [
+        [12.5, 185.5],
+        [165.25, 185.5],
+        [165.25, 22.75],
+        [12.5, 22.75],
+        [12.5, 185.5],
+    ];
+    let hole = [
+        [60.0, 140.0],
+        [110.0, 140.0],
+        [110.0, 80.0],
+        [60.0, 80.0],
+        [60.0, 140.0],
+    ];
+    let poly_geo = json!({"type": "Polygon", "coordinates": [outer, hole]});
+    let poly_wkb_bytes = encode_wkb_polygon(&[&outer, &hole], true, None);
+    let poly_wkb_hex = wkb_to_value(&poly_wkb_bytes);
+    let poly_wkb_b64 = json!({"type": "WKB", "base64": encode_base64(&poly_wkb_bytes)});
+
+    // 2. Thin subpixel polygon (triggers precise.rs exact rational fallback)
+    let thin = [
+        [55.0001, 145.0002],
+        [55.0004, 145.0002],
+        [55.0004, 145.0005],
+        [55.0001, 145.0005],
+        [55.0001, 145.0002],
+    ];
+    let thin_geo = json!({"type": "Polygon", "coordinates": [thin]});
+    let thin_wkb_bytes = encode_wkb_polygon(&[&thin], false, Some(3857));
+    let thin_wkb_b64 = json!({"type": "WKB", "base64": encode_base64(&thin_wkb_bytes)});
+
+    let mut session = Session::default();
+    let reg: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({"op": "register_source", "id": "s", "spec": {"location": tif}}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(reg["ok"], true, "{reg}");
+
+    let measure = |session: &mut Session, geom: &Value| -> Value {
+        let resp: Value = serde_json::from_str(&request(
+            session,
+            &json!({
+                "op": "measure_source",
+                "source": "s",
+                "geometry": geom,
+                "crs": "EPSG:3857",
+                "statistics": ["sum", "support", "mean", "min", "max", "count"]
+            })
+            .to_string(),
+            &cancel,
+        ))
+        .unwrap();
+        assert_eq!(resp["ok"], true, "{resp}");
+        resp["result"]["bands"].clone()
+    };
+
+    let b_geo = measure(&mut session, &poly_geo);
+    let b_hex = measure(&mut session, &poly_wkb_hex);
+    let b_b64 = measure(&mut session, &poly_wkb_b64);
+    assert_eq!(b_geo, b_hex);
+    assert_eq!(b_geo, b_b64);
+
+    let t_geo = measure(&mut session, &thin_geo);
+    let t_b64 = measure(&mut session, &thin_wkb_b64);
+    assert_eq!(t_geo, t_b64);
+
+    // Batch cleave parity with mixed GeoJSON / WKB hex / WKB base64
+    let batch_start: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({
+            "op": "start_job",
+            "id": "b1",
+            "job": {
+                "zones": [
+                    {"id": "z_geo", "version": "1", "geometry": poly_geo},
+                    {"id": "z_hex", "version": "1", "geometry": poly_wkb_hex},
+                    {"id": "z_b64", "version": "1", "geometry": poly_wkb_b64},
+                    {"id": "z_thin", "version": "1", "geometry": thin_wkb_b64}
+                ],
+                "slices": [{"id": "s0", "source": "s"}],
+                "crs": "EPSG:3857",
+                "output_mode": "numeric",
+                "options": {"statistics": ["sum", "support", "mean", "min", "max", "count"]}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(batch_start["ok"], true, "{batch_start}");
+    let page: Value = serde_json::from_str(&request(
+        &mut session,
+        &json!({"op": "next_job", "id": "b1", "max_rows": 16}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(page["ok"], true, "{page}");
+    let rows = page["result"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["bands"], rows[1]["bands"]);
+    assert_eq!(rows[0]["bands"], rows[2]["bands"]);
+    assert_eq!(
+        rows[3]["bands"][0]["fractional_sum"],
+        t_geo[0]["fractional_sum"]
+    );
+
+    // Strict base64 validation errors
+    assert!(normalize_geometry(&json!({"type": "WKB", "base64": "abc"}), &cancel).is_err());
+    assert!(normalize_geometry(&json!({"type": "WKB", "base64": "!!!!"}), &cancel).is_err());
+    assert!(normalize_geometry(&json!({"type": "WKB", "base64": "AB=C"}), &cancel).is_err());
+    assert!(
+        normalize_geometry(
+            &json!({"type": "WKB", "hex": poly_wkb_hex["hex"], "base64": poly_wkb_b64["base64"]}),
+            &cancel
+        )
+        .is_err()
+    );
+}

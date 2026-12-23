@@ -170,6 +170,7 @@ struct Tile {
     shared: Vec<Piece>,
     rows: BTreeMap<usize, Vec<(usize, usize)>>,
 }
+#[derive(Clone)]
 struct ZoneMeasure {
     selected: f64,
     area: f64,
@@ -260,13 +261,66 @@ struct LazyReader {
     source: Box<dyn WindowSource>,
 }
 
+#[derive(Serialize)]
+struct NumericRow {
+    result_id: String,
+    zone_id: String,
+    zone_version: String,
+    slice_id: String,
+    bands: Vec<NumericBand>,
+}
+
+enum ReadyRow {
+    Json(Value),
+    Numeric(NumericRow),
+}
+
+impl ReadyRow {
+    fn output_charge(&self) -> Result<usize> {
+        match self {
+            ReadyRow::Json(v) => output_charge(v),
+            ReadyRow::Numeric(r) => {
+                let retained = std::mem::size_of::<ReadyRow>()
+                    .saturating_add(r.result_id.capacity())
+                    .saturating_add(r.zone_id.capacity())
+                    .saturating_add(r.zone_version.capacity())
+                    .saturating_add(r.slice_id.capacity())
+                    .saturating_add(
+                        r.bands
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<NumericBand>()),
+                    );
+                let wire = 96usize
+                    .saturating_add(
+                        (r.result_id.len()
+                            + r.zone_id.len()
+                            + r.zone_version.len()
+                            + r.slice_id.len())
+                        .saturating_mul(6),
+                    )
+                    .saturating_add(r.bands.len().saturating_mul(384));
+                Ok(retained
+                    .saturating_add(wire.saturating_mul(2))
+                    .saturating_add(256))
+            }
+        }
+    }
+
+    fn into_value(self) -> Result<Value> {
+        match self {
+            ReadyRow::Json(v) => Ok(v),
+            ReadyRow::Numeric(r) => Ok(serde_json::to_value(r)?),
+        }
+    }
+}
+
 pub struct Job {
     spec: JobSpec,
     fingerprint: String,
     pins: Vec<Option<Pin>>,
     cursor: usize,
     geometries: BTreeMap<String, Geometry>,
-    ready: VecDeque<(Value, usize)>,
+    ready: VecDeque<(ReadyRow, usize)>,
     ready_bytes: usize,
     descriptor: Option<Value>,
     descriptor_charge: usize,
@@ -601,7 +655,7 @@ impl Job {
                 self.ready_bytes = self.ready_bytes.saturating_sub(charge);
                 self.metrics.output_accounting_ms +=
                     accounting_start.elapsed().as_secs_f64() * 1000.;
-                rows.push(row);
+                rows.push(row.into_value()?);
                 self.cursor += 1;
                 self.metrics.output_rows += 1;
             } else {
@@ -742,7 +796,7 @@ impl Job {
         source: &dyn WindowSource,
         cancel: &AtomicBool,
         cache: &mut TileCache,
-    ) -> Result<Vec<(Value, usize)>> {
+    ) -> Result<Vec<(ReadyRow, usize)>> {
         let verification_start = Instant::now();
         source.verify_immutable()?;
         let meta = source.metadata();
@@ -977,13 +1031,27 @@ impl Job {
                         let compile_start = Instant::now();
                         // Both geometries coexist only inside an explicitly reduced
                         // budget. Optional rejection preserves the valid base plan.
-                        match compile_geometry(
-                            &self.spec,
-                            &meta.grid,
-                            decision.selected_edge,
-                            remaining.saturating_sub(planner),
-                            cancel,
-                        ) {
+                        let promoted = if decision.selected_edge > edge
+                            && decision.selected_edge % edge == 0
+                        {
+                            rebucket_geometry(
+                                &g,
+                                &self.spec,
+                                &meta.grid,
+                                decision.selected_edge,
+                                remaining.saturating_sub(planner),
+                                cancel,
+                            )
+                        } else {
+                            compile_geometry(
+                                &self.spec,
+                                &meta.grid,
+                                decision.selected_edge,
+                                remaining.saturating_sub(planner),
+                                cancel,
+                            )
+                        };
+                        match promoted {
                             Ok(replacement) => {
                                 self.metrics.peak_tracked_bytes =
                                     self.metrics.peak_tracked_bytes.max(
@@ -1069,6 +1137,243 @@ impl Job {
         let eligible = options.summaries_eligible()
             && self.spec.expression.is_none()
             && self.spec.mask.is_none();
+        // Direct zero-copy physical-tile grouped multi-core batch fast path.
+        // Handles whole-tile summaries first, then batches all eligible unsummarized
+        // tiles into `source.reduce_native_batch_tiles` with exact budget enforcement
+        // and canonical deterministic merge order. Any remaining tiles (e.g. heavy
+        // row-prefix overlap or cross-tile spans) fall through cleanly below.
+        let mut handled_native_tiles: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut pre_summarized: BTreeMap<(usize, usize), BTreeSet<usize>> = BTreeMap::new();
+        if self.spec.schedule != Schedule::Feature
+            && self.spec.expression.is_none()
+            && self.spec.mask.is_none()
+            && options.weight_band.is_none()
+            && self.spec.geometry_layout != GeometryLayout::CompactShared
+            && cache.limit() == 0
+        {
+            if let Some((phys_tw, phys_th)) = source.native_tile_grid() {
+                let mut native_tiles: Vec<crate::source::NativeBatchTile<'_>> = Vec::new();
+                let mut native_keys: Vec<(usize, usize)> = Vec::new();
+                for (&(ty, tx), tile) in &geometry.tiles {
+                    check_cancel(cancel)?;
+                    if tile.selections.is_empty() {
+                        continue;
+                    }
+                    let (x, y) = (tx * geometry.edge, ty * geometry.edge);
+                    let (width, height) = (
+                        geometry.edge.min(geometry.grid.width - x),
+                        geometry.edge.min(geometry.grid.height - y),
+                    );
+                    let ptx = x / phys_tw;
+                    let pty = y / phys_th;
+                    if !tile.rows.is_empty()
+                        || (x + width - 1) / phys_tw != ptx
+                        || (y + height - 1) / phys_th != pty
+                    {
+                        continue;
+                    }
+                    let mut summarized = BTreeSet::new();
+                    if eligible {
+                        if let Some(ix) = &mut index {
+                            let whole: Vec<_> =
+                                tile.selections.iter().filter(|s| s.whole).collect();
+                            if !whole.is_empty() {
+                                let summaries =
+                                    ix.read_leaf_summary(ty * ix.header().tiles_x() + tx, cancel)?;
+                                self.metrics.summary_records_read += 1;
+                                for s in whole {
+                                    for (oi, &bi) in output_bands.iter().enumerate() {
+                                        work(
+                                            &mut contributions,
+                                            self.spec.budget.max_contributions,
+                                            cancel,
+                                        )?;
+                                        let sum = &summaries[bi];
+                                        accumulators[s.zone][oi].merge_summary(
+                                            sum.sum,
+                                            sum.valid_count,
+                                            sum.min,
+                                            sum.max,
+                                        );
+                                    }
+                                    summarized.insert(s.zone);
+                                    self.metrics.summarized_polygon_tiles += 1;
+                                }
+                            }
+                        } else if let Some(provider) = stored {
+                            let whole: Vec<_> =
+                                tile.selections.iter().filter(|s| s.whole).collect();
+                            if !whole.is_empty() {
+                                let record = ty * provider.summary_layout().levels[0].0 + tx;
+                                for (group_number, group) in output_bands.chunks(20).enumerate() {
+                                    ensure!(
+                                        provider.summary_read_buffer_bound(group)?
+                                            <= self.spec.budget.tile_bytes,
+                                        "batch source summary read exceeds tile budget"
+                                    );
+                                    let states = provider.read_summary(record, group, cancel)?;
+                                    ensure!(
+                                        states.len() == group.len(),
+                                        "source returned incompatible summary band count"
+                                    );
+                                    self.metrics.summary_records_read += 1;
+                                    self.metrics.source_summary_records_read += 1;
+                                    for selection in &whole {
+                                        for (offset, state) in states.iter().enumerate() {
+                                            work(
+                                                &mut contributions,
+                                                self.spec.budget.max_contributions,
+                                                cancel,
+                                            )?;
+                                            accumulators[selection.zone]
+                                                [group_number * 20 + offset]
+                                                .merge_summary(
+                                                    state.sum,
+                                                    state.valid_count,
+                                                    state.min,
+                                                    state.max,
+                                                );
+                                        }
+                                    }
+                                }
+                                for selection in whole {
+                                    summarized.insert(selection.zone);
+                                    self.metrics.summarized_polygon_tiles += 1;
+                                }
+                            }
+                        }
+                    }
+                    let remaining: Vec<crate::source::NativeBatchSelection<'_>> = tile
+                        .selections
+                        .iter()
+                        .filter(|s| !summarized.contains(&s.zone))
+                        .map(|s| crate::source::NativeBatchSelection {
+                            zone: s.zone,
+                            spans: &s.spans,
+                            cells: &s.cells,
+                        })
+                        .collect();
+                    if remaining.is_empty() {
+                        handled_native_tiles.insert((ty, tx));
+                    } else {
+                        if !summarized.is_empty() {
+                            pre_summarized.insert((ty, tx), summarized);
+                        }
+                        native_keys.push((ty, tx));
+                        native_tiles.push(crate::source::NativeBatchTile {
+                            phys_tile_y: pty,
+                            phys_tile_x: ptx,
+                            local_y: y - pty * phys_th,
+                            local_x: x - ptx * phys_tw,
+                            width,
+                            height,
+                            selections: remaining,
+                        });
+                    }
+                }
+                if !native_tiles.is_empty() {
+                    let read_band_limit = source.max_read_bands();
+                    ensure!(
+                        (20..=64).contains(&read_band_limit),
+                        "invalid source read band capability"
+                    );
+                    let threads = crate::parallel::effective_threads(None);
+                    let max_w = native_tiles.iter().map(|t| t.width).max().unwrap_or(1);
+                    let max_h = native_tiles.iter().map(|t| t.height).max().unwrap_or(1);
+                    let mut group_start = 0usize;
+                    let mut all_handled = true;
+                    while group_start < output_bands.len() {
+                        let mut group_end = (group_start + read_band_limit).min(output_bands.len());
+                        while source.read_buffer_bound(
+                            max_w,
+                            max_h,
+                            &output_bands[group_start..group_end],
+                        )? > self.spec.budget.tile_bytes
+                        {
+                            ensure!(
+                                group_end > group_start + 1,
+                                "batch tile allocation budget exceeded even for one band"
+                            );
+                            group_end -= 1;
+                        }
+                        let output_group = &output_bands[group_start..group_end];
+                        let mut trial_windows = slice_windows;
+                        let mut trial_decoded = slice_decoded;
+                        let mut trial_contrib = contributions;
+                        let mut group_decoded_bytes = 0u64;
+                        for tile in &native_tiles {
+                            ensure!(
+                                source.read_buffer_bound(tile.width, tile.height, output_group)?
+                                    <= self.spec.budget.tile_bytes,
+                                "batch tile allocation budget exceeded"
+                            );
+                            trial_windows += 1;
+                            let wbytes = (tile.width * tile.height * output_group.len() * 8) as u64;
+                            group_decoded_bytes = group_decoded_bytes
+                                .checked_add(wbytes)
+                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
+                            trial_decoded = trial_decoded
+                                .checked_add(wbytes)
+                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
+                            ensure!(
+                                trial_windows <= self.spec.budget.max_windows
+                                    && trial_decoded <= self.spec.budget.decoded_bytes,
+                                "batch slice IO budget exceeded"
+                            );
+                            for sel in &tile.selections {
+                                let cells =
+                                    sel.spans.iter().map(|s| s.end - s.start).sum::<usize>()
+                                        + sel.cells.len();
+                                work_n(
+                                    &mut trial_contrib,
+                                    cells.saturating_mul(output_group.len()),
+                                    self.spec.budget.max_contributions,
+                                    cancel,
+                                )?;
+                            }
+                        }
+                        if let Some(res) = source.reduce_native_batch_tiles(
+                            &native_tiles,
+                            output_group,
+                            group_start,
+                            &options,
+                            self.spec.budget.tile_bytes,
+                            threads,
+                            &mut accumulators,
+                            cancel,
+                        )? {
+                            slice_windows = trial_windows;
+                            slice_decoded = trial_decoded;
+                            contributions = trial_contrib;
+                            self.metrics.band_group_reads += native_tiles.len();
+                            self.metrics.windows_read += native_tiles.len();
+                            self.metrics.decoded_value_bytes += group_decoded_bytes;
+                            self.metrics.raster_io_calls += res.raster_io_calls;
+                            self.metrics.read_decode_ms += res.read_decode_ms;
+                            self.metrics.io_ms += res.read_decode_ms;
+                            self.metrics.reduction_ms += res.reduction_ms;
+                            self.metrics.raw_band_cell_visits += res.raw_band_cell_visits;
+                            if options.has_new_reducers() {
+                                for tile in &native_tiles {
+                                    for sel in &tile.selections {
+                                        for acc in &accumulators[sel.zone][group_start..group_end] {
+                                            acc.check_error()?;
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            all_handled = false;
+                            break;
+                        }
+                        group_start = group_end;
+                    }
+                    if all_handled {
+                        handled_native_tiles.extend(native_keys);
+                    }
+                }
+            }
+        }
         // Feature baseline deliberately rereads each polygon's tiles; shared modes process a tile once.
         let passes = if self.spec.schedule == Schedule::Feature {
             self.spec.zones.len()
@@ -1077,6 +1382,9 @@ impl Job {
         };
         for pass in 0..passes {
             for (&(ty, tx), tile) in &geometry.tiles {
+                if handled_native_tiles.contains(&(ty, tx)) {
+                    continue;
+                }
                 check_cancel(cancel)?;
                 let selected: Vec<_> = tile
                     .selections
@@ -1086,8 +1394,8 @@ impl Job {
                 if selected.is_empty() {
                     continue;
                 }
-                let mut summarized = BTreeSet::new();
-                if eligible {
+                let mut summarized = pre_summarized.remove(&(ty, tx)).unwrap_or_default();
+                if eligible && summarized.is_empty() {
                     if let Some(ix) = &mut index {
                         let whole: Vec<_> = selected.iter().filter(|s| s.whole).collect();
                         if !whole.is_empty() {
@@ -1450,41 +1758,43 @@ impl Job {
                                     continue;
                                 }
                                 // Auto leaves unprofitable rows in the ordinary compact path.
+                                let acc = &mut accumulators[selection.zone][oi];
                                 for span in &selection.spans {
                                     if tile.rows.contains_key(&span.row) {
                                         continue;
                                     }
                                     self.metrics.row_direct_spans += 1;
-                                    for col in span.start..span.end {
-                                        work(
-                                            &mut contributions,
-                                            self.spec.budget.max_contributions,
-                                            cancel,
-                                        )?;
-                                        accumulators[selection.zone][oi].cell(
-                                            band,
-                                            span.row * width + col,
-                                            1.,
-                                            None,
-                                            None,
-                                        );
-                                        self.metrics.raw_band_cell_visits += 1;
-                                    }
-                                }
-                                for cell in &selection.cells {
-                                    work(
+                                    let len = span.end - span.start;
+                                    work_n(
                                         &mut contributions,
+                                        len,
                                         self.spec.budget.max_contributions,
                                         cancel,
                                     )?;
-                                    accumulators[selection.zone][oi].cell(
-                                        band,
-                                        cell.row * width + cell.col,
-                                        cell.fraction,
-                                        None,
-                                        None,
-                                    );
-                                    self.metrics.raw_band_cell_visits += 1;
+                                    let base = span.row * width;
+                                    for col in span.start..span.end {
+                                        acc.cell(band, base + col, 1., None, None);
+                                    }
+                                    self.metrics.raw_band_cell_visits += len as u64;
+                                }
+                                if !selection.cells.is_empty() {
+                                    work_n(
+                                        &mut contributions,
+                                        selection.cells.len(),
+                                        self.spec.budget.max_contributions,
+                                        cancel,
+                                    )?;
+                                    for cell in &selection.cells {
+                                        acc.cell(
+                                            band,
+                                            cell.row * width + cell.col,
+                                            cell.fraction,
+                                            None,
+                                            None,
+                                        );
+                                    }
+                                    self.metrics.raw_band_cell_visits +=
+                                        selection.cells.len() as u64;
                                 }
                             }
                         }
@@ -1514,12 +1824,14 @@ impl Job {
                                     let mut count = 0;
                                     let mut min = f64::INFINITY;
                                     let mut max = f64::NEG_INFINITY;
+                                    let len = p.end - p.start;
+                                    work_n(
+                                        &mut contributions,
+                                        len,
+                                        self.spec.budget.max_contributions,
+                                        cancel,
+                                    )?;
                                     for col in p.start..p.end {
-                                        work(
-                                            &mut contributions,
-                                            self.spec.budget.max_contributions,
-                                            cancel,
-                                        )?;
                                         let i = p.row * width + col;
                                         if band.valid[i] {
                                             if options.needs_sum() {
@@ -1534,22 +1846,24 @@ impl Job {
                                             }
                                         }
                                     }
+                                    work_n(
+                                        &mut contributions,
+                                        consumers.len(),
+                                        self.spec.budget.max_contributions,
+                                        cancel,
+                                    )?;
                                     for &z in &consumers {
-                                        work(
-                                            &mut contributions,
-                                            self.spec.budget.max_contributions,
-                                            cancel,
-                                        )?;
                                         accumulators[z][oi].merge_summary(sum, count, min, max);
                                     }
                                     self.metrics.shared_range_reductions += 1;
                                 } else {
+                                    work_n(
+                                        &mut contributions,
+                                        consumers.len(),
+                                        self.spec.budget.max_contributions,
+                                        cancel,
+                                    )?;
                                     for &z in &consumers {
-                                        work(
-                                            &mut contributions,
-                                            self.spec.budget.max_contributions,
-                                            cancel,
-                                        )?;
                                         accumulators[z][oi].cell(
                                             band,
                                             p.row * width + p.start,
@@ -1584,37 +1898,39 @@ impl Job {
                                     |d| &d[oi],
                                 );
                                 let acc = &mut accumulators[selection.zone][oi];
+                                let edges = options.histogram_edges.as_deref();
                                 for span in &selection.spans {
-                                    for col in span.start..span.end {
-                                        work(
-                                            &mut contributions,
-                                            self.spec.budget.max_contributions,
-                                            cancel,
-                                        )?;
-                                        acc.cell(
-                                            band,
-                                            span.row * width + col,
-                                            1.,
-                                            weights,
-                                            options.histogram_edges.as_deref(),
-                                        );
-                                        self.metrics.raw_band_cell_visits += 1;
-                                    }
-                                }
-                                for cell in &selection.cells {
-                                    work(
+                                    let len = span.end - span.start;
+                                    work_n(
                                         &mut contributions,
+                                        len,
                                         self.spec.budget.max_contributions,
                                         cancel,
                                     )?;
-                                    acc.cell(
-                                        band,
-                                        cell.row * width + cell.col,
-                                        cell.fraction,
-                                        weights,
-                                        options.histogram_edges.as_deref(),
-                                    );
-                                    self.metrics.raw_band_cell_visits += 1;
+                                    let base = span.row * width;
+                                    for col in span.start..span.end {
+                                        acc.cell(band, base + col, 1., weights, edges);
+                                    }
+                                    self.metrics.raw_band_cell_visits += len as u64;
+                                }
+                                if !selection.cells.is_empty() {
+                                    work_n(
+                                        &mut contributions,
+                                        selection.cells.len(),
+                                        self.spec.budget.max_contributions,
+                                        cancel,
+                                    )?;
+                                    for cell in &selection.cells {
+                                        acc.cell(
+                                            band,
+                                            cell.row * width + cell.col,
+                                            cell.fraction,
+                                            weights,
+                                            edges,
+                                        );
+                                    }
+                                    self.metrics.raw_band_cell_visits +=
+                                        selection.cells.len() as u64;
                                 }
                             }
                         }
@@ -1678,13 +1994,22 @@ impl Job {
             .to_hex()
             .to_string();
             let row = if self.spec.output_mode == OutputMode::Numeric {
-                let numeric: Vec<NumericBand> = accs
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, a)| a.finish_numeric(output_bands[i], cancel))
-                    .collect::<Result<_>>()?;
+                // Allocate an exact-capacity Vec<NumericBand> rather than collecting
+                // `accs.into_iter()` directly, because Rust's `InPlaceIterable`
+                // specialization would otherwise reuse the oversized `Vec<Acc>` buffer
+                // (size_of::<Acc>() >> size_of::<NumericBand>()) and retain ~11x slack.
+                let mut numeric = Vec::with_capacity(accs.len());
+                for (i, a) in accs.into_iter().enumerate() {
+                    numeric.push(a.finish_numeric(output_bands[i], cancel)?);
+                }
                 self.metrics.numeric_results_direct += numeric.len();
-                json!({"result_id":result_id,"zone_id":z.id,"zone_version":z.version,"slice_id":self.spec.slices[si].id,"bands":numeric})
+                ReadyRow::Numeric(NumericRow {
+                    result_id,
+                    zone_id: z.id.clone(),
+                    zone_version: z.version.clone(),
+                    slice_id: self.spec.slices[si].id.clone(),
+                    bands: numeric,
+                })
             } else {
                 let bands = accs
                     .into_iter()
@@ -1709,10 +2034,10 @@ impl Job {
                     "time":self.spec.slices[si].time,"variable":self.spec.slices[si].variable,"source_id":pin.source_id,"grid_id":pin.grid_id,
                     "mode":"native_grid_planar","bands":bands});
                 options.project(&mut row);
-                row
+                ReadyRow::Json(row)
             };
             let accounting_start = Instant::now();
-            let charge = output_charge(&row)?;
+            let charge = row.output_charge()?;
             bytes += charge;
             self.metrics.output_accounting_ms += accounting_start.elapsed().as_secs_f64() * 1000.;
             ensure!(
@@ -1781,6 +2106,156 @@ fn work(count: &mut usize, limit: usize, cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
+#[inline]
+fn work_n(count: &mut usize, n: usize, limit: usize, cancel: &AtomicBool) -> Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    let prev = *count;
+    let next = prev.saturating_add(n);
+    ensure!(next <= limit, "batch contribution budget exceeded");
+    *count = next;
+    if prev / 4096 != next / 4096 || prev == 0 {
+        check_cancel(cancel)?;
+    }
+    Ok(())
+}
+
+fn compile_one_zone(
+    spec: &JobSpec,
+    grid: &Grid,
+    edge: usize,
+    zi: usize,
+    zone: &Zone,
+    remaining_budget: usize,
+    cancel: &AtomicBool,
+) -> Result<(
+    BTreeMap<(usize, usize), Selection>,
+    ZoneMeasure,
+    usize,
+    usize,
+)> {
+    let prepared = if spec.crs == grid.crs {
+        std::borrow::Cow::Borrowed(&zone.geometry)
+    } else {
+        crate::geometry::prepare_geometry(
+            &zone.geometry,
+            &spec.crs,
+            &grid.crs,
+            spec.reproject,
+            cancel,
+        )?
+        .0
+    };
+    let plan = coverage::compile_with_budget(
+        grid,
+        &prepared,
+        &grid.crs,
+        "scanline",
+        cancel,
+        remaining_budget,
+    )?;
+    let temporary = plan.bytes();
+    ensure!(
+        temporary <= remaining_budget,
+        "batch geometry budget exceeded"
+    );
+    let mut delta = 0usize;
+    let mut selections: BTreeMap<(usize, usize), Selection> = BTreeMap::new();
+    for s in &plan.spans {
+        check_cancel(cancel)?;
+        let mut col = s.start;
+        while col < s.end {
+            let key = (s.row / edge, col / edge);
+            let end = s.end.min((key.1 + 1) * edge);
+            if !selections.contains_key(&key) {
+                delta = delta.saturating_add(1024);
+                ensure!(
+                    delta.saturating_add(temporary) <= remaining_budget,
+                    "batch selection allocation budget exceeded"
+                );
+            }
+            let selection = selections.entry(key).or_insert_with(|| Selection {
+                zone: zi,
+                ..Default::default()
+            });
+            if spec.geometry_layout == GeometryLayout::Csr {
+                delta = delta.saturating_add((end - col).saturating_mul(48));
+                ensure!(
+                    delta.saturating_add(temporary) <= remaining_budget,
+                    "batch CSR allocation budget exceeded"
+                );
+                for c in col..end {
+                    selection.cells.push(Cell {
+                        row: s.row % edge,
+                        col: c % edge,
+                        fraction: 1.,
+                    });
+                }
+            } else {
+                selection.spans.push(Span {
+                    row: s.row % edge,
+                    start: col % edge,
+                    end: end - key.1 * edge,
+                });
+                delta = delta.saturating_add(48);
+            }
+            ensure!(
+                delta.saturating_add(temporary) <= remaining_budget,
+                "batch geometry budget exceeded"
+            );
+            col = end;
+        }
+    }
+    for c in &plan.cells {
+        let key = (c.row / edge, c.col / edge);
+        if !selections.contains_key(&key) {
+            delta = delta.saturating_add(1024);
+            ensure!(
+                delta.saturating_add(temporary) <= remaining_budget,
+                "batch selection allocation budget exceeded"
+            );
+        }
+        selections
+            .entry(key)
+            .or_insert_with(|| Selection {
+                zone: zi,
+                ..Default::default()
+            })
+            .cells
+            .push(Cell {
+                row: c.row % edge,
+                col: c.col % edge,
+                fraction: c.fraction,
+            });
+        delta = delta.saturating_add(48);
+        ensure!(
+            delta.saturating_add(temporary) <= remaining_budget,
+            "batch geometry budget exceeded"
+        );
+    }
+    for (&key, s) in &mut selections {
+        let full = edge.min(grid.width - key.1 * edge) * edge.min(grid.height - key.0 * edge);
+        s.whole =
+            s.cells.is_empty() && s.spans.iter().map(|s| s.end - s.start).sum::<usize>() == full;
+        // CSR is an expanded representation of the same exact full-cell plan.
+        if spec.geometry_layout == GeometryLayout::Csr {
+            s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+        }
+        delta = delta.saturating_add(512);
+        ensure!(
+            delta.saturating_add(temporary) <= remaining_budget,
+            "batch geometry budget exceeded"
+        );
+    }
+    let measure = ZoneMeasure {
+        selected: plan.selected,
+        area: plan.polygon_area,
+        intersecting: plan.intersecting,
+    };
+    Ok((selections, measure, delta, temporary))
+}
+
 fn compile_geometry(
     spec: &JobSpec,
     grid: &Grid,
@@ -1789,123 +2264,86 @@ fn compile_geometry(
     cancel: &AtomicBool,
 ) -> Result<Geometry> {
     let mut tiles: BTreeMap<(usize, usize), Tile> = BTreeMap::new();
-    let mut zones = Vec::new();
-    let mut bytes = 4096;
-    for (zi, zone) in spec.zones.iter().enumerate() {
-        let (prepared, _) = crate::geometry::prepare_geometry(
-            &zone.geometry,
-            &spec.crs,
-            &grid.crs,
-            spec.reproject,
-            cancel,
-        )?;
-        let plan = coverage::compile_with_budget(
-            grid,
-            &prepared,
-            &grid.crs,
-            "scanline",
-            cancel,
-            budget.saturating_sub(bytes),
-        )?;
-        let temporary = plan.bytes();
-        ensure!(
-            bytes.saturating_add(temporary) <= budget,
-            "batch geometry budget exceeded"
-        );
-        let mut selections: BTreeMap<(usize, usize), Selection> = BTreeMap::new();
-        for s in &plan.spans {
-            check_cancel(cancel)?;
-            let mut col = s.start;
-            while col < s.end {
-                let key = (s.row / edge, col / edge);
-                let end = s.end.min((key.1 + 1) * edge);
-                if !selections.contains_key(&key) {
-                    bytes += 1024;
-                    ensure!(
-                        bytes.saturating_add(temporary) <= budget,
-                        "batch selection allocation budget exceeded"
-                    );
-                }
-                let selection = selections.entry(key).or_insert_with(|| Selection {
-                    zone: zi,
-                    ..Default::default()
-                });
-                if spec.geometry_layout == GeometryLayout::Csr {
-                    bytes = bytes.saturating_add((end - col).saturating_mul(48));
-                    ensure!(
-                        bytes.saturating_add(temporary) <= budget,
-                        "batch CSR allocation budget exceeded"
-                    );
-                    for c in col..end {
-                        selection.cells.push(Cell {
-                            row: s.row % edge,
-                            col: c % edge,
-                            fraction: 1.,
-                        });
+    let mut zones = Vec::with_capacity(spec.zones.len());
+    let mut bytes = 4096usize;
+    let threads = crate::parallel::effective_threads(None);
+    if threads > 1 && spec.zones.len() >= 16 && !spec.reproject {
+        let wave_size = (threads * 4).max(16);
+        let mut start = 0usize;
+        while start < spec.zones.len() {
+            let end = (start + wave_size).min(spec.zones.len());
+            let remaining = budget.saturating_sub(bytes);
+            let per_worker = remaining / threads.max(1);
+            if per_worker >= (2 << 20) {
+                match crate::parallel::map_indexed(threads, end - start, cancel, |offset| {
+                    let zi = start + offset;
+                    compile_one_zone(spec, grid, edge, zi, &spec.zones[zi], per_worker, cancel)
+                }) {
+                    Ok(compiled) => {
+                        for (selections, measure, delta, temporary) in compiled {
+                            ensure!(
+                                bytes.saturating_add(delta).saturating_add(temporary) <= budget,
+                                "batch geometry budget exceeded"
+                            );
+                            bytes = bytes.saturating_add(delta);
+                            for (key, s) in selections {
+                                tiles.entry(key).or_default().selections.push(s);
+                            }
+                            zones.push(measure);
+                        }
+                        start = end;
+                        continue;
                     }
-                } else {
-                    selection.spans.push(Span {
-                        row: s.row % edge,
-                        start: col % edge,
-                        end: end - key.1 * edge,
-                    });
-                    bytes += 48;
+                    Err(_) => {
+                        check_cancel(cancel)?;
+                    }
                 }
+            }
+            for zi in start..end {
+                let rem = budget.saturating_sub(bytes);
+                let (selections, measure, delta, temporary) =
+                    compile_one_zone(spec, grid, edge, zi, &spec.zones[zi], rem, cancel)?;
                 ensure!(
-                    bytes.saturating_add(temporary) <= budget,
+                    bytes.saturating_add(delta).saturating_add(temporary) <= budget,
                     "batch geometry budget exceeded"
                 );
-                col = end;
+                bytes = bytes.saturating_add(delta);
+                for (key, s) in selections {
+                    tiles.entry(key).or_default().selections.push(s);
+                }
+                zones.push(measure);
             }
+            start = end;
         }
-        for c in &plan.cells {
-            let key = (c.row / edge, c.col / edge);
-            if !selections.contains_key(&key) {
-                bytes += 1024;
-                ensure!(
-                    bytes.saturating_add(temporary) <= budget,
-                    "batch selection allocation budget exceeded"
-                );
-            }
-            selections
-                .entry(key)
-                .or_insert_with(|| Selection {
-                    zone: zi,
-                    ..Default::default()
-                })
-                .cells
-                .push(Cell {
-                    row: c.row % edge,
-                    col: c.col % edge,
-                    fraction: c.fraction,
-                });
-            bytes += 48;
+    } else {
+        for (zi, zone) in spec.zones.iter().enumerate() {
+            let rem = budget.saturating_sub(bytes);
+            let (selections, measure, delta, temporary) =
+                compile_one_zone(spec, grid, edge, zi, zone, rem, cancel)?;
             ensure!(
-                bytes.saturating_add(temporary) <= budget,
+                bytes.saturating_add(delta).saturating_add(temporary) <= budget,
                 "batch geometry budget exceeded"
             );
-        }
-        for (key, mut s) in selections {
-            let full = edge.min(grid.width - key.1 * edge) * edge.min(grid.height - key.0 * edge);
-            s.whole = s.cells.is_empty()
-                && s.spans.iter().map(|s| s.end - s.start).sum::<usize>() == full;
-            // CSR is an expanded representation of the same exact full-cell plan.
-            if spec.geometry_layout == GeometryLayout::Csr {
-                s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+            bytes = bytes.saturating_add(delta);
+            for (key, s) in selections {
+                tiles.entry(key).or_default().selections.push(s);
             }
-            bytes += 512;
-            ensure!(
-                bytes.saturating_add(temporary) <= budget,
-                "batch geometry budget exceeded"
-            );
-            tiles.entry(key).or_default().selections.push(s);
+            zones.push(measure);
         }
-        zones.push(ZoneMeasure {
-            selected: plan.selected,
-            area: plan.polygon_area,
-            intersecting: plan.intersecting,
-        });
     }
+    finalize_geometry_tiles(spec, grid, edge, zones, tiles, bytes, budget, cancel)
+}
+
+fn finalize_geometry_tiles(
+    spec: &JobSpec,
+    grid: &Grid,
+    edge: usize,
+    zones: Vec<ZoneMeasure>,
+    mut tiles: BTreeMap<(usize, usize), Tile>,
+    mut bytes: usize,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Geometry> {
     if spec.geometry_layout == GeometryLayout::CompactRows
         || (spec.geometry_layout == GeometryLayout::Auto
             && spec.options.summaries_eligible()
@@ -2061,6 +2499,112 @@ fn compile_geometry(
         tiles,
         bytes,
     })
+}
+
+/// Re-bucket an already-compiled `Geometry` into a coarser multiple tile edge
+/// (`new_edge = base.edge * factor`) in O(spans + cells) without re-parsing
+/// geometries or re-running polygon scanlines.
+fn rebucket_geometry(
+    base: &Geometry,
+    spec: &JobSpec,
+    grid: &Grid,
+    new_edge: usize,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Geometry> {
+    let old_edge = base.edge;
+    let factor = new_edge / old_edge;
+    let mut grouped: BTreeMap<(usize, usize), BTreeMap<usize, Selection>> = BTreeMap::new();
+    let mut bytes = 4096usize;
+    for (&(old_ty, old_tx), old_tile) in &base.tiles {
+        check_cancel(cancel)?;
+        let new_key = (old_ty / factor, old_tx / factor);
+        let dy = (old_ty % factor) * old_edge;
+        let dx = (old_tx % factor) * old_edge;
+        let bucket = grouped.entry(new_key).or_default();
+        for sel in &old_tile.selections {
+            let entry = bucket.entry(sel.zone).or_insert_with(|| {
+                bytes = bytes.saturating_add(1536);
+                Selection {
+                    zone: sel.zone,
+                    ..Default::default()
+                }
+            });
+            for s in &sel.spans {
+                entry.spans.push(Span {
+                    row: s.row + dy,
+                    start: s.start + dx,
+                    end: s.end + dx,
+                });
+            }
+            for c in &sel.cells {
+                entry.cells.push(Cell {
+                    row: c.row + dy,
+                    col: c.col + dx,
+                    fraction: c.fraction,
+                });
+            }
+            bytes = bytes.saturating_add(
+                sel.spans
+                    .len()
+                    .saturating_add(sel.cells.len())
+                    .saturating_mul(48),
+            );
+            ensure!(bytes <= budget, "batch geometry budget exceeded");
+        }
+    }
+    let mut tiles: BTreeMap<(usize, usize), Tile> = BTreeMap::new();
+    for (key, zone_map) in grouped {
+        check_cancel(cancel)?;
+        let tile_w = new_edge.min(grid.width - key.1 * new_edge);
+        let tile_h = new_edge.min(grid.height - key.0 * new_edge);
+        let full = tile_w * tile_h;
+        let mut selections = Vec::with_capacity(zone_map.len());
+        for (_, mut s) in zone_map {
+            if s.spans.len() > 1 {
+                s.spans.sort_unstable_by_key(|sp| (sp.row, sp.start));
+                let mut write = 0usize;
+                for read in 1..s.spans.len() {
+                    if s.spans[write].row == s.spans[read].row
+                        && s.spans[write].end == s.spans[read].start
+                    {
+                        s.spans[write].end = s.spans[read].end;
+                    } else {
+                        write += 1;
+                        s.spans.swap(write, read);
+                    }
+                }
+                s.spans.truncate(write + 1);
+            }
+            if s.cells.len() > 1 {
+                s.cells.sort_unstable_by_key(|c| (c.row, c.col));
+            }
+            s.whole = s.cells.is_empty()
+                && s.spans.iter().map(|sp| sp.end - sp.start).sum::<usize>() == full;
+            if spec.geometry_layout == GeometryLayout::Csr {
+                s.whole = s.cells.len() == full && s.cells.iter().all(|c| c.fraction == 1.);
+            }
+            selections.push(s);
+        }
+        tiles.insert(
+            key,
+            Tile {
+                selections,
+                shared: Vec::new(),
+                rows: BTreeMap::new(),
+            },
+        );
+    }
+    finalize_geometry_tiles(
+        spec,
+        grid,
+        new_edge,
+        base.zones.clone(),
+        tiles,
+        bytes,
+        budget,
+        cancel,
+    )
 }
 
 /// Zero-copy source ownership with bounded copied windows; useful for resident arrays.
@@ -2240,6 +2784,74 @@ impl WindowSource for BorrowedSource<'_> {
     ) -> Result<(Raster, ReadMetrics)> {
         self.0.read_selected_window_cancellable(x, y, w, h, b, m, c)
     }
+    fn prepare_windows(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.0.prepare_windows(windows, bands, max_bytes, cancel)
+    }
+    fn native_tile_grid(&self) -> Option<(usize, usize)> {
+        self.0.native_tile_grid()
+    }
+    fn reduce_native_tiles(
+        &self,
+        tasks: &[crate::source::NativeTileTask],
+        bands: &[usize],
+        weight_band: Option<usize>,
+        options: &Options,
+        max_bytes: usize,
+        cache_budget_bytes: usize,
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::source::NativeTileReduction>> {
+        self.0.reduce_native_tiles(
+            tasks,
+            bands,
+            weight_band,
+            options,
+            max_bytes,
+            cache_budget_bytes,
+            threads,
+            cancel,
+        )
+    }
+    fn visit_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .visit_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
+    }
+    fn reduce_native_batch_tiles(
+        &self,
+        tiles: &[crate::source::NativeBatchTile<'_>],
+        bands: &[usize],
+        band_offset: usize,
+        options: &Options,
+        max_bytes: usize,
+        threads: usize,
+        accumulators: &mut [Vec<Acc>],
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::source::NativeBatchReduction>> {
+        self.0.reduce_native_batch_tiles(
+            tiles,
+            bands,
+            band_offset,
+            options,
+            max_bytes,
+            threads,
+            accumulators,
+            cancel,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -2264,6 +2876,36 @@ mod output_accounting_tests {
                 assert!(json_wire_bound(&row) >= actual);
                 assert!(output_charge(&row).unwrap() >= retained_json(&row) + 2 * actual + 256);
             }
+        }
+    }
+
+    #[test]
+    fn numeric_row_output_charge_matches_bounds() {
+        for nb in [1usize, 10, 20] {
+            let bands: Vec<NumericBand> = (0..nb)
+                .map(|i| NumericBand {
+                    band: i,
+                    fractional_sum: 1234.5,
+                    covered_cell_equivalents: 16.0,
+                    valid_cell_count: 16,
+                    coverage_weighted_mean: Some(77.15625),
+                    min: Some(1.0),
+                    max: Some(99.5),
+                })
+                .collect();
+            let row = ReadyRow::Numeric(NumericRow {
+                result_id: "a".repeat(64),
+                zone_id: "hex_0000".into(),
+                zone_version: "1".into(),
+                slice_id: "s0".into(),
+                bands,
+            });
+            let charge = row.output_charge().unwrap();
+            let actual = serde_json::to_vec(&row.into_value().unwrap())
+                .unwrap()
+                .len();
+            eprintln!("nb={nb}: charge={charge} actual_json={actual}");
+            assert!(charge >= 2 * actual + 256);
         }
     }
 }

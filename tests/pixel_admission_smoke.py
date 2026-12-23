@@ -25,9 +25,20 @@ for dtype in ["uint32","float32"]:
      assert bytes(b["values"])==expected[index].tobytes()
      assert np.array_equal(np.asarray(b["mask"]).reshape(h,w),np.where(expected[index]==0,0,255))
     records.append({"type":dtype,"window":window,"reserved":result["reservedBytes"]})
-   try:source.read_window([511,511,2,2],[32,0,15],working_bytes=128<<20)
-   except EngineError as ex:assert "budget" in str(ex)
-   else:raise AssertionError("crossing must retain conservative bound")
+   if source.inspect()["diagnostics"].get("reader")=="skarve_native_geotiff":
+    cross=source.read_window([511,511,2,2],[32,0,15],working_bytes=128<<20)
+    with rasterio.open(root/(dtype+".tif")) as oracle:
+     expected=oracle.read([33,1,16],window=rasterio.windows.Window(511,511,2,2))
+    for index,b in enumerate(cross["bands"]):
+     assert bytes(b["values"])==expected[index].tobytes()
+     assert np.array_equal(np.asarray(b["mask"]).reshape(2,2),np.where(expected[index]==0,0,255))
+    try:source.read_window([511,511,2,2],[32,0,15],working_bytes=16<<20)
+    except EngineError as ex:assert "budget" in str(ex)
+    else:raise AssertionError("insufficient single-tile budget accepted")
+   else:
+    try:source.read_window([511,511,2,2],[32,0,15],working_bytes=128<<20)
+    except EngineError as ex:assert "budget" in str(ex)
+    else:raise AssertionError("crossing must retain conservative bound")
 # Local generation mutation is rejected after registration; no original fixture changes.
 import shutil
 copy=root/"mutation.tif";shutil.copyfile(root/"float32.tif",copy)

@@ -9,17 +9,17 @@ Install the Rust toolchain declared in `rust-toolchain.toml`, a C/C++ linker, an
 GDAL 3.8+ development headers (see [INSTALL.md](INSTALL.md) for Ubuntu/Debian,
 macOS Homebrew, and Windows conda-forge setup). On Linux, `libdeflate-dev` is
 optional and auto-detected; when absent (or on macOS/Windows), Skarve uses its
-built-in pure-Rust `miniz_oxide` decoder.
+built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder.
 
 ```toml
 # Your application's Cargo.toml
 [dependencies]
-skarve = "0.2.0"
+skarve = "0.3.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
 
-When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.2.0" }`.
+When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.3.0" }`.
 
 The **package name is `skarve`**. Its **library crate name is `raster_engine`**,
 retained for Rust and C ABI compatibility. Import the public branded types as

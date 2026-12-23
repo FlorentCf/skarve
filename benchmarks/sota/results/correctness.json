@@ -536,9 +536,55 @@
         "passed": true,
         "role": "reference"
       },
+      "skarve-native-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
       "skarve-skv": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
         "passed": true,
         "compared_slots": 5,
         "null_mismatches": 0,
@@ -704,9 +750,55 @@
         "passed": true,
         "role": "reference"
       },
+      "skarve-native-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
       "skarve-skv": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
         "passed": true,
         "compared_slots": 5,
         "null_mismatches": 0,
@@ -895,9 +987,55 @@
         "passed": true,
         "role": "reference"
       },
+      "skarve-native-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
       "skarve-skv": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 2725,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
         "passed": true,
         "compared_slots": 2725,
         "null_mismatches": 0,
@@ -1063,9 +1201,55 @@
         "passed": true,
         "role": "reference"
       },
+      "skarve-native-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
       "skarve-skv": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 5,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
         "passed": true,
         "compared_slots": 5,
         "null_mismatches": 0,
@@ -1254,9 +1438,55 @@
         "passed": true,
         "role": "reference"
       },
+      "skarve-native-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
       "skarve-skv": {
         "ok": true,
         "accuracy_class": "class1_exact_fractional",
+        "passed": true,
+        "compared_slots": 100,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "max_rel_err": {
+          "sum": 0.0,
+          "support": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "sample_mismatches": []
+      },
+      "skarve-skv-mt": {
+        "ok": true,
+        "accuracy_class": "class1_multicore",
         "passed": true,
         "compared_slots": 100,
         "null_mismatches": 0,

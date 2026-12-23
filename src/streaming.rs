@@ -68,7 +68,7 @@ pub fn measure_cached_source(
     }
     let start = Instant::now();
     let source_access_before = source.diagnostics();
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     let identity_ms = start.elapsed().as_secs_f64() * 1000.;
     let band_indices =
         crate::stored_summary::selected_bands(options, source.metadata().bands.len())?;
@@ -133,6 +133,335 @@ pub fn measure_cached_source(
         PLAN_BYTES,
     )?;
     let partition_start = Instant::now();
+    // Fast direct native-tile execution path (Pure-Rust GeoTIFF/COG & SKV direct typed SIMD).
+    // Aligns directly to the source's physical tile grid (e.g., 1024x1024 for WorldCover COGs,
+    // 256x256 for DEM/WorldPop), eliminates Vec<f64>+Vec<bool> Raster allocations, and executes
+    // across bounded CPU cores with exact deterministic tile merge order.
+    if let Some((tile_w, tile_h)) = source.native_tile_grid().filter(|_| cache.limit() == 0) {
+        let mut min_ty = usize::MAX;
+        let mut max_ty = 0usize;
+        let mut min_tx = usize::MAX;
+        let mut max_tx = 0usize;
+        for span in &plan.spans {
+            let ty = span.row / tile_h;
+            let tx0 = span.start / tile_w;
+            let tx1 = (span.end - 1) / tile_w;
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+            min_tx = min_tx.min(tx0);
+            max_tx = max_tx.max(tx1);
+        }
+        for cell in &plan.cells {
+            let ty = cell.row / tile_h;
+            let tx = cell.col / tile_w;
+            min_ty = min_ty.min(ty);
+            max_ty = max_ty.max(ty);
+            min_tx = min_tx.min(tx);
+            max_tx = max_tx.max(tx);
+        }
+        let mut tasks: Vec<crate::source::NativeTileTask> = Vec::new();
+        let mut partition_bytes = plan
+            .bytes()
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(4096 + 256))
+            .context("streamed plan size overflow")?;
+        ensure!(
+            partition_bytes <= PLAN_BYTES,
+            "streamed plan memory budget exceeded"
+        );
+        if min_ty <= max_ty && min_tx <= max_tx {
+            let span_ty = max_ty - min_ty + 1;
+            let span_tx = max_tx - min_tx + 1;
+            let grid_w = source.metadata().grid.width;
+            let grid_h = source.metadata().grid.height;
+            let use_dense = span_ty
+                .checked_mul(span_tx)
+                .is_some_and(|cells| cells <= 262_144);
+            if use_dense {
+                let mut slots = vec![usize::MAX; span_ty * span_tx];
+                let get_or_insert = |ty: usize,
+                                     tx: usize,
+                                     slots: &mut [usize],
+                                     tasks: &mut Vec<crate::source::NativeTileTask>,
+                                     partition_bytes: &mut usize|
+                 -> Result<usize> {
+                    let flat = (ty - min_ty) * span_tx + (tx - min_tx);
+                    let cur = slots[flat];
+                    if cur != usize::MAX {
+                        return Ok(cur);
+                    }
+                    ensure!(
+                        tasks.len() < MAX_TILES,
+                        "streamed tile-count budget exceeded"
+                    );
+                    *partition_bytes = partition_bytes
+                        .checked_add(256)
+                        .context("streamed plan size overflow")?;
+                    ensure!(
+                        *partition_bytes <= PLAN_BYTES,
+                        "streamed plan memory budget exceeded"
+                    );
+                    let idx = tasks.len();
+                    let x = tx * tile_w;
+                    let y = ty * tile_h;
+                    tasks.push(crate::source::NativeTileTask {
+                        tile_y: ty,
+                        tile_x: tx,
+                        x,
+                        y,
+                        width: tile_w.min(grid_w - x),
+                        height: tile_h.min(grid_h - y),
+                        spans: Vec::new(),
+                        cells: Vec::new(),
+                    });
+                    slots[flat] = idx;
+                    Ok(idx)
+                };
+                for span in &plan.spans {
+                    check_cancel(cancel)?;
+                    let ty = span.row / tile_h;
+                    let local_row = span.row - ty * tile_h;
+                    let mut col = span.start;
+                    while col < span.end {
+                        let tx = col / tile_w;
+                        let tile_x0 = tx * tile_w;
+                        let end = span.end.min(tile_x0 + tile_w);
+                        let idx =
+                            get_or_insert(ty, tx, &mut slots, &mut tasks, &mut partition_bytes)?;
+                        partition_bytes = partition_bytes
+                            .checked_add(std::mem::size_of::<Span>() * 2)
+                            .context("streamed plan size overflow")?;
+                        ensure!(
+                            partition_bytes <= PLAN_BYTES,
+                            "streamed plan memory budget exceeded"
+                        );
+                        tasks[idx].spans.push(Span {
+                            row: local_row,
+                            start: col - tile_x0,
+                            end: end - tile_x0,
+                        });
+                        col = end;
+                    }
+                }
+                for (n, cell) in plan.cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let ty = cell.row / tile_h;
+                    let tx = cell.col / tile_w;
+                    let idx = get_or_insert(ty, tx, &mut slots, &mut tasks, &mut partition_bytes)?;
+                    partition_bytes = partition_bytes
+                        .checked_add(std::mem::size_of::<Cell>() * 2)
+                        .context("streamed plan size overflow")?;
+                    ensure!(
+                        partition_bytes <= PLAN_BYTES,
+                        "streamed plan memory budget exceeded"
+                    );
+                    tasks[idx].cells.push(Cell {
+                        row: cell.row - ty * tile_h,
+                        col: cell.col - tx * tile_w,
+                        fraction: cell.fraction,
+                    });
+                }
+                // Keep canonical row-major tile order for deterministic merging.
+                tasks.sort_unstable_by_key(|t| (t.tile_y, t.tile_x));
+            } else {
+                let mut map: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+                let get_or_insert = |ty: usize,
+                                     tx: usize,
+                                     map: &mut BTreeMap<(usize, usize), usize>,
+                                     tasks: &mut Vec<crate::source::NativeTileTask>,
+                                     partition_bytes: &mut usize|
+                 -> Result<usize> {
+                    if let Some(&idx) = map.get(&(ty, tx)) {
+                        return Ok(idx);
+                    }
+                    ensure!(
+                        tasks.len() < MAX_TILES,
+                        "streamed tile-count budget exceeded"
+                    );
+                    *partition_bytes = partition_bytes
+                        .checked_add(256)
+                        .context("streamed plan size overflow")?;
+                    ensure!(
+                        *partition_bytes <= PLAN_BYTES,
+                        "streamed plan memory budget exceeded"
+                    );
+                    let idx = tasks.len();
+                    let x = tx * tile_w;
+                    let y = ty * tile_h;
+                    tasks.push(crate::source::NativeTileTask {
+                        tile_y: ty,
+                        tile_x: tx,
+                        x,
+                        y,
+                        width: tile_w.min(grid_w - x),
+                        height: tile_h.min(grid_h - y),
+                        spans: Vec::new(),
+                        cells: Vec::new(),
+                    });
+                    map.insert((ty, tx), idx);
+                    Ok(idx)
+                };
+                for span in &plan.spans {
+                    check_cancel(cancel)?;
+                    let ty = span.row / tile_h;
+                    let local_row = span.row - ty * tile_h;
+                    let mut col = span.start;
+                    while col < span.end {
+                        let tx = col / tile_w;
+                        let tile_x0 = tx * tile_w;
+                        let end = span.end.min(tile_x0 + tile_w);
+                        let idx =
+                            get_or_insert(ty, tx, &mut map, &mut tasks, &mut partition_bytes)?;
+                        partition_bytes = partition_bytes
+                            .checked_add(std::mem::size_of::<Span>() * 2)
+                            .context("streamed plan size overflow")?;
+                        ensure!(
+                            partition_bytes <= PLAN_BYTES,
+                            "streamed plan memory budget exceeded"
+                        );
+                        tasks[idx].spans.push(Span {
+                            row: local_row,
+                            start: col - tile_x0,
+                            end: end - tile_x0,
+                        });
+                        col = end;
+                    }
+                }
+                for (n, cell) in plan.cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let ty = cell.row / tile_h;
+                    let tx = cell.col / tile_w;
+                    let idx = get_or_insert(ty, tx, &mut map, &mut tasks, &mut partition_bytes)?;
+                    partition_bytes = partition_bytes
+                        .checked_add(std::mem::size_of::<Cell>() * 2)
+                        .context("streamed plan size overflow")?;
+                    ensure!(
+                        partition_bytes <= PLAN_BYTES,
+                        "streamed plan memory budget exceeded"
+                    );
+                    tasks[idx].cells.push(Cell {
+                        row: cell.row - ty * tile_h,
+                        col: cell.col - tx * tile_w,
+                        fraction: cell.fraction,
+                    });
+                }
+                tasks.sort_unstable_by_key(|t| (t.tile_y, t.tile_x));
+            }
+        }
+        let partition_ms = partition_start.elapsed().as_secs_f64() * 1000.;
+        let tile_count = tasks.len();
+        let reducer_bytes = Acc::retained_bytes(&tile_options)?
+            .checked_mul(band_indices.len() * 2)
+            .and_then(|n| n.checked_add(Acc::transient_bytes(&tile_options)))
+            .context("streamed reducer memory overflow")?;
+        ensure!(
+            partition_bytes
+                .saturating_add(reducer_bytes)
+                .saturating_add(TILE_BYTES)
+                .saturating_add(cache.limit())
+                <= crate::model::MAX_BYTES,
+            "streamed reducer memory budget exceeded"
+        );
+        let threads = crate::parallel::effective_threads(None);
+        let exec_start = Instant::now();
+        if let Some(reduction) = source.reduce_native_tiles(
+            &tasks,
+            &band_indices,
+            options.weight_band,
+            &tile_options,
+            TILE_BYTES,
+            cache.limit(),
+            threads,
+            cancel,
+        )? {
+            let io_ms = open_ms + exec_start.elapsed().as_secs_f64() * 1000.;
+            source.verify_immutable()?;
+            let source_access_after = source.diagnostics();
+            let network_delta = |key: &str| {
+                source_access_after["remote"][key]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .saturating_sub(source_access_before["remote"][key].as_u64().unwrap_or(0))
+            };
+            let bands = reduction
+                .accumulators
+                .into_iter()
+                .zip(&band_indices)
+                .map(|(accumulator, &bi)| {
+                    let unit = source.metadata().bands[bi].unit.clone();
+                    accumulator.finish_cancellable(
+                        bi,
+                        plan.selected,
+                        plan.polygon_area,
+                        plan.intersecting,
+                        unit,
+                        &tile_options,
+                        cancel,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(json!({
+                "bands": bands,
+                "grid": source.metadata().grid,
+                "source_id": source.metadata().source_id,
+                "mode": "native_grid_planar",
+                "precision": "f64_compensated",
+                "strategy": "scanline_streamed_native",
+                "plan": plan.diagnostics(),
+                "plan_reused": false,
+                "streaming": {
+                    "tile_size": tile_w.max(tile_h),
+                    "native_tile_grid": [tile_w, tile_h],
+                    "threads": threads,
+                    "source_window_policy": Value::Null,
+                    "source_window_planner_reservation_bytes": 0,
+                    "tiles_selected": tile_count,
+                    "tiles_read": reduction.tiles_read,
+                    "decoded_value_bytes": reduction.decoded_bytes,
+                    "read_bands": read_bands,
+                    "cache_hits": reduction.cache_hits,
+                    "cache_misses": reduction.cache_misses,
+                    "cache_resident_bytes": cache.bytes(),
+                    "cache_budget_bytes": cache.limit(),
+                    "cache_entries": cache.len(),
+                    "cache_hit_payload_bytes": 0,
+                    "cache_admitted_payload_bytes": 0,
+                    "cache_evictions": 0,
+                    "cache_evicted_accounted_bytes": 0,
+                    "cache_admission_rejections": 0,
+                    "raster_io_calls": reduction.raster_io_calls,
+                    "network_requests": network_delta("requests"),
+                    "network_bytes": network_delta("received_bytes"),
+                    "network_get_requests": network_delta("get_requests"),
+                    "network_head_requests": network_delta("head_requests"),
+                    "physical_read_bytes": Value::Null,
+                    "decompression_ms": Value::Null,
+                    "max_tile_resident_bytes": reduction.max_tile_resident_bytes,
+                    "tile_allocation_budget": TILE_BYTES,
+                    "reducer_bound_bytes": reducer_bytes,
+                    "partition_accounted_bytes": partition_bytes,
+                    "partition_budget": PLAN_BYTES,
+                },
+                "timing_ms": {
+                    "validation": plan.validation_ms,
+                    "compilation": plan.compilation_ms,
+                    "partition": partition_ms,
+                    "source_open": open_ms,
+                    "source_identity": identity_ms,
+                    "cache": 0.0,
+                    "read_decode": reduction.read_decode_ms,
+                    "normalization": 0.0,
+                    "io": io_ms,
+                    "aggregation": reduction.aggregation_ms,
+                    "total": start.elapsed().as_secs_f64() * 1000. + open_ms,
+                }
+            }));
+        }
+    }
     // Query geometry is already exact and compiled. Base occupied tiles expose
     // real window diversity without estimating coverage from polygon bboxes.
     // Reserve both sets/vector/policy scratch before allocation; if this optional

@@ -272,7 +272,7 @@ fn open_source_with_band_limit(
         let can_fuse_prefix = tiff_suffix
             && prefetch > 0
             && !verify_whole
-            && (expected_etag.is_some() || url_has_query)
+            && (expected_etag.is_some() || url_has_query || spec.http.fused_open)
             && (prefetch as u64) <= spec.http.max_range_bytes
             && (prefetch as u64) <= spec.http.max_download_bytes
             && prefetch.saturating_add(128) <= spec.http.cache_bytes;
@@ -368,9 +368,36 @@ fn open_source_with_band_limit(
             metadata_prefix_seed_bytes = length;
         }
         let id = source.source_id.clone();
-        let registration = source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
-        let path = registration.path.clone();
-        (Some(registration), None, path, id)
+        if spec.format == SourceFormat::Geotiff
+            && spec.variable.is_none()
+            && spec.overview.is_none()
+        {
+            let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
+            match geotiff_native::NativeGeoTiff::try_open_remote(
+                spec,
+                source,
+                &id,
+                verified_bytes,
+                verification_ms,
+                format_probe_bytes,
+                metadata_prefix_seed_bytes,
+                max_bands,
+                cancel,
+            )? {
+                Ok(native) => return Ok(Box::new(native)),
+                Err(returned) => {
+                    let registration =
+                        source_vsi::Registration::new(returned, spec.http.small_read_page_bytes)?;
+                    let path = registration.path.clone();
+                    (Some(registration), None, path, id)
+                }
+            }
+        } else {
+            let registration =
+                source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
+            let path = registration.path.clone();
+            (Some(registration), None, path, id)
+        }
     } else {
         ensure!(
             !spec.location.contains("://") && !spec.location.starts_with("/vsi"),
@@ -425,6 +452,25 @@ fn open_source_with_band_limit(
                     fingerprint(&path)? == sig,
                     "source changed during verification"
                 );
+            }
+        }
+        if spec.format == SourceFormat::Geotiff
+            && spec.variable.is_none()
+            && spec.overview.is_none()
+        {
+            let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
+            if let Some(native) = geotiff_native::NativeGeoTiff::try_open_local(
+                spec,
+                &path,
+                &sig,
+                &sig,
+                verified_bytes,
+                verification_ms,
+                format_probe_bytes,
+                max_bands,
+                cancel,
+            )? {
+                return Ok(Box::new(native));
             }
         }
         let text = path

@@ -70,6 +70,94 @@ fn decode_hex(hex: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    let raw = input.as_bytes();
+    ensure!(
+        !raw.is_empty() && raw.len() % 4 == 0,
+        "WKB base64 must be nonempty and a multiple of 4 characters"
+    );
+    let max_out = (raw.len() / 4) * 3;
+    ensure!(
+        max_out <= MAX_WKB_BYTES + 2,
+        "WKB payload exceeds 16 MiB budget"
+    );
+    #[inline]
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(max_out);
+    let chunks = raw.len() / 4;
+    for (ci, c) in raw.chunks_exact(4).enumerate() {
+        if ci % 4096 == 0 {
+            check_cancel(cancel)?;
+        }
+        let a = val(c[0]).ok_or_else(|| anyhow::anyhow!("invalid base64 character in WKB"))?;
+        let b = val(c[1]).ok_or_else(|| anyhow::anyhow!("invalid base64 character in WKB"))?;
+        let pad2 = c[2] == b'=';
+        let pad3 = c[3] == b'=';
+        if pad2 {
+            ensure!(
+                pad3 && ci + 1 == chunks && (b & 0x0f) == 0,
+                "invalid base64 padding in WKB"
+            );
+            out.push((a << 2) | (b >> 4));
+        } else if pad3 {
+            ensure!(ci + 1 == chunks, "invalid base64 padding in WKB");
+            let cv = val(c[2]).ok_or_else(|| anyhow::anyhow!("invalid base64 character in WKB"))?;
+            ensure!((cv & 0x03) == 0, "invalid base64 padding in WKB");
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (cv >> 2));
+        } else {
+            let cv = val(c[2]).ok_or_else(|| anyhow::anyhow!("invalid base64 character in WKB"))?;
+            let dv = val(c[3]).ok_or_else(|| anyhow::anyhow!("invalid base64 character in WKB"))?;
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (cv >> 2));
+            out.push((cv << 6) | dv);
+        }
+    }
+    ensure!(
+        !out.is_empty() && out.len() <= MAX_WKB_BYTES,
+        "WKB payload must be 1..=16 MiB"
+    );
+    Ok(out)
+}
+
+fn decode_wkb_object(input: &Value, cancel: &AtomicBool) -> Result<Option<Vec<u8>>> {
+    if input.get("type").and_then(Value::as_str) != Some("WKB") {
+        return Ok(None);
+    }
+    let obj = input
+        .as_object()
+        .context("WKB geometry must be a JSON object")?;
+    ensure!(
+        obj.keys()
+            .all(|k| k == "type" || k == "hex" || k == "base64"),
+        "WKB geometry accepts only 'type' and 'hex' or 'base64' fields"
+    );
+    match (obj.get("hex"), obj.get("base64")) {
+        (Some(v), None) => {
+            let hex = v
+                .as_str()
+                .context("WKB geometry requires a hexadecimal 'hex' string")?;
+            Ok(Some(decode_hex(hex, cancel)?))
+        }
+        (None, Some(v)) => {
+            let b64 = v
+                .as_str()
+                .context("WKB geometry requires a base64 'base64' string")?;
+            Ok(Some(decode_base64(b64, cancel)?))
+        }
+        _ => bail!("WKB geometry requires exactly one of 'hex' or 'base64'"),
+    }
+}
+
 struct WkbCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -194,6 +282,154 @@ impl<'a> WkbCursor<'a> {
         }
         Ok(rings)
     }
+
+    fn read_polygon_grid(
+        &mut self,
+        le: bool,
+        grid: &crate::model::Grid,
+        cancel: &AtomicBool,
+    ) -> Result<Option<geo::Polygon<f64>>> {
+        use geo::{Area, Coord, LineString, Polygon};
+        let ring_count = self.read_u32(le)? as usize;
+        ensure!(
+            ring_count <= MAX_RINGS_PER_POLYGON,
+            "hole-count budget exceeded"
+        );
+        if ring_count == 0 {
+            return Ok(None);
+        }
+        if ring_count > 1 {
+            self.total_holes = self
+                .total_holes
+                .checked_add(ring_count - 1)
+                .context("hole-count overflow")?;
+            ensure!(
+                self.total_holes <= MAX_TOTAL_HOLES,
+                "total hole-count budget exceeded"
+            );
+        }
+        let is_4326 = grid.crs.eq_ignore_ascii_case("EPSG:4326");
+        let ox = grid.transform[0];
+        let sx = grid.transform[1];
+        let oy = grid.transform[3];
+        let sy = grid.transform[5];
+        let mut rings = Vec::with_capacity(ring_count);
+        for _ in 0..ring_count {
+            check_cancel(cancel)?;
+            let point_count = self.read_u32(le)? as usize;
+            ensure!(point_count >= 4, "closed ring requires >=4 coordinates");
+            self.vertices = self
+                .vertices
+                .checked_add(point_count)
+                .context("vertex count overflow")?;
+            ensure!(self.vertices <= MAX_VERTICES, "vertex budget exceeded");
+            let needed = point_count
+                .checked_mul(16)
+                .context("WKB ring byte size overflow")?;
+            ensure!(
+                self.pos
+                    .checked_add(needed)
+                    .is_some_and(|end| end <= self.bytes.len()),
+                "unexpected end of WKB ring"
+            );
+            let mut coords = Vec::with_capacity(point_count);
+            for i in 0..point_count {
+                if i % 1024 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let x = self.read_f64(le)?;
+                let y = self.read_f64(le)?;
+                ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
+                if is_4326 {
+                    ensure!(
+                        (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
+                        "geographic polar/longitude bounds unsupported"
+                    );
+                }
+                let px = (x - ox) / sx;
+                let py = (y - oy) / sy;
+                ensure!(
+                    px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
+                    "coordinate precision budget exceeded"
+                );
+                coords.push(Coord { x: px, y: py });
+            }
+            ensure!(
+                coords.first() == coords.last(),
+                "rings must be explicitly closed"
+            );
+            if is_4326 {
+                for pair in coords.windows(2) {
+                    ensure!(
+                        ((pair[1].x - pair[0].x) * sx).abs() <= 180.,
+                        "antimeridian edge unsupported"
+                    );
+                }
+            }
+            let ls = LineString(coords);
+            ensure!(
+                Polygon::new(ls.clone(), vec![]).signed_area() != 0.,
+                "invalid polygon: degenerate zero-area ring"
+            );
+            rings.push(ls);
+        }
+        let mut iter = rings.into_iter();
+        let exterior = iter.next().expect("non-empty rings");
+        let holes: Vec<_> = iter.collect();
+        Ok(Some(Polygon::new(exterior, holes)))
+    }
+}
+
+/// Fast zero-DOM direct parser from a `{"type": "WKB", "hex"|"base64": ...}` object
+/// straight into grid-space `MultiPolygon<f64>`, bypassing intermediate GeoJSON `Value` trees.
+pub(crate) fn try_parse_wkb_to_grid(
+    input: &Value,
+    grid: &crate::model::Grid,
+    cancel: &AtomicBool,
+) -> Result<Option<(geo::MultiPolygon<f64>, usize)>> {
+    let Some(bytes) = decode_wkb_object(input, cancel)? else {
+        return Ok(None);
+    };
+    check_cancel(cancel)?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_WKB_BYTES,
+        "WKB payload must be 1..=16 MiB"
+    );
+    let mut cursor = WkbCursor::new(&bytes);
+    let (le, geom_type) = cursor.read_header()?;
+    let mut polys = Vec::new();
+    match geom_type {
+        WKB_POLYGON => {
+            if let Some(p) = cursor.read_polygon_grid(le, grid, cancel)? {
+                polys.push(p);
+            }
+        }
+        WKB_MULTIPOLYGON => {
+            let part_count = cursor.read_u32(le)? as usize;
+            ensure!(
+                part_count <= MAX_COMPONENTS,
+                "component-count budget exceeded"
+            );
+            polys.reserve(part_count);
+            for _ in 0..part_count {
+                check_cancel(cancel)?;
+                let (part_le, part_type) = cursor.read_header()?;
+                ensure!(
+                    part_type == WKB_POLYGON,
+                    "WKB MultiPolygon elements must be 2D Polygons"
+                );
+                if let Some(p) = cursor.read_polygon_grid(part_le, grid, cancel)? {
+                    polys.push(p);
+                }
+            }
+        }
+        _ => bail!("only 2D WKB Polygon/MultiPolygon supported"),
+    }
+    ensure!(
+        cursor.pos == cursor.bytes.len(),
+        "unexpected trailing bytes in WKB payload"
+    );
+    Ok(Some((geo::MultiPolygon(polys), cursor.vertices)))
 }
 
 /// Parse 2D ISO WKB or PostGIS EWKB (`Polygon` or `MultiPolygon`) into GeoJSON.
@@ -239,21 +475,9 @@ pub fn wkb_bytes_to_geojson(bytes: &[u8], cancel: &AtomicBool) -> Result<Value> 
 }
 
 /// Normalize a geometry value: GeoJSON passes through borrowed (zero-copy),
-/// while `{"type": "WKB", "hex": "..."}` is decoded into GeoJSON.
+/// while `{"type": "WKB", "hex"|"base64": "..."}` is decoded into GeoJSON.
 pub fn normalize_geometry<'a>(input: &'a Value, cancel: &AtomicBool) -> Result<Cow<'a, Value>> {
-    if input.get("type").and_then(Value::as_str) == Some("WKB") {
-        let obj = input
-            .as_object()
-            .context("WKB geometry must be a JSON object")?;
-        ensure!(
-            obj.keys().all(|k| k == "type" || k == "hex"),
-            "WKB geometry accepts only 'type' and 'hex' fields"
-        );
-        let hex = obj
-            .get("hex")
-            .and_then(Value::as_str)
-            .context("WKB geometry requires a hexadecimal 'hex' string")?;
-        let bytes = decode_hex(hex, cancel)?;
+    if let Some(bytes) = decode_wkb_object(input, cancel)? {
         return Ok(Cow::Owned(wkb_bytes_to_geojson(&bytes, cancel)?));
     }
     Ok(Cow::Borrowed(input))

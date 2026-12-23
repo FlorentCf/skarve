@@ -338,8 +338,64 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
     }
     dataset.flush_cache().unwrap();
     drop(dataset);
+    // 1. Plain 40-band GeoTIFF uses the pure-Rust NativeGeoTiff reader whose compact
+    //    decoded footprint easily fits inside READ_LIMIT without splitting.
     let spec: SourceSpec = serde_json::from_value(json!({"location":path})).unwrap();
-    let source = raster_engine::io::open_source(&spec, &AtomicBool::new(false)).unwrap();
+    let native_source = raster_engine::io::open_source(&spec, &AtomicBool::new(false)).unwrap();
+    let options = options();
+    let native_res = measure(
+        native_source.as_ref(),
+        &rectangle(0., 0., 256., 256.),
+        &options,
+    )
+    .unwrap();
+    for (row, &band) in native_res["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(&options.bands)
+    {
+        assert_eq!(row["band"], band);
+        assert_eq!(
+            row["fractional_sum"].as_f64().unwrap(),
+            ((band + 1) * 256 * 256) as f64
+        );
+        assert_eq!(row["covered_cell_equivalents"].as_f64().unwrap(), 65536.);
+        assert_eq!(
+            row["coverage_weighted_mean"].as_f64().unwrap(),
+            (band + 1) as f64
+        );
+        assert_eq!(row["min"].as_f64().unwrap(), (band + 1) as f64);
+        assert_eq!(row["max"].as_f64().unwrap(), (band + 1) as f64);
+    }
+
+    // 2. A 40-band GeoTIFF routed through GDAL SourceAdapter (with band scale/unit metadata)
+    //    must still adaptively split band groups cleanly when 20 bands exceed READ_LIMIT.
+    let gdal_path = directory.path().join("forty_band_scaled.tif");
+    let mut gdal_ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type_with_options::<f32, _>(&gdal_path, 256, 256, 40, &creation)
+        .unwrap();
+    gdal_ds
+        .set_geo_transform(&[0., 1., 0., 256., 0., -1.])
+        .unwrap();
+    gdal_ds
+        .set_spatial_ref(&SpatialRef::from_epsg(3857).unwrap())
+        .unwrap();
+    for band in 1..=40 {
+        let mut rb = gdal_ds.rasterband(band).unwrap();
+        rb.set_scale(2.0).unwrap();
+        rb.write(
+            (0, 0),
+            (256, 256),
+            &mut Buffer::new((256, 256), vec![(band as f32) * 0.5; 256 * 256]),
+        )
+        .unwrap();
+    }
+    gdal_ds.flush_cache().unwrap();
+    drop(gdal_ds);
+    let gdal_spec: SourceSpec = serde_json::from_value(json!({"location":gdal_path})).unwrap();
+    let source = raster_engine::io::open_source(&gdal_spec, &AtomicBool::new(false)).unwrap();
     assert!(
         source
             .read_buffer_bound(256, 256, &(0..20).collect::<Vec<_>>())
@@ -347,7 +403,6 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
             > READ_LIMIT
     );
     assert!(source.read_buffer_bound(256, 256, &[0]).unwrap() <= READ_LIMIT);
-    let options = options();
     let result = measure(source.as_ref(), &rectangle(0., 0., 256., 256.), &options).unwrap();
     for (row, &band) in result["bands"]
         .as_array()

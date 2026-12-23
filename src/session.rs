@@ -615,13 +615,21 @@ impl Session {
                 let reproject = v["reproject"] == true;
                 let requested_crs = text(&v, "crs")?;
                 let target_crs = source.metadata().grid.crs.clone();
-                let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
-                    &v["geometry"],
-                    requested_crs,
-                    &target_crs,
-                    reproject,
-                    cancel,
-                )?;
+                let (prepared_geometry, did_reproject) = if requested_crs == target_crs
+                    && decision.selected != crate::backend::Backend::Exactextract
+                    && v.get("index").is_none()
+                    && v.get("index_handle").is_none()
+                {
+                    (std::borrow::Cow::Borrowed(&v["geometry"]), false)
+                } else {
+                    crate::geometry::prepare_geometry(
+                        &v["geometry"],
+                        requested_crs,
+                        &target_crs,
+                        reproject,
+                        cancel,
+                    )?
+                };
                 let geometry = prepared_geometry.as_ref();
                 if decision.selected == crate::backend::Backend::Exactextract {
                     ensure!(

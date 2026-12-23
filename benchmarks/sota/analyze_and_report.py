@@ -395,9 +395,11 @@ def analyze(out_dir: Path) -> dict:
         if fit:
             scaling_fits[eng] = fit
 
-    # --- Aggregate Family Leaderboards (Strictly separated Native vs SKV, Class 1 only) ---
+    # --- Aggregate Family Leaderboards (Strictly separated Native vs SKV, Class 1 1-core only) ---
     family_stats = {}
-    categories = sorted(set(w["category"] for w in workloads_summary.values()))
+    categories = sorted(
+        set(w["category"] for w in workloads_summary.values() if w["category"] != "I_multicore_scaling")
+    )
     for cat in categories:
         cat_ws = [w for w in workloads_summary.values() if w["category"] == cat]
         nat_ratios, skv_ratios = [], []
@@ -427,9 +429,11 @@ def analyze(out_dir: Path) -> dict:
             "skv_wlt": skv_wlt,
         }
 
-    # --- Worst observed Skarve ratios (mandatory adversarial transparency) ---
+    # --- Worst observed Skarve ratios (mandatory adversarial transparency, 1-core Class 1) ---
     all_losses = []
     for bid, w in workloads_summary.items():
+        if w["category"] == "I_multicore_scaling":
+            continue
         bc = w["best_class1_competitor"]
         if not bc:
             continue
@@ -844,6 +848,32 @@ def generate_report_md(
             )
         a("")
 
+    mt_workloads = [
+        (bid, w)
+        for bid, w in sorted(ws_all.items())
+        if w.get("category") == "I_multicore_scaling"
+    ]
+    if mt_workloads:
+        ncpus = h.get("logical_cpus") or "all"
+        a(f"### 7.1 Multi-Core Hardware Scaling ({ncpus} vCPUs — Category I, Strictly Separate from 1-Core Leaderboards)\n")
+        a("Compares multi-core `skarve-native-mt`, `skarve-skv-mt`, and `gdal-zonal-frac-mt` (`GDAL_NUM_THREADS=ALL_CPUS`) against 1-core `skarve-native` and `exactextract` (which has no multi-threaded mode) on the same runner.\n")
+        a("| Workload | Skarve Native (1c) | Skarve Native (MT) | Skarve SKV (MT) | GDAL Frac (MT) | exactextract (1c) | MT Native vs exactextract | MT Native vs GDAL MT |")
+        a("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for bid, w in mt_workloads:
+            engs = w["engines"]
+            def _ms(name: str):
+                d = engs.get(name, {})
+                return d.get("compute_median_ms") if d.get("ok_count", 0) > 0 else None
+            n1 = _ms("skarve-native")
+            nmt = _ms("skarve-native-mt")
+            smt = _ms("skarve-skv-mt")
+            gmt = _ms("gdal-zonal-frac-mt")
+            ee = _ms("exactextract-feature") or _ms("exactextract-raster")
+            vs_ee = f"**{ee / nmt:.2f}×**" if (ee and nmt) else "—"
+            vs_gmt = f"**{gmt / nmt:.2f}×**" if (gmt and nmt) else "—"
+            a(f"| `{bid}` | {fmt_ms(n1)} | **{fmt_ms(nmt)}** | **{fmt_ms(smt)}** | {fmt_ms(gmt)} | {fmt_ms(ee)} | {vs_ee} | {vs_gmt} |")
+        a("")
+
     # 8. Mandatory Adversarial Losses
     a("## 8. Mandatory Adversarial Audit — Where Skarve Loses or Underperforms\n")
     if summary["losses"]:
@@ -1100,6 +1130,7 @@ def generate_dashboard_html(summary: dict, out_dir: Path) -> None:
       <label>Accuracy Class:
         <select id="flt-cls">
           <option value="class1_exact_fractional">Class 1 — Exact Fractional Only</option>
+          <option value="class1_multicore">Class 1 — Multi-Core Scaling Only</option>
           <option value="all">All Classes (Class 1 + Class 2)</option>
           <option value="class2_discrete_center">Class 2 — Discrete Center-Pixel Only</option>
         </select>
@@ -1160,10 +1191,10 @@ const DATA = {data_json};
 
 const fmtMs = v => v == null ? "—" : (v >= 1000 ? (v/1000).toFixed(2) + " s" : v.toFixed(1) + " ms");
 const ENGINE_COLORS = {{
-  "skarve-skv": "#0d9488", "skarve-skv-rowgroup": "#065f46", "skarve-skv-http": "#0d9488", "skarve-skv-rowgroup-http": "#065f46",
-  "skarve-native": "#0f766e", "skarve-native-http-default": "#0f766e", "skarve-native-http-tuned": "#0284c7",
+  "skarve-skv": "#0d9488", "skarve-skv-mt": "#059669", "skarve-skv-rowgroup": "#065f46", "skarve-skv-http": "#0d9488", "skarve-skv-rowgroup-http": "#065f46",
+  "skarve-native": "#0f766e", "skarve-native-mt": "#0891b2", "skarve-native-http-default": "#0f766e", "skarve-native-http-tuned": "#0284c7",
   "skarve-skv-nosum": "#14b8a6", "exactextract-feature": "#2563eb", "exactextract-raster": "#1d4ed8",
-  "gdal-zonal-frac-feature": "#7c3aed", "gdal-zonal-frac-raster": "#6d28d9", "terra-exact": "#d97706",
+  "gdal-zonal-frac-feature": "#7c3aed", "gdal-zonal-frac-raster": "#6d28d9", "gdal-zonal-frac-mt": "#5b21b6", "terra-exact": "#d97706",
   "gdal-zonal-default": "#64748b", "rasterstats-center": "#94a3b8", "rasterio-mask": "#475569"
 }};
 
@@ -1192,7 +1223,7 @@ function init() {{
   `).join("");
 
   // Populate filters
-  const cats = ["all", ...Object.keys(fs).sort()];
+  const cats = ["all", ...Array.from(new Set(Object.values(DATA.workloads).map(w => w.category))).sort()];
   const dss = ["all", ...Object.keys(DATA.datasets).sort()];
   document.getElementById("flt-cat").innerHTML = cats.map(c => `<option value="${{c}}">${{c}}</option>`).join("");
   document.getElementById("flt-ds").innerHTML = dss.map(d => `<option value="${{d}}">${{d}}</option>`).join("");
@@ -1279,7 +1310,11 @@ function renderDetailBars() {{
   const box = document.getElementById("detail-bars");
   if (!w) {{ box.innerHTML = ""; return; }}
   const items = Object.values(w.engines)
-    .filter(d => d.ok_count > 0 && d[metric] != null && (cls === "all" || d.accuracy_class === cls))
+    .filter(d => d.ok_count > 0 && d[metric] != null && (
+      cls === "all" ||
+      d.accuracy_class === cls ||
+      (w.category === "I_multicore_scaling" && cls === "class1_exact_fractional" && d.accuracy_class === "class1_multicore")
+    ))
     .sort((a, b) => a[metric] - b[metric]);
   const maxV = Math.max(...items.map(d => d[metric]), 1e-6);
   const unit = metric === "peak_rss_median_mib" ? " MiB" : " ms";
@@ -1287,7 +1322,11 @@ function renderDetailBars() {{
     const pct = Math.max(2, (d[metric] / maxV) * 100);
     const col = ENGINE_COLORS[d.engine] || "#334155";
     const valTxt = metric === "peak_rss_median_mib" ? d[metric].toFixed(1) + unit : fmtMs(d[metric]);
-    const ctag = d.accuracy_class === "class1_exact_fractional" ? '<span class="pill c1">C1</span>' : '<span class="pill c2">C2</span>';
+    const ctag = d.accuracy_class === "class1_exact_fractional"
+      ? '<span class="pill c1">C1</span>'
+      : d.accuracy_class === "class1_multicore"
+      ? '<span class="pill c1">C1-MT</span>'
+      : '<span class="pill c2">C2</span>';
     return `<div class="bar-row">
       <div>${{ctag}} <code>${{d.engine}}</code></div>
       <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{col}}"></div></div>

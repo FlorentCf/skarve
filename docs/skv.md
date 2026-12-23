@@ -10,7 +10,7 @@ SKV builds and serves across **Linux, macOS, and Windows**. On Linux when
 `libdeflate-dev` is present at build time, SKV decodes zlib packets through
 `libdeflate` with a per-call allocator capped at 64 KiB inside the 8 MiB reader
 scratch allowance. When `libdeflate` is absent (or on macOS/Windows), Skarve
-automatically uses its built-in pure-Rust `miniz_oxide` decoder with identical
+automatically uses its built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder with identical
 checksums, lossless interpretation, and stored bytes. `access_layout.deflate_decoder`
 reports the active decoder. Cancellation is checked before and after each bounded
 native decode (at most 4 MiB output).

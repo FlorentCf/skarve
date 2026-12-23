@@ -2086,6 +2086,595 @@ impl WindowSource for SkvSource {
             Ok((normalized, metrics))
         })
     }
+    fn native_tile_grid(&self) -> Option<(usize, usize)> {
+        Some((self.header.chunk_edge, self.header.chunk_edge))
+    }
+    fn visit_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let edge = self.header.chunk_edge;
+        let x = tile_x * edge;
+        let y = tile_y * edge;
+        let w = edge.min(self.header.grid.width - x);
+        let h = edge.min(self.header.grid.height - y);
+        let (raw, metrics) =
+            self.read_raw_selected_window_cancellable(x, y, w, h, bands, max_bytes, cancel)?;
+        let views: Vec<crate::typed_reduce::TypedBandView<'_>> = bands
+            .iter()
+            .zip(&raw.bands)
+            .map(|(&bi, band_win)| {
+                let info = &self.raw_metadata.bands[bi];
+                crate::typed_reduce::TypedBandView {
+                    samples_le: &band_win.samples_le,
+                    mask: Some(&band_win.mask),
+                    width: w,
+                    height: h,
+                    scalar_type: info.scalar_type,
+                    pixel_stride_bytes: info.scalar_type.byte_width(),
+                    band_offset_bytes: 0,
+                    nodata: info.nodata_f64_bits.map(f64::from_bits),
+                    scale: f64::from_bits(info.scale_f64_bits),
+                    offset: f64::from_bits(info.offset_f64_bits),
+                }
+            })
+            .collect();
+        visitor(&views)?;
+        Ok(Some(metrics))
+    }
+    fn reduce_native_tiles(
+        &self,
+        tasks: &[crate::source::NativeTileTask],
+        bands: &[usize],
+        weight_band: Option<usize>,
+        options: &crate::aggregate::Options,
+        max_bytes: usize,
+        _cache_budget_bytes: usize,
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::source::NativeTileReduction>> {
+        use crate::{
+            aggregate::Acc,
+            parallel,
+            typed_reduce::{TypedBandView, reduce_typed_tile_into},
+        };
+        use std::sync::Arc;
+        check_cancel(cancel)?;
+        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        if tasks.is_empty() {
+            let accumulators = bands
+                .iter()
+                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
+                .collect();
+            return Ok(Some(crate::source::NativeTileReduction {
+                accumulators,
+                tiles_read: 0,
+                cache_hits: 0,
+                cache_misses: 0,
+                decoded_bytes: 0,
+                raster_io_calls: 0,
+                read_decode_ms: 0.0,
+                aggregation_ms: 0.0,
+                max_tile_resident_bytes: 0,
+            }));
+        }
+
+        // True multi-core parallel local SKV path (non-grouped band chunks, unweighted):
+        // resolve validated directory records on the main thread, then lock-free pread +
+        // BLAKE3 verify + libdeflate/zlib-rs decode + byte_delta + direct SIMD reduction.
+        let local_file = match &self.state.borrow().store {
+            Store::Local { file, .. }
+                if threads > 1
+                    && !self.header.grouped()
+                    && weight_band.is_none()
+                    && tasks.len() * bands.len() >= 4 =>
+            {
+                Some(file.try_clone()?)
+            }
+            _ => None,
+        };
+        if let Some(file) = local_file {
+            self.guarded(|| self.state.borrow().store.verify_local())?;
+            let edge = self.header.chunk_edge;
+            let nx = self.header.grid.width.div_ceil(edge);
+            let total_bands = self.header.bands();
+            let mut records: Vec<(usize, usize, usize, [u8; RECORD])> =
+                Vec::with_capacity(tasks.len() * bands.len());
+            for (ti, task) in tasks.iter().enumerate() {
+                let node = task.tile_y * nx + task.tile_x;
+                for (bp, &bi) in bands.iter().enumerate() {
+                    let id = node * total_bands + self.mapping[bi];
+                    let rec = self.guarded(|| self.record(id, cancel))?;
+                    records.push((ti, bp, id, rec));
+                }
+            }
+            let max_workers = (max_bytes / (2 << 20)).clamp(1, parallel::MAX_THREADS);
+            let workers = threads.min(max_workers).max(1);
+            let header = &self.header;
+            let raw_bands = &self.raw_metadata.bands;
+            let is_delta = header.predictor == "byte_delta_v1";
+            let partial = self.guarded(|| {
+                parallel::map_indexed(workers, records.len(), cancel, |job| {
+                    let (ti, bp, id, rec) = records[job];
+                    let task = &tasks[ti];
+                    let bi = bands[bp];
+                    let info = &raw_bands[bi];
+                    let scalar = info.scalar_type.byte_width();
+                    let off = u64_at(&rec, 0);
+                    let enc_len = u32_at(&rec, 8) as usize;
+                    let expected = u32_at(&rec, 12) as usize;
+                    let sample_bytes = u64_at(&rec, 16) as usize;
+                    let codec = u32_at(&rec, 24);
+                    let t0 = Instant::now();
+                    let mut encoded = vec![0u8; enc_len];
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::FileExt;
+                        file.read_exact_at(&mut encoded, off)?;
+                    }
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::FileExt;
+                        let mut pos = 0usize;
+                        while pos < enc_len {
+                            let n = file.seek_read(&mut encoded[pos..], off + pos as u64)?;
+                            ensure!(n > 0, "unexpected EOF reading SKV chunk");
+                            pos += n;
+                        }
+                    }
+                    let hash = payload_hash(header, id, &rec, &encoded)?;
+                    ensure!(
+                        hash.as_bytes() == &rec[32..64],
+                        "SKV payload checksum mismatch"
+                    );
+                    let (mut decoded, context_peak) =
+                        decode_report(&encoded, codec, expected, cancel)?;
+                    if is_delta {
+                        byte_delta(
+                            &mut decoded,
+                            sample_bytes,
+                            task.width,
+                            task.height,
+                            scalar,
+                            true,
+                            cancel,
+                        )?;
+                    }
+                    let read_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let t1 = Instant::now();
+                    let view = TypedBandView {
+                        samples_le: &decoded[..sample_bytes],
+                        mask: Some(&decoded[sample_bytes..]),
+                        width: task.width,
+                        height: task.height,
+                        scalar_type: info.scalar_type,
+                        pixel_stride_bytes: scalar,
+                        band_offset_bytes: 0,
+                        nodata: info.nodata_f64_bits.map(f64::from_bits),
+                        scale: f64::from_bits(info.scale_f64_bits),
+                        offset: f64::from_bits(info.offset_f64_bits),
+                    };
+                    let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                    reduce_typed_tile_into(
+                        &mut acc,
+                        &view,
+                        &task.spans,
+                        &task.cells,
+                        options,
+                        None,
+                        cancel,
+                    )?;
+                    let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
+                    let mat_cells = decoded.len().saturating_sub(sample_bytes) as u64;
+                    Ok((
+                        bp,
+                        acc,
+                        read_ms,
+                        agg_ms,
+                        decoded.len(),
+                        context_peak,
+                        usize::from(codec != 0),
+                        mat_cells,
+                    ))
+                })
+            })?;
+            self.guarded(|| self.state.borrow().store.verify_local())?;
+            let mut accumulators: Vec<Acc> = bands
+                .iter()
+                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
+                .collect();
+            let mut read_decode_ms = 0.0;
+            let mut aggregation_ms = 0.0;
+            let mut decoded_bytes = 0u64;
+            let mut max_res = 0usize;
+            {
+                let mut state = self.state.borrow_mut();
+                for (bp, acc, rms, ams, dlen, ctx_peak, dec_calls, mat_cells) in partial {
+                    accumulators[bp].merge_acc(acc)?;
+                    read_decode_ms += rms;
+                    aggregation_ms += ams;
+                    decoded_bytes += dlen as u64;
+                    max_res = max_res.max(dlen);
+                    state.metrics.decode_ms += rms;
+                    state.metrics.libdeflate_context_peak_bytes =
+                        state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
+                    state.metrics.decoder_calls += dec_calls;
+                    state.metrics.raw_decoded_bytes += dlen as u64;
+                    state.metrics.materialized_cells += mat_cells;
+                }
+            }
+            return Ok(Some(crate::source::NativeTileReduction {
+                accumulators,
+                tiles_read: tasks.len(),
+                cache_hits: 0,
+                cache_misses: tasks.len(),
+                decoded_bytes,
+                raster_io_calls: records.len(),
+                read_decode_ms,
+                aggregation_ms,
+                max_tile_resident_bytes: max_res,
+            }));
+        }
+
+        // Single-threaded, grouped row_group_v1, weighted, or remote SKV: zero-copy direct
+        // typed reduction over raw decoded SKV chunks (zero Vec<f64>+Vec<bool> normalization).
+        let mut read_bands = bands.to_vec();
+        let weight_pos = if let Some(wb) = weight_band {
+            if let Some(p) = read_bands.iter().position(|&b| b == wb) {
+                Some(p)
+            } else {
+                read_bands.push(wb);
+                Some(read_bands.len() - 1)
+            }
+        } else {
+            None
+        };
+        let mut accumulators: Vec<Acc> = bands
+            .iter()
+            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
+            .collect();
+        let mut read_decode_ms = 0.0;
+        let mut aggregation_ms = 0.0;
+        let mut decoded_bytes = 0u64;
+        let mut raster_io_calls = 0usize;
+        let mut max_res = 0usize;
+
+        for wave in tasks.chunks(32) {
+            if wave.len() >= 2 {
+                let wins: Vec<[usize; 4]> =
+                    wave.iter().map(|t| [t.x, t.y, t.width, t.height]).collect();
+                self.prepare_windows(&wins, &read_bands, max_bytes, cancel)?;
+            }
+            for task in wave {
+                check_cancel(cancel)?;
+                let (raw, metrics) = self.read_raw_selected_window_cancellable(
+                    task.x,
+                    task.y,
+                    task.width,
+                    task.height,
+                    &read_bands,
+                    max_bytes,
+                    cancel,
+                )?;
+                read_decode_ms += metrics.read_decode_ms;
+                raster_io_calls += metrics.raster_io_calls;
+                let mut tile_bytes = 0usize;
+                for rb in &raw.bands {
+                    tile_bytes += rb.samples_le.len() + rb.mask.len();
+                }
+                decoded_bytes += tile_bytes as u64;
+                max_res = max_res.max(tile_bytes);
+                let views: Vec<TypedBandView<'_>> = read_bands
+                    .iter()
+                    .zip(&raw.bands)
+                    .map(|(&bi, band_win)| {
+                        let info = &self.raw_metadata.bands[bi];
+                        TypedBandView {
+                            samples_le: &band_win.samples_le,
+                            mask: Some(&band_win.mask),
+                            width: task.width,
+                            height: task.height,
+                            scalar_type: info.scalar_type,
+                            pixel_stride_bytes: info.scalar_type.byte_width(),
+                            band_offset_bytes: 0,
+                            nodata: info.nodata_f64_bits.map(f64::from_bits),
+                            scale: f64::from_bits(info.scale_f64_bits),
+                            offset: f64::from_bits(info.offset_f64_bits),
+                        }
+                    })
+                    .collect();
+                let weight_view = weight_pos.map(|p| &views[p]);
+                let t1 = Instant::now();
+                for (pos, view) in views.iter().take(bands.len()).enumerate() {
+                    reduce_typed_tile_into(
+                        &mut accumulators[pos],
+                        view,
+                        &task.spans,
+                        &task.cells,
+                        options,
+                        weight_view,
+                        cancel,
+                    )?;
+                }
+                aggregation_ms += t1.elapsed().as_secs_f64() * 1000.0;
+            }
+        }
+        Ok(Some(crate::source::NativeTileReduction {
+            accumulators,
+            tiles_read: tasks.len(),
+            cache_hits: 0,
+            cache_misses: tasks.len(),
+            decoded_bytes,
+            raster_io_calls,
+            read_decode_ms,
+            aggregation_ms,
+            max_tile_resident_bytes: max_res,
+        }))
+    }
+
+    fn reduce_native_batch_tiles(
+        &self,
+        tiles: &[crate::source::NativeBatchTile<'_>],
+        bands: &[usize],
+        band_offset: usize,
+        options: &crate::aggregate::Options,
+        max_bytes: usize,
+        threads: usize,
+        accumulators: &mut [Vec<crate::aggregate::Acc>],
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::source::NativeBatchReduction>> {
+        use crate::{
+            aggregate::Acc,
+            parallel,
+            typed_reduce::{TypedBandView, reduce_typed_tile_into_offset},
+        };
+        use std::sync::Arc;
+        check_cancel(cancel)?;
+        if tiles.is_empty() || bands.is_empty() {
+            return Ok(Some(crate::source::NativeBatchReduction::default()));
+        }
+
+        let edge = self.header.chunk_edge;
+        let nx = self.header.grid.width.div_ceil(edge);
+        let total_bands = self.header.bands();
+        let mut by_phys: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+            std::collections::BTreeMap::new();
+        let mut visits_per_band = 0u64;
+        for (ti, tile) in tiles.iter().enumerate() {
+            by_phys
+                .entry((tile.phys_tile_y, tile.phys_tile_x))
+                .or_default()
+                .push(ti);
+            for sel in &tile.selections {
+                for s in sel.spans {
+                    visits_per_band += (s.end - s.start) as u64;
+                }
+                visits_per_band += sel.cells.len() as u64;
+            }
+        }
+        let groups: Vec<((usize, usize), Vec<usize>)> = by_phys.into_iter().collect();
+
+        // Multi-core local non-grouped SKV path: pre-validate records on main thread, then
+        // parallel pread + BLAKE3 verify + libdeflate/zlib-rs decode + byte_delta + AVX2 SIMD!
+        let local_file = match &self.state.borrow().store {
+            Store::Local { file, .. }
+                if threads > 1 && !self.header.grouped() && groups.len() * bands.len() >= 2 =>
+            {
+                Some(file.try_clone()?)
+            }
+            _ => None,
+        };
+        if let Some(file) = local_file {
+            self.guarded(|| self.state.borrow().store.verify_local())?;
+            let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+            let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+            let mut records: Vec<(usize, usize, usize, [u8; RECORD], usize, usize)> =
+                Vec::with_capacity(groups.len() * bands.len());
+            for (gi, &((pty, ptx), _)) in groups.iter().enumerate() {
+                let node = pty * nx + ptx;
+                let pw = edge.min(self.header.grid.width - ptx * edge);
+                let ph = edge.min(self.header.grid.height - pty * edge);
+                for (bp, &bi) in bands.iter().enumerate() {
+                    let id = node * total_bands + self.mapping[bi];
+                    let rec = self.guarded(|| self.record(id, cancel))?;
+                    records.push((gi, bp, id, rec, pw, ph));
+                }
+            }
+            let max_workers = (max_bytes / (2 << 20)).clamp(1, parallel::MAX_THREADS);
+            let workers = threads.min(max_workers).max(1);
+            let wave_size = (workers * 8).max(16);
+            let header = &self.header;
+            let raw_bands = &self.raw_metadata.bands;
+            let is_delta = header.predictor == "byte_delta_v1";
+
+            let mut total_read_ms = 0.0f64;
+            let mut total_red_ms = 0.0f64;
+            let mut job_start = 0usize;
+            while job_start < records.len() {
+                let wave_len = (records.len() - job_start).min(wave_size);
+                let partial = self.guarded(|| {
+                    parallel::map_indexed(workers, wave_len, cancel, |off_idx| {
+                        let (gi, bp, id, rec, pw, ph) = records[job_start + off_idx];
+                        let (_, ref win_indices) = groups[gi];
+                        let bi = bands[bp];
+                        let info = &raw_bands[bi];
+                        let scalar = info.scalar_type.byte_width();
+                        let off = u64_at(&rec, 0);
+                        let enc_len = u32_at(&rec, 8) as usize;
+                        let expected = u32_at(&rec, 12) as usize;
+                        let sample_bytes = u64_at(&rec, 16) as usize;
+                        let codec = u32_at(&rec, 24);
+                        let t0 = Instant::now();
+                        let mut encoded = vec![0u8; enc_len];
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::FileExt;
+                            file.read_exact_at(&mut encoded, off)?;
+                        }
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::fs::FileExt;
+                            let mut pos = 0usize;
+                            while pos < enc_len {
+                                let n = file.seek_read(&mut encoded[pos..], off + pos as u64)?;
+                                ensure!(n > 0, "unexpected EOF reading SKV chunk");
+                                pos += n;
+                            }
+                        }
+                        let hash = payload_hash(header, id, &rec, &encoded)?;
+                        ensure!(
+                            hash.as_bytes() == &rec[32..64],
+                            "SKV payload checksum mismatch"
+                        );
+                        let (mut decoded, ctx_peak) =
+                            decode_report(&encoded, codec, expected, cancel)?;
+                        if is_delta {
+                            byte_delta(&mut decoded, sample_bytes, pw, ph, scalar, true, cancel)?;
+                        }
+                        let rms = t0.elapsed().as_secs_f64() * 1000.0;
+                        let t1 = Instant::now();
+                        let view = TypedBandView {
+                            samples_le: &decoded[..sample_bytes],
+                            mask: Some(&decoded[sample_bytes..]),
+                            width: pw,
+                            height: ph,
+                            scalar_type: info.scalar_type,
+                            pixel_stride_bytes: scalar,
+                            band_offset_bytes: 0,
+                            nodata: info.nodata_f64_bits.map(f64::from_bits),
+                            scale: f64::from_bits(info.scale_f64_bits),
+                            offset: f64::from_bits(info.offset_f64_bits),
+                        };
+                        let sel_cap: usize = win_indices
+                            .iter()
+                            .map(|&wi| tiles[wi].selections.len())
+                            .sum();
+                        let mut zone_accs = Vec::with_capacity(sel_cap);
+                        for &wi in win_indices {
+                            let w = &tiles[wi];
+                            for sel in &w.selections {
+                                let mut acc =
+                                    Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                                reduce_typed_tile_into_offset(
+                                    &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x,
+                                    options, None, cancel,
+                                )?;
+                                zone_accs.push((sel.zone, acc));
+                            }
+                        }
+                        let ams = t1.elapsed().as_secs_f64() * 1000.0;
+                        let mat_cells = decoded.len().saturating_sub(sample_bytes) as u64;
+                        Ok((
+                            bp,
+                            zone_accs,
+                            rms,
+                            ams,
+                            decoded.len(),
+                            ctx_peak,
+                            usize::from(codec != 0),
+                            mat_cells,
+                        ))
+                    })
+                })?;
+                {
+                    let mut state = self.state.borrow_mut();
+                    for (bp, zone_accs, rms, ams, dlen, ctx_peak, dec_calls, mat_cells) in partial {
+                        for (zone, acc) in zone_accs {
+                            accumulators[zone][band_offset + bp].merge_acc(acc)?;
+                        }
+                        total_read_ms += rms;
+                        total_red_ms += ams;
+                        state.metrics.decode_ms += rms;
+                        state.metrics.libdeflate_context_peak_bytes =
+                            state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
+                        state.metrics.decoder_calls += dec_calls;
+                        state.metrics.raw_decoded_bytes += dlen as u64;
+                        state.metrics.materialized_cells += mat_cells;
+                    }
+                }
+                job_start += wave_len;
+            }
+            self.guarded(|| self.state.borrow().store.verify_local())?;
+            return Ok(Some(crate::source::NativeBatchReduction {
+                raster_io_calls: records.len(),
+                read_decode_ms: total_read_ms,
+                reduction_ms: total_red_ms,
+                raw_band_cell_visits: visits_per_band.saturating_mul(bands.len() as u64),
+            }));
+        }
+
+        // Single-threaded, grouped, or remote SKV path: wave-prefetch + direct zero-copy
+        // typed reduction directly into `accumulators`!
+        let mut total_io_calls = 0usize;
+        let mut total_read_ms = 0.0f64;
+        let mut total_red_ms = 0.0f64;
+        for wave in groups.chunks(32) {
+            if wave.len() >= 2 {
+                let wins: Vec<[usize; 4]> = wave
+                    .iter()
+                    .map(|&((pty, ptx), _)| {
+                        let x = ptx * edge;
+                        let y = pty * edge;
+                        let w = edge.min(self.header.grid.width - x);
+                        let h = edge.min(self.header.grid.height - y);
+                        [x, y, w, h]
+                    })
+                    .collect();
+                self.prepare_windows(&wins, bands, max_bytes, cancel)?;
+            }
+            for &((pty, ptx), ref win_indices) in wave {
+                check_cancel(cancel)?;
+                let mut red_err = None;
+                let mut red_ms = 0.0f64;
+                if let Some(metrics) =
+                    self.visit_native_tile(pty, ptx, bands, max_bytes, cancel, &mut |views| {
+                        let t1 = Instant::now();
+                        for (bp, view) in views.iter().enumerate() {
+                            for &wi in win_indices {
+                                let w = &tiles[wi];
+                                for sel in &w.selections {
+                                    reduce_typed_tile_into_offset(
+                                        &mut accumulators[sel.zone][band_offset + bp],
+                                        view,
+                                        sel.spans,
+                                        sel.cells,
+                                        w.local_y,
+                                        w.local_x,
+                                        options,
+                                        None,
+                                        cancel,
+                                    )?;
+                                }
+                            }
+                        }
+                        red_ms = t1.elapsed().as_secs_f64() * 1000.0;
+                        Ok(())
+                    })?
+                {
+                    total_io_calls += metrics.raster_io_calls;
+                    total_read_ms += metrics.read_decode_ms;
+                    total_red_ms += red_ms;
+                } else {
+                    red_err = Some(());
+                }
+                if red_err.is_some() {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(crate::source::NativeBatchReduction {
+            raster_io_calls: total_io_calls,
+            read_decode_ms: total_read_ms,
+            reduction_ms: total_red_ms,
+            raw_band_cell_visits: visits_per_band.saturating_mul(bands.len() as u64),
+        }))
+    }
 }
 impl StoredSummarySource for SkvSource {
     fn summary_layout(&self) -> &SummaryLayout {

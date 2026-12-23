@@ -177,6 +177,7 @@ const BOUNDARY_READ_BYTES: usize = 64 << 20;
 const BOUNDARY_QUEUE_METADATA_BYTES: usize = 4096;
 struct BoundaryLeaf {
     bounds: [usize; 4],
+    spans: Vec<crate::coverage::Span>,
     cells: Vec<crate::coverage::Cell>,
     full_read_bound: usize,
 }
@@ -185,6 +186,11 @@ impl BoundaryLeaf {
         self.cells
             .capacity()
             .saturating_mul(std::mem::size_of::<crate::coverage::Cell>())
+            .saturating_add(
+                self.spans
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<crate::coverage::Span>()),
+            )
     }
     fn window(&self) -> [usize; 4] {
         [
@@ -247,6 +253,7 @@ fn boundary_pair_quota_fits(
 fn consume_boundary(
     source: &dyn crate::source::WindowSource,
     bands: &[usize],
+    options: &Options,
     leaf: BoundaryLeaf,
     cache_identity: &str,
     cache: &mut crate::tile_cache::TileCache,
@@ -256,24 +263,49 @@ fn consume_boundary(
     intersecting: &mut usize,
     metrics: &mut BoundaryReadState,
 ) -> Result<()> {
-    use crate::model::check_cancel;
+    use crate::{
+        coverage::{Cell, Span},
+        model::check_cancel,
+        typed_reduce::reduce_typed_tile_into,
+    };
     use std::sync::Arc;
     const READ_BYTES: usize = BOUNDARY_READ_BYTES;
     check_cancel(cancel)?;
     let meta = source.metadata();
-    let BoundaryLeaf { bounds, cells, .. } = leaf;
+    let BoundaryLeaf {
+        bounds,
+        spans,
+        cells,
+        ..
+    } = leaf;
     let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+    let mut leaf_cells = cells.len();
+    for span in &spans {
+        let len = span.end - span.start;
+        selected.add(len as f64);
+        *intersecting += len;
+        leaf_cells += len;
+    }
     for cell in &cells {
         selected.add(cell.fraction);
         *intersecting += 1;
     }
-    metrics.raw_cells += cells.len();
+    metrics.raw_cells += leaf_cells;
     metrics.raw_tiles += 1;
     let read_band_limit = source.max_read_bands();
     ensure!(
         (20..=64).contains(&read_band_limit),
         "invalid source read band capability"
     );
+    let native_grid = source.native_tile_grid().filter(|&(tw, th)| {
+        tw > 0
+            && th > 0
+            && bounds[0] % tw == 0
+            && bounds[1] % th == 0
+            && width <= tw
+            && height <= th
+    });
+    let mut local_geometry: Option<(Vec<Span>, Vec<Cell>)> = None;
     let mut group_start = 0;
     while group_start < bands.len() {
         let mut group_end = (group_start + read_band_limit).min(bands.len());
@@ -291,7 +323,70 @@ fn consume_boundary(
             [bounds[0], bounds[1], width, height],
             group,
         );
-        let raster = if let Some(raster) = cache.get(&key) {
+        let cached = cache.get(&key);
+        if cached.is_none()
+            && let Some((tw, th)) = native_grid
+        {
+            let next_decoded = metrics
+                .decoded
+                .checked_add((width * height * group.len() * 8) as u64)
+                .context("source summary decoded byte overflow")?;
+            ensure!(
+                next_decoded <= 2 << 30 && metrics.raw_reads < 16384,
+                "source summary read budget exceeded"
+            );
+            let (local_spans, local_cells) = local_geometry.get_or_insert_with(|| {
+                let ls = spans
+                    .iter()
+                    .map(|s| Span {
+                        row: s.row - bounds[1],
+                        start: s.start - bounds[0],
+                        end: s.end - bounds[0],
+                    })
+                    .collect();
+                let lc = cells
+                    .iter()
+                    .map(|c| Cell {
+                        row: c.row - bounds[1],
+                        col: c.col - bounds[0],
+                        fraction: c.fraction,
+                    })
+                    .collect();
+                (ls, lc)
+            });
+            let mut visited = false;
+            if let Some(read_metrics) = source.visit_native_tile(
+                bounds[1] / th,
+                bounds[0] / tw,
+                group,
+                READ_BYTES,
+                cancel,
+                &mut |views| {
+                    visited = true;
+                    for (offset, view) in views.iter().enumerate() {
+                        reduce_typed_tile_into(
+                            &mut accumulators[group_start + offset],
+                            view,
+                            local_spans,
+                            local_cells,
+                            options,
+                            None,
+                            cancel,
+                        )?;
+                    }
+                    Ok(())
+                },
+            )? {
+                if visited {
+                    metrics.decoded = next_decoded;
+                    metrics.raw_reads += 1;
+                    metrics.read_decode_ms += read_metrics.read_decode_ms;
+                    group_start = group_end;
+                    continue;
+                }
+            }
+        }
+        let raster = if let Some(raster) = cached {
             raster
         } else {
             metrics.decoded = metrics
@@ -318,6 +413,16 @@ fn consume_boundary(
             cache.insert(key, Arc::clone(&raster));
             raster
         };
+        for span in &spans {
+            check_cancel(cancel)?;
+            let row_base = (span.row - bounds[1]) * width;
+            for col in span.start..span.end {
+                let pos = row_base + col - bounds[0];
+                for (offset, band) in raster.bands.iter().enumerate() {
+                    accumulators[group_start + offset].cell(band, pos, 1.0, None, None);
+                }
+            }
+        }
         for (cell_number, cell) in cells.iter().enumerate() {
             if cell_number % 4096 == 0 {
                 check_cancel(cancel)?;
@@ -389,11 +494,168 @@ fn consume_inside(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn flush_local_parallel_leaves(
+    source: &dyn crate::source::WindowSource,
+    bands: &[usize],
+    options: &Options,
+    leaves: &mut Vec<BoundaryLeaf>,
+    threads: usize,
+    cache_identity: &str,
+    cache: &mut crate::tile_cache::TileCache,
+    cancel: &AtomicBool,
+    accumulators: &mut [crate::aggregate::Acc],
+    selected: &mut Sum,
+    intersecting: &mut usize,
+    metrics: &mut BoundaryReadState,
+) -> Result<()> {
+    if leaves.is_empty() {
+        return Ok(());
+    }
+    let batch = std::mem::take(leaves);
+    let Some((tw, th)) = source.native_tile_grid() else {
+        for leaf in batch {
+            consume_boundary(
+                source,
+                bands,
+                options,
+                leaf,
+                cache_identity,
+                cache,
+                cancel,
+                accumulators,
+                selected,
+                intersecting,
+                metrics,
+            )?;
+        }
+        return Ok(());
+    };
+    let all_aligned = batch.len() >= 2
+        && batch.iter().all(|l| {
+            let (w, h) = (l.bounds[2] - l.bounds[0], l.bounds[3] - l.bounds[1]);
+            l.bounds[0] % tw == 0 && l.bounds[1] % th == 0 && w <= tw && h <= th
+        });
+    if !all_aligned {
+        for leaf in batch {
+            consume_boundary(
+                source,
+                bands,
+                options,
+                leaf,
+                cache_identity,
+                cache,
+                cancel,
+                accumulators,
+                selected,
+                intersecting,
+                metrics,
+            )?;
+        }
+        return Ok(());
+    }
+    let mut projected_decoded = metrics.decoded;
+    let mut tasks = Vec::with_capacity(batch.len());
+    let mut total_cells = 0usize;
+    for l in &batch {
+        let (w, h) = (l.bounds[2] - l.bounds[0], l.bounds[3] - l.bounds[1]);
+        projected_decoded = projected_decoded
+            .checked_add((w * h * bands.len() * 8) as u64)
+            .context("source summary decoded byte overflow")?;
+        for s in &l.spans {
+            let len = s.end - s.start;
+            total_cells += len;
+        }
+        total_cells += l.cells.len();
+    }
+    ensure!(
+        projected_decoded <= 2 << 30 && metrics.raw_reads + batch.len() <= 16384,
+        "source summary read budget exceeded"
+    );
+    for l in &batch {
+        let [x0, y0, x1, y1] = l.bounds;
+        tasks.push(crate::source::NativeTileTask {
+            tile_y: y0 / th,
+            tile_x: x0 / tw,
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+            spans: l
+                .spans
+                .iter()
+                .map(|s| crate::coverage::Span {
+                    row: s.row - y0,
+                    start: s.start - x0,
+                    end: s.end - x0,
+                })
+                .collect(),
+            cells: l
+                .cells
+                .iter()
+                .map(|c| crate::coverage::Cell {
+                    row: c.row - y0,
+                    col: c.col - x0,
+                    fraction: c.fraction,
+                })
+                .collect(),
+        });
+    }
+    if let Some(reduction) = source.reduce_native_tiles(
+        &tasks,
+        bands,
+        None,
+        options,
+        BOUNDARY_READ_BYTES,
+        0,
+        threads,
+        cancel,
+    )? {
+        for l in &batch {
+            for s in &l.spans {
+                let len = s.end - s.start;
+                selected.add(len as f64);
+                *intersecting += len;
+            }
+            for c in &l.cells {
+                selected.add(c.fraction);
+                *intersecting += 1;
+            }
+        }
+        for (dst, src) in accumulators.iter_mut().zip(reduction.accumulators) {
+            dst.merge_acc(src)?;
+        }
+        metrics.raw_tiles += batch.len();
+        metrics.raw_cells += total_cells;
+        metrics.raw_reads += batch.len();
+        metrics.decoded = projected_decoded;
+        metrics.read_decode_ms += reduction.read_decode_ms;
+        return Ok(());
+    }
+    for leaf in batch {
+        consume_boundary(
+            source,
+            bands,
+            options,
+            leaf,
+            cache_identity,
+            cache,
+            cancel,
+            accumulators,
+            selected,
+            intersecting,
+            metrics,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn flush_boundary_wave(
     source: &dyn crate::source::WindowSource,
     provider: &dyn StoredSummarySource,
     layout: &SummaryLayout,
     bands: &[usize],
+    options: &Options,
     wave_steps: &mut Vec<WaveStep>,
     wave_leaves: &mut Vec<BoundaryLeaf>,
     wave_cell_bytes: &mut usize,
@@ -486,6 +748,7 @@ fn flush_boundary_wave(
                 consume_boundary(
                     source,
                     bands,
+                    options,
                     leaf,
                     cache_identity,
                     cache,
@@ -598,6 +861,9 @@ pub(crate) fn measure(
         2
     };
     let use_wave_queue = read_ahead && wave_batch_size > 2;
+    let threads = crate::parallel::effective_threads(None);
+    let use_local_parallel = !read_ahead && threads > 1 && source.native_tile_grid().is_some();
+    let mut local_parallel_leaves: Vec<BoundaryLeaf> = Vec::new();
     let mut queued: Option<BoundaryLeaf> = None;
     let mut wave_steps: Vec<WaveStep> = Vec::new();
     let mut wave_leaves: Vec<BoundaryLeaf> = Vec::new();
@@ -655,6 +921,7 @@ pub(crate) fn measure(
                             provider,
                             layout,
                             &bands,
+                            options,
                             &mut wave_steps,
                             &mut wave_leaves,
                             &mut wave_cell_bytes,
@@ -680,6 +947,7 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
+                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -709,7 +977,11 @@ pub(crate) fn measure(
         boundary_work = boundary_work.saturating_add(height.saturating_mul(predicate.vertices()));
         ensure!(
             boundary_work <= 500_000_000
-                && boundary.raw_tiles + usize::from(queued.is_some()) + wave_leaves.len() < 16384,
+                && boundary.raw_tiles
+                    + usize::from(queued.is_some())
+                    + wave_leaves.len()
+                    + local_parallel_leaves.len()
+                    < 16384,
             "source summary boundary work budget exceeded"
         );
         let full_read_bound = if read_ahead {
@@ -741,6 +1013,7 @@ pub(crate) fn measure(
                         provider,
                         layout,
                         &bands,
+                        options,
                         &mut wave_steps,
                         &mut wave_leaves,
                         &mut wave_cell_bytes,
@@ -773,6 +1046,7 @@ pub(crate) fn measure(
                         consume_boundary(
                             source,
                             &bands,
+                            options,
                             first,
                             &cache_identity,
                             cache,
@@ -789,28 +1063,50 @@ pub(crate) fn measure(
         } else {
             None
         };
-        let cells = predicate.boundary_cells(bounds, cancel)?;
-        if cells.is_empty() {
+        let (spans, cells) = predicate.boundary_parts(bounds, cancel)?;
+        if spans.is_empty() && cells.is_empty() {
             continue;
         }
         let leaf = BoundaryLeaf {
             bounds,
+            spans,
             cells,
             full_read_bound: full_read_bound.unwrap_or(0),
         };
         if !read_ahead {
-            consume_boundary(
-                source,
-                &bands,
-                leaf,
-                &cache_identity,
-                cache,
-                cancel,
-                &mut accumulators,
-                &mut selected,
-                &mut intersecting,
-                &mut boundary,
-            )?;
+            if use_local_parallel {
+                local_parallel_leaves.push(leaf);
+                if local_parallel_leaves.len() >= 64 {
+                    flush_local_parallel_leaves(
+                        source,
+                        &bands,
+                        options,
+                        &mut local_parallel_leaves,
+                        threads,
+                        &cache_identity,
+                        cache,
+                        cancel,
+                        &mut accumulators,
+                        &mut selected,
+                        &mut intersecting,
+                        &mut boundary,
+                    )?;
+                }
+            } else {
+                consume_boundary(
+                    source,
+                    &bands,
+                    options,
+                    leaf,
+                    &cache_identity,
+                    cache,
+                    cancel,
+                    &mut accumulators,
+                    &mut selected,
+                    &mut intersecting,
+                    &mut boundary,
+                )?;
+            }
             continue;
         }
         if use_wave_queue {
@@ -833,6 +1129,7 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
+                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -853,6 +1150,7 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
+                    options,
                     leaf,
                     &cache_identity,
                     cache,
@@ -877,6 +1175,7 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
+                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -919,6 +1218,7 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
+                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -932,6 +1232,7 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
+                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -970,6 +1271,7 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
+                options,
                 first,
                 &cache_identity,
                 cache,
@@ -982,6 +1284,7 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
+                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -997,12 +1300,29 @@ pub(crate) fn measure(
             queued = Some(leaf);
         }
     }
+    if use_local_parallel && !local_parallel_leaves.is_empty() {
+        flush_local_parallel_leaves(
+            source,
+            &bands,
+            options,
+            &mut local_parallel_leaves,
+            threads,
+            &cache_identity,
+            cache,
+            cancel,
+            &mut accumulators,
+            &mut selected,
+            &mut intersecting,
+            &mut boundary,
+        )?;
+    }
     if use_wave_queue {
         flush_boundary_wave(
             source,
             provider,
             layout,
             &bands,
+            options,
             &mut wave_steps,
             &mut wave_leaves,
             &mut wave_cell_bytes,
@@ -1025,6 +1345,7 @@ pub(crate) fn measure(
         consume_boundary(
             source,
             &bands,
+            options,
             first,
             &cache_identity,
             cache,

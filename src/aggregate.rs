@@ -345,7 +345,8 @@ pub(crate) struct NumericBand {
     pub max: Option<f64>,
 }
 
-pub(crate) struct Acc {
+#[doc(hidden)]
+pub struct Acc {
     sum: Sum,
     valid: Sum,
     count: usize,
@@ -507,6 +508,53 @@ impl Acc {
                 }
                 self.weighted_valid.add(f);
             }
+        }
+        if let Some(e) = edges {
+            if v < e[0] {
+                self.under.add(f)
+            } else if v > *e.last().unwrap() {
+                self.over.add(f)
+            } else {
+                let b = e
+                    .partition_point(|edge| *edge <= v)
+                    .saturating_sub(1)
+                    .min(e.len() - 2);
+                self.hist[b].add(f);
+            }
+        }
+    }
+    /// Accumulate an already-validated finite scalar sample directly from a typed tile
+    /// without allocating a normalized `Band` buffer.
+    #[inline]
+    pub(crate) fn add_valid_sample(
+        &mut self,
+        v: f64,
+        f: f64,
+        weight: Option<f64>,
+        edges: Option<&[f64]>,
+    ) {
+        if let Some(reducers) = &mut self.extensions {
+            reducers.cell(v, f, weight);
+        }
+        if self.reduce_sum {
+            self.sum.add(v * f);
+        }
+        self.valid.add(f);
+        self.count += 1;
+        if self.reduce_min {
+            self.min = self.min.min(v);
+        }
+        if self.reduce_max {
+            self.max = self.max.max(v);
+        }
+        if let Some(weight) = weight {
+            if self.reduce_weighted {
+                self.weighted.add(v * weight * f);
+            }
+            if self.reduce_weights {
+                self.weights.add(weight * f);
+            }
+            self.weighted_valid.add(f);
         }
         if let Some(e) = edges {
             if v < e[0] {

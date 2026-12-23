@@ -4,18 +4,19 @@
 
 Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** with GDAL 3.8+ on any north-up GeoTIFF, Cloud Optimized GeoTIFF (COG), supported CF NetCDF grid, or self-contained **SKV** snapshot.
 
-- **Exact fractional pixel coverage** by default — never silently approximates with pixel-center rasterization; uses compensated `f64` summation, bounded rational central moments, and IEEE-754 interval-certified exact quantiles/medians.
-- **Zero preprocessing required** — query local GeoTIFFs or remote HTTP/HTTPS COGs (S3, Cloudflare R2, GCS, any range server) directly with bounded concurrency, metadata prefetch, and conditional `ETag`/`If-Match` verification.
+- **Pure-Rust SIMD GeoTIFF/COG engine + exact fractional coverage** — reads local and remote GeoTIFF/BigTIFF/COGs directly in pure Rust with AVX2/SSE2 vectorized reductions, SIMD TIFF Predictor 2/3, exact integer/Knuth-TwoSum binary64 accumulation, bounded rational central moments, and IEEE-754 interval-certified exact quantiles/medians. Never silently approximates with pixel-center rasterization.
+- **Deterministic multi-core scaling (`SKARVE_THREADS`)** — automatically utilizes available CPU cores with bounded per-worker scratch and canonical tile merge ordering, delivering bit-exact (`0.00e+00`) parity between single-core and multi-core runs.
+- **Zero preprocessing required — fast everywhere** — query local GeoTIFFs or remote HTTP/HTTPS COGs (S3, Cloudflare R2, GCS, any range server) directly with opt-in single-request `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB contiguous range coalescing, and conditional `ETag`/`If-Match` verification.
 - **Optional lossless SKV snapshots (`compile`)** — for repeated queries against the same raster, compile once into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$, turning large-area queries from $O(\text{area})$ into $O(\text{perimeter})$.
-- **Shared-scan batch execution (`cleave`)** — aggregate hundreds or thousands of polygons across multi-band or multi-date stacks in bounded memory pages (~50–70 MiB RSS).
-- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas objects (Python), or 2D WKB; fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`).
+- **Shared-scan batch execution (`cleave`)** — aggregate hundreds or thousands of polygons across multi-band or multi-date stacks in physical-tile-grouped passes with compact numeric buffering (~52–68 MiB median RSS).
+- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas objects (Python), or direct zero-DOM 2D WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`).
 
 ---
 
-## Install (`v0.2.0`)
+## Install (`v0.3.0`)
 
 Install system prerequisites (**Rust** + **GDAL 3.8+ development headers**):
-- **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev` accelerates SKV deflate; pure-Rust `miniz_oxide` is used automatically otherwise)*
+- **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev` accelerates deflate on Linux; pure-Rust SIMD `zlib-rs` is used automatically everywhere else)*
 - **macOS**: `brew install gdal pkg-config` *(Python & Node installers automatically handle Homebrew GDAL 3.13+)*
 - **Windows**: `conda-forge` `libgdal>=3.8,<3.13` with GDAL env vars on `PATH` — see [Windows setup](docs/INSTALL.md#windows-x64)
 
@@ -23,16 +24,16 @@ Then install Skarve for your language (source-built packages — no prebuilt bin
 
 ```sh
 # Python 3.10+ (installs `skarve` module + `skarve` CLI)
-pip install skarve-engine==0.2.0
+pip install skarve-engine==0.3.0
 
 # Node.js 20+ / TypeScript
-npm install @skarve/engine@0.2.0
+npm install @skarve/engine@0.3.0
 
 # Rust CLI (`raster-engine`)
-cargo install skarve --version 0.2.0 --locked
+cargo install skarve --version 0.3.0 --locked
 ```
 
-Rust library consumers add `skarve = "0.2.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. Full instructions: [docs/INSTALL.md](docs/INSTALL.md) · [docs/REGISTRY_PACKAGES.md](docs/REGISTRY_PACKAGES.md).
+Rust library consumers add `skarve = "0.3.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. Full instructions: [docs/INSTALL.md](docs/INSTALL.md) · [docs/REGISTRY_PACKAGES.md](docs/REGISTRY_PACKAGES.md).
 
 ---
 
@@ -113,29 +114,45 @@ skarve carve example-data/original.tif example-data/polygon.json \
 
 ---
 
-## Reproducible SOTA Benchmark Results (`v0.2.0`)
+## Reproducible SOTA Benchmark Results (`v0.3.0`)
 
-Skarve includes an independent, scientifically neutral benchmark suite under [`benchmarks/sota/`](benchmarks/sota/README.md) executed on **free standard GitHub Actions runners (`ubuntu-24.04`)** across 4 real public datasets (ESA WorldCover 10 m 1.296B px, Copernicus DEM 30 m, WorldPop 100 m 1-band & 20-band), 34 workloads, and 16 engine configurations (`exactextract 0.3.0`, `GDAL 3.13.3 + GEOS 3.14.1 --pixels fractional`, `R terra 1.9.50`, plus Class 2 discrete-center baselines kept strictly separate).
+Skarve includes an independent, scientifically neutral benchmark suite under [`benchmarks/sota/`](benchmarks/sota/README.md) executed on **free standard GitHub Actions runners (`ubuntu-24.04`)** across 4 real public datasets (ESA WorldCover 10 m 1.296B px, Copernicus DEM 30 m, WorldPop 100 m 1-band & 20-band), 40 workloads (34 single-core + 6 multi-core Category I), and 19 engine configurations (`exactextract 0.3.0`, `GDAL 3.13.3 + GEOS 3.14.1 --pixels fractional`, `R terra 1.9.50`, plus Class 2 discrete-center baselines kept strictly separate).
 
-Verified run: [GitHub Actions Run #50930714621](https://github.com/FlorentCf/skarve/actions/runs/50930714621) (`AMD EPYC 9V74`, 4 vCPU, 15.6 GiB RAM, single-threaded compute, **0 Skarve errors**, `0.00e+00` error vs independent Shapely float64 oracle). Speedups compare Skarve against the **fastest eligible non-Skarve Class 1 (exact fractional) competitor** per workload (`competitor_ms / skarve_ms`):
+Verified run: [GitHub Actions Run #51243002369](https://github.com/FlorentCf/skarve/actions/runs/51243002369) (`AMD EPYC 7763`, 4 vCPU, 15.6 GiB RAM, **0 Skarve errors**, **`0.00e+00` error** vs independent Shapely float64 oracle and **`0.00e+00`** 1-core vs 4-core multi-thread parity). Speedups below compare Skarve against the **fastest eligible non-Skarve Class 1 (exact fractional) competitor** per workload (`competitor_ms / skarve_ms`):
 
-| Workload Family (Class 1 Exact Fractional) | Workloads | Skarve Native (Unprepared COG) | Skarve SKV (With Summaries) | Key Finding |
+### Single-Core Apples-to-Apples (`SKARVE_THREADS=1`, 34/34 native wins/ties, 0 native losses)
+
+| Workload Family (Class 1 Exact Fractional, 1 Core) | Workloads | Skarve Native (Unprepared COG) | Skarve SKV (With Summaries) | Key Finding |
 |---|---:|---|---|---|
-| **10 m WorldCover Area Scaling** (`1–48 km`, up to 100M+ px) | 5 | **1.42×** geo mean (`0.42–2.90×`) | **4.20×** geo mean (`0.64–26.39×`) | **26.25×** at 48 km (`112 ms` vs `2.95 s`); empirical $\alpha_{\text{skv}} = 0.21$ vs `0.69–0.71` |
-| **Repeated Interactive Queries** (25 polygons / open source) | 3 | **0.97×** (`0.33–3.09×`) | **2.87×** (`1.20–7.72×`, **3/3 wins**) | Up to **7.71×** on 10 m WorldCover (`481 ms` vs `3.71 s`) |
-| **20-Band Demographics** (WorldPop Belgium, single query) | 3 | **0.52×** (`0.48–0.56×`) | **1.82×** (`1.24–2.22×`, **3/3 wins**) | SKV `row_group_v1` is **0.91×** original COG size and **2.23×** faster |
-| **Single-Band Interactive** (DEM, WorldCover, WorldPop) | 6 | **0.96×** (`0.52–2.88×`) | **1.88×** (`0.91–6.02×`, **4/6 wins**) | **6.04×** on 35 km DEM (`39.3 ms` vs `237 ms`) |
-| **Shared-Scan Batch (`cleave`)** (581 municipalities & 1,000 H3 hexes) | 4 | **0.88×** (`0.70–1.08×`) | **1.30×** (`1.17–1.56×`, **4/4 wins**) | Lowest peak RSS across all Class 1 engines (**53.2 MiB** median) |
-| **Exact Median & Quantiles** (349k DEM cells, adversarial) | 1 | **2.17×** (`75.0 ms` vs `162.5 ms`) | **2.81×** (`57.8 ms` vs `162.5 ms`) | IEEE-754 interval-certified exact rank with automatic `BigRational` fallback |
-| **Remote WAN HTTP (`35 ms` RTT, metered)** | 3 | **1.75×** on DEM (`532 ms`, 19 reqs) | **2.05×** on 20-band (`428 ms`, **11 vs 42 reqs**) | `row_group_v1` cuts WAN latency 2.05× & requests 3.8×; 64px single-band DEM SKV sends 9.3× fewer bytes (`2.39 MiB` vs `22.2 MiB`) but takes `2.07 s` (89 reqs) |
+| **10 m WorldCover Area Scaling** (`1–48 km`, up to 135M px) | 5 | **16.39×** geo mean (**5W/0L**) | **20.02×** geo mean (**5W/0L**) | **43.00×** on plain COG (`79.6 ms` vs `3.42 s` GDAL / `4.86 s` exactextract); **67.36×** on SKV (`50.8 ms`) |
+| **Single-Band Interactive** (DEM, WorldCover, WorldPop) | 6 | **6.05×** geo mean (**6W/0L**) | **8.37×** geo mean (**6W/0L**) | **14.95×** on complex WorldCover (`21.5 ms` vs `322 ms`); **13.89×** SKV on 35 km DEM (`19.7 ms` vs `274 ms`) |
+| **Repeated Interactive Queries** (25 polygons / open source) | 3 | **5.46×** geo mean (**3W/0L**) | **4.16×** geo mean (**3W/0L**) | **33.07×** on 10 m WorldCover (`126.2 ms` vs `4.17 s` GDAL) |
+| **Adversarial Suite** (subpixel, median/quantiles, high-vertex) | 5 | **4.95×** geo mean (**5W/0L**) | **5.12×** geo mean (**5W/0L**) | **4.49×** native / **4.85×** SKV on exact median+quantiles; **15.59×** on 1,000-vertex WorldCover |
+| **Shared-Scan Batch (`cleave`)** (581 municipalities & 1,000 H3 hexes) | 4 | **3.53×** geo mean (**4W/0L**) | **2.28×** geo mean (**4W/0L**) | **6.08×** on 1k WorldCover hexes (`630 ms` vs `3.83 s`); **2.96×** on 20-band admin (`1.03 s` vs `3.05 s`) |
+| **Sum-Only vs R `terra` & GDAL/exactextract** | 3 | **3.31×** geo mean (**3W/0L**) | **3.11×** geo mean (**3W/0L**) | **4.36×** native / **7.39×** SKV single DEM; `terra-exact` timed out (>90 s) on 581-zone batches |
+| **Remote WAN HTTP (`35 ms` RTT, metered)** | 3 | **2.09×** geo mean (**3W/0L**) | **1.10×** geo mean (`2W/1L`) | **3.87×** native on DEM (`250 ms` vs `967 ms`); **2.18×** SKV `row_group_v1` on 20-band (`411 ms` vs `896 ms`) |
+| **20-Band Demographics** (WorldPop Belgium, single query) | 3 | **1.78×** geo mean (**3W/0L**) | **3.23×** geo mean (**3W/0L**) | **5.51×** SKV on small 20-band (`18.4 ms` vs `101 ms`); native beats GDAL on all 3 sizes |
+| **Live AWS S3 HTTPS COGs** (WorldCover & DEM) | 2 | **1.08×** geo mean (**1W/0L/1I**) | — | **1.12×** win on live S3 WorldCover (`1.86 s` vs `2.09 s`); `1.02×` faster median on live S3 DEM (`1.89 s` vs `1.92 s`) |
 
-**Honest scope & where Skarve is NOT fastest:**
-- **One-shot queries (`N = 1`)**: Compiling SKV takes `0.8–44 s` up front (`N*` break-even is ~338–3,045 queries depending on dataset); use direct `skarve-native` for one-off rasters.
-- **Tiny single-tile queries (<20 ms)** & **unprepared 20-band native GeoTIFFs**: Minimal GDAL/exactextract CLI calls beat Skarve's fixed open/validation overhead on 1-tile queries and decode 20-band unprepared GeoTIFFs without adaptive band splitting.
-- **Live AWS S3 cold-start COGs**: Tuned `metadata_prefetch_bytes` + `max_concurrency=4` cut Skarve's live S3 latency by **2.91×** (`6.48 s → 2.23 s`), remaining ~1.3× behind GDAL `/vsicurl/` (`1.71 s`) due to explicit conditional `HEAD` identity probes.
-- **Single-band reads from a 20-band `row_group_v1` SKV** must decode all 20 bands in touched boundary tiles (use `payload_layout="band"` when single-band queries dominate).
+### Multi-Core Scaling (Category I, `SKARVE_THREADS=auto` on 4 vCPU, 6/6 wins)
 
-Full scientific report, before/after `b4cc97f → 0.2.0` verification, raw CSV/JSON, and standalone interactive HTML dashboard:
+| Multi-Core Workload (4 vCPU) | Skarve Native (4T) | Skarve SKV (4T) | GDAL 3.13 MT (4T) | `exactextract` (1T) | Speedup vs GDAL-MT / `exactextract` |
+|---|---:|---:|---:|---:|---|
+| **WorldCover 10 m 48 km** (135M px) | **37.8 ms** | **28.8 ms** | 3,269.6 ms | 4,834.6 ms | **86.4×** / **127.8×** (SKV **113.5×** / **168.1×**) |
+| **WorldCover 1,000 H3 Hex Batch** | **447.3 ms** | 585.8 ms | 4,049.6 ms | 5,920.2 ms | **9.1×** / **13.2×** |
+| **Copernicus DEM 30 m 35 km** | **23.2 ms** | **10.3 ms** | 197.0 ms | 287.1 ms | **8.5×** / **12.4×** (SKV **19.1×** / **27.9×**) |
+| **Copernicus DEM 581 Admin Batch** | **277.7 ms** | 419.7 ms | 1,398.9 ms | 2,646.6 ms | **5.0×** / **9.5×** |
+| **WorldPop 20-Band 45 km** | **63.2 ms** | **46.5 ms** | 215.3 ms | 509.5 ms | **3.4×** / **8.1×** (SKV **4.6×** / **10.9×**) |
+| **WorldPop 20-Band 581 Admin Batch** | **432.2 ms** | 651.5 ms | 5,778.6 ms | 3,053.4 ms | **13.4×** / **7.1×** |
+
+Skarve also uses the **lowest peak RSS** of all Class 1 engines: **52.0 MiB** median (`skarve-skv`) and **67.6 MiB** median (`skarve-native`, **114.1 MiB** on 4 threads) vs `171.0 MiB` (`gdal-zonal-frac`), `192.5–352.0 MiB` (`exactextract`), and `360.7 MiB` (`terra-exact`, up to 1.59 GiB).
+
+**Honest scope & remaining trade-offs:**
+- **One-shot queries (`N = 1`)**: Compiling SKV takes `4.8–31.6 s` up front (`N*` break-even vs GDAL/exactextract is ~204–608 queries); use direct `skarve-native` (now faster than all competitors on 34/34 native workloads with zero preprocessing!) for one-off rasters and batch jobs, and optional SKV for ultra-low-latency repeated large-area / multi-band serving.
+- **64 px SKV over high-RTT WAN (`catG_http35ms_dem_large`)**: The single remaining recorded loss in the entire 40-workload suite is `skarve-skv-http` (`2.05 s`, `0.47×` vs GDAL `967 ms`) due to ~87 small 64 px boundary tile GETs; on that exact workload, direct `skarve-native-http-tuned` wins at **250 ms (`3.87×` faster than GDAL)**, while 20-band `row_group_v1` SKV wins WAN HTTP at **411 ms (`2.18×`)**.
+- **Live AWS S3 DEM (`catG2_live_s3_dem`)**: `skarve-native-http-tuned` achieves a slightly faster median (`1,885.9 ms` vs `1,919.3 ms` GDAL = `1.02×`) using only 2 GETs + 1 final `HEAD`, which is statistically tied within internet RTT variance.
+
+Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` → `v0.3.0`), raw CSV/JSON, and standalone interactive HTML dashboard:
 - [**Full SOTA Report (`REPORT.md`)**](benchmarks/sota/results/REPORT.md) · [**Interactive Dashboard (`dashboard.html`)**](benchmarks/sota/results/dashboard.html) · [**Protocol & Reproduction**](benchmarks/sota/README.md) · [**Earlier Native-SKV Archive**](benchmarks/native-skv/REPORT.md)
 
 ---

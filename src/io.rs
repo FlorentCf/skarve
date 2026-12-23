@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "geotiff_native.rs"]
+pub(crate) mod geotiff_native;
 #[path = "source_adapter.rs"]
 mod source_adapter;
 #[path = "source_vsi.rs"]
@@ -625,6 +627,9 @@ impl RangeSource {
     }
     pub(crate) fn cache_byte_capacity(&self) -> usize {
         self.metrics.cache_capacity_bytes
+    }
+    pub(super) fn is_invalidated(&self) -> bool {
+        self.invalidated
     }
     /// Prepare whole future demands using only the existing response cache.
     /// Inputs must be sorted, nonoverlapping, and already required by the caller.

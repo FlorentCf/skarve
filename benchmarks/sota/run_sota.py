@@ -844,6 +844,113 @@ def build_benchmark_plan(
         ],
     )
 
+    # =========================================================================
+    # CATEGORY I — Explicit Multi-Core Hardware Scaling (All Runner CPUs)
+    # Strictly separated from the 1-core Category A-H leaderboards.
+    # =========================================================================
+    add(
+        "catI_mt_wc_48km",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — ESA WorldCover 10m 48 km Catchment (~116M cells)",
+        dataset_id="worldcover_10m_cog",
+        workload_id="wc_scale_48km",
+        mode="single",
+        reps=reps_med,
+        engines=[
+            ("skarve-native-mt", wc_tif),
+            ("skarve-skv-mt", wc_skv),
+            ("gdal-zonal-frac-mt", wc_tif),
+            ("skarve-native", wc_tif),
+            ("exactextract-feature", wc_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+    add(
+        "catI_mt_wc_batch_hex_1000",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — ESA WorldCover 10m 1,000 Hex Grid Batch",
+        dataset_id="worldcover_10m_cog",
+        workload_id="wc_batch_hex_1000",
+        mode="batch",
+        reps=reps_heavy,
+        engines=[
+            ("skarve-native-mt", wc_tif),
+            ("skarve-skv-mt", wc_skv),
+            ("gdal-zonal-frac-mt", wc_tif),
+            ("skarve-native", wc_tif),
+            ("exactextract-raster", wc_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+    add(
+        "catI_mt_dem_large_35km",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — Copernicus DEM 30m Large 35 km (~4.3M cells)",
+        dataset_id="copernicus_dem_30m_utm",
+        workload_id="dem_single_large_35km",
+        mode="single",
+        reps=reps_med,
+        engines=[
+            ("skarve-native-mt", dem_tif),
+            ("skarve-skv-mt", dem_skv),
+            ("gdal-zonal-frac-mt", dem_tif),
+            ("skarve-native", dem_tif),
+            ("exactextract-feature", dem_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+    add(
+        "catI_mt_dem_batch_admin",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — Copernicus DEM 30m Belgian Municipalities Batch",
+        dataset_id="copernicus_dem_30m_utm",
+        workload_id="dem_batch_admin",
+        mode="batch",
+        reps=reps_heavy,
+        engines=[
+            ("skarve-native-mt", dem_tif),
+            ("skarve-skv-mt", dem_skv),
+            ("gdal-zonal-frac-mt", dem_tif),
+            ("skarve-native", dem_tif),
+            ("exactextract-raster", dem_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+    add(
+        "catI_mt_wp20_large_45km",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — WorldPop 20-Band Large 45 km Catchment",
+        dataset_id="worldpop_bel_20band",
+        workload_id="wp_single_large_45km",
+        mode="single",
+        reps=reps_med,
+        engines=[
+            ("skarve-native-mt", wp20_tif),
+            ("skarve-skv-mt", wp20_skv),
+            ("gdal-zonal-frac-mt", wp20_tif),
+            ("skarve-native", wp20_tif),
+            ("exactextract-feature", wp20_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+    add(
+        "catI_mt_wp20_batch_admin",
+        category="I_multicore_scaling",
+        title="Multi-Core Scaling — WorldPop 20-Band Belgian Municipalities Batch",
+        dataset_id="worldpop_bel_20band",
+        workload_id="wp_batch_admin",
+        mode="batch",
+        reps=reps_heavy,
+        engines=[
+            ("skarve-native-mt", wp20_tif),
+            ("skarve-skv-mt", wp20_skv),
+            ("gdal-zonal-frac-mt", wp20_tif),
+            ("skarve-native", wp20_tif),
+            ("exactextract-raster", wp20_tif),
+        ],
+        notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
+    )
+
     return plan
 
 
