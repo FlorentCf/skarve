@@ -107,7 +107,10 @@ Each band has `scalar_type` (`byte`, `int8`, `u_int16`, `int16`, `u_int32`,
 `int32`, `float32`, or `float64`), nullable `nodata_f64_bits`, exact unsigned
 `scale_f64_bits` and `offset_f64_bits`, nullable `unit`, `mask_flags`,
 `original_band_index`, and `description`. Scale/offset bits must represent finite
-binary64 values. NoData bits may represent a NaN. `mask_flags` retains GDAL's
+binary64 values. NoData bits may represent a NaN. For `float32`, they hold the value
+after rounding to Float32, which is what the samples contain. Readers refuse other
+values, because the versions that wrote them counted the NoData cells as data.
+`mask_flags` retains GDAL's
 four low bits; actual mask bytes are stored separately even for all-valid masks.
 Original indices must be distinct and below `source_band_count` (at most 65,536).
 Units are at most 1,024 UTF-8 bytes, descriptions 4,096 bytes. Pixel convention is

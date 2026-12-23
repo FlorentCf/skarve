@@ -1,11 +1,18 @@
 """Cells that GDAL calls NoData must be NoData for every Skarve reader."""
 
+from pathlib import Path
+import struct
+import sys
+
 import numpy as np
 import pytest
 import rasterio
 from rasterio.transform import Affine
 
-from skarve import Skarve
+from skarve import EngineError, Skarve
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skv_corruption import change_metadata
 
 EDGE = 96
 CRS = "EPSG:32631"
@@ -50,3 +57,23 @@ def test_float32_nodata_matches_gdal(tmp_path, nodata):
             assert summary(skv) == expected
         with sk.infuse_array(values, TRANSFORM, CRS, nodata=nodata) as array:
             assert summary(array) == expected
+
+
+def test_a_snapshot_with_nodata_counted_as_data_is_refused(tmp_path):
+    values = np.full((EDGE, EDGE), 7, dtype=np.float32)
+    values[10:40, 10:40] = -9999.9
+    path, old = str(tmp_path / "a.skv"), str(tmp_path / "old.skv")
+    with Skarve() as sk:
+        with sk.infuse_array(values, TRANSFORM, CRS, nodata=-9999.9) as array:
+            array.compile(path)
+        # Earlier versions recorded the NoData value without rounding it, and missed its cells.
+        for nodata, accepted in ((-9999.9, False), (1e39, True), (float("nan"), True), (None, True)):
+            bits = None if nodata is None else struct.unpack("<Q", struct.pack("<d", nodata))[0]
+            data = bytearray(Path(path).read_bytes())
+            change_metadata(data, lambda header: header["raw_metadata"]["bands"][0].update(nodata_f64_bits=bits))
+            Path(old).write_bytes(data)
+            if accepted:
+                sk.infuse(old).close()
+            else:
+                with pytest.raises(EngineError, match="band 0 .* NoData value -9999.9 counted as data; compile"):
+                    sk.infuse(old)

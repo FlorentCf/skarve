@@ -15,7 +15,7 @@ use crate::{
     persistent::TileSummary,
     source::{
         BandMetadata, RasterMetadata, RawBandWindow, RawRasterMetadata, RawWindow, ReadMetrics,
-        SourceSpec, VerificationPolicy, WindowSource,
+        SourceSpec, VerificationPolicy, WindowSource, nodata_as_stored,
     },
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
@@ -1269,6 +1269,16 @@ impl SkvSource {
             source_band_count: header.raw_metadata.source_band_count,
             source_overview: header.raw_metadata.source_overview,
         };
+        // Versions before the rounding in `nodata_as_stored` counted these cells as data, in the
+        // masks and in the summaries. Later versions never write such a NoData value.
+        for (band, info) in mapping.iter().zip(&raw_metadata.bands) {
+            if let Some(nodata) = info.nodata_f64_bits.map(f64::from_bits) {
+                ensure!(
+                    nodata.is_nan() || nodata == nodata_as_stored(nodata, info.scalar_type),
+                    "SKV band {band} was compiled with its NoData value {nodata} counted as data; compile the snapshot again from the original raster"
+                );
+            }
+        }
         let (serving_identity, identity_authority) = if let Some(identity) = &spec.identity {
             (
                 json!({"content_sha256":identity.sha256.to_ascii_lowercase(),"byte_length":length}),
