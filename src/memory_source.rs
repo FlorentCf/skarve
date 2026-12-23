@@ -8,7 +8,8 @@ use crate::{
     source::{
         BandMetadata, NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask,
         RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType,
-        RawWindow, ReadMetrics, WindowSource, normalize_raw_sample, source_window_overhead,
+        RawWindow, ReadMetrics, WindowSource, nodata_as_stored, normalize_raw_sample,
+        source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -528,7 +529,10 @@ impl MemoryRasterSource {
         id_hasher.update(&serde_json::to_vec(&grid)?);
         id_hasher.update(&[u8::from(allow_rotated)]);
 
-        for (bi, band) in bands.into_iter().enumerate() {
+        for (bi, mut band) in bands.into_iter().enumerate() {
+            band.nodata = band
+                .nodata
+                .map(|value| nodata_as_stored(value, band.scalar_type));
             check_cancel(cancel)?;
             ensure!(
                 band.scale.is_finite() && band.offset.is_finite(),

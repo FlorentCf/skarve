@@ -15,7 +15,7 @@ use crate::{
     source::{
         BandMetadata, NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask,
         RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType,
-        RawWindow, ReadMetrics, SourceFormat, SourceSpec, WindowSource,
+        RawWindow, ReadMetrics, SourceFormat, SourceSpec, WindowSource, nodata_as_stored,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -1679,7 +1679,7 @@ fn parse_geotiff_header(
             cog_leader_bytes,
             cog_trailer_bytes,
             file_len,
-            nodata,
+            nodata: nodata.map(|value| nodata_as_stored(value, scalar_type)),
         },
         grid,
         pixel_convention,
@@ -4327,14 +4327,19 @@ mod tests {
             .read_selected_window_cancellable(0, 0, width, height, &all_bands, 64 << 20, &cancel)
             .unwrap();
         for b in 0..bands {
-            let gvals = gdal_ds
-                .rasterband(b + 1)
-                .unwrap()
+            let gdal_band = gdal_ds.rasterband(b + 1).unwrap();
+            let gvals = gdal_band
                 .read_as::<f64>((0, 0), (width, height), (width, height), None)
                 .unwrap();
+            let gmask = gdal_band
+                .open_mask_band()
+                .unwrap()
+                .read_as::<u8>((0, 0), (width, height), (width, height), None)
+                .unwrap();
+            assert_eq!(native.metadata().bands[b].nodata, gdal_band.no_data_value());
             for i in 0..width * height {
                 let gv = gvals.data()[i];
-                let expected_valid = gv.is_finite() && nodata != Some(gv);
+                let expected_valid = gv.is_finite() && gmask.data()[i] != 0;
                 assert_eq!(raster.bands[b].valid[i], expected_valid);
                 if expected_valid {
                     assert_eq!(raster.bands[b].values[i], gv);
@@ -4395,6 +4400,10 @@ mod tests {
             32631,
             true,
         );
+        // NoData declared in decimal digits that Float32 samples can only approximate.
+        for nodata in [-9999.9, -3.4028235e38, 0.001] {
+            assert_gdal_parity(&["COMPRESS=NONE"], 40, 30, 1, Some(nodata), 32631, true);
+        }
         // 4) Stripped Uncompressed u8
         assert_gdal_parity(
             &["TILED=NO", "COMPRESS=NONE"],

@@ -115,6 +115,18 @@ pub(crate) fn normalize_raw_sample(
     let valid = present && decoded.is_finite();
     (if valid { decoded } else { 0.0 }, valid)
 }
+/// The value a sample holds when it is NoData. Sources often declare `-9999.9` or `-3.4028235e+38`
+/// for Float32 samples, which hold the nearest Float32 instead. Like GDAL, round once on opening so
+/// that every later comparison can be exact.
+pub(crate) fn nodata_as_stored(nodata: f64, scalar_type: RawScalarType) -> f64 {
+    let stored = nodata as f32;
+    // A finite value beyond the Float32 range would round to infinity and hide infinite samples.
+    if scalar_type == RawScalarType::Float32 && (stored.is_finite() || !nodata.is_finite()) {
+        f64::from(stored)
+    } else {
+        nodata
+    }
+}
 /// The existing32KiB reserve covers grid/identity and the first20 band records.
 /// Wider source windows additionally reserve each cloned unit string and band
 /// record; this does not change any reader or query byte limit.
@@ -1012,6 +1024,26 @@ fn validate_window_with(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod nodata_tests {
+    use super::{RawScalarType::*, nodata_as_stored};
+
+    #[test]
+    fn nodata_is_rounded_to_the_stored_type_once() {
+        assert_eq!(nodata_as_stored(-9999.9, Float32), f64::from(-9999.9f32));
+        assert_eq!(
+            nodata_as_stored(-3.4028235e38, Float32),
+            f64::from(f32::MIN)
+        );
+        assert_eq!(nodata_as_stored(-9999.9, Float64), -9999.9);
+        assert_eq!(nodata_as_stored(-32768.0, Int16), -32768.0);
+        // No Float32 sample can hold this value. It must not turn into "infinite samples".
+        assert_eq!(nodata_as_stored(1e39, Float32), 1e39);
+        assert_eq!(nodata_as_stored(f64::INFINITY, Float32), f64::INFINITY);
+        assert!(nodata_as_stored(f64::NAN, Float32).is_nan());
+    }
 }
 
 #[cfg(test)]
