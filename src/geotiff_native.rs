@@ -1048,7 +1048,6 @@ fn gdal_metadata_needs_fallback(xml: &str) -> bool {
     let lower = xml.to_ascii_lowercase();
     lower.contains("role=\"scale\"")
         || lower.contains("role=\"offset\"")
-        || lower.contains("role=\"unit\"")
         || lower.contains("role=\"nodata\"")
         || lower.contains("<scale")
         || lower.contains("<offset")
@@ -1057,8 +1056,47 @@ fn gdal_metadata_needs_fallback(xml: &str) -> bool {
         || lower.contains("name=\"offset\"")
 }
 
+/// The text that GDAL's metadata tag stores for each band under `role` (`unittype` or
+/// `description`).
+fn gdal_band_texts(xml: &str, role: &str, bands: usize) -> Vec<Option<String>> {
+    let unescape = |text: &str| {
+        let entities = [
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&quot;", "\""),
+            ("&apos;", "'"),
+        ];
+        let text = entities
+            .iter()
+            .fold(text.to_owned(), |text, (from, to)| text.replace(from, to));
+        text.replace("&amp;", "&")
+    };
+    let mut texts = vec![None; bands];
+    for item in xml.split("<Item ").skip(1) {
+        let Some((attributes, rest)) = item.split_once('>') else {
+            continue;
+        };
+        let attribute = |name: &str| {
+            let (_, value) = attributes.split_once(&format!("{name}=\""))?;
+            value.split('"').next()
+        };
+        let band = attribute("sample").and_then(|sample| sample.parse::<usize>().ok());
+        if attribute("role") == Some(role)
+            && let Some(text) = band.and_then(|band| texts.get_mut(band))
+            && let Some((value, _)) = rest.split_once("</Item>")
+            && !value.is_empty()
+        {
+            // GDAL escapes the text itself, and then once more with the rest of the XML.
+            *text = Some(unescape(&unescape(value)));
+        }
+    }
+    texts
+}
+
 struct ParsedHeader {
     layout: TiffLayout,
+    units: Vec<Option<String>>,
+    descriptions: Vec<Option<String>>,
     grid: Grid,
     pixel_convention: String,
     is_cog_ghost: bool,
@@ -1347,7 +1385,10 @@ fn parse_geotiff_header(
         _ => return Ok(None),
     };
 
-    // Check GDAL_METADATA (check both selected IFD and base IFD) for non-identity scale/offset/unit.
+    // GDAL_METADATA of the selected IFD and the base IFD: scale and offset are left to GDAL, units
+    // and descriptions are read here.
+    let mut units = vec![None; spp];
+    let mut descriptions = vec![None; spp];
     for meta_e in [find(TAG_GDAL_METADATA), base_find(TAG_GDAL_METADATA)]
         .into_iter()
         .flatten()
@@ -1355,6 +1396,18 @@ fn parse_geotiff_header(
         if let Some(xml) = meta_e.read_ascii(reader, endian, cancel)? {
             if gdal_metadata_needs_fallback(&xml) {
                 return Ok(None);
+            }
+            for (known, role) in [(&mut units, "unittype"), (&mut descriptions, "description")] {
+                for (known, text) in known.iter_mut().zip(gdal_band_texts(&xml, role, spp)) {
+                    if known.is_some() && text.is_some() && *known != text {
+                        return Ok(None);
+                    }
+                    ensure!(
+                        text.as_ref().is_none_or(|text| text.len() <= 1024),
+                        "band {role} exceeds 1024 bytes"
+                    );
+                    *known = known.take().or(text);
+                }
             }
         } else {
             return Ok(None);
@@ -1660,6 +1713,8 @@ fn parse_geotiff_header(
     };
 
     Ok(Some(ParsedHeader {
+        units,
+        descriptions,
         layout: TiffLayout {
             endian,
             width,
@@ -2174,12 +2229,12 @@ impl NativeGeoTiff {
         let block_size = (parsed.layout.tile_w, parsed.layout.tile_h);
         let bands: Vec<BandMetadata> = mapping
             .iter()
-            .map(|_| BandMetadata {
+            .map(|&orig| BandMetadata {
                 data_type: data_type.clone(),
                 nodata: parsed.layout.nodata,
                 scale: 1.0,
                 offset: 0.0,
-                unit: None,
+                unit: parsed.units[orig].clone(),
                 block_size,
             })
             .collect();
@@ -2190,10 +2245,10 @@ impl NativeGeoTiff {
                 nodata_f64_bits: parsed.layout.nodata.map(f64::to_bits),
                 scale_f64_bits: 1.0f64.to_bits(),
                 offset_f64_bits: 0.0f64.to_bits(),
-                unit: None,
+                unit: parsed.units[orig].clone(),
                 mask_flags: if parsed.layout.nodata.is_some() { 8 } else { 1 },
                 original_band_index: orig,
-                description: String::new(),
+                description: parsed.descriptions[orig].clone().unwrap_or_default(),
             })
             .collect();
         let is_nodata = parsed.layout.nodata.is_some();
