@@ -1756,6 +1756,8 @@ pub(crate) fn measure_order_stats(
 
         let mut active = std::mem::take(&mut band_boxes[bi]);
         let mut events: Vec<(f64, f64, f64)> = Vec::new();
+        // Level-0 straddlers leave `active`, but their mass must stay in every later sweep.
+        let mut settled: Vec<UncertainBox> = Vec::new();
         while !active.is_empty() {
             check_cancel(cancel)?;
             if !total_lo.is_finite() || !total_hi.is_finite() || total_hi <= 0.0 {
@@ -1803,11 +1805,11 @@ pub(crate) fn measure_order_stats(
 
             // Build event sweep: (val, +upper_hi_delta, +lower_lo_delta).
             events.clear();
-            events.reserve(fixed.len() + active.len() * 2);
+            events.reserve(fixed.len() + (active.len() + settled.len()) * 2);
             for &(v, lo, hi) in &fixed {
                 events.push((v, hi, lo));
             }
-            for b in &active {
+            for b in active.iter().chain(&settled) {
                 let cf = b.count as f64;
                 events.push((b.min_v, cf, 0.0));
                 events.push((b.max_v, 0.0, cf));
@@ -1864,6 +1866,7 @@ pub(crate) fn measure_order_stats(
                     }
                 } else if b.level == 0 {
                     straddling_leaves_per_band[bi].push((b.tx, b.ty));
+                    settled.push(b);
                 } else {
                     let (nx, ny, base) = layout.levels[b.level - 1];
                     for cy in b.ty * 2..(b.ty * 2 + 2).min(ny) {
