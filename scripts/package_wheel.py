@@ -366,7 +366,10 @@ def main() -> None:
 
         if sys.platform == "win32":
             cli_archive = output / f"{cli_stem}.zip"
-            with zipfile.ZipFile(cli_archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            # Files from Cargo packages can be dated before 1980, which ZIP cannot store.
+            with zipfile.ZipFile(
+                cli_archive, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False
+            ) as zf:
                 for item in sorted(cli_stage.rglob("*")):
                     if item.is_file():
                         zf.write(item, item.relative_to(work).as_posix())
