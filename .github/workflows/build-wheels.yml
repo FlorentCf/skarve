@@ -48,7 +48,7 @@ jobs:
           from pathlib import Path
           wheels = glob.glob("dist/prebuilt/*.whl")
           assert len(wheels) == 1, f"Expected 1 wheel, got {wheels}"
-          with tempfile.TemporaryDirectory() as tmp:
+          with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               env_dir = Path(tmp) / "venv"
               venv.create(env_dir, with_pip=True)
               py = env_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")

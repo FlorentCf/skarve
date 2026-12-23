@@ -262,7 +262,7 @@ def main() -> None:
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     lib_name, built_bin_name, cli_name = native_names()
 
-    with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
         cargo_target = args.target_dir.resolve() if args.target_dir else (work / "cargo-target")
         env = os.environ.copy()
