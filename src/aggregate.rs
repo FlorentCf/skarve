@@ -386,6 +386,25 @@ pub struct BandResult {
     #[serde(flatten)]
     pub extensions: crate::reducers::ReducerResult,
 }
+/// Every status that a band can have.
+pub(crate) const BAND_STATUSES: [&str; 5] = ["ok", "partial", "no_valid_data", "outside", "empty"];
+
+/// Status of a band from areas in cells: the zone, its part inside the raster, and the part of
+/// that with valid data.
+pub(crate) fn band_status(area: f64, selected: f64, valid: f64) -> &'static str {
+    if area == 0. {
+        "empty"
+    } else if selected == 0. {
+        "outside"
+    } else if valid == 0. {
+        "no_valid_data"
+    } else if selected - valid > 1e-9 || area - selected > 1e-9 {
+        "partial"
+    } else {
+        "ok"
+    }
+}
+
 /// Shared numeric batch presentation; strict accumulation is unchanged.
 #[derive(Serialize)]
 pub(crate) struct NumericBand {
@@ -735,17 +754,6 @@ impl Acc {
         );
         let missing = (selected - valid).max(0.);
         let outside = (area - selected).max(0.);
-        let status = if area == 0. {
-            "empty"
-        } else if selected == 0. {
-            "outside"
-        } else if valid == 0. {
-            "no_valid_data"
-        } else if missing > 1e-9 || outside > 1e-9 {
-            "partial"
-        } else {
-            "ok"
-        };
         Ok(BandResult {
             band: bi,
             fractional_sum: sum,
@@ -766,7 +774,7 @@ impl Acc {
             } else {
                 None
             },
-            status: status.to_owned(),
+            status: band_status(area, selected, valid).to_owned(),
             unit,
             histogram: options.histogram_edges.as_ref().map(|e| Histogram {
                 edges: e.clone(),

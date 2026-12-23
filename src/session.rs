@@ -219,17 +219,27 @@ impl Session {
                 })
                 .collect();
         }
-        if !explicit_output_mode
-            && spec.options.weight_band.is_none()
-            && !spec.options.has_new_reducers()
-            && spec.options.histogram_edges.is_none()
-        {
-            spec.options.statistics = Some(
-                ["sum", "support", "mean", "min", "max", "count"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
-            );
+        // The basic columns are filled whatever was asked for. A statistic that has no column is
+        // an error, because it would be missing from the result without a word.
+        const BASIC: [&str; 6] = ["sum", "support", "mean", "min", "max", "count"];
+        const OPTIONAL: [&str; 3] = ["variance", "stddev", "median"];
+        let mut statistics: Vec<String> = BASIC.map(String::from).into();
+        for name in spec.options.statistics.take().unwrap_or_default() {
+            if OPTIONAL.contains(&name.as_str()) {
+                statistics.push(name);
+            } else {
+                ensure!(
+                    BASIC.contains(&name.as_str()),
+                    "columnar and Arrow output has no column for '{name}'; use cleave for it"
+                );
+            }
+        }
+        spec.options.statistics = Some(statistics);
+        ensure!(
+            spec.options.weight_band.is_none() && spec.options.histogram_edges.is_none(),
+            "columnar and Arrow output has no columns for weighted statistics and histograms; use cleave for them"
+        );
+        if !explicit_output_mode && !spec.options.has_new_reducers() {
             spec.output_mode = crate::batch::OutputMode::Numeric;
         }
         if !explicit_output_budget {

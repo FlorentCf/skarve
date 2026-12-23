@@ -70,6 +70,19 @@ Exactextract pages repeat the same completed upstream job metrics; do not add
 those counters/timings once per page. They describe shared work, not fresh work
 performed independently for every output page.
 
+## Columns, Arrow and data frames
+
+`sk.cleave_arrow(job)` returns the results as an Arrow record batch,
+`sk.cleave_dataframe(job)` as a pandas or Polars data frame, and
+`sk.cleave_columns(job)` as plain lists. There is one row per zone, slice and
+band. Sum, support, mean, min, max and count are always filled. Variance,
+standard deviation and median are null unless you request them. Other statistics
+have no column and are refused: use `cleave` for them.
+
+`job['zones']` may be a GeoDataFrame for `cleave_arrow` and `cleave_dataframe`.
+Its CRS must be the job's `crs`. If the rasters use another CRS, add
+`'reproject': True`.
+
 ## One zone, several workers
 
 `carve_partial` measures one part of a zone and returns a JSON envelope.

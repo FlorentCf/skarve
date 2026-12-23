@@ -2,7 +2,7 @@
 //! The rectangle certificate examines every exterior AND hole boundary; checking
 //! the four corners alone is insufficient (a hole may be wholly inside a node).
 use crate::{
-    aggregate::{BandResult, Histogram, Options},
+    aggregate::{BandResult, Histogram, Options, band_status},
     coverage::{self, Cell},
     model::*,
 };
@@ -790,17 +790,6 @@ impl Acc {
         );
         let missing = (selected - valid).max(0.);
         let outside = (area - selected).max(0.);
-        let status = if area == 0. {
-            "empty"
-        } else if selected == 0. {
-            "outside"
-        } else if valid == 0. {
-            "no_valid_data"
-        } else if missing > 1e-9 || outside > 1e-9 {
-            "partial"
-        } else {
-            "ok"
-        };
         Ok(BandResult {
             extensions: Default::default(),
             band: bi,
@@ -822,7 +811,7 @@ impl Acc {
             } else {
                 None
             },
-            status: status.to_owned(),
+            status: band_status(area, selected, valid).to_owned(),
             unit: r.bands[bi].unit.clone(),
             histogram: o.histogram_edges.as_ref().map(|e| Histogram {
                 edges: e.clone(),

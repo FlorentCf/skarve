@@ -1,6 +1,6 @@
 //! Native bounded polygon x raster execution. Geometry is reusable; validity is not.
 use crate::{
-    aggregate::{Acc, NumericBand, Options},
+    aggregate::{Acc, BAND_STATUSES, NumericBand, Options, band_status},
     coverage::{self, Cell, Span},
     expression::Expr,
     model::{Band, Grid, Raster, Sum, check_cancel},
@@ -9,7 +9,7 @@ use crate::{
     source::{BandMetadata, RasterMetadata, ReadMetrics, SourceSpec, WindowSource},
     tile_cache::TileCache,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -270,6 +270,8 @@ struct NumericRow {
     bands: Vec<NumericBand>,
     #[serde(skip)]
     selected_cell_equivalents: f64,
+    #[serde(skip)]
+    polygon_cell_equivalents: f64,
 }
 
 enum ReadyRow {
@@ -750,15 +752,11 @@ impl Job {
                 match row {
                     ReadyRow::Numeric(nr) => {
                         for b in nr.bands {
-                            let status = if b.valid_cell_count == 0 {
-                                if nr.selected_cell_equivalents == 0.0 {
-                                    "outside"
-                                } else {
-                                    "no_valid_data"
-                                }
-                            } else {
-                                "ok"
-                            };
+                            let status = band_status(
+                                nr.polygon_cell_equivalents,
+                                nr.selected_cell_equivalents,
+                                b.covered_cell_equivalents,
+                            );
                             table.zone_ids.push(nr.zone_id.clone());
                             table.slice_ids.push(nr.slice_id.clone());
                             table.bands.push(b.band as u32);
@@ -784,28 +782,30 @@ impl Job {
                         let slice_id = val["slice_id"].as_str().unwrap_or("").to_string();
                         if let Some(bands) = val["bands"].as_array() {
                             for b in bands {
-                                let status = match b["status"].as_str().unwrap_or("ok") {
-                                    "outside" => "outside",
-                                    "no_valid_data" => "no_valid_data",
-                                    "partial_nodata" => "partial_nodata",
-                                    _ => "ok",
+                                // A missing value must not look like a real 0 or "ok".
+                                let number = |key: &str| {
+                                    b[key]
+                                        .as_f64()
+                                        .with_context(|| format!("batch result without {key}"))
                                 };
+                                let status = BAND_STATUSES
+                                    .into_iter()
+                                    .find(|status| b["status"] == *status)
+                                    .context("batch result with an unknown status")?;
                                 table.zone_ids.push(zone_id.clone());
                                 table.slice_ids.push(slice_id.clone());
                                 table.bands.push(b["band"].as_u64().unwrap_or(0) as u32);
                                 table.status.push(status);
-                                table
-                                    .fractional_sum
-                                    .push(b["fractional_sum"].as_f64().unwrap_or(0.0));
+                                table.fractional_sum.push(number("fractional_sum")?);
                                 table
                                     .covered_cell_equivalents
-                                    .push(b["covered_cell_equivalents"].as_f64().unwrap_or(0.0));
+                                    .push(number("covered_cell_equivalents")?);
                                 table
                                     .selected_cell_equivalents
-                                    .push(b["selected_cell_equivalents"].as_f64().unwrap_or(0.0));
+                                    .push(number("selected_cell_equivalents")?);
                                 table
                                     .valid_cell_count
-                                    .push(b["valid_cell_count"].as_u64().unwrap_or(0));
+                                    .push(number("valid_cell_count")? as u64);
                                 table
                                     .coverage_weighted_mean
                                     .push(b["coverage_weighted_mean"].as_f64());
@@ -2189,6 +2189,7 @@ impl Job {
                     slice_id: self.spec.slices[si].id.clone(),
                     bands: numeric,
                     selected_cell_equivalents: measure.selected,
+                    polygon_cell_equivalents: measure.area,
                 })
             } else {
                 let bands = accs
@@ -3315,6 +3316,7 @@ mod output_accounting_tests {
                 zone_version: "1".into(),
                 slice_id: "s0".into(),
                 selected_cell_equivalents: 16.0,
+                polygon_cell_equivalents: 16.0,
                 bands,
             });
             let charge = row.output_charge().unwrap();

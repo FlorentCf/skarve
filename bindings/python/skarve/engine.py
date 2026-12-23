@@ -871,8 +871,12 @@ class Engine:
 
         Returns a ``pyarrow.RecordBatch`` when ``pyarrow`` is installed and
         ``as_capsule=False``, or an ``ArrowCResult`` holder otherwise.
-        ``job['zones']`` may also be a ``geopandas.GeoDataFrame`` or a
-        ``pyarrow.Array`` of WKB binary geometries!
+        ``job['zones']`` may also be a ``geopandas.GeoDataFrame``, whose CRS must
+        be the job's ``crs``, or a ``pyarrow.Array`` of WKB binary geometries.
+
+        The columns of sum, support, mean, min, max and count are always filled.
+        Those of variance, stddev and median are null unless requested. Other
+        statistics have no column and are refused: use ``cleave`` for them.
         """
         job_dict = dict(_cleave_job(job))
         zones = job_dict.get("zones")
@@ -886,6 +890,13 @@ class Engine:
             except ImportError:
                 pa = None
             geom_series = getattr(zones, "geometry", None)
+            zones_crs = getattr(geom_series, "crs", None)
+            # GeoPandas always keeps x before y, so the axis order of a CRS is no difference.
+            if zones_crs is not None and not zones_crs.equals(job_dict.get("crs"), ignore_axis_order=True):
+                raise ValueError(
+                    f"the zones use {zones_crs.to_string()}, but the job's crs is {job_dict.get('crs')!r}: "
+                    "convert the zones with to_crs(), or set the job's crs to theirs"
+                )
             if geom_series is not None and hasattr(geom_series, "to_wkb") and pa is not None:
                 wkb_values = geom_series.to_wkb()
                 wkb_pa_array = pa.array(wkb_values, type=pa.binary())

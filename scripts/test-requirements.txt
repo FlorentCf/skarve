@@ -21,3 +21,7 @@ python-dateutil==4.0.0
 PyYAML==6.0.5
 typing_extensions==4.16.0
 tzdata==2026.6
+geopandas==1.2.1
+pyarrow==27.0.0
+pyproj==3.8.0
+pyogrio==0.13.0
