@@ -1,9 +1,14 @@
-//! Distributed algebraically exact Map-Reduce partial accumulators (`carve_partial` + `merge_partials`).
+//! Partial results from several workers (`carve_partial`) and their merge (`merge_partials`).
 //!
-//! Enables cluster-scale execution across sharded rasters (independent COG/SKV/Zarr tiles on
-//! separate workers, Cloudflare Workers, Ray/Dask/Spark tasks, or horizontal window partitions)
-//! with `0.00e+00` bit-exact equivalence to single-node native-grid execution across all 21
-//! supported Skarve statistics, authenticated by BLAKE3 integrity tags.
+//! Each worker measures one part of a zone: a window of a raster, or one file of a tiled dataset.
+//! Merging the parts gives the result of a single run over the whole raster, whatever order they
+//! arrive in, up to rounding in the last digit: variance and standard deviation are added up as
+//! exact fractions here, and separate files round the covered part of a border cell differently,
+//! because each has its own origin.
+//!
+//! Parts are merged only if they belong together: the same zone, options, bands, pixel grid and
+//! dataset, and no pixel measured twice. The checksum catches damaged envelopes. It has no key, so
+//! it does not prove who made one: partials must travel over a channel the caller trusts.
 use crate::{
     aggregate::{self, Acc, Options},
     coverage::{self, Cell, Plan, Span},
@@ -16,12 +21,18 @@ use anyhow::{Context, Result, ensure};
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, atomic::AtomicBool},
+};
 
-pub const PARTIAL_SCHEMA: &str = "skarve_partial_carve_v1";
+pub const PARTIAL_SCHEMA: &str = "skarve_partial_carve_v2";
 const TILE_BYTES: usize = 64 * 1024 * 1024;
 const PLAN_BYTES: usize = 256 * 1024 * 1024;
 const MAX_PARTIAL_SHARDS: usize = 65_536;
+const MAX_DATASET_ID_BYTES: usize = 1024;
+/// Far beyond any raster, and small enough for exact arithmetic on pixel positions.
+const MAX_PIXEL_OFFSET: f64 = 1e15;
 
 type PackedMoments = (Vec<u8>, Vec<u8>, i8, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
@@ -175,15 +186,23 @@ struct PartialBandPayload {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PartialCarveBody {
     schema: String,
+    /// Digest of the zone's vertices in the raster's CRS.
+    zone_digest: String,
+    /// The raster as this worker opened it. Copies of one file have different identities.
+    source_id: String,
+    /// The caller's name for the dataset, the same for all its files and copies.
+    dataset_id: Option<String>,
     shard_grid: Grid,
     /// Optional sub-window `[x, y, width, height]` inside `shard_grid`.
     shard_window: [usize; 4],
     options: Options,
-    options_identity: String,
     band_indices: Vec<usize>,
     selected_parts_bits: [HexU64; 2],
     polygon_area_bits: HexU64,
+    /// Cells that the zone touches in the window.
     intersecting: usize,
+    /// Cells that the zone touches in the whole raster.
+    source_intersecting: usize,
     bands: Vec<PartialBandPayload>,
 }
 
@@ -191,7 +210,7 @@ struct PartialCarveBody {
 struct PartialCarveEnvelope {
     #[serde(flatten)]
     body: PartialCarveBody,
-    blake3_mac: String,
+    blake3_checksum: String,
 }
 
 #[inline]
@@ -229,98 +248,161 @@ fn hash_packed_moments(h: &mut blake3::Hasher, m: &Option<PackedMoments>) {
     }
 }
 
-fn compute_body_mac(body: &PartialCarveBody) -> Result<String> {
+/// Digest of the zone's vertices, the same for GeoJSON and WKB input and for a `Polygon` and a
+/// `MultiPolygon` with that one part.
+fn zone_digest(geometry: &Value) -> Result<String> {
+    fn add(h: &mut blake3::Hasher, value: &Value) -> Result<()> {
+        if let Some(items) = value.as_array() {
+            h.update(&(items.len() as u64).to_le_bytes());
+            return items.iter().try_for_each(|item| add(h, item));
+        }
+        let number = value.as_f64().context("invalid zone coordinate")? + 0.0; // -0 becomes 0
+        h.update(&number.to_bits().to_le_bytes());
+        Ok(())
+    }
     let mut h = blake3::Hasher::new();
-    h.update(b"skarve_partial_carve_v1_binary_mac:");
-    hash_str(&mut h, &body.schema);
-    h.update(&(body.shard_grid.width as u64).to_le_bytes());
-    h.update(&(body.shard_grid.height as u64).to_le_bytes());
-    for &t in &body.shard_grid.transform {
+    h.update(b"skarve_zone_v1:");
+    if geometry["type"] == "Polygon" {
+        h.update(&1u64.to_le_bytes());
+    }
+    add(&mut h, &geometry["coordinates"])?;
+    Ok(h.finalize().to_hex().to_string())
+}
+
+/// Checksum over every field. The structs are taken apart without `..`, so a field added later
+/// does not compile until it is part of the checksum.
+fn body_checksum(body: &PartialCarveBody) -> Result<String> {
+    let PartialCarveBody {
+        schema,
+        zone_digest,
+        source_id,
+        dataset_id,
+        shard_grid,
+        shard_window,
+        options,
+        band_indices,
+        selected_parts_bits,
+        polygon_area_bits,
+        intersecting,
+        source_intersecting,
+        bands,
+    } = body;
+    let mut h = blake3::Hasher::new();
+    let pair = |h: &mut blake3::Hasher, bits: &[HexU64; 2]| {
+        h.update(&bits[0].0.to_le_bytes());
+        h.update(&bits[1].0.to_le_bytes());
+    };
+    let optional = |h: &mut blake3::Hasher, text: &Option<String>| match text {
+        None => {
+            h.update(&[0u8]);
+        }
+        Some(text) => {
+            h.update(&[1u8]);
+            hash_str(h, text);
+        }
+    };
+    hash_str(&mut h, schema);
+    hash_str(&mut h, zone_digest);
+    hash_str(&mut h, source_id);
+    optional(&mut h, dataset_id);
+    h.update(&(shard_grid.width as u64).to_le_bytes());
+    h.update(&(shard_grid.height as u64).to_le_bytes());
+    for &t in &shard_grid.transform {
         let canon = if t == 0.0 { 0.0_f64 } else { t };
         h.update(&canon.to_bits().to_le_bytes());
     }
-    hash_str(&mut h, &body.shard_grid.crs);
-    for &w in &body.shard_window {
+    hash_str(&mut h, &shard_grid.crs);
+    for &w in shard_window {
         h.update(&(w as u64).to_le_bytes());
     }
-    hash_str(&mut h, &body.options_identity);
-    h.update(&(body.band_indices.len() as u64).to_le_bytes());
-    for &bi in &body.band_indices {
+    hash_bytes(&mut h, &serde_json::to_vec(options)?);
+    h.update(&(band_indices.len() as u64).to_le_bytes());
+    for &bi in band_indices {
         h.update(&(bi as u64).to_le_bytes());
     }
-    h.update(&body.selected_parts_bits[0].0.to_le_bytes());
-    h.update(&body.selected_parts_bits[1].0.to_le_bytes());
-    h.update(&body.polygon_area_bits.0.to_le_bytes());
-    h.update(&(body.intersecting as u64).to_le_bytes());
-    h.update(&(body.bands.len() as u64).to_le_bytes());
-    for b in &body.bands {
-        h.update(&(b.band_index as u64).to_le_bytes());
-        match &b.unit {
-            None => {
-                h.update(&[0u8]);
-            }
-            Some(u) => {
-                h.update(&[1u8]);
-                hash_str(&mut h, u);
-            }
-        }
-        for pair in [
-            b.sum_parts_bits,
-            b.valid_parts_bits,
-            b.under_parts_bits,
-            b.over_parts_bits,
-            b.weighted_parts_bits,
-            b.weights_parts_bits,
-            b.weighted_valid_parts_bits,
+    pair(&mut h, selected_parts_bits);
+    h.update(&polygon_area_bits.0.to_le_bytes());
+    h.update(&(*intersecting as u64).to_le_bytes());
+    h.update(&(*source_intersecting as u64).to_le_bytes());
+    h.update(&(bands.len() as u64).to_le_bytes());
+    for band in bands {
+        let PartialBandPayload {
+            band_index,
+            unit,
+            sum_parts_bits,
+            valid_parts_bits,
+            count,
+            min_bits,
+            max_bits,
+            hist_parts_bits,
+            under_parts_bits,
+            over_parts_bits,
+            weighted_parts_bits,
+            weights_parts_bits,
+            weighted_valid_parts_bits,
+            extensions,
+        } = band;
+        h.update(&(*band_index as u64).to_le_bytes());
+        optional(&mut h, unit);
+        for bits in [
+            sum_parts_bits,
+            valid_parts_bits,
+            under_parts_bits,
+            over_parts_bits,
+            weighted_parts_bits,
+            weights_parts_bits,
+            weighted_valid_parts_bits,
         ] {
-            h.update(&pair[0].0.to_le_bytes());
-            h.update(&pair[1].0.to_le_bytes());
+            pair(&mut h, bits);
         }
-        h.update(&(b.count as u64).to_le_bytes());
-        h.update(&b.min_bits.0.to_le_bytes());
-        h.update(&b.max_bits.0.to_le_bytes());
-        h.update(&(b.hist_parts_bits.len() as u64).to_le_bytes());
-        for pair in &b.hist_parts_bits {
-            h.update(&pair[0].0.to_le_bytes());
-            h.update(&pair[1].0.to_le_bytes());
+        h.update(&(*count as u64).to_le_bytes());
+        h.update(&min_bits.0.to_le_bytes());
+        h.update(&max_bits.0.to_le_bytes());
+        h.update(&(hist_parts_bits.len() as u64).to_le_bytes());
+        for bits in hist_parts_bits {
+            pair(&mut h, bits);
         }
-        match &b.extensions {
+        let Some(extensions) = extensions else {
+            h.update(&[0u8]);
+            continue;
+        };
+        h.update(&[1u8]);
+        let PartialExtensionPayload {
+            moments_exact,
+            weighted_moments_exact,
+            categories,
+            samples_count,
+            samples_has_weights,
+            samples_z_b64,
+            explicit_sample_count,
+            error,
+        } = extensions;
+        hash_packed_moments(&mut h, moments_exact);
+        hash_packed_moments(&mut h, weighted_moments_exact);
+        match categories {
             None => {
                 h.update(&[0u8]);
             }
-            Some(ext) => {
+            Some(categories) => {
                 h.update(&[1u8]);
-                hash_packed_moments(&mut h, &ext.moments_exact);
-                hash_packed_moments(&mut h, &ext.weighted_moments_exact);
-                match &ext.categories {
-                    None => {
-                        h.update(&[0u8]);
-                    }
-                    Some(cats) => {
-                        h.update(&[1u8]);
-                        h.update(&(cats.len() as u64).to_le_bytes());
-                        for c in cats {
-                            h.update(&c.whole_hi.0.to_le_bytes());
-                            h.update(&c.whole_lo.0.to_le_bytes());
-                            hash_bytes(&mut h, &c.frac_le);
-                        }
-                    }
-                }
-                h.update(&(ext.samples_count as u64).to_le_bytes());
-                h.update(&[u8::from(ext.samples_has_weights)]);
-                hash_str(&mut h, &ext.samples_z_b64);
-                h.update(&(ext.explicit_sample_count as u64).to_le_bytes());
-                match &ext.error {
-                    None => {
-                        h.update(&[0u8]);
-                    }
-                    Some(e) => {
-                        h.update(&[1u8]);
-                        hash_str(&mut h, e);
-                    }
+                h.update(&(categories.len() as u64).to_le_bytes());
+                for entry in categories {
+                    let PartialCategoryEntry {
+                        whole_hi,
+                        whole_lo,
+                        frac_le,
+                    } = entry;
+                    h.update(&whole_hi.0.to_le_bytes());
+                    h.update(&whole_lo.0.to_le_bytes());
+                    hash_bytes(&mut h, frac_le);
                 }
             }
         }
+        h.update(&(*samples_count as u64).to_le_bytes());
+        h.update(&[u8::from(*samples_has_weights)]);
+        hash_str(&mut h, samples_z_b64);
+        h.update(&(*explicit_sample_count as u64).to_le_bytes());
+        optional(&mut h, error);
     }
     Ok(h.finalize().to_hex().to_string())
 }
@@ -543,18 +625,26 @@ fn import_acc(
     Ok(acc)
 }
 
-/// Compute an algebraically lossless partial accumulator over `source` (optionally restricted to
-/// pixel sub-window `shard_window = Some([x, y, width, height])`).
+/// Measure one part of a zone on `source`, for [`merge_partials`]: the pixels in
+/// `shard_window = Some([x, y, width, height])`, or the whole raster.
+///
+/// `dataset_id` names the dataset. Workers that read their own copies of a raster must give the
+/// same one, because nothing else shows that the copies hold the same data.
 pub fn carve_partial_source(
     source: &dyn WindowSource,
     geometry: &Value,
     crs: &str,
     options: &Options,
     shard_window: Option<[usize; 4]>,
+    dataset_id: Option<&str>,
     reproject: bool,
     cancel: &AtomicBool,
 ) -> Result<Value> {
     check_cancel(cancel)?;
+    ensure!(
+        dataset_id.is_none_or(|id| !id.trim().is_empty() && id.len() <= MAX_DATASET_ID_BYTES),
+        "dataset_id must have 1..={MAX_DATASET_ID_BYTES} bytes"
+    );
     source.verify_before_query()?;
     let meta = source.metadata();
     options.validate(meta.bands.len())?;
@@ -618,6 +708,7 @@ pub fn carve_partial_source(
         PLAN_BYTES,
     )?;
 
+    let source_intersecting = full_plan.intersecting;
     let (wx0, wy0, wx1, wy1) = (win[0], win[1], win[0] + win[2], win[1] + win[3]);
     let mut spans = Vec::new();
     let mut cells = Vec::new();
@@ -829,22 +920,34 @@ pub fn carve_partial_source(
         )?);
     }
 
+    let mut options = options.clone();
+    for values in [
+        &mut options.histogram_edges,
+        &mut options.category_values,
+        &mut options.quantiles,
+    ] {
+        // JavaScript writes -0 as 0, which would change the checksum on the way.
+        values.iter_mut().flatten().for_each(|value| *value += 0.0);
+    }
     let body = PartialCarveBody {
         schema: PARTIAL_SCHEMA.to_string(),
+        zone_digest: zone_digest(active_geom)?,
+        source_id: meta.source_id.clone(),
+        dataset_id: dataset_id.map(str::to_owned),
         shard_grid: grid.clone(),
         shard_window: win,
-        options: options.clone(),
-        options_identity: tile_options.reducer_identity(),
+        options,
         band_indices,
         selected_parts_bits: encode_sum_bits(selected_sum),
         polygon_area_bits: HexU64(full_plan.polygon_area.to_bits()),
         intersecting,
+        source_intersecting,
         bands: band_payloads,
     };
-    let blake3_mac = compute_body_mac(&body)?;
+    let blake3_checksum = body_checksum(&body)?;
     Ok(serde_json::to_value(PartialCarveEnvelope {
         body,
-        blake3_mac,
+        blake3_checksum,
     })?)
 }
 
@@ -858,8 +961,54 @@ fn crs_compatible(a: &str, b: &str) -> bool {
     false
 }
 
-/// Merge `1..=65,536` authenticated partial accumulators from distributed shards into the exact
-/// final Skarve measurement JSON (`0.00e+00` bit-exact regardless of shard arrival order).
+/// One envelope, and where its window and its whole raster lie as `[row0, col0, row1, col1]` in
+/// the pixel grid of the first shard.
+struct Shard {
+    window: [i64; 4],
+    raster: [i64; 4],
+    body: PartialCarveBody,
+}
+
+/// Find two rectangles `[row0, col0, row1, col1]` that share a pixel, given in order of `row0`.
+fn first_overlap(
+    rects: impl Iterator<Item = [i64; 4]>,
+    cancel: &AtomicBool,
+) -> Result<Option<([i64; 4], [i64; 4])>> {
+    // The latest rectangle over each range of columns, by first column. The ranges never
+    // overlap, so to the left of a new rectangle only the nearest one can reach into it.
+    let mut open: BTreeMap<i64, [i64; 4]> = BTreeMap::new();
+    for (idx, rect) in rects.enumerate() {
+        if idx & 1023 == 0 {
+            check_cancel(cancel)?;
+        }
+        let [row0, col0, _, col1] = rect;
+        let left = open.range(..col0).next_back();
+        let touching: Vec<i64> = left
+            .filter(|(_, other)| other[3] > col0)
+            .into_iter()
+            .chain(open.range(col0..col1))
+            .map(|(&column, _)| column)
+            .collect();
+        for column in touching {
+            let other = open.remove(&column).expect("listed above");
+            if other[2] > row0 {
+                return Ok(Some((other, rect)));
+            }
+        }
+        open.insert(col0, rect);
+    }
+    Ok(None)
+}
+
+/// Merge `1..=65,536` partial results of one zone into its measurement, whatever order they
+/// arrive in.
+///
+/// Shards of another zone, dataset or pixel grid are refused, and so are overlapping windows.
+/// Different sources need a common `dataset_id`, unless their rasters lie side by side.
+///
+/// `complete` in the result says whether the whole zone was measured: `false` if the zone touches
+/// pixels of these rasters that no shard covers, and `null` if part of it lies outside all of
+/// them, which is either the edge of the dataset or a file that is missing.
 pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> {
     check_cancel(cancel)?;
     ensure!(
@@ -867,27 +1016,24 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         "merge_partials requires 1..=65536 partial envelopes"
     );
 
-    let mut parsed: Vec<(i64, i64, i64, i64, PartialCarveBody)> =
-        Vec::with_capacity(partials.len());
+    let mut parsed: Vec<Shard> = Vec::with_capacity(partials.len());
     let mut anchor_grid: Option<Grid> = None;
     let mut anchor_options_id: Option<String> = None;
-    let mut anchor_bands: Option<Vec<usize>> = None;
 
     for (idx, val) in partials.iter().enumerate() {
         if idx & 63 == 0 {
             check_cancel(cancel)?;
         }
-        let env: PartialCarveEnvelope =
-            serde_json::from_value(val.clone()).context("invalid partial carve envelope")?;
         ensure!(
-            env.body.schema == PARTIAL_SCHEMA,
-            "unsupported partial carve schema: {}",
-            env.body.schema
+            val["schema"] == PARTIAL_SCHEMA,
+            "unsupported partial carve schema {}: this version merges {PARTIAL_SCHEMA}, so carve the shards again",
+            val["schema"]
         );
-        let expected_mac = compute_body_mac(&env.body)?;
+        let env =
+            PartialCarveEnvelope::deserialize(val).context("invalid partial carve envelope")?;
         ensure!(
-            expected_mac == env.blake3_mac,
-            "partial carve BLAKE3 integrity tag mismatch (corrupted or tampered shard)"
+            body_checksum(&env.body)? == env.blake3_checksum,
+            "partial carve integrity checksum mismatch: this envelope was damaged or edited"
         );
         env.body.shard_grid.validate_planar()?;
         let win = env.body.shard_window;
@@ -930,55 +1076,90 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
             (px_f - col0).abs() <= 1e-7 && (py_f - row0).abs() <= 1e-7,
             "partial shard origin is not integer phase-aligned to reference grid: ({px_f}, {py_f})"
         );
+        ensure!(
+            col0.abs() <= MAX_PIXEL_OFFSET && row0.abs() <= MAX_PIXEL_OFFSET,
+            "partial shards lie too far apart"
+        );
         let c0 = col0 as i64;
         let r0 = row0 as i64;
-        let c1 = c0 + win[2] as i64;
-        let r1 = r0 + win[3] as i64;
+        let window = [r0, c0, r0 + win[3] as i64, c0 + win[2] as i64];
+        let (left, top) = (c0 - win[0] as i64, r0 - win[1] as i64);
+        let raster = [
+            top,
+            left,
+            top + env.body.shard_grid.height as i64,
+            left + env.body.shard_grid.width as i64,
+        ];
 
-        if let Some(ref opt_id) = anchor_options_id {
+        let options_id = env.body.options.reducer_identity();
+        ensure!(
+            anchor_options_id.get_or_insert_with(|| options_id.clone()) == &options_id,
+            "partial shard reducer options differ"
+        );
+        if let Some(Shard { body: first, .. }) = parsed.first() {
             ensure!(
-                opt_id == &env.body.options_identity,
-                "partial shard reducer options differ"
+                first.zone_digest == env.body.zone_digest,
+                "partial shards measure different zones: every worker needs the same vertices (if the workers reproject the zone themselves, a different PROJ version can also cause this)"
             );
-        } else {
-            anchor_options_id = Some(env.body.options_identity.clone());
-        }
-        if let Some(ref b_idx) = anchor_bands {
+            let name =
+                |id: &Option<String>| id.as_ref().map_or("missing".into(), |id| format!("{id:?}"));
             ensure!(
-                b_idx == &env.body.band_indices,
+                first.dataset_id == env.body.dataset_id,
+                "partial shards belong to different datasets: the dataset_id is {} in one and {} in another",
+                name(&first.dataset_id),
+                name(&env.body.dataset_id)
+            );
+            ensure!(
+                first.band_indices == env.body.band_indices,
                 "partial shard selected band indices differ"
             );
-        } else {
-            anchor_bands = Some(env.body.band_indices.clone());
         }
         ensure!(
             env.body.bands.len() == env.body.band_indices.len(),
             "partial shard band payload count mismatch"
         );
-        parsed.push((r0, c0, r1, c1, env.body));
+        parsed.push(Shard {
+            window,
+            raster,
+            body: env.body,
+        });
     }
 
-    // Canonical spatial sort by `(row0, col0)` guarantees bit-exact merge order regardless of
-    // distributed worker completion order.
-    parsed.sort_unstable_by_key(|entry| (entry.0, entry.1, entry.2, entry.3));
+    // One order of merging, whatever order the workers finished in.
+    parsed.sort_unstable_by_key(|shard| shard.window);
 
-    // Reject overlapping shards to prevent silent double-counting across workers.
-    for i in 0..parsed.len() {
-        let (ar0, ac0, ar1, ac1, _) = &parsed[i];
-        for j in (i + 1)..parsed.len() {
-            let (br0, bc0, br1, bc1, _) = &parsed[j];
-            if *br0 >= *ar1 {
-                break;
-            }
-            let overlaps = ac0 < bc1 && *bc0 < *ac1 && ar0 < br1 && *br0 < *ar1;
-            ensure!(
-                !overlaps,
-                "overlapping distributed shard windows detected at [{ac0}..{ac1}, {ar0}..{ar1}] vs [{bc0}..{bc1}, {br0}..{br1}]"
-            );
-        }
+    // A pixel in two windows would count twice.
+    if let Some((a, b)) = first_overlap(parsed.iter().map(|shard| shard.window), cancel)? {
+        anyhow::bail!(
+            "overlapping distributed shard windows: rows {}..{}, columns {}..{} and rows {}..{}, columns {}..{}",
+            a[0],
+            a[2],
+            a[1],
+            a[3],
+            b[0],
+            b[2],
+            b[1],
+            b[3]
+        );
     }
 
-    let first_body = &parsed[0].4;
+    // For each raster, the cells that the zone touches: how many were measured, and how many
+    // there are. Copies of one raster share a place.
+    let mut rasters: BTreeMap<[i64; 4], (usize, usize)> = BTreeMap::new();
+    let mut sources: BTreeSet<([i64; 4], &str)> = BTreeSet::new();
+    for shard in &parsed {
+        let (measured, touched) = rasters.entry(shard.raster).or_default();
+        *measured = measured.saturating_add(shard.body.intersecting);
+        *touched = shard.body.source_intersecting;
+        sources.insert((shard.raster, &shard.body.source_id));
+    }
+    let side_by_side = first_overlap(rasters.keys().copied(), cancel)?.is_none();
+    ensure!(
+        parsed[0].body.dataset_id.is_some() || (side_by_side && sources.len() == rasters.len()),
+        "partial shards come from different rasters that cover the same pixels: if these are copies of one dataset, pass the same dataset_id to every carve_partial"
+    );
+
+    let first_body = &parsed[0].body;
     let user_options = first_body.options.clone();
     let band_indices = first_body.band_indices.clone();
     let max_band_index = band_indices
@@ -1033,10 +1214,10 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         polygon_area.is_finite() && polygon_area >= 0.0,
         "nonfinite partial polygon_area"
     );
-    let min_c = parsed.iter().map(|p| p.1).min().unwrap_or(0);
-    let max_c = parsed.iter().map(|p| p.3).max().unwrap_or(1);
-    let min_r = parsed.iter().map(|p| p.0).min().unwrap_or(0);
-    let max_r = parsed.iter().map(|p| p.2).max().unwrap_or(1);
+    let min_r = parsed.iter().map(|p| p.window[0]).min().unwrap_or(0);
+    let min_c = parsed.iter().map(|p| p.window[1]).min().unwrap_or(0);
+    let max_r = parsed.iter().map(|p| p.window[2]).max().unwrap_or(1);
+    let max_c = parsed.iter().map(|p| p.window[3]).max().unwrap_or(1);
     let ref_grid = anchor_grid.expect("at least one shard");
     let merged_grid = ref_grid.shifted_window_offset(
         min_c as f64,
@@ -1045,7 +1226,7 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         (max_r - min_r).max(1) as usize,
     );
 
-    for (idx, (_, _, _, _, body)) in parsed.iter().enumerate() {
+    for (idx, Shard { body, .. }) in parsed.iter().enumerate() {
         if idx & 31 == 0 {
             check_cancel(cancel)?;
         }
@@ -1054,8 +1235,13 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
             .checked_add(body.intersecting)
             .context("intersecting cell count overflow")?;
         for (pos, payload) in body.bands.iter().enumerate() {
-            if band_units[pos].is_none() && payload.unit.is_some() {
-                band_units[pos] = payload.unit.clone();
+            if let Some(unit) = &payload.unit {
+                let known = band_units[pos].get_or_insert_with(|| unit.clone());
+                ensure!(
+                    known == unit,
+                    "partial shards give band {} in different units: {known:?} and {unit:?}",
+                    payload.band_index
+                );
             }
             let part_acc = import_acc(payload, &tile_options, &merge_key)?;
             accumulators[pos].merge_acc(part_acc)?;
@@ -1063,6 +1249,17 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
     }
 
     let selected_val = total_selected.value();
+    let unmeasured = rasters
+        .values()
+        .any(|(measured, touched)| measured < touched);
+    let covers_zone = polygon_area - selected_val <= 1e-9_f64.max(polygon_area * 1e-12);
+    let complete = if side_by_side && unmeasured {
+        Some(false)
+    } else if covers_zone || rasters.len() == 1 {
+        Some(true)
+    } else {
+        None
+    };
     let mut bands_out = Vec::with_capacity(band_indices.len());
     for ((acc, &bi), unit) in accumulators
         .into_iter()
@@ -1087,7 +1284,62 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         "precision": "f64_compensated",
         "strategy": "distributed_exact_partial_merge",
         "shards_merged": parsed.len(),
+        "complete": complete,
     });
     user_options.project(&mut result);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_overlap_agrees_with_comparing_every_pair() {
+        let cancel = AtomicBool::new(false);
+        let mut state = 7u64;
+        let mut random = |n: i64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as i64).rem_euclid(n)
+        };
+        let mut found = [0usize; 2];
+        for round in 0..20_000 {
+            let mut rects: Vec<[i64; 4]> = (0..2 + round % 9)
+                .map(|_| {
+                    let (row, col) = (random(12) - 6, random(12) - 6);
+                    [row, col, row + 1 + random(4), col + 1 + random(4)]
+                })
+                .collect();
+            rects.sort_unstable();
+            let share = |a: &[i64; 4], b: &[i64; 4]| {
+                a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+            };
+            let expected = rects
+                .iter()
+                .enumerate()
+                .any(|(i, a)| rects[i + 1..].iter().any(|b| share(a, b)));
+            let actual = first_overlap(rects.iter().copied(), &cancel).unwrap();
+            assert_eq!(actual.is_some(), expected, "{rects:?}");
+            if let Some((a, b)) = actual {
+                assert!(share(&a, &b), "{a:?} {b:?}");
+            }
+            found[usize::from(expected)] += 1;
+        }
+        assert!(found.iter().all(|&n| n > 2_000), "{found:?}");
+    }
+
+    #[test]
+    fn the_most_shards_side_by_side_are_checked_quickly() {
+        let cancel = AtomicBool::new(false);
+        let strips = |last: i64| (0..65_536i64).map(move |c| [0, 10 * c, 1000, 10 * c + last]);
+        let begin = std::time::Instant::now();
+        assert!(first_overlap(strips(10), &cancel).unwrap().is_none());
+        assert!(first_overlap(strips(11), &cancel).unwrap().is_some());
+        // Comparing every pair takes minutes in a debug build.
+        assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(first_overlap(strips(10), &cancel).is_err());
+    }
 }

@@ -69,3 +69,57 @@ consumption and complete job lifecycles separately from retained query timings.
 Exactextract pages repeat the same completed upstream job metrics; do not add
 those counters/timings once per page. They describe shared work, not fresh work
 performed independently for every output page.
+
+## One zone, several workers
+
+`carve_partial` measures one part of a zone and returns a JSON envelope.
+`merge_partials` turns the envelopes into the ordinary result. Every worker gets
+the same zone and options, and either a pixel window of one raster or a file of
+its own:
+
+```python
+# windows [x, y, width, height] of one raster
+parts = [source.carve_partial(polygon, metrics=['sum', 'median'], shard_window=[x, 0, 512, 1024])
+         for x in (0, 512)]
+# or one file per worker
+parts = [sk.carve_partial(polygon, spec=path, metrics=['sum', 'median'])
+         for path in ('west.tif', 'east.tif')]
+
+result = sk.merge_partials(parts)
+if result['complete'] is False:
+    raise RuntimeError('a part is missing')
+```
+
+The parts may arrive in any order. The result equals a single run over the whole
+raster, apart from rounding in the last digit of variance and standard
+deviation. With separate files, sums, means and coverage can differ in the last
+digit too, because each file has its own origin.
+
+A merge is refused if the parts
+
+- were measured with different vertices, options or bands;
+- lie on different pixel grids, or overlap;
+- give one band in different units;
+- come from different rasters that cover the same pixels.
+
+The last rule keeps two versions of a raster from being mixed. It also applies
+to copies of one file on several machines, because nothing shows that they are
+copies. Pass the same `dataset_id`, a name of your choice, to every
+`carve_partial` in that case. Either all parts of a merge name the same dataset,
+or none does.
+
+`complete` tells a missing part from NoData, which both give the status
+`partial`:
+
+| `complete` | Meaning |
+|---|---|
+| `true` | The whole zone was measured, or all that one raster has of it. |
+| `false` | The zone touches pixels of these rasters that no part covers. |
+| `null` | Part of the zone lies outside all of these rasters: the edge of the dataset, or a missing file. `outside_cell_equivalents` gives its size. |
+
+The checksum in an envelope detects damage, not forgery, because it has no key.
+Send envelopes only over channels you trust. Those in the earlier format
+`skarve_partial_carve_v1` cannot be merged; carve these parts again.
+
+Node calls the same operations `carvePartial` and `mergePartials`, and the CLI
+`carve-partial` and `merge-partials`.

@@ -308,6 +308,7 @@ impl Session {
                 "quantiles",
                 "quantile_max_samples",
                 "shard_window",
+                "dataset_id",
             ],
             "merge_partials" => &["op", "partials"],
             "cleave_columns" => &["op", "job"],
@@ -757,6 +758,14 @@ impl Session {
                     .filter(|w| !w.is_null())
                     .map(|w| serde_json::from_value(w.clone()))
                     .transpose()?;
+                let dataset_id = v
+                    .get("dataset_id")
+                    .filter(|id| !id.is_null())
+                    .map(|id| {
+                        id.as_str()
+                            .ok_or_else(|| anyhow::anyhow!("dataset_id must be a string"))
+                    })
+                    .transpose()?;
                 let owned_reader = if let Some(spec_val) = v.get("spec") {
                     let spec: crate::source::SourceSpec = serde_json::from_value(spec_val.clone())?;
                     Some(crate::io::open_source(&spec, cancel)?)
@@ -787,6 +796,7 @@ impl Session {
                     &crs,
                     &o,
                     shard_window,
+                    dataset_id,
                     reproject,
                     cancel,
                 )

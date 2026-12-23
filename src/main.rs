@@ -15,7 +15,7 @@ const COMMAND_LIMIT: u64 = 4 * 1024 * 1024;
 const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n\n\
   skarve inspect SOURCE [--allow-rotated]\n\
   skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
-  skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--bands 0,1] [--metrics sum,mean,min,max]\n\
+  skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--dataset-id NAME] [--bands 0,1] [--metrics sum,mean,min,max]\n\
   skarve merge-partials PARTIAL1.json [PARTIAL2.json ...]\n\
   skarve ward SOURCE INDEX [--tile-edge 64] [--boundary-source original]\n\
   skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
@@ -531,6 +531,11 @@ fn main() -> Result<()> {
                             "--shard-window requires four comma-separated integers x,y,w,h"
                         );
                         query["shard_window"] = json!([nums[0], nums[1], nums[2], nums[3]]);
+                    }
+                    if command == "carve-partial"
+                        && let Some(id) = flags.remove("--dataset-id")
+                    {
+                        query["dataset_id"] = id.into();
                     }
                     if let Some(metrics) = flags.remove("--metrics") {
                         ensure!(

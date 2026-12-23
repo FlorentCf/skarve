@@ -400,10 +400,10 @@ def test_virtual_mosaic_and_distributed_partial_mapreduce_bit_exact(tmp_path: Pa
         assert merged_files["bands"] == merged_rev["bands"]
         _assert_partial_matches_ref(merged_files, ref)
 
-        # Tampered MAC must fail closed
+        # A wrong checksum must fail closed
         tampered = json.loads(json.dumps(partials_files[0]))
-        tampered["blake3_mac"] = "0" * 64
-        with pytest.raises(EngineError, match="integrity|BLAKE3"):
+        tampered["blake3_checksum"] = "0" * 64
+        with pytest.raises(EngineError, match="integrity checksum"):
             sk.merge_partials([tampered, partials_files[1]])
 
         # Overlapping shard windows must fail closed

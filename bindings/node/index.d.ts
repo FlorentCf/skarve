@@ -28,7 +28,7 @@ export interface BackendProvenance {selected_backend:'native'|'exactextract';req
 export interface MeasureOptions extends CallOptions, Omit<BackendSelection,'backend'> { crs?: string; reproject?: boolean; bands?: number[]; strategy?: 'direct'|'scanline'; backend?:Backend; statistics?: Statistic[]; histogram_edges?: number[]; weight_band?: number; category_values?:number[]; quantiles?:number[]; quantile_max_samples?:number }
 /** Zone coordinates default to the source CRS; pass crs with reproject: true to explicitly reproject. */
 export interface CarveOptions extends Omit<MeasureOptions,'backend'> { zone:Geometry; metrics?:Statistic[];backend?:ExecutionBackend }
-export interface CarvePartialOptions extends Omit<CarveOptions,'backend'> { shardWindow?:[number,number,number,number] }
+export interface CarvePartialOptions extends Omit<CarveOptions,'backend'> { shardWindow?:[number,number,number,number]; /** Name of the dataset. Required when workers read separate copies of one raster. */ dataset_id?:string }
 export interface MemoryBandDescriptor { values:RawScalarValues; mask?:Uint8Array|null; nodata?:number|null; scale?:number; offset?:number; unit?:string|null; description?:string }
 export interface MemoryRasterDescriptor { width:number; height:number; transform:[number,number,number,number,number,number]; crs:string; bands:MemoryBandDescriptor[]; allowRotated?:boolean }
 export interface CleaveColumnsResult { rows:number; info:Record<string,unknown>; columns:{ zone_id:string[]; slice_id:string[]; band:number[]; status:string[]; fractional_sum:number[]; covered_cell_equivalents:number[]; selected_cell_equivalents:number[]; valid_cell_count:number[]; coverage_weighted_mean:(number|null)[]; min:(number|null)[]; max:(number|null)[]; variance:(number|null)[]; stddev:(number|null)[]; median:(number|null)[] } }
@@ -101,8 +101,9 @@ export class RasterEngine {
   verifySkv(source:SourceSpec|string,options?:CallOptions):Promise<Record<string,unknown>>;
   closeReader(source:string,options?:CallOptions):Promise<any>;
   measureSource(source:string,geometry:Geometry,options:MeasureOptions & {crs:string;index?:string;index_handle?:string;expected_build_id?:string;read_memory_bytes?:number;forbidden_raw_tiles?:number[];joint_planner?:JointPlannerOptions}):Promise<MeasureResult>;
-  carvePartial(geometry:Geometry,options?:Omit<MeasureOptions,'backend'|'strategy'> & {source?:string;spec?:SourceSpec|string;metrics?:Statistic[];shard_window?:[number,number,number,number]}):Promise<Record<string,unknown>>;
-  mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult>;
+  carvePartial(geometry:Geometry,options?:Omit<MeasureOptions,'backend'|'strategy'> & {source?:string;spec?:SourceSpec|string;metrics?:Statistic[];shard_window?:[number,number,number,number];dataset_id?:string}):Promise<Record<string,unknown>>;
+  /** `complete` is false if part of the zone was not measured, and null if part of it lies outside all of the rasters. */
+  mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult & {complete:boolean|null;shards_merged:number}>;
   cleaveColumns(job:CleaveJob,options?:CallOptions):Promise<CleaveColumnsResult>;
   readWindowSource(source:string,request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelectedSource(source:string,request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;

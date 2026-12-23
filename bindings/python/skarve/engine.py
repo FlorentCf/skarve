@@ -291,8 +291,13 @@ class Source:
         return self.metadata["metadata"]["grid"]["crs"]
 
     def carve_partial(self, zone, *, bands=None, metrics=None, crs=None, reproject=False,
-                      shard_window=None, **options):
-        """Compute a BLAKE3-authenticated distributed partial accumulator on this source."""
+                      shard_window=None, dataset_id=None, **options):
+        """Measure one part of a zone; `Skarve.merge_partials` combines the parts.
+
+        Give every worker the same zone and options, and either its own `shard_window`
+        (`x, y, width, height` in pixels) or its own file. Workers that read separate copies of
+        one raster must also pass the same `dataset_id`, a name of your choice.
+        """
         self._ensure_open()
         if not isinstance(reproject, bool):
             raise TypeError("reproject must be a bool")
@@ -303,6 +308,8 @@ class Source:
             opts["reproject"] = True
         if shard_window is not None:
             opts["shard_window"] = list(shard_window)
+        if dataset_id is not None:
+            opts["dataset_id"] = dataset_id
         return self.engine.call(dict(
             op="carve_partial",
             source=self.id,
@@ -818,8 +825,11 @@ class Engine:
         )
 
     def carve_partial(self, zone, *, source=None, spec=None, bands=None, metrics=None,
-                      crs=None, reproject=False, shard_window=None, **options):
-        """Compute a BLAKE3-authenticated distributed partial accumulator on a source or spec."""
+                      crs=None, reproject=False, shard_window=None, dataset_id=None, **options):
+        """Measure one part of a zone on a registered `source` or a source `spec`.
+
+        See `Source.carve_partial` for the arguments and `merge_partials` for the next step.
+        """
         if (source is None) == (spec is None):
             raise ValueError("Provide exactly one of source or spec")
         if not isinstance(reproject, bool):
@@ -833,6 +843,8 @@ class Engine:
             opts["crs"] = crs
         if shard_window is not None:
             opts["shard_window"] = list(shard_window)
+        if dataset_id is not None:
+            opts["dataset_id"] = dataset_id
         req = dict(op="carve_partial", geometry=_normalize_geometry(zone), **opts)
         if source is not None:
             req["source"] = source
@@ -841,7 +853,13 @@ class Engine:
         return self.call(req)
 
     def merge_partials(self, partials):
-        """Merge BLAKE3-authenticated distributed partial accumulators with 0.00e+00 bit-exactness."""
+        """Merge the `carve_partial` results of one zone into its measurement.
+
+        The order of the partials does not matter. Partials of another zone, dataset or pixel
+        grid are refused, and so are overlapping windows. `result["complete"]` is `False` if part
+        of the zone was not measured, and `None` if part of it lies outside all of the rasters:
+        that is either the edge of the dataset or a missing file.
+        """
         return self.call(dict(op="merge_partials", partials=list(partials)))
 
     def cleave_columns(self, job):
