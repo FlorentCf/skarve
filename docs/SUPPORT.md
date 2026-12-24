@@ -8,9 +8,9 @@ pure-Rust SIMD `zlib-rs` (`flate2`) elsewhere.
 
 | Area | Supported contract | Explicit boundary |
 |---|---|---|
-| Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or 2D WKB/EWKB), holes, disjoint components | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation, resampling, or antimeridian/polar handling |
+| Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or WKB/EWKB) with any number of parts and holes. See [Polygons](polygons.md) | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation, resampling, or antimeridian/polar handling |
 | Geographic domain | Validated EPSG:4326 inputs within longitude −180…180 and latitude −85…85 | No arbitrary global spherical or wrapping query |
-| Coordinates | Finite, bounded native-cell coordinates | Absolute native-cell coordinate limit 10⁹; 10,000 vertices, 128 components, 128 holes |
+| Coordinates | Finite, bounded native-cell coordinates | Absolute native-cell coordinate limit 10⁹ |
 | Source values | Integer file types through 32 bits and float32/64; masks, raw NoData, scale/offset | File int64/uint64 and complex values rejected; valid normalized values must be finite |
 | Readers | Source-format-independent `WindowSource`; local GDAL windows; bounded HTTP range access | Local GeoTIFF and NetCDF date cases exercised; COG is the principal qualified remote case, not a required computational format; not every GDAL driver/codec is qualified |
 | Preparation | Optional original-source summaries and explicit normalized value representation | No universal conversion; original source supplies boundary values; insufficient summaries fall back to raw data |

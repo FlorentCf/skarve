@@ -51,6 +51,18 @@ What to do after updating:
 - **Saved indexes** of Zarr stores, and of GeoTIFF files with such a NoData value or a band unit, are refused. Build them again.
 - **Partial results** in the earlier format are refused. Measure them again.
 
+### 7. Real-world polygons
+
+Zones had to have at most 10,000 corners, 128 parts and 128 holes, cover at most 500 million pixels, and pass a validity check that refused harmless flaws. Coastlines, archipelagos and countries at 10 m failed. These limits are gone:
+
+- **Any outline**: 5,000 islands take 0.04 s and 200,000 corners 0.1 s. Z and M values are ignored, and polygons are taken out of a `GeometryCollection`.
+- **Any size**: 710 million pixels of a 10 m raster take 0.1 s on 4 cores. The memory depends on the length of the outline, no longer on the area.
+- **Harmless flaws are accepted**: parts that share an edge, outlines that touch themselves, spikes, and overlaps as small as rounding errors. If the area really is unclear, the error says why and where: `two parts overlap near (500750, 5999250)`. See [Polygons](docs/polygons.md).
+- **Aligned zones stay aligned**: a zone made of whole pixels no longer touches a billionth of its neighbors because of rounding, which could change its minimum, maximum and count.
+- **Latitudes up to ±90°** are accepted on EPSG:4326 rasters, and longitudes up to 360° on rasters that go there.
+
+The same new code (`src/shape.rs`, `src/shape_check.rs`, `src/coverage.rs`, `src/precise.rs`) serves all queries. Tests compare it with exact arithmetic on random zones.
+
 ## 0.4.0
 
 **Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).

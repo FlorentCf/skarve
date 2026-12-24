@@ -5,9 +5,10 @@
   `zlib-rs` (`flate2`) fallback everywhere else).
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
-  (Python), or 2D WKB/EWKB and default to strict native-grid CRS matching; pass
+  (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass
   explicit `reproject=true` (with an explicit input CRS) to opt into GDAL/PROJ
-  polygon reprojection into the raster's native CRS.
+  polygon reprojection into the raster's native CRS. Zones whose area is not
+  clear are refused, not repaired. See [Polygons](polygons.md).
 - **Reader envelope**: Local GeoTIFF, the explicit bounded HTTP COG contract,
   SKV v0 snapshots, and the selected CF scientific-grid envelope are explicit
   reader contracts, not every format GDAL can open. See the precise
@@ -18,15 +19,13 @@
   records for independent payloads, or 16,777,216 for ordered grouped payloads).
   Does not reconstruct arbitrary TIFF tags. See [SKV](skv.md) for limits and
   versioning.
-- **Geometry & numerical limits**: Invalid geometry is rejected, not repaired.
-  Single-polygon scanline plans support up to 500,000,000 selected cells
-  (`MAX_CELLS`) and 10,000 vertices (`MAX_VERTICES`) within bounded entry and
-  memory caps. Unweighted multi-band queries adaptively split into memory-bounded
-  band groups for any band count `1..=64`. Difficult positive thin native
-  intersections trigger exact rational fallback (`src/precise.rs`); optional
-  `exactextract` has its own declared fractional policy and known
-  finite-precision differences. Medians and quantiles have
-  [limits of their own](NUMERICS.md#quantiles).
+- **Geometry & numerical limits**: The outline of a zone, rather than its area,
+  sets the memory that a query needs: up to 256 MiB for the pixels along it.
+  Unweighted multi-band queries adaptively split into memory-bounded band groups
+  for any band count `1..=64`. Zones that are very small or thin compared with a
+  pixel use exact rational arithmetic (`src/precise.rs`); optional `exactextract`
+  has its own declared fractional policy and known finite-precision differences.
+  Medians and quantiles have [limits of their own](NUMERICS.md#quantiles).
 - **Memory & cancellation**: Tracked cache/window/output budgets do not bound
   every GDAL/GEOS/allocator allocation. Embedded execution is cooperative,
   without a hard kill guarantee.

@@ -40,7 +40,7 @@ try {
 }
 ```
 
-- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, `{ type: 'WKB', base64 }`, or raw 2D WKB `Uint8Array`/`Buffer`.
+- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, `{ type: 'WKB', base64 }`, or raw WKB `Uint8Array`/`Buffer`.
 - **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to opt into GDAL/PROJ polygon reprojection.
 - **SKV snapshots**: `await source.compile('snapshot.skv')` creates a self-contained lossless snapshot with hierarchical summaries.
 - **Batching**: `for await (const page of engine.cleave(job, { maxRows: 128 }))` streams bounded multi-polygon / multi-slice pages.

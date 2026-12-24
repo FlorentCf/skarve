@@ -9,7 +9,7 @@ You do **not** need to preprocess your rasters to use Skarve. Pass any local Geo
 ```python
 from skarve import Skarve
 
-# Works with GeoJSON dicts, Shapely geometries, or raw 2D WKB bytes
+# Works with GeoJSON dicts, Shapely geometries, or raw WKB bytes
 polygon = {
     "type": "Polygon",
     "coordinates": [[[4.30, 50.80], [4.45, 50.80], [4.45, 50.90], [4.30, 50.90], [4.30, 50.80]]],

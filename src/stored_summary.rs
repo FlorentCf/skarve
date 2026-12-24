@@ -850,7 +850,7 @@ pub(crate) fn measure(
                 .saturating_mul(std::mem::size_of::<crate::coverage::Cell>() * 2),
         )
         .saturating_add(2 << 20)
-        .saturating_add(predicate.vertices().saturating_mul(8192))
+        .saturating_add(predicate.bytes())
         .saturating_add(source.retained_memory_bound())
         .saturating_add(cache.limit());
     ensure!(
@@ -1542,7 +1542,7 @@ pub(crate) fn measure_order_stats(
         .saturating_add(quantile_select::STATE_BYTES)
         .saturating_add(READ_BYTES)
         .saturating_add(4 << 20)
-        .saturating_add(predicate.vertices().saturating_mul(8192))
+        .saturating_add(predicate.bytes())
         .saturating_add(source.retained_memory_bound())
         .saturating_add(cache.limit());
     ensure!(

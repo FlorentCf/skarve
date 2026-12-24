@@ -1,9 +1,10 @@
 //! Explicit spherical lon/lat surface-area policy: spherical surface area along
 //! straight lon/lat edges, independent of the engine's native planar statistics.
 use crate::{
-    coverage::{self, Cell, Span},
+    coverage::{self, Cell, Span, Zone},
     model::{Grid, Sum, check_cancel},
     persistent::{BoundarySource, PersistedIndex},
+    shape::{Ring, Shape},
     source::{WindowSource, validate_window},
 };
 use anyhow::{Context, Result, ensure};
@@ -245,40 +246,15 @@ fn area(rings: &Rings) -> f64 {
     }
     sum.value()
 }
-fn parse_original(input: &Value) -> Result<Rings> {
-    let geom = if input["type"] == "Feature" {
-        &input["geometry"]
-    } else {
-        input
-    };
-    let coordinates = geom["coordinates"]
-        .as_array()
-        .context("spherical polygon coordinates required")?;
-    let polygons: Vec<&Value> = if geom["type"] == "Polygon" {
-        vec![&geom["coordinates"]]
-    } else {
-        coordinates.iter().collect()
-    };
-    let mut result = Vec::new();
-    for polygon in polygons {
-        for (i, ring) in polygon
-            .as_array()
-            .context("spherical polygon rings required")?
-            .iter()
-            .enumerate()
-        {
-            let values = ring.as_array().context("spherical ring required")?;
-            let mut points = Vec::with_capacity(values.len().saturating_sub(1));
-            for p in &values[..values.len().saturating_sub(1)] {
-                points.push([
-                    p[0].as_f64().context("spherical longitude required")?,
-                    p[1].as_f64().context("spherical latitude required")?,
-                ]);
-            }
-            result.push((points, if i == 0 { 1. } else { -1. }));
-        }
-    }
-    Ok(result)
+/// Rings without their closing point, and the sign with which their area counts.
+fn open_rings(zone: &Shape) -> Rings {
+    let points = |ring: &Ring| zone.points[ring.start..ring.end - 1].iter();
+    (zone.rings.iter())
+        .map(|ring| {
+            let sign = if ring.hole { -1. } else { 1. };
+            (points(ring).map(|p| [p.x, p.y]).collect(), sign)
+        })
+        .collect()
 }
 fn bounds(grid: &Grid, x: usize, y: usize, width: usize, height: usize) -> [f64; 4] {
     [
@@ -388,22 +364,12 @@ pub fn measure(
             "spherical build identity requires an index"
         );
     }
-    let normalized = crate::geometry::normalize_geometry(input, cancel)?;
-    let input = normalized.as_ref();
     let edge = index.as_ref().map_or(256, |i| i.header().tile_edge);
-    let plan = coverage::compile_with_budget(
-        grid,
-        input,
-        "EPSG:4326",
-        "scanline",
-        cancel,
-        GEOMETRY_BYTES / 4,
-    )?;
-    let rings = parse_original(input)?;
+    let plan = coverage::compile_for_source(grid, input, "EPSG:4326", cancel, GEOMETRY_BYTES / 4)?;
+    let zone = Shape::from_value(input, cancel)?;
+    let rings = open_rings(&zone);
     let vertices: usize = rings.iter().map(|r| r.0.len()).sum();
-    let ring_reserve = vertices
-        .checked_mul(8192)
-        .context("spherical geometry scratch overflow")?;
+    let ring_reserve = Zone::bytes(vertices);
     let index_metadata_reserve = if index.is_some() { 8 * 1024 * 1024 } else { 0 };
     let mut tracked = plan
         .bytes()
@@ -626,7 +592,7 @@ pub fn measure(
         mass.value().is_finite() && selected.value().is_finite() && valid.value().is_finite(),
         "spherical accumulation is nonfinite"
     );
-    let identity=blake3::hash(&serde_json::to_vec(&json!({"policy":POLICY,"grid":grid,"geometry":input,"value_validity":"finite_masked_nonnegative","snap_to_one":1e-10}))?).to_hex().to_string();
+    let identity=blake3::hash(&serde_json::to_vec(&json!({"policy":POLICY,"grid":grid,"geometry":zone.digest(),"value_validity":"finite_masked_nonnegative","snap_to_one":1e-10}))?).to_hex().to_string();
     Ok(
         json!({"mode":POLICY,"policy_identity":identity,"source_id":meta.source_id,"grid":grid,
       "mass":mass.value().max(0.),"fullPixelCount":full,"boundaryPixelCount":boundary,

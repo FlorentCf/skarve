@@ -86,11 +86,12 @@ def test_exact_row_reuse_and_dynamic_range_fallback(layout):
             expected=float(3*sum(map(Fraction,values[2+i:62-i]),Fraction(0)))
             assert row['bands'][0]['fractional_sum']==expected
         m=page['metrics']
+        # Each of the 3 rows has 16 ranges of whole pixels.
         if values[0]==2.**70:
-            assert m['row_prefix_builds']==1 and m['row_prefix_ranges']==16
-            assert m['row_prefix_input_visits']==128
+            assert m['row_prefix_builds']==3 and m['row_prefix_ranges']==48
+            assert m['row_prefix_input_visits']==384
         else:
-            assert m['row_prefix_rejections']==1 and m['row_range_fallbacks']==16
+            assert m['row_prefix_rejections']==3 and m['row_range_fallbacks']==48
 
 def test_auto_keeps_single_consumer_spans_direct():
     with Engine() as e:

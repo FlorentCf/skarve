@@ -34,10 +34,10 @@ Core capabilities:
 ### Rust Module Architecture (`src/`)
 
 ```text
-Input Geometry (GeoJSON / direct zero-DOM 2D WKB / GeoArrow WKB / GDAL or proj_native reproject)
+Input Geometry (GeoJSON / WKB / GeoArrow WKB / GDAL or proj_native reproject)
         │
         ▼
-  geometry.rs ──► coverage.rs (IndexedRing + 2x2 affine pullback) ──► precise.rs (BigRational 2x2)
+  shape.rs ──► shape_check.rs ──► coverage.rs (scanline) ──► precise.rs (exact scanline)
         │                                                            │
         ▼                                                            ▼
   hierarchy.rs (EdgeBox O(log E) Inside / Outside / Boundary)        │
@@ -68,7 +68,9 @@ Key files by task:
 - **1M-zone / multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
 - **SKV format, multi-core SIMD writer/verifier, reader, deflate, row-groups, order-stat pruning**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
-- **Polygon parsing, direct zero-DOM WKB (hex/base64), opt-in CRS reprojection, analytical affine pullback**: `src/geometry.rs`, `src/coverage.rs`, `src/hierarchy.rs`, `src/precise.rs`
+- **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`
+- **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`
+- **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`
 - **Optional `exactextract` backend**: `src/backend.rs`, `src/exactextract.rs`, `src/exactextract_job.rs`

@@ -14,7 +14,7 @@ skarve compile example-data/original.tif --output example-data/snapshot.skv \
 skarve verify-skv example-data/snapshot.skv
 ```
 
-`carve` accepts GeoJSON `.json`/`.geojson` files or raw binary 2D WKB `.wkb`
+`carve` accepts GeoJSON `.json`/`.geojson` files or raw binary WKB `.wkb`
 files. CRS mismatches fail closed by default; pass `--reproject` alongside an
 explicit `--crs` to opt into reprojecting the polygon into the raster's CRS.
 

@@ -15,6 +15,7 @@ use crate::{
     geometry,
     model::{Grid, MAX_BYTES, Sum, check_cancel},
     reducers::{Categories, CoverageMass, Sample},
+    shape::Shape,
     source::WindowSource,
 };
 use anyhow::{Context, Result, ensure};
@@ -246,27 +247,6 @@ fn hash_packed_moments(h: &mut blake3::Hasher, m: &Option<PackedMoments>) {
             }
         }
     }
-}
-
-/// Digest of the zone's vertices, the same for GeoJSON and WKB input and for a `Polygon` and a
-/// `MultiPolygon` with that one part.
-fn zone_digest(geometry: &Value) -> Result<String> {
-    fn add(h: &mut blake3::Hasher, value: &Value) -> Result<()> {
-        if let Some(items) = value.as_array() {
-            h.update(&(items.len() as u64).to_le_bytes());
-            return items.iter().try_for_each(|item| add(h, item));
-        }
-        let number = value.as_f64().context("invalid zone coordinate")? + 0.0; // -0 becomes 0
-        h.update(&number.to_bits().to_le_bytes());
-        Ok(())
-    }
-    let mut h = blake3::Hasher::new();
-    h.update(b"skarve_zone_v1:");
-    if geometry["type"] == "Polygon" {
-        h.update(&1u64.to_le_bytes());
-    }
-    add(&mut h, &geometry["coordinates"])?;
-    Ok(h.finalize().to_hex().to_string())
 }
 
 /// Checksum over every field. The structs are taken apart without `..`, so a field added later
@@ -699,14 +679,8 @@ pub fn carve_partial_source(
             .map(|wb| read_bands.iter().position(|&b| b == wb).unwrap()),
     };
 
-    let full_plan = coverage::compile_with_budget(
-        grid,
-        active_geom,
-        active_crs,
-        "scanline",
-        cancel,
-        PLAN_BYTES,
-    )?;
+    let full_plan =
+        coverage::compile_for_source(grid, active_geom, active_crs, cancel, PLAN_BYTES)?;
 
     let source_intersecting = full_plan.intersecting;
     let (wx0, wy0, wx1, wy1) = (win[0], win[1], win[0] + win[2], win[1] + win[3]);
@@ -931,7 +905,7 @@ pub fn carve_partial_source(
     }
     let body = PartialCarveBody {
         schema: PARTIAL_SCHEMA.to_string(),
-        zone_digest: zone_digest(active_geom)?,
+        zone_digest: Shape::from_value(active_geom, cancel)?.digest(),
         source_id: meta.source_id.clone(),
         dataset_id: dataset_id.map(str::to_owned),
         shard_grid: grid.clone(),

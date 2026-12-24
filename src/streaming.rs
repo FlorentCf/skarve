@@ -131,14 +131,8 @@ pub fn measure_cached_source(
             "histogram edges must be finite strictly increasing, 2..257 entries"
         );
     }
-    let plan = coverage::compile_with_budget(
-        &source.metadata().grid,
-        geometry,
-        crs,
-        "scanline",
-        cancel,
-        PLAN_BYTES,
-    )?;
+    let plan =
+        coverage::compile_for_source(&source.metadata().grid, geometry, crs, cancel, PLAN_BYTES)?;
     let partition_start = Instant::now();
     // Fast direct native-tile execution path (Pure-Rust GeoTIFF/COG & SKV direct typed SIMD).
     // Aligns directly to the source's physical tile grid (e.g., 1024x1024 for WorldCover COGs,

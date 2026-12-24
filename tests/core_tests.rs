@@ -118,10 +118,10 @@ fn preflight_allocation_and_cancelled_decode() {
     );
 }
 #[test]
-fn topology_error_collection_is_bounded() {
+fn many_equal_parts_are_named_as_an_overlap() {
     let mut s = Session::default();
     open(&mut s, vec![1., 2.]);
-    let parts = vec![polygon(0., 1.)["coordinates"].clone(); 129];
+    let parts = vec![polygon(0., 1.)["coordinates"].clone(); 5000];
     let e=s.call(json!({"op":"measure","source":"r","crs":"LOCAL","geometry":{"type":"MultiPolygon","coordinates":parts}}),&AtomicBool::new(false)).unwrap_err();
-    assert!(e.to_string().contains("component-count"));
+    assert!(e.to_string().contains("two parts overlap near"), "{e}");
 }

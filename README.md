@@ -9,7 +9,7 @@ Skarve is a standalone, embeddable raster query engine written in Rust with nati
 - **Zero preprocessing required — fast everywhere, including zero-copy in-memory arrays** — query local files, remote HTTP/HTTPS COGs & Zarrs (S3, Cloudflare R2, GCS) with `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB range coalescing + opt-in `coalesce_gap_bytes`, or zero-copy NumPy/xarray (`infuse_array` / `infuse_xarray`) and Node `TypedArray` (`infuseBuffer`) buffers.
 - **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
 - **1,000,000-zone shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate up to 1M polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
-- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or direct zero-DOM 2D WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`, powered by GDAL/PROJ or pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator in zero-GDAL builds).
+- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`, powered by GDAL/PROJ or pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator in zero-GDAL builds).
 
 ---
 
@@ -55,7 +55,7 @@ with Skarve() as engine:
     # Works directly on any local GeoTIFF/COG, remote HTTPS COG URL, or .skv snapshot
     with engine.infuse("elevation_cog.tif") as source:
         result = source.carve(
-            zone=zone,           # GeoJSON dict, Shapely geometry, or raw 2D WKB bytes
+            zone=zone,           # GeoJSON dict, Shapely geometry, or raw WKB bytes
             crs="EPSG:4326",
             reproject=True,      # Opt-in polygon reprojection into the raster's native CRS
             bands=[0],

@@ -9,7 +9,7 @@ with Skarve() as sk:
         print(result['bands'][0]['fractional_sum'])
 ```
 
-`zone` accepts GeoJSON `Polygon`/`MultiPolygon` dicts, raw 2D WKB `bytes`, or
+`zone` accepts GeoJSON `Polygon`/`MultiPolygon` dicts, raw WKB `bytes`, or
 Shapely/GeoPandas geometry objects (`.wkb` / `.__geo_interface__`). By default,
 coordinates must already use the source CRS: provide `crs='EPSG:3857'` to assert
 a match, or pass `crs='EPSG:4326', reproject=True` to explicitly reproject the

@@ -1844,12 +1844,35 @@ impl Session {
     }
 }
 
+/// Largest memory that parsing a request can take, and working with the zone in it.
+fn request_memory(input: &str) -> usize {
+    // A list starts with room for four values, and may be twice as large as needed, with the old
+    // half still there while it grows. An object keeps its entries in blocks of eleven.
+    let value = std::mem::size_of::<Value>();
+    let (list, item) = (4 * value + 16, 3 * value);
+    let (object, entry) = (12 * (value + 24), 160);
+    // A vertex takes `[x,y],` in GeoJSON, and 16 bytes in WKB, which are 21 characters.
+    let vertex = Zone::bytes(1);
+    let character = 1 + vertex / 21;
+    input.bytes().fold(0, |sum: usize, c| {
+        sum + character
+            + match c {
+                b',' => item,
+                b'[' => list + vertex,
+                b':' => entry,
+                b'{' => object,
+                _ => 0,
+            }
+    })
+}
+
 pub fn request(session: &mut Session, input: &str, cancel: &AtomicBool) -> String {
     let start = Instant::now();
-    let reserve = input.len().saturating_mul(64);
     let mut parse_ms = 0.;
     let mut execution_ms = 0.;
-    let response = if input.len() > 64 * 1024 * 1024 {
+    let too_long = input.len() > 64 * 1024 * 1024;
+    let reserve = if too_long { 0 } else { request_memory(input) };
+    let response = if too_long {
         Err(anyhow::anyhow!("request exceeds 64 MiB"))
     } else if reserve > MAX_BYTES.saturating_sub(session.bytes()) {
         Err(anyhow::anyhow!("request allocation budget exceeded"))

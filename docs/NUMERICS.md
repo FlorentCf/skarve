@@ -5,31 +5,36 @@
 The ordinary polygon API intersects straight polygon edges with native raster
 cells in their shared coordinate system. Each cell contributes its covered area
 divided by its native cell area. A center test, all-touched selection or an
-overview value is a different definition. Holes subtract area and disjoint
-MultiPolygon components contribute independently under the validated geometry
-contract. The engine does not repair invalid geometry or implicitly reproject
-coordinates (explicit polygon reprojection into the raster's native CRS is
-opt-in via `reproject=true`).
+overview value is a different definition. A zone consists of the points inside
+its parts and outside their holes. Zones whose area is not clear are refused, see
+[Polygons](polygons.md). The engine does not implicitly reproject coordinates
+(explicit polygon reprojection into the raster's native CRS is opt-in via
+`reproject=true`).
 
 Raw NoData and masks exclude a value before scale and offset. A NoData value is
 first rounded to the type of the band, as in GDAL: `-9999.9` excludes the
 Float32 sample closest to it. Supported finite signed values, including zero,
 are retained. A band's fractional sum is the sum of normalized values times
 positive coverage; support is the sum of valid coverage; the mean is their
-ratio. Min/max and valid cell count use positive coverage, not a minimum
-coverage threshold. Empty means and extrema are null; empty sums and valid
-support are zero. Missing, selected and outside support remain distinct result
-fields rather than being silently filled with zero values.
+ratio. Empty means and extrema are null; empty sums and valid support are zero.
+Missing, selected and outside support remain distinct result fields rather than
+being silently filled with zero values.
 
-Floating-point arithmetic normally handles coverage. Difficult thin or
-ill-conditioned intersections have a bounded exact-rational fallback using the
-actual binary64 input coordinates. This preserves representable positive support,
-including the protected very thin cases, without claiming exact real arithmetic
-for the user's intended decimal coordinates. Additive state preserves
-compensation, including through supported summaries and merges. Results are
-binary64 and can still exhibit finite-precision rounding. Unrepresentable or
-unsafe requested arithmetic fails explicitly; tests do not loosen the result
-definition to gain speed.
+Min, max and the valid cell count use every pixel with positive coverage. What
+rounding the corners alone could have caused does not count as coverage. This is
+at most four units in the last place of a coordinate, for each edge through the
+pixel: about 10⁻¹⁰ of a 10 m pixel in UTM coordinates. A corner that close to the
+edge between two pixels lies on that edge.
+
+Floating-point arithmetic normally handles coverage. If rounding could change the
+area of a zone by more than 10⁻⁸ of it, because the zone is very small or thin
+compared with a pixel, it is measured in rational arithmetic on the actual
+binary64 input coordinates. This preserves every representable positive support,
+without claiming exact real arithmetic for the user's intended decimal
+coordinates. Additive state preserves compensation, including through supported
+summaries and merges. Results are binary64 and can still exhibit finite-precision
+rounding. Unrepresentable or unsafe requested arithmetic fails explicitly; tests
+do not loosen the result definition to gain speed.
 
 Extended reducers are explicit: stable population variance and standard
 deviation, aligned weights, fixed-bin histograms, exact categorical support and

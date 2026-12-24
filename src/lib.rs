@@ -43,6 +43,8 @@ mod range_schedule;
 pub mod reducers;
 pub mod serving_profile;
 pub mod session;
+mod shape;
+mod shape_check;
 pub mod shared_rows;
 pub mod skv;
 pub mod source;

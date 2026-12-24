@@ -998,32 +998,6 @@ pub struct QueryOptions<'a> {
     pub force_direct: bool,
     pub hierarchy: Option<bool>,
 }
-fn vertex_preflight(input: &Value) -> Result<usize> {
-    let coordinates = input["coordinates"]
-        .as_array()
-        .context("polygon coordinates must be array")?;
-    let mut count = 0usize;
-    let mut polygon = |rings: &Vec<Value>| -> Result<()> {
-        ensure!(rings.len() <= 129, "hole-count budget exceeded");
-        for ring in rings {
-            count = count.saturating_add(ring.as_array().context("ring must be array")?.len());
-            ensure!(count <= MAX_VERTICES, "vertex budget exceeded");
-        }
-        Ok(())
-    };
-    match input["type"].as_str() {
-        Some("Polygon") => polygon(coordinates)?,
-        Some("MultiPolygon") => {
-            ensure!(coordinates.len() <= 128, "component-count budget exceeded");
-            for p in coordinates {
-                polygon(p.as_array().context("polygon coordinates must be array")?)?;
-            }
-        }
-        _ => anyhow::bail!("only GeoJSON Polygon/MultiPolygon supported"),
-    }
-    Ok(count)
-}
-
 /// Normal engine file-query backend. Summary pages are fetched lazily only for
 /// eligible whole tiles. Raw pages are fetched once per touched band group.
 pub fn query(
@@ -1207,7 +1181,7 @@ fn query_impl(
         crate::geometry::prepare_geometry(geometry, crs, &h.grid.crs, reproject, cancel)?;
     let geometry = prepared_geometry.as_ref();
     let crs = h.grid.crs.as_str();
-    let vertices = vertex_preflight(geometry)?;
+    let predicate = GeometryPredicate::new(&h.grid, geometry, crs, cancel)?;
     let accumulator_bytes = Acc::retained_bytes(options)?
         .checked_mul(selected_bands.len())
         .and_then(|n| n.checked_add(Acc::transient_bytes(options)))
@@ -1220,7 +1194,7 @@ fn query_impl(
         } else {
             0
         }
-        + vertices * 8192
+        + predicate.bytes()
         + if order_summaries {
             crate::range_schedule::buffer_bound(schedule_limit)
         } else {
@@ -1250,7 +1224,6 @@ fn query_impl(
         buffer_bound <= q.read_memory_bytes,
         "persistent tile and geometry buffers exceed read memory budget"
     );
-    let predicate = GeometryPredicate::new(&h.grid, geometry, crs, cancel)?;
     let mut raw = if original {
         None
     } else {

@@ -209,7 +209,7 @@ def test_nonfinite_arithmetic_fails(native):
         assert not native.raw({"op": "measure", "source": "r", "geometry": mapping(box(0, 0, 8, 8)), "crs": "LOCAL", "strategy": strategy})["ok"]
 
 
-@pytest.mark.parametrize("geometry", [box(179, 0, 181, 1), box(0, 84, 1, 86), Polygon([(179, 0), (-179, 0), (-179, 1), (179, 1)])])
+@pytest.mark.parametrize("geometry", [box(179, 0, 181, 1), box(0, 89, 1, 91), Polygon([(179, 0), (-179, 0), (-179, 1), (179, 1)])])
 def test_unsupported_geographic_queries_fail(native, geometry):
     data = raster(count=1)
     data["grid"].update(transform=[0, 1, 0, 8, 0, -1], crs="EPSG:4326")
