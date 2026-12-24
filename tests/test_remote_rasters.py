@@ -56,8 +56,9 @@ ZONES = [box(500_000 + 990 * x, 5_990_000 + 980 * y, 500_950 + 990 * x, 5_990_97
 class Server:
     """Serves the files of a folder. `trouble` says what goes wrong with a request, if anything.
 
-    It gets the handler of the request and returns "busy", "cut off", "no answer", or `None`. Each
-    answer takes `delay` seconds, and `most` is how many requests were waiting at the same time.
+    It gets the handler of the request and returns "busy", "cut off", "no answer", "answered" if it
+    has done that itself, or `None`. Each answer takes `delay` seconds, and `most` is how many
+    requests were waiting at the same time.
     """
 
     def __init__(self, folder, trouble=lambda request: None, identity="etag", has_head=True, has_ranges=True, context=None):
@@ -79,7 +80,9 @@ class Server:
                 time.sleep(server.delay)
                 with lock:
                     server.waiting -= 1
-                if problem == "no answer":
+                if problem == "answered":
+                    pass
+                elif problem == "no answer":
                     self.connection.shutdown(socket.SHUT_RDWR)
                 elif problem == "busy":
                     self.answer(503, {"Retry-After": "0"})
@@ -231,11 +234,12 @@ def test_a_file_that_is_somewhere_else(folder):
         with Server(folder, to_there) as here:
             with pytest.raises(EngineError, match=r"`http.redirects` allows to go there"):
                 Skarve().infuse(spec(here, "dem.tif"))
-            found = zonal_stats(ZONES, spec(here, "dem.tif", headers={"Authorization": "secret"}), STATS)
+            http = {"headers": {"Authorization": "secret"}, "max_range_bytes": 1 << 16}
+            found = zonal_stats(ZONES, spec(here, "dem.tif", **http), STATS)
             pd.testing.assert_frame_equal(found, expected)
             assert all(headers["authorization"] == "secret" for _, _, headers in here.requests[1:])
             assert all("authorization" not in headers for _, _, headers in there.requests)
-            assert len(here.requests) < 5 < len(there.requests), "the place is remembered"
+            assert len(here.requests) == 3 and len(there.requests) > 20, "the place is remembered"
 
 
 def test_an_address_without_a_server_or_a_file(folder):

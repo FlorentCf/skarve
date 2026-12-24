@@ -9,7 +9,8 @@ use std::{
 
 /// What the server does with a request.
 enum Reply {
-    /// Send this, and close the connection.
+    /// Send this, and close the connection. The client hears about that, or it could use the
+    /// connection once more.
     Text(String),
     /// Send this, and then nothing for so long.
     Hold(String, Duration),
@@ -48,6 +49,7 @@ impl Script {
                     Reply::Text(text) => (text, Duration::ZERO),
                     Reply::Hold(text, time) => (text, time),
                 };
+                let text = text.replacen("\r\n", "\r\nConnection: close\r\n", 1);
                 // A client that gives up closes the connection.
                 let _ = stream.write_all(text.as_bytes());
                 thread::sleep(time);
@@ -114,7 +116,6 @@ fn server(change: impl FnOnce(&mut HttpOptions)) -> Server {
     let mut options = HttpOptions {
         allow_http: true,
         retries: 3,
-        timeout_seconds: 2,
         ..HttpOptions::default()
     };
     change(&mut options);
@@ -285,7 +286,7 @@ fn an_address_that_never_answers_is_given_up_soon() {
 fn a_server_may_be_slow_but_not_silent() {
     // It never answers.
     let script = Script::new([Reply::Hold(String::new(), Duration::from_millis(2_500))]);
-    let once = server(|options| options.retries = 0);
+    let once = server(|options| (options.retries, options.timeout_seconds) = (0, 2));
     let (result, _) = with(|task| once.read(&script.url(), &version(), 0, 10, task));
     assert_eq!(
         result.unwrap_err().to_string(),
