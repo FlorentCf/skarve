@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '20'
       - name: Install Python wheel build dependencies (no GDAL installed)
-        run: python -m pip install setuptools==84.0.0 wheel==0.48.0 numpy==2.5.3
+        run: python -m pip install setuptools==84.1.0 wheel==0.48.0 numpy==2.5.3
       - name: Run pure-Rust zero-GDAL unit tests
         run: cargo test --locked --no-default-features --lib -j 2
       - name: Build and verify pure-Rust wheel, Node prebuilt, and standalone CLI
