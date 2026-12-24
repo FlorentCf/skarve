@@ -1,7 +1,9 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
 #[cfg(feature = "gdal")]
-use crate::source::{RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow};
+use crate::source::{
+    MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
+};
 use crate::source::{SharedSource, SourceFormat, SourceSpec, VerificationPolicy};
 #[cfg(feature = "gdal")]
 use gdal::Metadata;
@@ -201,36 +203,8 @@ pub fn open_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<dyn Win
 }
 /// Like [`open_source`], for use by several threads.
 pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
-    open_source_with_band_limit(spec, cancel, 64)
-}
-/// Conversion may inspect an entire supported dataset. Reads remain grouped
-/// into at most twenty bands and retain the same decoder/transport admission.
-pub fn open_source_for_compile(
-    spec: &SourceSpec,
-    cancel: &AtomicBool,
-) -> Result<Box<dyn WindowSource>> {
-    ensure!(
-        matches!(
-            spec.format,
-            SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
-        ),
-        "lossless compilation currently requires a supported GeoTIFF/COG/Zarr/Mosaic source"
-    );
-    open_source(spec, cancel)
-}
-fn open_source_with_band_limit(
-    spec: &SourceSpec,
-    cancel: &AtomicBool,
-    max_bands: usize,
-) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
-    if let Some(ids) = &spec.bands {
-        ensure!(
-            ids.len() <= max_bands,
-            "source band mapping must contain1..{max_bands} distinct indices"
-        );
-    }
     if spec.format == SourceFormat::Mosaic {
         ensure!(
             spec.identity.is_none(),
@@ -296,7 +270,7 @@ fn open_source_with_band_limit(
                 identity: None,
                 http: child_http,
             };
-            shards.push(open_source_with_band_limit(&child_spec, cancel, max_bands)?);
+            shards.push(open_shared_source(&child_spec, cancel)?);
         }
         return Ok(Box::new(
             crate::mosaic_source::MosaicSource::new_cancellable(shards, cancel)?,
@@ -339,7 +313,6 @@ fn open_source_with_band_limit(
         return Ok(Box::new(crate::zarr_native::ZarrSource::open_with_options(
             spec,
             spec.allow_rotated,
-            max_bands,
             cancel,
         )?));
     }
@@ -493,7 +466,6 @@ fn open_source_with_band_limit(
                 verification_ms,
                 format_probe_bytes,
                 metadata_prefix_seed_bytes,
-                max_bands,
                 cancel,
             )? {
                 Ok(native) => return Ok(Box::new(native)),
@@ -515,7 +487,6 @@ fn open_source_with_band_limit(
                             verification_started.elapsed().as_secs_f64() * 1000.,
                             format_probe_bytes,
                             metadata_prefix_seed_bytes,
-                            max_bands,
                             cancel,
                         );
                     }
@@ -542,7 +513,6 @@ fn open_source_with_band_limit(
                     verification_started.elapsed().as_secs_f64() * 1000.,
                     format_probe_bytes,
                     metadata_prefix_seed_bytes,
-                    max_bands,
                     cancel,
                 );
             }
@@ -556,7 +526,8 @@ fn open_source_with_band_limit(
             !spec.location.contains("://") && !spec.location.starts_with("/vsi"),
             "unsupported source transport"
         );
-        let path = fs::canonicalize(&spec.location).context("source path is unavailable")?;
+        let path = fs::canonicalize(&spec.location)
+            .with_context(|| format!("cannot open {}", spec.location))?;
         let sig = fingerprint(&path)?;
         if spec.format == SourceFormat::Geotiff && !tiff_suffix {
             let length = fs::metadata(&path)?.len().min(8) as usize;
@@ -620,7 +591,6 @@ fn open_source_with_band_limit(
                 verified_bytes,
                 verification_ms,
                 format_probe_bytes,
-                max_bands,
                 cancel,
             )? {
                 return Ok(Box::new(native));
@@ -642,7 +612,6 @@ fn open_source_with_band_limit(
                 verification_started.elapsed().as_secs_f64() * 1000.,
                 format_probe_bytes,
                 metadata_prefix_seed_bytes,
-                max_bands,
                 cancel,
             );
         }
@@ -657,6 +626,21 @@ fn open_source_with_band_limit(
         }
     }
 }
+/// Conversion may inspect an entire supported dataset. Reads remain grouped
+/// into at most twenty bands and retain the same decoder/transport admission.
+pub fn open_source_for_compile(
+    spec: &SourceSpec,
+    cancel: &AtomicBool,
+) -> Result<Box<dyn WindowSource>> {
+    ensure!(
+        matches!(
+            spec.format,
+            SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
+        ),
+        "lossless compilation currently requires a supported GeoTIFF/COG/Zarr/Mosaic source"
+    );
+    open_source(spec, cancel)
+}
 
 #[cfg(feature = "gdal")]
 #[allow(clippy::too_many_arguments)]
@@ -670,7 +654,6 @@ fn open_gdal_fallback(
     verification_ms: f64,
     format_probe_bytes: u64,
     metadata_prefix_seed_bytes: u64,
-    max_bands: usize,
     cancel: &AtomicBool,
 ) -> Result<Box<SharedSource>> {
     if spec.overview.is_some() && local.is_some() {
@@ -712,7 +695,7 @@ fn open_gdal_fallback(
                     base_id.clone(),
                     &parent_mapping,
                     spec.crs.as_deref(),
-                    max_bands,
+                    MAX_BANDS,
                     spec.allow_rotated,
                 )?;
                 let parent_raw = raw_metadata(
@@ -781,24 +764,20 @@ fn open_gdal_fallback(
         r.check_error()?;
     }
     let dataset = opened?;
-    ensure!(
-        spec.bands.is_some() || dataset.raster_count() <= max_bands,
-        "select1..{max_bands} native bands explicitly for this source slice"
-    );
     let mapping = spec
         .bands
         .clone()
         .unwrap_or_else(|| (0..dataset.raster_count()).collect());
     ensure!(
-        !mapping.is_empty() && mapping.len() <= max_bands,
-        "select1..{max_bands} native bands explicitly for this source slice"
+        (1..=MAX_BANDS).contains(&mapping.len()),
+        "a raster needs 1 to {MAX_BANDS} bands"
     );
     let mut metadata = metadata_selected_with_crs_limit_rot(
         &dataset,
         base_id.clone(),
         &mapping,
         spec.crs.as_deref(),
-        max_bands,
+        MAX_BANDS,
         spec.allow_rotated,
     )?;
     if let Some((parent, _)) = &overview_parent {

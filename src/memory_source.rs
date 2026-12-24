@@ -6,10 +6,10 @@ use crate::{
     model::{Band, Grid, MAX_BYTES, Raster, check_cancel},
     parallel,
     source::{
-        BandMetadata, NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask,
-        RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType,
-        RawWindow, ReadMetrics, WindowSource, nodata_as_stored, normalize_raw_sample,
-        source_window_overhead,
+        BandMetadata, MAX_BANDS, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
+        NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
+        RawScalarType, RawWindow, ReadMetrics, WindowSource, nodata_as_stored,
+        normalize_raw_sample, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -421,7 +421,7 @@ pub struct SkarveMemoryRasterC {
     pub crs: *const c_char,
     /// Required non-null pointer to `band_count` band descriptors.
     pub bands: *const SkarveMemoryBandC,
-    /// Number of bands (`1..=64`).
+    /// Number of bands (`1..=65535`).
     pub band_count: usize,
     /// `0` = snapshot copy (`SKARVE_MEMORY_MODE_COPY`),
     /// `1` = pinned zero-copy with BLAKE3 immutability guard (`SKARVE_MEMORY_MODE_PINNED`).
@@ -513,8 +513,8 @@ impl MemoryRasterSource {
         validate_memory_grid(&grid, allow_rotated)?;
         let cells = grid.cells()?;
         ensure!(
-            (1..=64).contains(&bands.len()),
-            "memory raster requires 1..=64 bands"
+            (1..=MAX_BANDS).contains(&bands.len()),
+            "memory raster requires 1..={MAX_BANDS} bands"
         );
 
         let mut total_referenced_bytes: usize = 0;
@@ -809,8 +809,8 @@ impl MemoryRasterSource {
         validate_memory_grid(&grid, allow_rotated)?;
         let cells = grid.cells()?;
         ensure!(
-            (1..=64).contains(&raw.band_count) && !raw.bands.is_null(),
-            "SkarveMemoryRasterC requires 1..=64 non-null bands"
+            (1..=MAX_BANDS).contains(&raw.band_count) && !raw.bands.is_null(),
+            "SkarveMemoryRasterC requires 1..={MAX_BANDS} non-null bands"
         );
         let c_bands = unsafe { std::slice::from_raw_parts(raw.bands, raw.band_count) };
 

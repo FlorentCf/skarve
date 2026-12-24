@@ -195,11 +195,13 @@ impl Reprojector {
                 .with_context(|| format!("invalid query CRS for reprojection: {from}"))?;
             let mut target = SpatialRef::from_definition(to)
                 .with_context(|| format!("invalid source raster CRS for reprojection: {to}"))?;
-            source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-            target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+            // Without a mapping of the axes, the order of longitude and latitude makes no
+            // difference. Coordinates always have x first here.
             if source == target {
                 return Ok(None);
             }
+            source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+            target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
             let transform = CoordTransform::new(&source, &target).with_context(|| {
                 format!("cannot build coordinate transform from {from} to {to}")
             })?;

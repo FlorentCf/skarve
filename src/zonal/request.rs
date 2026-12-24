@@ -1,6 +1,6 @@
 //! A query as the bindings send it: options in JSON, and zones in JSON or in an Arrow array.
 use super::{Column, Invalid, Query, Statistic, Table, WkbArray, Zones};
-use crate::session::Session;
+use crate::{session::Session, source::are_distinct};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,6 +20,9 @@ struct Request {
     /// Band that holds the weights, counted from 1.
     #[serde(default)]
     weights: Option<usize>,
+    /// Values that mark missing pixels, besides those that the raster itself names.
+    #[serde(default)]
+    nodata: Vec<f64>,
     #[serde(default)]
     reproject: bool,
     #[serde(default)]
@@ -60,13 +63,7 @@ pub(crate) fn run(
             "{name} was asked for twice"
         );
     }
-    for (i, band) in bands.iter().enumerate() {
-        ensure!(
-            !bands[..i].contains(band),
-            "band {} was asked for twice",
-            band + 1
-        );
-    }
+    ensure!(are_distinct(&bands), "a band was asked for twice");
     let zones: &dyn Zones = match (&zones, &request.zones) {
         (Some(zones), None) => zones,
         (None, Some(zones)) => zones,
@@ -80,6 +77,7 @@ pub(crate) fn run(
         reproject: request.reproject,
         bands: bands.clone(),
         weights: request.weights.map(from_one).transpose()?,
+        nodata: request.nodata,
         statistics: statistics.collect::<Result<_>>()?,
         invalid: request.invalid,
         threads: request.threads,

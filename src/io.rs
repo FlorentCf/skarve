@@ -1,7 +1,10 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
-#[cfg(feature = "gdal")]
-use crate::model::{Band, Grid};
 use crate::model::{Raster, check_cancel};
+#[cfg(feature = "gdal")]
+use crate::{
+    geotiff_crs,
+    model::{Band, Grid},
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 #[cfg(feature = "gdal")]
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
@@ -1636,11 +1639,11 @@ pub fn open_remote_window_cancellable(
     };
     let source = RangeSource::register_cancellable(url, limits, cancel.clone())?;
     let id = source.source_id.clone();
-    let native = geotiff_native::NativeGeoTiff::try_open_remote(
-        &spec, source, &id, 0, 0.0, 0, 0, 20, &cancel,
-    )?
-    .map_err(|_| anyhow!("remote GeoTIFF requires the 'gdal' feature"))?;
+    let native =
+        geotiff_native::NativeGeoTiff::try_open_remote(&spec, source, &id, 0, 0.0, 0, 0, &cancel)?
+            .map_err(|_| anyhow!("remote GeoTIFF requires the 'gdal' feature"))?;
     let indices: Vec<usize> = (0..native.metadata().bands.len()).collect();
+    ensure!(indices.len() <= 20, "raster must have 1..20 aligned bands");
     let (raster, _) = native
         .read_selected_window_cancellable(x, y, width, height, &indices, max_bytes, &cancel)?;
     let metrics = native.remote_metrics()?;
@@ -1780,44 +1783,15 @@ fn metadata_selected_with_crs_limit_rot(
             "only north-up grids with dx > 0 and dy < 0 are supported"
         );
     }
-    let spatial_ref = if let Some(definition) = crs_override {
-        ensure!(
-            !definition.is_empty() && definition.len() <= 4096,
-            "explicit source CRS exceeds budget"
-        );
-        let mut assigned = gdal::spatial_ref::SpatialRef::from_definition(definition)
-            .context("invalid explicit source CRS")?;
-        assigned
-            .set_axis_mapping_strategy(gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder);
-        if let Ok(mut existing) = dataset.spatial_ref() {
-            // Native affine coordinates already use x/y; compare references
-            // under that same explicit axis convention, without transforming.
-            existing.set_axis_mapping_strategy(
-                gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder,
-            );
-            ensure!(
-                existing == assigned,
-                "explicit source CRS conflicts with embedded CRS; reprojection is unsupported"
-            );
-        }
-        assigned
-    } else {
-        dataset
-            .spatial_ref()
-            .context("raster CRS is missing or unknown")?
+    let found = dataset.spatial_ref().ok();
+    let found = found.as_ref().map_or(Ok(None), geotiff_crs::crs_name)?;
+    let crs = match crs_override {
+        Some(explicit) => geotiff_crs::assign_crs(found, explicit)?,
+        None => found.context(crate::source::MISSING_CRS)?,
     };
-    ensure!(
-        spatial_ref.is_geographic() || spatial_ref.is_projected(),
-        "raster CRS must be an explicit geographic/projected CRS"
-    );
-    let crs = spatial_ref
-        .authority()
-        .or_else(|_| spatial_ref.to_wkt())
-        .context("cannot identify raster CRS")?;
-    ensure!(!crs.trim().is_empty(), "raster CRS is missing");
     let count = indices.len();
     ensure!(
-        (1..=max_bands).contains(&count) && max_bands <= 64,
+        (1..=max_bands).contains(&count),
         "raster must have 1..{max_bands} aligned bands"
     );
     let mut bands = Vec::with_capacity(count);
@@ -1859,10 +1833,6 @@ fn metadata_selected_with_crs_limit_rot(
         crs,
     };
     grid.validate_with_rotation(allow_rotated)?;
-    ensure!(
-        !spatial_ref.is_geographic() || grid.crs == "EPSG:4326",
-        "only EPSG:4326 is supported for geographic raster coordinates"
-    );
     Ok(RasterMetadata {
         grid,
         bands,
@@ -2019,9 +1989,13 @@ impl LocalSource {
             http: crate::source::HttpOptions::default(),
         };
         let native = geotiff_native::NativeGeoTiff::try_open_local(
-            &spec, &canonical, &signature, &signature, 0, 0.0, 0, 20, &cancel,
+            &spec, &canonical, &signature, &signature, 0, 0.0, 0, &cancel,
         )?
         .ok_or_else(|| anyhow!("cannot open GeoTIFF without 'gdal' feature"))?;
+        ensure!(
+            native.metadata().bands.len() <= 20,
+            "raster must have 1..20 aligned bands"
+        );
         ensure!(
             fingerprint(&canonical)? == signature,
             "source changed while opening"

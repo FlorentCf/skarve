@@ -317,6 +317,10 @@ pub trait WindowSource {
     fn max_raw_read_bands(&self) -> usize {
         self.max_read_bands()
     }
+    /// What [`scan_native_tile`](Self::scan_native_tile) has to decode for a tile.
+    fn scan_chunks(&self) -> Chunks {
+        Chunks { bands: 1, bytes: 0 }
+    }
     /// Optional original typed access for lossless derived-format compilation.
     /// Absence is explicit: normalized values cannot reconstruct invalid bits.
     fn raw_metadata(&self) -> Option<&RawRasterMetadata> {
@@ -479,9 +483,15 @@ pub trait WindowSource {
     ) -> Result<Option<ReadMetrics>> {
         Ok(None)
     }
+    /// Size of the tiles of [`scan_native_tile`](Self::scan_native_tile). They can be parts of the
+    /// physical ones, if these are very large.
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        self.native_tile_grid()
+    }
     /// Like [`visit_native_tile`](Self::visit_native_tile), for a query that reads many tiles from
     /// several threads. It calls `verify_before_query` before the first tile and
-    /// `verify_immutable` after the last one, so sources need not check every tile again.
+    /// `verify_immutable` after the last one, so sources need not check every tile again. In
+    /// between it calls `begin_scan` and, also if it fails, `end_scan`.
     #[allow(clippy::too_many_arguments)]
     fn scan_native_tile(
         &self,
@@ -494,6 +504,9 @@ pub trait WindowSource {
     ) -> Result<Option<ReadMetrics>> {
         self.visit_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
     }
+    /// From now on, keep what is useful for other tiles of the same query.
+    fn begin_scan(&self) {}
+    fn end_scan(&self) {}
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact
@@ -793,6 +806,34 @@ pub enum SourceFormat {
     Mosaic,
 }
 
+/// The chunks in which a raster is stored.
+#[derive(Clone, Copy, Debug)]
+pub struct Chunks {
+    /// Bands in a chunk, so bands `n * bands..(n + 1) * bands` are decoded together.
+    pub bands: usize,
+    /// Decoded bytes, or 0 if nothing has to be decoded.
+    pub bytes: usize,
+}
+
+/// Most bands of a raster, which is what a GeoTIFF can have. One read returns up to 64 of them.
+pub const MAX_BANDS: usize = 65_535;
+
+/// CRS of coordinates that belong to no known place on Earth. It equals only itself.
+pub(crate) const LOCAL_CRS: &str = "LOCAL";
+pub(crate) const MISSING_CRS: &str =
+    "the raster does not say its CRS; pass it as `crs` in the source specification";
+
+/// The largest limits that a caller can set for reading a GeoTIFF or Zarr array over HTTP.
+pub(crate) const MAX_HTTP_REQUESTS: u64 = 1 << 32;
+pub(crate) const MAX_HTTP_DOWNLOAD_BYTES: u64 = 1 << 50;
+
+/// Whether no band is there twice.
+pub(crate) fn are_distinct(bands: &[usize]) -> bool {
+    let mut sorted = bands.to_vec();
+    sorted.sort_unstable();
+    sorted.windows(2).all(|pair| pair[0] != pair[1])
+}
+
 /// Shared source admission, including callers that open SKV directly for full
 /// verification instead of registering an ordinary source handle first.
 pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
@@ -858,11 +899,14 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
         spec.format,
         SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
     );
+    let (most_requests, most_bytes) = if allows_large_http {
+        (MAX_HTTP_REQUESTS, MAX_HTTP_DOWNLOAD_BYTES)
+    } else {
+        (65_536, 768 << 20)
+    };
     ensure!(
-        spec.http.max_requests > 0
-            && spec.http.max_requests <= 65536
-            && spec.http.max_download_bytes > 0
-            && spec.http.max_download_bytes <= 768 * 1024 * 1024
+        (1..=most_requests).contains(&spec.http.max_requests)
+            && (1..=most_bytes).contains(&spec.http.max_download_bytes)
             && spec.http.max_range_bytes > 0
             && (spec.http.max_range_bytes <= 4 * 1024 * 1024
                 || (remote && allows_large_http && spec.http.max_range_bytes <= 8 * 1024 * 1024))
@@ -905,13 +949,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     );
     if let Some(ids) = &spec.bands {
         ensure!(
-            !ids.is_empty()
-                && ids.len() <= 64
-                && ids
-                    .iter()
-                    .enumerate()
-                    .all(|(i, band)| !ids[..i].contains(band)),
-            "source band mapping must contain1..64 distinct indices"
+            (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
+            "a selection of bands needs 1 to {MAX_BANDS} different ones"
         );
     }
     if let Some(identity) = &spec.identity {

@@ -23,14 +23,16 @@ use crate::{
         RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange, env_http_concurrency,
         geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
     },
+    large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
     parallel,
     proj_native::{canonical_crs, crs_equivalent},
     source::{
-        BandMetadata, HttpOptions, NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction,
-        NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata,
-        RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec,
-        VerificationPolicy, WindowSource, nodata_as_stored, source_window_overhead,
+        BandMetadata, Chunks, HttpOptions, MAX_BANDS, MAX_HTTP_DOWNLOAD_BYTES, MAX_HTTP_REQUESTS,
+        MISSING_CRS, NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile,
+        NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
+        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy,
+        WindowSource, are_distinct, nodata_as_stored, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -44,16 +46,17 @@ use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
+    ops::Range,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
 
-/// Maximum uncompressed byte size admitted for a single Zarr chunk (`64 MiB`).
-const MAX_DECODED_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum uncompressed byte size admitted for a single Zarr chunk (`1 GiB`).
+const MAX_DECODED_CHUNK_BYTES: usize = MAX_CHUNK_BYTES;
 /// Maximum byte size admitted for a Zarr metadata JSON document (`16 MiB`).
 const MAX_METADATA_JSON_BYTES: usize = 16 * 1024 * 1024;
 /// Decoded chunk cache budget (`14 MiB`), next to `2 MiB` for shard indexes and file stamps.
@@ -405,7 +408,7 @@ fn decompress_bounded_reader(mut reader: impl Read, hint: usize) -> Result<Vec<u
         .context("Zarr stream decompression failed")?;
     ensure!(
         out.len() <= MAX_DECODED_CHUNK_BYTES,
-        "decoded Zarr chunk exceeds 64 MiB safety limit"
+        "decoded Zarr chunk exceeds the limit of 1 GiB"
     );
     Ok(out)
 }
@@ -432,7 +435,7 @@ pub(crate) fn blosc_decompress(src: &[u8], out: &mut [u8]) -> Result<()> {
     ensure!(typesize >= 1, "invalid Blosc typesize 0");
     ensure!(
         nbytes <= MAX_DECODED_CHUNK_BYTES,
-        "Blosc uncompressed size {nbytes} exceeds 64 MiB budget"
+        "Blosc uncompressed size {nbytes} exceeds the limit of 1 GiB"
     );
     ensure!(
         nbytes == out.len(),
@@ -623,7 +626,7 @@ fn decode_bytes_codecs_reverse(
                 }
                 ensure!(
                     nbytes <= MAX_DECODED_CHUNK_BYTES,
-                    "Blosc chunk exceeds 64 MiB limit"
+                    "Blosc chunk exceeds the limit of 1 GiB"
                 );
                 let mut out = vec![0u8; nbytes];
                 blosc_decompress(input, &mut out)?;
@@ -696,7 +699,7 @@ fn decode_leaf_chunk(
         .context("Zarr chunk byte size overflow")?;
     ensure!(
         expected_bytes <= MAX_DECODED_CHUNK_BYTES,
-        "decoded Zarr chunk ({expected_bytes} bytes) exceeds 64 MiB budget"
+        "decoded Zarr chunk ({expected_bytes} bytes) exceeds the limit of 1 GiB"
     );
 
     let mut raw = decode_bytes_codecs_reverse(encoded, &pipeline.bytes_codecs, expected_bytes)?;
@@ -1242,10 +1245,8 @@ fn build_http_headers(config: &HttpOptions) -> Result<header::HeaderMap> {
 impl RemoteZarrStore {
     fn open_unpinned(location: &str, http: &HttpOptions) -> Result<Self> {
         ensure!(
-            http.max_requests > 0
-                && http.max_requests <= 65_536
-                && http.max_download_bytes > 0
-                && http.max_download_bytes <= 768 * 1024 * 1024
+            (1..=MAX_HTTP_REQUESTS).contains(&http.max_requests)
+                && (1..=MAX_HTTP_DOWNLOAD_BYTES).contains(&http.max_download_bytes)
                 && http.max_range_bytes > 0
                 && http.max_range_bytes <= 8 * 1024 * 1024
                 && http.timeout_seconds > 0
@@ -3097,9 +3098,7 @@ fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Resul
             );
             Ok(exp_norm)
         }
-        (None, None) => bail!(
-            "Zarr dataset lacks embedded CRS metadata; supply an explicit source CRS via spec.crs"
-        ),
+        (None, None) => bail!(MISSING_CRS),
     }
 }
 
@@ -3560,7 +3559,9 @@ pub struct ZarrSource {
     tiles_x: usize,
     tiles_y: usize,
     scalar_type: RawScalarType,
-    fill_chunk_template: Arc<Vec<u8>>,
+    /// A chunk without data, for all chunks that are not stored.
+    fill_chunk: OnceLock<Arc<Vec<u8>>>,
+    fill_value: Vec<u8>,
     nodata: Option<f64>,
     scale: f64,
     offset: f64,
@@ -3575,6 +3576,7 @@ pub struct ZarrSource {
     verified_bytes: u64,
     verification_ms: f64,
     chunk_cache: Mutex<ChunkLruCache>,
+    large_chunks: LargeChunks,
     shard_index_cache: Mutex<ShardIndexLruCache>,
 }
 
@@ -3595,22 +3597,17 @@ impl ZarrSource {
 
     /// Open a local directory or remote `http(s)://` Zarr v2 / Zarr v3 dataset under default north-up rules.
     pub fn open(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Self> {
-        Self::open_with_options(spec, false, 64, cancel)
+        Self::open_with_options(spec, false, cancel)
     }
 
     /// Open a local directory or remote `http(s)://` Zarr v2 / Zarr v3 dataset with explicit
-    /// `allow_rotated` planar grid admission and `max_bands` slice limit (`1..=64`).
+    /// `allow_rotated` planar grid admission.
     pub fn open_with_options(
         spec: &SourceSpec,
         allow_rotated: bool,
-        max_bands: usize,
         cancel: &AtomicBool,
     ) -> Result<Self> {
         check_cancel(cancel)?;
-        ensure!(
-            (1..=64).contains(&max_bands),
-            "Zarr max_bands must be in 1..=64"
-        );
         ensure!(
             !spec.location.is_empty()
                 && spec.location.len() <= 16_384
@@ -3627,13 +3624,8 @@ impl ZarrSource {
         );
         if let Some(ids) = &spec.bands {
             ensure!(
-                !ids.is_empty()
-                    && ids.len() <= max_bands
-                    && ids
-                        .iter()
-                        .enumerate()
-                        .all(|(i, band)| !ids[..i].contains(band)),
-                "source band mapping must contain 1..{max_bands} distinct indices"
+                (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
+                "a selection of bands needs 1 to {MAX_BANDS} different ones"
             );
         }
         if let Some(crs) = &spec.crs {
@@ -3748,28 +3740,19 @@ impl ZarrSource {
             crs,
         };
         grid.validate_with_rotation(allow_rotated)?;
-        if let Some(parsed_crs) = crate::proj_native::parse_crs(&grid.crs) {
-            if parsed_crs.is_geographic() {
-                ensure!(
-                    grid.crs == "EPSG:4326",
-                    "only EPSG:4326 is supported for geographic raster coordinates"
-                );
-            }
-        }
 
         // Resolve band mapping.
         ensure!(
-            spec.bands.is_some() || parsed.source_bands <= max_bands,
-            "select 1..{max_bands} native bands explicitly for this Zarr source"
+            spec.bands.is_some() || parsed.source_bands <= MAX_BANDS,
+            "the Zarr array has {} bands; select up to {MAX_BANDS} of them",
+            parsed.source_bands
         );
         let mapping: Vec<usize> = spec
             .bands
             .clone()
             .unwrap_or_else(|| (0..parsed.source_bands).collect());
         ensure!(
-            !mapping.is_empty()
-                && mapping.len() <= max_bands
-                && mapping.iter().all(|&b| b < parsed.source_bands),
+            !mapping.is_empty() && mapping.iter().all(|&b| b < parsed.source_bands),
             "Zarr source band index out of range"
         );
 
@@ -3844,8 +3827,6 @@ impl ZarrSource {
             remote.source_id = source_id.clone();
         }
 
-        // Pre-build a shared immutable fill_value leaf chunk template so sparse missing chunks
-        // require zero per-miss heap allocations.
         let chunk_cells = parsed
             .chunk_b
             .checked_mul(parsed.chunk_h)
@@ -3856,12 +3837,8 @@ impl ZarrSource {
             .context("Zarr chunk byte size overflow")?;
         ensure!(
             chunk_bytes <= MAX_DECODED_CHUNK_BYTES,
-            "Zarr decoded chunk ({chunk_bytes} bytes) exceeds 64 MiB budget"
+            "Zarr decoded chunk ({chunk_bytes} bytes) exceeds the limit of 1 GiB"
         );
-        let mut fill_template = Vec::with_capacity(chunk_bytes);
-        for _ in 0..chunk_cells {
-            fill_template.extend_from_slice(&parsed.fill_le_bytes);
-        }
 
         let tiles_x = parsed.width.div_ceil(parsed.chunk_w);
         let tiles_y = parsed.height.div_ceil(parsed.chunk_h);
@@ -3896,7 +3873,8 @@ impl ZarrSource {
             tiles_x,
             tiles_y,
             scalar_type: parsed.scalar_type,
-            fill_chunk_template: Arc::new(fill_template),
+            fill_chunk: OnceLock::new(),
+            fill_value: parsed.fill_le_bytes,
             nodata: parsed.nodata,
             scale: parsed.scale,
             offset: parsed.offset,
@@ -3911,6 +3889,7 @@ impl ZarrSource {
             verified_bytes,
             verification_ms,
             chunk_cache: Mutex::new(ChunkLruCache::new()),
+            large_chunks: LargeChunks::default(),
             shard_index_cache: Mutex::new(ShardIndexLruCache::new(shard_index_bytes)),
         };
 
@@ -3942,19 +3921,28 @@ impl ZarrSource {
 
     #[inline]
     fn make_view<'a>(&self, chunk_buf: &'a [u8], phys_band: usize) -> TypedBandView<'a> {
+        self.view_rows(chunk_buf, phys_band, 0..self.tile_h)
+    }
+
+    fn view_rows<'a>(
+        &self,
+        chunk_buf: &'a [u8],
+        phys_band: usize,
+        rows: Range<usize>,
+    ) -> TypedBandView<'a> {
         let bw = self.scalar_type.byte_width();
         let band_in_chunk = if self.is_3d {
             phys_band % self.chunk_b
         } else {
             0
         };
-        let plane_bytes = self.tile_h * self.tile_w * bw;
-        let start = band_in_chunk * plane_bytes;
+        let row_bytes = self.tile_w * bw;
+        let start = (band_in_chunk * self.tile_h + rows.start) * row_bytes;
         TypedBandView {
-            samples_le: &chunk_buf[start..start + plane_bytes],
+            samples_le: &chunk_buf[start..start + rows.len() * row_bytes],
             mask: None,
             width: self.tile_w,
-            height: self.tile_h,
+            height: rows.len(),
             scalar_type: self.scalar_type,
             pixel_stride_bytes: bw,
             band_offset_bytes: 0,
@@ -3962,6 +3950,67 @@ impl ZarrSource {
             scale: self.scale,
             offset: self.offset,
         }
+    }
+
+    /// Rows of the tiles that a scan uses. Large chunks are used in parts.
+    fn scan_rows(&self) -> usize {
+        if self.decoded_chunk_bytes() <= LARGE_CHUNK_BYTES {
+            return self.tile_h;
+        }
+        part_rows(self.tile_w, self.tile_h, false)
+    }
+
+    /// Pass some rows of the chunks at one place to `visitor`.
+    fn visit_rows(
+        &self,
+        [tile_x, tile_y]: [usize; 2],
+        rows: Range<usize>,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
+        ensure!(
+            tile_x < self.tiles_x && tile_y < self.tiles_y,
+            "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
+        );
+        let started = Instant::now();
+        let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
+        let mut io_calls = 0usize;
+        let mut reused = 0usize;
+        let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
+
+        for &bi in bands {
+            ensure!(bi < self.mapping.len(), "band index out of range");
+            let phys_band = self.mapping[bi];
+            let bchunk = if self.is_3d {
+                phys_band / self.chunk_b
+            } else {
+                0
+            };
+            let (arc, hit, calls) =
+                self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
+            io_calls += calls;
+            if hit {
+                reused += 1;
+            }
+            arcs.push(arc);
+        }
+        let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let views: Vec<TypedBandView<'_>> = bands
+            .iter()
+            .zip(&arcs)
+            .map(|(&bi, arc)| self.view_rows(arc, self.mapping[bi], rows.clone()))
+            .collect();
+        visitor(&views)?;
+        Ok(Some(ReadMetrics {
+            read_decode_ms: decode_ms,
+            normalization_ms: 0.0,
+            raster_io_calls: io_calls,
+            decoder_cache_flushes: 0,
+            decoder_cache_reused_chunks: reused,
+        }))
     }
 
     /// Key of the file that holds a leaf chunk: its own, or the shard it is part of.
@@ -3997,6 +4046,17 @@ impl ZarrSource {
         check_cancel(cancel)?;
         let effective_limit = cache_limit.min(MAX_DECODED_CACHE_BYTES);
         let key = (band_chunk_idx, ty, tx);
+        let bytes = self.decoded_chunk_bytes();
+        if self.large_chunks.are_shared(bytes) {
+            let mut calls = 0;
+            let (chunk, decoded) = self.large_chunks.get(key.into(), bytes, cancel, || {
+                let (chunk, io_calls) = self.decode_chunk(key, cancel)?;
+                calls = io_calls;
+                self.ensure_chunk_unchanged(key)?;
+                Ok(chunk.unwrap_or_else(|| self.empty_chunk()))
+            })?;
+            return Ok((chunk, !decoded, calls));
+        }
         if effective_limit > 0 {
             let hit = self.chunk_cache.lock().unwrap().get(key);
             if let Some(hit) = hit {
@@ -4005,30 +4065,12 @@ impl ZarrSource {
             }
         }
 
-        let (decoded, io_calls) = if let Some(sharding) = &self.sharding {
-            self.decode_sharded_inner_chunk(sharding, band_chunk_idx, ty, tx, cancel)?
-        } else {
-            let rel_key = self.chunk_file_key(key);
-            match self
-                .backend
-                .get_key(&rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
-            {
-                Some(encoded) => {
-                    let shape = if self.is_3d {
-                        vec![self.chunk_b, self.tile_h, self.tile_w]
-                    } else {
-                        vec![self.tile_h, self.tile_w]
-                    };
-                    let buf =
-                        decode_leaf_chunk(&encoded, &shape, self.scalar_type, &self.leaf_pipeline)?;
-                    (Arc::new(buf), 1)
-                }
-                None => (Arc::clone(&self.fill_chunk_template), 0),
-            }
-        };
+        let (decoded, io_calls) = self.decode_chunk(key, cancel)?;
         self.ensure_chunk_unchanged(key)?;
-
-        if effective_limit > 0 && !Arc::ptr_eq(&decoded, &self.fill_chunk_template) {
+        let Some(decoded) = decoded else {
+            return Ok((self.empty_chunk(), false, io_calls));
+        };
+        if effective_limit > 0 {
             self.chunk_cache
                 .lock()
                 .unwrap()
@@ -4037,14 +4079,44 @@ impl ZarrSource {
         Ok((decoded, false, io_calls))
     }
 
+    fn empty_chunk(&self) -> Arc<Vec<u8>> {
+        let bytes = self.decoded_chunk_bytes();
+        let make = || Arc::new(self.fill_value.repeat(bytes / self.fill_value.len()));
+        if bytes > LARGE_CHUNK_BYTES {
+            return make();
+        }
+        Arc::clone(self.fill_chunk.get_or_init(make))
+    }
+
+    /// Read and decode a chunk, which is `None` if it is not stored. Also returns the number of
+    /// reads.
+    fn decode_chunk(
+        &self,
+        key: ChunkKey,
+        cancel: &AtomicBool,
+    ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
+        if let Some(sharding) = &self.sharding {
+            return self.decode_sharded_inner_chunk(sharding, key, cancel);
+        }
+        let file = self.chunk_file_key(key);
+        let Some(encoded) = self
+            .backend
+            .get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?
+        else {
+            return Ok((None, 0));
+        };
+        let shape = [self.chunk_b, self.tile_h, self.tile_w];
+        let shape = &shape[usize::from(!self.is_3d)..];
+        let chunk = decode_leaf_chunk(&encoded, shape, self.scalar_type, &self.leaf_pipeline)?;
+        Ok((Some(Arc::new(chunk)), 1))
+    }
+
     fn decode_sharded_inner_chunk(
         &self,
         sharding: &ShardingPlan,
-        band_chunk_idx: usize,
-        ty: usize,
-        tx: usize,
+        (band_chunk_idx, ty, tx): ChunkKey,
         cancel: &AtomicBool,
-    ) -> Result<(Arc<Vec<u8>>, usize)> {
+    ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
         let (shard_key_tuple, shard_coords, inner_linear_idx) = if self.is_3d {
             let cps_b = sharding.chunks_per_shard[0];
             let cps_y = sharding.chunks_per_shard[1];
@@ -4080,7 +4152,7 @@ impl ZarrSource {
                 self.backend
                     .get_key(&shard_rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
             else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
+                return Ok((None, 0));
             };
             let mut shard_bytes = outer_enc;
             for &bc in sharding.outer_bytes_codecs.iter().rev() {
@@ -4126,7 +4198,7 @@ impl ZarrSource {
             let table = parse_shard_index_table(sharding, idx_slice)?;
             let (off, nbytes) = table[inner_linear_idx];
             if off == u64::MAX && nbytes == u64::MAX {
-                return Ok((Arc::clone(&self.fill_chunk_template), 1));
+                return Ok((None, 1));
             }
             let end = off
                 .checked_add(nbytes)
@@ -4142,7 +4214,7 @@ impl ZarrSource {
                 self.scalar_type,
                 &sharding.inner_pipeline,
             )?;
-            return Ok((Arc::new(decoded), 1));
+            return Ok((Some(Arc::new(decoded)), 1));
         }
 
         // Fast random-access shard path: cache the compact `(offset, nbytes)` table and fetch
@@ -4154,7 +4226,7 @@ impl ZarrSource {
             cached
         } else {
             let Some(shard_len) = self.backend.key_len(&shard_rel_key, cancel)? else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
+                return Ok((None, 0));
             };
             ensure!(
                 shard_len >= sharding.index_encoded_bytes as u64,
@@ -4173,7 +4245,7 @@ impl ZarrSource {
                 cancel,
             )?
             else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
+                return Ok((None, 0));
             };
             io_calls += 1;
             let parsed_table = Arc::new(parse_shard_index_table(sharding, &idx_bytes)?);
@@ -4188,13 +4260,13 @@ impl ZarrSource {
             .get(inner_linear_idx)
             .context("shard inner chunk index out of bounds")?;
         if offset == u64::MAX && nbytes == u64::MAX {
-            return Ok((Arc::clone(&self.fill_chunk_template), io_calls));
+            return Ok((None, io_calls));
         }
         let nbytes_usize =
             usize::try_from(nbytes).context("shard inner chunk byte count overflow")?;
         ensure!(
             nbytes_usize <= MAX_DECODED_CHUNK_BYTES,
-            "encoded shard inner chunk ({nbytes_usize} bytes) exceeds 64 MiB budget"
+            "encoded shard inner chunk ({nbytes_usize} bytes) exceeds the limit of 1 GiB"
         );
         let Some(inner_enc) =
             self.backend
@@ -4209,7 +4281,7 @@ impl ZarrSource {
             self.scalar_type,
             &sharding.inner_pipeline,
         )?;
-        Ok((Arc::new(decoded), io_calls))
+        Ok((Some(Arc::new(decoded)), io_calls))
     }
 }
 
@@ -4735,6 +4807,13 @@ impl WindowSource for ZarrSource {
         64
     }
 
+    fn scan_chunks(&self) -> Chunks {
+        Chunks {
+            bands: self.chunk_b,
+            bytes: self.decoded_chunk_bytes(),
+        }
+    }
+
     fn verify_immutable(&self) -> Result<()> {
         let uncancelled = AtomicBool::new(false);
         match &self.backend {
@@ -5047,6 +5126,18 @@ impl WindowSource for ZarrSource {
         Some((self.tile_w, self.tile_h))
     }
 
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        Some((self.tile_w, self.scan_rows()))
+    }
+
+    fn begin_scan(&self) {
+        self.large_chunks.begin_query();
+    }
+
+    fn end_scan(&self) {
+        self.large_chunks.end_query();
+    }
+
     fn visit_native_tile(
         &self,
         tile_y: usize,
@@ -5056,47 +5147,23 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
-        ensure!(
-            tile_x < self.tiles_x && tile_y < self.tiles_y,
-            "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
-        );
-        let started = Instant::now();
-        let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
-        let mut io_calls = 0usize;
-        let mut reused = 0usize;
-        let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
+        let rows = 0..self.tile_h;
+        self.visit_rows([tile_x, tile_y], rows, bands, max_bytes, cancel, visitor)
+    }
 
-        for &bi in bands {
-            ensure!(bi < self.mapping.len(), "band index out of range");
-            let phys_band = self.mapping[bi];
-            let bchunk = if self.is_3d {
-                phys_band / self.chunk_b
-            } else {
-                0
-            };
-            let (arc, hit, calls) =
-                self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
-            io_calls += calls;
-            if hit {
-                reused += 1;
-            }
-            arcs.push(arc);
-        }
-        let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let views: Vec<TypedBandView<'_>> = bands
-            .iter()
-            .zip(&arcs)
-            .map(|(&bi, arc)| self.make_view(arc, self.mapping[bi]))
-            .collect();
-        visitor(&views)?;
-        Ok(Some(ReadMetrics {
-            read_decode_ms: decode_ms,
-            normalization_ms: 0.0,
-            raster_io_calls: io_calls,
-            decoder_cache_flushes: 0,
-            decoder_cache_reused_chunks: reused,
-        }))
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let rows = self.scan_rows();
+        let (ty, first) = (tile_y * rows / self.tile_h, tile_y * rows % self.tile_h);
+        let rows = first..first + rows;
+        self.visit_rows([tile_x, ty], rows, bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_tiles(

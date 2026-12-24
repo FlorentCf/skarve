@@ -390,6 +390,7 @@ impl Session {
             ],
             "drop_plan" => &["op", "plan"],
             "stats" | "backends" => &["op"],
+            "compare_crs" => &["op", "from", "to"],
             "register_file" => &["op", "id", "path"],
             "close_file" => &["op", "source"],
             "configure_file_cache" => &["op", "bytes"],
@@ -510,6 +511,12 @@ impl Session {
             "backends" => Ok(
                 json!({"native":true,"exactextract":cfg!(feature="exactextract"),"native_policy":crate::backend::NATIVE_POLICY,"exactextract_policy":crate::backend::EXACTEXTRACT_POLICY,"exactextract_policies":[crate::backend::EXACTEXTRACT_POLICY,crate::backend::EXACTEXTRACT_RASTERIO_POLICY],"default_backend":"native","default_auto_policy":"native_only","execution_envelopes":["embedded_cooperative"]}),
             ),
+            // Fails if polygons cannot be moved from one to the other.
+            "compare_crs" => {
+                let (from, to) = (text(&v, "from")?, text(&v, "to")?);
+                let moves = crate::geometry::Reprojector::new(from, to)?;
+                Ok(json!({"same": moves.is_none()}))
+            }
             "register_index" => {
                 let id = text(&v, "id")?.to_owned();
                 ensure!(

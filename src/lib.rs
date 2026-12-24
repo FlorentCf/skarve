@@ -26,9 +26,11 @@ pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
 pub mod geometry;
+mod geotiff_crs;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
+mod large_chunks;
 pub mod memory_source;
 pub mod model;
 pub mod mosaic_source;
@@ -303,7 +305,8 @@ pub unsafe extern "C" fn re_zonal_stats(
             let columns = names.into_iter().zip(values).collect();
             arrow_abi::export_columns(columns, table.zones, out_array, out_schema)?;
             Ok(serde_json::json!({
-                "rows": table.zones, "invalid": table.invalid, "faults": table.faults,
+                "rows": table.zones, "touching": table.touching,
+                "invalid": table.invalid, "faults": table.faults,
             }))
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));

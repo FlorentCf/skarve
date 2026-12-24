@@ -5,17 +5,20 @@
 //! (Classic TIFF & BigTIFF, tiled & stripped, Band & Pixel interleave, Uncompressed,
 //! Deflate via thread-local `libdeflate`/`zlib-rs`, LZW via `weezl`, ZSTD via `ruzstd`,
 //! PackBits, and Predictors 1/2/3). Any unsupported format/feature (NetCDF, overviews,
-//! internal/external masks, custom WKT CRS, non-identity GDAL_METADATA scale/offset,
-//! exotic codecs) returns `Ok(None)` so `open_source` falls back cleanly to GDAL.
+//! internal/external masks, non-identity GDAL_METADATA scale/offset, exotic codecs)
+//! returns `Ok(None)` so `open_source` falls back cleanly to GDAL.
 use super::*;
 use crate::{
     aggregate::{Acc, Options, Recipe},
+    geotiff_crs::{GeoKeys, find_crs},
+    large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
     parallel,
     source::{
-        BandMetadata, NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask,
-        RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType,
-        RawWindow, ReadMetrics, SourceFormat, SourceSpec, WindowSource, nodata_as_stored,
+        BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
+        NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
+        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceFormat, SourceSpec,
+        WindowSource, nodata_as_stored,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -26,6 +29,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     fs::File,
     io::Read,
+    ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::Instant,
@@ -52,12 +56,15 @@ const TAG_MODEL_PIXEL_SCALE: u16 = 33550;
 const TAG_MODEL_TIEPOINT: u16 = 33922;
 const TAG_MODEL_TRANSFORMATION: u16 = 34264;
 const TAG_GEO_KEY_DIRECTORY: u16 = 34735;
+const TAG_GEO_DOUBLE_PARAMS: u16 = 34736;
+const TAG_GEO_ASCII_PARAMS: u16 = 34737;
 const TAG_GDAL_METADATA: u16 = 42112;
 const TAG_GDAL_NODATA: u16 = 42113;
 
 const MAX_IFDS_TO_SCAN: usize = 64;
 const MAX_TAG_ARRAY_BYTES: usize = 32 * 1024 * 1024;
-const MAX_DECODED_TILE_BYTES: usize = 64 * 1024 * 1024;
+/// Most entries that the tables of the chunks can have after large ones were divided.
+const MAX_PARTS: usize = 1 << 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Endian {
@@ -139,7 +146,61 @@ impl TiffLayout {
 
     #[inline]
     fn expected_decoded_bytes(&self, ty: usize) -> usize {
-        self.tile_w * self.chunk_rows(ty) * self.samples_in_chunk() * self.scalar_type.byte_width()
+        self.chunk_rows(ty) * self.row_bytes()
+    }
+
+    /// Bytes of a decoded row of a chunk.
+    fn row_bytes(&self) -> usize {
+        self.tile_w * self.samples_in_chunk() * self.scalar_type.byte_width()
+    }
+
+    /// Rows of the tiles that a scan uses. Large chunks are used in parts.
+    fn scan_rows(&self) -> usize {
+        if self.expected_decoded_bytes(0) <= LARGE_CHUNK_BYTES {
+            return self.tile_h;
+        }
+        let only_one = !self.is_tiled && self.tiles_y == 1;
+        part_rows(self.tile_w, self.tile_h, only_one)
+    }
+
+    /// Rows of a chunk that is not compressed can be read without the others. So a large one is
+    /// treated as several chunks, such as a single strip that holds the whole raster.
+    fn divide_plain_chunks(&mut self) {
+        let (rows, stored) = (self.scan_rows(), self.tile_h);
+        if self.compression != Compression::None || rows == stored {
+            return;
+        }
+        let planes = match self.planar {
+            PlanarConfig::Pixel => 1,
+            PlanarConfig::Band => self.samples_per_pixel,
+        };
+        let tiles_y = self.height.div_ceil(rows);
+        let count = (planes.checked_mul(tiles_y)).and_then(|n| n.checked_mul(self.tiles_x));
+        let is_short = |(i, &bytes): (usize, &u64)| {
+            let ty = i / self.tiles_x % self.tiles_y;
+            bytes != 0 && bytes < self.expected_decoded_bytes(ty) as u64
+        };
+        if count.is_none_or(|n| n > MAX_PARTS)
+            || self.tile_byte_counts.iter().enumerate().any(is_short)
+        {
+            return;
+        }
+        let part_bytes = (rows * self.row_bytes()) as u64;
+        let (mut offsets, mut counts) = (Vec::new(), Vec::new());
+        for plane in 0..planes {
+            for ty in 0..tiles_y {
+                let (chunk, part) = (ty * rows / stored, (ty * rows % stored / rows) as u64);
+                for tx in 0..self.tiles_x {
+                    let chunk = self.tile_index(plane, chunk, tx);
+                    let bytes = self.tile_byte_counts[chunk];
+                    offsets.push(self.tile_offsets[chunk] + part * part_bytes);
+                    counts.push(bytes.saturating_sub(part * part_bytes).min(part_bytes));
+                }
+            }
+        }
+        (self.tile_offsets, self.tile_byte_counts) = (offsets, counts);
+        (self.tile_h, self.tiles_y) = (rows, tiles_y);
+        (self.cog_leader_bytes, self.cog_trailer_bytes) = (0, 0);
     }
 }
 
@@ -1095,6 +1156,8 @@ fn gdal_band_texts(xml: &str, role: &str, bands: usize) -> Vec<Option<String>> {
 
 struct ParsedHeader {
     layout: TiffLayout,
+    /// Size of the chunks in the file.
+    block_size: (usize, usize),
     units: Vec<Option<String>>,
     descriptions: Vec<Option<String>>,
     grid: Grid,
@@ -1286,7 +1349,7 @@ fn parse_geotiff_header(
         },
         None => 1,
     };
-    if spp == 0 || spp > 64 {
+    if spp == 0 || spp > MAX_BANDS {
         return Ok(None);
     }
 
@@ -1414,80 +1477,35 @@ fn parse_geotiff_header(
         }
     }
 
-    // Parse GeoKeys (CRS + pixel convention) from base IFD.
-    let mut raster_type = 1u64; // 1 = PixelIsArea, 2 = PixelIsPoint
-    let embedded_crs = if let Some(geo_keys_entry) = base_find(TAG_GEO_KEY_DIRECTORY) {
-        let Some(geo_keys) = geo_keys_entry.read_u64_vec(reader, endian, cancel)? else {
+    // CRS and pixel convention from the base IFD.
+    let mut keys = None;
+    if let Some(entry) = base_find(TAG_GEO_KEY_DIRECTORY) {
+        let Some(directory) = entry.read_u64_vec(reader, endian, cancel)? else {
             return Ok(None);
         };
-        if geo_keys.len() < 4 {
+        let mut found = GeoKeys {
+            directory: directory.into_iter().map(|v| v as u16).collect(),
+            doubles: Vec::new(),
+            text: String::new(),
+        };
+        if !found.is_whole() {
             return Ok(None);
         }
-        let num_keys = geo_keys[3] as usize;
-        if geo_keys.len() < 4 + num_keys * 4 {
-            return Ok(None);
+        if let Some(entry) = base_find(TAG_GEO_DOUBLE_PARAMS) {
+            found.doubles = (entry.read_f64_vec(reader, endian, cancel)?).unwrap_or_default();
         }
-        let mut projected_epsg: Option<u64> = None;
-        let mut geographic_epsg: Option<u64> = None;
-        let mut user_defined_crs = false;
-        for k in 0..num_keys {
-            let base = 4 + k * 4;
-            let key_id = geo_keys[base];
-            let tiff_loc = geo_keys[base + 1];
-            let val = geo_keys[base + 3];
-            if tiff_loc != 0 {
-                continue;
-            }
-            match key_id {
-                1025 => raster_type = val,
-                3072 => {
-                    if val == 32767 {
-                        user_defined_crs = true;
-                    } else if (1..=32766).contains(&val) {
-                        projected_epsg = Some(val);
-                    }
-                }
-                2048 => {
-                    if val == 32767 {
-                        user_defined_crs = true;
-                    } else if (1..=32766).contains(&val) {
-                        geographic_epsg = Some(val);
-                    }
-                }
-                _ => {}
-            }
+        if let Some(entry) = base_find(TAG_GEO_ASCII_PARAMS) {
+            found.text = (entry.read_ascii(reader, endian, cancel)?).unwrap_or_default();
         }
-        if user_defined_crs && projected_epsg.is_none() {
-            return Ok(None);
-        }
-        projected_epsg
-            .or(geographic_epsg)
-            .map(|code| format!("EPSG:{code}"))
-    } else {
-        None
+        keys = Some(found);
+    }
+    let Some(is_point) = keys.as_ref().map_or(Some(false), GeoKeys::is_point) else {
+        return Ok(None);
     };
-
-    let crs = match (embedded_crs, &spec.crs) {
-        (Some(emb), Some(explicit)) => {
-            if emb.eq_ignore_ascii_case(explicit)
-                || crate::proj_native::crs_equivalent(&emb, explicit) == Some(true)
-            {
-                emb
-            } else {
-                anyhow::bail!(
-                    "explicit source CRS '{explicit}' conflicts with GeoTIFF CRS '{emb}'"
-                );
-            }
-        }
-        (Some(emb), None) => emb,
-        (None, Some(explicit)) => explicit.clone(),
-        (None, None) => return Ok(None),
+    let Some(crs) = find_crs(keys.as_ref(), spec.crs.as_deref())? else {
+        return Ok(None);
     };
-    let pixel_convention = match raster_type {
-        1 => "Area".to_owned(),
-        2 => "Point".to_owned(),
-        _ => return Ok(None),
-    };
+    let pixel_convention = if is_point { "Point" } else { "Area" }.to_owned();
 
     // Parse GeoTransform from base IFD (including general 2D affine ModelTransformation).
     let mut transform = if let (Some(scale_e), Some(tie_e)) = (
@@ -1522,7 +1540,7 @@ fn parse_geotiff_header(
     } else {
         return Ok(None);
     };
-    if raster_type == 2 {
+    if is_point {
         // PixelIsPoint: GDAL shifts origin by half a pixel to upper-left corner of cell (0, 0).
         transform[0] -= 0.5 * transform[1] + 0.5 * transform[2];
         transform[3] -= 0.5 * transform[4] + 0.5 * transform[5];
@@ -1655,7 +1673,7 @@ fn parse_geotiff_header(
             })
         })
         .and_then(|n| n.checked_mul(scalar_type.byte_width()));
-    if single_chunk_bytes.is_none_or(|b| b == 0 || b > MAX_DECODED_TILE_BYTES) {
+    if single_chunk_bytes.is_none_or(|b| b == 0 || b > MAX_CHUNK_BYTES) {
         return Ok(None);
     }
 
@@ -1712,30 +1730,33 @@ fn parse_geotiff_header(
         (0, 0)
     };
 
+    let mut layout = TiffLayout {
+        endian,
+        width,
+        height,
+        samples_per_pixel: spp,
+        scalar_type,
+        compression,
+        predictor,
+        planar,
+        is_tiled,
+        tile_w,
+        tile_h,
+        tiles_x,
+        tiles_y,
+        tile_offsets,
+        tile_byte_counts,
+        cog_leader_bytes,
+        cog_trailer_bytes,
+        file_len,
+        nodata: nodata.map(|value| nodata_as_stored(value, scalar_type)),
+    };
+    layout.divide_plain_chunks();
     Ok(Some(ParsedHeader {
         units,
         descriptions,
-        layout: TiffLayout {
-            endian,
-            width,
-            height,
-            samples_per_pixel: spp,
-            scalar_type,
-            compression,
-            predictor,
-            planar,
-            is_tiled,
-            tile_w,
-            tile_h,
-            tiles_x,
-            tiles_y,
-            tile_offsets,
-            tile_byte_counts,
-            cog_leader_bytes,
-            cog_trailer_bytes,
-            file_len,
-            nodata: nodata.map(|value| nodata_as_stored(value, scalar_type)),
-        },
+        block_size: (tile_w, tile_h),
+        layout,
         grid,
         pixel_convention,
         is_cog_ghost,
@@ -1819,6 +1840,7 @@ pub(crate) struct NativeGeoTiff {
     is_cog_ghost: bool,
     tile_cache_cap: usize,
     tile_cache: Mutex<CompactTileCache>,
+    large_chunks: LargeChunks,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
     coalesce_gap_bytes: usize,
@@ -2099,12 +2121,11 @@ impl NativeGeoTiff {
         verified_bytes: u64,
         verification_ms: f64,
         format_probe_bytes: u64,
-        max_bands: usize,
         cancel: &AtomicBool,
     ) -> Result<Option<Self>> {
         if spec.format != SourceFormat::Geotiff
             || spec.longitude_shift != 0
-            || (cfg!(feature = "gdal") && (spec.overview.is_some() || spec.crs.is_some()))
+            || (cfg!(feature = "gdal") && spec.overview.is_some())
         {
             return Ok(None);
         }
@@ -2141,7 +2162,6 @@ impl NativeGeoTiff {
             verification_ms,
             format_probe_bytes,
             0,
-            max_bands,
         )
     }
 
@@ -2154,12 +2174,11 @@ impl NativeGeoTiff {
         verification_ms: f64,
         format_probe_bytes: u64,
         metadata_prefix_seed_bytes: u64,
-        max_bands: usize,
         cancel: &AtomicBool,
     ) -> Result<std::result::Result<Self, RangeSource>> {
         if spec.format != SourceFormat::Geotiff
             || spec.longitude_shift != 0
-            || (cfg!(feature = "gdal") && (spec.overview.is_some() || spec.crs.is_some()))
+            || (cfg!(feature = "gdal") && spec.overview.is_some())
         {
             return Ok(Err(source));
         }
@@ -2189,7 +2208,6 @@ impl NativeGeoTiff {
             verification_ms,
             format_probe_bytes,
             metadata_prefix_seed_bytes,
-            max_bands,
         )? {
             Some(native) => Ok(Ok(native)),
             None => unreachable!("finish_open validates band count before constructing backend"),
@@ -2206,27 +2224,20 @@ impl NativeGeoTiff {
         verification_ms: f64,
         format_probe_bytes: u64,
         metadata_prefix_seed_bytes: u64,
-        max_bands: usize,
     ) -> Result<Option<Self>> {
         let count = parsed.layout.samples_per_pixel;
         let mapping: Vec<usize> = match &spec.bands {
             Some(ids) => {
                 ensure!(
-                    !ids.is_empty() && ids.len() <= max_bands && ids.iter().all(|&i| i < count),
+                    !ids.is_empty() && ids.iter().all(|&i| i < count),
                     "source band mapping out of range"
                 );
                 ids.clone()
             }
-            None => {
-                ensure!(
-                    count <= max_bands,
-                    "source has {count} bands; specify explicit bands mapping"
-                );
-                (0..count).collect()
-            }
+            None => (0..count).collect(),
         };
         let data_type = scalar_type_gdal_name(parsed.layout.scalar_type).to_owned();
-        let block_size = (parsed.layout.tile_w, parsed.layout.tile_h);
+        let block_size = parsed.block_size;
         let bands: Vec<BandMetadata> = mapping
             .iter()
             .map(|&orig| BandMetadata {
@@ -2341,6 +2352,7 @@ impl NativeGeoTiff {
             is_cog_ghost: parsed.is_cog_ghost,
             tile_cache_cap,
             tile_cache: Mutex::new(CompactTileCache::default()),
+            large_chunks: LargeChunks::default(),
             fused_open: is_remote && spec.http.fused_open,
             fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
             coalesce_gap_bytes: spec.http.coalesce_gap_bytes,
@@ -2419,6 +2431,23 @@ impl NativeGeoTiff {
             }
         }
         let expected = self.layout.expected_decoded_bytes(ty);
+        if self.large_chunks.are_shared(expected) {
+            let key = [chunk_idx, 0, 0];
+            let (chunk, read) = self.large_chunks.get(key, expected, cancel, || {
+                let mut out = vec![0; expected];
+                let (mut compressed, mut scratch) = (Vec::new(), Vec::new());
+                self.decode_chunk(
+                    chunk_idx,
+                    ty,
+                    &mut out,
+                    &mut compressed,
+                    &mut scratch,
+                    cancel,
+                )?;
+                Ok(Arc::new(out))
+            })?;
+            return Ok((chunk, !read, read));
+        }
         let mut out = TL_DECODE_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             let mut buf = std::mem::take(&mut scratch.0);
@@ -2429,42 +2458,10 @@ impl NativeGeoTiff {
                 vec![0u8; expected]
             }
         });
-        let cnt = self.layout.tile_byte_counts[chunk_idx] as usize;
-        let did_io = if cnt == 0 {
-            fill_sparse_chunk(&mut out, &self.layout);
-            false
-        } else {
-            let off = self.layout.tile_offsets[chunk_idx];
-            let rows = self.layout.chunk_rows(ty);
-            TL_DECODE_SCRATCH.with(|cell| -> Result<()> {
-                let mut scratch = cell.borrow_mut();
-                let (_, comp_buf, pred_scratch) = &mut *scratch;
-                match &self.backend {
-                    NativeBackend::Local { file, .. } => {
-                        comp_buf.resize(cnt, 0);
-                        read_exact_at_file(file, off, comp_buf)?;
-                    }
-                    NativeBackend::Remote { source } => {
-                        let mut guard = source.lock().unwrap();
-                        comp_buf.clear();
-                        comp_buf.reserve(cnt);
-                        let mut cur = off;
-                        let mut rem = cnt as u64;
-                        while rem > 0 {
-                            let step = rem.min(guard.limits.max_range_bytes);
-                            comp_buf.extend_from_slice(
-                                &guard.read_range_cancellable(cur, step, cancel)?,
-                            );
-                            cur += step;
-                            rem -= step;
-                        }
-                    }
-                }
-                decode_compressed_chunk(comp_buf, &mut out, pred_scratch, &self.layout, rows)?;
-                Ok(())
-            })?;
-            true
-        };
+        let did_io = TL_DECODE_SCRATCH.with(|cell| {
+            let (_, compressed, scratch) = &mut *cell.borrow_mut();
+            self.decode_chunk(chunk_idx, ty, &mut out, compressed, scratch, cancel)
+        })?;
         let arc = Arc::new(out);
         if effective_cache > 0 {
             if let Some(evicted) =
@@ -2479,6 +2476,103 @@ impl NativeGeoTiff {
             }
         }
         Ok((arc, false, did_io))
+    }
+
+    /// Read and decode a chunk into `out`, which has the right size. Returns `false` if the file
+    /// does not have this chunk, so that it is empty.
+    fn decode_chunk(
+        &self,
+        chunk: usize,
+        ty: usize,
+        out: &mut Vec<u8>,
+        compressed: &mut Vec<u8>,
+        scratch: &mut Vec<u8>,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        let bytes = self.layout.tile_byte_counts[chunk] as usize;
+        if bytes == 0 {
+            fill_sparse_chunk(out, &self.layout);
+            return Ok(false);
+        }
+        let start = self.layout.tile_offsets[chunk];
+        let rows = self.layout.chunk_rows(ty);
+        if self.layout.compression == Compression::None {
+            ensure!(
+                bytes >= out.len(),
+                "uncompressed GeoTIFF chunk shorter than expected"
+            );
+            self.read_stored(start, out, cancel)?;
+            undo_predictor_and_endian_rows(out, scratch, &self.layout, rows, 0, rows)?;
+        } else {
+            compressed.resize(bytes, 0);
+            self.read_stored(start, compressed, cancel)?;
+            decode_compressed_chunk(compressed, out, scratch, &self.layout, rows)?;
+        }
+        Ok(true)
+    }
+
+    fn read_stored(&self, start: u64, buffer: &mut [u8], cancel: &AtomicBool) -> Result<()> {
+        match &self.backend {
+            NativeBackend::Local { file, .. } => read_exact_at_file(file, start, buffer)?,
+            NativeBackend::Remote { source } => {
+                let mut source = source.lock().unwrap();
+                let step = source.limits.max_range_bytes as usize;
+                for (i, part) in buffer.chunks_mut(step).enumerate() {
+                    let start = start + (i * step) as u64;
+                    let bytes = source.read_range_cancellable(start, part.len() as u64, cancel)?;
+                    part.copy_from_slice(&bytes);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Pass some rows of the chunks at one place to `visitor`.
+    fn visit_rows(
+        &self,
+        [tx, ty]: [usize; 2],
+        rows: Range<usize>,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
+        let started = Instant::now();
+        let layout = &self.layout;
+        let size = layout.expected_decoded_bytes(ty);
+        ensure!(
+            size <= max_bytes,
+            "a tile of the raster has {size} bytes, more than the limit of {max_bytes}"
+        );
+        let read = |band: usize| {
+            let chunk = layout.tile_index(band, ty, tx);
+            let limit = (16 << 20).min(max_bytes);
+            let (data, _, read) = self.read_or_cache_chunk(chunk, ty, limit, cancel)?;
+            Ok((data, read))
+        };
+        let chunks: Vec<(Arc<Vec<u8>>, bool)> = match layout.planar {
+            PlanarConfig::Pixel => vec![read(0)?],
+            PlanarConfig::Band => {
+                let chunks = bands.iter().map(|&band| read(self.mapping[band]));
+                chunks.collect::<Result<_>>()?
+            }
+        };
+        let bytes = rows.start * layout.row_bytes()..rows.end * layout.row_bytes();
+        let views: Vec<TypedBandView<'_>> = (bands.iter().zip(chunks.iter().cycle()))
+            .map(|(&b, (data, _))| {
+                self.make_view(&data[bytes.clone()], self.mapping[b], rows.len())
+            })
+            .collect();
+        let read_decode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        visitor(&views)?;
+        Ok(Some(ReadMetrics {
+            read_decode_ms,
+            normalization_ms: 0.0,
+            raster_io_calls: chunks.iter().filter(|(_, read)| *read).count(),
+            decoder_cache_flushes: 0,
+            decoder_cache_reused_chunks: 0,
+        }))
     }
 
     fn remote_transport_bound(&self) -> usize {
@@ -2670,6 +2764,13 @@ impl WindowSource for NativeGeoTiff {
 
     fn max_raw_read_bands(&self) -> usize {
         64
+    }
+
+    fn scan_chunks(&self) -> Chunks {
+        Chunks {
+            bands: self.layout.samples_in_chunk(),
+            bytes: self.layout.expected_decoded_bytes(0),
+        }
     }
 
     fn verify_immutable(&self) -> Result<()> {
@@ -3250,6 +3351,18 @@ impl WindowSource for NativeGeoTiff {
         Some((self.layout.tile_w, self.layout.tile_h))
     }
 
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        Some((self.layout.tile_w, self.layout.scan_rows()))
+    }
+
+    fn begin_scan(&self) {
+        self.large_chunks.begin_query();
+    }
+
+    fn end_scan(&self) {
+        self.large_chunks.end_query();
+    }
+
     fn reduce_native_tiles(
         &self,
         tasks: &[NativeTileTask],
@@ -3721,7 +3834,8 @@ impl WindowSource for NativeGeoTiff {
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
         self.verify_local_unchanged()?;
-        self.scan_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
+        let rows = 0..self.layout.chunk_rows(tile_y);
+        self.visit_rows([tile_x, tile_y], rows, bands, max_bytes, cancel, visitor)
     }
 
     fn scan_native_tile(
@@ -3733,60 +3847,10 @@ impl WindowSource for NativeGeoTiff {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
-        let rows = self.layout.chunk_rows(tile_y);
-        let started = Instant::now();
-        let cache_limit = (16 << 20).min(max_bytes);
-        let mut io_calls = 0usize;
-        match self.layout.planar {
-            PlanarConfig::Pixel => {
-                let cidx = self.layout.tile_index(0, tile_y, tile_x);
-                let (arc, _hit, did_io) =
-                    self.read_or_cache_chunk(cidx, tile_y, cache_limit, cancel)?;
-                if did_io {
-                    io_calls += 1;
-                }
-                let views: Vec<TypedBandView<'_>> = bands
-                    .iter()
-                    .map(|&bi| self.make_view(&arc, self.mapping[bi], rows))
-                    .collect();
-                let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
-                visitor(&views)?;
-                Ok(Some(ReadMetrics {
-                    read_decode_ms: decode_ms,
-                    normalization_ms: 0.0,
-                    raster_io_calls: io_calls,
-                    decoder_cache_flushes: 0,
-                    decoder_cache_reused_chunks: 0,
-                }))
-            }
-            PlanarConfig::Band => {
-                let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
-                for &bi in bands {
-                    let cidx = self.layout.tile_index(self.mapping[bi], tile_y, tile_x);
-                    let (arc, _hit, did_io) =
-                        self.read_or_cache_chunk(cidx, tile_y, cache_limit, cancel)?;
-                    if did_io {
-                        io_calls += 1;
-                    }
-                    arcs.push(arc);
-                }
-                let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
-                let views: Vec<TypedBandView<'_>> = bands
-                    .iter()
-                    .zip(&arcs)
-                    .map(|(&bi, arc)| self.make_view(arc, self.mapping[bi], rows))
-                    .collect();
-                visitor(&views)?;
-                Ok(Some(ReadMetrics {
-                    read_decode_ms: decode_ms,
-                    normalization_ms: 0.0,
-                    raster_io_calls: io_calls,
-                    decoder_cache_flushes: 0,
-                    decoder_cache_reused_chunks: 0,
-                }))
-            }
-        }
+        let (layout, rows) = (&self.layout, self.layout.scan_rows());
+        let (ty, first) = (tile_y * rows / layout.tile_h, tile_y * rows % layout.tile_h);
+        let rows = first..(first + rows).min(layout.chunk_rows(ty));
+        self.visit_rows([tile_x, ty], rows, bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_batch_tiles(
@@ -4333,10 +4397,9 @@ mod tests {
         let spec: SourceSpec =
             serde_json::from_value(json!({"location": path.to_string_lossy()})).unwrap();
         let sig = fingerprint(&path).unwrap();
-        let native =
-            NativeGeoTiff::try_open_local(&spec, &path, &sig, "test", 0, 0.0, 0, 64, &cancel)
-                .unwrap()
-                .expect("should hit pure-Rust NativeGeoTiff fast path");
+        let native = NativeGeoTiff::try_open_local(&spec, &path, &sig, "test", 0, 0.0, 0, &cancel)
+            .unwrap()
+            .expect("should hit pure-Rust NativeGeoTiff fast path");
 
         let gdal_ds = Dataset::open(&path).unwrap();
         let gdal_gt = gdal_ds.geo_transform().unwrap();

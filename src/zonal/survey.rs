@@ -69,6 +69,14 @@ pub(super) struct Survey {
     pub faults: Vec<(usize, String)>,
 }
 
+impl Survey {
+    /// Number of zones that touch the raster.
+    pub fn touching(&self) -> usize {
+        let found = self.found.iter();
+        found.filter(|zone| zone.state == State::Ready).count()
+    }
+}
+
 /// Many shapes in one.
 #[derive(Default)]
 struct Shapes {

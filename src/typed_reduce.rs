@@ -16,7 +16,7 @@ use crate::{
     aggregate::Acc,
     coverage::{Cell, Span},
     model::{Sum, check_cancel},
-    source::{RawScalarType, normalize_raw_sample},
+    source::{RawScalarType, nodata_as_stored, normalize_raw_sample},
 };
 use anyhow::Result;
 use std::sync::atomic::AtomicBool;
@@ -40,6 +40,71 @@ pub struct TypedBandView<'a> {
     pub offset: f64,
 }
 
+/// Bands that [`separate_bands`] copies at once. Their values are mostly in one cache line.
+pub(crate) const SEPARATED: usize = 16;
+
+/// Whether these bands of a tile are stored pixel by pixel, with so many bytes for each pixel that
+/// reading one band after the other would load most of the tile for each of them.
+pub(crate) fn are_far_apart(views: &[TypedBandView<'_>]) -> bool {
+    let first = &views[0];
+    views.len() >= 4
+        && first.pixel_stride_bytes >= 64
+        && views.iter().all(|view| {
+            view.samples_le.as_ptr() == first.samples_le.as_ptr()
+                && view.pixel_stride_bytes == first.pixel_stride_bytes
+                && view.scalar_type == first.scalar_type
+                && (view.width, view.height) == (first.width, first.height)
+        })
+}
+
+/// Copy up to [`SEPARATED`] bands for which [`are_far_apart`] is true, so that the values of each
+/// follow each other.
+pub(crate) fn separate_bands<'a>(
+    views: &[TypedBandView<'a>],
+    buffer: &'a mut Vec<u8>,
+) -> Vec<TypedBandView<'a>> {
+    /// A few pixels at a time, because the places of one pixel in all bands often compete for the
+    /// same lines of the processor's cache.
+    fn copy<const N: usize>(views: &[TypedBandView<'_>], pixels: usize, buffer: &mut [u8]) {
+        const PIXELS: usize = 16;
+        let (samples, stride) = (views[0].samples_le, views[0].pixel_stride_bytes);
+        let mut block = [[[0; N]; PIXELS]; SEPARATED];
+        for first in (0..pixels).step_by(PIXELS) {
+            let count = PIXELS.min(pixels - first);
+            let samples = &samples[first * stride..];
+            for i in 0..count {
+                let pixel = &samples[i * stride..];
+                for (view, values) in views.iter().zip(&mut block) {
+                    values[i].copy_from_slice(&pixel[view.band_offset_bytes..][..N]);
+                }
+            }
+            for (band, values) in block[..views.len()].iter().enumerate() {
+                let to = &mut buffer[(band * pixels + first) * N..][..count * N];
+                to.copy_from_slice(values[..count].as_flattened());
+            }
+        }
+    }
+    assert!(views.len() <= SEPARATED);
+    let (first, bytes) = (views[0], views[0].scalar_type.byte_width());
+    let pixels = first.width * first.height;
+    buffer.resize(views.len() * pixels * bytes, 0);
+    match bytes {
+        1 => copy::<1>(views, pixels, buffer),
+        2 => copy::<2>(views, pixels, buffer),
+        4 => copy::<4>(views, pixels, buffer),
+        _ => copy::<8>(views, pixels, buffer),
+    }
+    let bands = views.iter().zip(buffer.chunks_exact(pixels * bytes));
+    bands
+        .map(|(view, samples_le)| TypedBandView {
+            samples_le,
+            pixel_stride_bytes: bytes,
+            band_offset_bytes: 0,
+            ..*view
+        })
+        .collect()
+}
+
 impl<'a> TypedBandView<'a> {
     #[inline]
     pub fn is_contiguous(&self) -> bool {
@@ -49,6 +114,37 @@ impl<'a> TypedBandView<'a> {
     #[inline]
     pub fn is_identity_affine(&self) -> bool {
         self.scale == 1.0 && self.offset == 0.0
+    }
+
+    /// The same band, in which pixels with one of `values` are missing as well. `mask` is used if
+    /// the band has more such values than one.
+    pub(crate) fn without<'b>(&self, values: &[f64], mask: &'b mut Vec<u8>) -> TypedBandView<'b>
+    where
+        'a: 'b,
+    {
+        let mut view: TypedBandView<'b> = *self;
+        let stored = |&value: &f64| nodata_as_stored(value, self.scalar_type);
+        // Values that are not finite are always missing.
+        let mut values = (values.iter().map(stored))
+            .filter(|value| value.is_finite() && self.nodata != Some(*value));
+        if view.nodata.is_none_or(|value| !value.is_finite()) {
+            view.nodata = values.next().or(view.nodata);
+        }
+        let values: Vec<f64> = values.collect();
+        if values.is_empty() {
+            return view;
+        }
+        let missing = |pixel: usize| {
+            let place = pixel * self.pixel_stride_bytes + self.band_offset_bytes;
+            values.contains(&decode_scalar_le(self.samples_le, place, self.scalar_type))
+        };
+        mask.clear();
+        mask.extend((0..self.width * self.height).map(|pixel| {
+            let kept = self.mask.map_or(255, |mask| mask[pixel]);
+            if missing(pixel) { 0 } else { kept }
+        }));
+        view.mask = Some(mask);
+        view
     }
 
     /// Decode a single pixel at `(row, col)` following the exact `normalize_raw_sample` contract.
@@ -2000,6 +2096,44 @@ pub(crate) fn reduce_typed_tile_into_offset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_values_can_be_missing() {
+        // Three pixels of two bands, stored pixel by pixel.
+        let stored = [7f32, 0., 0.1, 1., -9999., 2.].map(f32::to_le_bytes);
+        let mut view = TypedBandView {
+            samples_le: stored.as_flattened(),
+            mask: None,
+            width: 3,
+            height: 1,
+            scalar_type: RawScalarType::Float32,
+            pixel_stride_bytes: 8,
+            band_offset_bytes: 0,
+            nodata: None,
+            scale: 2.,
+            offset: 1.,
+        };
+        let valid = |view: &TypedBandView<'_>, values: &[f64]| {
+            let mut mask = Vec::new();
+            let view = view.without(values, &mut mask);
+            [0, 1, 2].map(|pixel| view.sample_normalized(0, pixel).1)
+        };
+        for nodata in [None, Some(f64::NAN), Some(-9999.), Some(5.)] {
+            view.nodata = nodata;
+            let last = nodata != Some(-9999.);
+            assert_eq!(valid(&view, &[]), [true, true, last]);
+            assert_eq!(valid(&view, &[f64::NAN, 0.]), [true, true, last]);
+            // The nearest Float32 counts, as for a value that the raster names.
+            assert_eq!(valid(&view, &[0.1]), [true, false, last]);
+            assert_eq!(valid(&view, &[0.1, 7., 3.]), [false, false, last]);
+            assert_eq!(valid(&view, &[-9999., 7.]), [false, true, false]);
+        }
+        view.mask = Some(&[255, 0, 255]);
+        assert_eq!(valid(&view, &[7.]), [false, false, true]);
+        assert_eq!(valid(&view, &[7., 8.]), [false, false, true]);
+        view.band_offset_bytes = 4;
+        assert_eq!(valid(&view, &[-0., 5.]), [false, false, true]);
+    }
     use crate::{
         aggregate::{Options, Recipe, measure_states},
         coverage::Plan,

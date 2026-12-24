@@ -69,6 +69,9 @@ pub(crate) struct Query<'a> {
     pub bands: Vec<usize>,
     /// Band that holds the weights.
     pub weights: Option<usize>,
+    /// Values that mark missing pixels, besides those that the raster itself names. As stored, which
+    /// is before scale and offset.
+    pub nodata: Vec<f64>,
     pub statistics: Vec<Statistic>,
     pub invalid: Invalid,
     pub threads: Option<usize>,
@@ -94,6 +97,8 @@ pub(crate) struct Table {
     pub zones: usize,
     /// All statistics of the first band, then those of the next one.
     pub columns: Vec<Column>,
+    /// Number of zones that touch the raster.
+    pub touching: usize,
     /// Number of zones without values because they are not valid, and the reasons for the first.
     pub invalid: usize,
     pub faults: Vec<(usize, String)>,
@@ -128,12 +133,20 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
     let (options, classes) = statistics::options(&query.statistics, query.weights)?;
     let recipe = Recipe::with_classes(&options, classes);
     let zones = query.zones.len();
-    let unknown = || AtomicU64::new(f64::NAN.to_bits());
-    let column = |statistic: &Statistic| {
+    let simple = (query.statistics.iter()).filter(|statistic| statistic.has_one_value());
+    let simple = simple.count() * query.bands.len();
+    let column = |statistic: &Statistic| -> Result<Vec<AtomicU64>> {
         let zones = if statistic.has_one_value() { zones } else { 0 };
-        (0..zones).map(|_| unknown()).collect()
+        let mut column = Vec::new();
+        column.try_reserve_exact(zones).with_context(|| {
+            let gigabytes = (simple as f64) * (zones as f64) * 8e-9;
+            format!("{simple} columns for {zones} zones need {gigabytes:.1} GB of memory")
+        })?;
+        column.resize_with(zones, || AtomicU64::new(f64::NAN.to_bits()));
+        Ok(column)
     };
     let columns = (query.bands.iter()).flat_map(|_| query.statistics.iter().map(column));
+    let columns = columns.collect::<Result<_>>()?;
     let distinct = |band: &usize| match RawScalarType::from_gdal_name(&meta.bands[*band].data_type)
         .map(|t| t.byte_width())
     {
@@ -151,28 +164,48 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         weights: options.weight_band,
         recipe,
         threads: parallel::effective_threads(query.threads),
-        columns: columns.collect(),
+        columns,
         classes: Mutex::new(Classes {
             values: vec![BTreeSet::new(); query.bands.len()],
             entries: Vec::new(),
         }),
     };
     source.verify_before_query()?;
-    let (mut invalid, mut faults) = (0, Vec::new());
+    let scan = Scan::new(source);
+    let (mut touching, mut invalid, mut faults) = (0, 0, Vec::new());
     for first in (0..zones).step_by(limits.zones) {
         let survey = engine.survey(first, (zones - first).min(limits.zones))?;
         engine.measure(&survey)?;
+        touching += survey.touching();
         invalid += survey.invalid;
         faults.extend(survey.faults);
         faults.truncate(NAMED_FAULTS);
     }
+    drop(scan);
     source.verify_immutable()?;
     Ok(Table {
         zones,
         columns: engine.into_columns()?,
+        touching,
         invalid,
         faults,
     })
+}
+
+/// Ends the scan of a source, also if a query fails.
+struct Scan<'a>(&'a SharedSource);
+
+impl<'a> Scan<'a> {
+    fn new(source: &'a SharedSource) -> Self {
+        source.begin_scan();
+        Self(source)
+    }
+}
+
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        self.0.end_scan();
+    }
 }
 
 struct Engine<'a> {

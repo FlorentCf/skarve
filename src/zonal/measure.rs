@@ -8,17 +8,23 @@ use super::{
 use crate::{
     aggregate::{Acc, Recipe},
     coverage::{Covered, Expected, Scratch, Zone},
+    large_chunks::LARGE_CHUNK_BYTES,
     model::Sum,
     parallel,
     reducers::Reducers,
-    typed_reduce::{TypedBandView, reduce_typed_tile_into},
+    typed_reduce::{
+        SEPARATED, TypedBandView, are_far_apart, reduce_typed_tile_into, separate_bands,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use rayon::slice::ParallelSliceMut;
 use std::{
     collections::BTreeMap,
     ops::Range,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 /// How much is taken on at the same time. Results do not depend on it.
@@ -59,6 +65,12 @@ pub(super) const LIMITS: Limits = Limits {
 const MAX_ENTRIES: usize = 1 << 28;
 /// Memory for one value, if all values of a zone are kept.
 const VALUE_BYTES: u64 = 24;
+/// Work is divided into about this many tasks.
+const TASKS_PER_THREAD: usize = 16;
+/// Chunks of a tile for which the cache of a source is large enough, also with several threads.
+const KEPT_BYTES: usize = 4 << 20;
+/// Without weights, bands are read together until they have this size.
+const READ_BYTES: usize = 1 << 20;
 
 /// Gets a band of a tile with its position in a list, and the weights if there are any.
 type Visit<'a> =
@@ -158,14 +170,13 @@ impl Engine<'_> {
         let bands = self.query.bands.len();
         for first in (0..bands).step_by(bands_at_once) {
             let bands = first..(first + bands_at_once).min(bands);
-            let (batch, jobs) = Batch::new(self, survey, tiling, order, bands)?;
-            let tasks = batch.tasks(&jobs);
+            let (batch, jobs, tasks) = Batch::new(self, survey, tiling, order, bands)?;
             parallel::map_with(
                 self.threads,
                 tasks.len(),
                 self.query.cancel,
                 || Worker::new(&batch),
-                |worker, task| worker.run(&jobs[tasks[task].clone()]),
+                |worker, i| worker.run(&jobs[tasks[i].jobs.clone()], tasks[i].group),
             )?;
         }
         Ok(())
@@ -180,7 +191,14 @@ impl Engine<'_> {
         visit: &mut Visit<'_>,
     ) -> Result<()> {
         let query = self.query;
-        let most = query.source.max_read_bands().max(2) - usize::from(self.weights.is_some());
+        let mut most = tiling.bands_at_once(query.source, TILE_BYTES / self.threads);
+        if self.weights.is_some() {
+            most = most.max(2) - 1;
+        } else {
+            // What was just decoded is still in the cache of the processor.
+            let few = READ_BYTES / tiling.tile_bytes(query.source);
+            most = most.min(few.max(query.source.scan_chunks().bands).max(1));
+        }
         for (group, wanted) in bands.chunks(most).enumerate() {
             let mut read = wanted.to_vec();
             let weights = self.weights.map(|w| {
@@ -195,9 +213,18 @@ impl Engine<'_> {
                     views.len() == read.len(),
                     "source returned the wrong number of bands"
                 );
-                let weights = weights.map(|w| &views[w]);
-                for (i, view) in views[..wanted.len()].iter().enumerate() {
-                    visit(group * most + i, view, weights)?;
+                let (first, weights) = (group * most, weights.map(|w| &views[w]));
+                let views = &views[..wanted.len()];
+                if !are_far_apart(views) {
+                    let mut views = views.iter().enumerate();
+                    return views.try_for_each(|(i, view)| visit(first + i, view, weights));
+                }
+                let mut buffer = Vec::new();
+                for (part, views) in views.chunks(SEPARATED).enumerate() {
+                    let first = first + part * SEPARATED;
+                    for (i, view) in separate_bands(views, &mut buffer).iter().enumerate() {
+                        visit(first + i, view, weights)?;
+                    }
                 }
                 Ok(())
             };
@@ -205,7 +232,7 @@ impl Engine<'_> {
                 source,
                 tile_at(tile),
                 &read,
-                TILE_BYTES,
+                &query.nodata,
                 query.cancel,
                 &mut each,
             )?;
@@ -246,10 +273,11 @@ struct Job {
 }
 
 /// Statistics of a zone in some of its tiles.
+#[derive(Default)]
 pub(super) struct Part {
     /// Covered area, with or without data.
     pub selected: Sum,
-    /// One for each band.
+    /// One for each band, or none if there are no pixels.
     pub states: Vec<Acc>,
 }
 
@@ -276,7 +304,10 @@ struct Divided {
     expected: Expected,
     /// Is dropped after the last block.
     zone: Mutex<Option<Arc<Zone>>>,
-    merged: Mutex<Merged>,
+    /// One for each group of bands.
+    merged: Vec<Mutex<Merged>>,
+    /// Groups of bands that are not complete.
+    left: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -295,13 +326,20 @@ impl Divided {
             blocks: blocks as u32,
             expected: zone.expected,
             zone: Mutex::new(Some(Arc::new(zone))),
-            merged: Mutex::default(),
+            merged: Vec::new(),
+            left: AtomicUsize::new(0),
         }
     }
 
-    /// Add the tiles of a block. Returns `true` when all blocks are there.
-    fn add(&self, block: u32, tiles: Vec<Part>) -> Result<bool> {
-        let merged = &mut *lock(&self.merged);
+    /// Prepare for so many groups of bands.
+    fn divide_bands(&mut self, groups: usize) {
+        self.merged.resize_with(groups, Mutex::default);
+        self.left = AtomicUsize::new(groups);
+    }
+
+    /// Add the tiles of a block. Returns the whole zone when all blocks are there.
+    fn add(&self, block: u32, group: usize, tiles: Vec<Part>) -> Result<Option<Part>> {
+        let merged = &mut *lock(&self.merged[group]);
         merged.waiting.insert(block, tiles);
         while let Some(tiles) = merged.waiting.remove(&merged.blocks) {
             merged.blocks += 1;
@@ -309,8 +347,22 @@ impl Divided {
                 tile.merge_into(&mut merged.total)?;
             }
         }
-        Ok(merged.blocks == self.blocks)
+        if merged.blocks < self.blocks {
+            return Ok(None);
+        }
+        if self.left.fetch_sub(1, Ordering::Relaxed) == 1 {
+            *lock(&self.zone) = None;
+        }
+        Ok(Some(merged.total.take().unwrap_or_default()))
     }
+}
+
+/// What a worker does without a break.
+#[derive(Clone, Debug)]
+struct Task {
+    jobs: Range<usize>,
+    /// Position in [`Batch::groups`].
+    group: usize,
 }
 
 /// Zones that are measured together, for some of the bands.
@@ -319,8 +371,12 @@ struct Batch<'a> {
     survey: &'a Survey,
     tiling: Tiling,
     zones: Vec<Divided>,
-    /// Positions in [`Query::bands`](super::Query::bands).
-    bands: Range<usize>,
+    /// Positions in [`Query::bands`](super::Query::bands). A task computes one group.
+    groups: Vec<Range<usize>>,
+    /// Whether the chunks of a tile are so large that the source shares them between threads.
+    shares_chunks: bool,
+    /// Whether they stay in memory for the next task that needs them.
+    keeps_chunks: bool,
 }
 
 impl<'a> Batch<'a> {
@@ -330,7 +386,7 @@ impl<'a> Batch<'a> {
         tiling: Tiling,
         order: &[(u64, u32)],
         bands: Range<usize>,
-    ) -> Result<(Self, Vec<Job>)> {
+    ) -> Result<(Self, Vec<Job>, Vec<Task>)> {
         let window = |position: u32| survey.found[position as usize].window();
         let mut jobs = Vec::with_capacity(order.len());
         let mut divided = Vec::new();
@@ -372,24 +428,48 @@ impl<'a> Batch<'a> {
             zones.push(zone);
         }
         parallel::install(engine.threads, || jobs.par_sort_unstable())?;
+
+        // Several tasks may need the same tile. If its chunks do not stay in memory until then, it
+        // is better to divide the bands between tasks than the zones.
+        let source = engine.query.source;
+        let chunks = source.scan_chunks();
+        let shares_chunks = chunks.bytes > LARGE_CHUNK_BYTES;
+        let together = if shares_chunks { SEPARATED } else { usize::MAX };
+        let together = together.min(chunks.bands).clamp(1, bands.len());
+        let most_groups = bands.len().div_ceil(together);
+        let blocks = jobs.chunk_by(|a, b| tiling.block_of(a.key) == tiling.block_of(b.key));
+        let wanted = (engine.threads * TASKS_PER_THREAD).div_ceil(blocks.count().max(1));
+        let groups = wanted.clamp(1, most_groups);
+        let size = most_groups.div_ceil(groups) * together;
+        let groups: Vec<Range<usize>> = (bands.clone().step_by(size))
+            .map(|first| first..(first + size).min(bands.end))
+            .collect();
+        zones
+            .iter_mut()
+            .for_each(|zone| zone.divide_bands(groups.len()));
         let batch = Self {
             engine,
             survey,
             tiling,
             zones,
-            bands,
+            shares_chunks,
+            keeps_chunks: shares_chunks
+                || size == together
+                || size * tiling.tile_bytes(source) <= KEPT_BYTES,
+            groups,
         };
         // Zones that pass a corner of the raster without touching it.
         for zone in batch.zones.iter().filter(|zone| zone.blocks == 0) {
             let (nothing, classes) = (std::iter::empty(), &mut Vec::new());
-            batch.finish_zone(zone.position, zone.expected, 0., nothing, classes)?;
+            batch.finish_zone(zone.position, zone.expected, 0., &bands, nothing, classes)?;
         }
-        Ok((batch, jobs))
+        let tasks = batch.tasks(&jobs);
+        Ok((batch, jobs, tasks))
     }
 
-    /// Group neighbors, until each group is a sizable piece of work.
-    fn tasks(&self, jobs: &[Job]) -> Vec<Range<usize>> {
-        let bands = self.bands.len() as u64;
+    /// Put neighbors together, until that is a sizable piece of work.
+    fn tasks(&self, jobs: &[Job]) -> Vec<Task> {
+        let bands = self.groups[0].len() as u64;
         let effort = |job: &Job| {
             let (window, corners) = if job.block == WHOLE {
                 let found = &self.survey.found[job.zone as usize];
@@ -405,38 +485,47 @@ impl<'a> Batch<'a> {
             let pixels = window[2].saturating_sub(window[0]) * window[3].saturating_sub(window[1]);
             4096 + 64 * u64::from(corners) + bands * pixels as u64
         };
-        let total: u64 = jobs.iter().map(effort).sum();
-        let enough = (total / (self.engine.threads as u64 * 16)).clamp(1 << 20, 1 << 24);
+        let total = jobs.iter().map(effort).sum::<u64>() * self.groups.len() as u64;
+        let wanted = (self.engine.threads * TASKS_PER_THREAD) as u64;
+        let enough = (total / wanted).clamp(1 << 20, 1 << 24);
+        let block = |job: &Job| self.tiling.block_of(job.key);
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
             sum += effort(job);
-            if sum >= enough || i + 1 == jobs.len() {
-                tasks.push(first..i + 1);
+            let next = jobs.get(i + 1);
+            let can_end = self.keeps_chunks || next.is_none_or(|next| block(next) != block(job));
+            if (sum >= enough && can_end) || next.is_none() {
+                tasks.extend((0..self.groups.len()).map(|group| Task {
+                    jobs: first..i + 1,
+                    group,
+                }));
                 (first, sum) = (i + 1, 0);
             }
         }
-        tasks
-    }
-
-    fn finish_block(&self, job: Job, tiles: Vec<Part>, classes: &mut Vec<Class>) -> Result<()> {
-        let zone = &self.zones[job.zone as usize];
-        if !zone.add(job.block, tiles)? {
-            return Ok(());
+        if !self.shares_chunks {
+            return tasks;
         }
-        *lock(&zone.zone) = None;
-        let total = lock(&zone.merged).total.take();
-        let selected = total.as_ref().map_or(0., |t| t.selected.value());
-        let states = total.into_iter().flat_map(|t| t.states);
-        self.finish_zone(zone.position, zone.expected, selected, states, classes)
+        // Start with different chunks, so that the workers do not wait for the same one.
+        let place = |task: &Task| block(&jobs[task.jobs.start]);
+        let places: Vec<&[Task]> = tasks.chunk_by(|a, b| place(a) == place(b)).collect();
+        let mut mixed = Vec::with_capacity(tasks.len());
+        for places in places.chunks(self.engine.threads) {
+            let longest = places.iter().map(|tasks| tasks.len()).max().unwrap_or(0);
+            for i in 0..longest {
+                mixed.extend(places.iter().filter_map(|tasks| tasks.get(i)).cloned());
+            }
+        }
+        mixed
     }
 
-    /// Check the area that was found for a zone, and write its values. There are no states if it
-    /// has no pixels.
+    /// Check the area that was found for a zone, and write its values for some bands. There are no
+    /// states if it has no pixels.
     fn finish_zone(
         &self,
         position: u32,
         expected: Expected,
         selected: f64,
+        bands: &Range<usize>,
         states: impl Iterator<Item = Acc>,
         classes: &mut Vec<Class>,
     ) -> Result<()> {
@@ -444,13 +533,13 @@ impl<'a> Batch<'a> {
         expected
             .check(selected)
             .with_context(|| format!("zone {index}"))?;
-        let (engine, band) = (self.engine, self.bands.start);
+        let engine = self.engine;
         let mut states = states.peekable();
         if states.peek().is_some() {
-            return engine.finish(index, expected.area, band, states, classes);
+            return engine.finish(index, expected.area, bands.start, states, classes);
         }
-        let nothing = self.bands.clone().map(|_| Acc::new(&engine.recipe));
-        engine.finish(index, expected.area, band, nothing, classes)
+        let nothing = bands.clone().map(|_| Acc::new(&engine.recipe));
+        engine.finish(index, expected.area, bands.start, nothing, classes)
     }
 }
 
@@ -467,6 +556,7 @@ struct Open {
 
 struct Worker<'a> {
     batch: &'a Batch<'a>,
+    group: usize,
     reader: Reader<'a>,
     /// An own copy, so that the workers do not wait for each other to count its users.
     recipe: Arc<Recipe>,
@@ -486,6 +576,7 @@ impl<'a> Worker<'a> {
     fn new(batch: &'a Batch<'a>) -> Result<Self> {
         Ok(Self {
             batch,
+            group: 0,
             reader: Reader::new(batch.engine)?,
             recipe: batch.engine.recipe.copy(),
             scratch: Scratch::default(),
@@ -498,8 +589,11 @@ impl<'a> Worker<'a> {
         })
     }
 
-    fn run(&mut self, jobs: &[Job]) -> Result<()> {
+    /// Work on jobs for one group of bands.
+    fn run(&mut self, jobs: &[Job], group: usize) -> Result<()> {
+        self.group = group;
         let batch = self.batch;
+        let bands = batch.groups[group].len() as u64;
         let (engine, tiling) = (batch.engine, &batch.tiling);
         let limits = &engine.limits;
         let most_bytes = limits.worker.min(limits.workers / engine.threads as u64);
@@ -535,7 +629,7 @@ impl<'a> Worker<'a> {
             });
             let pieces = (self.pixels.pieces.len() - before) as u64;
             let bytes = engine.state_bytes(self.covered.pixels() as u64, pieces);
-            self.bytes += bytes * batch.bands.len() as u64;
+            self.bytes += bytes * bands;
             if self.pixels.len() >= limits.entries || self.bytes >= most_bytes {
                 self.flush()?;
             }
@@ -548,8 +642,8 @@ impl<'a> Worker<'a> {
     fn flush(&mut self) -> Result<()> {
         let batch = self.batch;
         let engine = batch.engine;
-        let bands = batch.bands.len();
-        let raster_bands = &engine.query.bands[batch.bands.clone()];
+        let group = &batch.groups[self.group];
+        let (bands, raster_bands) = (group.len(), &engine.query.bands[group.clone()]);
         let recipe = &self.recipe;
         self.pixels
             .pieces
@@ -605,21 +699,21 @@ impl<'a> Worker<'a> {
             }
         }
         for open in self.open.drain(..) {
+            let (expected, classes) = (open.expected, &mut self.classes);
             if open.job.block != WHOLE {
-                batch.finish_block(open.job, open.tiles, &mut self.classes)?;
+                let zone = &batch.zones[open.job.zone as usize];
+                if let Some(whole) = zone.add(open.job.block, self.group, open.tiles)? {
+                    let (selected, states) = (whole.selected.value(), whole.states.into_iter());
+                    batch.finish_zone(zone.position, expected, selected, group, states, classes)?;
+                }
                 continue;
             }
             let states = open.first.map(|first| {
                 let states = self.states[first * bands..][..bands].iter_mut();
                 states.filter_map(Option::take)
             });
-            batch.finish_zone(
-                open.job.zone,
-                open.expected,
-                open.selected.value(),
-                states.into_iter().flatten(),
-                &mut self.classes,
-            )?;
+            let (selected, states) = (open.selected.value(), states.into_iter().flatten());
+            batch.finish_zone(open.job.zone, expected, selected, group, states, classes)?;
         }
         self.pixels.clear();
         self.bytes = 0;

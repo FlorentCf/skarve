@@ -1,9 +1,10 @@
 //! How a raster is divided for a query: into tiles, which are read as a whole, and into square
 //! blocks of tiles, which one worker handles at a time.
+use super::TILE_BYTES;
 use crate::{
     coverage::{Scratch, Zone},
     model::Raster,
-    source::{RawScalarType, SharedSource},
+    source::{RawScalarType, SharedSource, nodata_as_stored},
     typed_reduce::TypedBandView,
 };
 use anyhow::{Result, ensure};
@@ -57,7 +58,7 @@ impl Tiling {
     pub fn new(source: &SharedSource) -> Self {
         let meta = source.metadata();
         let size = [meta.grid.width, meta.grid.height];
-        let (tile, native) = match source.native_tile_grid() {
+        let (tile, native) = match source.scan_tile_grid() {
             Some((width, height)) if width > 0 && height > 0 => ([width, height], true),
             _ => {
                 let (width, height) = meta.bands.first().map_or((0, 0), |b| b.block_size);
@@ -146,26 +147,69 @@ impl Tiling {
         ]
     }
 
-    /// Read one tile and pass the wanted bands to `visit`.
+    /// Bytes of a tile of one band.
+    pub fn tile_bytes(&self, source: &SharedSource) -> usize {
+        let bands = &source.metadata().bands;
+        let bytes = |name| RawScalarType::from_gdal_name(name).map_or(8, |t| t.byte_width());
+        let widest = bands.iter().map(|b| bytes(&b.data_type)).max();
+        self.tile[0] * self.tile[1] * widest.unwrap_or(8)
+    }
+
+    /// How many bands [`read`](Self::read) can take, if it should not use much more than `bytes`.
+    pub fn bands_at_once(&self, source: &SharedSource, bytes: usize) -> usize {
+        let (bands, size) = if self.native {
+            let chunks = source.scan_chunks();
+            (chunks.bands, chunks.bytes)
+        } else {
+            (1, self.tile[0] * self.tile[1] * 9)
+        };
+        let most = (bytes / size.max(1)).clamp(1, source.max_read_bands());
+        most.saturating_mul(bands)
+    }
+
+    /// Read one tile and pass the wanted bands to `visit`. Pixels with one of the values in
+    /// `nodata` are missing.
     pub fn read(
         &self,
         source: &SharedSource,
         (tx, ty): (usize, usize),
         bands: &[usize],
-        max_bytes: usize,
+        nodata: &[f64],
         cancel: &AtomicBool,
         visit: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<()> {
+        let mut visit_stored = |views: &[TypedBandView<'_>]| {
+            if nodata.is_empty() {
+                return visit(views);
+            }
+            let mut masks = vec![Vec::new(); views.len()];
+            let views = views.iter().zip(&mut masks);
+            visit(
+                &views
+                    .map(|(v, mask)| v.without(nodata, mask))
+                    .collect::<Vec<_>>(),
+            )
+        };
         if self.native
             && source
-                .scan_native_tile(ty, tx, bands, max_bytes, cancel, visit)?
+                .scan_native_tile(ty, tx, bands, TILE_BYTES, cancel, &mut visit_stored)?
                 .is_some()
         {
             return Ok(());
         }
         let [x, y, width, height] = self.window((tx, ty));
-        let (raster, _) = source
-            .read_selected_window_cancellable(x, y, width, height, bands, max_bytes, cancel)?;
+        let (mut raster, _) = source
+            .read_selected_window_cancellable(x, y, width, height, bands, TILE_BYTES, cancel)?;
+        for (band, &index) in raster.bands.iter_mut().zip(bands) {
+            let meta = &source.metadata().bands[index];
+            let stored = RawScalarType::from_gdal_name(&meta.data_type).ok();
+            for &value in nodata {
+                let value = stored.map_or(value, |t| nodata_as_stored(value, t));
+                let missing = value * meta.scale + meta.offset;
+                let pixels = band.valid.iter_mut().zip(&band.values);
+                pixels.for_each(|(valid, value)| *valid &= *value != missing);
+            }
+        }
         visit(&views(&raster)?)
     }
 

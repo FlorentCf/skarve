@@ -1,3 +1,5 @@
+mod layouts;
+
 use super::*;
 use crate::{
     coverage::{
@@ -398,6 +400,7 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
                     reproject: false,
                     bands: vec![0, 1, 2, 3],
                     weights,
+                    nodata: Vec::new(),
                     statistics: statistics.clone(),
                     invalid: Invalid::Error,
                     threads: Some(threads),
@@ -476,6 +479,7 @@ fn query<'a>(source: &'a Source, zones: &'a dyn Zones, cancel: &'a AtomicBool) -
         reproject: false,
         bands: vec![0],
         weights: None,
+        nodata: Vec::new(),
         statistics: parse(&["count", "coverage", "mean"]),
         invalid: Invalid::Error,
         threads: Some(2),
@@ -486,6 +490,33 @@ fn query<'a>(source: &'a Source, zones: &'a dyn Zones, cancel: &'a AtomicBool) -
 fn rows(table: &Table) -> Vec<Vec<f64>> {
     let row = |i| table.columns.iter().map(|c| c.values[i]).collect();
     (0..table.zones).map(row).collect()
+}
+
+#[test]
+fn a_query_can_name_more_missing_values() {
+    let cancel = AtomicBool::new(false);
+    // The upper row of the first four columns: pixels 0 to 3.
+    let ring = json!([[0, 1], [4, 1], [4, 2], [0, 2], [0, 1]]);
+    let zones = vec![json!({"type": "Polygon", "coordinates": [ring]})];
+    for tile in [None, Some((4, 4))] {
+        let source = Source {
+            tile,
+            ..numbered(8, 2, "LOCAL")
+        };
+        let run = |nodata: &[f64], weights| {
+            let query = Query {
+                nodata: nodata.to_vec(),
+                weights,
+                statistics: parse(&["count", "sum", "min", "max", "median"]),
+                ..query(&source, &zones, &cancel)
+            };
+            rows(&run(&query).unwrap())
+        };
+        assert_eq!(run(&[], None), [[4., 6., 0., 3., 1.]]);
+        assert_eq!(run(&[f64::NAN, 9., NODATA], None), [[4., 6., 0., 3., 1.]]);
+        assert_eq!(run(&[0.], None), [[3., 6., 1., 3., 2.]]);
+        assert_eq!(run(&[0., 3., 1e300], Some(0)), [[2., 3., 1., 2., 1.]]);
+    }
 }
 
 #[test]

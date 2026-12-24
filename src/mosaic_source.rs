@@ -9,10 +9,10 @@ use crate::{
     model::{Band, Grid, Raster, check_cancel},
     parallel,
     source::{
-        BandMetadata, NativeBatchReduction, NativeBatchSelection, NativeBatchTile,
-        NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SharedSource, WindowSource,
-        source_window_overhead,
+        BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchSelection,
+        NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata,
+        RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SharedSource,
+        WindowSource, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -175,8 +175,8 @@ impl MosaicSource {
         ref_meta.grid.validate()?;
         let band_count = ref_meta.bands.len();
         ensure!(
-            (1..=64).contains(&band_count),
-            "mosaic requires 1..=64 bands"
+            (1..=MAX_BANDS).contains(&band_count),
+            "mosaic requires 1..={MAX_BANDS} bands"
         );
         let ref_keys = extract_band_keys(shards[0].as_ref(), 0)?;
         let dx0 = ref_meta.grid.transform[1];
@@ -542,14 +542,27 @@ impl MosaicSource {
         }
     }
 
-    fn classify_virtual_tile(&self, x0: usize, y0: usize, tw: usize, th: usize) -> TaskPlan {
+    /// `scan` says whether the tiles of the shards are those of `scan_native_tile`.
+    fn classify_virtual_tile(
+        &self,
+        scan: bool,
+        x0: usize,
+        y0: usize,
+        tw: usize,
+        th: usize,
+    ) -> TaskPlan {
         match self.route_window(x0, y0, tw, th) {
             WindowRouting::Empty => TaskPlan::Empty,
             WindowRouting::Single(s) => {
                 let p = &self.placements[s];
                 let sx = x0 - p.x0;
                 let sy = y0 - p.y0;
-                if let Some((stw, sth)) = self.shards[s].native_tile_grid() {
+                let tiles = if scan {
+                    self.shards[s].scan_tile_grid()
+                } else {
+                    self.shards[s].native_tile_grid()
+                };
+                if let Some((stw, sth)) = tiles {
                     if stw > 0 && sth > 0 {
                         let shard_tx = sx / stw;
                         let shard_ty = sy / sth;
@@ -1196,6 +1209,25 @@ impl WindowSource for MosaicSource {
         self.read_native_tile(false, tile_y, tile_x, bands, max_bytes, cancel, visitor)
     }
 
+    fn scan_chunks(&self) -> Chunks {
+        let chunks = self.shards.iter().map(|shard| shard.scan_chunks());
+        let largest = |a: Chunks, b: Chunks| Chunks {
+            bands: a.bands.max(b.bands),
+            bytes: a.bytes.max(b.bytes),
+        };
+        chunks
+            .reduce(largest)
+            .unwrap_or(Chunks { bands: 1, bytes: 0 })
+    }
+
+    fn begin_scan(&self) {
+        self.shards.iter().for_each(|shard| shard.begin_scan());
+    }
+
+    fn end_scan(&self) {
+        self.shards.iter().for_each(|shard| shard.end_scan());
+    }
+
     fn scan_native_tile(
         &self,
         tile_y: usize,
@@ -1255,7 +1287,7 @@ impl WindowSource for MosaicSource {
 
         let plans: Vec<TaskPlan> = tasks
             .iter()
-            .map(|t| self.classify_virtual_tile(t.x, t.y, t.width, t.height))
+            .map(|t| self.classify_virtual_tile(false, t.x, t.y, t.width, t.height))
             .collect();
 
         let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
@@ -1503,7 +1535,7 @@ impl WindowSource for MosaicSource {
             ensure!(x0 < gw && y0 < gh, "mosaic batch tile out of bounds");
             let tw = MOSAIC_TILE_EDGE.min(gw - x0);
             let th = MOSAIC_TILE_EDGE.min(gh - y0);
-            plans.push(self.classify_virtual_tile(x0, y0, tw, th));
+            plans.push(self.classify_virtual_tile(false, x0, y0, tw, th));
             bounds.push((x0, y0, tw, th));
         }
 
@@ -1691,7 +1723,7 @@ impl MosaicSource {
         let tw = MOSAIC_TILE_EDGE.min(gw - x0);
         let th = MOSAIC_TILE_EDGE.min(gh - y0);
 
-        match self.classify_virtual_tile(x0, y0, tw, th) {
+        match self.classify_virtual_tile(scan, x0, y0, tw, th) {
             TaskPlan::Empty => {
                 // Synthesize all-masked (mask = 0) zero-I/O static view with zero heap allocation!
                 let cells = tw * th;
