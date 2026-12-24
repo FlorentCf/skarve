@@ -10,6 +10,7 @@ guarantee or a determination of ownership.
 | Category | Included or used | Distribution boundary |
 |---|---|---|
 | Rust dependencies | Locked Cargo graph for Linux x86-64, including build and test resolution | Source is fetched by Cargo. Compiled dependencies can be part of the native core; the inventory deliberately includes a superset. |
+| Decompression | [libdeflate](https://github.com/ebiggers/libdeflate) 1.27 (MIT) and [Zstandard](https://github.com/facebook/zstd) 1.6.0 (BSD-3-Clause), C libraries inside the crates `libdeflate-sys` and `zstd-sys` | Compiled into the native core by the Cargo feature `fast-codecs`, which is on by default. Zstandard may be used under its BSD license or under GPL-2.0. Skarve uses it under the BSD license. |
 | Node FFI | Koffi 3.2.1 and its Linux x64 binary package | Bundled in the Node artifact. MIT notices include Koffi and its vendored Node API headers. |
 | Native geospatial runtime | GDAL supplied by the operating system | Dynamically linked, not bundled. GDAL's own code is generally MIT; its components and linked system libraries have separate terms. |
 | Python ordinary API | Python standard library, including ctypes | Python is installed by the user, not bundled. |
@@ -21,7 +22,7 @@ guarantee or a determination of ownership.
 | Optional exactextract backend | Pinned upstream C++ exactextract 0.3.0, unmodified, through an independently authored bridge | Source fetch is explicit and SHA-verified. An enabled native artifact statically links the upstream core; system GEOS/C++ runtime remain external. Its Apache-2.0 notice is retained. Disabled builds omit this backend. |
 | Historical benchmark references | xagg, xESMF/ESMF, OCGIS and Raptor/Beast were studied separately | No implementation from these projects is bundled. Historical comparison does not transfer ownership or licensing. |
 
-Cargo licenses include MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0,
+Cargo licenses include MIT, Apache-2.0, ISC, BSD-2-Clause, BSD-3-Clause, Unicode-3.0,
 CDLA-Permissive-2.0 and declared alternatives. Some expressions contain `AND`
 conditions, including ring's Apache-2.0 and ISC terms. They must not be reduced
 to a blanket Apache label. The inventory preserves each declared expression and

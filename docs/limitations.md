@@ -1,17 +1,16 @@
 # Supported scope and limitations
 
 - **Supported platforms**: Linux, macOS, and Windows, with GDAL 3.8+ or without
-  GDAL (`libdeflate` acceleration is optional and auto-detected on Linux with
-  pure-Rust SIMD `zlib-rs` (`flate2`) fallback everywhere else). Without GDAL,
-  NetCDF files and [some TIFF files](sources-and-caching.md#tiff-files) cannot be
-  read. Polygons then only move between WGS84, its UTM zones and Web Mercator,
-  or any CRS in Python with `pyproj`.
+  GDAL. Without GDAL, NetCDF files and
+  [some TIFF files](sources-and-caching.md#tiff-files) cannot be read. Polygons
+  then only move between WGS84, its UTM zones and Web Mercator, or any CRS in
+  Python with `pyproj`.
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
   (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass
-  explicit `reproject=true` (with an explicit input CRS) to opt into GDAL/PROJ
-  polygon reprojection into the raster's native CRS. Zones whose area is not
-  clear are refused, not repaired. See [Polygons](polygons.md).
+  explicit `reproject=true` (with an explicit input CRS) to have them moved
+  into the CRS of the raster. Zones whose area is not clear are refused, not
+  repaired. See [Polygons](polygons.md).
 - **Reader envelope**: [TIFF files](sources-and-caching.md#tiff-files) on disk or
   over HTTP, Zarr stores, SKV v0 snapshots, and the selected CF scientific-grid
   envelope are explicit reader contracts, not every format GDAL can open. See the

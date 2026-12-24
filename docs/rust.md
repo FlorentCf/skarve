@@ -1,15 +1,18 @@
 # Rust consumer guide
 
 Rust is a first-class consumer of the same native engine as Python,
-Node.js/TypeScript, and CLI across **Linux, macOS, and Windows** with GDAL 3.8+.
+Node.js/TypeScript, and CLI across **Linux, macOS, and Windows**, with GDAL 3.8+
+or without GDAL.
 
 ## Install
 
-Install the Rust toolchain declared in `rust-toolchain.toml`, a C/C++ linker, and
-GDAL 3.8+ development headers (see [INSTALL.md](INSTALL.md) for Ubuntu/Debian,
-macOS Homebrew, and Windows conda-forge setup). On Linux, `libdeflate-dev` is
-optional and auto-detected; when absent (or on macOS/Windows), Skarve uses its
-built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder.
+Install the Rust toolchain declared in `rust-toolchain.toml` and a C compiler.
+There are two features, and both are on by default:
+
+- `gdal` links GDAL 3.8 or later, whose headers you need to
+  [install](INSTALL.md#builds-from-source). See [what it adds](INSTALL.md#what-gdal-adds).
+- `fast-codecs` compiles two C libraries in, libdeflate and zstd. They decompress
+  2 to 5 times as fast as their Rust counterparts.
 
 ```toml
 # Your application's Cargo.toml
@@ -18,6 +21,9 @@ skarve = "0.5.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
+
+Without GDAL, that is
+`skarve = { version = "0.5.0", default-features = false, features = ["fast-codecs"] }`.
 
 When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.5.0" }`.
 
@@ -53,7 +59,7 @@ fn main() -> Result<()> {
 
 By default, coordinates must already use the source CRS and an explicit
 conflicting CRS is rejected; set `CarveOptions { crs: Some("EPSG:4326".into()), reproject: true, .. }`
-to opt into GDAL/PROJ polygon reprojection. Zones may be GeoJSON or WKB
+to have the zone moved into the CRS of the source. Zones may be GeoJSON or WKB
 (`skarve::geometry::wkb_to_value(&bytes)`). Bands are zero-based exposed source
 bands; omitted bands select all. `carve` preserves the strict
 `native_grid_planar_fractional` default, masks/NoData, normalization and existing

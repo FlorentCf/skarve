@@ -1,7 +1,7 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "870eb4053d03b57920e99e96e82e8c79d9e3b099fc0a5400aefd7b4b7fd07e15",
+  "cargo_lock_sha256": "cdba9e17e62fa1bc4c1c3af0a97eed095454fdedf7af6f189229fde63a9d8f06",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
@@ -1563,6 +1563,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "jobserver",
+      "version": "0.1.36",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "build"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-lang/jobserver-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/jobserver-0.1.36/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/jobserver-0.1.36/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "libc",
       "version": "0.2.189",
       "license_expression": "MIT OR Apache-2.0",
@@ -1580,6 +1601,27 @@
         {
           "path": "third_party/notices/rust/libc-0.2.189/LICENSE-MIT",
           "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "libdeflate-sys",
+      "version": "1.27.1",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency with the unmodified C library libdeflate 1.27 (MIT), statically linked with the feature fast-codecs",
+      "repository": "https://github.com/libdeflater/libdeflater",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/libdeflate-sys-1.27.1/LICENSE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/libdeflate-sys-1.27.1/libdeflate/COPYING",
+          "sha256": "4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a"
         }
       ]
     },
@@ -3463,6 +3505,52 @@
         {
           "path": "third_party/notices/rust/zmij-1.0.23/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zstd-safe",
+      "version": "7.4.2",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/gyscos/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zstd-safe-7.4.2/LICENSE",
+          "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zstd-sys",
+      "version": "2.2.1+zstd.1.6.0",
+      "license_expression": "BSD-3-Clause AND BSD-2-Clause",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency with the unmodified C library zstd 1.6.0 (used under its BSD license), statically linked with the feature fast-codecs",
+      "repository": "https://github.com/gyscos/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE",
+          "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE.BSD-2-Clause",
+          "sha256": "982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE.BSD-3-Clause",
+          "sha256": "bf7017a73a95ea63bf3716b13ec2bcd79c92942356e3408c6fb66332bad6d977"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/zstd/LICENSE",
+          "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
         }
       ]
     }

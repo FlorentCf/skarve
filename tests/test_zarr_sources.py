@@ -8,10 +8,11 @@ import pytest
 import rasterio
 from rasterio.transform import Affine
 
-from skarve import EngineError, Skarve
+from skarve import EngineError, Skarve, zonal_stats
 
 xr = pytest.importorskip("xarray")
 zarr = pytest.importorskip("zarr")
+numcodecs = pytest.importorskip("numcodecs")
 
 CRS = "EPSG:32631"
 LEFT, TOP, STEP = 500_000, 6_000_000, 10
@@ -192,3 +193,34 @@ def test_saved_index_of_a_large_array_does_not_outlive_its_chunks(tmp_path):
             sk.measure_source(whole, CRS, **query)
         total = sk.measure_source(whole, CRS, source="s", statistics=["sum"])
         assert total["bands"][0]["fractional_sum"] == 480 * 480 + 4 * 64
+
+
+def compressors(version):
+    """Whatever zarr-python can compress chunks with."""
+    names, shuffles = ("blosclz", "lz4", "lz4hc", "zlib", "zstd"), ("noshuffle", "shuffle", "bitshuffle")
+    if version == 2:
+        yield from (None, numcodecs.Zlib(1), numcodecs.GZip(1), numcodecs.Zstd(3))
+        yield from (numcodecs.Blosc(name, 5, shuffle) for name in names for shuffle in range(3))
+    else:
+        yield from (None, zarr.codecs.GzipCodec(), zarr.codecs.ZstdCodec(), zarr.codecs.ZstdCodec(checksum=True))
+        yield from (zarr.codecs.BloscCodec(cname=name, shuffle=shuffle) for name in names for shuffle in shuffles)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("dtype", ["u1", "i2", "f4", "f8"])
+# Blosc writes chunks with less than 128 values in another way.
+@pytest.mark.parametrize("size, chunk", [(30, 10), (300, 160)])
+def test_compressors(tmp_path, version, dtype, size, chunk):
+    rows, columns = np.indices((size, size))
+    values = ((rows + 2 * columns) // 9 + np.random.default_rng(1).integers(0, 3, (size, size))).astype(dtype)
+    place = {"proj:code": CRS, "proj:transform": [STEP, 0, LEFT, 0, -STEP, TOP]}
+    third = size // 3
+    zones = [zone((0, size), (0, size)), zone((third, size), (0, third))]
+    expected = [[part.sum(), part.min(), part.max()] for part in (values, values[:third, third:])]
+    for i, compressor in enumerate(compressors(version)):
+        store = tmp_path / f"{i}.zarr"
+        options = {"shape": values.shape, "chunks": (chunk, chunk), "dtype": dtype, "attributes": place}
+        array = zarr.create_array(store, compressors=compressor, zarr_format=version, **options)
+        array[:] = values
+        table = zonal_stats(zones, store, ["sum", "min", "max"], crs=CRS, output="numpy")
+        assert np.array_equal(np.stack([table[name] for name in ("sum", "min", "max")], 1), expected), compressor

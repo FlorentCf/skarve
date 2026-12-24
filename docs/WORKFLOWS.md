@@ -49,7 +49,7 @@ index identity, original boundary reads, retained caches, pagination, cleanup,
 typed buffers and backend availability. The optional build adds delegated
 single/batch checks without an upstream Python runtime dependency.
 
-Use the [offline consumer commands](INSTALL.md#verify-installed-archives) and
+Use the commands of the [release workflow](../.github/workflows/release.yml) and
 retain the resulting artifact hashes and receipt. The suite's environment cleanup
 is not a filesystem/network sandbox; only an enclosing isolation receipt can
 establish that private mounts were inaccessible. A clean installation on one

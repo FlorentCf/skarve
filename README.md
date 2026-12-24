@@ -2,7 +2,7 @@
 
 **Fast, exact, cross-platform raster zonal statistics — direct GeoTIFF/COG or optional lossless SKV snapshots.**
 
-Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** — either in **100% pure-Rust zero-C-dependency mode** (`--no-default-features` / prebuilt wheels) or with optional GDAL 3.8+ fallback — across GeoTIFF/BigTIFF/COG (including opt-in rotated/south-up affine grids), **Zarr v2 & v3**, **in-memory NumPy/xarray/TypedArray buffers**, **multi-file virtual mosaics**, supported CF NetCDF grids, or self-contained **SKV** snapshots.
+Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** — on its own or with optional GDAL 3.8+ fallback — across GeoTIFF/BigTIFF/COG (including opt-in rotated/south-up affine grids), **Zarr v2 & v3**, **in-memory NumPy/xarray/TypedArray buffers**, **multi-file virtual mosaics**, supported CF NetCDF grids, or self-contained **SKV** snapshots.
 
 - **Pure-Rust SIMD GeoTIFF/COG & Zarr v2/v3 engine + exact fractional coverage** — reads local and remote GeoTIFF/BigTIFF/COGs and Zarr v2/v3 arrays directly in pure Rust with AVX2/SSE2 vectorized reductions, SIMD TIFF Predictor 2/3 & Blosc v1, opt-in exact $2\times 2$ analytical pullback for rotated/sheared/south-up rasters (`allow_rotated=True`), exact integer/Knuth-TwoSum binary64 accumulation, bounded rational central moments, and exact quantiles/medians for zones of any size in [bounded memory](docs/NUMERICS.md#quantiles). Never silently approximates with pixel-center rasterization.
 - **Deterministic multi-core (`SKARVE_THREADS`) & distributed Map-Reduce (`carve_partial` / `merge_partials`)** — scales across local CPU cores and distributed workers/shards (plus seamless virtual mosaics `format="mosaic"`) with [checksummed partial results](docs/batch.md#one-zone-several-workers) that merge to the same result in any order.
@@ -17,27 +17,20 @@ Skarve is a standalone, embeddable raster query engine written in Rust with nati
 
 ## Install (`v0.5.0`)
 
-Skarve supports both **zero-C-dependency pure-Rust builds/wheels** (`SKARVE_PURE_RUST=1` / `scripts/package_wheel.py`, requiring zero GDAL/PROJ/C libraries) and **full GDAL 3.8+ source builds**:
-- **Pure-Rust zero-GDAL mode** (GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, Mosaic, Memory; zones in WGS84/UTM/WebMercator, or in any CRS with `pyproj`): requires only Rust (`SKARVE_PURE_RUST=1 pip install ...` or prebuilt wheels from `.github/workflows/build-wheels.yml`).
-- **Optional GDAL 3.8+ headers** (adds NetCDF fallback & full EPSG database reprojection):
-  - **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev`)*
-  - **macOS**: `brew install gdal pkg-config` *(Python & Node installers automatically handle Homebrew GDAL 3.13+)*
-  - **Windows**: `conda-forge` `libgdal>=3.8,<3.13` with GDAL env vars on `PATH` — see [Windows setup](docs/INSTALL.md#windows-x64)
-
 ```sh
-# Python 3.10+ (installs `skarve` module + `skarve` CLI)
+# Python 3.10+: `import skarve` and the command `skarve`
 pip install skarve-engine==0.5.0
 
 # Node.js 20+ / TypeScript
 npm install @skarve/engine@0.5.0
 
-# Rust CLI (`raster-engine`) — add `--no-default-features` for zero-C-dependency pure-Rust build
+# Command line (`raster-engine`)
 cargo install skarve --version 0.5.0 --locked
 ```
 
-If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout).
+For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF, rare TIFF compressions and coordinate systems, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
-Rust library consumers add `skarve = "0.5.0"` (or `skarve = { version = "0.5.0", default-features = false }` for pure-Rust) to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. Full instructions: [docs/INSTALL.md](docs/INSTALL.md) · [docs/REGISTRY_PACKAGES.md](docs/REGISTRY_PACKAGES.md).
+If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
 
 ---
 
@@ -179,7 +172,7 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 |---|---|
 | **AI Coding Agents & Contributors** | [**`AGENTS.md`**](AGENTS.md) — module map, non-negotiable invariants, exact build/test/audit commands, release checklist |
 | **Getting Started & Installation** | [Getting Started](docs/getting-started.md) · [Installation Guide (Linux/macOS/Windows)](docs/INSTALL.md) · [Registry Packages](docs/REGISTRY_PACKAGES.md) |
-| **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`raster_engine.h`)](include/raster_engine.h) |
+| **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`skarve_v05.h`)](include/skarve_v05.h) |
 | **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
 | **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
 | **Runnable Examples** | [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |

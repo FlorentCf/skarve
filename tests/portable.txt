@@ -1,0 +1,17 @@
+tests/test_areas.py
+tests/test_band_metadata.py
+tests/test_columnar_output.py
+tests/test_exact_quantiles.py
+tests/test_forked_processes.py
+tests/test_longitudes.py
+tests/test_memory_lifetime.py
+tests/test_nodata.py
+tests/test_package_wheel.py
+tests/test_partial_shards.py
+tests/test_python_rasters.py
+tests/test_reprojection.py
+tests/test_source_install.py
+tests/test_tiff_files.py
+tests/test_v05_capabilities.py
+tests/test_zarr_sources.py
+tests/test_zonal_stats.py

@@ -3,13 +3,14 @@
 //! Bypasses GDAL's single-threaded C++ block cache, `f64`/mask copies, and `/vsi`
 //! probe overhead for standard north-up GeoTIFF and Cloud Optimized GeoTIFF sources
 //! (Classic TIFF & BigTIFF, tiled & stripped, Band & Pixel interleave, Uncompressed,
-//! Deflate via thread-local `libdeflate`/`zlib-rs`, LZW via `weezl`, ZSTD via `ruzstd`,
+//! Deflate via `libdeflate` or `zlib-rs`, LZW via `weezl`, ZSTD via `zstd` or `ruzstd`,
 //! PackBits, and Predictors 1/2/3), with internal and external masks, alpha bands, the scale,
 //! offset and NoData of each band, `.aux.xml` files and world files. Anything else is
 //! [`Unsupported`], so that `open_source` falls back to GDAL if this build has it.
 use super::*;
 use crate::{
     aggregate::{Acc, Options, Recipe},
+    decompress::{Codec, fill},
     gdal_metadata::{self, Notes},
     geotiff_crs::{GeoKeys, find_crs},
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
@@ -24,7 +25,7 @@ use crate::{
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -292,97 +293,8 @@ impl TiffLayout {
 }
 
 // ============================================================================
-// Thread-local fast codec decompressors (zero per-tile context allocation)
+// Compression that no library handles for all files
 // ============================================================================
-
-#[cfg(all(target_os = "linux", skarve_has_libdeflate))]
-mod fast_libdeflate {
-    use std::{cell::RefCell, ffi::c_void, ptr::NonNull};
-
-    #[link(name = "libdeflate.so.0", kind = "dylib", modifiers = "+verbatim")]
-    unsafe extern "C" {
-        fn libdeflate_alloc_decompressor() -> *mut c_void;
-        fn libdeflate_free_decompressor(decompressor: *mut c_void);
-        fn libdeflate_zlib_decompress(
-            decompressor: *mut c_void,
-            input: *const c_void,
-            input_bytes: usize,
-            output: *mut c_void,
-            output_bytes: usize,
-            actual_out_nbytes_ret: *mut usize,
-        ) -> std::ffi::c_int;
-    }
-
-    struct Ctx(NonNull<c_void>);
-    impl Drop for Ctx {
-        fn drop(&mut self) {
-            unsafe { libdeflate_free_decompressor(self.0.as_ptr()) };
-        }
-    }
-
-    thread_local! {
-        static CTX: RefCell<Option<Ctx>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn decompress_zlib(src: &[u8], dst: &mut [u8]) -> Option<usize> {
-        CTX.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            if slot.is_none() {
-                let ptr = NonNull::new(unsafe { libdeflate_alloc_decompressor() })?;
-                *slot = Some(Ctx(ptr));
-            }
-            let ctx = slot.as_ref().unwrap().0.as_ptr();
-            let mut actual = 0usize;
-            let status = unsafe {
-                libdeflate_zlib_decompress(
-                    ctx,
-                    src.as_ptr().cast(),
-                    src.len(),
-                    dst.as_mut_ptr().cast(),
-                    dst.len(),
-                    &mut actual,
-                )
-            };
-            (status == 0).then_some(actual)
-        })
-    }
-}
-
-thread_local! {
-    static ZLIB_DECOMPRESS: RefCell<flate2::Decompress> = RefCell::new(flate2::Decompress::new(true));
-}
-
-fn decompress_deflate_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
-    #[cfg(all(target_os = "linux", skarve_has_libdeflate))]
-    if let Some(n) = fast_libdeflate::decompress_zlib(src, dst) {
-        return Ok(n);
-    }
-    // Portable SIMD zlib-rs path (Linux fallback, macOS, Windows).
-    ZLIB_DECOMPRESS.with(|cell| {
-        let mut dec = cell.borrow_mut();
-        dec.reset(true);
-        let status = dec
-            .decompress(src, dst, flate2::FlushDecompress::Finish)
-            .map_err(|e| anyhow!("GeoTIFF deflate decode failed: {e}"))?;
-        let out = dec.total_out() as usize;
-        if matches!(status, flate2::Status::StreamEnd) || out == dst.len() {
-            Ok(out)
-        } else {
-            // Fallback for rare raw-deflate (headerless) streams.
-            let mut raw = flate2::Decompress::new(false);
-            let st = raw
-                .decompress(src, dst, flate2::FlushDecompress::Finish)
-                .map_err(|e| anyhow!("GeoTIFF raw deflate decode failed: {e}"))?;
-            let raw_out = raw.total_out() as usize;
-            ensure!(
-                matches!(st, flate2::Status::StreamEnd) || raw_out == dst.len(),
-                "GeoTIFF deflate stream truncated ({raw_out} < {})",
-                dst.len()
-            );
-            Ok(raw_out)
-        }
-    })
-}
 
 fn decompress_lzw_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
     let mut decoder = weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
@@ -411,22 +323,6 @@ fn decompress_lzw_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
             Err(e) => bail!("GeoTIFF LZW decode failed: {e}"),
         }
     }
-}
-
-fn decompress_zstd_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
-    let mut dec = ruzstd::decoding::StreamingDecoder::new(src)
-        .map_err(|e| anyhow!("GeoTIFF ZSTD header invalid: {e}"))?;
-    let mut pos = 0usize;
-    while pos < dst.len() {
-        let n = dec
-            .read(&mut dst[pos..])
-            .map_err(|e| anyhow!("GeoTIFF ZSTD decode failed: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        pos += n;
-    }
-    Ok(pos)
 }
 
 fn decompress_packbits_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
@@ -2192,9 +2088,9 @@ fn apply_nodata_mask(mask: &mut [u8], samples_le: &[u8], scalar: RawScalarType, 
 fn decompress(compressed: &[u8], out: &mut [u8], compression: Compression) -> Result<()> {
     let bytes = match compression {
         Compression::None => bail!("the chunk is not compressed"),
-        Compression::Deflate => decompress_deflate_into(compressed, out)?,
+        Compression::Deflate => fill(Codec::Zlib, compressed, out)?.bytes,
         Compression::Lzw => decompress_lzw_into(compressed, out)?,
-        Compression::Zstd => decompress_zstd_into(compressed, out)?,
+        Compression::Zstd => fill(Codec::Zstd, compressed, out)?.bytes,
         Compression::PackBits => decompress_packbits_into(compressed, out)?,
     };
     ensure!(

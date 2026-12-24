@@ -13,7 +13,7 @@ const libraries = new Map();
 export class RasterEngineError extends Error {
   constructor(message, code = 'ENGINE_ERROR') { super(message); this.name = 'RasterEngineError'; this.code = code; }
 }
-const RUNTIME_HELP = 'Skarve requires the native library and a compatible GDAL 3.8+ runtime (libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows).';
+const RUNTIME_HELP = 'If it was built with GDAL, it also needs GDAL 3.8 or later at run time (libgdal on Linux, `brew install gdal` on macOS, or the DLLs of GDAL on PATH on Windows).';
 const aborted = () => new RasterEngineError('Request cancelled', 'ABORTED');
 
 function nativeApi(filename) {

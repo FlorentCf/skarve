@@ -23,7 +23,7 @@
 - **Zero-dependency Apache Arrow C Data Interface (`src/arrow_abi.rs`) & `1,000,000`-zone batch scale**: Exports `cleave` results directly as Arrow `RecordBatch` structs (`re_cleave_arrow`, Python `cleave_arrow` / `cleave_dataframe` / `cleave_columns`, Node `cleaveColumns`), imports GeoArrow WKB (`re_cleave_arrow_wkb`) without JSON serialization, and raises the batch zone limit from `4,096` to `1,000,000`.
 
 ### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `src/proj_native.rs`, `scripts/package_wheel.py`)
-- **Optional `gdal` Cargo feature (`default = ["gdal"]`) & pure-Rust `proj_native`**: `--no-default-features` (`SKARVE_LIBDEFLATE=0`) builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
+- **Optional `gdal` Cargo feature (on by default) & pure-Rust `proj_native`**: `--no-default-features` builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
 - **Cross-platform prebuilt wheel, Node prebuilt & standalone CLI builder (`scripts/package_wheel.py`, `.github/workflows/build-wheels.yml`)**: Builds and dynamically audits zero-GDAL wheels (`py3-none-*`), Node prebuilts, and standalone CLI archives across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), alongside `SKARVE_PURE_RUST=1` zero-GDAL source builds in `setup.py` and `install.mjs`.
 - **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138, before the fixes in section 6)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
 
@@ -135,6 +135,28 @@ Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as
 - **Classes by weight**: `weighted_majority`, `weighted_minority` and `weighted_frac`, for weights of any kind.
 
 See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
+
+### 13. Faster decompression
+- **DEFLATE and ZSTD decompress 2 to 5 times as fast** on every system, in TIFF files, Zarr stores and SKV snapshots. libdeflate and zstd are now part of each build, where Linux builds used to look for libdeflate on the system and all others had only decoders in Rust. The Cargo feature `fast-codecs` turns this off. Means of 10,000 zones of 13 pixels on a DEFLATE raster of 100 million pixels take 0.22 s on 4 cores with the wheel, and took 0.41 s.
+- **Blosc chunks**, the default of Zarr, decompress 1.5 to 1.8 times as fast with LZ4, and 7 to 46 times as fast if their bits are shuffled. A query of 26 million pixels on one core, before and after, in seconds:
+
+  | Chunks of `float32` | Before | After |
+  |---|---|---|
+  | Blosc, LZ4 | 0.150 | 0.130 |
+  | Blosc, LZ4 with shuffled bits | 1.954 | 0.082 |
+  | Blosc, ZSTD | 0.696 | 0.142 |
+  | Blosc, ZLIB | 0.340 | 0.176 |
+  | ZSTD | 0.677 | 0.157 |
+  | ZLIB | 0.477 | 0.210 |
+  | GZIP | 0.398 | 0.178 |
+
+- **BloscLZ** chunks can be read, and small chunks that C-Blosc writes as one stream. Both used to fail.
+- **A wrong checksum of ZSTD data is an error.** It used to be read and ignored.
+
+### 14. Installed without a compiler
+- **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
+- Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
+- **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
 
 ## 0.4.0
 

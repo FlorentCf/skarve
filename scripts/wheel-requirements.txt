@@ -1,0 +1,3 @@
+# To build Linux wheels that run on older systems than the one they are built on.
+cargo-zigbuild==0.25.1
+ziglang==0.17.1

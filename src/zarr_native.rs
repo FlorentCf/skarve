@@ -1,7 +1,7 @@
 //! Pure-Rust native Zarr v2 & Zarr v3 reader and zero-copy native-tile executor.
 //!
 //! Supports both local filesystem Zarr directories and remote `http://` / `https://`
-//! object-storage prefix URLs without GDAL or C codec dependencies:
+//! object-storage prefix URLs without GDAL:
 //! - **Zarr v2**: consolidated `.zmetadata` (single HTTP GET) or `.zarray` / `.zgroup` + `.zattrs`,
 //!   2D `[H, W]` and 3D `[B, H, W]` arrays, C/F memory order, `.` / `/` dimension separators,
 //!   little-endian and big-endian numeric dtypes, `fill_value` (including `"NaN"` and sparse
@@ -19,11 +19,11 @@
 
 use crate::{
     aggregate::{Acc, Options, Recipe},
+    blosc,
+    decompress::{Codec, fill_exactly},
     io::{
         Connections, RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange,
-        env_http_concurrency,
-        geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
-        read_exact_at,
+        env_http_concurrency, read_exact_at,
     },
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
@@ -68,13 +68,6 @@ const MAX_DECODED_CACHE_BYTES: usize = 14 * 1024 * 1024;
 const MAX_SHARD_INDEX_CACHE_BYTES: usize = 2 * 1024 * 1024;
 /// Largest local array, in files, whose files are all recorded on opening (16 bytes each, `1 MiB`).
 const MAX_STAMPED_FILES: usize = 65_536;
-
-// Blosc v1 header flag bits (`blosc.h` / `blosc-common.h`).
-const BLOSC_DOSHUFFLE: u8 = 0x01;
-const BLOSC_MEMCPYED: u8 = 0x02;
-const BLOSC_DOBITSHUFFLE: u8 = 0x04;
-const BLOSC_DODELTA: u8 = 0x08;
-const BLOSC_NOSPLIT: u8 = 0x10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Endian {
@@ -204,203 +197,6 @@ fn verify_and_strip_crc32c(src: &[u8]) -> Result<&[u8]> {
     Ok(payload)
 }
 
-/// Safe, bounds-checked pure-Rust LZ4 raw block decompressor.
-pub(crate) fn lz4_decompress_block(src: &[u8], dst: &mut [u8]) -> Result<usize> {
-    let mut ip = 0usize;
-    let mut op = 0usize;
-    while ip < src.len() {
-        let token = src[ip];
-        ip += 1;
-
-        let mut literal_len = (token >> 4) as usize;
-        if literal_len == 15 {
-            loop {
-                ensure!(ip < src.len(), "truncated LZ4 literal length");
-                let extra = src[ip] as usize;
-                ip += 1;
-                literal_len = literal_len
-                    .checked_add(extra)
-                    .context("LZ4 literal length overflow")?;
-                if extra != 255 {
-                    break;
-                }
-            }
-        }
-
-        let ip_end = ip
-            .checked_add(literal_len)
-            .context("LZ4 input offset overflow")?;
-        let op_end = op
-            .checked_add(literal_len)
-            .context("LZ4 output offset overflow")?;
-        ensure!(
-            ip_end <= src.len() && op_end <= dst.len(),
-            "LZ4 literal run exceeds bounds"
-        );
-        dst[op..op_end].copy_from_slice(&src[ip..ip_end]);
-        ip = ip_end;
-        op = op_end;
-
-        // Per LZ4 block specification, the final sequence terminates right after literals.
-        if ip == src.len() {
-            break;
-        }
-
-        ensure!(ip + 2 <= src.len(), "truncated LZ4 match offset");
-        let offset = u16::from_le_bytes([src[ip], src[ip + 1]]) as usize;
-        ip += 2;
-        ensure!(
-            offset > 0 && offset <= op,
-            "invalid LZ4 match offset {offset} at output position {op}"
-        );
-
-        let match_base = (token & 0x0F) as usize;
-        let mut match_len = match_base + 4;
-        if match_base == 15 {
-            loop {
-                ensure!(ip < src.len(), "truncated LZ4 match length");
-                let extra = src[ip] as usize;
-                ip += 1;
-                match_len = match_len
-                    .checked_add(extra)
-                    .context("LZ4 match length overflow")?;
-                if extra != 255 {
-                    break;
-                }
-            }
-        }
-
-        let match_end = op
-            .checked_add(match_len)
-            .context("LZ4 match output overflow")?;
-        ensure!(match_end <= dst.len(), "LZ4 match exceeds output buffer");
-
-        if offset >= match_len {
-            let src_start = op - offset;
-            dst.copy_within(src_start..src_start + match_len, op);
-            op = match_end;
-        } else if offset == 1 {
-            let repeated = dst[op - 1];
-            dst[op..match_end].fill(repeated);
-            op = match_end;
-        } else {
-            let mut mpos = op - offset;
-            while op < match_end {
-                dst[op] = dst[mpos];
-                op += 1;
-                mpos += 1;
-            }
-        }
-    }
-    Ok(op)
-}
-
-/// Byte-unshuffle `typesize` planes back into interleaved scalar elements, reusing
-/// Skarve's SIMD `unshuffle_2_planes` / `unshuffle_4_planes` kernels for 16-bit and 32-bit types.
-fn byte_unshuffle(shuf: &[u8], dst: &mut [u8], typesize: usize) {
-    debug_assert_eq!(shuf.len(), dst.len());
-    if typesize <= 1 || shuf.len() < typesize {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let nelems = shuf.len() / typesize;
-    let shaped = nelems * typesize;
-    match typesize {
-        2 => {
-            let (b0, rest) = shuf[..shaped].split_at(nelems);
-            unshuffle_2_planes(b0, rest, &mut dst[..shaped]);
-        }
-        4 => {
-            let (b0, rest) = shuf[..shaped].split_at(nelems);
-            let (b1, rest) = rest.split_at(nelems);
-            let (b2, b3) = rest.split_at(nelems);
-            unshuffle_4_planes(b0, b1, b2, b3, &mut dst[..shaped]);
-        }
-        _ => {
-            for k in 0..nelems {
-                let base = k * typesize;
-                for p in 0..typesize {
-                    dst[base + p] = shuf[p * nelems + k];
-                }
-            }
-        }
-    }
-    if shaped < shuf.len() {
-        dst[shaped..].copy_from_slice(&shuf[shaped..]);
-    }
-}
-
-/// Bit-unshuffle a C-Blosc v1 block (`bshuf_untrans_bit_elem` layout).
-fn bit_unshuffle_blosc1(shuf: &[u8], dst: &mut [u8], typesize: usize) {
-    debug_assert_eq!(shuf.len(), dst.len());
-    if typesize == 0 {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let nelems = shuf.len() / typesize;
-    // C-Blosc v1 `bshuf_trans_bit_elem` requires `nelems` to be a positive multiple of 8;
-    // when `nelems % 8 != 0`, C-Blosc leaves the block unshuffled.
-    if nelems == 0 || (nelems & 7) != 0 {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let shaped = nelems * typesize;
-    let bytes_per_plane = nelems / 8;
-    dst[..shaped].fill(0);
-
-    for byte_in_elem in 0..typesize {
-        for bit_in_byte in 0..8usize {
-            let plane = byte_in_elem * 8 + bit_in_byte;
-            let plane_slice = &shuf[plane * bytes_per_plane..(plane + 1) * bytes_per_plane];
-            let bit_mask = 1u8 << bit_in_byte;
-            for (grp, &packed) in plane_slice.iter().enumerate() {
-                if packed == 0 {
-                    continue;
-                }
-                let base_elem = grp * 8;
-                for b in 0..8usize {
-                    if ((packed >> b) & 1) != 0 {
-                        dst[(base_elem + b) * typesize + byte_in_elem] |= bit_mask;
-                    }
-                }
-            }
-        }
-    }
-    if shaped < shuf.len() {
-        dst[shaped..].copy_from_slice(&shuf[shaped..]);
-    }
-}
-
-fn decompress_zlib_exact(src: &[u8], dst: &mut [u8]) -> Result<()> {
-    let mut dec = ZlibDecoder::new(src);
-    dec.read_exact(dst)
-        .context("Zarr zlib decompression failed or truncated")?;
-    let mut extra = [0u8; 1];
-    ensure!(
-        dec.read(&mut extra)
-            .context("Zarr zlib trailing read failed")?
-            == 0,
-        "Zarr zlib stream produced more bytes than expected"
-    );
-    Ok(())
-}
-
-fn decompress_zstd_exact(src: &[u8], dst: &mut [u8]) -> Result<()> {
-    let mut dec = ruzstd::decoding::StreamingDecoder::new(src)
-        .map_err(|e| anyhow!("Zarr zstd header invalid: {e}"))?;
-    dec.read_exact(dst)
-        .map_err(|e| anyhow!("Zarr zstd decompression failed or truncated: {e}"))?;
-    let mut extra = [0u8; 1];
-    let trailing = dec
-        .read(&mut extra)
-        .map_err(|e| anyhow!("Zarr zstd trailing read failed: {e}"))?;
-    ensure!(
-        trailing == 0,
-        "Zarr zstd stream produced more bytes than expected"
-    );
-    Ok(())
-}
-
 fn decompress_bounded_reader(mut reader: impl Read, hint: usize) -> Result<Vec<u8>> {
     let cap = hint.min(MAX_DECODED_CHUNK_BYTES);
     let mut out = Vec::with_capacity(cap);
@@ -413,164 +209,6 @@ fn decompress_bounded_reader(mut reader: impl Read, hint: usize) -> Result<Vec<u
         "decoded Zarr chunk exceeds the limit of 1 GiB"
     );
     Ok(out)
-}
-
-/// Pure-Rust C-Blosc v1 container decompressor supporting multi-block streams, split & non-split
-/// blocks, `BLOSC_MEMCPYED`, `lz4`/`lz4hc`, `zlib`, `zstd`, byte-shuffle, and bit-shuffle.
-pub(crate) fn blosc_decompress(src: &[u8], out: &mut [u8]) -> Result<()> {
-    ensure!(
-        src.len() >= 16,
-        "Blosc container shorter than 16-byte header"
-    );
-    let version = src[0];
-    let _versionlz = src[1];
-    let flags = src[2];
-    let typesize = src[3] as usize;
-    let nbytes = u32::from_le_bytes([src[4], src[5], src[6], src[7]]) as usize;
-    let blocksize = u32::from_le_bytes([src[8], src[9], src[10], src[11]]) as usize;
-    let ctbytes = u32::from_le_bytes([src[12], src[13], src[14], src[15]]) as usize;
-
-    ensure!(
-        (1..=2).contains(&version),
-        "unsupported Blosc container format version {version}"
-    );
-    ensure!(typesize >= 1, "invalid Blosc typesize 0");
-    ensure!(
-        nbytes <= MAX_DECODED_CHUNK_BYTES,
-        "Blosc uncompressed size {nbytes} exceeds the limit of 1 GiB"
-    );
-    ensure!(
-        nbytes == out.len(),
-        "Blosc uncompressed size mismatch (header {nbytes} vs expected {})",
-        out.len()
-    );
-    ensure!(
-        ctbytes >= 16 && ctbytes <= src.len(),
-        "Blosc ctbytes {ctbytes} out of bounds for input length {}",
-        src.len()
-    );
-    ensure!(
-        (flags & BLOSC_DODELTA) == 0,
-        "Blosc delta filter is unsupported"
-    );
-
-    if nbytes == 0 {
-        return Ok(());
-    }
-
-    if (flags & BLOSC_MEMCPYED) != 0 {
-        let end = 16usize
-            .checked_add(nbytes)
-            .context("Blosc memcpy offset overflow")?;
-        ensure!(end <= ctbytes, "truncated Blosc memcpy payload");
-        out.copy_from_slice(&src[16..end]);
-        return Ok(());
-    }
-
-    ensure!(blocksize > 0, "invalid Blosc blocksize 0");
-    let compcode = (flags >> 5) & 0x07;
-    let do_shuffle = (flags & BLOSC_DOSHUFFLE) != 0;
-    let do_bitshuffle = (flags & BLOSC_DOBITSHUFFLE) != 0;
-    ensure!(
-        !(do_shuffle && do_bitshuffle),
-        "Blosc header sets both byte-shuffle and bit-shuffle"
-    );
-    let dont_split = (flags & BLOSC_NOSPLIT) != 0;
-
-    let nblocks = nbytes.div_ceil(blocksize);
-    let bstarts_end = 16usize
-        .checked_add(nblocks.checked_mul(4).context("Blosc bstarts overflow")?)
-        .context("Blosc header overflow")?;
-    ensure!(bstarts_end <= ctbytes, "truncated Blosc block offset table");
-
-    let leftover_block = (nbytes % blocksize) != 0;
-    let mut block_scratch = if do_shuffle || do_bitshuffle {
-        vec![0u8; blocksize.min(nbytes)]
-    } else {
-        Vec::new()
-    };
-
-    for j in 0..nblocks {
-        let out_offset = j * blocksize;
-        let bsize = blocksize.min(nbytes - out_offset);
-        let bstart_pos = 16 + j * 4;
-        let mut pos = u32::from_le_bytes([
-            src[bstart_pos],
-            src[bstart_pos + 1],
-            src[bstart_pos + 2],
-            src[bstart_pos + 3],
-        ]) as usize;
-        ensure!(
-            pos >= bstarts_end && pos <= ctbytes,
-            "invalid Blosc block start offset {pos}"
-        );
-
-        let is_leftover = leftover_block && j + 1 == nblocks;
-        let nstreams = if !dont_split && typesize > 1 && bsize >= typesize && !is_leftover {
-            ensure!(
-                bsize % typesize == 0,
-                "Blosc split block size {bsize} is not divisible by typesize {typesize}"
-            );
-            typesize
-        } else {
-            1
-        };
-        let neblock = bsize / nstreams;
-
-        let decode_target: &mut [u8] = if do_shuffle || do_bitshuffle {
-            if block_scratch.len() < bsize {
-                block_scratch.resize(bsize, 0);
-            }
-            &mut block_scratch[..bsize]
-        } else {
-            &mut out[out_offset..out_offset + bsize]
-        };
-
-        for s in 0..nstreams {
-            ensure!(pos + 4 <= ctbytes, "truncated Blosc sub-stream length");
-            let cbytes =
-                u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]) as usize;
-            pos += 4;
-            let cend = pos
-                .checked_add(cbytes)
-                .context("Blosc sub-stream offset overflow")?;
-            ensure!(cend <= ctbytes, "truncated Blosc sub-stream payload");
-
-            let dst_slice = &mut decode_target[s * neblock..(s + 1) * neblock];
-            let cslice = &src[pos..cend];
-            pos = cend;
-
-            if cbytes == neblock {
-                // C-Blosc stores uncompressible individual sub-streams verbatim.
-                dst_slice.copy_from_slice(cslice);
-            } else {
-                ensure!(cbytes > 0, "empty compressed Blosc sub-stream");
-                match compcode {
-                    1 => {
-                        let written = lz4_decompress_block(cslice, dst_slice)?;
-                        ensure!(
-                            written == neblock,
-                            "Blosc LZ4 sub-stream decoded {written} bytes, expected {neblock}"
-                        );
-                    }
-                    3 => decompress_zlib_exact(cslice, dst_slice)?,
-                    4 => decompress_zstd_exact(cslice, dst_slice)?,
-                    0 => bail!("Blosc BloscLZ inner codec is unsupported; use lz4, zlib, or zstd"),
-                    2 => bail!("Blosc Snappy inner codec is unsupported; use lz4, zlib, or zstd"),
-                    other => bail!("unknown Blosc inner compressor format code {other}"),
-                }
-            }
-        }
-
-        let final_dst = &mut out[out_offset..out_offset + bsize];
-        if do_shuffle {
-            byte_unshuffle(&block_scratch[..bsize], final_dst, typesize);
-        } else if do_bitshuffle {
-            bit_unshuffle_blosc1(&block_scratch[..bsize], final_dst, typesize);
-        }
-    }
-
-    Ok(())
 }
 
 fn swap_endian_inplace(buf: &mut [u8], bps: usize) {
@@ -615,29 +253,23 @@ fn decode_bytes_codecs_reverse(
         let next = match codec {
             BytesCodec::Crc32c => verify_and_strip_crc32c(input)?.to_vec(),
             BytesCodec::Blosc => {
+                let bytes = blosc::size(input)?;
                 ensure!(
-                    input.len() >= 16,
-                    "Blosc stream shorter than 16-byte header"
+                    !is_last || bytes == expected_bytes,
+                    "a chunk has {bytes} bytes instead of {expected_bytes}"
                 );
-                let nbytes = u32::from_le_bytes([input[4], input[5], input[6], input[7]]) as usize;
-                if is_last {
-                    ensure!(
-                        nbytes == expected_bytes,
-                        "Blosc chunk uncompressed size {nbytes} != expected {expected_bytes}"
-                    );
-                }
                 ensure!(
-                    nbytes <= MAX_DECODED_CHUNK_BYTES,
-                    "Blosc chunk exceeds the limit of 1 GiB"
+                    bytes <= MAX_DECODED_CHUNK_BYTES,
+                    "a chunk exceeds the limit of 1 GiB"
                 );
-                let mut out = vec![0u8; nbytes];
-                blosc_decompress(input, &mut out)?;
+                let mut out = vec![0u8; bytes];
+                blosc::decompress(input, &mut out)?;
                 out
             }
             BytesCodec::Zstd => {
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    decompress_zstd_exact(input, &mut out)?;
+                    fill_exactly(Codec::Zstd, input, &mut out)?;
                     out
                 } else {
                     let dec = ruzstd::decoding::StreamingDecoder::new(input)
@@ -648,28 +280,19 @@ fn decode_bytes_codecs_reverse(
             BytesCodec::Zlib => {
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    decompress_zlib_exact(input, &mut out)?;
+                    fill_exactly(Codec::Zlib, input, &mut out)?;
                     out
                 } else {
                     decompress_bounded_reader(ZlibDecoder::new(input), expected_bytes)?
                 }
             }
             BytesCodec::Gzip => {
-                let mut dec = GzDecoder::new(input);
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    dec.read_exact(&mut out)
-                        .context("Zarr gzip decompression failed or truncated")?;
-                    let mut extra = [0u8; 1];
-                    ensure!(
-                        dec.read(&mut extra)
-                            .context("Zarr gzip trailing read failed")?
-                            == 0,
-                        "Zarr gzip stream produced more bytes than expected"
-                    );
+                    fill_exactly(Codec::Gzip, input, &mut out)?;
                     out
                 } else {
-                    decompress_bounded_reader(dec, expected_bytes)?
+                    decompress_bounded_reader(GzDecoder::new(input), expected_bytes)?
                 }
             }
         };
@@ -709,7 +332,7 @@ fn decode_leaf_chunk(
     if let Some(elem_size) = pipeline.byte_shuffle_elem_size {
         if elem_size > 1 {
             let mut unshuffled = vec![0u8; expected_bytes];
-            byte_unshuffle(&raw, &mut unshuffled, elem_size);
+            blosc::join_bytes(elem_size, &raw, &mut unshuffled);
             raw = unshuffled;
         }
     }
@@ -4114,16 +3737,13 @@ impl ZarrSource {
                         shard_bytes.len() * 2,
                     )?,
                     BytesCodec::Blosc => {
-                        ensure!(shard_bytes.len() >= 16, "truncated outer Blosc shard");
-                        let nb = u32::from_le_bytes([
-                            shard_bytes[4],
-                            shard_bytes[5],
-                            shard_bytes[6],
-                            shard_bytes[7],
-                        ]) as usize;
-                        ensure!(nb <= MAX_DECODED_CHUNK_BYTES, "outer Blosc shard too large");
-                        let mut out = vec![0u8; nb];
-                        blosc_decompress(&shard_bytes, &mut out)?;
+                        let bytes = blosc::size(&shard_bytes)?;
+                        ensure!(
+                            bytes <= MAX_DECODED_CHUNK_BYTES,
+                            "a shard exceeds the limit of 1 GiB"
+                        );
+                        let mut out = vec![0u8; bytes];
+                        blosc::decompress(&shard_bytes, &mut out)?;
                         out
                     }
                 };
@@ -5532,37 +5152,6 @@ mod tests {
     use flate2::{Compression, write::GzEncoder};
     use std::{io::Write, net::TcpListener, thread};
 
-    /// Real C-Blosc 1.21.5 compressed test vectors for `[f32; 64]` (`i * 1.5 - 10.0` for `i in 0..64`):
-    /// 1) `NOSPLIT` + LZ4 + byte-shuffle (`flags = 0x31`)
-    const CBLOSC_LZ4_SHUF_64F: &[u8] = &[
-        2, 1, 49, 4, 0, 1, 0, 0, 0, 1, 0, 0, 125, 0, 0, 0, 20, 0, 0, 0, 101, 0, 0, 0, 31, 0, 1, 0,
-        108, 247, 66, 32, 8, 224, 176, 128, 32, 128, 0, 0, 96, 160, 208, 0, 24, 48, 72, 96, 120,
-        136, 148, 160, 172, 184, 196, 208, 220, 232, 244, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60,
-        66, 72, 78, 84, 90, 96, 102, 108, 114, 120, 126, 130, 133, 136, 139, 142, 145, 148, 151,
-        154, 157, 160, 163, 166, 169, 193, 193, 192, 192, 192, 192, 191, 63, 64, 64, 64, 64, 65,
-        65, 65, 65, 65, 5, 0, 31, 66, 1, 0, 11, 80, 66, 66, 66, 66, 66,
-    ];
-    /// 2) `SPLIT` + LZ4 + byte-shuffle (`flags = 0x21`, 4 split sub-streams including per-stream memcpy!)
-    const CBLOSC_LZ4_SPLIT_SHUF_64F: &[u8] = &[
-        2, 1, 33, 4, 0, 1, 0, 0, 0, 1, 0, 0, 154, 0, 0, 0, 20, 0, 0, 0, 11, 0, 0, 0, 31, 0, 1, 0,
-        39, 80, 0, 0, 0, 0, 0, 11, 0, 0, 0, 31, 0, 1, 0, 39, 80, 0, 0, 0, 0, 0, 64, 0, 0, 0, 32, 8,
-        224, 176, 128, 32, 128, 0, 0, 96, 160, 208, 0, 24, 48, 72, 96, 120, 136, 148, 160, 172,
-        184, 196, 208, 220, 232, 244, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90,
-        96, 102, 108, 114, 120, 126, 130, 133, 136, 139, 142, 145, 148, 151, 154, 157, 160, 163,
-        166, 169, 32, 0, 0, 0, 247, 2, 193, 193, 192, 192, 192, 192, 191, 63, 64, 64, 64, 64, 65,
-        65, 65, 65, 65, 5, 0, 31, 66, 1, 0, 11, 80, 66, 66, 66, 66, 66,
-    ];
-    /// 3) `NOSPLIT` + LZ4 + bit-shuffle (`flags = 0x34`)
-    const CBLOSC_LZ4_BITSHUF_64F: &[u8] = &[
-        2, 1, 52, 4, 0, 1, 0, 0, 0, 1, 0, 0, 138, 0, 0, 0, 20, 0, 0, 0, 114, 0, 0, 0, 31, 0, 1, 0,
-        114, 240, 47, 168, 170, 0, 0, 0, 160, 170, 170, 102, 102, 0, 0, 168, 106, 102, 102, 74, 75,
-        2, 160, 102, 70, 75, 75, 115, 140, 8, 104, 74, 139, 115, 140, 131, 15, 45, 70, 115, 12,
-        124, 240, 3, 240, 4, 138, 131, 15, 128, 255, 3, 0, 92, 12, 252, 15, 0, 0, 252, 255, 195,
-        240, 255, 15, 195, 0, 195, 192, 0, 0, 240, 255, 255, 255, 255, 192, 0, 0, 0, 16, 0, 1, 2,
-        0, 17, 192, 6, 0, 6, 8, 0, 240, 1, 63, 255, 255, 255, 255, 255, 255, 255, 127, 0, 0, 0, 0,
-        0, 0, 0,
-    ];
-
     /// Minimal valid LZ4 block encoder (RLE match when possible + literal tail) for synthetic fixtures.
     fn encode_lz4_block(raw: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -5601,7 +5190,7 @@ mod tests {
         out
     }
 
-    /// Encode a C-Blosc v1 container with byte-shuffle + split LZ4 streams.
+    /// A chunk of Blosc with one block: LZ4, with the bytes sorted by their place in the numbers.
     fn encode_blosc_lz4_shuffled(raw: &[u8], typesize: usize) -> Vec<u8> {
         assert!(raw.len() % typesize == 0);
         let nelems = raw.len() / typesize;
@@ -5611,28 +5200,13 @@ mod tests {
                 shuffled[p * nelems + k] = raw[k * typesize + p];
             }
         }
-        let mut body = Vec::new();
-        for p in 0..typesize {
-            let plane = &shuffled[p * nelems..(p + 1) * nelems];
-            let lz4 = encode_lz4_block(plane);
-            if lz4.len() < nelems {
-                body.extend_from_slice(&(lz4.len() as u32).to_le_bytes());
-                body.extend_from_slice(&lz4);
-            } else {
-                body.extend_from_slice(&(nelems as u32).to_le_bytes());
-                body.extend_from_slice(plane);
-            }
+        let lz4 = encode_lz4_block(&shuffled);
+        let body = if lz4.len() < raw.len() { lz4 } else { shuffled };
+        // The versions, the flags (LZ4, one stream, sorted bytes) and the size of a number.
+        let mut out = vec![2, 1, 1 << 5 | 1 << 4 | 1, typesize as u8];
+        for number in [raw.len(), raw.len(), 24 + body.len(), 20, body.len()] {
+            out.extend_from_slice(&(number as u32).to_le_bytes());
         }
-        let ctbytes = 20 + body.len();
-        let mut out = Vec::with_capacity(ctbytes);
-        out.push(2); // version
-        out.push(1); // versionlz
-        out.push((1u8 << 5) | BLOSC_DOSHUFFLE); // compcode=1 (LZ4), split, byte-shuffle
-        out.push(typesize as u8);
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(ctbytes as u32).to_le_bytes());
-        out.extend_from_slice(&20u32.to_le_bytes()); // bstarts[0] = 20
         out.extend_from_slice(&body);
         out
     }
@@ -5657,23 +5231,6 @@ mod tests {
 
     fn make_spec(val: Value) -> SourceSpec {
         serde_json::from_value(val).expect("valid SourceSpec JSON")
-    }
-
-    #[test]
-    fn blosc_v1_matches_upstream_cblosc_vectors_across_split_nosplit_and_bitshuffle() {
-        let expected: Vec<u8> = (0..64)
-            .flat_map(|i| ((i as f32) * 1.5 - 10.0).to_le_bytes())
-            .collect();
-
-        for (label, payload) in [
-            ("nosplit_byteshuffle", CBLOSC_LZ4_SHUF_64F),
-            ("split_byteshuffle", CBLOSC_LZ4_SPLIT_SHUF_64F),
-            ("nosplit_bitshuffle", CBLOSC_LZ4_BITSHUF_64F),
-        ] {
-            let mut decoded = vec![0u8; expected.len()];
-            blosc_decompress(payload, &mut decoded).expect(label);
-            assert_eq!(decoded, expected, "Blosc mismatch for {label}");
-        }
     }
 
     #[test]

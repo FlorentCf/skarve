@@ -4,8 +4,8 @@ import argparse, gzip, hashlib, io, json, os, platform, re, shutil, subprocess, 
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-RUNTIME = "Ubuntu 24.04 x86-64; libgdal34t64 and gdal-data 3.8.4+dfsg-3ubuntu3; libdeflate0 1.19-1build1.1; system glibc. Linux SKV decoding directly requires libdeflate.so.0 and its per-context allocation API. No Windows/macOS execution claimed."
-RECIPE = "sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1"
+RUNTIME = "Ubuntu 24.04 x86-64; libgdal34t64 and gdal-data 3.8.4+dfsg-3ubuntu3; system glibc. No Windows/macOS execution claimed."
+RECIPE = "sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3"
 
 def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
@@ -294,7 +294,7 @@ def main():
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if ldd "$root/libexec/skarve-native" 2>&1 | grep -q 'not found'; then
-  printf '%s\\n' 'Skarve native runtime is incomplete.' 'Supported: Ubuntu 24.04 x86-64, GDAL 3.8.4, libdeflate 1.19.' '''+repr(RECIPE)+''' >&2
+  printf '%s\\n' 'Skarve native runtime is incomplete.' 'Supported: Ubuntu 24.04 x86-64, GDAL 3.8.4.' '''+repr(RECIPE)+''' >&2
   exit 1
 fi
 exec "$root/libexec/skarve-native" "$@"

@@ -6,14 +6,13 @@ interpretation metadata, and optional hierarchical tile summaries in one file.
 Querying it needs neither the original TIFF/COG nor a sidecar. The ordinary
 direct TIFF/COG path remains valid whenever preprocessing is not worthwhile.
 
-SKV builds and serves across **Linux, macOS, and Windows**. On Linux when
-`libdeflate-dev` is present at build time, SKV decodes zlib packets through
-`libdeflate` with a per-call allocator capped at 64 KiB inside the 8 MiB reader
-scratch allowance. When `libdeflate` is absent (or on macOS/Windows), Skarve
-automatically uses its built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder with identical
-checksums, lossless interpretation, and stored bytes. `access_layout.deflate_decoder`
-reports the active decoder. Cancellation is checked before and after each bounded
-native decode (at most 4 MiB output).
+SKV builds and serves across **Linux, macOS, and Windows**. It decodes zlib
+packets with `libdeflate`, which is compiled in and has a per-call allocator
+capped at 64 KiB inside the 8 MiB reader scratch allowance. Builds without the
+Cargo feature `fast-codecs` use the Rust decoder `zlib-rs` instead, with the same
+checksums and results. `access_layout.deflate_decoder` names the decoder.
+Cancellation is checked before and after each bounded decode (at most 4 MiB
+output).
 
 Known remote HTTP/HTTPS SKV sources combine registration and their 16 KiB
 bootstrap into one validated range request, and use bounded multi-leaf wave

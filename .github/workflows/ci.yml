@@ -6,25 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-env:
-  # Also run on macOS and Windows, and without GDAL. Linux runs all tests.
-  PORTABLE_PYTHON_TESTS: >-
-    tests/test_areas.py
-    tests/test_band_metadata.py
-    tests/test_columnar_output.py
-    tests/test_exact_quantiles.py
-    tests/test_forked_processes.py
-    tests/test_memory_lifetime.py
-    tests/test_nodata.py
-    tests/test_package_wheel.py
-    tests/test_partial_shards.py
-    tests/test_longitudes.py
-    tests/test_python_rasters.py
-    tests/test_reprojection.py
-    tests/test_tiff_files.py
-    tests/test_v05_capabilities.py
-    tests/test_zarr_sources.py
-    tests/test_zonal_stats.py
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -54,7 +35,7 @@ jobs:
       - name: Install declared build and test prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgdal-dev gdal-data libdeflate-dev
+          sudo apt-get install -y libgdal-dev gdal-data
           python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt -r benchmarks/requirements.txt
           npm ci --ignore-scripts --prefix bindings/node
       - name: Install optional native bridge prerequisites and verified source
@@ -71,21 +52,18 @@ jobs:
           else
             python scripts/build.py --test
           fi
-      - name: Portable SIMD zlib-rs deflate fallback check
+      - name: Tests with nothing but Rust, and the wheel without GDAL
         if: matrix.backend == 'native'
         run: |
-          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --lib skv --target-dir target/no-libdeflate
-      - name: Pure-Rust zero-C-dependency (--no-default-features) unit & wheel verification
-        if: matrix.backend == 'native'
-        run: |
-          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
+          cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
           python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal --skip-node
+      # These run everywhere, unlike the other tests in the folder.
       - name: Python tests of sources and results without GDAL
         if: matrix.backend == 'native'
         env:
           PYTHONPATH: bindings/python
           SKARVE_LIBRARY: ${{ github.workspace }}/target/no-gdal/release/libraster_engine.so
-        run: python -m pytest -q $PORTABLE_PYTHON_TESTS
+        run: python -m pytest -q '@tests/portable.txt'
       - name: HTTP transport configuration matrix
         env:
           OPTIONAL_BACKEND: ${{ matrix.backend }}
@@ -178,8 +156,8 @@ jobs:
         env:
           PYTHONPATH: bindings/python
         run: |
-          python -m pip install -r scripts/test-requirements.txt
-          python -m pytest -q $PORTABLE_PYTHON_TESTS
+          python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt
+          python -m pytest -q '@tests/portable.txt'
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -251,8 +229,8 @@ jobs:
           # These plugins belong to the GDAL of conda. The one in rasterio must not load them.
           GDAL_DRIVER_PATH: disable
         run: |
-          python -m pip install -r scripts/test-requirements.txt
-          python -m pytest -q $PORTABLE_PYTHON_TESTS
+          python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt
+          python -m pytest -q '@tests/portable.txt'
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

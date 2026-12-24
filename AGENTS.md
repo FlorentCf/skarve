@@ -13,7 +13,7 @@ Core capabilities:
 - **Statistics of any number of zones in one call (`zonal_stats`, `src/zonal.rs`)** in bounded memory on all cores, with results that depend neither on the number of threads nor on the other zones.
 - **Shared-scan batch execution (`cleave`) & zero-copy Apache Arrow C Data Interface (`src/arrow_abi.rs`)** across polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, GeoArrow WKB import, and Arrow `RecordBatch` export.
 - **Exact fractional pixel coverage** (including opt-in analytical $2\times 2$ affine pullback `allow_rotated: true` for rotated/sheared/south-up grids) with exact `i128`/compensated `f64` summation, bounded rational fallback for central moments, and IEEE-754 interval-certified exact inverted-CDF quantiles/medians for zones of any size in bounded memory ([limits](docs/NUMERICS.md#quantiles)).
-- **Optional zero-C-dependency pure-Rust build (`--no-default-features`, `SKARVE_LIBDEFLATE=0`)** with pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator reprojection (`src/proj_native.rs`) and cross-platform prebuilt wheel / standalone CLI packaging (`scripts/package_wheel.py`).
+- **Two optional features, both on by default**: `gdal`, and `fast-codecs` with the C libraries libdeflate and zstd compiled in. Without GDAL, Krüger 6th-order WGS84 ↔ UTM / WebMercator reprojection is pure Rust (`src/proj_native.rs`). Wheels and standalone CLI archives (`scripts/package_wheel.py`) are built with `fast-codecs` only.
 
 ## 2. Repository Map
 
@@ -25,7 +25,7 @@ Core capabilities:
 | `bindings/node/` | `@skarve/engine` Node.js/TypeScript package (`koffi` async FFI + `install.mjs` source/prebuilt builder) |
 | `tests/` | Rust integration tests (`tests/*.rs`) and Python test suites (`tests/test_*.py`, `tests/standalone_suite.py`) |
 | `examples/` | Self-contained Rust, Python, Node, and fixture-generation examples (zero private data) |
-| `scripts/` | Build (`build.py`), prebuilt pure-Rust wheels (`package_wheel.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
+| `scripts/` | Build (`build.py`), wheels without GDAL (`package_wheel.py`) and their check (`check_installed_wheel.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
 | `benchmarks/sota/` | Reproducible SOTA zonal-statistics benchmark suite (GitHub Actions `benchmark-sota.yml` + local; Categories A–I) |
 | `benchmarks/native-skv/` | Earlier native SKV benchmark archive (retained immutable for history) |
 | `native/exactextract/` | Opt-in pinned upstream `exactextract` 0.3.0 C++ bridge (never required for native builds) |
@@ -73,6 +73,7 @@ Key files by task:
 - **What GDAL keeps about a TIFF file in tags or files next to it**: `src/gdal_metadata.rs`, `src/xml.rs`
 - **TIFF samples of 1 to 15 bits, 16-bit floats and 64-bit integers**: `src/packed_samples.rs`
 - **Decoded chunks that several tiles share**: `src/large_chunks.rs`
+- **DEFLATE and ZSTD, with C libraries or in Rust, & Blosc**: `src/decompress.rs`, `src/blosc.rs`
 - **Rasters that the calling program reads block by block (rasterio, xarray, dask)**: `src/caller_source.rs`, `bindings/python/skarve/reader.py`
 - **Multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
 - **SKV format, multi-core SIMD writer/verifier, reader, deflate, row-groups, order-stat pruning**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
@@ -103,7 +104,7 @@ Never weaken or bypass any of these contracts when modifying Skarve:
 3. **Explicit CRS contract**: CRS mismatches fail closed by default. Polygon reprojection happens **only** when the caller explicitly passes `reproject=True` (Python) / `reproject: true` (Node/Rust) / `--reproject` (CLI) with an explicit input CRS.
 4. **Bounded resources & cooperative cancellation**: Respect `MAX_BYTES`, `TILE_BYTES`, `PLAN_BYTES`, HTTP request/download/cache budgets, and `check_cancel(cancel)?` checkpoints. Every allocation or read group must be pre-checked before allocating or issuing I/O.
 5. **Immutable source identity & fail-closed transport**: Local fingerprint checks, remote strong `ETag` + conditional `If-Match` ranges (including post-query verification under `fused_open`), and SKV checksum/generation verification must fail closed and quarantine invalidated readers. Remote boundary prefetch must never fetch unselected gap bytes or touch protected interior summary tiles.
-6. **Cross-platform portability**: Linux, macOS, and Windows must all compile and pass CI. `libdeflate` is optional and auto-detected on Linux with pure-Rust SIMD `zlib-rs` (`flate2`) fallback everywhere else (`build.rs`, `src/skv_deflate.rs`, `src/geotiff_native.rs`). Never introduce Linux-only syscalls or path assumptions without `#[cfg(...)]` handling.
+6. **Cross-platform portability**: Linux, macOS, and Windows must all compile and pass CI, with and without the features `gdal` and `fast-codecs`. Without `fast-codecs`, the Rust decoders `zlib-rs` (`flate2`) and `ruzstd` give the same results (`src/decompress.rs`, `src/skv_deflate.rs`). Never introduce Linux-only syscalls or path assumptions without `#[cfg(...)]` handling.
 7. **Standalone OSS hygiene**: Keep the repository 100% generic and free of private credentials, internal URLs, or third-party application identifiers. `scripts/audit_publication.py` must report **0 findings**.
 
 ## 4. Build, Test, and Verification Commands
@@ -111,7 +112,7 @@ Never weaken or bypass any of these contracts when modifying Skarve:
 ### Prerequisites
 - Rust toolchain pinned in `rust-toolchain.toml` (`cargo`, `rustfmt`).
 - GDAL 3.8+ development headers:
-  - Ubuntu/Debian: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` (optional `libdeflate-dev`)
+  - Ubuntu/Debian: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data`
   - macOS: `brew install gdal pkg-config` (`setup.py` and `install.mjs` auto-clamp `GDAL_VERSION=3.12.0` if Homebrew installs GDAL 3.13+; for direct `cargo` builds on GDAL 3.13+, export `GDAL_VERSION=3.12.0`)
   - Windows: conda-forge `libgdal>=3.8,<3.13` with `GDAL_HOME`, `GDAL_INCLUDE_DIR`, `GDAL_LIB_DIR`, `GDAL_VERSION`, `GDAL_DATA`, `GDAL_DRIVER_PATH`, `PROJ_DATA` set and `%GDAL_HOME%\bin` on `PATH` (see `.github/workflows/ci.yml`).
 
@@ -121,14 +122,17 @@ Never weaken or bypass any of these contracts when modifying Skarve:
 cargo fmt --all --check
 cargo test --locked
 
-# Portable pure-Rust SIMD zlib-rs deflate fallback check (no libdeflate)
-SKARVE_LIBDEFLATE=0 cargo test --locked --lib skv::
+# The same library with nothing but Rust: no GDAL, libdeflate or zstd
+cargo test --locked --no-default-features --lib
 
 # Release build (produces libraster_engine.{so,dylib,dll} + raster-engine CLI)
 cargo build --locked --release
 
 # Python tests (requires scripts/test-requirements.txt)
 PYTHONPATH=bindings/python python3 -m pytest -q tests
+
+# Those that also have to pass without GDAL, on macOS and Windows, and with installed wheels
+PYTHONPATH=bindings/python python3 -m pytest -q @tests/portable.txt
 
 # Node.js tests (after npm ci --ignore-scripts --prefix bindings/node)
 node --test bindings/node/*.test.mjs bindings/node/test.mjs

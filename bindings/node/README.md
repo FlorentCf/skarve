@@ -2,8 +2,9 @@
 
 `@skarve/engine` (`0.5.0`) is a source-built Node.js / TypeScript package for
 **Linux, macOS, and Windows** (`x64` / `arm64`, Node 20+). Installing the
-package compiles the included locked Rust core locally against your system's
-GDAL 3.8+ headers (see [prerequisites](https://github.com/FlorentCf/skarve/blob/main/docs/REGISTRY_PACKAGES.md)).
+package compiles the included Rust core on your machine, which needs Rust and a C
+compiler. If GDAL 3.8 or later is installed with its headers, the package uses it. See
+[Builds from source](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#builds-from-source).
 
 ```sh
 npm install @skarve/engine@0.5.0
@@ -41,7 +42,7 @@ try {
 ```
 
 - **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, `{ type: 'WKB', base64 }`, or raw WKB `Uint8Array`/`Buffer`.
-- **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to opt into GDAL/PROJ polygon reprojection.
+- **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to have the zone moved into the CRS of the raster.
 - **SKV snapshots**: `await source.compile('snapshot.skv')` creates a self-contained lossless snapshot with hierarchical summaries.
 - **Batching**: `for await (const page of engine.cleave(job, { maxRows: 128 }))` streams bounded multi-polygon / multi-slice pages.
 - **Typed buffers & raw windows**: `engine.bulkReduce(...)` and `source.readWindow(...)`.

@@ -408,10 +408,11 @@ Performance and promotion depend on complete cold-query evidence.
 
 ## Decoder implementation and resource contract
 
-Linux serving uses system libdeflate with the per-context allocation API,
-qualified at1.19. Other platforms retain flate2/miniz_oxide decoding. This is an
-implementation choice, not a new wire codec or required-feature bit. Encoder
-bytes, grouped layout, predictors and numerical order are unchanged.
+Builds with the Cargo feature `fast-codecs`, which is on by default, contain
+libdeflate and use its per-context allocation API. Other builds decode with flate2
+and zlib-rs. This is an implementation choice, not a new wire codec or
+required-feature bit. Encoder bytes, grouped layout, predictors and numerical order
+are unchanged.
 
 Each native decoder context has a separate, thread-scoped allocator with an
 aggregate65,536-byte ceiling including aligned allocation headers. No global
@@ -437,5 +438,3 @@ still satisfy all SKV checksum, size, wrapper and logical validation contracts.
 The reviewed primary sources are the [v1.19 C API](https://github.com/ebiggers/libdeflate/blob/v1.19/libdeflate.h),
 [context allocation and decoding](https://github.com/ebiggers/libdeflate/blob/v1.19/lib/deflate_decompress.c),
 and [zlib wrapper checks](https://github.com/ebiggers/libdeflate/blob/v1.19/lib/zlib_decompress.c).
-The qualified Linux soname and package are explicit installation dependencies;
-there is no silent Linux fallback when that runtime is absent.

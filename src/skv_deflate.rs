@@ -1,15 +1,15 @@
-//! Bounded system libdeflate decoding for existing SKV zlib packets.
-//! Reviewed API: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.19/libdeflate.h
-//! Allocation: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.19/lib/deflate_decompress.c
-//! Zlib checks: https://raw.githubusercontent.com/ebiggers/libdeflate/v1.19/lib/zlib_decompress.c
-//! No upstream implementation is copied. Encoder and SKV bytes remain unchanged.
-#![cfg(all(target_os = "linux", skarve_has_libdeflate))]
+//! Zlib packets of SKV files, decoded by libdeflate with a bound on its memory.
+#![cfg(feature = "fast-codecs")]
 use crate::model::check_cancel;
 use anyhow::{Context, Result, ensure};
+use libdeflate_sys::{
+    libdeflate_alloc_decompressor_ex, libdeflate_decompressor, libdeflate_free_decompressor,
+    libdeflate_options as Options, libdeflate_zlib_decompress_ex,
+};
 use std::{
     alloc::{Layout, alloc, dealloc},
     cell::Cell,
-    ffi::{c_int, c_void},
+    ffi::c_void,
     marker::PhantomData,
     ptr::{self, NonNull},
     rc::Rc,
@@ -18,30 +18,6 @@ use std::{
 
 pub(super) const CONTEXT_BOUND: usize = 64 << 10;
 const MAX_BLOCK: usize = 4 << 20;
-
-#[repr(C)]
-struct Options {
-    sizeof_options: usize,
-    malloc_func: Option<unsafe extern "C" fn(usize) -> *mut c_void>,
-    free_func: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-// GNU/Linux can link the installed runtime soname without a development symlink.
-// The qualified Linux runtime requires the per-context v1.19 API symbols.
-#[link(name = "libdeflate.so.0", kind = "dylib", modifiers = "+verbatim")]
-unsafe extern "C" {
-    fn libdeflate_alloc_decompressor_ex(options: *const Options) -> *mut c_void;
-    fn libdeflate_free_decompressor(decompressor: *mut c_void);
-    fn libdeflate_zlib_decompress_ex(
-        decompressor: *mut c_void,
-        input: *const c_void,
-        input_bytes: usize,
-        output: *mut c_void,
-        output_bytes: usize,
-        actual_input: *mut usize,
-        actual_output: *mut usize,
-    ) -> c_int;
-}
 
 #[derive(Clone, Copy)]
 struct State {
@@ -200,7 +176,7 @@ impl Drop for BudgetScope {
     }
 }
 struct Decompressor {
-    pointer: NonNull<c_void>,
+    pointer: NonNull<libdeflate_decompressor>,
     _same_thread: PhantomData<Rc<()>>,
 }
 impl Drop for Decompressor {
@@ -369,7 +345,7 @@ mod tests {
             assert_eq!((input[2] >> 1) & 3, block_type);
             let cancel = AtomicBool::new(false);
             assert_eq!(
-                super::super::decode_miniz(&input, raw.len(), &cancel).unwrap(),
+                super::super::decode_in_rust(&input, raw.len(), &cancel).unwrap(),
                 raw
             );
             assert_eq!(decode_zlib(&input, raw.len(), &cancel).unwrap().bytes, raw);

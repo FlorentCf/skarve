@@ -4,7 +4,7 @@
 mod boundary_prefetch;
 #[path = "skv_group.rs"]
 mod group;
-#[cfg(all(target_os = "linux", skarve_has_libdeflate))]
+#[cfg(feature = "fast-codecs")]
 #[path = "skv_deflate.rs"]
 mod native_deflate;
 #[path = "skv_native.rs"]
@@ -471,26 +471,26 @@ fn decode_report_into(
         return Ok(0);
     }
     ensure!(codec == 1, "unsupported SKV codec");
-    #[cfg(all(target_os = "linux", skarve_has_libdeflate))]
+    #[cfg(feature = "fast-codecs")]
     {
         native_deflate::decode_zlib_into(input, expected, output, cancel)
     }
-    #[cfg(not(all(target_os = "linux", skarve_has_libdeflate)))]
+    #[cfg(not(feature = "fast-codecs"))]
     {
-        decode_miniz_into(input, expected, output, cancel)?;
+        decode_in_rust_into(input, expected, output, cancel)?;
         Ok(0)
     }
 }
-// Retain the existing decoder for other platforms and a differential test control.
+// To compare the decoders with each other in tests.
 #[cfg(test)]
 #[allow(dead_code)]
-fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
+fn decode_in_rust(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut output = Vec::new();
-    decode_miniz_into(input, expected, &mut output, cancel)?;
+    decode_in_rust_into(input, expected, &mut output, cancel)?;
     Ok(output)
 }
-#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
-fn decode_miniz_into(
+#[cfg(any(not(feature = "fast-codecs"), test))]
+fn decode_in_rust_into(
     input: &[u8],
     expected: usize,
     output: &mut Vec<u8>,
@@ -582,7 +582,7 @@ thread_local! {
     static TL_DELTA_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static TL_SKV_IO_SCRATCH: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     static TL_ZLIB_COMPRESS: RefCell<Option<(u32, flate2::Compress)>> = const { RefCell::new(None) };
-    #[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
+    #[cfg(any(not(feature = "fast-codecs"), test))]
     static TL_ZLIB_DECOMPRESS: RefCell<flate2::Decompress> = RefCell::new(flate2::Decompress::new(true));
 }
 
@@ -2266,8 +2266,8 @@ impl WindowSource for SkvSource {
         "chunk_edge":self.header.chunk_edge,"band_group":self.header.band_group,"payload_layout":self.header.payload_layout,
         "maximum_group_bytes":if self.header.grouped(){Some(group::MAX_BYTES)}else{None},
         "codec":self.header.codec,"predictor":self.header.predictor,
-        "deflate_decoder":if cfg!(all(target_os="linux", skarve_has_libdeflate)){"system_libdeflate"}else{"miniz_oxide"},
-        "libdeflate_context_bound_bytes":if cfg!(all(target_os="linux", skarve_has_libdeflate)){65_536}else{0},
+        "deflate_decoder":if cfg!(feature="fast-codecs"){"libdeflate"}else{"zlib-rs"},
+        "libdeflate_context_bound_bytes":if cfg!(feature="fast-codecs"){65_536}else{0},
         "source_overview":self.raw_metadata.source_overview,"max_read_bands":self.max_read_bands(),
         "summaries_available":self.summaries,"boundary_read_ahead_enabled":self.boundary_prefetch_enabled(),"self_contained":true,"summary_disabled_reason":self.header.summary_disabled_reason})
     }

@@ -23,9 +23,8 @@ class EngineError(RuntimeError):
     pass
 
 
-RUNTIME_HELP = ("Skarve requires the native library and a compatible GDAL 3.8+ runtime "
-                "(e.g., libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows). "
-                "The Skarve core can be built from source with Rust and GDAL development files.")
+RUNTIME_HELP = ("If it was built with GDAL, it also needs GDAL 3.8 or later at run time (libgdal on Linux, "
+                "`brew install gdal` on macOS, or the DLLs of GDAL on PATH on Windows).")
 
 
 def _native_library_name():

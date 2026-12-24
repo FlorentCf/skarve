@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Build zero-C-dependency pure-Rust Python wheels, Node prebuilts, and standalone CLI archives.
+"""Build Python wheels, Node packages and command-line archives that need nothing else.
 
-Builds Skarve with `--no-default-features` and `SKARVE_LIBDEFLATE=0`, producing
-100% permissive (Apache-2.0 / MIT / BSD / Unicode-3.0) self-contained binaries
-with zero `libgdal`, `libproj`, `libgeos`, `libdeflate`, or GPL/LGPL linkage.
-Never uploads to any external registry.
+They work without GDAL, PROJ and GEOS, and contain no code under the GPL or LGPL. libdeflate and
+zstd are compiled in. Never uploads to any external registry.
+
+The wheel names the oldest system that its binaries run on, as they say it themselves.
+On Linux, that is the glibc of this machine, unless `--target` asks for an older one:
+
+    pip install -r scripts/wheel-requirements.txt
+    python scripts/package_wheel.py --target x86_64-unknown-linux-gnu.2.17 --output-dir dist
 """
 from __future__ import annotations
 
@@ -26,6 +30,10 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# No GDAL, but the fast decoders for DEFLATE and ZSTD, which are C libraries.
+FEATURES = ("--no-default-features", "--features", "fast-codecs")
+COMPILED_IN = ["libdeflate (MIT)", "zstd (BSD-3-Clause)"]
 
 FORBIDDEN_LINK_PATTERNS = (
     "gdal",
@@ -103,45 +111,102 @@ def pe_imports(binary: Path) -> list[str]:
     return names
 
 
-def inspect_dynamic_links(binary: Path) -> list[str]:
-    """Return linked shared-library names and assert zero GDAL/PROJ/GEOS/libdeflate linkage."""
-    linked: list[str] = []
-    if sys.platform.startswith("linux"):
-        out = run_capture(["ldd", str(binary)])
-        for line in out.splitlines():
-            if "not found" in line:
-                raise RuntimeError(f"Missing dynamic library in {binary.name}: {line.strip()}")
-            m = re.search(r"^\s*(\S+)", line)
-            if m:
-                linked.append(m.group(1))
-    elif sys.platform == "darwin":
-        out = run_capture(["otool", "-L", str(binary)])
-        for line in out.splitlines()[1:]:
-            part = line.strip().split(" (", 1)[0].strip()
-            if part and Path(part).name != binary.name:
-                linked.append(part)
-    elif sys.platform == "win32":
-        linked = pe_imports(binary)
-    if not linked:
-        raise RuntimeError(f"Found no linked libraries in {binary.name}, so the check proves nothing")
+def elf_libraries(binary: Path) -> list[str]:
+    """Names of the libraries that a Linux binary needs. A static one needs none."""
+    dynamic = run_capture(["readelf", "--dynamic", "--wide", str(binary)])
+    return re.findall(r"\(NEEDED\).*\[(.+)\]", dynamic)
 
+
+def linked_libraries(binary: Path) -> list[str]:
+    """Names of the shared libraries that a binary asks its system for."""
+    if sys.platform == "win32":
+        return pe_imports(binary)
+    if sys.platform == "darwin":
+        lines = run_capture(["otool", "-L", str(binary)]).splitlines()[1:]
+        names = [line.strip().split(" (", 1)[0] for line in lines]
+        # A library also names itself.
+        return [name for name in names if name and Path(name).name != binary.name]
+    return elf_libraries(binary)
+
+
+def is_everywhere(library: str) -> bool:
+    """Whether each system of this kind has the library, also a fresh one."""
+    if sys.platform == "win32":
+        # Visual C++ has to be installed for these.
+        return not library.lower().startswith(("vcruntime", "msvcp", "concrt", "vcomp"))
+    if sys.platform == "darwin":
+        return library.startswith(("/usr/lib/", "/System/"))
+    # See https://peps.python.org/pep-0600. The last two are the names of musl.
+    common = r"lib(c|m|rt)\.so\.6|lib(dl|util)\.so\.2|lib(rt|pthread|gcc_s)\.so\.[01]|ld-linux.*"
+    return re.fullmatch(rf"{common}|libc\.so|libc\.musl-.*", library) is not None
+
+
+def inspect_dynamic_links(binary: Path, may_be_static: bool = False) -> list[str]:
+    """The names of the linked libraries. Each of them has to be on every system of this kind."""
+    linked = linked_libraries(binary)
+    if not linked and not may_be_static:
+        raise RuntimeError(f"Found no linked libraries in {binary.name}, so the check proves nothing")
     for entry in linked:
         lower = Path(entry).name.lower()
         for forbidden in FORBIDDEN_LINK_PATTERNS:
             if forbidden in lower:
                 raise RuntimeError(
-                    f"Pure-Rust binary {binary.name} unexpectedly linked against '{entry}' (matched '{forbidden}')"
+                    f"{binary.name} unexpectedly linked against '{entry}' (matched '{forbidden}')"
                 )
+    foreign = [name for name in linked if not is_everywhere(name)]
+    if foreign:
+        raise RuntimeError(f"Not every system has {', '.join(foreign)}, which {binary.name} needs")
     return linked
 
 
+def linux_platform(*binaries: Path) -> str:
+    """The wheel platform for Linux binaries, by the newest version of glibc that they need."""
+    archs = {struct.unpack_from("<H", binary.read_bytes()[:20], 18)[0] for binary in binaries}
+    arch = {62: "x86_64", 183: "aarch64"}[archs.pop()]
+    if archs:
+        raise RuntimeError("The binaries are not for one kind of processor")
+    if any(re.match(r"libc\.(so$|musl)", name) for binary in binaries for name in elf_libraries(binary)):
+        return f"musllinux_1_2_{arch}"
+    symbols = "".join(run_capture(["readelf", "--version-info", "--wide", str(b)]) for b in binaries)
+    versions = re.findall(r"\bGLIBC_(\d+)\.(\d+)", symbols)
+    # pip knows no tag for glibc before 2.17 on most processors.
+    major, minor = max([(2, 17), *((int(major), int(minor)) for major, minor in versions)])
+    return f"manylinux_{major}_{minor}_{arch}"
+
+
+def mac_platform(*binaries: Path) -> str:
+    """The wheel platform for macOS binaries, by the oldest version that they say they run on."""
+    versions, archs = [], set()
+    for binary in binaries:
+        commands = run_capture(["otool", "-l", str(binary)])
+        # `LC_BUILD_VERSION` has `minos`, and `LC_VERSION_MIN_MACOSX` of older linkers `version`.
+        found = re.findall(r"^\s*minos (\d+)\.(\d+)", commands, re.MULTILINE)
+        found += re.findall(r"LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version (\d+)\.(\d+)", commands)
+        versions += [(int(major), int(minor)) for major, minor in found]
+        archs |= set(run_capture(["lipo", "-archs", str(binary)]).split())
+    if not versions or len(archs) != 1:
+        raise RuntimeError("The binaries do not say for which macOS or for which processor they are")
+    major, minor = max(versions)
+    # From macOS 11 on, only the first number counts.
+    return f"macosx_{major}_{0 if major >= 11 else minor}_{archs.pop()}"
+
+
+def find_wheel_platform(*binaries: Path) -> str:
+    """The platform tag of a wheel with these binaries, for the oldest system that can load all of them."""
+    if sys.platform.startswith("linux"):
+        return linux_platform(*binaries)
+    if sys.platform == "darwin":
+        return mac_platform(*binaries)
+    return sysconfig.get_platform().replace("-", "_").replace(".", "_")
+
+
 def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
-    """Verify `--no-default-features` Cargo graph against third_party/DEPENDENCIES.json and copy notices."""
+    """Verify the Cargo graph of the build against third_party/DEPENDENCIES.json and copy notices."""
     notices_dest.mkdir(parents=True, exist_ok=True)
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     meta = json.loads(
         run_capture(
-            [cargo, "metadata", "--locked", "--no-default-features", "--format-version=1"]
+            [cargo, "metadata", "--locked", *FEATURES, "--format-version=1"]
         )
     )
     reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
@@ -174,7 +239,7 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
             continue
         name, version, lic = pkg["name"], pkg["version"], pkg.get("license") or ""
         if name in ("gdal", "gdal-sys"):
-            raise RuntimeError(f"Pure-Rust --no-default-features graph must not resolve {name}")
+            raise RuntimeError(f"A build without GDAL must not resolve {name}")
         or_branches = [b.strip() for b in re.split(r"\s+OR\s+", lic) if b.strip()]
         has_permissive_branch = bool(or_branches) and any(
             not any(copyleft in branch.upper() for copyleft in ("GPL", "LGPL", "AGPL"))
@@ -242,11 +307,25 @@ def main() -> None:
         help="Optional Cargo target directory for caching incremental release builds",
     )
     parser.add_argument(
+        "--target",
+        default=None,
+        metavar="TRIPLE",
+        help="Linux to build for with cargo-zigbuild, such as x86_64-unknown-linux-gnu.2.17 for "
+        "glibc 2.17 or later, or x86_64-unknown-linux-musl (default: this machine)",
+    )
+    parser.add_argument(
         "--skip-node",
         action="store_true",
         help="Skip building the prebuilt Node.js tarball",
     )
     args = parser.parse_args()
+    machine = platform.machine().lower()
+    musl = False
+    if args.target:
+        parts = re.fullmatch(r"(x86_64|aarch64)-unknown-linux-(gnu|musl)(\.\d+\.\d+)?", args.target)
+        if not parts or not sys.platform.startswith("linux"):
+            parser.error("--target names a Linux to build for on Linux")
+        machine, musl = parts[1], parts[2] == "musl"
 
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -267,18 +346,24 @@ def main() -> None:
         cargo_target = args.target_dir.resolve() if args.target_dir else (work / "cargo-target")
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(cargo_target)
-        env["SKARVE_LIBDEFLATE"] = "0"
         env.setdefault("CARGO_BUILD_JOBS", "2")
-        remap = f"--remap-path-prefix={ROOT}=skarve"
-        env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
+        flags = [env.get("RUSTFLAGS", ""), f"--remap-path-prefix={ROOT}=skarve"]
+        if sys.platform == "win32":
+            # Windows itself does not have the runtime library of Visual C++.
+            flags.append("-Ctarget-feature=+crt-static")
+        elif musl:
+            # Without this, Rust makes no shared libraries for musl.
+            flags.append("-Ctarget-feature=-crt-static")
+        env["RUSTFLAGS"] = " ".join(flags).strip()
 
+        build = ["build"] if args.target is None else ["zigbuild", "--target", args.target]
         subprocess.run(
             [
                 cargo,
-                "build",
+                *build,
                 "--locked",
                 "--release",
-                "--no-default-features",
+                *FEATURES,
                 "-j",
                 env["CARGO_BUILD_JOBS"],
             ],
@@ -287,26 +372,29 @@ def main() -> None:
             check=True,
         )
 
-        built_lib = cargo_target / "release" / lib_name
-        built_bin = cargo_target / "release" / built_bin_name
+        folder = "" if args.target is None else re.sub(r"\.\d+\.\d+$", "", args.target)
+        built_lib = cargo_target / folder / "release" / lib_name
+        built_bin = cargo_target / folder / "release" / built_bin_name
         if not built_lib.is_file() or not built_bin.is_file():
-            raise RuntimeError("Cargo build did not produce pure-Rust library and CLI binary")
+            raise RuntimeError("Cargo build did not produce the library and CLI binary")
 
         lib_links = inspect_dynamic_links(built_lib)
-        bin_links = inspect_dynamic_links(built_bin)
+        # Programs for musl contain it.
+        bin_links = inspect_dynamic_links(built_bin, may_be_static=musl)
+        wheel_platform = find_wheel_platform(built_lib, built_bin)
 
-        ver_out = run_capture([str(built_bin), "--version"]).strip()
-        if not ver_out.startswith(f"skarve {version} "):
-            raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
+        if not musl and machine == platform.machine().lower():
+            ver_out = run_capture([str(built_bin), "--version"]).strip()
+            if not ver_out.startswith(f"skarve {version} "):
+                raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
 
         notices_staging = work / "notices"
         rust_notices = collect_verified_rust_notices(notices_staging)
         notice_manifest = {
-            "schema": "skarve_pure_rust_binary_notices_v1",
+            "schema": "skarve_binary_notices_v1",
             "version": version,
-            "features": [],
             "gdal_linked": False,
-            "libdeflate_linked": False,
+            "compiled_in": COMPILED_IN,
             "gpl_lgpl_dependencies": 0,
             "library_dynamic_links": lib_links,
             "cli_dynamic_links": bin_links,
@@ -336,7 +424,15 @@ def main() -> None:
         )
 
         subprocess.run(
-            [sys.executable, "setup.py", "bdist_wheel", "--dist-dir", str(output)],
+            [
+                sys.executable,
+                "setup.py",
+                "bdist_wheel",
+                "--dist-dir",
+                str(output),
+                "--plat-name",
+                wheel_platform,
+            ],
             cwd=py_stage,
             check=True,
         )
@@ -344,8 +440,7 @@ def main() -> None:
         # 2. Build standalone CLI + C-ABI archive
         plat_os = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(
             sys.platform, sys.platform
-        )
-        machine = platform.machine().lower()
+        ) + ("-musl" if musl else "")
         arch = {"amd64": "x86_64", "x86_64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}.get(
             machine, machine
         )
@@ -405,6 +500,8 @@ def main() -> None:
             node_pkg.pop("bundledDependencies", None)
             node_pkg["os"] = [node_plat]
             node_pkg["cpu"] = [node_arch]
+            if node_plat == "linux":
+                node_pkg["libc"] = ["musl" if musl else "glibc"]
             node_pkg["files"] = [
                 "index.mjs",
                 "bulk.mjs",
@@ -430,10 +527,8 @@ def main() -> None:
             )
             packed = list(pack_dir.glob("*.tgz"))
             if len(packed) == 1:
-                shutil.copy2(
-                    packed[0],
-                    output / f"skarve-engine-prebuilt-{version}-{node_plat}-{node_arch}.tgz",
-                )
+                node_system = f"{node_plat}{'-musl' if musl else ''}-{node_arch}"
+                shutil.copy2(packed[0], output / f"skarve-engine-prebuilt-{version}-{node_system}.tgz")
 
     artifacts = sorted(
         p
@@ -444,8 +539,9 @@ def main() -> None:
         "schema": "skarve_prebuilt_artifacts_v1",
         "version": version,
         "platform": sysconfig.get_platform(),
+        "wheel_platform": wheel_platform,
         "gdal_linked": False,
-        "libdeflate_linked": False,
+        "compiled_in": COMPILED_IN,
         "gpl_lgpl_dependencies": 0,
         "library_dynamic_links": lib_links,
         "artifacts": [
