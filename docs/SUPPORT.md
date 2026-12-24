@@ -1,18 +1,18 @@
 # Support and execution limits
 
-Skarve builds and runs on Linux, macOS, and Windows with GDAL 3.8+. Release
-artifact manifests record the actual linked runtime and hashes. Python uses
-ctypes; Node uses Koffi. GDAL remains an external prerequisite; Linux builds
-optionally accelerate deflate via `libdeflate` and fall back cleanly to
-pure-Rust SIMD `zlib-rs` (`flate2`) elsewhere.
+Skarve builds and runs on Linux, macOS, and Windows, with GDAL 3.8+ or without
+GDAL. Release artifact manifests record the actual linked runtime and hashes.
+Python uses ctypes; Node uses Koffi. Linux builds optionally accelerate deflate
+via `libdeflate` and fall back cleanly to pure-Rust SIMD `zlib-rs` (`flate2`)
+elsewhere.
 
 | Area | Supported contract | Explicit boundary |
 |---|---|---|
 | Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or WKB/EWKB) with any number of parts and holes. See [Polygons](polygons.md) | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation, resampling, or antimeridian/polar handling |
 | Geographic domain | Validated EPSG:4326 inputs within longitude −180…180 and latitude −85…85 | No arbitrary global spherical or wrapping query |
 | Coordinates | Finite, bounded native-cell coordinates | Absolute native-cell coordinate limit 10⁹ |
-| Source values | Integer file types through 32 bits and float32/64; masks, raw NoData, scale/offset | File int64/uint64 and complex values rejected; valid normalized values must be finite |
-| Readers | Source-format-independent `WindowSource`; local GDAL windows; bounded HTTP range access | Local GeoTIFF and NetCDF date cases exercised; COG is the principal qualified remote case, not a required computational format; not every GDAL driver/codec is qualified |
+| Source values | Integers of 1–64 bits and floats of 16–64 bits; masks, raw NoData, scale/offset | 64-bit integers must be exact in a 64-bit float; complex values rejected; valid normalized values must be finite |
+| Readers | Source-format-independent `WindowSource`; [TIFF files](sources-and-caching.md#tiff-files), Zarr, SKV and arrays without GDAL; bounded HTTP range access | NetCDF and some TIFF compressions need a build with GDAL; not every GDAL driver/codec is qualified |
 | Preparation | Optional original-source summaries and explicit normalized value representation | No universal conversion; original source supplies boundary values; insufficient summaries fall back to raw data |
 | Batch | Shared tile-driven many-polygon/many-slice execution, lazy compatible readers, bounded result pages | Aligned grids and explicit budgets; one internal worker; no unbounded dense geometry matrix |
 | Optional exactextract | Pinned C++ fractional backend over Skarve-normalized source windows | Exactly equal source grids/CRS; five common statistics; finite complete-job typed staging before pages; no resume/derived expressions/native index |

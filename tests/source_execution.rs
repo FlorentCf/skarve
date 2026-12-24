@@ -4,7 +4,7 @@ use gdal::{
     spatial_ref::SpatialRef,
 };
 use raster_engine::{
-    io::open_source,
+    io::{open_source, open_source_with_gdal},
     persistent::{self, BoundarySource, PersistedIndex},
     source::SourceSpec,
 };
@@ -587,7 +587,7 @@ fn physical_chunk_cache_retains_one_footprint_and_releases_at_window_boundary() 
     ds.flush_cache().unwrap();
     drop(ds);
     let cancel = AtomicBool::new(false);
-    let source = open_source(&spec(json!({"location":path})), &cancel).unwrap();
+    let source = open_source_with_gdal(&spec(json!({"location":path})), &cancel).unwrap();
     let bound = source.read_buffer_bound(512, 512, &[1, 0]).unwrap();
     assert!(bound < 32 * 1024 * 1024);
     assert!(

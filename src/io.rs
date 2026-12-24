@@ -40,6 +40,9 @@ mod source_adapter;
 #[cfg(feature = "gdal")]
 #[path = "source_vsi.rs"]
 mod source_vsi;
+#[cfg(feature = "gdal")]
+#[doc(hidden)]
+pub use source_adapter::open_source_with_gdal;
 pub use source_adapter::{open_shared_source, open_source, open_source_for_compile};
 
 pub(crate) const HTTP_SCRATCH_BYTES: usize = 65_536;
@@ -1641,7 +1644,7 @@ pub fn open_remote_window_cancellable(
     let id = source.source_id.clone();
     let native =
         geotiff_native::NativeGeoTiff::try_open_remote(&spec, source, &id, 0, 0.0, 0, 0, &cancel)?
-            .map_err(|_| anyhow!("remote GeoTIFF requires the 'gdal' feature"))?;
+            .map_err(|_| anyhow!("cannot open the raster"))?;
     let indices: Vec<usize> = (0..native.metadata().bands.len()).collect();
     ensure!(indices.len() <= 20, "raster must have 1..20 aligned bands");
     let (raster, _) = native
@@ -1766,9 +1769,8 @@ fn metadata_selected_with_crs_limit_rot(
 ) -> Result<RasterMetadata> {
     let (width, height) = dataset.raster_size();
     ensure!(width > 0 && height > 0, "raster dimensions must be nonzero");
-    let transform = dataset
-        .geo_transform()
-        .context("raster needs an affine geotransform")?;
+    let transform = dataset.geo_transform().ok();
+    let transform = transform.context(crate::source::MISSING_POSITION)?;
     ensure!(
         transform.iter().all(|v| v.is_finite()),
         "nonfinite raster transform"
@@ -1991,7 +1993,7 @@ impl LocalSource {
         let native = geotiff_native::NativeGeoTiff::try_open_local(
             &spec, &canonical, &signature, &signature, 0, 0.0, 0, &cancel,
         )?
-        .ok_or_else(|| anyhow!("cannot open GeoTIFF without 'gdal' feature"))?;
+        .context("cannot open the raster")?;
         ensure!(
             native.metadata().bands.len() <= 20,
             "raster must have 1..20 aligned bands"

@@ -130,10 +130,37 @@ pub(crate) fn crs_name(crs: &gdal::spatial_ref::SpatialRef) -> Result<Option<Str
     Ok(Some(crs.authority().or_else(|_| crs.to_wkt())?))
 }
 
-/// The CRS of a GeoTIFF with these keys, if the caller says that it is `explicit`. Returns `None`
-/// if the CRS may still be somewhere else than in the file.
-pub(crate) fn find_crs(keys: Option<&GeoKeys>, explicit: Option<&str>) -> Result<Option<String>> {
-    let mut found = keys.and_then(GeoKeys::code);
+/// The name of a CRS that a file next to a raster has as WKT or code.
+fn noted_name(text: &str) -> Option<String> {
+    let start = text.split(['[', ':']).next()?;
+    let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    // GDAL would take other texts for the name of a file or an address on the internet.
+    if start.len() == text.len() || !start.bytes().all(is_name) || text.contains("://") {
+        return None;
+    }
+    #[cfg(feature = "gdal")]
+    {
+        let crs = gdal::spatial_ref::SpatialRef::from_definition(text).ok()?;
+        crs_name(&crs).ok()?
+    }
+    #[cfg(not(feature = "gdal"))]
+    {
+        let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
+        let name = crate::proj_native::canonical_crs(text).unwrap_or_else(|| text.to_owned());
+        Some(name).filter(|_| !is_local)
+    }
+}
+
+/// The CRS of a GeoTIFF with these keys, if a file next to it has `noted` another one, and the
+/// caller says that it is `explicit`. Returns `None` if the CRS may still be somewhere else.
+pub(crate) fn find_crs(
+    noted: Option<&str>,
+    keys: Option<&GeoKeys>,
+    explicit: Option<&str>,
+) -> Result<Option<String>> {
+    let mut found = noted.and_then(noted_name);
+    let keys = keys.filter(|_| found.is_none());
+    found = found.or_else(|| keys.and_then(GeoKeys::code));
     #[cfg(feature = "gdal")]
     if let (None, Some(keys)) = (&found, keys) {
         found = keys.describe()?;
@@ -216,7 +243,8 @@ mod tests {
     fn a_code_is_read_from_the_keys() {
         let utm = keys(&[[1024, 0, 1, 1], [1025, 0, 1, 2], [3072, 0, 1, 32631]]);
         let nad83 = keys(&[[1024, 0, 1, 2], [2048, 0, 1, 4269]]);
-        let find = |keys: &GeoKeys, explicit| find_crs(Some(keys), explicit).map(Option::unwrap);
+        let find =
+            |keys: &GeoKeys, explicit| find_crs(None, Some(keys), explicit).map(Option::unwrap);
         assert_eq!(find(&utm, None).unwrap(), "EPSG:32631");
         assert_eq!(find(&nad83, None).unwrap(), "EPSG:4269");
         assert_eq!(utm.is_point(), Some(true));
@@ -242,11 +270,15 @@ mod tests {
     #[test]
     fn a_raster_without_a_crs_can_be_given_one() {
         for keys in [None, Some(keys(&[[1024, 0, 1, 32767]]))] {
-            let find = |explicit| find_crs(keys.as_ref(), Some(explicit)).unwrap().unwrap();
+            let find = |explicit| {
+                find_crs(None, keys.as_ref(), Some(explicit))
+                    .unwrap()
+                    .unwrap()
+            };
             assert_eq!(find("EPSG:32631"), "EPSG:32631");
             assert_eq!(find(LOCAL_CRS), LOCAL_CRS);
             // With GDAL the CRS may still be in another file.
-            match find_crs(keys.as_ref(), None) {
+            match find_crs(None, keys.as_ref(), None) {
                 Ok(found) => assert!(cfg!(feature = "gdal") && found.is_none()),
                 Err(error) => assert!(error.to_string().contains("does not say its CRS")),
             }

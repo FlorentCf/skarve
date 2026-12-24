@@ -18,6 +18,36 @@ Source registration returns identity, metadata and access-layout diagnostics;
 the operation. Index handles remain tied to their verified source and build ID.
 Do not suppress these checks to keep a retained cache warm.
 
+## TIFF files
+
+Skarve reads GeoTIFF, BigTIFF and COG files itself, on disk and over HTTP. It reads
+
+- integers of 1 to 16, 32 and 64 bits and floats of 16, 32 and 64 bits;
+- uncompressed files, and Deflate, LZW, ZSTD and PackBits with any predictor;
+- tiles or strips, any byte order, and bands stored one after the other or mixed;
+- NoData, scale, offset, unit and description of each band;
+- masks inside the file, masks in a file `.msk`, and alpha bands;
+- overviews inside the file, if the source specification asks for one;
+- what GDAL and QGIS keep in a file `.aux.xml` next to the raster, and world files.
+
+Files next to the raster are only used if it is on disk.
+
+Everything else needs a build with GDAL, which then reads such a file more slowly:
+JPEG, LERC, WebP and other compressions, complex numbers, positions given by control
+points, and masks that differ between the bands. A build without GDAL names what it
+cannot read. `source.inspect()["diagnostics"]["reader"]` is `skarve_native_geotiff` if
+GDAL is not involved, and `sk.call({"op": "backends"})["gdal"]` tells whether a build
+has it.
+
+Which pixels are missing is decided as in GDAL, with a few differences:
+
+- A NoData value is compared as the file stores it, also for 16-bit floats and for
+  64-bit integers too long for a float.
+- 64-bit integers must be exact in a 64-bit float, which holds up to 2⁵³. Others stop
+  the query with an error, unless they are missing.
+- If the raster has a mask but the chosen overview has none, opening it fails. GDAL
+  would take all of its pixels as valid.
+
 ## Zarr stores
 
 **Position.** The transform comes from the `GeoTransform` or `proj:transform`

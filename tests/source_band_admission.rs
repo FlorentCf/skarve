@@ -369,7 +369,7 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
         assert_eq!(row["max"].as_f64().unwrap(), (band + 1) as f64);
     }
 
-    // 2. A 40-band GeoTIFF routed through GDAL SourceAdapter (with band scale/unit metadata)
+    // 2. A 40-band GeoTIFF routed through GDAL SourceAdapter
     //    must still adaptively split band groups cleanly when 20 bands exceed READ_LIMIT.
     let gdal_path = directory.path().join("forty_band_scaled.tif");
     let mut gdal_ds = DriverManager::get_driver_by_name("GTiff")
@@ -395,7 +395,8 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
     gdal_ds.flush_cache().unwrap();
     drop(gdal_ds);
     let gdal_spec: SourceSpec = serde_json::from_value(json!({"location":gdal_path})).unwrap();
-    let source = raster_engine::io::open_source(&gdal_spec, &AtomicBool::new(false)).unwrap();
+    let source =
+        raster_engine::io::open_source_with_gdal(&gdal_spec, &AtomicBool::new(false)).unwrap();
     assert!(
         source
             .read_buffer_bound(256, 256, &(0..20).collect::<Vec<_>>())

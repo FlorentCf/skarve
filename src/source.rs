@@ -820,6 +820,7 @@ pub const MAX_BANDS: usize = 65_535;
 
 /// CRS of coordinates that belong to no known place on Earth. It equals only itself.
 pub(crate) const LOCAL_CRS: &str = "LOCAL";
+pub(crate) const MISSING_POSITION: &str = "the raster does not say where its pixels are";
 pub(crate) const MISSING_CRS: &str =
     "the raster does not say its CRS; pass it as `crs` in the source specification";
 

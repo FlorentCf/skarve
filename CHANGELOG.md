@@ -72,7 +72,7 @@ A new engine works behind it (`src/zonal.rs`):
 - **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take about 4 s on 4 cores, starting from a GeoDataFrame. `cleave` stopped with an error above about 20,000 zones.
 - **Bounded memory**: the engine reads one group of blocks after the other, whatever the size of the raster. Large zones are divided between the cores.
 - **The same digits every time**: neither the number of threads nor the other zones change a result.
-- **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use.
+- **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use. In all queries, a fraction such as `0.1` now counts as exactly a tenth and not as the nearest binary number, which could give the next higher value.
 - **Many bands**: up to 65,535 instead of 64, in files with any order of the bands.
 - **Any layout**: TIFF files with compressed strips or blocks up to 1 GiB instead of 64 MB.
 - **More missing values**: `nodata` names values that the file does not.
@@ -84,6 +84,17 @@ Coordinate systems, for all queries:
 - Two definitions of one CRS count as equal, also if one is a code and the other a text.
 
 Limits for reading over HTTP can be raised up to what a whole raster needs. The defaults are unchanged.
+
+### 9. TIFF files of any kind without GDAL
+
+The built-in reader now also handles what it had left to GDAL, so that builds without GDAL, such as the prebuilt packages, read almost any TIFF file, and all builds read these files faster. See [TIFF files](docs/sources-and-caching.md#tiff-files).
+
+- **Numbers**: scale and offset, 64-bit integers, 16-bit floats and integers of 1 to 15 bits.
+- **Missing pixels**: masks inside the file or in a file `.msk`, alpha bands, and a NoData value for each band.
+- **Files next to the raster**: `.aux.xml` files of GDAL and QGIS, and world files.
+- **Overviews**, also in builds with GDAL. If a raster has a mask but the chosen overview has none, opening it fails, because all of its pixels would count.
+
+A test writes random files with GDAL and compares both readers: numbers, masks, metadata and results. The pixels that a mask needs are fetched together with the data over HTTP.
 
 ## 0.4.0
 

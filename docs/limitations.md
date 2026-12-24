@@ -1,17 +1,19 @@
 # Supported scope and limitations
 
-- **Supported platforms**: Linux, macOS, and Windows with GDAL 3.8+ (`libdeflate`
-  acceleration is optional and auto-detected on Linux with pure-Rust SIMD
-  `zlib-rs` (`flate2`) fallback everywhere else).
+- **Supported platforms**: Linux, macOS, and Windows, with GDAL 3.8+ or without
+  GDAL (`libdeflate` acceleration is optional and auto-detected on Linux with
+  pure-Rust SIMD `zlib-rs` (`flate2`) fallback everywhere else). Without GDAL,
+  NetCDF files and [some TIFF files](sources-and-caching.md#tiff-files) cannot be
+  read, and polygons only move between WGS84, its UTM zones and Web Mercator.
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
   (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass
   explicit `reproject=true` (with an explicit input CRS) to opt into GDAL/PROJ
   polygon reprojection into the raster's native CRS. Zones whose area is not
   clear are refused, not repaired. See [Polygons](polygons.md).
-- **Reader envelope**: Local GeoTIFF, the explicit bounded HTTP COG contract,
-  SKV v0 snapshots, and the selected CF scientific-grid envelope are explicit
-  reader contracts, not every format GDAL can open. See the precise
+- **Reader envelope**: [TIFF files](sources-and-caching.md#tiff-files) on disk or
+  over HTTP, Zarr stores, SKV v0 snapshots, and the selected CF scientific-grid
+  envelope are explicit reader contracts, not every format GDAL can open. See the
   [capability manifest](capability-manifest.json).
 - **SKV v0 snapshots**: Optional self-contained lossless snapshots for the
   declared typed TIFF/COG contract. Preserves raw sample/mask bits and exposed

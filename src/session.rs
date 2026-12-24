@@ -509,7 +509,7 @@ impl Session {
         }
         match text(&v, "op")? {
             "backends" => Ok(
-                json!({"native":true,"exactextract":cfg!(feature="exactextract"),"native_policy":crate::backend::NATIVE_POLICY,"exactextract_policy":crate::backend::EXACTEXTRACT_POLICY,"exactextract_policies":[crate::backend::EXACTEXTRACT_POLICY,crate::backend::EXACTEXTRACT_RASTERIO_POLICY],"default_backend":"native","default_auto_policy":"native_only","execution_envelopes":["embedded_cooperative"]}),
+                json!({"native":true,"gdal":cfg!(feature="gdal"),"exactextract":cfg!(feature="exactextract"),"native_policy":crate::backend::NATIVE_POLICY,"exactextract_policy":crate::backend::EXACTEXTRACT_POLICY,"exactextract_policies":[crate::backend::EXACTEXTRACT_POLICY,crate::backend::EXACTEXTRACT_RASTERIO_POLICY],"default_backend":"native","default_auto_policy":"native_only","execution_envelopes":["embedded_cooperative"]}),
             ),
             // Fails if polygons cannot be moved from one to the other.
             "compare_crs" => {

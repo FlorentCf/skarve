@@ -203,6 +203,20 @@ pub fn open_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<dyn Win
 }
 /// Like [`open_source`], for use by several threads.
 pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    open(spec, true, cancel)
+}
+/// Like [`open_source`], but a TIFF file is read with GDAL, also if this would not be necessary.
+/// Only for tests.
+#[cfg(feature = "gdal")]
+#[doc(hidden)]
+pub fn open_source_with_gdal(
+    spec: &SourceSpec,
+    cancel: &AtomicBool,
+) -> Result<Box<dyn WindowSource>> {
+    Ok(open(spec, false, cancel)?)
+}
+/// Open a raster. GDAL is used for TIFF files that Skarve cannot read `itself`, or for all.
+fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
     if spec.format == SourceFormat::Mosaic {
@@ -324,6 +338,10 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
         );
         return Ok(Box::new(crate::skv::SkvSource::open(spec, cancel)?));
     }
+    ensure!(
+        spec.format != SourceFormat::Geotiff || spec.variable.is_none(),
+        "GeoTIFF source does not accept a variable selector"
+    );
     let mut verified_bytes = 0;
     let mut format_probe_bytes = 0;
     let mut metadata_prefix_seed_bytes = 0;
@@ -453,10 +471,7 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
             metadata_prefix_seed_bytes = length;
         }
         let id = source.source_id.clone();
-        if spec.format == SourceFormat::Geotiff
-            && spec.variable.is_none()
-            && (spec.overview.is_none() || !cfg!(feature = "gdal"))
-        {
+        let source = if spec.format == SourceFormat::Geotiff && itself {
             let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
             match geotiff_native::NativeGeoTiff::try_open_remote(
                 spec,
@@ -469,57 +484,33 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
                 cancel,
             )? {
                 Ok(native) => return Ok(Box::new(native)),
-                Err(returned) => {
-                    #[cfg(feature = "gdal")]
-                    {
-                        let registration = source_vsi::Registration::new(
-                            returned,
-                            spec.http.small_read_page_bytes,
-                        )?;
-                        let path = registration.path.clone();
-                        return open_gdal_fallback(
-                            spec,
-                            Some(registration),
-                            None,
-                            path,
-                            id,
-                            verified_bytes,
-                            verification_started.elapsed().as_secs_f64() * 1000.,
-                            format_probe_bytes,
-                            metadata_prefix_seed_bytes,
-                            cancel,
-                        );
-                    }
-                    #[cfg(not(feature = "gdal"))]
-                    {
-                        let _ = returned;
-                        bail!("remote GeoTIFF requires the 'gdal' feature for non-standard TIFFs");
-                    }
-                }
+                Err(source) => source,
             }
         } else {
-            #[cfg(feature = "gdal")]
-            {
-                let registration =
-                    source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
-                let path = registration.path.clone();
-                return open_gdal_fallback(
-                    spec,
-                    Some(registration),
-                    None,
-                    path,
-                    id,
-                    verified_bytes,
-                    verification_started.elapsed().as_secs_f64() * 1000.,
-                    format_probe_bytes,
-                    metadata_prefix_seed_bytes,
-                    cancel,
-                );
-            }
-            #[cfg(not(feature = "gdal"))]
-            {
-                bail!("remote source configuration requires the 'gdal' feature");
-            }
+            source
+        };
+        #[cfg(feature = "gdal")]
+        {
+            let registration =
+                source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
+            let path = registration.path.clone();
+            open_gdal_fallback(
+                spec,
+                Some(registration),
+                None,
+                path,
+                id,
+                verified_bytes,
+                verification_started.elapsed().as_secs_f64() * 1000.,
+                format_probe_bytes,
+                metadata_prefix_seed_bytes,
+                cancel,
+            )
+        }
+        #[cfg(not(feature = "gdal"))]
+        {
+            drop(source);
+            bail!(ONLY_WITH_GDAL)
         }
     } else {
         ensure!(
@@ -578,10 +569,7 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
                 );
             }
         }
-        if spec.format == SourceFormat::Geotiff
-            && spec.variable.is_none()
-            && (spec.overview.is_none() || !cfg!(feature = "gdal"))
-        {
+        if spec.format == SourceFormat::Geotiff && itself {
             let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
             if let Some(native) = geotiff_native::NativeGeoTiff::try_open_local(
                 spec,
@@ -602,7 +590,7 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
                 .to_str()
                 .context("source path must be UTF-8")?
                 .to_owned();
-            return open_gdal_fallback(
+            open_gdal_fallback(
                 spec,
                 None,
                 Some((path, sig.clone())),
@@ -613,19 +601,14 @@ pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<
                 format_probe_bytes,
                 metadata_prefix_seed_bytes,
                 cancel,
-            );
+            )
         }
         #[cfg(not(feature = "gdal"))]
-        {
-            if spec.format == SourceFormat::Netcdf {
-                bail!("NetCDF sources require the 'gdal' feature");
-            }
-            bail!(
-                "GeoTIFF layout/codec requires the 'gdal' feature (non-standard TIFF or external sidecar)"
-            );
-        }
+        bail!(ONLY_WITH_GDAL)
     }
 }
+#[cfg(not(feature = "gdal"))]
+const ONLY_WITH_GDAL: &str = "the raster is a NetCDF file, which needs a build of Skarve with GDAL";
 /// Conversion may inspect an entire supported dataset. Reads remain grouped
 /// into at most twenty bands and retain the same decoder/transport admission.
 pub fn open_source_for_compile(
@@ -676,10 +659,6 @@ fn open_gdal_fallback(
     let mut overview_parent = None;
     let opened = (|| {
         if spec.format == SourceFormat::Geotiff {
-            ensure!(
-                spec.variable.is_none(),
-                "GeoTIFF source does not accept a variable selector"
-            );
             if let Some(level) = spec.overview {
                 // GDAL's overview proxy does not inherit optional band scale,
                 // offset, unit or description. Capture the parent interpretation
