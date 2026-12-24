@@ -23,6 +23,7 @@ pub mod bulk;
 pub mod caller_source;
 pub mod coverage;
 pub mod cumulative;
+mod ellipsoids;
 pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
@@ -31,6 +32,7 @@ pub mod geometry;
 mod geotiff_crs;
 #[cfg(any(test, not(feature = "gdal")))]
 mod geotiff_wkt;
+mod ground;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
@@ -43,6 +45,7 @@ pub mod ordered_source;
 mod packed_samples;
 pub mod parallel;
 pub mod partial;
+mod per_process;
 pub mod persistent;
 mod precise;
 pub mod proj_native;
@@ -64,6 +67,7 @@ pub mod stored_summary;
 pub mod streaming;
 pub mod tile_cache;
 pub(crate) mod typed_reduce;
+mod vectors;
 mod xml;
 pub mod zarr_native;
 mod zonal;
@@ -212,8 +216,7 @@ pub unsafe extern "C" fn re_register_reader(
 ///
 /// # Safety
 /// `move_points` must be a function that several threads can call with `context` at the same time
-/// until the program ends, and that writes nothing but the coordinates and the reason of its
-/// points.
+/// until the program ends, and that writes nothing but the coordinates and the text of its points.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn re_set_projection(
     move_points: Option<projection::MovePoints>,

@@ -9,9 +9,11 @@ permissions:
 env:
   # Also run on macOS and Windows, and without GDAL. Linux runs all tests.
   PORTABLE_PYTHON_TESTS: >-
+    tests/test_areas.py
     tests/test_band_metadata.py
     tests/test_columnar_output.py
     tests/test_exact_quantiles.py
+    tests/test_forked_processes.py
     tests/test_memory_lifetime.py
     tests/test_nodata.py
     tests/test_package_wheel.py

@@ -1,9 +1,12 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
-use crate::model::{Raster, check_cancel};
 #[cfg(feature = "gdal")]
 use crate::{
     geotiff_crs,
     model::{Band, Grid},
+};
+use crate::{
+    model::{Raster, check_cancel},
+    per_process::{Own, PerProcess},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 #[cfg(feature = "gdal")]
@@ -26,7 +29,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -116,7 +119,7 @@ pub struct RemoteRange {
 /// Explicitly registered immutable HTTP source. No redirects or implicit downloads.
 /// The caller allowlists the URL; never use an untrusted demo request URL here.
 pub struct RangeSource {
-    client: Client,
+    connections: Arc<Connections>,
     headers: header::HeaderMap,
     url: reqwest::Url,
     pub length: u64,
@@ -197,10 +200,11 @@ fn transport_client(url: &reqwest::Url) -> Result<Client> {
     if std::env::var("SKARVE_HTTP_SHARED_POOL").as_deref() == Ok("0") {
         return build();
     }
-    static POOLS: OnceLock<Mutex<std::collections::VecDeque<(String, Client)>>> = OnceLock::new();
+    static POOLS: PerProcess<Mutex<std::collections::VecDeque<(String, Client)>>> =
+        PerProcess::new();
     let key = url.origin().ascii_serialization();
     let mut pools = POOLS
-        .get_or_init(Default::default)
+        .get()
         .lock()
         .map_err(|_| anyhow!("HTTP pool registry poisoned"))?;
     if let Some(i) = pools.iter().position(|(origin, _)| *origin == key) {
@@ -215,6 +219,24 @@ fn transport_client(url: &reqwest::Url) -> Result<Client> {
     }
     pools.push_back((key, client.clone()));
     Ok(client)
+}
+
+/// The connections of a source to its server. They need a thread of the process that made them.
+pub(crate) struct Connections {
+    url: reqwest::Url,
+    client: Mutex<Own<Client>>,
+}
+impl Connections {
+    pub(crate) fn to(url: &reqwest::Url) -> Result<Self> {
+        Ok(Self {
+            client: Mutex::new(Own::new(transport_client(url)?)),
+            url: url.clone(),
+        })
+    }
+    pub(crate) fn client(&self) -> Result<Client> {
+        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        client.renew(|| transport_client(&self.url)).cloned()
+    }
 }
 
 pub(crate) fn env_http_concurrency() -> usize {
@@ -429,7 +451,8 @@ impl RangeSource {
                 insert(name, &value)?;
             }
         }
-        let client = transport_client(&url)?;
+        let connections = Arc::new(Connections::to(&url)?);
+        let client = connections.client()?;
         check_cancel(&cancel)?;
         check_cancel(operation_cancel)?;
         // A presigned S3 GET URL is method-bound and cannot generally serve HEAD.
@@ -560,7 +583,7 @@ impl RangeSource {
         let source_id = format!("http-etag-sha256:{:x}", digest.finalize());
         Ok((
             Self {
-                client,
+                connections,
                 headers,
                 url,
                 length,
@@ -888,7 +911,7 @@ impl RangeSource {
             let mut handles = Vec::with_capacity(worker_count);
             for _ in 0..worker_count {
                 let mut worker = Self {
-                    client: self.client.clone(),
+                    connections: self.connections.clone(),
                     headers: self.headers.clone(),
                     url: self.url.clone(),
                     length: self.length,
@@ -1249,7 +1272,8 @@ impl RangeSource {
         let started = Instant::now();
         let result = (|| {
             let response = self
-                .client
+                .connections
+                .client()?
                 .head(self.url.clone())
                 .headers(self.headers.clone())
                 .timeout(Duration::from_secs(self.limits.timeout_seconds))
@@ -1289,7 +1313,8 @@ impl RangeSource {
         check_cancel(cancel)?;
         let end = offset + length - 1;
         let response = self
-            .client
+            .connections
+            .client()?
             .get(self.url.clone())
             .headers(self.headers.clone())
             .timeout(Duration::from_secs(self.limits.timeout_seconds))
@@ -1515,19 +1540,28 @@ struct GdalOptions(Vec<(&'static str, String)>);
 #[cfg(feature = "gdal")]
 impl GdalOptions {
     fn remote() -> Result<Self> {
-        let mut prior = Vec::new();
-        for (key, value) in [
+        Self::set(&[
             ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
             ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif"),
             ("GDAL_HTTP_TIMEOUT", "15"),
             ("GDAL_HTTP_MAX_RETRY", "0"),
             ("VSI_CACHE", "FALSE"),
             ("GDAL_NUM_THREADS", "1"),
-        ] {
-            prior.push((key, gdal::config::get_thread_local_config_option(key, "")?));
+        ])
+    }
+    /// No threads of GDAL's own for a local file.
+    fn local() -> Result<Self> {
+        Self::set(&[("GDAL_NUM_THREADS", "1")])
+    }
+    /// Options of this thread, until the value is dropped.
+    fn set(options: &[(&'static str, &str)]) -> Result<Self> {
+        let mut prior = Self(Vec::new());
+        for &(key, value) in options {
+            let before = gdal::config::get_thread_local_config_option(key, "")?;
+            prior.0.push((key, before));
             gdal::config::set_thread_local_config_option(key, value)?;
         }
-        Ok(Self(prior))
+        Ok(prior)
     }
 }
 #[cfg(feature = "gdal")]
@@ -1702,6 +1736,25 @@ fn fingerprint(path: &Path) -> Result<String> {
         }
     }
     Ok(format!("local-stat-sha256:{:x}", digest.finalize()))
+}
+/// Read part of a file. It does not use the position in the file, which a forked process shares.
+pub(crate) fn read_exact_at(file: &fs::File, offset: u64, bytes: &mut [u8]) -> Result<()> {
+    let length = bytes.len();
+    #[cfg(unix)]
+    let result = std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset);
+    #[cfg(windows)]
+    let result = (|| {
+        let mut done = 0;
+        while done < length {
+            let at = offset + done as u64;
+            match std::os::windows::fs::FileExt::seek_read(file, &mut bytes[done..], at)? {
+                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                more => done += more,
+            }
+        }
+        Ok(())
+    })();
+    result.with_context(|| format!("cannot read {length} bytes at offset {offset} of the file"))
 }
 /// Pin file metadata at lazy registration without opening GDAL or raster data.
 pub(crate) fn registration_signature(path: &str) -> Result<String> {
@@ -2498,12 +2551,14 @@ mod range_prefetch_tests {
     }
 
     fn source(url: &str, capacity: usize) -> RangeSource {
+        let url = reqwest::Url::parse(url).unwrap();
+        let client = Client::builder().timeout(Duration::from_secs(3));
         RangeSource {
-            client: Client::builder()
-                .timeout(Duration::from_secs(3))
-                .build()
-                .unwrap(),
-            url: reqwest::Url::parse(url).unwrap(),
+            connections: Arc::new(Connections {
+                url: url.clone(),
+                client: Mutex::new(Own::new(client.build().unwrap())),
+            }),
+            url,
             length: 4096,
             etag: "\"fixed\"".into(),
             headers: header::HeaderMap::new(),
@@ -2675,8 +2730,8 @@ mod range_prefetch_tests {
         });
         let mut first = source(&url, 4096);
         let mut second = source(&url, 4096);
-        first.client = transport_client(&first.url).unwrap();
-        second.client = transport_client(&second.url).unwrap();
+        first.connections = Arc::new(Connections::to(&first.url).unwrap());
+        second.connections = Arc::new(Connections::to(&second.url).unwrap());
         first.headers.insert(
             header::AUTHORIZATION,
             header::HeaderValue::from_static("first"),

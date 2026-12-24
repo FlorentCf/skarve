@@ -17,13 +17,13 @@ class _Points(ctypes.Structure):
         ("count", ctypes.c_size_t),
         ("x", ctypes.c_void_p),
         ("y", ctypes.c_void_p),
-        ("reason", ctypes.c_void_p),
-        ("reason_bytes", ctypes.c_size_t),
+        ("text", ctypes.c_void_p),
+        ("text_bytes", ctypes.c_size_t),
     ]
 
 
 _MOVE_POINTS = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(_Points))
-MOVED, SAME, FAILED = 1, 2, 3
+FAILED, MOVED, SAME, NAMED = 0, 1, 2, 3
 
 
 def known(crs):
@@ -101,6 +101,32 @@ def _way(from_crs, to_crs):
     return pyproj.Transformer.from_crs(from_crs, to_crs, always_xy=True)
 
 
+def _base(crs):
+    """The CRS with longitudes and latitudes that another one is based on."""
+    try:
+        import pyproj
+    except ImportError as error:
+        raise ImportError("this needs pyproj, which is not installed") from error
+    crs = pyproj.CRS.from_user_input(crs)
+    while crs.is_compound or crs.is_bound or crs.is_derived:
+        crs = crs.sub_crs_list[0] if crs.is_compound else crs.source_crs
+    return crs.geodetic_crs.to_wkt()
+
+
+def _write(text, points):
+    text = text.encode() + b"\0"
+    if len(text) > points.text_bytes:
+        raise ValueError(f"the description of the CRS is longer than {points.text_bytes} bytes")
+    ctypes.memmove(points.text, text, len(text))
+
+
+def _answer(points):
+    if points.to_crs is None:
+        _write(_base(points.from_crs.decode()), points)
+        return NAMED
+    return _move(points.from_crs.decode(), points.to_crs.decode(), points)
+
+
 def _move(from_crs, to_crs, points):
     way = _way(from_crs, to_crs)
     if way is None:
@@ -145,8 +171,7 @@ def _move_points(_, points):
     """Called by the engine in any of its threads."""
     points = points.contents
     try:
-        return _run(_move, points.from_crs.decode(), points.to_crs.decode(), points)
+        return _run(_answer, points)
     except Exception as error:
-        reason = str(error).encode()[: points.reason_bytes - 1] + b"\0"
-        ctypes.memmove(points.reason, reason, len(reason))
+        _write(str(error)[: points.text_bytes // 4 - 1], points)
         return FAILED

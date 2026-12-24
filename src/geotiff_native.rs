@@ -871,33 +871,6 @@ fn swap_endian_inplace(buf: &mut [u8], bps: usize) {
 // Positioned cross-platform file read & TIFF header/IFD parser
 // ============================================================================
 
-fn read_exact_at_file(file: &File, offset: u64, dst: &mut [u8]) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_exact_at(dst, offset)
-            .with_context(|| format!("GeoTIFF pread failed at offset {offset} len {}", dst.len()))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file
-                .seek_read(&mut dst[pos..], offset + pos as u64)
-                .with_context(|| {
-                    format!(
-                        "GeoTIFF seek_read failed at offset {offset} len {}",
-                        dst.len()
-                    )
-                })?;
-            ensure!(n > 0, "unexpected EOF reading GeoTIFF");
-            pos += n;
-        }
-        Ok(())
-    }
-}
-
 enum HeaderReader<'a> {
     Local {
         file: &'a File,
@@ -926,7 +899,7 @@ impl HeaderReader<'_> {
         match self {
             Self::Local { file, .. } => {
                 let mut buf = vec![0u8; len];
-                read_exact_at_file(file, offset, &mut buf)?;
+                read_exact_at(file, offset, &mut buf)?;
                 Ok(buf)
             }
             Self::Remote { source, page_bytes } => {
@@ -2725,8 +2698,8 @@ impl NativeGeoTiff {
         cancel: &AtomicBool,
     ) -> Result<()> {
         match (image.file, &self.backend) {
-            (Some(file), _) => read_exact_at_file(file, start, buffer)?,
-            (None, NativeBackend::Local { file, .. }) => read_exact_at_file(file, start, buffer)?,
+            (Some(file), _) => read_exact_at(file, start, buffer)?,
+            (None, NativeBackend::Local { file, .. }) => read_exact_at(file, start, buffer)?,
             (None, NativeBackend::Remote { source }) => {
                 let mut source = source.lock().unwrap();
                 let step = source.limits.max_range_bytes as usize;

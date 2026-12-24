@@ -227,11 +227,8 @@ impl Tiling {
 
 /// Look at decoded values as if they were a stored tile.
 fn views(raster: &Raster) -> Result<Vec<TypedBandView<'_>>> {
-    ensure!(
-        cfg!(target_endian = "little"),
-        "big-endian computers are not supported"
-    );
-    let pixels = raster.grid.width * raster.grid.height;
+    let (width, height) = (raster.grid.width, raster.grid.height);
+    let pixels = width * height;
     raster
         .bands
         .iter()
@@ -240,26 +237,8 @@ fn views(raster: &Raster) -> Result<Vec<TypedBandView<'_>>> {
                 band.values.len() == pixels && band.valid.len() == pixels,
                 "source returned a window of the wrong size"
             );
-            // SAFETY: any initialized `f64` and `bool` can be read as bytes, and both slices
-            // cover exactly the memory of the vectors they borrow.
-            let (samples_le, mask) = unsafe {
-                (
-                    std::slice::from_raw_parts(band.values.as_ptr().cast::<u8>(), pixels * 8),
-                    std::slice::from_raw_parts(band.valid.as_ptr().cast::<u8>(), pixels),
-                )
-            };
-            Ok(TypedBandView {
-                samples_le,
-                mask: mask.contains(&0).then_some(mask),
-                width: raster.grid.width,
-                height: raster.grid.height,
-                scalar_type: RawScalarType::Float64,
-                pixel_stride_bytes: 8,
-                band_offset_bytes: 0,
-                nodata: None,
-                scale: 1.,
-                offset: 0.,
-            })
+            let mask = band.valid.contains(&false).then_some(&band.valid[..]);
+            Ok(TypedBandView::of(&band.values, mask, width, height))
         })
         .collect()
 }

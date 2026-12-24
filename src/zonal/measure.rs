@@ -1,20 +1,18 @@
 //! The second pass over the zones: find their pixels, read these, and compute the statistics.
 use super::{
-    Class, Engine, TILE_BYTES, lock,
+    ClassOfZone, Engine, TILE_BYTES, Weighting, lock,
     pixels::Pixels,
-    survey::{Reader, State, Survey},
+    survey::{Placed, Reader, Survey},
+    tally::{Memory, Needs, State, Weights},
     tiling::{Tiling, tile_at, tile_key},
 };
 use crate::{
-    aggregate::{Acc, Recipe},
     coverage::{Covered, Expected, Scratch, Zone},
     large_chunks::LARGE_CHUNK_BYTES,
     model::Sum,
     parallel,
     reducers::Reducers,
-    typed_reduce::{
-        SEPARATED, TypedBandView, are_far_apart, reduce_typed_tile_into, separate_bands,
-    },
+    typed_reduce::{SEPARATED, TypedBandView, are_far_apart, separate_bands},
 };
 use anyhow::{Context, Result, ensure};
 use rayon::slice::ParallelSliceMut;
@@ -72,25 +70,27 @@ const KEPT_BYTES: usize = 4 << 20;
 /// Without weights, bands are read together until they have this size.
 const READ_BYTES: usize = 1 << 20;
 
-/// Gets a band of a tile with its position in a list, and the weights if there are any.
-type Visit<'a> =
-    dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()> + 'a;
+/// Gets a band of a tile with its position in a list, and what the pixels weigh.
+type Visit<'a> = dyn FnMut(usize, &TypedBandView<'_>, Weights<'_>) -> Result<()> + 'a;
 
 impl Engine<'_> {
     /// Most memory for the statistics of a zone for one band, while it is held as `parts` parts.
     fn state_bytes(&self, pixels: u64, parts: u64) -> u64 {
-        let more = if self.recipe.extended {
+        let needs = &self.needs;
+        let more = if needs.recipe.extended {
             size_of::<Reducers>()
         } else {
             0
         };
         // Equal values are combined now and then.
-        let values = if self.keeps_values {
-            pixels.min(self.distinct.saturating_mul(4))
-        } else {
-            0
-        };
-        parts * (size_of::<Option<Acc>>() + more) as u64 + values * VALUE_BYTES
+        let values = pixels.min(self.distinct.saturating_mul(4));
+        let lists = [
+            self.keeps_values,
+            needs.areas_by_value,
+            needs.weights_by_value,
+        ];
+        let lists = lists.into_iter().filter(|&is_kept| is_kept).count() as u64;
+        parts * (size_of::<Option<State>>() + more) as u64 + lists * values * VALUE_BYTES
     }
 
     /// Compute the statistics of all zones of a survey.
@@ -98,15 +98,17 @@ impl Engine<'_> {
         let limits = &self.limits;
         let at_once = self.query.bands.len().min(limits.bands);
         let tiling = Tiling::new(self.query.source);
-        let selects = self.recipe.quantiles && !self.recipe.classes && self.distinct == u64::MAX;
+        let recipe = &self.needs.recipe;
+        let selects = recipe.quantiles && !recipe.classes && self.distinct == u64::MAX;
         let mut order = Vec::with_capacity(survey.found.len());
         let (mut heavy, mut large, mut pixels) = (Vec::new(), Vec::new(), 0);
+        let mut classes = Vec::new();
         for (position, found) in survey.found.iter().enumerate() {
             let area = match found.state {
-                State::Invalid => continue,
-                State::Empty => f64::NAN,
-                State::Outside => 1.,
-                State::Ready => {
+                Placed::Invalid => continue,
+                Placed::Empty => f64::NAN,
+                Placed::Outside => 1.,
+                Placed::Ready => {
                     let window = found.window();
                     let key = tile_key(window[0] / tiling.tile[0], window[1] / tiling.tile[1]);
                     let place = (key, position as u32);
@@ -122,10 +124,11 @@ impl Engine<'_> {
                     continue;
                 }
             };
-            let nothing = self.query.bands.iter().map(|_| Acc::new(&self.recipe));
+            let nothing = self.query.bands.iter().map(|_| State::new(&self.needs));
             let index = survey.first + position;
-            self.finish(index, area, 0, nothing, &mut Vec::new())?;
+            self.finish(index, area, 0, nothing, &mut classes)?;
         }
+        self.keep(&mut classes)?;
 
         parallel::install(self.threads, || order.par_sort_unstable())?;
         let blocks = tiling.with_blocks_for(pixels, limits.block);
@@ -182,13 +185,48 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Read some bands of a tile. `visit` gets each with its position in `bands`.
+    /// Read some bands of a tile. `visit` gets each with its position in `bands`. It may only look
+    /// at the weights of the pixels that are wanted, from one column and row to before another one.
     pub(super) fn read_tile(
         &self,
         tiling: &Tiling,
         tile: u64,
+        wanted: impl FnOnce() -> [usize; 4],
         bands: &[usize],
         visit: &mut Visit<'_>,
+    ) -> Result<()> {
+        let Some(ground) = &self.ground else {
+            return self.read_bands(tiling, tile, bands, &mut |band, view, weights| {
+                let weights = Weights {
+                    chosen: weights,
+                    areas: None,
+                };
+                visit(band, view, weights)
+            });
+        };
+        let window = tiling.window(tile_at(tile));
+        ground.with(window, wanted(), self.query.cancel, |areas| {
+            let areas = TypedBandView::of(areas, None, window[2], window[3]);
+            self.read_bands(tiling, tile, bands, &mut |band, view, weights| {
+                let weights = Weights {
+                    chosen: match self.query.weights {
+                        Weighting::Area => Some(&areas),
+                        _ => weights,
+                    },
+                    areas: Some(&areas),
+                };
+                visit(band, view, weights)
+            })
+        })
+    }
+
+    /// Read some bands of a tile, and the band with the weights if there is one.
+    fn read_bands(
+        &self,
+        tiling: &Tiling,
+        tile: u64,
+        bands: &[usize],
+        visit: &mut dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()>,
     ) -> Result<()> {
         let query = self.query;
         let mut most = tiling.bands_at_once(query.source, TILE_BYTES / self.threads);
@@ -278,19 +316,19 @@ pub(super) struct Part {
     /// Covered area, with or without data.
     pub selected: Sum,
     /// One for each band, or none if there are no pixels.
-    pub states: Vec<Acc>,
+    pub states: Vec<State>,
 }
 
 impl Part {
     /// Merge the parts of a zone, which must come in the order of their tiles.
-    pub fn merge_into(self, total: &mut Option<Part>) -> Result<()> {
+    pub fn merge_into(self, total: &mut Option<Part>, needs: &Needs) -> Result<()> {
         let Some(total) = total else {
             *total = Some(self);
             return Ok(());
         };
         total.selected.merge(self.selected);
         for (state, next) in total.states.iter_mut().zip(self.states) {
-            state.merge_acc(next)?;
+            state.merge(needs, next)?;
         }
         Ok(())
     }
@@ -338,13 +376,19 @@ impl Divided {
     }
 
     /// Add the tiles of a block. Returns the whole zone when all blocks are there.
-    fn add(&self, block: u32, group: usize, tiles: Vec<Part>) -> Result<Option<Part>> {
+    fn add(
+        &self,
+        block: u32,
+        group: usize,
+        tiles: Vec<Part>,
+        needs: &Needs,
+    ) -> Result<Option<Part>> {
         let merged = &mut *lock(&self.merged[group]);
         merged.waiting.insert(block, tiles);
         while let Some(tiles) = merged.waiting.remove(&merged.blocks) {
             merged.blocks += 1;
             for tile in tiles {
-                tile.merge_into(&mut merged.total)?;
+                tile.merge_into(&mut merged.total, needs)?;
             }
         }
         if merged.blocks < self.blocks {
@@ -459,10 +503,12 @@ impl<'a> Batch<'a> {
             groups,
         };
         // Zones that pass a corner of the raster without touching it.
+        let mut classes = Vec::new();
         for zone in batch.zones.iter().filter(|zone| zone.blocks == 0) {
-            let (nothing, classes) = (std::iter::empty(), &mut Vec::new());
+            let (nothing, classes) = (std::iter::empty(), &mut classes);
             batch.finish_zone(zone.position, zone.expected, 0., &bands, nothing, classes)?;
         }
+        engine.keep(&mut classes)?;
         let tasks = batch.tasks(&jobs);
         Ok((batch, jobs, tasks))
     }
@@ -526,8 +572,8 @@ impl<'a> Batch<'a> {
         expected: Expected,
         selected: f64,
         bands: &Range<usize>,
-        states: impl Iterator<Item = Acc>,
-        classes: &mut Vec<Class>,
+        states: impl Iterator<Item = State>,
+        classes: &mut Vec<ClassOfZone>,
     ) -> Result<()> {
         let index = self.survey.first + position as usize;
         expected
@@ -538,7 +584,7 @@ impl<'a> Batch<'a> {
         if states.peek().is_some() {
             return engine.finish(index, expected.area, bands.start, states, classes);
         }
-        let nothing = bands.clone().map(|_| Acc::new(&engine.recipe));
+        let nothing = bands.clone().map(|_| State::new(&engine.needs));
         engine.finish(index, expected.area, bands.start, nothing, classes)
     }
 }
@@ -558,18 +604,19 @@ struct Worker<'a> {
     batch: &'a Batch<'a>,
     group: usize,
     reader: Reader<'a>,
-    /// An own copy, so that the workers do not wait for each other to count its users.
-    recipe: Arc<Recipe>,
+    /// An own copy.
+    needs: Needs,
     scratch: Scratch,
     covered: Covered,
     /// The pixels of all open jobs, by their position in `open`.
     pixels: Pixels,
     open: Vec<Open>,
     /// For each piece one state per band.
-    states: Vec<Option<Acc>>,
+    states: Vec<Option<State>>,
     /// Memory that `states` can need.
     bytes: u64,
-    classes: Vec<Class>,
+    classes: Vec<ClassOfZone>,
+    memory: Memory,
 }
 
 impl<'a> Worker<'a> {
@@ -578,7 +625,7 @@ impl<'a> Worker<'a> {
             batch,
             group: 0,
             reader: Reader::new(batch.engine)?,
-            recipe: batch.engine.recipe.copy(),
+            needs: batch.engine.needs.copy(),
             scratch: Scratch::default(),
             covered: Covered::default(),
             pixels: Pixels::default(),
@@ -586,6 +633,7 @@ impl<'a> Worker<'a> {
             states: Vec::new(),
             bytes: 0,
             classes: Vec::new(),
+            memory: Memory::default(),
         })
     }
 
@@ -644,36 +692,31 @@ impl<'a> Worker<'a> {
         let engine = batch.engine;
         let group = &batch.groups[self.group];
         let (bands, raster_bands) = (group.len(), &engine.query.bands[group.clone()]);
-        let recipe = &self.recipe;
+        let (needs, memory) = (&self.needs, &mut self.memory);
         self.pixels
             .pieces
             .sort_unstable_by_key(|p| (p.tile, p.owner));
         let pieces = &self.pixels.pieces[..];
         self.states.clear();
-        (self.states).resize_with(pieces.len() * bands, || Some(Acc::new(recipe)));
+        (self.states).resize_with(pieces.len() * bands, || Some(State::new(needs)));
         let tiles = || pieces.chunk_by(|a, b| a.tile == b.tile);
         engine.prepare(&batch.tiling, tiles().map(|t| t[0].tile), raster_bands)?;
         let mut states = &mut self.states[..];
         for pieces in tiles() {
             let (these, others) = states.split_at_mut(pieces.len() * bands);
             states = others;
-            let mut each =
-                |band: usize, view: &TypedBandView<'_>, weights: Option<&TypedBandView<'_>>| {
-                    for (piece, states) in pieces.iter().zip(these.chunks_mut(bands)) {
-                        let state = states[band].as_mut().context("a state was used twice")?;
-                        let (spans, cells) = self.pixels.of(piece);
-                        reduce_typed_tile_into(
-                            state,
-                            view,
-                            spans,
-                            cells,
-                            weights,
-                            engine.query.cancel,
-                        )?;
-                    }
-                    Ok(())
-                };
-            engine.read_tile(&batch.tiling, pieces[0].tile, raster_bands, &mut each)?;
+            let mut each = |band: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
+                for (piece, states) in pieces.iter().zip(these.chunks_mut(bands)) {
+                    let state = states[band].as_mut().context("a state was used twice")?;
+                    let (spans, cells) = self.pixels.of(piece);
+                    let cancel = engine.query.cancel;
+                    state.add(needs, view, weights, spans, cells, memory, cancel)?;
+                }
+                Ok(())
+            };
+            let wanted = || self.pixels.bounds(pieces);
+            let tile = pieces[0].tile;
+            engine.read_tile(&batch.tiling, tile, wanted, raster_bands, &mut each)?;
         }
 
         for (i, piece) in pieces.iter().enumerate() {
@@ -691,7 +734,7 @@ impl<'a> Worker<'a> {
                     let next = self.states[i * bands + band].take();
                     let total = self.states[first * bands + band].as_mut();
                     let (total, next) = total.zip(next).context("a state was used twice")?;
-                    total.merge_acc(next)?;
+                    total.merge(needs, next)?;
                 }
             } else {
                 open.first = Some(i);
@@ -702,7 +745,7 @@ impl<'a> Worker<'a> {
             let (expected, classes) = (open.expected, &mut self.classes);
             if open.job.block != WHOLE {
                 let zone = &batch.zones[open.job.zone as usize];
-                if let Some(whole) = zone.add(open.job.block, self.group, open.tiles)? {
+                if let Some(whole) = zone.add(open.job.block, self.group, open.tiles, needs)? {
                     let (selected, states) = (whole.selected.value(), whole.states.into_iter());
                     batch.finish_zone(zone.position, expected, selected, group, states, classes)?;
                 }

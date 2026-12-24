@@ -24,7 +24,7 @@ const CORNERS_AT_ONCE: usize = 1 << 15;
 const KEPT_BYTES: usize = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum State {
+pub(super) enum Placed {
     /// Touches the raster.
     Ready,
     /// Lies outside the raster.
@@ -40,13 +40,13 @@ pub(super) struct Found {
     /// Pixels it can touch: `[x0, y0, x1, y1]`.
     window: [u32; 4],
     pub corners: u32,
-    pub state: State,
+    pub state: Placed,
     /// Whether it was reprojected or repaired.
     changed: bool,
 }
 
 impl Found {
-    fn nothing(state: State) -> Self {
+    fn nothing(state: Placed) -> Self {
         Self {
             window: [0; 4],
             corners: 0,
@@ -80,7 +80,7 @@ impl Survey {
     /// Number of zones that touch the raster.
     pub fn touching(&self) -> usize {
         let found = self.found.iter();
-        found.filter(|zone| zone.state == State::Ready).count()
+        found.filter(|zone| zone.state == Placed::Ready).count()
     }
 }
 
@@ -248,7 +248,7 @@ impl<'a> Reader<'a> {
         }
         swap(&mut self.zone.world, &mut self.shapes[place]);
         if self.zone.world.points.is_empty() {
-            return Ok(Found::nothing(State::Empty));
+            return Ok(Found::nothing(Placed::Empty));
         }
         self.place()?;
         let window = self.zone.window;
@@ -257,9 +257,9 @@ impl<'a> Reader<'a> {
             window: window.map(|v| v as u32),
             corners: self.zone.vertices() as u32,
             state: if outside {
-                State::Outside
+                Placed::Outside
             } else {
-                State::Ready
+                Placed::Ready
             },
             changed,
         })
@@ -287,7 +287,7 @@ impl Engine<'_> {
                         let found = reader.find(place).or_else(|fault| {
                             check_cancel(cancel)?;
                             faults.push((index, format!("{fault:#}")));
-                            anyhow::Ok(Found::nothing(State::Invalid))
+                            anyhow::Ok(Found::nothing(Placed::Invalid))
                         })?;
                         if found.changed {
                             let shape = &reader.zone.world;

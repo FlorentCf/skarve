@@ -4,6 +4,7 @@ use crate::{
     coverage::{Cell, Covered, Span},
     model::Sum,
 };
+use std::ops::Range;
 
 /// Pixels of a zone in one tile. Rows and columns are counted from the corner of the tile.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +41,27 @@ impl Pixels {
     pub fn of(&self, piece: &Piece) -> (&[Span], &[Cell]) {
         let [[a, b], [c, d]] = [piece.spans, piece.cells].map(|ends| ends.map(|i| i as usize));
         (&self.spans[a..b], &self.cells[c..d])
+    }
+
+    /// The part of a tile in which some pieces have pixels: from one column and row to before
+    /// another one, `[x0, y0, x1, y1]`.
+    pub fn bounds(&self, pieces: &[Piece]) -> [usize; 4] {
+        let mut bounds = [usize::MAX, usize::MAX, 0, 0];
+        let mut include = |row: usize, columns: Range<usize>| {
+            let [x0, y0, x1, y1] = bounds;
+            bounds = [
+                x0.min(columns.start),
+                y0.min(row),
+                x1.max(columns.end),
+                y1.max(row + 1),
+            ];
+        };
+        for piece in pieces {
+            let (spans, cells) = self.of(piece);
+            spans.iter().for_each(|s| include(s.row, s.start..s.end));
+            cells.iter().for_each(|c| include(c.row, c.col..c.col + 1));
+        }
+        bounds
     }
 
     /// Covered area of a piece. The steps are the same as for the area with data, so that the two

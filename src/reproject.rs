@@ -11,6 +11,7 @@ use crate::{
     coverage::clip,
     longitudes::{GLOBE, NOISE, TOLERANCE as DEGREE_TOLERANCE, TURN, divide_edges},
     model::{Grid, check_cancel},
+    per_process::PerProcess,
     projection::Projection,
     shape::{Ring, Shape, bounds, signed_area},
     shape_check::{Checker, repair},
@@ -191,7 +192,7 @@ pub(crate) struct Reprojector {
     checker: Checker,
 }
 
-static POOL: Mutex<Vec<Reprojector>> = Mutex::new(Vec::new());
+static POOL: PerProcess<Mutex<Vec<Reprojector>>> = PerProcess::new();
 
 impl Reprojector {
     pub fn new(route: &Arc<Route>) -> Result<Self> {
@@ -213,10 +214,11 @@ impl Reprojector {
         grid: &Grid,
         work: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<Option<T>> {
-        let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = pool.iter().position(|r| r.route.leads(from, grid));
-        let known = known.map(|at| pool.remove(at));
-        drop(pool);
+        let pool = || POOL.get().lock().unwrap_or_else(PoisonError::into_inner);
+        let mut idle = pool();
+        let known = idle.iter().position(|r| r.route.leads(from, grid));
+        let known = known.map(|at| idle.remove(at));
+        drop(idle);
         let mut reprojector = match known {
             Some(reprojector) => reprojector,
             None => match Route::new(from, grid)? {
@@ -225,10 +227,10 @@ impl Reprojector {
             },
         };
         let result = work(&mut reprojector);
-        let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
-        let oldest = (pool.len() >= IDLE).then(|| pool.remove(0));
-        pool.push(reprojector);
-        drop((pool, oldest));
+        let mut idle = pool();
+        let oldest = (idle.len() >= IDLE).then(|| idle.remove(0));
+        idle.push(reprojector);
+        drop((idle, oldest));
         result.map(Some)
     }
 

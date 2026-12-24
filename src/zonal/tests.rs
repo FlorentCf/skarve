@@ -204,6 +204,20 @@ const STATISTICS: &[&str] = &[
     "weighted_median",
 ];
 const CLASSES: &[&str] = &["majority", "minority", "variety", "median"];
+/// For the bands with few different values.
+const CLASS_COLUMNS: &[&str] = &["frac", "class_count", "class_area", "weighted_frac", "area"];
+const GROUND: &[&str] = &[
+    "area",
+    "weights",
+    "weighted_sum",
+    "weighted_mean",
+    "weighted_std",
+    "weighted_median",
+    "weighted_majority",
+    "weighted_minority",
+    "mean",
+    "p90",
+];
 
 fn parse(names: &[&str]) -> Vec<Statistic> {
     names.iter().map(|n| Statistic::parse(n).unwrap()).collect()
@@ -244,13 +258,43 @@ fn cover(zone: &Value, grid: &Grid) -> (Vec<(usize, usize, f64)>, f64) {
     (whole.chain(parts).collect(), zone.area)
 }
 
-/// The value, covered part and weight of all pixels that have a value.
-fn values(source: &Source, band: usize, pixels: &[(usize, usize, f64)]) -> Vec<(f64, f64, f64)> {
-    let weights = source.types.len() - 1;
-    let value = |&(col, row, fraction): &(usize, usize, f64)| {
+/// A pixel with data in a zone.
+#[derive(Clone, Copy, Debug)]
+struct Pixel {
+    value: f64,
+    covered: f64,
+    weight: f64,
+    /// Its area on the ground.
+    ground: f64,
+}
+
+/// All pixels that have a value. `ground` has the area of each pixel of the raster, if it is known.
+fn values(
+    source: &Source,
+    band: usize,
+    weights: Weighting,
+    ground: Option<&[f64]>,
+    pixels: &[(usize, usize, f64)],
+) -> Vec<Pixel> {
+    let value = |&(col, row, covered): &(usize, usize, f64)| {
         let (value, valid) = source.value(band, col, row);
-        let (weight, weighted) = source.value(weights, col, row);
-        valid.then_some((value, fraction, if weighted { weight } else { 0. }))
+        let index = row * source.metadata.grid.width + col;
+        // It has none north of the North Pole.
+        let ground = ground.map_or(f64::NAN, |ground| ground[index].max(0.));
+        let weight = match weights {
+            Weighting::None => 0.,
+            Weighting::Band(band) => match source.value(band, col, row) {
+                (weight, true) => weight,
+                _ => 0.,
+            },
+            Weighting::Area => ground,
+        };
+        valid.then_some(Pixel {
+            value,
+            covered,
+            weight,
+            ground,
+        })
     };
     pixels.iter().filter_map(value).collect()
 }
@@ -287,33 +331,44 @@ fn quantile(p: f64, mut values: Vec<(f64, [f64; 2])>) -> f64 {
     found.map_or(f64::NAN, |found| found.0)
 }
 
-fn expected(statistic: Statistic, pixels: &[(f64, f64, f64)], area: f64) -> f64 {
-    let sum = |f: &dyn Fn(&(f64, f64, f64)) -> f64| pixels.iter().map(f).sum::<f64>();
-    let (count, weights) = (sum(&|p| p.1), sum(&|p| p.1 * p.2));
-    let mean = sum(&|p| p.0 * p.1) / count;
-    let weighted_mean = sum(&|p| p.0 * p.1 * p.2) / weights;
+/// The value of a statistic, for one class of pixels if it is about that.
+fn expected(statistic: Statistic, class: Option<f64>, pixels: &[Pixel], area: f64) -> f64 {
+    let sum = |f: &dyn Fn(&Pixel) -> f64| pixels.iter().map(f).sum::<f64>();
+    let count = sum(&|p| p.covered);
+    let weights = sum(&|p| p.covered * p.weight);
+    let mean = sum(&|p| p.value * p.covered) / count;
+    let weighted_mean = sum(&|p| p.value * p.covered * p.weight) / weights;
     let or_nan = |v: Option<f64>| v.unwrap_or(f64::NAN);
-    let min = or_nan(pixels.iter().map(|p| p.0).reduce(f64::min));
-    let max = or_nan(pixels.iter().map(|p| p.0).reduce(f64::max));
-    let variance = sum(&|p| p.1 * (p.0 - mean).powi(2)) / count;
-    let mut classes: Vec<(f64, Sum)> = Vec::new();
-    let mut sorted = pixels.to_vec();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (value, fraction, _) in sorted {
-        if classes.last().is_none_or(|last| last.0 != value) {
-            classes.push((value, Sum::default()));
-        }
-        classes.last_mut().unwrap().1.add(fraction);
-    }
-    let extreme = |of: fn(f64, f64) -> f64| {
-        let best = classes.iter().map(|c| c.1.value()).reduce(of);
-        or_nan(best.and_then(|best| classes.iter().find(|c| c.1.value() == best).map(|c| c.0)))
+    let min = or_nan(pixels.iter().map(|p| p.value).reduce(f64::min));
+    let max = or_nan(pixels.iter().map(|p| p.value).reduce(f64::max));
+    let variance = sum(&|p| p.covered * (p.value - mean).powi(2)) / count;
+    let size = |class: f64, weight: fn(&Pixel) -> f64| {
+        let mut size = Sum::default();
+        let of_class = pixels.iter().filter(|p| p.value == class);
+        of_class.for_each(|p| size.add(p.covered * weight(p)));
+        size.value()
+    };
+    let mut classes: Vec<f64> = pixels.iter().map(|p| p.value).collect();
+    classes.sort_by(f64::total_cmp);
+    classes.dedup();
+    let extreme = |weight: fn(&Pixel) -> f64, largest: bool| {
+        let sizes = classes.iter().map(|&class| (class, size(class, weight)));
+        let best = sizes.filter(|c| c.1 > 0.).reduce(|a, b| {
+            let better = if largest { b.1 > a.1 } else { b.1 < a.1 };
+            if better { b } else { a }
+        });
+        or_nan(best.map(|best| best.0))
+    };
+    let of_class = |weight: fn(&Pixel) -> f64| {
+        let of_class = pixels.iter().filter(|p| Some(p.value) == class);
+        of_class.map(|p| p.covered * weight(p)).sum::<f64>()
     };
     match statistic {
         Statistic::Count => count,
+        Statistic::Area => sum(&|p| p.covered * p.ground),
         Statistic::Pixels => pixels.len() as f64,
         Statistic::Coverage => (count / area).clamp(0., 1.),
-        Statistic::Sum => sum(&|p| p.0 * p.1),
+        Statistic::Sum => sum(&|p| p.value * p.covered),
         Statistic::Mean => mean,
         Statistic::Min => min,
         Statistic::Max => max,
@@ -321,18 +376,29 @@ fn expected(statistic: Statistic, pixels: &[(f64, f64, f64)], area: f64) -> f64 
         Statistic::Variance => variance,
         Statistic::Stdev => variance.sqrt(),
         Statistic::Variation => variance.sqrt() / mean,
-        Statistic::Quantile(p) => quantile(p, pixels.iter().map(|v| (v.0, [v.1, 1.])).collect()),
-        Statistic::Majority => extreme(f64::max),
-        Statistic::Minority => extreme(f64::min),
+        Statistic::Quantile(p) => {
+            let values = pixels.iter().map(|v| (v.value, [v.covered, 1.]));
+            quantile(p, values.collect())
+        }
+        Statistic::Majority => extreme(|_| 1., true),
+        Statistic::Minority => extreme(|_| 1., false),
         Statistic::Variety => classes.len() as f64,
-        Statistic::WeightedSum => sum(&|p| p.0 * p.1 * p.2),
+        Statistic::ClassShare => of_class(|_| 1.) / count,
+        Statistic::ClassCount => of_class(|_| 1.),
+        Statistic::ClassArea => of_class(|p| p.ground),
+        Statistic::WeightedClassShare => of_class(|p| p.weight) / weights,
+        Statistic::WeightedMajority => extreme(|p| p.weight, true),
+        Statistic::WeightedMinority => extreme(|p| p.weight, false),
+        Statistic::WeightedSum => sum(&|p| p.value * p.covered * p.weight),
         Statistic::Weights => weights,
         Statistic::WeightedMean => weighted_mean,
         Statistic::WeightedStdev => {
-            (sum(&|p| p.1 * p.2 * (p.0 - weighted_mean).powi(2)) / weights).sqrt()
+            let squares = sum(&|p| p.covered * p.weight * (p.value - weighted_mean).powi(2));
+            (squares / weights).sqrt()
         }
         Statistic::WeightedQuantile(p) => {
-            quantile(p, pixels.iter().map(|v| (v.0, [v.1, v.2])).collect())
+            let values = pixels.iter().map(|v| (v.value, [v.covered, v.weight]));
+            quantile(p, values.collect())
         }
         other => panic!("{other:?}"),
     }
@@ -356,6 +422,29 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
         let mut grid = random_grid(&mut r);
         (grid.width, grid.height) = (grid.width * 2, grid.height * 2);
         let (width, height) = (grid.width as f64, grid.height as f64);
+        // Every other raster shows a place on the ground.
+        let ground = match number % 4 {
+            1 => {
+                let pixel = r.float(0.01, 1.);
+                let top = r.float(height * pixel - 90.5, 90.5);
+                grid.crs = "EPSG:4326".into();
+                grid.transform = [r.float(-180., 0.), pixel, 0., top, 0., -pixel];
+                true
+            }
+            3 => {
+                let pixel = r.float(10., 3000.);
+                grid.crs = "EPSG:32631".into();
+                grid.transform = [3e5, pixel, r.float(-1., 1.), 4e6, r.float(-1., 1.), -pixel];
+                true
+            }
+            _ => false,
+        };
+        let ground = ground.then(|| {
+            let whole = [0, 0, grid.width, grid.height];
+            let all = |areas: &[f64]| Ok(areas.to_vec());
+            let areas = PixelAreas::new(&grid).unwrap();
+            areas.with(whole, whole, &cancel, all).unwrap()
+        });
         let mut zones = Vec::new();
         while zones.len() < 40 {
             let rings = random_rings(&mut r, width, height);
@@ -390,15 +479,28 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
             _ => r.int(0, 3) as f64,
         });
 
-        for (names, weights) in [(STATISTICS, Some(4)), (CLASSES, None)] {
+        let stored = Weighting::Band(4);
+        let all_bands = [0, 1, 2, 3];
+        let mut queries = vec![
+            (STATISTICS, &all_bands[..], stored),
+            (CLASSES, &all_bands, Weighting::None),
+        ];
+        if ground.is_some() {
+            queries.extend([
+                (GROUND, &all_bands[..], Weighting::Area),
+                (CLASS_COLUMNS, &[1, 3, 2], stored),
+                (CLASS_COLUMNS, &[3, 1], Weighting::Area),
+            ]);
+        }
+        for (names, bands, weights) in queries {
             let statistics = parse(names);
             let run = |zones: &Vec<Value>, threads, limits| {
                 let query = Query {
                     source: &source,
                     zones,
-                    crs: "LOCAL",
+                    crs: &grid.crs,
                     reproject: false,
-                    bands: vec![0, 1, 2, 3],
+                    bands: bands.to_vec(),
                     weights,
                     nodata: Vec::new(),
                     statistics: statistics.clone(),
@@ -418,10 +520,12 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
                 );
             }
             let alone = r.int(0, zones.len() as i64 - 1) as usize;
-            for (one, all) in
-                (run(&vec![zones[alone].clone()], 2, LIMITS).columns.iter()).zip(&table.columns)
-            {
-                assert_eq!(one.values[0].to_bits(), all.values[alone].to_bits());
+            for one in run(&vec![zones[alone].clone()], 2, LIMITS).columns {
+                // There may be fewer classes.
+                let key = |c: &Column| (c.band, c.statistic, c.class);
+                let mut same = table.columns.iter().filter(|c| key(c) == key(&one));
+                let same = same.next().unwrap();
+                assert_eq!(one.values[0].to_bits(), same.values[alone].to_bits());
             }
 
             for (i, zone) in zones.iter().enumerate() {
@@ -430,17 +534,18 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
                 } else {
                     cover(zone, &grid)
                 };
-                for band in 0..4 {
-                    let pixels = values(&source, band, &covered);
-                    let largest = pixels.iter().map(|p| p.0).fold(0., f64::max);
+                for (band, &of_raster) in bands.iter().enumerate() {
+                    let pixels = values(&source, of_raster, weights, ground.as_deref(), &covered);
+                    let largest = pixels.iter().map(|p| p.value).fold(0., f64::max);
                     for column in table.columns.iter().filter(|c| c.band == band) {
                         let (found, statistic) = (column.values[i], statistics[column.statistic]);
-                        let truth = expected(statistic, &pixels, area);
+                        let truth = expected(statistic, column.class, &pixels, area);
                         let limit = 1e-9 * truth.abs().max(1e-3) + 1e-15 * largest;
                         assert!(
                             (found - truth).abs() <= limit || found.is_nan() && truth.is_nan(),
-                            "raster {number}, zone {i}, band {band}, {statistic:?}: {found} and \
-                             not {truth}\n{zone}"
+                            "raster {number}, zone {i}, band {band}, {statistic:?} of {:?}: {found} \
+                             and not {truth}\n{zone}",
+                            column.class
                         );
                         compared += 1;
                     }
@@ -478,7 +583,7 @@ fn query<'a>(source: &'a Source, zones: &'a dyn Zones, cancel: &'a AtomicBool) -
         crs: &source.metadata.grid.crs,
         reproject: false,
         bands: vec![0],
-        weights: None,
+        weights: Weighting::None,
         nodata: Vec::new(),
         statistics: parse(&["count", "coverage", "mean"]),
         invalid: Invalid::Error,
@@ -503,10 +608,10 @@ fn a_query_can_name_more_missing_values() {
             tile,
             ..numbered(8, 2, "LOCAL")
         };
-        let run = |nodata: &[f64], weights| {
+        let run = |nodata: &[f64], weights: Option<usize>| {
             let query = Query {
                 nodata: nodata.to_vec(),
-                weights,
+                weights: weights.map_or(Weighting::None, Weighting::Band),
                 statistics: parse(&["count", "sum", "min", "max", "median"]),
                 ..query(&source, &zones, &cancel)
             };
@@ -577,21 +682,25 @@ fn a_zone_can_pass_a_corner_of_the_raster() {
     let ring = json!([[-9., 24.], [12., 45.], [11., 45.], [-9., 25.], [-9., 24.]]);
     let zones = vec![json!({"type": "Polygon", "coordinates": [ring]})];
     let mut query = query(&source, &zones, &cancel);
+    let find = |query: &Query<'_>, quantiles| {
+        let limits = Limits {
+            quantiles,
+            ..LIMITS
+        };
+        format!("{:?}", rows(&run_with(query, limits).unwrap()))
+    };
     for quantiles in [LIMITS.quantiles, 1] {
         for name in ["max", "median"] {
             query.statistics = parse(&["count", "coverage", name]);
-            let table = run_with(
-                &query,
-                Limits {
-                    quantiles,
-                    ..LIMITS
-                },
-            )
-            .unwrap();
-            assert_eq!(format!("{:?}", rows(&table)), "[[0.0, 0.0, NaN]]");
+            assert_eq!(find(&query, quantiles), "[[0.0, 0.0, NaN]]");
         }
     }
     assert_eq!(source.reads.load(Ordering::Relaxed), 0);
+    // It has nothing of the class that another zone has.
+    let zones = vec![zones[0].clone(), square(0., 0., 1.)];
+    query.zones = &zones;
+    query.statistics = parse(&["class_count", "frac"]);
+    assert_eq!(find(&query, 1), "[[0.0, NaN], [1.0, 1.0]]");
 }
 
 #[test]

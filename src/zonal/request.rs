@@ -1,5 +1,5 @@
 //! A query as the bindings send it: options in JSON, and zones in JSON or in an Arrow array.
-use super::{Column, Invalid, Query, Statistic, Table, WkbArray, Zones};
+use super::{Column, Invalid, Query, Statistic, Table, Weighting, WkbArray, Zones};
 use crate::{session::Session, source::are_distinct};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -17,9 +17,8 @@ struct Request {
     /// Counted from 1. If there are none, all bands of the raster.
     #[serde(default)]
     bands: Vec<usize>,
-    /// Band that holds the weights, counted from 1.
     #[serde(default)]
-    weights: Option<usize>,
+    weights: Option<Weights>,
     /// Values that mark missing pixels, besides those that the raster itself names.
     #[serde(default)]
     nodata: Vec<f64>,
@@ -32,6 +31,24 @@ struct Request {
     /// GeoJSON geometries, unless the zones are passed as an Arrow array.
     #[serde(default)]
     zones: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "weights are the number of a band, or \"area\" for the area of the pixels on the ground"
+)]
+enum Weights {
+    /// The band that holds them, counted from 1.
+    Band(usize),
+    OfPixels(WeightsOfPixels),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WeightsOfPixels {
+    /// Their area on the ground.
+    Area,
 }
 
 /// Run a query. Returns the name of each column with the table.
@@ -76,7 +93,11 @@ pub(crate) fn run(
         crs: &request.crs,
         reproject: request.reproject,
         bands: bands.clone(),
-        weights: request.weights.map(from_one).transpose()?,
+        weights: match request.weights {
+            None => Weighting::None,
+            Some(Weights::Band(band)) => Weighting::Band(from_one(band)?),
+            Some(Weights::OfPixels(WeightsOfPixels::Area)) => Weighting::Area,
+        },
         nodata: request.nodata,
         statistics: statistics.collect::<Result<_>>()?,
         invalid: request.invalid,

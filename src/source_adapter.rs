@@ -1,6 +1,8 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
 #[cfg(feature = "gdal")]
+use crate::per_process::generation;
+#[cfg(feature = "gdal")]
 use crate::source::{
     MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
 };
@@ -16,7 +18,8 @@ use std::sync::{MutexGuard, PoisonError};
 struct SourceAdapter {
     // Dataset closes before transport registration is removed (field drop order).
     // GDAL lets any thread use a dataset, but only one at a time.
-    dataset: Mutex<Dataset>,
+    dataset: Mutex<Own<Dataset>>,
+    opening: Opening,
     remote: Option<source_vsi::Registration>,
     local: Option<(PathBuf, String)>,
     metadata: RasterMetadata,
@@ -35,6 +38,53 @@ struct SourceAdapter {
     pixel_admission: Option<PixelAdmission>,
     decoder_cache_flushes: AtomicU64,
     decoder_cache_reused_chunks: AtomicU64,
+}
+/// How GDAL opens a raster. A forked process has to do it again, because it shares the position in
+/// an open file with the other one.
+#[cfg(feature = "gdal")]
+struct Opening {
+    path: String,
+    kind: Kind,
+}
+#[cfg(feature = "gdal")]
+enum Kind {
+    Tiff,
+    /// The reduced pixels of an overview, counted from 0.
+    Overview(usize),
+    NetCdf {
+        variable: String,
+    },
+}
+#[cfg(feature = "gdal")]
+impl Opening {
+    fn open(&self) -> Result<Dataset> {
+        // `only` forbids that GDAL takes a further overview.
+        let level = match self.kind {
+            Kind::Overview(level) => Some(format!("OVERVIEW_LEVEL={level}only")),
+            _ => None,
+        };
+        let options: Vec<&str> = level.iter().map(String::as_str).collect();
+        let (name, driver, failure) = match &self.kind {
+            Kind::Tiff => return open_gtiff(&self.path),
+            Kind::Overview(_) => (
+                self.path.clone(),
+                "GTiff",
+                "cannot open explicitly selected TIFF overview",
+            ),
+            Kind::NetCdf { variable } => (
+                format!("NETCDF:\"{}\":{variable}", netcdf_path(&self.path)),
+                "netCDF",
+                "cannot open selected NetCDF variable",
+            ),
+        };
+        let options = DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
+            allowed_drivers: Some(&[driver]),
+            open_options: Some(&options),
+            ..Default::default()
+        };
+        Dataset::open_ex(name, options).context(failure)
+    }
 }
 // Narrow qualification for the audited native GTiff Deflate path. Unknown
 // layouts retain the existing conservative admission; no caller can assert this.
@@ -648,17 +698,13 @@ fn open_gdal_fallback(
         }
     }
     let _operation = remote.as_ref().map(|r| r.operation(cancel)).transpose()?;
-    let _options = if remote.is_some() {
-        Some(GdalOptions::remote()?)
-    } else {
-        None
+    let _options = match remote {
+        Some(_) => GdalOptions::remote()?,
+        None => GdalOptions::local()?,
     };
-    // Thread-local settings are restored on scope exit. No nested decoder pool.
-    let prior_threads = gdal::config::get_thread_local_config_option("GDAL_NUM_THREADS", "")?;
-    gdal::config::set_thread_local_config_option("GDAL_NUM_THREADS", "1")?;
     let mut overview_parent = None;
-    let opened = (|| {
-        if spec.format == SourceFormat::Geotiff {
+    let opened: Result<_> = (|| {
+        let kind = if spec.format == SourceFormat::Geotiff {
             if let Some(level) = spec.overview {
                 // GDAL's overview proxy does not inherit optional band scale,
                 // offset, unit or description. Capture the parent interpretation
@@ -689,21 +735,11 @@ fn open_gdal_fallback(
                 overview_parent = Some((parent_metadata, parent_raw));
                 drop(parent);
                 // GDAL's existing-overview dataset exposes the original reduced
-                // pixels and their affine. `only` forbids further sub-levels.
-                // No RasterIO size conversion or overview generation is used.
-                let option = format!("OVERVIEW_LEVEL={level}only");
-                Dataset::open_ex(
-                    &source_path,
-                    DatasetOptions {
-                        open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
-                        allowed_drivers: Some(&["GTiff"]),
-                        open_options: Some(&[option.as_str()]),
-                        ..Default::default()
-                    },
-                )
-                .map_err(|_| anyhow!("cannot open explicitly selected TIFF overview"))
+                // pixels and their affine. No RasterIO size conversion or
+                // overview generation is used.
+                Kind::Overview(level)
             } else {
-                open_gtiff(&source_path)
+                Kind::Tiff
             }
         } else {
             let variable = spec
@@ -722,27 +758,17 @@ fn open_gdal_fallback(
                 !source_path.contains('"'),
                 "NetCDF path contains unsupported quoting"
             );
-            let nc_path = gdal_local_path(&source_path);
-            Dataset::open_ex(
-                format!("NETCDF:\"{nc_path}\":{variable}"),
-                DatasetOptions {
-                    open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
-                    allowed_drivers: Some(&["netCDF"]),
-                    ..Default::default()
-                },
-            )
-            .map_err(|err| anyhow!("cannot open selected NetCDF variable: {err}"))
-        }
+            let variable = variable.clone();
+            Kind::NetCdf { variable }
+        };
+        let path = source_path.clone();
+        let opening = Opening { path, kind };
+        Ok((opening.open()?, opening))
     })();
-    if prior_threads.is_empty() {
-        gdal::config::clear_thread_local_config_option("GDAL_NUM_THREADS")?;
-    } else {
-        gdal::config::set_thread_local_config_option("GDAL_NUM_THREADS", &prior_threads)?;
-    }
     if let Some(r) = &remote {
         r.check_error()?;
     }
-    let dataset = opened?;
+    let (dataset, opening) = opened?;
     let mapping = spec
         .bands
         .clone()
@@ -924,7 +950,8 @@ fn open_gdal_fallback(
     }
     drop(_operation);
     let result = SourceAdapter {
-        dataset: Mutex::new(dataset),
+        dataset: Mutex::new(Own::new(dataset)),
+        opening,
         remote,
         local,
         metadata,
@@ -954,17 +981,18 @@ fn open_gdal_fallback(
     Ok(Box::new(result))
 }
 
+/// The path of a NetCDF file for GDAL, which has only one open file for each name. A forked process
+/// needs one of its own, so it uses another name.
 #[cfg(feature = "gdal")]
-fn gdal_local_path(path: &str) -> &str {
-    #[cfg(windows)]
-    {
-        if let Some(rest) = path.strip_prefix(r"\\?\") {
-            if !rest.starts_with("UNC\\") {
-                return rest;
-            }
-        }
+fn netcdf_path(path: &str) -> String {
+    let usual = path.strip_prefix(r"\\?\");
+    let path = usual
+        .filter(|rest| cfg!(windows) && !rest.starts_with(r"UNC\"))
+        .unwrap_or(path);
+    match (path.rsplit_once('/'), generation() as usize) {
+        (Some((folder, file)), forks @ 1..) => format!("{folder}/{}{file}", "./".repeat(forks)),
+        _ => path.to_owned(),
     }
-    path
 }
 
 /// Validate coordinate vectors themselves; a GDAL-fitted affine alone would
@@ -979,7 +1007,7 @@ fn verify_netcdf_coordinates(
 ) -> Result<Value> {
     use std::ffi::CString;
     let md = Dataset::open_ex(
-        gdal_local_path(path),
+        netcdf_path(path),
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
             allowed_drivers: Some(&["netCDF"]),
@@ -1127,8 +1155,19 @@ impl SourceAdapter {
             .and_then(|r| r.state.source.lock().ok().map(|s| s.max_concurrency()))
             .unwrap_or(1)
     }
-    fn dataset(&self) -> MutexGuard<'_, Dataset> {
-        self.dataset.lock().unwrap_or_else(PoisonError::into_inner)
+    fn dataset(&self) -> Result<MutexGuard<'_, Own<Dataset>>> {
+        let mut dataset = self.dataset.lock().unwrap_or_else(PoisonError::into_inner);
+        dataset.renew(|| {
+            let _options = match &self.remote {
+                Some(remote) => {
+                    remote.register()?;
+                    GdalOptions::remote()?
+                }
+                None => GdalOptions::local()?,
+            };
+            self.opening.open()
+        })?;
+        Ok(dataset)
     }
     fn count_decoder_cache_use(&self, metrics: &ReadMetrics) {
         self.decoder_cache_flushes
@@ -1484,7 +1523,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
-        let dataset = self.dataset();
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()
@@ -1639,7 +1678,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
-        let dataset = self.dataset();
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()
@@ -1702,7 +1741,7 @@ impl WindowSource for SourceAdapter {
         if self.remote.is_none() || windows.is_empty() || bands.is_empty() {
             return Ok(());
         }
-        let dataset = self.dataset();
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()

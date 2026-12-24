@@ -65,6 +65,7 @@ Key files by task:
 - **Pure-Rust Krüger 6th-order WGS84 ↔ UTM 1–60 N/S & WebMercator reprojection (`--no-default-features`)**: `src/proj_native.rs`
 - **Direct typed AVX2/SSE2 span & boundary reducers (exact `i128` + 4-lane Knuth TwoSum)**: `src/typed_reduce.rs`
 - **Bounded deterministic multi-core pool (`SKARVE_THREADS`)**: `src/parallel.rs`
+- **Threads, connections and GDAL files in forked processes**: `src/per_process.rs`
 - **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
 - **Exact quantiles of large zones, for native tiles and SKV**: `src/quantile_select.rs`
 - **Statistics of any number of zones (`zonal_stats`)**: `src/zonal.rs`, `src/zonal/`, `bindings/python/skarve/zonal.py`
@@ -81,6 +82,9 @@ Key files by task:
 - **Longitudes that mean the same place, such as −10 and 350**: `src/longitudes.rs`
 - **Zones in another CRS: long edges, poles, edges of a map**: `src/reproject.rs`, `src/reproject/`
 - **Points in another CRS, by GDAL, `proj_native` or the calling program (pyproj)**: `src/projection.rs`, `bindings/python/skarve/projection.py`
+- **Areas of pixels on the ground, and the shape of the Earth in each CRS**: `src/ground.rs`, `src/ellipsoids.rs`
+- **Sums and classes by weight, or by area on the ground**: `src/zonal/tally.rs`, `src/zonal/weigh.rs`
+- **Loops that are compiled for any processor and for AVX2, with the same digits**: `src/vectors.rs`
 - **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`

@@ -32,7 +32,9 @@
   Medians and quantiles have [limits of their own](NUMERICS.md#quantiles).
 - **Many zones**: `cleave` keeps the geometry of all zones in memory and stops with
   an error if they need more than its budget, which happens at about 30,000 small
-  zones. [`zonal_stats`](zonal-stats.md) takes any number.
+  zones. [`zonal_stats`](zonal-stats.md) takes any number. Its
+  statistics of classes, such as `class_area`, give columns for up to 1,000 distinct
+  values, and `weighted_majority` takes up to 8,388,608 of them in a zone.
 - **Memory & cancellation**: Tracked cache/window/output budgets do not bound
   every GDAL/GEOS/allocator allocation. Embedded execution is cooperative,
   without a hard kill guarantee.

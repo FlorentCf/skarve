@@ -17,6 +17,7 @@ use crate::{
     coverage::{Cell, Span},
     model::{Sum, check_cancel},
     source::{RawScalarType, nodata_as_stored, normalize_raw_sample},
+    vectors::wide_vectors,
 };
 use anyhow::Result;
 use std::sync::atomic::AtomicBool;
@@ -147,6 +148,29 @@ impl<'a> TypedBandView<'a> {
         view
     }
 
+    /// Look at numbers in the memory of a little-endian computer as if they were a stored tile.
+    pub fn of(values: &'a [f64], mask: Option<&'a [bool]>, width: usize, height: usize) -> Self {
+        // SAFETY: any initialized `f64` and `bool` can be read as bytes, and the slices cover
+        // exactly the memory that is borrowed.
+        let (samples_le, mask) = unsafe {
+            let bytes = std::slice::from_raw_parts(values.as_ptr().cast(), size_of_val(values));
+            let mask = mask.map(|m| std::slice::from_raw_parts(m.as_ptr().cast(), m.len()));
+            (bytes, mask)
+        };
+        Self {
+            samples_le,
+            mask,
+            width,
+            height,
+            scalar_type: RawScalarType::Float64,
+            pixel_stride_bytes: 8,
+            band_offset_bytes: 0,
+            nodata: None,
+            scale: 1.,
+            offset: 0.,
+        }
+    }
+
     /// Decode a single pixel at `(row, col)` following the exact `normalize_raw_sample` contract.
     #[inline(always)]
     pub fn sample_normalized(&self, row: usize, col: usize) -> (f64, bool) {
@@ -158,6 +182,75 @@ impl<'a> TypedBandView<'a> {
         let off = idx * self.pixel_stride_bytes + self.band_offset_bytes;
         let raw = decode_scalar_le(self.samples_le, off, self.scalar_type);
         normalize_raw_sample(raw, mask_byte, self.nodata, self.scale, self.offset)
+    }
+}
+
+wide_vectors! {
+    /// Write the values of some pixels in a row to `out`. A pixel without data becomes NaN.
+    pub(crate) fn read_row(view: &TypedBandView<'_>, row: usize, start: usize, out: &mut [f64]) {
+        let first = row * view.width + start;
+        match view.scalar_type {
+            RawScalarType::Byte => read_numbers(view, first, out, |[v]: [u8; 1]| v.into()),
+            RawScalarType::Int8 => read_numbers(view, first, out, |v| i8::from_le_bytes(v).into()),
+            RawScalarType::UInt16 => {
+                read_numbers(view, first, out, |v| u16::from_le_bytes(v).into());
+            }
+            RawScalarType::Int16 => {
+                read_numbers(view, first, out, |v| i16::from_le_bytes(v).into());
+            }
+            RawScalarType::UInt32 => {
+                read_numbers(view, first, out, |v| u32::from_le_bytes(v).into());
+            }
+            RawScalarType::Int32 => {
+                read_numbers(view, first, out, |v| i32::from_le_bytes(v).into());
+            }
+            RawScalarType::Float32 => {
+                read_numbers(view, first, out, |v| f32::from_le_bytes(v).into());
+            }
+            RawScalarType::Float64 => read_numbers(view, first, out, f64::from_le_bytes),
+        }
+        if let Some(mask) = view.mask {
+            for (value, &mask) in out.iter_mut().zip(&mask[first..]) {
+                *value = if mask == 0 { f64::NAN } else { *value };
+            }
+        }
+    }
+}
+
+/// Decode pixels that follow each other, as [`normalize_raw_sample`] does.
+#[inline(always)]
+fn read_numbers<const BYTES: usize>(
+    view: &TypedBandView<'_>,
+    first: usize,
+    out: &mut [f64],
+    number: impl Fn([u8; BYTES]) -> f64,
+) {
+    let (scale, offset) = (view.scale, view.offset);
+    // NaN is not equal to any number.
+    let nodata = view.nodata.unwrap_or(f64::NAN);
+    let decode = |stored: [u8; BYTES]| {
+        let stored = number(stored);
+        let value = stored * scale + offset;
+        // A number that is not finite does not become finite by this.
+        if (stored != nodata) & (value.abs() < f64::INFINITY) {
+            value
+        } else {
+            f64::NAN
+        }
+    };
+    if view.is_contiguous() {
+        let bytes = &view.samples_le[first * BYTES..][..out.len() * BYTES];
+        let stored = bytes.as_chunks::<BYTES>().0;
+        for (out, stored) in out.iter_mut().zip(stored) {
+            *out = decode(*stored);
+        }
+    } else {
+        let step = view.pixel_stride_bytes;
+        for (i, out) in out.iter_mut().enumerate() {
+            let place = (first + i) * step + view.band_offset_bytes;
+            let stored = view.samples_le[place..].first_chunk::<BYTES>();
+            *out = stored.map_or(f64::NAN, |stored| decode(*stored));
+        }
     }
 }
 

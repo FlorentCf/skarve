@@ -4,7 +4,7 @@
 use crate::{
     aggregate::{Acc, Options, Recipe},
     hierarchy::{GeometryPredicate, Relation},
-    io::{LocalSource, RangeSource, RemoteLimits},
+    io::{LocalSource, RangeSource, RemoteLimits, read_exact_at},
     model::*,
     source::WindowSource,
 };
@@ -713,9 +713,8 @@ impl Source {
         );
         let data = match self {
             Self::Local { file, .. } => {
-                file.seek(SeekFrom::Start(offset))?;
                 let mut data = vec![0; length];
-                file.read_exact(&mut data)?;
+                read_exact_at(file, offset, &mut data)?;
                 data
             }
             Self::Remote(s) if length <= RANGE => s.read_range(offset, length as u64)?,

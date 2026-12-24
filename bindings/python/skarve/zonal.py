@@ -86,15 +86,19 @@ def zonal_stats(
         `skarve.Source`, an open rasterio dataset, an xarray DataArray, or a NumPy array together
         with `transform`.
     stats
-        Names in a list, or in one text with spaces: count, pixels, coverage, sum, mean, min, max,
-        range, median, std, var, cv, p0 to p100, majority, minority, variety and frac. With
-        `weights` also weights and weighted_sum, weighted_mean, weighted_median, weighted_std,
-        weighted_var and weighted_p0 to weighted_p100.
+        Names in a list, or in one text with spaces: count, pixels, coverage, area, sum, mean, min,
+        max, range, median, std, var, cv, p0 to p100, majority, minority and variety. For rasters
+        of classes also frac, class_count and class_area, with a column for each class such as
+        `class_area_40`. Areas are square meters on the ground. With `weights` also weights and
+        weighted_sum, weighted_mean, weighted_median, weighted_std, weighted_var, weighted_p0 to
+        weighted_p100, weighted_majority, weighted_minority and weighted_frac.
     bands
         One or more numbers of bands, counted from 1. All of them by default. If there are several,
         columns are named like `band_2_mean`.
     weights
-        Number of the band that holds the weights of the pixels.
+        Number of the band that holds the weights of the pixels, or "area" to weigh each pixel by its
+        area on the ground. In a raster in degrees, pixels are smaller the farther they are from
+        the equator.
     nodata
         One or more values that mark missing pixels, besides those that the raster itself names.
         They are compared with the values as stored, before any scale and offset. NaN always counts
@@ -163,7 +167,7 @@ def zonal_stats(
             "crs": _match_crs(source.engine, zones, found_crs, reproject),
             "statistics": stats,
             "bands": bands,
-            "weights": None if weights is None else operator.index(weights),
+            "weights": weights if weights is None or isinstance(weights, str) else operator.index(weights),
             # NaN and infinity cannot be written in JSON, and always count as missing.
             "nodata": [value for value in map(float, nodata) if value - value == 0],
             "reproject": bool(reproject),
@@ -219,7 +223,7 @@ def _warn(message):
 def _check_names(columns, stats, bands):
     """Find columns that would be there twice before the work is done."""
     names = [f"band_{band}_{stat}" for band in bands for stat in stats] if len(bands) > 1 else stats
-    classes = tuple(f"{name}_" for name in names if name.endswith("frac"))
+    classes = tuple(f"{name}_" for name in names if name.endswith(("frac", "class_count", "class_area")))
     for column in map(str, columns):
         if column in names or column.startswith(classes):
             raise ValueError(f"the zones have a column {column}, which is also the name of a statistic")

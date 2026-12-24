@@ -1,6 +1,7 @@
 //! Read-only GDAL VSI transport over bounded conditional HTTP requests.
 //! No network proxy, unregistered pathname, or global GDAL curl cache is used.
 use super::{RangeSource, RemoteMetrics};
+use crate::per_process::PerProcess;
 use anyhow::{Result, anyhow, ensure};
 use std::{
     collections::HashMap,
@@ -13,9 +14,9 @@ use std::{
 };
 
 const PREFIX: &str = "/vsiskarve/";
-static SOURCES: OnceLock<Mutex<HashMap<String, Arc<State>>>> = OnceLock::new();
+static SOURCES: PerProcess<Mutex<HashMap<String, Arc<State>>>> = PerProcess::new();
 fn sources() -> &'static Mutex<HashMap<String, Arc<State>>> {
-    SOURCES.get_or_init(|| Mutex::new(HashMap::new()))
+    SOURCES.get()
 }
 pub(super) struct State {
     pub source: Mutex<RangeSource>,
@@ -74,12 +75,18 @@ impl Registration {
             cancel: AtomicUsize::new(0),
             error: Mutex::new(None),
         });
+        let registration = Self { path, state };
+        registration.register()?;
+        Ok(registration)
+    }
+    /// Let GDAL find the source, in a forked process as well.
+    pub fn register(&self) -> Result<()> {
         let mut entries = sources()
             .lock()
             .map_err(|_| anyhow!("VSI registry poisoned"))?;
         ensure!(entries.len() < 128, "remote source handle budget exceeded");
-        entries.insert(path.clone(), state.clone());
-        Ok(Self { path, state })
+        entries.insert(self.path.clone(), self.state.clone());
+        Ok(())
     }
     pub fn operation<'a>(&'a self, cancel: &'a AtomicBool) -> Result<OperationGuard<'a>> {
         crate::model::check_cancel(cancel)?;

@@ -88,11 +88,12 @@ with a warning, unless you pass `raster_crs`.
 
 ## Statistics
 
-Every statistic uses the covered part of a pixel, from 0 to 1, as its area.
+A pixel that lies partly in a zone counts with its covered part, from 0 to 1.
 
 | Name | Meaning |
 |---|---|
 | `count` | Area with data, in pixels. Ten pixels that are half covered count as 5. |
+| `area` | Area with data [on the ground](#areas-on-the-ground), in square meters |
 | `pixels` | Number of pixels with data that the zone touches |
 | `coverage` | Share of the zone that has data, from 0 to 1. Below 1 if pixels are missing, or if the zone reaches beyond the raster. |
 | `sum` | Sum of the values, each times the covered part of its pixel |
@@ -101,16 +102,69 @@ Every statistic uses the covered part of a pixel, from 0 to 1, as its area.
 | `median`, `p0` to `p100` | The smallest value for which this share of the area is not above it, as `numpy.quantile(values, p, weights=covered, method="inverted_cdf")`. It is always the value of a pixel. `p99.9` works too, and so do `percentile_90` and `quantile(0.9)`. |
 | `std`, `var` | Standard deviation and variance of the population |
 | `cv` | `std` divided by `mean` |
-| `majority`, `minority` | The value with the largest area, and the one with the smallest. If several share it, the lowest value. |
+| `majority`, `minority` | The value that covers the most pixels, and the one that covers the fewest. If several cover as many, the lowest value. |
 | `variety` | Number of distinct values |
-| `frac` | Share of the area that each distinct value has, in one column for each value, such as `frac_40` |
 
-With `weights`, the number of the band that holds a weight for each pixel, there are also
-`weights`, the sum of the weights, and `weighted_sum`, `weighted_mean`, `weighted_median`,
-`weighted_std`, `weighted_var` and `weighted_p90`. They leave out pixels without a weight.
+Rasters of classes, such as land cover, have statistics with a column for each distinct
+value, such as `class_area_40`:
+
+| Name | Meaning |
+|---|---|
+| `class_area` | Area of the class on the ground, in square meters |
+| `class_count` | Area of the class, in pixels |
+| `frac` | Share of `count` that the class has, from 0 to 1 |
 
 A statistic that does not exist, such as the mean of a zone without data, is NaN. The
 default statistics are `count`, `min`, `max` and `mean`.
+
+### Weights
+
+`weights` is the number of a band that holds a weight for each pixel, such as its
+population, or `"area"` for the area of each pixel [on the ground](#areas-on-the-ground).
+It adds these statistics:
+
+| Name | Meaning |
+|---|---|
+| `weights` | Sum of the weights, each times the covered part of its pixel |
+| `weighted_sum`, `weighted_mean` | Sum of the values, each times its weight, and that sum divided by `weights` |
+| `weighted_median`, `weighted_p0` to `weighted_p100` | As `median` and `p0` to `p100`, by weight |
+| `weighted_std`, `weighted_var` | Standard deviation and variance, by weight |
+| `weighted_majority`, `weighted_minority` | The value whose pixels weigh the most together, and the one whose pixels weigh the least |
+| `weighted_frac` | Share of the weight that each distinct value has, in one column for each value |
+
+They leave out pixels that miss a value or a weight, and those with a weight of 0 or less.
+
+### Areas on the ground
+
+Hardly any raster has pixels of the same size on the ground. In degrees, a pixel at 60° N
+covers half as much as one at the equator, and in Web Mercator a quarter. A plain
+mean counts both the same, so that the mean of a large zone is off: if the temperature
+falls from 30° at the equator to −20° at the poles with the square of the sine of the
+latitude, the plain mean of all pixels of a raster in degrees is 5.0°, although the mean
+of the Earth is 13.3°.
+
+```python
+# The mean temperature of each country, with each pixel weighted by its area
+zonal_stats("countries.gpkg", "temperature.tif", ["weighted_mean"], weights="area")
+
+# Square meters of each kind of land cover
+zonal_stats("counties.gpkg", "land_cover.tif", ["area", "class_area"])
+```
+
+This works in every coordinate system that is tied to the Earth or another planet: in
+degrees, on any map, and with a turned grid. Skarve measures each pixel on the ellipsoid
+that the CRS of the raster names, and finds the same area as a geodesic calculation with
+PROJ to within one part in a million. An error says so if the raster has no CRS. A
+NumPy array needs `raster_crs`.
+
+- A pixel that lies partly in a zone counts with the covered part of its area. Where the
+  scale changes within a pixel, this is not exact: the area of a country is off by up to
+  1 part in 10,000 in a raster with pixels of 0.25°, and by 1 part in 750,000 with pixels
+  of 0.05°.
+- Some coordinate systems use a sphere, such as the sinusoidal grid of MODIS. Areas are then
+  those on the sphere, on which the same land is up to 0.45 % larger near the equator and up
+  to 0.9 % smaller near the poles.
+- Pixels beyond the edge of a map of the world, or beyond a pole, have an area of 0.
 
 ## Results
 
@@ -140,6 +194,12 @@ with Skarve() as sk, sk.infuse("elevation.tif") as source:
         table = source.zonal_stats(zones[name], ["mean", "max"])
 ```
 
+## Several processes
+
+One call uses all cores, or as many as `threads` says, so there is usually no need for `multiprocessing`. If your program uses it anyway, `threads=1` keeps the processes from competing for the cores.
+
+Processes may be forked, as `multiprocessing` does on Linux up to Python 3.13, also after the first process has used Skarve. They can go on with a raster that it had opened. Only fork while no other thread runs a query: a lock that this thread holds at that moment would never be released in the new process. Python 3.12 and later warn about this for all programs with threads.
+
 ## Coming from another library
 
 | | rasterstats | exactextract | `skarve.zonal_stats` |
@@ -150,6 +210,7 @@ with Skarve() as sk, sk.infuse("elevation.tif") as source:
 | Median, percentiles | between two values if needed | between two values if needed | always the value of a pixel |
 | `std` | population | population | population |
 | Majority, if tied | lowest value | highest value | lowest value |
+| Area on the ground | no | on a sphere, for rasters in degrees: `coverage_weight=area_spherical_m2` | on the ellipsoid, for any CRS: `area`, `class_area`, `weights="area"` |
 | Zones in another CRS | not checked | warning | error, or moved with `reproject=True` |
 | Default result | list of dictionaries | list of GeoJSON features | pandas DataFrame |
 

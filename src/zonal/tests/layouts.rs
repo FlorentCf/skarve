@@ -222,7 +222,7 @@ fn compare(
             crs: "EPSG:32631",
             reproject: false,
             bands: (0..bands).rev().collect(),
-            weights,
+            weights: weights.map_or(Weighting::None, Weighting::Band),
             nodata: Vec::new(),
             statistics: parse(statistics),
             invalid: Invalid::Error,

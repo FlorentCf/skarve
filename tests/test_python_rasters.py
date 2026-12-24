@@ -231,7 +231,7 @@ def test_errors_while_reading_are_raised_as_they_are(tmp_path, values):
         statistics(tmp_path / "whole.vrt")
 
 
-def test_ctrl_c_while_python_reads(values):
+def test_ctrl_c_while_python_reads(ctrl_c, values):
     is_reading = threading.Event()
 
     def wait(count):

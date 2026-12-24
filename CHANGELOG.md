@@ -43,6 +43,7 @@ Other fixes:
 - Zarr v3 stores that xarray wrote with a NoData value for floats could not be opened.
 - The unit of a GeoTIFF band was lost if the band had no scale or offset, also in SKV snapshots of the file.
 - When a parallel worker fails, the error now names the cause.
+- Forked processes, such as those of Python's `multiprocessing` on Linux, waited forever if the first process had used several threads before. They work now, and may also use rasters that the first process had opened, in files or over HTTP.
 - Windows wheels can be built again.
 
 What to do after updating:
@@ -119,9 +120,21 @@ Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as
   - **Zones may contain a pole or cross the edge of a map**, such as Antarctica in a polar projection, or Fiji in Web Mercator. Some had no data before, and Greenland had 75,373 pixels too many on one map.
   - **Grids of climate models with their own north pole** (`rotated_pole`, as in CORDEX) work with zones in any CRS.
 - **All coordinate systems without GDAL**: in Python, the engine asks `pyproj` about those that it does not know itself. This holds for all queries and was only possible in `zonal_stats` before. C programs can do the same with `re_set_projection`.
+- **Projections made of several parts**, such as Goode's Homolosine of SoilGrids or a rotated pole, could crash the program. PROJ, which GDAL uses, writes into the memory of threads that have ended. Skarve now makes all transformations in one thread that does not end.
 - **`carve_partial` measures the same zone in every shard** if it is reprojected, and says so if workers got it with different corners or in different coordinate systems.
 - **xarray rasters named `rlon` and `rlat`**, or described by the CF conventions, are understood without help. An error says so if the variable with the CRS is missing.
 - **`raster_crs` in `zonal_stats`** names the CRS of a raster that does not say it itself, such as a NumPy array.
+
+### 12. Areas on the ground
+
+`zonal_stats` knows how large each pixel is on the ground, for rasters in degrees and on any map. A plain mean counts a pixel at 60° N as much as one at the equator, although it covers half as much in degrees, and a quarter in Web Mercator.
+
+- **`weights="area"`** weighs each pixel by its area, for `weighted_mean` and all other weighted statistics.
+- **`area`** gives square meters with data, and **`class_area`** those of each class, such as each kind of land cover. `class_count` does the same in pixels.
+- **On the ellipsoid of the raster's CRS**, and not on a sphere: areas of pixels differ from geodesic ones by PROJ by less than 1 part in 5,000,000. On equal-area maps all pixels have exactly the same area.
+- **Classes by weight**: `weighted_majority`, `weighted_minority` and `weighted_frac`, for weights of any kind.
+
+See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 
 ## 0.4.0
 

@@ -4,13 +4,13 @@
 //! then single-thread environment pins (`OMP_NUM_THREADS=1`, `GDAL_NUM_THREADS=1`)
 //! so single-threaded test suites and benchmarks remain strictly single-threaded
 //! while interactive and production callers automatically utilize available cores.
-use crate::model::check_cancel;
+use crate::{model::check_cancel, per_process::PerProcess};
 use anyhow::Result;
 use rayon::prelude::*;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
@@ -59,9 +59,8 @@ pub fn effective_threads(explicit: Option<usize>) -> usize {
 }
 
 fn pool_for(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
-    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = OnceLock::new();
-    let map = POOLS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().expect("thread pool cache mutex poisoned");
+    static POOLS: PerProcess<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = PerProcess::new();
+    let mut guard = POOLS.get().lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pool) = guard.get(&threads) {
         return Ok(Arc::clone(pool));
     }

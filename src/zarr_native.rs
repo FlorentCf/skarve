@@ -20,8 +20,10 @@
 use crate::{
     aggregate::{Acc, Options, Recipe},
     io::{
-        RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange, env_http_concurrency,
+        Connections, RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange,
+        env_http_concurrency,
         geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
+        read_exact_at,
     },
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
@@ -38,7 +40,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use flate2::read::{GzDecoder, ZlibDecoder};
-use reqwest::{blocking::Client, header};
+use reqwest::{Method, blocking::RequestBuilder, header};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -808,40 +810,6 @@ fn join_prefix_key(prefix: &str, key: &str) -> String {
     }
 }
 
-fn read_exact_at_file(file: &File, offset: u64, dst: &mut [u8]) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_exact_at(dst, offset)
-            .with_context(|| format!("Zarr pread failed at offset {offset} len {}", dst.len()))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file
-                .seek_read(&mut dst[pos..], offset + pos as u64)
-                .with_context(|| {
-                    format!("Zarr seek_read failed at offset {offset} len {}", dst.len())
-                })?;
-            ensure!(n > 0, "unexpected EOF reading Zarr shard");
-            pos += n;
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        use std::io::{Seek, SeekFrom};
-        let mut clone = file
-            .try_clone()
-            .context("failed to clone Zarr shard file")?;
-        clone.seek(SeekFrom::Start(offset))?;
-        clone.read_exact(dst)?;
-        Ok(())
-    }
-}
-
 fn update_stat_digest(digest: &mut Sha256, tag: &str, meta: &fs::Metadata) -> Result<()> {
     let is_dir = meta.is_dir();
     digest.update(tag.as_bytes());
@@ -1150,7 +1118,7 @@ impl LocalZarrStore {
             "Zarr shard range [{offset}..{end}] exceeds shard length {file_len}"
         );
         let mut out = vec![0u8; len];
-        read_exact_at_file(&file, offset, &mut out)?;
+        read_exact_at(&file, offset, &mut out)?;
         Ok(Some(out))
     }
 }
@@ -1165,7 +1133,7 @@ struct RemoteStoreState {
 }
 
 struct RemoteZarrStore {
-    client: Client,
+    connections: Connections,
     base_url: reqwest::Url,
     headers: header::HeaderMap,
     limits: RemoteLimits,
@@ -1243,6 +1211,14 @@ fn build_http_headers(config: &HttpOptions) -> Result<header::HeaderMap> {
 }
 
 impl RemoteZarrStore {
+    fn request(&self, method: Method, url: reqwest::Url) -> Result<RequestBuilder> {
+        let request = self.connections.client()?.request(method, url);
+        Ok(request
+            .timeout(Duration::from_secs(self.limits.timeout_seconds))
+            .headers(self.headers.clone())
+            .header(header::ACCEPT_ENCODING, "identity"))
+    }
+
     fn open_unpinned(location: &str, http: &HttpOptions) -> Result<Self> {
         ensure!(
             (1..=MAX_HTTP_REQUESTS).contains(&http.max_requests)
@@ -1269,15 +1245,7 @@ impl RemoteZarrStore {
             "credential-bearing or fragment Zarr URLs are unsupported"
         );
         let headers = build_http_headers(http)?;
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .tcp_nodelay(true)
-            .timeout(Duration::from_secs(http.timeout_seconds))
-            .pool_max_idle_per_host(8)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .build()
-            .context("failed to initialize Zarr HTTP client")?;
+        let connections = Connections::to(&url)?;
         let limits = RemoteLimits {
             max_requests: http.max_requests,
             max_download_bytes: http.max_download_bytes,
@@ -1286,7 +1254,7 @@ impl RemoteZarrStore {
         };
         let max_concurrency = http.max_concurrency.max(env_http_concurrency()).clamp(1, 8);
         Ok(Self {
-            client,
+            connections,
             base_url: url,
             headers,
             limits,
@@ -1420,18 +1388,13 @@ impl RemoteZarrStore {
         }
 
         let started = Instant::now();
-        let mut req = if use_get {
-            self.client
-                .get(url)
+        let req = if use_get {
+            self.request(Method::GET, url)?
                 .header(header::RANGE, "bytes=0-0")
                 .header(header::IF_MATCH, &self.root_etag)
         } else {
-            self.client.head(url)
+            self.request(Method::HEAD, url)?
         };
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-        req = req.header(header::ACCEPT_ENCODING, "identity");
 
         let resp = match req.send() {
             Ok(r) => r,
@@ -1542,15 +1505,7 @@ impl RemoteZarrStore {
         };
 
         let started = Instant::now();
-        let mut req = self
-            .client
-            .get(url)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-
-        let mut resp = match req.send() {
+        let mut resp = match self.request(Method::GET, url)?.send() {
             Ok(r) => r,
             Err(e) => {
                 let mut st = self.state.lock().unwrap();
@@ -1672,14 +1627,7 @@ impl RemoteZarrStore {
         }
 
         let started = Instant::now();
-        let mut req = self
-            .client
-            .head(url)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-        let resp = match req.send() {
+        let resp = match self.request(Method::HEAD, url)?.send() {
             Ok(r) => r,
             Err(e) => {
                 let mut st = self.state.lock().unwrap();
@@ -1829,16 +1777,10 @@ impl RemoteZarrStore {
         let last_byte = offset + len - 1;
         let expected_content_range = format!("bytes {offset}-{last_byte}/{total_len}");
         let started = Instant::now();
-        let mut req = self
-            .client
-            .get(url)
+        let req = self
+            .request(Method::GET, url)?
             .header(header::RANGE, format!("bytes={offset}-{last_byte}"))
-            .header(header::IF_MATCH, etag)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-
+            .header(header::IF_MATCH, etag);
         let mut resp = match req.send() {
             Ok(r) => r,
             Err(e) => {

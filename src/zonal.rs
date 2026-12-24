@@ -14,13 +14,15 @@ mod pixels;
 pub(crate) mod request;
 mod statistics;
 mod survey;
+mod tally;
 mod tiling;
+mod weigh;
 
 pub(crate) use input::{Offsets, WkbArray, Zones};
 pub(crate) use statistics::Statistic;
 
 use crate::{
-    aggregate::{Acc, Recipe},
+    ground::PixelAreas,
     model::{Grid, check_cancel},
     parallel,
     projection::Projection,
@@ -30,6 +32,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use measure::{LIMITS, Limits};
 use serde::Deserialize;
+use statistics::Class;
 use std::{
     collections::BTreeSet,
     sync::{
@@ -37,12 +40,13 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
+use tally::{Needs, State};
 
 /// Zones that an error message names.
 const NAMED_FAULTS: usize = 5;
-/// Distinct values of a band for which `frac` makes a column each.
+/// Distinct values of a band for which there may be a column each.
 const MAX_CLASSES: usize = 1000;
-/// Values in all columns of `frac` together.
+/// Values in all these columns together.
 const MAX_CLASS_VALUES: usize = 1 << 28;
 /// Memory a source may use to decode one tile.
 const TILE_BYTES: usize = 1 << 30;
@@ -60,6 +64,16 @@ pub(crate) enum Invalid {
     Repair,
 }
 
+/// What the pixels weigh in weighted statistics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Weighting {
+    None,
+    /// What is stored in this band.
+    Band(usize),
+    /// Their area on the ground.
+    Area,
+}
+
 pub(crate) struct Query<'a> {
     pub source: &'a SharedSource,
     pub zones: &'a dyn Zones,
@@ -68,8 +82,7 @@ pub(crate) struct Query<'a> {
     /// Whether the zones may be moved to the CRS of the raster if they have another one.
     pub reproject: bool,
     pub bands: Vec<usize>,
-    /// Band that holds the weights.
-    pub weights: Option<usize>,
+    pub weights: Weighting,
     /// Values that mark missing pixels, besides those that the raster itself names. As stored, which
     /// is before scale and offset.
     pub nodata: Vec<f64>,
@@ -110,10 +123,16 @@ pub(crate) fn run(query: &Query<'_>) -> Result<Table> {
 }
 
 fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
+    ensure!(
+        cfg!(target_endian = "little"),
+        "big-endian computers are not supported"
+    );
     let (source, meta) = (query.source, query.source.metadata());
     check_cancel(query.cancel)?;
     let mut read = query.bands.clone();
-    read.extend(query.weights);
+    if let Weighting::Band(band) = query.weights {
+        read.push(band);
+    }
     ensure!(
         !query.bands.is_empty() && read.iter().all(|&b| b < meta.bands.len()),
         "the raster has {} bands, and a query needs one or more of them",
@@ -139,8 +158,13 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
     } else {
         None
     };
-    let (options, classes) = statistics::options(&query.statistics, query.weights)?;
-    let recipe = Recipe::with_classes(&options, classes);
+    let needs = statistics::needs(&query.statistics, query.weights)?;
+    let weights = match query.weights {
+        Weighting::Band(band) if needs.any_weights() => Some(band),
+        _ => None,
+    };
+    let needs_ground = needs.any_areas() || needs.any_weights() && query.weights == Weighting::Area;
+    let ground = needs_ground.then(|| PixelAreas::new(&meta.grid));
     let zones = query.zones.len();
     let simple = (query.statistics.iter()).filter(|statistic| statistic.has_one_value());
     let simple = simple.count() * query.bands.len();
@@ -168,10 +192,11 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         limits,
         grid: &meta.grid,
         route,
-        keeps_values: recipe.quantiles || recipe.weighted_quantiles,
+        keeps_values: needs.recipe.quantiles || needs.recipe.weighted_quantiles,
         distinct: query.bands.iter().map(distinct).max().unwrap_or(u64::MAX),
-        weights: options.weight_band,
-        recipe,
+        weights,
+        ground: ground.transpose()?,
+        needs,
         threads: parallel::effective_threads(query.threads),
         columns,
         classes: Mutex::new(Classes {
@@ -223,33 +248,36 @@ struct Engine<'a> {
     grid: &'a Grid,
     /// How the zones get to the CRS of the raster if they have another one.
     route: Option<Arc<Route>>,
-    recipe: Arc<Recipe>,
+    needs: Needs,
     /// Whether the statistics need all values of a zone, and how many different ones a band can
     /// have.
     keeps_values: bool,
     distinct: u64,
+    /// Band that holds the weights.
     weights: Option<usize>,
+    /// The area of the pixels on the ground, if a statistic needs it.
+    ground: Option<PixelAreas>,
     threads: usize,
     /// One for each band and statistic. Those of a statistic with several values are empty.
     columns: Vec<Vec<AtomicU64>>,
     classes: Mutex<Classes>,
 }
 
-/// Share of the pixels in a zone that have one value.
+/// The pixels of one value in a zone.
 #[derive(Clone, Copy, Debug)]
-struct Class {
+struct ClassOfZone {
     zone: usize,
     /// Position in [`Query::bands`].
     band: usize,
-    value: f64,
-    share: f64,
+    /// `None` if the zone has no data in that band.
+    class: Option<Class>,
 }
 
 struct Classes {
     /// The bits of all values, for each band.
     values: Vec<BTreeSet<u64>>,
     /// Those of a zone and band follow each other.
-    entries: Vec<Class>,
+    entries: Vec<ClassOfZone>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -263,13 +291,14 @@ impl Engine<'_> {
         index: usize,
         area: f64,
         band: usize,
-        states: impl Iterator<Item = Acc>,
-        classes: &mut Vec<Class>,
+        states: impl Iterator<Item = State>,
+        classes: &mut Vec<ClassOfZone>,
     ) -> Result<()> {
         let statistics = &self.query.statistics;
         let mut values = vec![f64::NAN; statistics.len()];
-        for (band, acc) in (band..).zip(states) {
-            let found = statistics::finish(acc, area, statistics, &mut values, self.query.cancel)
+        let has_classes = !statistics.iter().all(|s| s.has_one_value());
+        for (band, state) in (band..).zip(states) {
+            let found = statistics::finish(state, area, statistics, &mut values, self.query.cancel)
                 .with_context(|| format!("zone {index}"))?;
             let columns = &self.columns[band * statistics.len()..][..statistics.len()];
             for (column, value) in columns.iter().zip(&values) {
@@ -277,7 +306,7 @@ impl Engine<'_> {
                     place.store(value.to_bits(), Ordering::Relaxed);
                 }
             }
-            if !statistics.contains(&Statistic::Fractions) {
+            if !has_classes {
                 continue;
             }
             ensure!(
@@ -285,38 +314,40 @@ impl Engine<'_> {
                 "{}",
                 self.too_many_classes(band)
             );
-            let total: f64 = found.iter().map(|(_, area)| area).sum();
-            classes.extend(found.into_iter().map(|(value, area)| Class {
+            let of_zone = |class| ClassOfZone {
                 zone: index,
                 band,
-                value,
-                share: area / total,
-            }));
+                class,
+            };
+            if found.is_empty() {
+                classes.push(of_zone(None));
+            }
+            classes.extend(found.into_iter().map(|class| of_zone(Some(class))));
         }
         Ok(())
     }
 
     fn too_many_classes(&self, band: usize) -> String {
         format!(
-            "band {} has more than {MAX_CLASSES} different values in the zones; \
-             frac makes a column for each and is meant for rasters of classes",
+            "band {} has more than {MAX_CLASSES} different values in the zones, and each would \
+             become a column; that is meant for rasters of classes",
             self.query.bands[band] + 1
         )
     }
 
     /// Take over the classes that a worker has found.
-    fn keep(&self, found: &mut Vec<Class>) -> Result<()> {
+    fn keep(&self, found: &mut Vec<ClassOfZone>) -> Result<()> {
         if found.is_empty() {
             return Ok(());
         }
         let all = &mut *lock(&self.classes);
-        for class in found.iter() {
-            let values = &mut all.values[class.band];
-            values.insert(class.value.to_bits());
+        for entry in found.iter() {
+            let values = &mut all.values[entry.band];
+            values.extend(entry.class.map(|class| class.value.to_bits()));
             ensure!(
                 values.len() <= MAX_CLASSES,
                 "{}",
-                self.too_many_classes(class.band)
+                self.too_many_classes(entry.band)
             );
         }
         all.entries.append(found);
@@ -337,45 +368,43 @@ impl Engine<'_> {
                 values
             })
             .collect();
-        let count: usize = values.iter().map(Vec::len).sum();
+        let statistics = &self.query.statistics;
+        let of_classes = statistics.iter().filter(|s| !s.has_one_value()).count();
+        let count = of_classes * values.iter().map(Vec::len).sum::<usize>();
         ensure!(
             count.saturating_mul(zones) <= MAX_CLASS_VALUES,
-            "frac needs {count} columns for {zones} zones, which is too much for one query"
+            "the classes need {count} columns for {zones} zones, which is too much for one query"
         );
-        let mut shares: Vec<Vec<Vec<f64>>> = (values.iter())
-            .map(|values| vec![vec![f64::NAN; zones]; values.len()])
-            .collect();
-        for found in entries.chunk_by(|a, b| (a.zone, a.band) == (b.zone, b.band)) {
-            let (zone, band) = (found[0].zone, found[0].band);
-            shares[band].iter_mut().for_each(|column| column[zone] = 0.);
-            for class in found {
-                let column = values[band].binary_search_by(|v| v.total_cmp(&class.value));
-                let column = column.ok().context("a class got lost")?;
-                shares[band][column][zone] = class.share;
-            }
-        }
         let mut columns = Vec::with_capacity(self.columns.len() + count);
         for (i, bits) in self.columns.into_iter().enumerate() {
-            let statistics = &self.query.statistics;
             let (band, statistic) = (i / statistics.len(), i % statistics.len());
+            let column = |class, values| Column {
+                band,
+                statistic,
+                class,
+                values,
+            };
             if statistics[statistic].has_one_value() {
                 let bits = bits.into_iter().map(AtomicU64::into_inner);
-                columns.push(Column {
-                    band,
-                    statistic,
-                    class: None,
-                    values: bits.map(f64::from_bits).collect(),
-                });
+                columns.push(column(None, bits.map(f64::from_bits).collect()));
                 continue;
             }
-            for (value, shares) in values[band].iter().zip(std::mem::take(&mut shares[band])) {
-                columns.push(Column {
-                    band,
-                    statistic,
-                    class: Some(*value),
-                    values: shares,
-                });
+            let values = &values[band];
+            let mut found = vec![vec![f64::NAN; zones]; values.len()];
+            let entries = entries.chunk_by(|a, b| (a.zone, a.band) == (b.zone, b.band));
+            for entries in entries.filter(|entries| entries[0].band == band) {
+                let classes = || entries.iter().filter_map(|entry| entry.class);
+                let share = statistics::share(statistics[statistic], classes());
+                let zone = entries[0].zone;
+                found.iter_mut().for_each(|column| column[zone] = share(0.));
+                for class in classes() {
+                    let place = values.binary_search_by(|v| v.total_cmp(&class.value));
+                    let place = place.ok().context("a class got lost")?;
+                    found[place][zone] = share(statistics[statistic].of_class(&class));
+                }
             }
+            let found = values.iter().zip(found);
+            columns.extend(found.map(|(value, values)| column(Some(*value), values)));
         }
         Ok(columns)
     }

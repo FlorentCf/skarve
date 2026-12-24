@@ -10,7 +10,7 @@ mod native_deflate;
 #[path = "skv_native.rs"]
 mod native_window;
 use crate::{
-    io::{RangeSource, RegistrationPrefix, RemoteLimits},
+    io::{RangeSource, RegistrationPrefix, RemoteLimits, read_exact_at},
     model::{Grid, Raster, Sum, check_cancel},
     persistent::TileSummary,
     source::{
@@ -901,11 +901,10 @@ impl Store {
         self.verify_local()?;
         let bytes = match self {
             Self::Local { file, .. } => {
-                file.seek(SeekFrom::Start(offset))?;
                 let mut v = vec![0; length];
-                for chunk in v.chunks_mut(65_536) {
+                for (i, chunk) in v.chunks_mut(65_536).enumerate() {
                     check_cancel(cancel)?;
-                    file.read_exact(chunk)?;
+                    read_exact_at(file, offset + 65_536 * i as u64, chunk)?;
                 }
                 v
             }
@@ -2431,27 +2430,7 @@ impl WindowSource for SkvSource {
                             let Store::Local { file, .. } = &mut state.store else {
                                 unreachable!()
                             };
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
-                            #[cfg(not(any(unix, windows)))]
-                            {
-                                file.seek(SeekFrom::Start(off))?;
-                                file.read_exact(encoded)?;
-                            }
+                            read_exact_at(file, off, encoded)?;
                         }
                         let hash = payload_hash(&self.header, id, &rec, encoded)?;
                         ensure!(
@@ -2623,22 +2602,7 @@ impl WindowSource for SkvSource {
                             let (encoded, decoded) = &mut *scratch;
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -2738,22 +2702,7 @@ impl WindowSource for SkvSource {
                             let codec = u32_at(&rec, 24);
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -3031,22 +2980,7 @@ impl WindowSource for SkvSource {
                                 let (encoded, decoded) = &mut *scratch;
                                 let t0 = Instant::now();
                                 encoded.resize(enc_len, 0);
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::FileExt;
-                                    file.read_exact_at(encoded, off)?;
-                                }
-                                #[cfg(windows)]
-                                {
-                                    use std::os::windows::fs::FileExt;
-                                    let mut pos = 0usize;
-                                    while pos < enc_len {
-                                        let n =
-                                            file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                        ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                        pos += n;
-                                    }
-                                }
+                                read_exact_at(&file, off, encoded)?;
                                 let hash = payload_hash(header, id, &rec, encoded)?;
                                 ensure!(
                                     hash.as_bytes() == &rec[32..64],
@@ -3160,22 +3094,7 @@ impl WindowSource for SkvSource {
                             let codec = u32_at(&rec, 24);
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -3588,32 +3507,6 @@ impl RecordStore {
         }
     }
 }
-fn read_exact_local_at(file: &File, dst: &mut [u8], offset: u64) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_exact_at(dst, offset)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file.seek_read(&mut dst[pos..], offset + pos as u64)?;
-            ensure!(n > 0, "unexpected EOF reading SKV chunk");
-            pos += n;
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let mut cloned = file.try_clone()?;
-        cloned.seek(SeekFrom::Start(offset))?;
-        cloned.read_exact(dst)?;
-        Ok(())
-    }
-}
 fn verify_leaf_summary_record(
     header: &Header,
     id: usize,
@@ -3789,7 +3682,7 @@ fn verify_complete_inner(
                         let mut scratch = cell.borrow_mut();
                         let (encoded, _) = &mut *scratch;
                         encoded.resize(enc_len, 0);
-                        read_exact_local_at(&file, encoded, off)?;
+                        read_exact_at(&file, off, encoded)?;
                         let hash = payload_hash(header, id, &rec, encoded)?;
                         ensure!(
                             hash.as_bytes() == &rec[32..64],

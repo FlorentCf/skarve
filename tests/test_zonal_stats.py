@@ -1,7 +1,6 @@
 """`zonal_stats` takes zones and rasters in any usual form, and gives the right numbers."""
 
 import _thread
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
 import time
@@ -287,6 +286,26 @@ def test_values_can_be_missing_and_weighted(folder, values):
     np.testing.assert_allclose(result["weights"][0], weights.sum())
 
 
+def test_weights_can_be_too_large_or_nothing():
+    """A class is never left out because its weights cannot be added up."""
+    classes, zone = np.array([[1.0, 1, 2, 2, 3]]), shapely.box(0, 0, 5, 1)
+
+    def weigh(weights, *stats):
+        options = {"bands": 1, "weights": 2, "transform": Affine(1, 0, 0, 0, -1, 1), "output": "records"}
+        return zonal_stats([zone], np.stack([classes, [weights]]), list(stats), **options)[0]
+
+    for stat in ("weights", "weighted_mean", "weighted_majority", "weighted_frac"):
+        with pytest.raises(EngineError, match="too large"):
+            weigh([1, 1, 1.5e308, 1.5e308, 1], stat)
+    # These are computed with fractions of any size.
+    assert weigh([1.5e308] * 5, "weighted_var", "weighted_median") == {"weighted_var": 0.56, "weighted_median": 2}
+    # Pixels without a weight above 0 do not count.
+    found = weigh([4, np.nan, 0, -5, 2], "weights", "weighted_sum", "weighted_mean", "weighted_majority",
+                  "weighted_minority", "weighted_frac")
+    assert found == {"weights": 6, "weighted_sum": 10, "weighted_mean": 10 / 6, "weighted_majority": 1,
+                     "weighted_minority": 3, "weighted_frac_1": 4 / 6, "weighted_frac_3": 2 / 6}
+
+
 def test_types_that_the_engine_does_not_have(folder):
     frame = zones().iloc[:2]
     whole = np.arange(WIDTH * HEIGHT).reshape(HEIGHT, WIDTH)
@@ -345,40 +364,15 @@ def test_mistakes_are_explained(folder):
         zonal_stats(zones().iloc[7:], raster)
 
 
-def test_ctrl_c_stops_a_query(tmp_path, values):
+def test_ctrl_c_stops_a_query(ctrl_c, serve, tmp_path, values):
     """The raster comes from a server that is so slow that the query would take minutes."""
-    content = write(tmp_path / "slow.tif", np.tile(values[:1], (1, 20, 20)), compress=None).read_bytes()
+    write(tmp_path / "slow.tif", np.tile(values[:1], (1, 20, 20)), compress=None)
     pixels_asked_for = threading.Event()
 
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def do_HEAD(self):
-            self.do_GET()
-
-        def do_GET(self):
-            first, last = 0, len(content) - 1
-            if "Range" in self.headers:
-                first, last = (int(v or last) for v in self.headers["Range"].removeprefix("bytes=").split("-"))
-                last = min(last, len(content) - 1)
-            if first > 1 << 16:
-                pixels_asked_for.set()
-                time.sleep(0.5)
-            self.send_response(206 if "Range" in self.headers else 200)
-            self.send_header("Content-Length", str(last - first + 1))
-            self.send_header("Content-Range", f"bytes {first}-{last}/{len(content)}")
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("ETag", '"1"')
-            self.end_headers()
-            if self.command == "GET":
-                self.wfile.write(content[first:last + 1])
-
-        def log_message(self, *_):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    def slowly(first):
+        if first > 1 << 16:
+            pixels_asked_for.set()
+            time.sleep(0.5)
 
     def interrupt():
         pixels_asked_for.wait(20)
@@ -386,19 +380,16 @@ def test_ctrl_c_stops_a_query(tmp_path, values):
         _thread.interrupt_main()
 
     raster = {
-        "location": f"http://127.0.0.1:{server.server_port}/slow.tif",
+        "location": f"{serve(tmp_path, slowly)}/slow.tif",
         "http": {"allow_http": True, "max_range_bytes": 16384, "max_concurrency": 1},
     }
     west, north = 500_000, 6_000_000
     zone = shapely.Point(west + 6000, north - 5000).buffer(4000)
     threading.Thread(target=interrupt, daemon=True).start()
     started = time.monotonic()
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            zonal_stats([zone], raster, "median")
-        assert pixels_asked_for.is_set() and time.monotonic() - started < 15
-    finally:
-        server.shutdown()
+    with pytest.raises(KeyboardInterrupt):
+        zonal_stats([zone], raster, "median")
+    assert pixels_asked_for.is_set() and time.monotonic() - started < 15
 
 
 def test_the_call_is_documented():

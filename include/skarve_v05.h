@@ -137,18 +137,21 @@ char *re_register_reader(
 /* Points that the program is asked to move from one coordinate reference system to another. */
 typedef struct {
     const char *from_crs; /* as the program or the raster names them */
-    const char *to_crs;
+    const char *to_crs;   /* NULL to ask for the coordinate reference system with longitudes and
+                           * latitudes in degrees that from_crs is based on */
     size_t count;   /* With 0, the only question is whether the program can do it. */
     double *x;      /* x or longitude, changed in place. A point without a place in the other CRS
                      * becomes NaN or infinite. */
     double *y;      /* y or latitude, likewise */
-    char *reason;   /* for the reason if the program cannot do it, as UTF-8 that ends with a 0 */
-    size_t reason_bytes;
+    char *text;     /* for the reason if the program cannot do it, or for what was asked for, as
+                     * UTF-8 that ends with a 0 */
+    size_t text_bytes;
 } SkarvePoints;
 
 enum {
     SKARVE_POINTS_MOVED = 1, /* all points are moved */
-    SKARVE_POINTS_SAME = 2   /* both names mean the same CRS */
+    SKARVE_POINTS_SAME = 2,  /* both names mean the same CRS */
+    SKARVE_POINTS_NAMED = 3  /* text is the CRS that was asked for */
 };
 
 /* Moves points, and returns one of the values above. Anything else means that it failed. */
@@ -183,7 +186,9 @@ char *re_cleave_arrow_wkb(
  *   statistics  names, such as "mean", "p90", "majority" or "weighted_mean"
  *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
  *   bands       numbers of the bands, from 1 (default: all)
- *   weights     number of the band that holds the weights, from 1
+ *   weights     number of the band that holds the weights, from 1, or "area" for the area of each
+ *               pixel on the ground
+ *   nodata      values that mark missing pixels, besides those that the raster itself names
  *   reproject   whether the zones may be moved to the CRS of the raster (default: false)
  *   invalid     "error" (default), "null" or "repair", for zones whose outline is not clear
  *   threads     most threads to use

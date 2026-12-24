@@ -7,18 +7,19 @@ use super::{
     measure::Part,
     pixels::{Piece, Pixels},
     survey::{Reader, Survey},
+    tally::{Memory, Needs, State, Weights},
     tiling::Tiling,
 };
 use crate::{
-    aggregate::{Acc, Recipe},
+    aggregate::Recipe,
     coverage::{Cell, Covered, Scratch, Span},
     parallel,
     quantile_select::{self, Selection, Share},
-    typed_reduce::{TypedBandView, reduce_typed_tile_into},
+    typed_reduce::TypedBandView,
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::{
-    Arc, Mutex,
+    Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -35,8 +36,9 @@ struct Tiles<'a> {
     /// Bands of the raster.
     bands: &'a [usize],
     /// For each tile and band everything but the quantiles, once it was read.
-    states: Vec<Mutex<Option<Acc>>>,
-    recipe: Arc<Recipe>,
+    states: Vec<Mutex<Option<State>>>,
+    /// Without the quantiles.
+    needs: Needs,
 }
 
 impl Tiles<'_> {
@@ -65,17 +67,27 @@ impl quantile_select::Tiles for Tiles<'_> {
         let (pixels, piece) = self.piece(tile);
         let (spans, cells) = pixels.of(piece);
         let bands: Vec<usize> = wanted.iter().map(|&i| self.bands[i]).collect();
-        let mut each = |i: usize, view: &TypedBandView<'_>, weights: Option<&TypedBandView<'_>>| {
+        let mut memory = Memory::default();
+        let mut each = |i: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
             let mut state = lock(&self.states[tile * self.bands.len() + wanted[i]]);
             if state.is_none() {
-                let acc = state.insert(Acc::new(&self.recipe));
+                let state = state.insert(State::new(&self.needs));
                 let cancel = self.engine.query.cancel;
-                reduce_typed_tile_into(acc, view, spans, cells, weights, cancel)?;
+                state.add(
+                    &self.needs,
+                    view,
+                    weights,
+                    spans,
+                    cells,
+                    &mut memory,
+                    cancel,
+                )?;
             }
             drop(state);
             visit(i, view)
         };
-        (self.engine).read_tile(&self.tiling, piece.tile, &bands, &mut each)
+        let wanted = || pixels.bounds(std::slice::from_ref(piece));
+        (self.engine).read_tile(&self.tiling, piece.tile, wanted, &bands, &mut each)
     }
 }
 
@@ -125,32 +137,39 @@ impl Engine<'_> {
             zone.expected
                 .check(0.)
                 .with_context(|| format!("zone {index}"))?;
-            let nothing = self.query.bands.iter().map(|_| Acc::new(&self.recipe));
-            return self.finish(index, zone.expected.area, 0, nothing, &mut Vec::new());
+            let nothing = self.query.bands.iter().map(|_| State::new(&self.needs));
+            let mut classes = Vec::new();
+            self.finish(index, zone.expected.area, 0, nothing, &mut classes)?;
+            return self.keep(&mut classes);
         }
 
-        let options = &self.recipe.options;
+        let recipe = &self.needs.recipe;
+        let options = &recipe.options;
         let probabilities = options.target_unweighted_probabilities();
         let bands = &self.query.bands;
         let share = Share::new(self.query.source, probabilities.len(), bands.len());
         let mut classes = Vec::new();
         for (group, wanted) in bands.chunks(share.bands).enumerate() {
             let states = tiles.len() * wanted.len();
-            let source = Tiles {
+            let mut source = Tiles {
                 engine: self,
                 tiling,
                 blocks: &blocks,
                 tiles: &tiles,
                 bands: wanted,
                 states: (0..states).map(|_| Mutex::default()).collect(),
-                recipe: Recipe::new(&options.without_unweighted_quantiles()),
+                needs: Needs {
+                    recipe: Recipe::new(&options.without_unweighted_quantiles()),
+                    ..self.needs.clone()
+                },
             };
             let survey = |_: &usize| Selection::survey(&probabilities, tiles.len(), share);
             let mut selections: Vec<Selection> = wanted.iter().map(survey).collect();
             quantile_select::run_parallel(&source, &mut selections, self.threads, cancel)?;
 
             let mut total = None;
-            let mut states = source.states.into_iter();
+            let states_of_tiles = std::mem::take(&mut source.states);
+            let mut states = states_of_tiles.into_iter();
             for &(block, piece) in &tiles {
                 let pixels = &blocks[block];
                 let states = (states.by_ref().take(wanted.len())).map(|state| {
@@ -164,13 +183,13 @@ impl Engine<'_> {
                     selected: pixels.area(&pixels.pieces[piece]),
                     states: states.collect::<Result<_>>()?,
                 };
-                part.merge_into(&mut total)?;
+                part.merge_into(&mut total, &source.needs)?;
             }
             let mut total = total.context("the zone has no pixels")?;
             (zone.expected.check(total.selected.value()))
                 .with_context(|| format!("zone {index}"))?;
             for (state, selection) in total.states.iter_mut().zip(selections) {
-                selection.finish(state.add_unweighted_quantiles(&self.recipe))?;
+                selection.finish(state.acc.add_unweighted_quantiles(recipe))?;
             }
             let states = total.states.into_iter();
             self.finish(
@@ -181,6 +200,6 @@ impl Engine<'_> {
                 &mut classes,
             )?;
         }
-        Ok(())
+        self.keep(&mut classes)
     }
 }
