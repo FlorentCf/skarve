@@ -1118,12 +1118,7 @@ impl SkvSource {
         if spec.location.starts_with("http://") || spec.location.starts_with("https://") {
             let (source, prefix) = RangeSource::register_configured_prefix(
                 &spec.location,
-                RemoteLimits {
-                    max_requests: spec.http.max_requests,
-                    max_download_bytes: spec.http.max_download_bytes,
-                    max_range_bytes: spec.http.max_range_bytes,
-                    timeout_seconds: spec.http.timeout_seconds,
-                },
+                RemoteLimits::from(&spec.http),
                 Arc::new(AtomicBool::new(false)),
                 Some(&spec.http),
                 BOOTSTRAP,

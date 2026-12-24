@@ -1,6 +1,9 @@
 //! Native-grid reader contract. Mathematical kernels do not depend on a file
 //! format, compression, overviews, tiling, or a prepared value representation.
-use crate::model::{Band, Grid, Raster, check_cancel};
+use crate::{
+    http,
+    model::{Band, Grid, Raster, check_cancel},
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -915,6 +918,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
                 || (remote && allows_large_http && spec.http.max_range_bytes <= 8 * 1024 * 1024))
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
+            && spec.http.retries <= http::MAX_RETRIES
+            && spec.http.redirects <= http::MAX_REDIRECTS
             && (1..=8).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
                 || (remote && allows_large_http && spec.http.cache_bytes <= 16 * 1024 * 1024))
@@ -1021,6 +1026,16 @@ pub struct HttpOptions {
     /// Opt-in maximum byte gap bridged when coalescing adjacent remote COG/Zarr
     /// tile HTTP range requests (0..=262144; default 0; strictly 0 on SKV).
     pub coalesce_gap_bytes: usize,
+    /// How often to try again after a failure that can pass (0 to 10): a lost connection, no
+    /// answer in time, or a server that is busy. The pauses in between grow up to 8 seconds, or
+    /// to what the server asks for. Each try counts as a request.
+    pub retries: u32,
+    /// How many redirects to follow (0 to 10). The headers above are only sent to the server in
+    /// the location, and nothing goes to plain HTTP without `allow_http`.
+    pub redirects: usize,
+    /// Refuse a file without a strong ETag. Otherwise, a weak one or the time of the last change
+    /// has to stay the same, which may not tell two changes within a second apart.
+    pub require_strong_etag: bool,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -1039,6 +1054,9 @@ impl Default for HttpOptions {
             max_concurrency: 1,
             fused_open: false,
             coalesce_gap_bytes: 0,
+            retries: http::RETRIES,
+            redirects: 0,
+            require_strong_etag: true,
         }
     }
 }

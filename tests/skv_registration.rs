@@ -190,7 +190,7 @@ impl Server {
     }
     fn spec_value(&self) -> serde_json::Value {
         json!({"location":self.url,"format":"skv",
-            "http":{"allow_http":true,"cache_bytes":0,"max_requests":32,"timeout_seconds":3}})
+            "http":{"allow_http":true,"cache_bytes":0,"max_requests":32,"timeout_seconds":3,"retries":0}})
     }
     fn log(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()

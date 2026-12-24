@@ -9,6 +9,7 @@ tests/test_nodata.py
 tests/test_package_wheel.py
 tests/test_partial_shards.py
 tests/test_python_rasters.py
+tests/test_remote_rasters.py
 tests/test_reprojection.py
 tests/test_source_install.py
 tests/test_tiff_files.py

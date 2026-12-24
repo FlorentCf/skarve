@@ -5,15 +5,15 @@ use crate::{
     model::{Band, Grid},
 };
 use crate::{
+    http::{Server, Task, Version, check_budget},
     model::{Raster, check_cancel},
-    per_process::{Own, PerProcess},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 #[cfg(feature = "gdal")]
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
-use reqwest::{blocking::Client, header};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::io::Read;
 #[cfg(any(test, feature = "gdal"))]
 use std::io::Write;
 #[cfg(any(test, feature = "gdal"))]
@@ -22,19 +22,18 @@ use std::net::TcpListener;
 use std::net::TcpStream;
 #[cfg(feature = "gdal")]
 use std::sync::atomic::AtomicU64;
-#[cfg(any(test, feature = "gdal"))]
-use std::thread::JoinHandle;
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
+#[cfg(any(test, feature = "gdal"))]
+use std::{thread::JoinHandle, time::Duration};
 
 #[path = "geotiff_native.rs"]
 pub(crate) mod geotiff_native;
@@ -55,7 +54,11 @@ pub struct RemoteLimits {
     pub max_requests: u64,
     pub max_download_bytes: u64,
     pub max_range_bytes: u64,
+    /// How long to wait for an answer, and then for more bytes of it.
     pub timeout_seconds: u64,
+    /// How often to try again after a failure that can pass, such as a lost connection or a server
+    /// with too much to do. Each try counts as a request.
+    pub retries: u32,
 }
 impl Default for RemoteLimits {
     fn default() -> Self {
@@ -64,6 +67,18 @@ impl Default for RemoteLimits {
             max_download_bytes: 64 * 1024 * 1024,
             max_range_bytes: 4 * 1024 * 1024,
             timeout_seconds: 10,
+            retries: crate::http::RETRIES,
+        }
+    }
+}
+impl From<&crate::source::HttpOptions> for RemoteLimits {
+    fn from(options: &crate::source::HttpOptions) -> Self {
+        Self {
+            max_requests: options.max_requests,
+            max_download_bytes: options.max_download_bytes,
+            max_range_bytes: options.max_range_bytes,
+            timeout_seconds: options.timeout_seconds,
+            retries: options.retries,
         }
     }
 }
@@ -93,6 +108,11 @@ pub struct RemoteMetrics {
     pub received_bytes: u64,
     pub accepted_bytes: u64,
     pub failed_requests: u64,
+    /// Requests that were made because the one before had failed.
+    pub retries: u64,
+    /// What requests in flight still have to bring.
+    #[serde(skip)]
+    pub(crate) expected_bytes: u64,
     pub request_ms: f64,
     /// Bounded details for the current explicit query budget; counters above
     /// remain cumulative across retained-source query boundaries.
@@ -116,17 +136,16 @@ pub struct RemoteRange {
     pub length: u64,
     pub accepted: bool,
 }
-/// Explicitly registered immutable HTTP source. No redirects or implicit downloads.
-/// The caller allowlists the URL; never use an untrusted demo request URL here.
+/// Explicitly registered immutable HTTP source. No implicit downloads, and redirects only on
+/// request. The caller allowlists the URL; never use an untrusted demo request URL here.
 pub struct RangeSource {
-    connections: Arc<Connections>,
-    headers: header::HeaderMap,
+    server: Server,
     url: reqwest::Url,
+    version: Version,
     pub length: u64,
     pub etag: String,
     pub source_id: String,
     pub metrics: RemoteMetrics,
-    limits: RemoteLimits,
     cancel: Arc<AtomicBool>,
     cache: std::collections::VecDeque<((u64, u64), Vec<u8>)>,
     logical_reads: u64,
@@ -166,79 +185,6 @@ struct PrefixRequest<'a> {
     bytes: usize,
     expected_etag: Option<&'a str>,
 }
-fn required_header(headers: &header::HeaderMap, name: header::HeaderName) -> Result<&str> {
-    headers
-        .get(name)
-        .context("required remote response header missing")?
-        .to_str()
-        .context("remote response header is not text")
-}
-fn strong_etag(headers: &header::HeaderMap) -> Result<String> {
-    let value = required_header(headers, header::ETAG)?;
-    ensure!(
-        value.starts_with('"')
-            && value.ends_with('"')
-            && value.len() >= 2
-            && !value.starts_with("W/"),
-        "remote source requires a strong ETag"
-    );
-    Ok(value.to_owned())
-}
-// Credentials are request-local. Pool keys contain only scheme/host/port, never
-// URL paths, signed queries, headers or source-generation identities. Eviction
-// drops only the registry reference; active readers keep their own Client clone.
-fn transport_client(url: &reqwest::Url) -> Result<Client> {
-    fn build() -> Result<Client> {
-        Ok(Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .tcp_nodelay(true)
-            .pool_max_idle_per_host(8)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .build()?)
-    }
-    if std::env::var("SKARVE_HTTP_SHARED_POOL").as_deref() == Ok("0") {
-        return build();
-    }
-    static POOLS: PerProcess<Mutex<std::collections::VecDeque<(String, Client)>>> =
-        PerProcess::new();
-    let key = url.origin().ascii_serialization();
-    let mut pools = POOLS
-        .get()
-        .lock()
-        .map_err(|_| anyhow!("HTTP pool registry poisoned"))?;
-    if let Some(i) = pools.iter().position(|(origin, _)| *origin == key) {
-        let entry = pools.remove(i).expect("pool position");
-        let client = entry.1.clone();
-        pools.push_back(entry);
-        return Ok(client);
-    }
-    let client = build()?;
-    if pools.len() == 8 {
-        pools.pop_front();
-    }
-    pools.push_back((key, client.clone()));
-    Ok(client)
-}
-
-/// The connections of a source to its server. They need a thread of the process that made them.
-pub(crate) struct Connections {
-    url: reqwest::Url,
-    client: Mutex<Own<Client>>,
-}
-impl Connections {
-    pub(crate) fn to(url: &reqwest::Url) -> Result<Self> {
-        Ok(Self {
-            client: Mutex::new(Own::new(transport_client(url)?)),
-            url: url.clone(),
-        })
-    }
-    pub(crate) fn client(&self) -> Result<Client> {
-        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
-        client.renew(|| transport_client(&self.url)).cloned()
-    }
-}
-
 pub(crate) fn env_http_concurrency() -> usize {
     std::env::var("SKARVE_HTTP_CONCURRENCY")
         .ok()
@@ -258,6 +204,10 @@ fn concurrent_control_bytes(workers: usize) -> usize {
 }
 
 impl RangeSource {
+    /// How many bytes one request can ask for.
+    pub(crate) fn max_range_bytes(&self) -> u64 {
+        self.server.limits.max_range_bytes
+    }
     pub(crate) fn registered_identity(&self) -> RemoteIdentity {
         RemoteIdentity {
             source_id: self.source_id.clone(),
@@ -391,223 +341,56 @@ impl RangeSource {
                 && limits.timeout_seconds > 0,
             "remote budgets must be positive"
         );
-        let url = reqwest::Url::parse(url).context("invalid registered source URL")?;
+        let server = Server::new(limits, configured)?;
+        let url = server.address(url)?;
         ensure!(
-            matches!(url.scheme(), "http" | "https"),
-            "remote source must use HTTP(S)"
-        );
-        ensure!(
-            url.username().is_empty()
-                && url.password().is_none()
-                && (configured.is_some() || url.query().is_none())
-                && url.fragment().is_none(),
+            configured.is_some() || url.query().is_none(),
             "credential-bearing or signed source URLs are unsupported"
         );
-        let mut headers = header::HeaderMap::new();
-        if let Some(config) = configured {
-            ensure!(
-                url.scheme() == "https" || config.allow_http,
-                "plain HTTP requires explicit allow_http"
-            );
-            ensure!(
-                config.headers.len() + config.header_env.len() <= 32,
-                "too many HTTP authentication headers"
-            );
-            let mut insert = |name: &str, value: &str| -> Result<()> {
-                ensure!(
-                    name.len() <= 128 && value.len() <= 8192,
-                    "HTTP header exceeds budget"
-                );
-                ensure!(
-                    ![
-                        "range",
-                        "if-match",
-                        "accept-encoding",
-                        "host",
-                        "content-length"
-                    ]
-                    .contains(&name.to_ascii_lowercase().as_str()),
-                    "reserved HTTP header cannot be overridden"
-                );
-                let name = header::HeaderName::from_bytes(name.as_bytes())
-                    .context("invalid HTTP header name")?;
-                let value = header::HeaderValue::from_str(value)
-                    .map_err(|_| anyhow!("invalid HTTP header value"))?;
-                ensure!(!headers.contains_key(&name), "duplicate HTTP header");
-                headers.insert(name, value);
-                Ok(())
+        let mut metrics = RemoteMetrics {
+            cache_capacity_bytes: configured.map_or(0, |c| c.cache_bytes),
+            ..Default::default()
+        };
+        let started = Instant::now();
+        let expected_etag = prefix.as_ref().and_then(|p| p.expected_etag);
+        let found = {
+            let task = Task {
+                account: &Mutex::new(&mut metrics),
+                stops: &[&cancel, operation_cancel],
             };
-            for (name, value) in &config.headers {
-                insert(name, value)?;
+            match &prefix {
+                Some(prefix) => server.start(&url, prefix.bytes, expected_etag, &task)?,
+                None => server.describe(&url, &task)?.map(|v| (v, Vec::new())),
             }
-            for (name, var) in &config.header_env {
-                ensure!(
-                    var.len() <= 128 && var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                    "invalid credential environment variable name"
-                );
-                let value = std::env::var(var).map_err(|_| {
-                    anyhow!("configured credential environment variable is unavailable")
-                })?;
-                insert(name, &value)?;
-            }
-        }
-        let connections = Arc::new(Connections::to(&url)?);
-        let client = connections.client()?;
-        check_cancel(&cancel)?;
-        check_cancel(operation_cancel)?;
-        // A presigned S3 GET URL is method-bound and cannot generally serve HEAD.
-        // Ordinary readers retain their one-byte probe; known SKV reads its
-        // bootstrap directly. Neither path silently retries or downloads whole.
-        let get_probe = configured.is_some() && url.query().is_some();
-        let get_bytes = prefix
-            .as_ref()
-            .map(|p| p.bytes)
-            .or_else(|| get_probe.then_some(1));
-        let mut request = if let Some(bytes) = get_bytes {
-            client
-                .get(url.clone())
-                .header(header::RANGE, format!("bytes=0-{}", bytes - 1))
-        } else {
-            client.head(url.clone())
         };
-        if let Some(etag) = prefix.as_ref().and_then(|p| p.expected_etag) {
-            request = request.header(header::IF_MATCH, etag);
-        }
-        let request_started = Instant::now();
-        let response = request
-            .headers(headers.clone())
-            .timeout(Duration::from_secs(limits.timeout_seconds))
-            .header(header::ACCEPT_ENCODING, "identity")
-            .send();
-        check_cancel(&cancel)?;
-        check_cancel(operation_cancel)?;
-        let response = response.map_err(|_| anyhow!("remote metadata request failed"))?;
+        let (version, bytes) = found.context("the server has no such file (HTTP 404)")?;
         ensure!(
-            response.status()
-                == if get_bytes.is_some() {
-                    reqwest::StatusCode::PARTIAL_CONTENT
-                } else {
-                    reqwest::StatusCode::OK
-                },
-            "remote metadata requires exact HEAD200 or bounded GET206"
+            expected_etag.is_none_or(|expected| expected == version.etag),
+            "remote expected ETag mismatch"
         );
-        let etag = strong_etag(response.headers())?;
-        if let Some(expected) = prefix.as_ref().and_then(|p| p.expected_etag) {
-            ensure!(etag == expected, "remote expected ETag mismatch");
-        }
-        let length = if let Some(prefix) = &prefix {
-            let value = required_header(response.headers(), header::CONTENT_RANGE)?;
-            let (_, total) = value
-                .rsplit_once('/')
-                .context("remote prefix Content-Range mismatch")?;
-            let total = total
-                .parse::<u64>()
-                .context("invalid remote prefix total length")?;
-            ensure!(
-                total > 0 && total <= i64::MAX as u64,
-                "invalid remote source length"
-            );
-            let actual = total.min(prefix.bytes as u64);
-            ensure!(
-                value == format!("bytes 0-{}/{}", actual - 1, total),
-                "remote prefix Content-Range mismatch"
-            );
-            ensure!(
-                required_header(response.headers(), header::CONTENT_LENGTH)?.parse::<u64>()?
-                    == actual,
-                "remote prefix Content-Length mismatch"
-            );
-            total
-        } else if get_probe {
-            ensure!(
-                required_header(response.headers(), header::CONTENT_LENGTH)? == "1",
-                "remote metadata range length mismatch"
-            );
-            required_header(response.headers(), header::CONTENT_RANGE)?
-                .strip_prefix("bytes 0-0/")
-                .context("remote metadata Content-Range mismatch")?
-                .parse::<u64>()?
-        } else {
-            required_header(response.headers(), header::CONTENT_LENGTH)?
-                .parse::<u64>()
-                .context("invalid remote Content-Length")?
-        };
         ensure!(
-            length > 0 && length <= i64::MAX as u64,
+            version.length > 0 && version.length <= i64::MAX as u64,
             "invalid remote source length"
         );
-        if get_bytes.is_none() {
-            ensure!(
-                required_header(response.headers(), header::ACCEPT_RANGES)?
-                    .eq_ignore_ascii_case("bytes"),
-                "remote source does not advertise byte ranges"
-            );
-        }
-        if let Some(encoding) = response.headers().get(header::CONTENT_ENCODING) {
-            ensure!(
-                encoding == "identity",
-                "HTTP content encoding is unsupported"
-            );
-        }
-        let mut registered_prefix = None;
-        let accepted_prefix_bytes = if let Some(prefix) = &prefix {
-            let length = length.min(prefix.bytes as u64) as usize;
-            let mut received = 0;
-            let bytes =
-                read_bounded_response(response, length, &cancel, operation_cancel, &mut received)
-                    .context("remote registration prefix body incomplete")?;
-            debug_assert_eq!(received, length as u64);
-            registered_prefix = Some(RegistrationPrefix {
-                bytes,
-                started: request_started,
-                duration_ms: request_started.elapsed().as_secs_f64() * 1000.,
-            });
-            length as u64
-        } else if get_probe {
-            let mut body = Vec::new();
-            response
-                .take(2)
-                .read_to_end(&mut body)
-                .map_err(|_| anyhow!("remote metadata body incomplete"))?;
-            ensure!(body.len() == 1, "remote metadata range body mismatch");
-            1
-        } else {
-            0
-        };
-        check_cancel(&cancel)?;
-        check_cancel(operation_cancel)?;
-        let mut digest = Sha256::new();
-        digest.update(url.as_str().as_bytes());
-        digest.update(etag.as_bytes());
-        digest.update(length.to_le_bytes());
-        let source_id = format!("http-etag-sha256:{:x}", digest.finalize());
+        let registered_prefix = prefix.map(|_| RegistrationPrefix {
+            bytes,
+            started,
+            duration_ms: started.elapsed().as_secs_f64() * 1000.,
+        });
+        let source_id = format!(
+            "http-{}-sha256:{:x}",
+            version.kind(),
+            Sha256::digest(version.digest_input(&url))
+        );
         Ok((
             Self {
-                connections,
-                headers,
+                server,
                 url,
-                length,
-                etag,
+                length: version.length,
+                etag: version.etag.clone(),
                 source_id,
-                metrics: RemoteMetrics {
-                    requests: 1,
-                    head_requests: u64::from(get_bytes.is_none()),
-                    get_requests: u64::from(get_bytes.is_some()),
-                    received_bytes: accepted_prefix_bytes,
-                    accepted_bytes: accepted_prefix_bytes,
-                    ranges: if get_bytes.is_some() {
-                        vec![RemoteRange {
-                            offset: 0,
-                            length: accepted_prefix_bytes,
-                            accepted: true,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    cache_capacity_bytes: configured.map_or(0, |c| c.cache_bytes),
-                    ..Default::default()
-                },
-                limits,
+                version,
+                metrics,
                 cancel,
                 cache: std::collections::VecDeque::new(),
                 logical_reads: 0,
@@ -666,7 +449,7 @@ impl RangeSource {
         })
     }
     pub(crate) fn range_byte_limit(&self) -> u64 {
-        self.limits.max_range_bytes
+        self.server.limits.max_range_bytes
     }
     pub(crate) fn cache_byte_capacity(&self) -> usize {
         self.metrics.cache_capacity_bytes
@@ -706,7 +489,7 @@ impl RangeSource {
         let mut previous_end = 0;
         for &(offset, length) in demands {
             ensure!(
-                length > 0 && length <= self.limits.max_range_bytes,
+                length > 0 && length <= self.server.limits.max_range_bytes,
                 "HTTP range exceeds per-request byte budget"
             );
             let end = offset.checked_add(length).context("HTTP range overflow")?;
@@ -723,7 +506,7 @@ impl RangeSource {
             return no_op(&self.cancel);
         };
         let response_limit = (response_scratch as u64)
-            .min(self.limits.max_range_bytes)
+            .min(self.server.limits.max_range_bytes)
             .min(self.cache_byte_capacity().saturating_sub(128) as u64);
         if demands.len() < 2 || response_limit == 0 {
             return no_op(&self.cancel);
@@ -784,15 +567,15 @@ impl RangeSource {
             || self
                 .query_requests()
                 .checked_add(planned.len() as u64)
-                .is_none_or(|n| n > self.limits.max_requests)
+                .is_none_or(|n| n > self.server.limits.max_requests)
             || self
                 .query_received_bytes()
                 .checked_add(planned_bytes)
-                .is_none_or(|n| n > self.limits.max_download_bytes)
+                .is_none_or(|n| n > self.server.limits.max_download_bytes)
             || self
                 .logical_reads
                 .checked_add((planned.len() + demands.len()) as u64)
-                .is_none_or(|n| n > self.limits.max_requests.saturating_mul(16))
+                .is_none_or(|n| n > self.server.limits.max_requests.saturating_mul(16))
         {
             return no_op(&self.cancel);
         }
@@ -819,23 +602,14 @@ impl RangeSource {
         };
         result.planning_ms = started.elapsed().as_secs_f64() * 1000.0;
         let fetch_started = Instant::now();
-        let worker_identity_bytes = self
-            .headers
-            .iter()
-            .map(|(name, value)| name.as_str().len() + value.len() + 128)
-            .sum::<usize>()
-            .saturating_add(self.url.as_str().len())
-            .saturating_add(self.etag.len())
-            .saturating_add(self.source_id.len());
         let mut next = 0;
         while next < planned.len() {
             let remaining = planned.len() - next;
             let wave = if concurrency > 1 && remaining >= 2 {
                 let max_k = concurrency.min(remaining);
                 (2..=max_k).rev().find_map(|k| {
-                    let overhead = concurrent_control_bytes(k)
-                        .saturating_add(worker_identity_bytes.saturating_mul(2 * k))
-                        .checked_add(PREFETCH_CONTROL_BYTES)?;
+                    let overhead =
+                        concurrent_control_bytes(k).checked_add(PREFETCH_CONTROL_BYTES)?;
                     if overhead > scratch_limit {
                         return None;
                     }
@@ -893,120 +667,79 @@ impl RangeSource {
         self.prefetch_parallel_sliding(ranges, ranges.len(), cancel)
     }
     // Called only after the entire plan's request/download/cache reservation.
-    // Bounded worker threads pull ranges dynamically via an atomic cursor so fast
-    // responses never block behind slow tails; all workers join before any cache
-    // result is published in canonical `ranges` order.
+    // Bounded worker threads take the next range when they are done with one, so fast
+    // responses never wait for slow ones. The cache gets all results or none, in the order
+    // of `ranges`.
     fn prefetch_parallel_sliding(
         &mut self,
         ranges: &[(u64, u64)],
         workers: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        use std::sync::atomic::AtomicUsize;
-        let worker_count = workers.clamp(1, ranges.len().max(1));
-        let cursor = AtomicUsize::new(0);
-        let aborted = AtomicBool::new(false);
-        let (worker_batches, mut failed) = thread::scope(|scope| {
-            let mut failure = None;
-            let mut handles = Vec::with_capacity(worker_count);
-            for _ in 0..worker_count {
-                let mut worker = Self {
-                    connections: self.connections.clone(),
-                    headers: self.headers.clone(),
-                    url: self.url.clone(),
-                    length: self.length,
-                    etag: self.etag.clone(),
-                    source_id: self.source_id.clone(),
-                    metrics: RemoteMetrics::default(),
-                    limits: self.limits.clone(),
-                    cancel: self.cancel.clone(),
-                    cache: Default::default(),
-                    logical_reads: 0,
-                    invalidated: false,
-                    verified_query: false,
-                    max_concurrency: 1,
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let failure = Mutex::new(None);
+        let parts: Vec<_> = ranges.iter().map(|_| OnceLock::new()).collect();
+        // The first failure stops the other workers, and these do not say anything new.
+        let fail = |error: anyhow::Error| {
+            let mut failure = failure.lock().unwrap_or_else(PoisonError::into_inner);
+            failure.get_or_insert(error);
+            failed.store(true, Ordering::Release);
+        };
+        let task = Task {
+            account: &Mutex::new(&mut self.metrics),
+            stops: &[&self.cancel, cancel, &failed],
+        };
+        let work = || {
+            while !failed.load(Ordering::Acquire) {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(offset, length)) = ranges.get(i) else {
+                    break;
                 };
-                let cursor_ref = &cursor;
-                let aborted_ref = &aborted;
-                let spawned = thread::Builder::new()
+                let result = self
+                    .server
+                    .read(&self.url, &self.version, offset, length, &task);
+                match result {
+                    Ok(bytes) => drop(parts[i].set(bytes)),
+                    Err(error) => fail(error),
+                }
+            }
+        };
+        thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for _ in 0..workers.clamp(1, ranges.len().max(1)) {
+                let thread = thread::Builder::new()
                     .name("skarve-range".into())
-                    .stack_size(TRANSPORT_WORKER_STACK)
-                    .spawn_scoped(scope, move || {
-                        let mut local = Vec::new();
-                        loop {
-                            if aborted_ref.load(Ordering::Acquire) {
-                                break;
-                            }
-                            let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                            if idx >= ranges.len() {
-                                break;
-                            }
-                            let (offset, length) = ranges[idx];
-                            let result = worker.read_uncached_range(offset, length, cancel);
-                            let is_err = result.is_err();
-                            local.push((idx, offset, length, result));
-                            if is_err {
-                                aborted_ref.store(true, Ordering::Release);
-                                break;
-                            }
-                        }
-                        (local, worker.metrics)
-                    });
-                match spawned {
+                    .stack_size(TRANSPORT_WORKER_STACK);
+                match thread.spawn_scoped(scope, work) {
                     Ok(handle) => handles.push(handle),
-                    Err(e) => {
-                        aborted.store(true, Ordering::Release);
-                        failure = Some(anyhow!("HTTP worker creation failed: {e}"));
+                    Err(error) => {
+                        fail(anyhow!("HTTP worker creation failed: {error}"));
                         break;
                     }
                 }
             }
-            let mut results = Vec::with_capacity(handles.len());
             for handle in handles {
-                match handle.join() {
-                    Ok(outcome) => results.push(outcome),
-                    Err(_) => {
-                        failure = Some(anyhow!("HTTP worker panicked"));
-                    }
+                if handle.join().is_err() {
+                    fail(anyhow!("HTTP worker panicked"));
                 }
             }
-            (results, failure)
         });
-        let mut ordered: Vec<Option<(u64, u64, Vec<u8>)>> = vec![None; ranges.len()];
-        for (local, metrics) in worker_batches {
-            self.metrics.requests += metrics.requests;
-            self.metrics.get_requests += metrics.get_requests;
-            self.metrics.received_bytes += metrics.received_bytes;
-            self.metrics.accepted_bytes += metrics.accepted_bytes;
-            self.metrics.failed_requests += metrics.failed_requests;
-            self.metrics.request_ms += metrics.request_ms;
-            self.metrics.ranges.extend(metrics.ranges.into_iter());
-            for (idx, offset, length, result) in local {
-                self.metrics.cache_misses += 1;
-                self.logical_reads += 1;
-                match result {
-                    Ok(bytes) => ordered[idx] = Some((offset, length, bytes)),
-                    Err(error) => {
-                        if failed.is_none() {
-                            failed = Some(anyhow!("{error:#}"));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(error) = failed
+        let taken = next.into_inner().min(ranges.len()) as u64;
+        let failure = failure.into_inner().unwrap_or_else(PoisonError::into_inner);
+        self.metrics.cache_misses += taken;
+        self.logical_reads += taken;
+        if let Some(error) = failure
             .or_else(|| check_cancel(cancel).err())
             .or_else(|| check_cancel(&self.cancel).err())
         {
-            self.invalidated = true;
-            self.cache.clear();
-            self.metrics.cache_resident_bytes = 0;
+            self.invalidate();
             return Err(error);
         }
         self.metrics.parallel_batches += 1;
         self.metrics.parallel_requests += ranges.len() as u64;
-        for slot in ordered {
-            let (offset, length, bytes) = slot.expect("all responses checked");
+        for (&range, part) in ranges.iter().zip(parts) {
+            let bytes = part.into_inner().expect("no worker failed");
             let charge = bytes.len() + 128;
             while self.metrics.cache_resident_bytes + charge > self.cache_byte_capacity()
                 || self.cache.len() >= 2048
@@ -1020,9 +753,15 @@ impl RangeSource {
                 .metrics
                 .cache_peak_bytes
                 .max(self.metrics.cache_resident_bytes);
-            self.cache.push_back(((offset, length), bytes));
+            self.cache.push_back((range, bytes));
         }
         Ok(())
+    }
+    /// Use nothing of this source any more.
+    fn invalidate(&mut self) {
+        self.invalidated = true;
+        self.cache.clear();
+        self.metrics.cache_resident_bytes = 0;
     }
     fn cache_covers(&self, offset: u64, end: u64) -> bool {
         if self
@@ -1117,9 +856,10 @@ impl RangeSource {
         // Never enlarge any source budget or retry a failed paged request.
         // A straddling request or insufficient remaining byte budget stays exact.
         if end > begin + bytes
-            || bytes > self.limits.max_range_bytes
+            || bytes > self.server.limits.max_range_bytes
             || bytes as usize + 128 > self.metrics.cache_capacity_bytes
-            || self.query_received_bytes().saturating_add(bytes) > self.limits.max_download_bytes
+            || self.query_received_bytes().saturating_add(bytes)
+                > self.server.limits.max_download_bytes
         {
             return self.read_range(offset, length);
         }
@@ -1145,11 +885,11 @@ impl RangeSource {
         check_cancel(cancel)?;
         self.logical_reads = self.logical_reads.saturating_add(1);
         ensure!(
-            self.logical_reads <= self.limits.max_requests.saturating_mul(16),
+            self.logical_reads <= self.server.limits.max_requests.saturating_mul(16),
             "source logical range work budget exhausted"
         );
         ensure!(
-            length > 0 && length <= self.limits.max_range_bytes,
+            length > 0 && length <= self.server.limits.max_range_bytes,
             "HTTP range exceeds per-request byte budget"
         );
         let end = offset.checked_add(length).context("HTTP range overflow")?;
@@ -1212,36 +952,21 @@ impl RangeSource {
         check_cancel(&self.cancel)?;
         check_cancel(cancel)?;
         ensure!(
-            length > 0 && length <= self.limits.max_range_bytes,
+            length > 0 && length <= self.server.limits.max_range_bytes,
             "HTTP range exceeds per-request byte budget"
         );
         let end = offset.checked_add(length).context("HTTP range overflow")?;
         ensure!(end <= self.length, "HTTP range lies outside source");
-        ensure!(
-            self.query_requests() < self.limits.max_requests,
-            "HTTP request budget exhausted"
-        );
-        ensure!(
-            self.query_received_bytes()
-                .checked_add(length)
-                .is_some_and(|n| n <= self.limits.max_download_bytes),
-            "HTTP download budget exhausted"
-        );
-        self.metrics.requests += 1;
-        self.metrics.get_requests += 1;
-        let started = Instant::now();
-        let result = self.read_range_inner(offset, length, cancel);
-        self.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-        self.metrics.ranges.push(RemoteRange {
-            offset,
-            length,
-            accepted: result.is_ok(),
-        });
+        check_budget(&self.server.limits, &self.metrics, length)?;
+        let task = Task {
+            account: &Mutex::new(&mut self.metrics),
+            stops: &[&self.cancel, cancel],
+        };
+        let result = self
+            .server
+            .read(&self.url, &self.version, offset, length, &task);
         if result.is_err() {
-            self.metrics.failed_requests += 1;
-            self.invalidated = true;
-            self.cache.clear();
-            self.metrics.cache_resident_bytes = 0;
+            self.invalidate();
         }
         result
     }
@@ -1257,145 +982,18 @@ impl RangeSource {
             return Ok(());
         }
         // Revalidation must contact the provider even when the byte is cached.
-        if self.url.query().is_some() {
-            let cancel = self.cancel.clone();
-            self.read_uncached_range(0, 1, &cancel)?;
-            return Ok(());
-        }
-        check_cancel(&self.cancel)?;
-        ensure!(
-            self.query_requests() < self.limits.max_requests,
-            "HTTP request budget exhausted"
-        );
-        self.metrics.requests += 1;
-        self.metrics.head_requests += 1;
-        let started = Instant::now();
-        let result = (|| {
-            let response = self
-                .connections
-                .client()?
-                .head(self.url.clone())
-                .headers(self.headers.clone())
-                .timeout(Duration::from_secs(self.limits.timeout_seconds))
-                .header(header::IF_MATCH, &self.etag)
-                .header(header::ACCEPT_ENCODING, "identity")
-                .send()
-                .map_err(|_| anyhow!("remote verification failed"))?;
-            ensure!(
-                response.status() == reqwest::StatusCode::OK,
-                "remote source changed or verification failed"
-            );
-            ensure!(
-                strong_etag(response.headers())? == self.etag
-                    && required_header(response.headers(), header::CONTENT_LENGTH)?
-                        .parse::<u64>()?
-                        == self.length,
-                "remote source identity changed"
-            );
-            check_cancel(&self.cancel)
-        })();
-        self.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
+        let bytes = u64::from(self.url.query().is_some());
+        check_budget(&self.server.limits, &self.metrics, bytes)?;
+        let task = Task {
+            account: &Mutex::new(&mut self.metrics),
+            stops: &[&self.cancel],
+        };
+        let result = self.server.verify(&self.url, &self.version, &task);
         if result.is_err() {
-            self.metrics.failed_requests += 1;
-            self.invalidated = true;
-            self.cache.clear();
-            self.metrics.cache_resident_bytes = 0;
+            self.invalidate();
         }
         result
     }
-    fn read_range_inner(
-        &mut self,
-        offset: u64,
-        length: u64,
-        cancel: &AtomicBool,
-    ) -> Result<Vec<u8>> {
-        check_cancel(&self.cancel)?;
-        check_cancel(cancel)?;
-        let end = offset + length - 1;
-        let response = self
-            .connections
-            .client()?
-            .get(self.url.clone())
-            .headers(self.headers.clone())
-            .timeout(Duration::from_secs(self.limits.timeout_seconds))
-            .header(header::RANGE, format!("bytes={offset}-{end}"))
-            .header(header::IF_MATCH, &self.etag)
-            .header(header::ACCEPT_ENCODING, "identity")
-            .send();
-        check_cancel(&self.cancel)?;
-        check_cancel(cancel)?;
-        let response = response.map_err(|_| anyhow!("remote range request failed"))?;
-        // Check status before consuming any body: never fall back to a whole download.
-        ensure!(
-            response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
-            "remote range requires 206; source changed, request failed, or server ignored Range"
-        );
-        ensure!(
-            strong_etag(response.headers())? == self.etag,
-            "remote source changed ETag"
-        );
-        ensure!(
-            required_header(response.headers(), header::CONTENT_RANGE)?
-                == format!("bytes {offset}-{end}/{}", self.length),
-            "remote Content-Range does not match request"
-        );
-        ensure!(
-            required_header(response.headers(), header::CONTENT_LENGTH)?.parse::<u64>()? == length,
-            "remote response length does not match request"
-        );
-        if let Some(encoding) = response.headers().get(header::CONTENT_ENCODING) {
-            ensure!(
-                encoding == "identity",
-                "HTTP content encoding is unsupported"
-            );
-        }
-        let body = read_bounded_response(
-            response,
-            usize::try_from(length).context("HTTP range too large for host")?,
-            &self.cancel,
-            cancel,
-            &mut self.metrics.received_bytes,
-        )?;
-        self.metrics.accepted_bytes += length;
-        Ok(body)
-    }
-}
-
-fn read_bounded_response(
-    response: reqwest::blocking::Response,
-    length: usize,
-    lifetime_cancel: &AtomicBool,
-    operation_cancel: &AtomicBool,
-    received_bytes: &mut u64,
-) -> Result<Vec<u8>> {
-    check_cancel(lifetime_cancel)?;
-    check_cancel(operation_cancel)?;
-    let mut body = Vec::with_capacity(length);
-    let mut reader = response.take(length as u64 + 1);
-    let mut chunk = vec![0u8; HTTP_SCRATCH_BYTES];
-    loop {
-        check_cancel(lifetime_cancel)?;
-        check_cancel(operation_cancel)?;
-        let read_result = reader.read(&mut chunk);
-        if let Ok(n) = read_result {
-            *received_bytes += n as u64;
-        }
-        check_cancel(lifetime_cancel)?;
-        check_cancel(operation_cancel)?;
-        let n = read_result.context("remote body incomplete")?;
-        if n == 0 {
-            break;
-        }
-        ensure!(
-            body.len().saturating_add(n) <= length,
-            "remote body exceeds requested length"
-        );
-        body.extend_from_slice(&chunk[..n]);
-    }
-    check_cancel(lifetime_cancel)?;
-    check_cancel(operation_cancel)?;
-    ensure!(body.len() == length, "remote body length mismatch");
-    Ok(body)
 }
 
 #[cfg(feature = "gdal")]
@@ -2517,8 +2115,8 @@ mod range_prefetch_tests {
     fn explicit_query_budgets_keep_cache_counters_limits_and_failure_state() {
         let server = Server::new(None);
         let mut reader = source(&format!("{}?signed=1", server.url), 4096);
-        reader.limits.max_requests = 2;
-        reader.limits.max_download_bytes = 64;
+        reader.server.limits.max_requests = 2;
+        reader.server.limits.max_download_bytes = 64;
         assert_eq!(reader.read_range(128, 32).unwrap(), bytes(128, 32));
         assert_eq!(reader.read_range(160, 32).unwrap(), bytes(160, 32));
         assert!(reader.read_range(192, 32).is_err());
@@ -2551,24 +2149,25 @@ mod range_prefetch_tests {
     }
 
     fn source(url: &str, capacity: usize) -> RangeSource {
-        let url = reqwest::Url::parse(url).unwrap();
-        let client = Client::builder().timeout(Duration::from_secs(3));
+        let limits = RemoteLimits {
+            max_range_bytes: 1024,
+            timeout_seconds: 3,
+            ..Default::default()
+        };
+        let etag = "\"fixed\"".to_owned();
         RangeSource {
-            connections: Arc::new(Connections {
-                url: url.clone(),
-                client: Mutex::new(Own::new(client.build().unwrap())),
-            }),
-            url,
+            server: super::Server::new(limits, None).unwrap(),
+            url: reqwest::Url::parse(url).unwrap(),
+            version: Version {
+                length: 4096,
+                etag: etag.clone(),
+                modified: String::new(),
+            },
             length: 4096,
-            etag: "\"fixed\"".into(),
-            headers: header::HeaderMap::new(),
+            etag,
             source_id: "prefetch-test".into(),
             metrics: RemoteMetrics {
                 cache_capacity_bytes: capacity,
-                ..Default::default()
-            },
-            limits: RemoteLimits {
-                max_range_bytes: 1024,
                 ..Default::default()
             },
             cancel: Arc::new(AtomicBool::new(false)),
@@ -2730,16 +2329,13 @@ mod range_prefetch_tests {
         });
         let mut first = source(&url, 4096);
         let mut second = source(&url, 4096);
-        first.connections = Arc::new(Connections::to(&first.url).unwrap());
-        second.connections = Arc::new(Connections::to(&second.url).unwrap());
-        first.headers.insert(
-            header::AUTHORIZATION,
-            header::HeaderValue::from_static("first"),
-        );
-        second.headers.insert(
-            header::AUTHORIZATION,
-            header::HeaderValue::from_static("second"),
-        );
+        for (source, credential) in [(&mut first, "first"), (&mut second, "second")] {
+            let credential = reqwest::header::HeaderValue::from_static(credential);
+            source
+                .server
+                .headers
+                .insert(reqwest::header::AUTHORIZATION, credential);
+        }
         assert_eq!(first.read_range(0, 1).unwrap(), vec![0]);
         assert_eq!(second.read_range(0, 1).unwrap(), vec![0]);
         assert_eq!(first.metrics.get_requests, 1);
@@ -2898,7 +2494,7 @@ mod range_prefetch_tests {
         let server = Server::new(None);
         let mut source = source(&server.url, 8192);
         source.url.set_query(Some("signed-test=1"));
-        source.limits.max_range_bytes = 4096;
+        source.server.limits.max_range_bytes = 4096;
         assert_eq!(
             source.read_small_page_range(3000, 8, 4096).unwrap(),
             bytes(3000, 8)
@@ -2922,8 +2518,8 @@ mod range_prefetch_tests {
     fn small_tiff_pages_do_not_expand_limits_or_recover_after_failed_reads() {
         let server = Server::new(None);
         let mut limited = source(&server.url, 8192);
-        limited.limits.max_range_bytes = 4096;
-        limited.limits.max_download_bytes = 32;
+        limited.server.limits.max_range_bytes = 4096;
+        limited.server.limits.max_download_bytes = 32;
         assert_eq!(
             limited.read_small_page_range(3000, 8, 4096).unwrap(),
             bytes(3000, 8)
@@ -2932,7 +2528,7 @@ mod range_prefetch_tests {
         assert_eq!(limited.metrics.small_read_page_fetches, 0);
         let server = Server::new(Some(0));
         let mut failed = source(&server.url, 8192);
-        failed.limits.max_range_bytes = 4096;
+        failed.server.limits.max_range_bytes = 4096;
         assert!(failed.read_small_page_range(3000, 8, 4096).is_err());
         assert!(failed.read_small_page_range(3000, 8, 4096).is_err());
         assert!(failed.invalidated);
@@ -2968,15 +2564,15 @@ mod range_prefetch_tests {
                     .admitted
             );
         }
-        source.limits.max_download_bytes = 127;
+        source.server.limits.max_download_bytes = 127;
         assert!(
             !source
                 .prefetch_exact_ranges(&demands, 1 << 20, &cancel)
                 .unwrap()
                 .admitted
         );
-        source.limits.max_download_bytes = 4096;
-        source.metrics.requests = source.limits.max_requests;
+        source.server.limits.max_download_bytes = 4096;
+        source.metrics.requests = source.server.limits.max_requests;
         assert!(
             !source
                 .prefetch_exact_ranges(&demands, 1 << 20, &cancel)
@@ -2984,7 +2580,7 @@ mod range_prefetch_tests {
                 .admitted
         );
         source.metrics.requests = 0;
-        source.logical_reads = source.limits.max_requests * 16 - 2;
+        source.logical_reads = source.server.limits.max_requests * 16 - 2;
         assert!(
             !source
                 .prefetch_exact_ranges(&demands, 1 << 20, &cancel)
@@ -3125,7 +2721,7 @@ mod range_prefetch_tests {
         let demands = [(0, 64), (64, 32), (96, 64), (160, 32)];
         for (range_limit, scratch_response) in [(96, 1024), (1024, 96)] {
             let mut source = source(&server.url, 1024);
-            source.limits.max_range_bytes = range_limit;
+            source.server.limits.max_range_bytes = range_limit;
             let result = source
                 .prefetch_exact_ranges(
                     &demands,

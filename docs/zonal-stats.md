@@ -61,6 +61,10 @@ file. It asks rasterio, xarray or dask for the blocks of other rasters that touc
 after the other. So a DataArray does not have to be loaded or computed before, and can be
 larger than the memory. A NumPy array is used where it is, without a copy.
 
+From a server, Skarve only downloads the tiles that touch a zone.
+[Rasters on a server](sources-and-caching.md#rasters-on-a-server) has the options for logins and
+proxies, and says what happens if a connection breaks.
+
 The rows of a raster may go north or south, and the grid may be rotated. A raster can
 have up to 65,535 bands. By default all of them are measured, and the columns are named
 like `band_2_mean`. Choose some with `bands`, counted from 1.

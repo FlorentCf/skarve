@@ -1,7 +1,7 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
 #[cfg(feature = "gdal")]
-use crate::per_process::generation;
+use crate::per_process::{Own, generation};
 #[cfg(feature = "gdal")]
 use crate::source::{
     MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
@@ -12,7 +12,7 @@ use gdal::Metadata;
 #[cfg(feature = "gdal")]
 use serde_json::{Value, json};
 #[cfg(feature = "gdal")]
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::MutexGuard;
 
 #[cfg(feature = "gdal")]
 struct SourceAdapter {
@@ -401,12 +401,7 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
             spec.format == SourceFormat::Geotiff,
             "remote NetCDF transport is not yet supported"
         );
-        let limits = RemoteLimits {
-            max_requests: spec.http.max_requests,
-            max_download_bytes: spec.http.max_download_bytes,
-            max_range_bytes: spec.http.max_range_bytes,
-            timeout_seconds: spec.http.timeout_seconds,
-        };
+        let limits = RemoteLimits::from(&spec.http);
         let expected_etag = spec
             .identity
             .as_ref()
@@ -1229,7 +1224,7 @@ impl SourceAdapter {
             (
                 source.cache_byte_capacity(),
                 source.length,
-                source.limits.max_range_bytes,
+                source.max_range_bytes(),
             )
         };
         if cache_capacity == 0 {
@@ -1339,7 +1334,7 @@ impl SourceAdapter {
             .source
             .lock()
             .map_err(|_| anyhow!("source lock poisoned"))?;
-        let scratch = (source.limits.max_range_bytes as usize + HTTP_SCRATCH_BYTES)
+        let scratch = (source.max_range_bytes() as usize + HTTP_SCRATCH_BYTES)
             .saturating_sub(128 * 16 + 4096);
         source.prefetch_exact_ranges(&demands, scratch, cancel)?;
         Ok(())

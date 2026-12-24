@@ -87,6 +87,60 @@ For a remote store, only the ETag of its metadata is checked around each query.
 Rewriting chunks at the same URLs without changing the metadata goes unnoticed, so
 publish a new store instead of updating one in place.
 
+## Rasters on a server
+
+GeoTIFF, SKV and Zarr rasters can be read from any web server that sends parts of files, such as
+S3, Cloudflare R2, Google Cloud Storage, Azure or nginx. Only the parts that a query needs are
+downloaded. [`zonal_stats`](zonal-stats.md) takes the address as it is. Everything else goes
+into the `http` part of a source specification:
+
+```python
+spec = {
+    "location": "https://example.com/elevation.tif",
+    "http": {"header_env": {"Authorization": "NAME_OF_AN_ENVIRONMENT_VARIABLE"}, "redirects": 5},
+}
+```
+
+| Option | Default | In `zonal_stats` | Meaning |
+|---|---|---|---|
+| `headers`, `header_env` | none | none | Headers to send, such as a login or another `User-Agent`. The values in `header_env` are names of environment variables. |
+| `retries` | 6 | 6 | How often to try again if [something goes wrong](#if-something-goes-wrong), up to 10 |
+| `timeout_seconds` | 30 | 30 | How long to wait for an answer, and then for more of it, up to 30 |
+| `redirects` | 0 | 5 | How many redirects to follow, up to 10. Your headers are only sent to the server that you named. |
+| `require_strong_etag` | `true` | `false` | Whether to refuse a server that does not mark each version of a file, see [below](#if-the-file-changes) |
+| `allow_http` | `false` | `true` if the address begins with `http://` | Whether to allow addresses without encryption |
+| `max_concurrency` | 1 | 8 | How many requests to send at the same time, up to 8 |
+| `max_requests`, `max_download_bytes` | 4096, 128 MiB | no limit | Limits for a query. For SKV files they are 65,536 and 768 MiB in `zonal_stats`. |
+| `max_range_bytes` | 4 MiB | 8 MiB | Largest part of a file to ask for at once |
+| `cache_bytes` | 4 MiB | 16 MiB | Memory for downloaded parts that may be needed again |
+
+### If something goes wrong
+
+A lost connection, a server that does not answer in time, and one that is busy (HTTP 408, 429,
+500, 502 to 504, or 520 to 524) do not end a query. Skarve tries again, first after a quarter of a
+second and then after longer pauses of up to 8 seconds, or after the time that the server asks
+for. A download that was cut off goes on where it stopped. Each try counts as a request. If no
+server has answered at all so far, as with a wrong address, there are only two more tries.
+
+Anything else ends the query, and the message says what it was, but never the address, which can
+hold a signature. The source cannot be used any more after that.
+
+### Proxies and certificates
+
+`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` name proxies as for other programs. There
+is never one for the computer itself.
+
+Skarve trusts the authorities that Mozilla trusts, and those of the operating system. The
+variables `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` can name
+more, such as the one of a company whose proxy looks into connections.
+
+### If the file changes
+
+All parts of a file have to come from the same version of it. Most servers mark each version with
+an `ETag`, which is checked with every request. Some only have a weak one, or the time of the last
+change. With `require_strong_etag: false` these have to stay the same instead, which may not tell
+two changes within a second apart. A server that sends nothing of that kind is refused.
+
 ## Cancellation, caches and remote access
 
 Cancellation during a remote GDAL read can leave that reader in a failed state.
@@ -104,12 +158,9 @@ and size cache budgets explicitly. Warm hits, misses, eviction, metadata checks
 and original read counts belong in the returned diagnostics. HTTP encoded
 bytes, decoded values, index metadata and output pages are separate stores.
 
-Bounded remote access uses a source spec with `http.max_requests`,
-`max_range_bytes`, `max_download_bytes`, `cache_bytes`, optional
-`metadata_prefetch_bytes` (up to 512 KiB for remote GeoTIFF/COG), optional
-`small_read_page_bytes` (4–64 KiB), and optional `max_concurrency` (1–8,
-default 1). The server must support ranges and the required stable-validator
-contract. When `metadata_prefetch_bytes` fits the configured range, download
+Two more options of `http` can save requests: `metadata_prefetch_bytes` (up to
+512 KiB for remote GeoTIFF/COG) and `small_read_page_bytes` (4–64 KiB). When
+`metadata_prefetch_bytes` fits the configured range, download
 and cache budgets on a manifest-pinned (`identity.etag`) or signed query URL,
 registration and header prefetch fuse into a single initial bounded `GET`
 request. Cache hits can avoid GET bodies while still issuing metadata HEAD or

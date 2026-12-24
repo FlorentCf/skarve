@@ -36,6 +36,7 @@ mod geotiff_crs;
 mod geotiff_wkt;
 mod ground;
 pub mod hierarchy;
+mod http;
 pub mod io;
 pub mod joint_plan;
 mod large_chunks;

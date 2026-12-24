@@ -158,6 +158,13 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
 
+### 15. Rasters on any server
+- **A lost connection does not end a query.** Skarve tries again if a server is busy, does not answer or breaks off, and goes on where a download stopped. Before, the first failure ended the query, and the source could not be used any more. `http.retries` sets the number of tries, see [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
+- **Proxies** from `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are used, and **certificates** of the operating system and of `SSL_CERT_FILE`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are trusted. Before, no raster on a server could be read in a network that needs them.
+- **Servers without a strong `ETag`** can be used with `http.require_strong_etag: false`, and redirects with `http.redirects`. `zonal_stats` allows both, and also `http://` addresses that the caller passes to it. Servers that do not answer `HEAD` requests work as well.
+- Messages say what went wrong, such as "the server has no such file (HTTP 404)" or "the certificate of the server is not trusted", and never contain the address.
+- Two remote Zarr arrays with the same metadata file had the same identity, so a saved index of one was accepted for the other.
+
 ## 0.4.0
 
 **Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).

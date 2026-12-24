@@ -21,26 +21,23 @@ use crate::{
     aggregate::{Acc, Options, Recipe},
     blosc,
     decompress::{Codec, fill_exactly},
-    io::{
-        Connections, RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange,
-        env_http_concurrency, read_exact_at,
-    },
+    http::{Account, Server, Task, Version, Whole},
+    io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
     parallel,
     proj_native::{canonical_crs, crs_equivalent},
     source::{
-        BandMetadata, Chunks, HttpOptions, MAX_BANDS, MAX_HTTP_DOWNLOAD_BYTES, MAX_HTTP_REQUESTS,
-        MISSING_CRS, NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile,
-        NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy,
-        WindowSource, are_distinct, nodata_as_stored, source_window_overhead,
+        BandMetadata, Chunks, HttpOptions, MAX_BANDS, MISSING_CRS, NATIVE_SOURCE_RETAINED_BYTES,
+        NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata,
+        RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics,
+        SourceSpec, VerificationPolicy, WindowSource, are_distinct, nodata_as_stored,
+        source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use flate2::read::{GzDecoder, ZlibDecoder};
-use reqwest::{Method, blocking::RequestBuilder, header};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -51,10 +48,10 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Instant, SystemTime},
 };
 
 /// Maximum uncompressed byte size admitted for a single Zarr chunk (`1 GiB`).
@@ -545,7 +542,10 @@ fn stamp_array_files(
 fn changed_at(meta: &fs::Metadata) -> Result<SystemTime> {
     #[cfg(unix)]
     {
-        use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
+        use std::{
+            os::unix::fs::MetadataExt,
+            time::{Duration, UNIX_EPOCH},
+        };
         let seconds = u64::try_from(meta.ctime()).unwrap_or(0);
         let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
         Ok(UNIX_EPOCH + Duration::new(seconds, nanos))
@@ -751,143 +751,40 @@ struct RemoteStoreState {
     invalidated: bool,
     verified_query: bool,
     range_cache: VecDeque<((String, u64, u64), Vec<u8>)>,
-    /// Pinned `(strong_etag, byte_length)` per shard key for conditional `If-Match` range reads.
-    shard_validators: HashMap<String, Option<(String, u64)>>,
+    /// The version of each shard, or `None` if there is no such file.
+    shards: HashMap<String, Option<Version>>,
+}
+
+impl Account for Mutex<RemoteStoreState> {
+    fn change(&self, change: &mut dyn FnMut(&mut RemoteMetrics)) {
+        change(&mut self.lock().unwrap().metrics);
+    }
 }
 
 struct RemoteZarrStore {
-    connections: Connections,
+    server: Server,
     base_url: reqwest::Url,
-    headers: header::HeaderMap,
-    limits: RemoteLimits,
     cache_capacity: usize,
     max_concurrency: usize,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
-    root_meta_key: String,
-    root_etag: String,
-    root_byte_length: u64,
+    /// The file with the metadata, which is checked before and after each query.
+    root: Option<(String, Version)>,
     source_id: String,
     state: Mutex<RemoteStoreState>,
 }
 
-fn parse_strong_etag(headers: &header::HeaderMap) -> Result<String> {
-    let val = headers
-        .get(header::ETAG)
-        .context("remote Zarr resource missing required ETag header")?
-        .to_str()
-        .context("remote Zarr ETag header is not valid ASCII/UTF-8")?;
-    ensure!(
-        val.starts_with('"') && val.ends_with('"') && val.len() >= 2 && !val.starts_with("W/"),
-        "remote Zarr resource requires a strong ETag (got {val})"
-    );
-    Ok(val.to_owned())
-}
-
-fn build_http_headers(config: &HttpOptions) -> Result<header::HeaderMap> {
-    ensure!(
-        config.headers.len() + config.header_env.len() <= 32,
-        "too many HTTP authentication headers"
-    );
-    let mut headers = header::HeaderMap::new();
-    let mut insert = |name: &str, value: &str| -> Result<()> {
-        ensure!(
-            name.len() <= 128 && value.len() <= 8192,
-            "HTTP header exceeds budget"
-        );
-        ensure!(
-            ![
-                "range",
-                "if-match",
-                "accept-encoding",
-                "host",
-                "content-length",
-            ]
-            .contains(&name.to_ascii_lowercase().as_str()),
-            "reserved HTTP header cannot be overridden"
-        );
-        let hname =
-            header::HeaderName::from_bytes(name.as_bytes()).context("invalid HTTP header name")?;
-        let hval = header::HeaderValue::from_str(value)
-            .map_err(|_| anyhow!("invalid HTTP header value"))?;
-        ensure!(!headers.contains_key(&hname), "duplicate HTTP header");
-        headers.insert(hname, hval);
-        Ok(())
-    };
-    for (name, value) in &config.headers {
-        insert(name, value)?;
-    }
-    for (name, env_var) in &config.header_env {
-        ensure!(
-            !env_var.is_empty()
-                && env_var.len() <= 128
-                && env_var
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-            "invalid HTTP header environment variable name"
-        );
-        let resolved =
-            std::env::var(env_var).map_err(|_| anyhow!("required HTTP header env var missing"))?;
-        insert(name, &resolved)?;
-    }
-    Ok(headers)
-}
-
 impl RemoteZarrStore {
-    fn request(&self, method: Method, url: reqwest::Url) -> Result<RequestBuilder> {
-        let request = self.connections.client()?.request(method, url);
-        Ok(request
-            .timeout(Duration::from_secs(self.limits.timeout_seconds))
-            .headers(self.headers.clone())
-            .header(header::ACCEPT_ENCODING, "identity"))
-    }
-
-    fn open_unpinned(location: &str, http: &HttpOptions) -> Result<Self> {
-        ensure!(
-            (1..=MAX_HTTP_REQUESTS).contains(&http.max_requests)
-                && (1..=MAX_HTTP_DOWNLOAD_BYTES).contains(&http.max_download_bytes)
-                && http.max_range_bytes > 0
-                && http.max_range_bytes <= 8 * 1024 * 1024
-                && http.timeout_seconds > 0
-                && http.timeout_seconds <= 30
-                && (1..=8).contains(&http.max_concurrency)
-                && http.cache_bytes <= 16 * 1024 * 1024,
-            "Zarr HTTP transport limits exceed supported budget"
-        );
-        let url = reqwest::Url::parse(location).context("invalid remote Zarr URL")?;
-        ensure!(
-            matches!(url.scheme(), "http" | "https"),
-            "remote Zarr source must use HTTP(S)"
-        );
-        ensure!(
-            url.scheme() == "https" || http.allow_http,
-            "plain HTTP Zarr source requires explicit allow_http"
-        );
-        ensure!(
-            url.username().is_empty() && url.password().is_none() && url.fragment().is_none(),
-            "credential-bearing or fragment Zarr URLs are unsupported"
-        );
-        let headers = build_http_headers(http)?;
-        let connections = Connections::to(&url)?;
-        let limits = RemoteLimits {
-            max_requests: http.max_requests,
-            max_download_bytes: http.max_download_bytes,
-            max_range_bytes: http.max_range_bytes,
-            timeout_seconds: http.timeout_seconds,
-        };
-        let max_concurrency = http.max_concurrency.max(env_http_concurrency()).clamp(1, 8);
+    fn new(location: &str, http: &HttpOptions) -> Result<Self> {
+        let server = Server::new(RemoteLimits::from(http), Some(http))?;
         Ok(Self {
-            connections,
-            base_url: url,
-            headers,
-            limits,
+            base_url: server.address(location)?,
+            server,
             cache_capacity: http.cache_bytes,
-            max_concurrency,
+            max_concurrency: http.max_concurrency.max(env_http_concurrency()).clamp(1, 8),
             fused_open: http.fused_open,
             fresh_remote_open: AtomicBool::new(http.fused_open),
-            root_meta_key: String::new(),
-            root_etag: String::new(),
-            root_byte_length: 0,
+            root: None,
             source_id: String::new(),
             state: Mutex::new(RemoteStoreState {
                 metrics: RemoteMetrics {
@@ -897,7 +794,7 @@ impl RemoteZarrStore {
                 invalidated: false,
                 verified_query: false,
                 range_cache: VecDeque::new(),
-                shard_validators: HashMap::new(),
+                shards: HashMap::new(),
             }),
         })
     }
@@ -915,24 +812,69 @@ impl RemoteZarrStore {
         Ok(url)
     }
 
-    fn registered_identity(&self) -> RemoteIdentity {
-        RemoteIdentity {
-            source_id: self.source_id.clone(),
-            etag: self.root_etag.clone(),
-            byte_length: self.root_byte_length,
-        }
+    /// The state of an array that can be used.
+    fn valid_state(&self) -> Result<MutexGuard<'_, RemoteStoreState>> {
+        let state = self.state.lock().unwrap();
+        ensure!(
+            !state.invalidated,
+            "remote Zarr handle invalidated by an earlier failure"
+        );
+        Ok(state)
     }
 
-    fn begin_query_budget(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        let mut st = self.state.lock().unwrap();
+    /// Ask the server for something about a file. If that fails, the array cannot be used any more.
+    fn ask<T>(
+        &self,
+        key: &str,
+        cancel: &AtomicBool,
+        question: impl FnOnce(&reqwest::Url, &Task) -> Result<T>,
+    ) -> Result<T> {
+        drop(self.valid_state()?);
+        let url = self.key_url(key)?;
+        let task = Task {
+            account: &self.state,
+            stops: &[cancel],
+        };
+        question(&url, &task).map_err(|error| {
+            self.state.lock().unwrap().invalidated = true;
+            match check_cancel(cancel) {
+                Ok(()) => error.context(format!("cannot read `{key}` of the remote Zarr array")),
+                Err(cancelled) => cancelled,
+            }
+        })
+    }
+
+    /// Remember which array this is, and give it an identity.
+    fn pin(&mut self, key: String, version: Version) -> String {
+        // Two arrays can have the same metadata. A signature in the address is left out, since it
+        // changes while the array stays the same.
+        let mut place = self.base_url.clone();
+        place.set_query(None);
+        let id = format!(
+            "remote-zarr-{}:{}:{}",
+            version.kind(),
+            sha256_hex(&version.digest_input(&place)),
+            version.length
+        );
+        self.root = Some((key, version));
+        self.source_id = id.clone();
+        id
+    }
+
+    fn registered_identity(&self) -> Option<RemoteIdentity> {
+        let (_, version) = self.root.as_ref()?;
+        Some(RemoteIdentity {
+            source_id: self.source_id.clone(),
+            etag: version.etag.clone(),
+            byte_length: version.length,
+        })
+    }
+
+    fn begin_query_budget(&self) -> Result<()> {
+        let mut st = self.valid_state()?;
         ensure!(
             !st.verified_query,
             "cannot renew a budget inside a verified query"
-        );
-        ensure!(
-            !st.invalidated,
-            "remote Zarr handle invalidated by an earlier failure"
         );
         st.metrics.budget_epoch = st
             .metrics
@@ -945,366 +887,65 @@ impl RemoteZarrStore {
         Ok(())
     }
 
-    fn begin_verified_query(&self, renew: bool, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
+    fn begin_verified_query(&self, renew: bool) -> Result<()> {
         if renew {
-            self.begin_query_budget(cancel)?;
+            self.begin_query_budget()?;
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.valid_state()?;
         ensure!(!st.verified_query, "source already has a verified query");
-        ensure!(
-            !st.invalidated,
-            "remote Zarr handle invalidated by an earlier failure"
-        );
         st.verified_query = true;
         Ok(())
     }
 
-    fn end_verified_query(&self, cancel: &AtomicBool) -> Result<()> {
+    fn end_verified_query(&self) -> Result<()> {
         {
             let mut st = self.state.lock().unwrap();
             ensure!(st.verified_query, "source has no verified query");
             st.verified_query = false;
         }
-        self.verify_remote_now(cancel)
+        self.verify_immutable()
     }
 
-    fn verify_immutable(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        {
-            let st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            if st.verified_query {
-                return Ok(());
-            }
+    fn verify_immutable(&self) -> Result<()> {
+        if self.valid_state()?.verified_query {
+            return Ok(());
         }
-        self.verify_remote_now(cancel)
+        let Some((key, version)) = &self.root else {
+            return Ok(());
+        };
+        self.ask(key, &AtomicBool::new(false), |url, task| {
+            self.server.verify(url, version, task)
+        })
     }
 
-    fn verify_remote_now(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        let url = self.key_url(&self.root_meta_key)?;
-        let use_get = url.query().is_some() && self.root_byte_length > 0;
-        {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr request budget exceeded");
-            }
-            st.metrics.requests += 1;
-            if use_get {
-                st.metrics.get_requests += 1;
-            } else {
-                st.metrics.head_requests += 1;
-            }
-        }
-
-        let started = Instant::now();
-        let req = if use_get {
-            self.request(Method::GET, url)?
-                .header(header::RANGE, "bytes=0-0")
-                .header(header::IF_MATCH, &self.root_etag)
-        } else {
-            self.request(Method::HEAD, url)?
-        };
-
-        let resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).context("remote Zarr verification request failed");
-            }
-        };
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let status = resp.status();
-        let expected_code = if use_get { 206 } else { 200 };
-        if status.as_u16() != expected_code {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr changed or failed verification (HTTP {status})");
-        }
-        let etag = match parse_strong_etag(resp.headers()) {
-            Ok(e) => e,
-            Err(err) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += elapsed_ms;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(err);
-            }
-        };
-        if etag != self.root_etag {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr root ETag changed since registration ({} -> {etag})",
-                self.root_etag
-            );
-        }
-        if use_get {
-            let mut body = [0u8; 2];
-            let n = resp.take(2).read(&mut body).unwrap_or(0);
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += n as u64;
-            if n == 1 {
-                st.metrics.accepted_bytes += 1;
-            } else {
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr verification range response length mismatch");
-            }
-        } else {
-            if let Some(cl) = resp
-                .headers()
-                .get(header::CONTENT_LENGTH)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.parse::<u64>().ok())
-            {
-                if cl != self.root_byte_length {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.request_ms += elapsed_ms;
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    bail!("remote Zarr root Content-Length changed since registration");
-                }
-            }
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-        }
-        Ok(())
-    }
-
-    fn get_key_with_etag(
+    fn get_key(
         &self,
         rel_key: &str,
         max_len: usize,
         cancel: &AtomicBool,
-    ) -> Result<Option<(Vec<u8>, Option<String>)>> {
-        check_cancel(cancel)?;
-        let url = self.key_url(rel_key)?;
-        let remaining_dl = {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            let qbytes = st
-                .metrics
-                .received_bytes
-                .saturating_sub(st.metrics.budget_received_bytes_base);
-            if qbytes >= self.limits.max_download_bytes {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP download budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.get_requests += 1;
-            self.limits.max_download_bytes - qbytes
-        };
-
-        let started = Instant::now();
-        let mut resp = match self.request(Method::GET, url)?.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).with_context(|| format!("HTTP GET failed for Zarr key {rel_key}"));
-            }
-        };
-        let status = resp.status();
-        if status.as_u16() == 404 {
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            return Ok(None);
-        }
-        if status.as_u16() != 200 {
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("HTTP GET for Zarr key {rel_key} returned unexpected status {status}");
-        }
-
-        let etag = parse_strong_etag(resp.headers()).ok();
-        let cap_bytes = (max_len as u64).min(remaining_dl);
-        if let Some(cl) = resp
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            if cl > cap_bytes {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr object {rel_key} ({cl} bytes) exceeds download budget");
-            }
-        }
-
-        let mut body = Vec::new();
-        let mut scratch = [0u8; 65_536];
-        loop {
-            if let Err(cancel_err) = check_cancel(cancel) {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(cancel_err);
-            }
-            let n = match resp.read(&mut scratch) {
-                Ok(n) => n,
-                Err(e) => {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    return Err(e).context("HTTP body read error");
+    ) -> Result<Option<Vec<u8>>> {
+        self.ask(rel_key, cancel, |url, task| {
+            match self.server.whole(url, max_len, task)? {
+                Whole::File(bytes, _) => Ok(Some(bytes)),
+                Whole::Missing => Ok(None),
+                Whole::Hidden(status) => {
+                    bail!("the server does not allow this, or it has no such file (HTTP {status})")
                 }
-            };
-            if n == 0 {
-                break;
             }
-            if (body.len() + n) as u64 > cap_bytes {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.received_bytes += (body.len() + n) as u64;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr object {rel_key} exceeded download budget during read");
-            }
-            body.extend_from_slice(&scratch[..n]);
-        }
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let received = body.len() as u64;
-        {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += received;
-            st.metrics.accepted_bytes += received;
-            if st.metrics.ranges.len() < 1024 {
-                st.metrics.ranges.push(RemoteRange {
-                    offset: 0,
-                    length: received,
-                    accepted: true,
-                });
-            }
-        }
-        Ok(Some((body, etag)))
+        })
     }
 
-    fn ensure_shard_validator(
-        &self,
-        rel_key: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Option<(String, u64)>> {
-        check_cancel(cancel)?;
-        {
-            let st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            if let Some(cached) = st.shard_validators.get(rel_key) {
-                return Ok(cached.clone());
-            }
+    /// The version of a file, which every part of it has to have.
+    fn shard(&self, rel_key: &str, cancel: &AtomicBool) -> Result<Option<Version>> {
+        if let Some(known) = self.valid_state()?.shards.get(rel_key) {
+            return Ok(known.clone());
         }
-
-        let url = self.key_url(rel_key)?;
-        {
-            let mut st = self.state.lock().unwrap();
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.head_requests += 1;
-        }
-
-        let started = Instant::now();
-        let resp = match self.request(Method::HEAD, url)?.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e)
-                    .with_context(|| format!("HTTP HEAD failed for Zarr shard {rel_key}"));
-            }
-        };
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let status = resp.status();
-        if status.as_u16() == 404 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.shard_validators.insert(rel_key.to_owned(), None);
-            return Ok(None);
-        }
-        if status.as_u16() != 200 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("HTTP HEAD for Zarr shard {rel_key} returned {status}");
-        }
-        let etag = match parse_strong_etag(resp.headers()) {
-            Ok(e) => e,
-            Err(err) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += elapsed_ms;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(err);
-            }
-        };
-        let Some(byte_len) = resp
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-        else {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr shard {rel_key} HEAD missing Content-Length");
-        };
-
+        let found = self.ask(rel_key, cancel, |url, task| self.server.describe(url, task))?;
         let mut st = self.state.lock().unwrap();
-        st.metrics.request_ms += elapsed_ms;
-        if st.shard_validators.len() < 4096 {
-            st.shard_validators
-                .insert(rel_key.to_owned(), Some((etag.clone(), byte_len)));
+        if st.shards.len() < 4096 {
+            st.shards.insert(rel_key.to_owned(), found.clone());
         }
-        Ok(Some((etag, byte_len)))
+        Ok(found)
     }
 
     fn get_key_range(
@@ -1318,36 +959,31 @@ impl RemoteZarrStore {
         if len == 0 {
             return Ok(Some(Vec::new()));
         }
-        let Some((etag, shard_len)) = self.ensure_shard_validator(rel_key, cancel)? else {
+        let Some(version) = self.shard(rel_key, cancel)? else {
             return Ok(None);
         };
         let end = offset
             .checked_add(len as u64)
             .context("Zarr HTTP shard range overflow")?;
         ensure!(
-            end <= shard_len,
-            "Zarr HTTP shard range [{offset}..{end}] exceeds shard length {shard_len}"
+            end <= version.length,
+            "Zarr HTTP shard range [{offset}..{end}] exceeds shard length {}",
+            version.length
         );
-
         let mut out = Vec::with_capacity(len);
         let mut cur = offset;
-        let mut rem = len as u64;
-        while rem > 0 {
-            let step = rem.min(self.limits.max_range_bytes);
-            let piece =
-                self.fetch_conditional_range(rel_key, &etag, shard_len, cur, step, cancel)?;
-            out.extend_from_slice(&piece);
+        while cur < end {
+            let step = (end - cur).min(self.server.limits.max_range_bytes);
+            out.extend_from_slice(&self.cached_range(rel_key, &version, cur, step, cancel)?);
             cur += step;
-            rem -= step;
         }
         Ok(Some(out))
     }
 
-    fn fetch_conditional_range(
+    fn cached_range(
         &self,
         rel_key: &str,
-        etag: &str,
-        total_len: u64,
+        version: &Version,
         offset: u64,
         len: u64,
         cancel: &AtomicBool,
@@ -1355,11 +991,7 @@ impl RemoteZarrStore {
         check_cancel(cancel)?;
         // Check bounded range cache (exact or contained hit).
         {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
+            let mut st = self.valid_state()?;
             if let Some(pos) = st.range_cache.iter().position(|((k, co, cl), _)| {
                 k == rel_key && *co <= offset && offset + len <= *co + *cl
             }) {
@@ -1376,153 +1008,32 @@ impl RemoteZarrStore {
                 return Ok(slice);
             }
             st.metrics.cache_misses += 1;
-            let qreq = st
+        }
+        let buf = self.ask(rel_key, cancel, |url, task| {
+            self.server.read(url, version, offset, len, task)
+        })?;
+        let mut st = self.state.lock().unwrap();
+        let charge = buf.len().saturating_add(rel_key.len()).saturating_add(128);
+        if charge <= self.cache_capacity {
+            while st.metrics.cache_resident_bytes + charge > self.cache_capacity {
+                let Some((old_k, old_v)) = st.range_cache.pop_front() else {
+                    break;
+                };
+                let old_charge = old_v
+                    .len()
+                    .saturating_add(old_k.0.len())
+                    .saturating_add(128);
+                st.metrics.cache_resident_bytes =
+                    st.metrics.cache_resident_bytes.saturating_sub(old_charge);
+                st.metrics.cache_evictions += 1;
+            }
+            st.range_cache
+                .push_back(((rel_key.to_owned(), offset, len), buf.clone()));
+            st.metrics.cache_resident_bytes += charge;
+            st.metrics.cache_peak_bytes = st
                 .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            let qbytes = st
-                .metrics
-                .received_bytes
-                .saturating_sub(st.metrics.budget_received_bytes_base);
-            if qbytes.saturating_add(len) > self.limits.max_download_bytes {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP download budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.get_requests += 1;
-        }
-
-        let url = self.key_url(rel_key)?;
-        let last_byte = offset + len - 1;
-        let expected_content_range = format!("bytes {offset}-{last_byte}/{total_len}");
-        let started = Instant::now();
-        let req = self
-            .request(Method::GET, url)?
-            .header(header::RANGE, format!("bytes={offset}-{last_byte}"))
-            .header(header::IF_MATCH, etag);
-        let mut resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).context("HTTP range GET failed for Zarr shard");
-            }
-        };
-        let status = resp.status();
-        if status.as_u16() != 206 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr shard range GET expected 206 Partial Content, got {status}");
-        }
-        let cr = resp
-            .headers()
-            .get(header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if cr != expected_content_range {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr shard Content-Range mismatch (expected {expected_content_range}, got {cr})"
-            );
-        }
-        if let Ok(resp_etag) = parse_strong_etag(resp.headers()) {
-            if resp_etag != etag {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr shard ETag changed mid-query");
-            }
-        }
-
-        let target_len = len as usize;
-        let mut buf = Vec::with_capacity(target_len);
-        let mut scratch = [0u8; 65_536];
-        loop {
-            if let Err(cancel_err) = check_cancel(cancel) {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(cancel_err);
-            }
-            let n = match resp.read(&mut scratch) {
-                Ok(n) => n,
-                Err(e) => {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    return Err(e).context("HTTP range body read failed");
-                }
-            };
-            if n == 0 {
-                break;
-            }
-            if buf.len() + n > target_len {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.received_bytes += (buf.len() + n) as u64;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr shard range returned more bytes than requested");
-            }
-            buf.extend_from_slice(&scratch[..n]);
-        }
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if buf.len() != target_len {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += buf.len() as u64;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr shard range truncated (got {}, expected {target_len})",
-                buf.len()
-            );
-        }
-
-        {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += len;
-            st.metrics.accepted_bytes += len;
-            if st.metrics.ranges.len() < 1024 {
-                st.metrics.ranges.push(RemoteRange {
-                    offset,
-                    length: len,
-                    accepted: true,
-                });
-            }
-            let charge = target_len.saturating_add(rel_key.len()).saturating_add(128);
-            if charge <= self.cache_capacity {
-                while st.metrics.cache_resident_bytes + charge > self.cache_capacity {
-                    let Some((old_k, old_v)) = st.range_cache.pop_front() else {
-                        break;
-                    };
-                    let old_charge = old_v
-                        .len()
-                        .saturating_add(old_k.0.len())
-                        .saturating_add(128);
-                    st.metrics.cache_resident_bytes =
-                        st.metrics.cache_resident_bytes.saturating_sub(old_charge);
-                    st.metrics.cache_evictions += 1;
-                }
-                st.range_cache
-                    .push_back(((rel_key.to_owned(), offset, len), buf.clone()));
-                st.metrics.cache_resident_bytes += charge;
-                st.metrics.cache_peak_bytes = st
-                    .metrics
-                    .cache_peak_bytes
-                    .max(st.metrics.cache_resident_bytes);
-            }
+                .cache_peak_bytes
+                .max(st.metrics.cache_resident_bytes);
         }
         Ok(buf)
     }
@@ -1542,16 +1053,14 @@ impl ZarrBackend {
     ) -> Result<Option<Vec<u8>>> {
         match self {
             Self::Local(s) => s.get_key(rel_key, max_len, cancel),
-            Self::Remote(s) => Ok(s
-                .get_key_with_etag(rel_key, max_len, cancel)?
-                .map(|(b, _)| b)),
+            Self::Remote(s) => s.get_key(rel_key, max_len, cancel),
         }
     }
 
     fn key_len(&self, rel_key: &str, cancel: &AtomicBool) -> Result<Option<u64>> {
         match self {
             Self::Local(s) => s.key_len(rel_key),
-            Self::Remote(s) => Ok(s.ensure_shard_validator(rel_key, cancel)?.map(|(_, l)| l)),
+            Self::Remote(s) => Ok(s.shard(rel_key, cancel)?.map(|version| version.length)),
         }
     }
 
@@ -3208,7 +2717,7 @@ impl ZarrSource {
             spec.location.starts_with("https://") || spec.location.starts_with("http://");
 
         let (mut backend, mut root_meta_bytes) = if is_remote {
-            let remote = RemoteZarrStore::open_unpinned(&spec.location, &spec.http)?;
+            let remote = RemoteZarrStore::new(&spec.location, &spec.http)?;
             (ZarrBackend::Remote(remote), Vec::new())
         } else {
             ensure!(
@@ -3226,7 +2735,7 @@ impl ZarrSource {
         };
 
         // Discover Zarr v2 / v3 metadata with minimum I/O (1 GET for consolidated `.zmetadata` or `zarr.json`).
-        let (parsed, consolidated_v2, consolidated_v3, pinned_key, pinned_etag) =
+        let (parsed, consolidated_v2, consolidated_v3, pinned_key, version) =
             discover_and_parse_zarr_metadata(
                 &backend,
                 spec.variable.as_deref(),
@@ -3245,9 +2754,10 @@ impl ZarrSource {
                 store.pin(&parsed.array_prefix, MAX_STAMPED_FILES, cancel)?
             }
             ZarrBackend::Remote(remote) => {
-                let etag = pinned_etag.ok_or_else(|| {
-                    anyhow!("remote Zarr metadata key '{pinned_key}' requires a strong ETag")
-                })?;
+                let version = version
+                    .context("a remote Zarr array has a version")?
+                    .with_context(|| format!("cannot use `{pinned_key}`"))?;
+                let etag = &version.etag;
                 let meta_len = root_meta_bytes.len() as u64;
                 if let Some(id) = &spec.identity {
                     ensure!(
@@ -3257,7 +2767,7 @@ impl ZarrSource {
                     );
                     if let Some(exp_etag) = &id.etag {
                         ensure!(
-                            &etag == exp_etag,
+                            etag == exp_etag,
                             "remote Zarr ETag ({etag}) does not match manifest ({exp_etag})"
                         );
                     }
@@ -3274,16 +2784,7 @@ impl ZarrSource {
                         verified_bytes = meta_len;
                     }
                 }
-                remote.root_meta_key = pinned_key;
-                remote.root_etag = etag.clone();
-                remote.root_byte_length = meta_len;
-                let id = format!(
-                    "remote-zarr-etag:{}:{}",
-                    sha256_hex(etag.as_bytes()),
-                    meta_len
-                );
-                remote.source_id = id.clone();
-                id
+                remote.pin(pinned_key, version)
             }
         };
 
@@ -3479,7 +2980,9 @@ impl ZarrSource {
 
     fn remote_transport_bound(&self) -> usize {
         match &self.backend {
-            ZarrBackend::Remote(r) => (r.limits.max_range_bytes as usize).saturating_add(65_536),
+            ZarrBackend::Remote(r) => {
+                (r.server.limits.max_range_bytes as usize).saturating_add(65_536)
+            }
             ZarrBackend::Local(_) => 0,
         }
     }
@@ -3868,16 +3371,26 @@ fn parse_shard_index_table(sharding: &ShardingPlan, encoded_idx: &[u8]) -> Resul
     Ok(out)
 }
 
+/// The content of a file that may have the metadata of an array, and its version if it is remote.
+type Candidate = (Vec<u8>, Option<Result<Version>>);
+
 fn read_metadata_candidate(
     backend: &ZarrBackend,
     rel_key: &str,
     cancel: &AtomicBool,
-) -> Result<Option<(Vec<u8>, Option<String>)>> {
+) -> Result<Option<Candidate>> {
     match backend {
         ZarrBackend::Local(s) => Ok(s
             .get_key(rel_key, MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| (b, None))),
-        ZarrBackend::Remote(r) => r.get_key_with_etag(rel_key, MAX_METADATA_JSON_BYTES, cancel),
+        ZarrBackend::Remote(r) => r.ask(rel_key, cancel, |url, task| {
+            Ok(match r.server.whole(url, MAX_METADATA_JSON_BYTES, task)? {
+                Whole::File(bytes, version) => Some((bytes, Some(version))),
+                // Many servers do not say whether a file exists that they do not show. If it
+                // does, the next one says the same or nothing.
+                Whole::Missing | Whole::Hidden(_) => None,
+            })
+        }),
     }
 }
 
@@ -3892,10 +3405,10 @@ fn discover_and_parse_zarr_metadata(
     Option<Map<String, Value>>,
     Option<Map<String, Value>>,
     String,
-    Option<String>,
+    Option<Result<Version>>,
 )> {
     // 1. Try Zarr v2 consolidated `.zmetadata` first (1 HTTP GET for entire hierarchy!).
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zmetadata", cancel)? {
+    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zmetadata", cancel)? {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr .zmetadata")?;
         let meta_map = doc
@@ -3957,11 +3470,17 @@ fn discover_and_parse_zarr_metadata(
         };
         let parsed = parse_zarr_v2_array(prefix, &zarray_val, array_attrs, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, Some(meta_map), None, ".zmetadata".to_owned(), etag));
+        return Ok((
+            parsed,
+            Some(meta_map),
+            None,
+            ".zmetadata".to_owned(),
+            version,
+        ));
     }
 
     // 2. Try Zarr v3 `zarr.json` at root.
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, "zarr.json", cancel)? {
+    if let Some((bytes, version)) = read_metadata_candidate(backend, "zarr.json", cancel)? {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr v3 zarr.json")?;
         let obj = doc.as_object().context("zarr.json must be JSON object")?;
@@ -3983,7 +3502,7 @@ fn discover_and_parse_zarr_metadata(
                 .unwrap_or_default();
             let parsed = parse_zarr_v3_array(String::new(), &doc, root_attrs)?;
             *out_pinned_bytes = bytes;
-            return Ok((parsed, None, None, "zarr.json".to_owned(), etag));
+            return Ok((parsed, None, None, "zarr.json".to_owned(), version));
         }
         ensure!(
             node_type == "group",
@@ -4056,11 +3575,11 @@ fn discover_and_parse_zarr_metadata(
 
         let parsed = parse_zarr_v3_array(prefix, &arr_doc, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), etag));
+        return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), version));
     }
 
     // 3. Try Zarr v2 `.zarray` directly at root.
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zarray", cancel)? {
+    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zarray", cancel)? {
         ensure!(
             variable.is_none(),
             "Zarr v2 root is already an array; variable selector '{}' is invalid",
@@ -4077,11 +3596,11 @@ fn discover_and_parse_zarr_metadata(
             .unwrap_or_default();
         let parsed = parse_zarr_v2_array(String::new(), &zarray_val, attrs.clone(), attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, None, ".zarray".to_owned(), etag));
+        return Ok((parsed, None, None, ".zarray".to_owned(), version));
     }
 
     // 4. Try Zarr v2 `.zgroup` at root + `variable` (or local auto-discovery).
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zgroup", cancel)? {
+    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zgroup", cancel)? {
         let root_attrs = backend
             .get_key(".zattrs", MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| serde_json::from_slice::<Value>(&b))
@@ -4121,7 +3640,7 @@ fn discover_and_parse_zarr_metadata(
             .unwrap_or_default();
         let parsed = parse_zarr_v2_array(prefix, &zarray_val, array_attrs, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, None, ".zgroup".to_owned(), etag));
+        return Ok((parsed, None, None, ".zgroup".to_owned(), version));
     }
 
     bail!(
@@ -4377,10 +3896,9 @@ impl WindowSource for ZarrSource {
     }
 
     fn verify_immutable(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.verify_immutable(&uncancelled),
+            ZarrBackend::Remote(r) => r.verify_immutable(),
         }
     }
 
@@ -4428,32 +3946,29 @@ impl WindowSource for ZarrSource {
     }
 
     fn begin_query_budget(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.begin_query_budget(&uncancelled),
+            ZarrBackend::Remote(r) => r.begin_query_budget(),
         }
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.begin_verified_query(renew, &uncancelled),
+            ZarrBackend::Remote(r) => r.begin_verified_query(renew),
         }
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.end_verified_query(&uncancelled),
+            ZarrBackend::Remote(r) => r.end_verified_query(),
         }
     }
 
     fn registered_http_identity(&self) -> Option<RemoteIdentity> {
         match &self.backend {
-            ZarrBackend::Remote(r) => Some(r.registered_identity()),
+            ZarrBackend::Remote(r) => r.registered_identity(),
             ZarrBackend::Local(_) => None,
         }
     }
@@ -5150,7 +4665,7 @@ mod tests {
     use super::*;
     use crate::coverage::{Cell, Span};
     use flate2::{Compression, write::GzEncoder};
-    use std::{io::Write, net::TcpListener, thread};
+    use std::{io::Write, net::TcpListener, thread, time::Duration};
 
     /// Minimal valid LZ4 block encoder (RLE match when possible + literal tail) for synthetic fixtures.
     fn encode_lz4_block(raw: &[u8]) -> Vec<u8> {

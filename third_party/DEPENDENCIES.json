@@ -1,7 +1,7 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "cdba9e17e62fa1bc4c1c3af0a97eed095454fdedf7af6f189229fde63a9d8f06",
+  "cargo_lock_sha256": "0539ea563b1d3b6f0790408c0cb2d5da58fe50dd1d78602d1a888519cb780a0b",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
@@ -1905,6 +1905,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "openssl-probe",
+      "version": "0.2.2",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rustls/openssl-probe",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/openssl-probe-0.2.2/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/openssl-probe-0.2.2/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "percent-encoding",
       "version": "2.3.2",
       "license_expression": "MIT OR Apache-2.0",
@@ -2365,6 +2386,35 @@
         },
         {
           "path": "third_party/notices/rust/rustls-0.23.46/LICENSE-MIT",
+          "sha256": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "rustls-native-certs",
+      "version": "0.8.5",
+      "license_expression": "Apache-2.0 OR ISC OR MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rustls/rustls-native-certs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rustls-native-certs-0.8.5/LICENSE",
+          "sha256": "d75967ce788187f83c3bd3328210974acfc443d4dc44909f1d7e34f21623a0c6"
+        },
+        {
+          "path": "third_party/notices/rust/rustls-native-certs-0.8.5/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/rustls-native-certs-0.8.5/LICENSE-ISC",
+          "sha256": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4"
+        },
+        {
+          "path": "third_party/notices/rust/rustls-native-certs-0.8.5/LICENSE-MIT",
           "sha256": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c"
         }
       ]

@@ -806,7 +806,7 @@ impl HeaderReader<'_> {
                 let mut cur = offset;
                 let mut rem = len as u64;
                 while rem > 0 {
-                    let step = rem.min(source.limits.max_range_bytes);
+                    let step = rem.min(source.max_range_bytes());
                     out.extend_from_slice(&source.read_range_cancellable(cur, step, cancel)?);
                     cur += step;
                     rem -= step;
@@ -1148,10 +1148,10 @@ fn coalesce_remote_tag_pair(
     let total_span = end1 - o0;
     let cap = source.cache_byte_capacity();
     if gap <= gap_bytes as u64
-        && total_span <= source.limits.max_range_bytes
+        && total_span <= source.max_range_bytes()
         && (total_span as usize).saturating_add(384) <= cap
     {
-        let scratch = (source.limits.max_range_bytes as usize + crate::io::HTTP_SCRATCH_BYTES)
+        let scratch = (source.max_range_bytes() as usize + crate::io::HTTP_SCRATCH_BYTES)
             .saturating_sub(4096);
         if gap == 0 {
             let _ = source.prefetch_exact_ranges(&[(o0, l0), (o1, l1)], scratch, cancel)?;
@@ -2598,7 +2598,7 @@ impl NativeGeoTiff {
             (None, NativeBackend::Local { file, .. }) => read_exact_at(file, start, buffer)?,
             (None, NativeBackend::Remote { source }) => {
                 let mut source = source.lock().unwrap();
-                let step = source.limits.max_range_bytes as usize;
+                let step = source.max_range_bytes() as usize;
                 for (i, part) in buffer.chunks_mut(step).enumerate() {
                     let start = start + (i * step) as u64;
                     let bytes = source.read_range_cancellable(start, part.len() as u64, cancel)?;
@@ -2760,7 +2760,7 @@ impl NativeGeoTiff {
     fn remote_transport_bound(&self) -> usize {
         match &self.backend {
             NativeBackend::Remote { source } => {
-                (source.lock().unwrap().limits.max_range_bytes as usize).saturating_add(65536)
+                (source.lock().unwrap().max_range_bytes() as usize).saturating_add(65536)
             }
             NativeBackend::Local { .. } => 0,
         }
@@ -2791,7 +2791,7 @@ impl NativeGeoTiff {
         }
         let (cap, max_range) = {
             let guard = source.lock().unwrap();
-            (guard.cache_byte_capacity(), guard.limits.max_range_bytes)
+            (guard.cache_byte_capacity(), guard.max_range_bytes())
         };
         if cap == 0 {
             return Ok(());
@@ -2893,7 +2893,7 @@ impl NativeGeoTiff {
             return Ok(());
         }
         let mut guard = source.lock().unwrap();
-        let scratch = (guard.limits.max_range_bytes as usize + crate::io::HTTP_SCRATCH_BYTES)
+        let scratch = (guard.max_range_bytes() as usize + crate::io::HTTP_SCRATCH_BYTES)
             .saturating_sub(128 * 16 + 4096);
         let mut pos = 0usize;
         while pos < total_end {

@@ -31,24 +31,29 @@ OUTPUTS = ("pandas", "geopandas", "polars", "arrow", "numpy", "records")
 RASTER_SUFFIXES = {".tif", ".tiff", ".vrt", ".nc", ".skv", ".zarr", ".img", ".jp2", ".asc"}
 PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
+REMOTE = ("https://", "http://")
 # What the engine calls a CRS that nobody knows. It equals only itself.
 LOCAL_CRS = "LOCAL"
 LONGITUDE_LATITUDE = "EPSG:4326"
-# The usual limits are for a small query over HTTP, and not for reading a whole raster.
+# The usual limits are for a small query over HTTP, and not for reading a whole raster. Nobody uses
+# the raster again after this one call, so it is enough that it stays the same for so long.
+HTTP_ALL = {"max_concurrency": 8, "redirects": 5, "require_strong_etag": False}
 HTTP = {
+    **HTTP_ALL,
     "max_requests": 1 << 32,
     "max_download_bytes": 1 << 50,
     "max_range_bytes": 8 << 20,
-    "max_concurrency": 8,
     "cache_bytes": 16 << 20,
 }
-HTTP_SKV = {"max_requests": 65536, "max_download_bytes": 768 << 20, "max_concurrency": 8}
+HTTP_SKV = {**HTTP_ALL, "max_requests": 65536, "max_download_bytes": 768 << 20}
 # What the engine says about rasters that it cannot read, but rasterio perhaps can.
 OTHER_RASTERS = (
     "not a TIFF file",
     "needs a build of Skarve with GDAL",
     "missing codec",
     "unsupported source transport",
+    "does not tell when the remote source changes",
+    "sends only whole files",
 )
 
 
@@ -513,8 +518,10 @@ def _from_location(engine, raster, assumed_crs):
     spec = dict(raster)
     locations = list(map(str, spec.get("locations") or [spec.get("location", "")]))
     is_skv = spec.get("format") == "skv" or locations[0].split("?")[0].lower().endswith(".skv")
-    if any(location.startswith(("https://", "http://")) for location in locations):
-        spec["http"] = {**(HTTP_SKV if is_skv else HTTP), **spec.get("http", {})}
+    if any(location.startswith(REMOTE) for location in locations):
+        # Whoever writes such an address wants a connection that is not encrypted.
+        is_open = any(location.startswith("http://") for location in locations)
+        spec["http"] = {**(HTTP_SKV if is_skv else HTTP), "allow_http": is_open, **spec.get("http", {})}
     if not is_skv and spec.get("format") != "mosaic":
         spec.setdefault("allow_rotated", True)
     try:
@@ -544,7 +551,7 @@ def _from_file_of(engine, dataset, assumed_crs, bands):
     name = dataset.name or ""
     if dataset.mode != "r" or type(dataset).__name__ != "DatasetReader":
         return None
-    if not name.startswith("https://") and not os.path.isfile(name):
+    if not name.startswith(REMOTE) and not os.path.isfile(name):
         return None
     try:
         source = _from_location(engine, {"location": name, "bands": bands}, assumed_crs)

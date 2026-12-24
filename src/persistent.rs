@@ -650,6 +650,7 @@ impl Source {
                     max_download_bytes: MAX_QUERY_BYTES,
                     max_range_bytes: RANGE as u64,
                     timeout_seconds: 30,
+                    ..RemoteLimits::default()
                 },
             )?))
         } else {

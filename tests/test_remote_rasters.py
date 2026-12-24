@@ -1,0 +1,358 @@
+"""Rasters on servers that are busy, slow to answer, somewhere else, or only reached in a certain way."""
+
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import cycle
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+import zarr
+from affine import Affine
+from shapely.geometry import box
+
+from skarve import EngineError, Skarve, zonal_stats
+
+CRS = "EPSG:32631"
+SIZE = 1024
+STATS = ["count", "mean", "median", "std", "majority"]
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory):
+    """The same pixels in several formats, as `dem.tif`, `dem.skv`, `dem.zarr` and `shards.zarr`."""
+    folder = tmp_path_factory.mktemp("remote")
+    values = np.random.default_rng(1).normal(500, 100, (SIZE, SIZE)).round().astype("f4")
+    options = {"driver": "GTiff", "width": SIZE, "height": SIZE, "count": 1, "dtype": "float32", "crs": CRS}
+    transform = Affine(10, 0, 500_000, 0, -10, 6_000_000)
+    tiles = {"tiled": True, "blockxsize": 128, "blockysize": 128, "compress": "deflate"}
+    with rasterio.open(folder / "dem.tif", "w", transform=transform, **options, **tiles) as dataset:
+        dataset.write(values, 1)
+    engine = Skarve()
+    with engine.infuse(str(folder / "dem.tif")) as source:
+        engine.compile_source(str(folder / "dem.skv"), source=source.id)
+    for name, shards in (("dem.zarr", None), ("shards.zarr", (512, 512))):
+        array = zarr.create_array(folder / name, shape=values.shape, chunks=(128, 128), shards=shards, dtype="f4")
+        array[:] = values
+        array.attrs.update(transform=[10, 0, 500_000, 0, -10, 6_000_000], crs=CRS)
+    return folder
+
+
+ZONES = [box(500_000 + 990 * x, 5_990_000 + 980 * y, 500_950 + 990 * x, 5_990_970 + 980 * y) for x in range(10) for y in range(10)]
+
+
+class Server:
+    """Serves the files of a folder. `trouble` says what goes wrong with a request, if anything.
+
+    It gets the handler of the request and returns "busy", "cut off", "no answer", or `None`. Each
+    answer takes `delay` seconds, and `most` is how many requests were waiting at the same time.
+    """
+
+    def __init__(self, folder, trouble=lambda request: None, identity="etag", has_head=True, has_ranges=True, context=None):
+        self.requests, lock = [], threading.Lock()
+        self.delay = self.waiting = self.most = 0
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
+
+            def do_GET(self):
+                # A proxy gets the whole address.
+                path = folder / urlsplit(self.path).path.lstrip("/")
+                with lock:
+                    server.requests.append((self.command, path.name, {name.lower(): value for name, value in self.headers.items()}))
+                    problem = trouble(self)
+                    server.waiting += 1
+                    server.most = max(server.most, server.waiting)
+                time.sleep(server.delay)
+                with lock:
+                    server.waiting -= 1
+                if problem == "no answer":
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                elif problem == "busy":
+                    self.answer(503, {"Retry-After": "0"})
+                elif not path.is_file():
+                    self.answer(404)
+                elif self.command == "HEAD" and not has_head:
+                    self.answer(405)
+                else:
+                    self.send(path, problem)
+
+            do_HEAD = do_GET
+
+            def send(self, path, problem):
+                length, time_changed = path.stat().st_size, path.stat().st_mtime
+                part = has_ranges and re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+                first, last = (int(part[1]), min(int(part[2]), length - 1)) if part else (0, length - 1)
+                headers = {"Content-Range": f"bytes {first}-{last}/{length}"} if part else {}
+                if identity in ("etag", "weak"):
+                    headers["ETag"] = f'{"W/" * (identity == "weak")}"{time_changed}"'
+                if identity in ("weak", "time"):
+                    headers["Last-Modified"] = formatdate(time_changed, usegmt=True)
+                with path.open("rb") as file:
+                    file.seek(first)
+                    body = file.read(last + 1 - first)
+                self.answer(206 if part else 200, headers, body, len(body) // 2 if problem == "cut off" else len(body))
+
+            def answer(self, status, headers=(), body=b"", sent=0):
+                self.send_response(status)
+                for name, value in {"Content-Length": len(body), **dict(headers)}.items():
+                    self.send_header(name, str(value))
+                self.end_headers()
+                if self.command == "GET":
+                    self.wfile.write(body[:sent])
+                if sent < len(body):
+                    self.connection.shutdown(socket.SHUT_RDWR)
+
+            def log_message(self, *_):
+                pass
+
+        server, self.http = self, ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http.daemon_threads = True
+        self.http.handle_error = lambda *_: None  # of clients that leave
+        if context:
+            self.http.socket = context.wrap_socket(self.http.socket, server_side=True)
+        self.port = self.http.server_port
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.http.shutdown()
+        self.http.server_close()
+
+
+def spec(server, name, **http):
+    kind = {".tif": {}, ".skv": {"format": "skv"}, ".zarr": {"format": "zarr"}}[Path(name).suffix]
+    return {"location": f"{server.url}/{name}", **kind, "http": {"allow_http": True, **http}}
+
+
+@pytest.mark.parametrize("name", ["dem.tif", "dem.skv", "dem.zarr", "shards.zarr"])
+def test_trouble_changes_nothing(name, folder):
+    expected = zonal_stats(ZONES, str(folder / name), STATS)
+    seen, problems = {}, cycle(["busy", "cut off", None, "no answer"])
+
+    def trouble(request):
+        # Nothing fails twice in the same way, and not everything fails, or it would take long.
+        key = (request.command, request.path, request.headers.get("Range"))
+        if key in seen or len(seen) == 12:
+            return None
+        seen[key] = next(problems)
+        return seen[key]
+
+    with Server(folder, trouble) as server:
+        found = zonal_stats(ZONES, spec(server, name), STATS)
+    pd.testing.assert_frame_equal(found, expected, check_exact=True)
+    assert {"busy", "cut off", "no answer"} <= set(seen.values()), "that did not test anything"
+
+
+def test_the_numbers_of_a_source_tell_about_tries(folder):
+    problems = iter(["busy", None, "cut off"])
+    with Server(folder, lambda request: next(problems, None) if request.command == "GET" else None) as server:
+        with Skarve().infuse(spec(server, "dem.tif")) as source:
+            value = source.carve(ZONES[0], metrics=["mean"])["bands"][0]["coverage_weighted_mean"]
+            remote = source.inspect()["diagnostics"]["remote"]
+        assert value == zonal_stats(ZONES[:1], str(folder / "dem.tif"), "mean")["mean"][0]
+        assert (remote["retries"], remote["failed_requests"]) == (2, 2)
+        assert remote["requests"] == len(server.requests)
+
+        # Whoever wants to know at once can do without.
+        problems = iter(["busy"] * 2)
+        with pytest.raises(EngineError, match=r"cannot answer now \(HTTP 503 Service Unavailable\)$"):
+            Skarve().infuse(spec(server, "dem.tif", retries=0))
+
+
+@pytest.mark.parametrize("identity", ["weak", "time"])
+def test_a_server_without_strong_etags(identity, folder):
+    raster, expected = str(folder / "dem.tif"), zonal_stats(ZONES, str(folder / "dem.tif"), STATS)
+    with Server(folder, identity=identity) as server:
+        pd.testing.assert_frame_equal(zonal_stats(ZONES, f"{server.url}/dem.tif", STATS), expected)
+        pd.testing.assert_frame_equal(zonal_stats(ZONES, spec(server, "dem.zarr"), STATS), expected)
+        with pytest.raises(EngineError, match="no strong ETag"):
+            Skarve().infuse(spec(server, "dem.tif"))
+        with Skarve().infuse(spec(server, "dem.tif", require_strong_etag=False)) as source:
+            source.carve(ZONES[0])
+            changed = os.stat(raster).st_mtime
+            os.utime(raster, (changed + 1, changed + 1))
+            with pytest.raises(EngineError, match="the remote source changed"):
+                source.carve(ZONES[0])
+
+
+def test_arrays_with_the_same_metadata_are_different(folder, tmp_path):
+    # Many servers make the ETag from the content of a file.
+    for name in ("a.zarr", "b.zarr"):
+        shutil.copytree(folder / "dem.zarr", tmp_path / name)
+        os.utime(tmp_path / name / "zarr.json", (1, 1))
+    ids = []
+    with Server(tmp_path) as server:
+        for name in ("a.zarr", "b.zarr", "a.zarr"):
+            with Skarve().infuse(spec(server, name)) as source:
+                ids.append(source.metadata["metadata"]["source_id"])
+    assert ids[0] == ids[2] != ids[1]
+
+
+def test_a_server_that_only_answers_whole_requests(folder):
+    expected = zonal_stats(ZONES, str(folder / "dem.tif"), STATS)
+    with Server(folder, has_head=False) as server:
+        for name in ("dem.tif", "shards.zarr"):
+            pd.testing.assert_frame_equal(zonal_stats(ZONES, spec(server, name), STATS), expected)
+
+
+def test_a_server_that_only_sends_whole_files(folder):
+    with Server(folder, has_ranges=False) as server:
+        with pytest.raises(EngineError, match="download the file first"):
+            Skarve().infuse(spec(server, "dem.tif"))
+        # The chunks of a Zarr array are whole files anyway.
+        found = zonal_stats(ZONES, spec(server, "dem.zarr"), STATS)
+        pd.testing.assert_frame_equal(found, zonal_stats(ZONES, str(folder / "dem.zarr"), STATS))
+
+
+def test_a_file_that_is_somewhere_else(folder):
+    expected = zonal_stats(ZONES, str(folder / "dem.tif"), STATS)
+    with Server(folder) as there:
+        def to_there(request):
+            request.answer(302, {"Location": f"{there.url}{request.path}"})
+            return "answered"
+
+        with Server(folder, to_there) as here:
+            with pytest.raises(EngineError, match=r"`http.redirects` allows to go there"):
+                Skarve().infuse(spec(here, "dem.tif"))
+            found = zonal_stats(ZONES, spec(here, "dem.tif", headers={"Authorization": "secret"}), STATS)
+            pd.testing.assert_frame_equal(found, expected)
+            assert all(headers["authorization"] == "secret" for _, _, headers in here.requests[1:])
+            assert all("authorization" not in headers for _, _, headers in there.requests)
+            assert len(here.requests) < 5 < len(there.requests), "the place is remembered"
+
+
+def test_an_address_without_a_server_or_a_file(folder):
+    started = time.monotonic()
+    with Server(folder) as server:
+        with pytest.raises(EngineError, match=r"no such file \(HTTP 404\)"):
+            zonal_stats(ZONES, f"{server.url}/other.tif")
+    with socket.create_server(("127.0.0.1", 0)) as unused:
+        port = unused.getsockname()[1]
+    with pytest.raises(EngineError, match="no connection to the server"):
+        zonal_stats(ZONES, f"http://127.0.0.1:{port}/dem.tif")
+    assert time.monotonic() - started < 30
+
+
+CERTIFICATES = """
+[req]
+distinguished_name = name
+x509_extensions = authority
+prompt = no
+[name]
+CN = Skarve test
+[authority]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = critical, CA:FALSE
+subjectAltName = DNS:raster.invalid
+"""
+
+
+@pytest.fixture(scope="module")
+def certificates(tmp_path_factory):
+    """An authority that no computer knows, and a certificate from it for the server `raster.invalid`."""
+    if not shutil.which("openssl"):
+        pytest.skip("needs openssl to make certificates")
+    folder = tmp_path_factory.mktemp("certificates")
+    (folder / "config").write_text(CERTIFICATES)
+    new = ["req", "-newkey", "rsa:2048", "-nodes", "-config", "config"]
+    for command in (
+        [*new, "-x509", "-days", "2", "-keyout", "authority.key", "-out", "authority.pem"],
+        [*new, "-keyout", "server.key", "-out", "server.csr"],
+        ["x509", "-req", "-days", "2", "-in", "server.csr", "-CA", "authority.pem", "-CAkey", "authority.key",
+         "-CAcreateserial", "-extfile", "config", "-extensions", "server", "-out", "server.pem"],
+    ):
+        subprocess.run(["openssl", *command], cwd=folder, check=True, capture_output=True)
+    return folder
+
+
+class Proxy:
+    """Takes all connections to one place, wherever they want to go. It remembers where."""
+
+    def __init__(self, port):
+        self.port_there, self.wanted = port, []
+        self.socket = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                threading.Thread(target=self.serve, args=(self.socket.accept()[0],), daemon=True).start()
+            except OSError:
+                return
+
+    def serve(self, client):
+        request = b""
+        while not request.endswith(b"\r\n\r\n"):
+            request += client.recv(1)
+        self.wanted.append(request.split(b"\r\n")[0].decode())
+        client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        server = socket.create_connection(("127.0.0.1", self.port_there))
+        threading.Thread(target=self.copy, args=(server, client), daemon=True).start()
+        self.copy(client, server)
+
+    @staticmethod
+    def copy(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def mean_in_another_process(location, **settings):
+    """What the first zone gets there, with some environment variables. They count when a process first uses a server."""
+    code = f"from skarve import zonal_stats; print(zonal_stats([{ZONES[0].wkb!r}], {location!r}, 'mean', output='records')[0]['mean'])"
+    names = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"]
+    env = {name: value for name, value in os.environ.items() if name.upper() not in names}
+    run = subprocess.run([sys.executable, "-c", code], env={**env, **settings}, capture_output=True, text=True, timeout=120)
+    return run.stdout.strip() or run.stderr.strip().splitlines()[-1]
+
+
+def test_a_proxy_and_an_authority_of_a_company(folder, certificates):
+    expected = str(zonal_stats(ZONES[:1], str(folder / "dem.tif"), "mean")["mean"][0])
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificates / "server.pem", certificates / "server.key")
+    authority, location = str(certificates / "authority.pem"), "https://raster.invalid/dem.tif"
+    with Server(folder, context=context) as server:
+        proxy = Proxy(server.port)
+        for name in ("SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"):
+            assert mean_in_another_process(location, HTTPS_PROXY=proxy.url, **{name: authority}) == expected
+        assert set(proxy.wanted) == {"CONNECT raster.invalid:443 HTTP/1.1"}
+        asked = len(server.requests)
+        text = mean_in_another_process(location, HTTPS_PROXY=proxy.url)
+        assert "the certificate of the server is not trusted" in text and "SSL_CERT_FILE" in text
+        assert len(server.requests) == asked
+        text = mean_in_another_process(location, HTTPS_PROXY=proxy.url, NO_PROXY="raster.invalid", SSL_CERT_FILE=authority)
+        assert "no connection to the server" in text
+
+
+def test_a_proxy_without_encryption(folder):
+    expected = str(zonal_stats(ZONES[:1], str(folder / "dem.tif"), "mean")["mean"][0])
+    with Server(folder) as server:
+        # A proxy that is asked for http://… sends the request itself. Here it has the files.
+        assert mean_in_another_process("http://raster.invalid/dem.tif", http_proxy=server.url) == expected
+        assert {headers["host"] for _, _, headers in server.requests} == {"raster.invalid"}
+        # No proxy can reach this computer by its own name.
+        assert mean_in_another_process(f"{server.url}/dem.tif", http_proxy="http://127.0.0.1:9") == expected

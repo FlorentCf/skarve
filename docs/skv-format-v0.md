@@ -65,7 +65,8 @@ portable identity. The bootstrap checksum is not a Merkle proof for unread pages
 
 For a known remote SKV (`.skv` suffix or explicit format selector), registration
 uses one `Range: bytes=0-16383` GET and consumes that validated bootstrap once.
-The response must be206 with a strong ETag, exact Content-Range and Content-Length,
+The response must be 206 with a strong ETag (or without `require_strong_etag` another
+[mark of the version](sources-and-caching.md#if-the-file-changes)), exact Content-Range and Content-Length,
 and identity content encoding. A declared expected ETag is sent as If-Match from
 the first request. A source shorter than the range may return its exact clipped
 range, but an incomplete SKV bootstrap rejects. Range/download caps below16 KiB
