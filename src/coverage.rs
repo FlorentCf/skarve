@@ -30,6 +30,40 @@ pub struct Cell {
     pub col: usize,
     pub fraction: f64,
 }
+/// The part of a raster that some pixels lie in: from one column and row to before another one,
+/// `[x0, y0, x1, y1]`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bounds(pub [usize; 4]);
+
+impl Bounds {
+    pub const NOTHING: Self = Self([usize::MAX, usize::MAX, 0, 0]);
+
+    pub fn is_empty(&self) -> bool {
+        self.0[0] >= self.0[2]
+    }
+
+    /// Include pixels that are counted from this column and row.
+    pub fn add(&mut self, spans: &[Span], cells: &[Cell], [x, y]: [usize; 2]) {
+        let mut include = |row: usize, start: usize, end: usize| {
+            let [x0, y0, x1, y1] = self.0;
+            self.0 = [
+                x0.min(x + start),
+                y0.min(y + row),
+                x1.max(x + end),
+                y1.max(y + row + 1),
+            ];
+        };
+        spans.iter().for_each(|s| include(s.row, s.start, s.end));
+        cells.iter().for_each(|c| include(c.row, c.col, c.col + 1));
+    }
+
+    /// `[x, y, width, height]`, unless it is empty.
+    pub fn window(&self) -> [usize; 4] {
+        let [x0, y0, x1, y1] = self.0;
+        [x0, y0, x1 - x0, y1 - y0]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub grid: Grid,

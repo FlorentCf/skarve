@@ -139,22 +139,20 @@ impl WindowSource for Remote {
         })
     }
 
-    fn visit_native_tile(
+    fn scan_native_tile(
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         most: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        let (grid, (width, height)) = (&self.metadata().grid, self.native_tile_grid().unwrap());
-        let (x, y) = (tile_x * width, tile_y * height);
-        let window = [x, y, width.min(grid.width - x), height.min(grid.height - y)];
-        self.check(window, bands);
+        self.check(wanted.window, wanted.bands);
         self.reading.with(|| {
             self.source
-                .visit_native_tile(tile_y, tile_x, bands, most, cancel, visitor)
+                .scan_native_tile(tile_y, tile_x, wanted, nodata, most, cancel, visitor)
         })
     }
 }

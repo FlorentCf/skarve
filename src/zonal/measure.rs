@@ -8,11 +8,11 @@ use super::{
     tiling::{Tiling, tile_at, tile_key},
 };
 use crate::{
-    coverage::{Covered, Expected, Scratch, Zone},
-    large_chunks::LARGE_CHUNK_BYTES,
+    coverage::{Bounds, Covered, Expected, Scratch, Zone},
     model::Sum,
     parallel,
     reducers::Reducers,
+    shared_chunks::LARGE_CHUNK_BYTES,
     source::Wanted,
     typed_reduce::{SEPARATED, TypedBandView, are_far_apart, separate_bands},
 };
@@ -228,19 +228,19 @@ impl Engine<'_> {
     }
 
     /// Read some bands of a tile. `ready` is called before each group, and `visit` gets each band
-    /// with its position in the list of all that are wanted. It may only look at the weights of the
-    /// pixels that are wanted, from one column and row to before another one.
+    /// with its position in the list of all that are wanted. It may only look at the pixels and
+    /// weights in a part of the tile.
     pub(super) fn read_tile(
         &self,
         tiling: &Tiling,
-        tile: u64,
-        wanted: impl FnOnce() -> [usize; 4],
+        (tile, part): (u64, Bounds),
         groups: &[Group],
         ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut Visit<'_>,
     ) -> Result<()> {
+        let place = (tile, part);
         let Some(ground) = &self.ground else {
-            return self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
+            return self.read_bands(tiling, place, groups, ready, &mut |band, view, weights| {
                 let weights = Weights {
                     chosen: weights,
                     areas: None,
@@ -249,9 +249,9 @@ impl Engine<'_> {
             });
         };
         let window = tiling.window(tile_at(tile));
-        ground.with(window, wanted(), self.query.cancel, |areas| {
+        ground.with(window, part.0, self.query.cancel, |areas| {
             let areas = TypedBandView::of(areas, None, window[2], window[3]);
-            self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
+            self.read_bands(tiling, place, groups, ready, &mut |band, view, weights| {
                 let weights = Weights {
                     chosen: match self.query.weights {
                         Weighting::Area => Some(&areas),
@@ -268,7 +268,7 @@ impl Engine<'_> {
     fn read_bands(
         &self,
         tiling: &Tiling,
-        tile: u64,
+        (tile, part): (u64, Bounds),
         groups: &[Group],
         ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()>,
@@ -298,7 +298,8 @@ impl Engine<'_> {
             };
             tiling.read(
                 query.source,
-                tile_at(tile),
+                tile,
+                part,
                 &group.bands,
                 &query.nodata,
                 query.cancel,
@@ -723,12 +724,16 @@ impl<'a> Worker<'a> {
         (self.states).resize_with(pieces.len() * bands, || Some(State::new(needs)));
         let groups = engine.groups(&batch.tiling, raster_bands);
         // What is read, in this order: each group of each tile.
-        let tiles: Vec<&[Piece]> = pieces.chunk_by(|a, b| a.tile == b.tile).collect();
-        let part = |i: usize| Wanted {
-            window: batch
-                .tiling
-                .window(tile_at(tiles[i / groups.len()][0].tile)),
-            bands: &groups[i % groups.len()].bands,
+        let tiles = pieces.chunk_by(|a, b| a.tile == b.tile);
+        let tiles: Vec<(&[Piece], Bounds)> = tiles
+            .map(|pieces| (pieces, self.pixels.bounds(pieces)))
+            .collect();
+        let part = |i: usize| {
+            let (pieces, part) = tiles[i / groups.len()];
+            Wanted {
+                window: batch.tiling.part(pieces[0].tile, part),
+                bands: &groups[i % groups.len()].bands,
+            }
         };
         let (mut next, parts) = (0, tiles.len() * groups.len());
         let mut ready = || {
@@ -736,7 +741,7 @@ impl<'a> Worker<'a> {
             self.supply.get((next - 1..parts).map(part))
         };
         let mut states = &mut self.states[..];
-        for &pieces in &tiles {
+        for &(pieces, part) in &tiles {
             let (these, others) = states.split_at_mut(pieces.len() * bands);
             states = others;
             let mut each = |band: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
@@ -748,8 +753,8 @@ impl<'a> Worker<'a> {
                 }
                 Ok(())
             };
-            let (tile, wanted) = (pieces[0].tile, || self.pixels.bounds(pieces));
-            engine.read_tile(&batch.tiling, tile, wanted, &groups, &mut ready, &mut each)?;
+            let place = (pieces[0].tile, part);
+            engine.read_tile(&batch.tiling, place, &groups, &mut ready, &mut each)?;
         }
 
         for (i, piece) in pieces.iter().enumerate() {

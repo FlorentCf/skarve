@@ -3,6 +3,7 @@
 use crate::{
     http,
     model::{Band, Grid, Raster, check_cancel},
+    mosaic_source::MAX_MOSAIC_SHARDS,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -262,14 +263,19 @@ pub struct ReadMetrics {
     pub decoder_cache_reused_chunks: usize,
 }
 
+impl ReadMetrics {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.read_decode_ms += other.read_decode_ms;
+        self.normalization_ms += other.normalization_ms;
+        self.raster_io_calls += other.raster_io_calls;
+        self.decoder_cache_flushes += other.decoder_cache_flushes;
+        self.decoder_cache_reused_chunks += other.decoder_cache_reused_chunks;
+    }
+}
+
 /// A source that several threads can read at the same time, as every built-in one is.
 pub type SharedSource = dyn WindowSource + Send + Sync;
 
-/// A stable declared source grid with independently normalized band masks.
-/// Return bands in requested order, never resample, and reject changes/cancel.
-/// `max_bytes` bounds returned values/masks; adapter caches must be separately
-/// bounded and reported. Window coordinates address the declared grid, including
-/// an explicitly selected existing stored view; the reader never resamples.
 /// Something that a query is going to read.
 #[derive(Clone, Copy, Debug)]
 pub struct Wanted<'a> {
@@ -300,6 +306,11 @@ impl Ahead {
     }
 }
 
+/// A stable declared source grid with independently normalized band masks.
+/// Return bands in requested order, never resample, and reject changes/cancel.
+/// `max_bytes` bounds returned values/masks; adapter caches must be separately
+/// bounded and reported. Window coordinates address the declared grid, including
+/// an explicitly selected existing stored view; the reader never resamples.
 pub trait WindowSource {
     fn metadata(&self) -> &RasterMetadata;
     fn verify_immutable(&self) -> Result<()>;
@@ -492,9 +503,10 @@ pub trait WindowSource {
     fn requests_at_once(&self) -> usize {
         usize::from(self.registered_http_identity().is_some())
     }
-    /// Share a limit for requests at the same time with other sources.
+    /// Share memory, open files and the limit for requests at the same time with other sources that
+    /// are read together with this one. It is called once, before the source is used.
     #[doc(hidden)]
-    fn share_requests(&mut self, _permits: &Arc<crate::parallel::Permits>) {}
+    fn join(&mut self, _others: &crate::together::Together) {}
     /// Download what a query reads next, with several requests at the same time: the first of the
     /// `wanted` parts, and more if they have less than `max_bytes` bytes together. Several threads
     /// can do this, and what two of them need is downloaded once.
@@ -559,17 +571,22 @@ pub trait WindowSource {
     /// several threads. It calls `verify_before_query` before the first tile and
     /// `verify_immutable` after the last one, so sources need not check every tile again. In
     /// between it calls `begin_scan` and, also if it fails, `end_scan`.
+    ///
+    /// The visitor gets the whole tile, but only the pixels in the `wanted` window of the raster
+    /// have to be right. Those with one of the stored values in `nodata` are missing as well.
     #[allow(clippy::too_many_arguments)]
     fn scan_native_tile(
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         max_bytes: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        self.visit_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
+        let visitor = &mut crate::typed_reduce::hiding(nodata, visitor);
+        self.visit_native_tile(tile_y, tile_x, wanted.bands, max_bytes, cancel, visitor)
     }
     /// From now on, keep what is useful for other tiles of the same query.
     fn begin_scan(&self) {}
@@ -822,7 +839,8 @@ pub const NATIVE_SOURCE_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 pub struct SourceSpec {
     #[serde(default)]
     pub location: String,
-    /// Multi-shard locations for `format: "mosaic"` (`1..=4096` phase-aligned shards).
+    /// The files of `format: "mosaic"`, which are on the same pixel grid. The first ones come first
+    /// where several have the same pixel.
     #[serde(default)]
     pub locations: Option<Vec<String>>,
     #[serde(default)]
@@ -911,8 +929,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("mosaic source requires 'locations' array"))?;
         ensure!(
-            (1..=4096).contains(&locs.len()) && spec.location.is_empty(),
-            "mosaic requires 1..=4096 entries in 'locations' and empty 'location'"
+            (1..=MAX_MOSAIC_SHARDS).contains(&locs.len()) && spec.location.is_empty(),
+            "mosaic requires 1..={MAX_MOSAIC_SHARDS} entries in 'locations' and empty 'location'"
         );
         let mut any_remote = false;
         for loc in locs {

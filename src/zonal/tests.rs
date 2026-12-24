@@ -8,8 +8,10 @@ use crate::{
         tests::{Random, random_grid, random_rings},
     },
     model::{Band, Raster, Sum},
-    source::{BandMetadata, RasterMetadata, ReadMetrics, WindowSource, normalize_raw_sample},
-    typed_reduce::TypedBandView,
+    source::{
+        BandMetadata, RasterMetadata, ReadMetrics, Wanted, WindowSource, normalize_raw_sample,
+    },
+    typed_reduce::{TypedBandView, hiding},
 };
 use num_bigint::BigUint;
 use serde_json::{Value, json};
@@ -113,11 +115,12 @@ impl WindowSource for Source {
         };
         Ok((raster, ReadMetrics::default()))
     }
-    fn visit_native_tile(
+    fn scan_native_tile(
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        Wanted { window, bands }: Wanted<'_>,
+        nodata: &[f64],
         _: usize,
         _: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
@@ -129,18 +132,21 @@ impl WindowSource for Source {
         let grid = &self.metadata.grid;
         let (x, y) = (tile_x * width, tile_y * height);
         assert!(x < grid.width && y < grid.height);
-        // Tiles at the border are padded, as in a GeoTIFF.
+        let [left, top, columns, rows] = window;
+        assert!(left + columns <= grid.width && top + rows <= grid.height);
+        // Nobody should look at the other pixels, which can be anything.
         let stored: Vec<Vec<u8>> = bands
             .iter()
             .map(|&band| {
                 let mut bytes = Vec::new();
                 for (row, col) in (y..y + height).flat_map(|r| (x..x + width).map(move |c| (r, c)))
                 {
-                    let inside = row < grid.height && col < grid.width;
-                    let v = if inside {
+                    let is_wanted =
+                        (left..left + columns).contains(&col) && (top..top + rows).contains(&row);
+                    let v = if is_wanted {
                         self.values[band][row * grid.width + col]
                     } else {
-                        f64::NAN
+                        77.
                     };
                     match self.types[band] {
                         RawScalarType::Byte => bytes.push(v as u8),
@@ -166,7 +172,7 @@ impl WindowSource for Source {
                 offset: self.metadata.bands[band].offset,
             })
             .collect();
-        visitor(&views)?;
+        hiding(nodata, visitor)(&views)?;
         Ok(Some(ReadMetrics::default()))
     }
 }

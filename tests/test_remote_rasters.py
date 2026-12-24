@@ -275,7 +275,9 @@ def test_limits_are_for_a_query_and_not_for_the_life_of_a_source(name, folder):
             for zone in SCATTERED:
                 found = source.carve(zone, metrics=["mean"])["bands"][0]["coverage_weighted_mean"]
                 assert found == zonal_stats([zone], str(folder / "dem.tif"), "mean")["mean"][0]
-            assert len(server.requests) > 2 * 12 * (len(PARTS) if name == "mosaic" else 1)
+            # They are for each file of a mosaic.
+            for file in PARTS if name == "mosaic" else [name]:
+                assert sum(path.startswith(file) for _, path, _ in server.requests) > limits["max_requests"]
         with engine.infuse(spec(server, name, **limits)) as source:
             with pytest.raises(EngineError, match="exhausted: `http.max_.*` allows"):
                 source.carve(box(500_000, 5_989_760, 510_240, 6_000_000), metrics=["median"])

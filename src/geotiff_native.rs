@@ -14,17 +14,19 @@ use crate::{
     downloads::Downloads,
     gdal_metadata::{self, Notes},
     geotiff_crs::{GeoKeys, find_crs},
-    large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
+    open_files::OpenFile,
     packed_samples::{Packed, nearest_half},
     parallel,
+    shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
         Ahead, BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
         RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, Wanted, WindowSource,
         nodata_as_stored,
     },
-    typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
+    together::Together,
+    typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -1100,7 +1102,7 @@ impl BandInfo {
 struct MaskImage {
     layout: TiffLayout,
     /// The file, unless it is that of the raster.
-    file: Option<File>,
+    file: Option<OpenFile>,
 }
 
 struct ParsedHeader {
@@ -1785,7 +1787,7 @@ fn external_mask(
     let layout = reader.mask(&masks, size)?;
     Ok(layout.map(|layout| MaskImage {
         layout,
-        file: Some(file),
+        file: Some(OpenFile::new(path, file)),
     }))
 }
 
@@ -1845,7 +1847,7 @@ impl CompactTileCache {
 
 enum NativeBackend {
     Local {
-        file: Arc<File>,
+        file: OpenFile,
         path: PathBuf,
         sig: String,
         world_file: Option<WorldFile>,
@@ -1864,7 +1866,7 @@ enum NativeBackend {
 struct Image<'a> {
     layout: &'a TiffLayout,
     /// The file, unless it is that of the raster.
-    file: Option<&'a File>,
+    file: Option<&'a OpenFile>,
     bands: &'a [BandInfo],
     /// Under which number the first chunk is kept.
     first_key: usize,
@@ -1950,7 +1952,9 @@ pub(crate) struct NativeGeoTiff {
     is_cog_ghost: bool,
     tile_cache_cap: usize,
     tile_cache: Mutex<CompactTileCache>,
-    large_chunks: LargeChunks,
+    shared_chunks: SharedChunks,
+    /// Whether it is one of the files of a mosaic, see `join`.
+    is_one_of_many: bool,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
     coalesce_gap_bytes: usize,
@@ -2129,10 +2133,10 @@ fn selection_row_bounds(
     if lo >= hi { (0, 0) } else { (lo, hi.min(rows)) }
 }
 
-/// Memory for the places of all chunks.
+/// Memory for the places of all chunks, and for the description of the raster.
 fn table_bytes(layout: &TiffLayout, mask: Option<&MaskImage>) -> usize {
     let mask = mask.map_or(0, |mask| mask.layout.tile_offsets.len());
-    (layout.tile_offsets.len() + mask) * 16 + (64 << 10)
+    (layout.tile_offsets.len() + mask) * 16 + (32 << 10)
 }
 
 impl NativeGeoTiff {
@@ -2180,7 +2184,7 @@ impl NativeGeoTiff {
             spec,
             parsed,
             NativeBackend::Local {
-                file: Arc::new(file),
+                file: OpenFile::new(path, file),
                 path: path.to_path_buf(),
                 sig: sig.to_owned(),
                 world_file,
@@ -2377,7 +2381,8 @@ impl NativeGeoTiff {
             is_cog_ghost: parsed.is_cog_ghost,
             tile_cache_cap,
             tile_cache: Mutex::new(CompactTileCache::default()),
-            large_chunks: LargeChunks::default(),
+            shared_chunks: SharedChunks::default(),
+            is_one_of_many: false,
             fused_open: is_remote && spec.http.fused_open,
             fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
             coalesce_gap_bytes: spec.http.coalesce_gap_bytes,
@@ -2462,7 +2467,6 @@ impl NativeGeoTiff {
     #[allow(clippy::too_many_arguments)]
     fn decode_physical_chunk_local_rows(
         &self,
-        _file: &File,
         chunk_idx: usize,
         ty: usize,
         row_lo: usize,
@@ -2504,8 +2508,8 @@ impl NativeGeoTiff {
         let [_, ty, _] = image.layout.place(chunk_idx);
         let rows = 0..image.layout.chunk_rows(ty);
         let expected = image.layout.expected_decoded_bytes(ty);
-        if self.large_chunks.are_shared(expected) {
-            let (chunk, read) = self.large_chunks.get([key, 0, 0], expected, cancel, || {
+        if self.shared_chunks.are_shared(expected) {
+            let (chunk, read) = self.shared_chunks.get([key, 0, 0], expected, cancel, || {
                 let mut out = vec![0; expected];
                 let (mut stored, mut scratch) = (Vec::new(), Vec::new());
                 self.decode_chunk(
@@ -2608,13 +2612,12 @@ impl NativeGeoTiff {
     ) -> Result<()> {
         let start = image.layout.tile_offsets[chunk] + first as u64;
         let (source, step) = match (image.file, &self.backend) {
-            (Some(file), _) => return read_exact_at(file, start, buffer),
-            (None, NativeBackend::Local { file, .. }) => {
-                return read_exact_at(file, start, buffer);
+            (Some(file), _) | (None, NativeBackend::Local { file, .. }) => {
+                return file.read_exact_at(start, buffer);
             }
             (None, NativeBackend::Remote { source, piece, .. }) => (source, *piece),
         };
-        if self.large_chunks.is_queried() {
+        if self.shared_chunks.is_queried() {
             let chunk = image.first_key + chunk;
             if !self.copy_downloaded(chunk, first, buffer) {
                 let _held = self.download_chunks([chunk], cancel)?;
@@ -2901,7 +2904,7 @@ impl NativeGeoTiff {
         if chunk_indices.is_empty() {
             return Ok(Held::new());
         }
-        if self.large_chunks.is_queried() {
+        if self.shared_chunks.is_queried() {
             // Most of them were downloaded before.
             return self.download_chunks(chunk_indices.iter().copied(), cancel);
         }
@@ -3169,18 +3172,17 @@ impl WindowSource for NativeGeoTiff {
     }
 
     fn retained_memory_bound(&self) -> usize {
-        let extra_remote_cache = match &self.backend {
-            NativeBackend::Remote { source, .. } => source
-                .lock()
-                .unwrap()
-                .cache_byte_capacity()
-                .saturating_sub(8 * 1024 * 1024),
+        let downloads = match &self.backend {
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().cache_byte_capacity(),
             NativeBackend::Local { .. } => 0,
         };
         let table = table_bytes(&self.layout, self.mask.as_ref());
+        if self.is_one_of_many {
+            return table + downloads;
+        }
         crate::source::NATIVE_SOURCE_RETAINED_BYTES
             .max(table)
-            .saturating_add(extra_remote_cache)
+            .saturating_add(downloads.saturating_sub(8 << 20))
     }
 
     fn read_buffer_bound(&self, width: usize, height: usize, indices: &[usize]) -> Result<usize> {
@@ -3248,11 +3250,22 @@ impl WindowSource for NativeGeoTiff {
         Ok(())
     }
 
-    fn share_requests(&mut self, permits: &Arc<crate::parallel::Permits>) {
-        if let NativeBackend::Remote { source, pieces, .. } = &mut self.backend {
-            source.get_mut().unwrap().share_requests(permits);
-            pieces.share(permits);
+    fn join(&mut self, others: &Together) {
+        // Its chunks are kept with those of the others.
+        self.shared_chunks = SharedChunks::of(&others.chunks);
+        self.tile_cache_cap = 0;
+        self.is_one_of_many = true;
+        match &mut self.backend {
+            NativeBackend::Local { file, .. } => file.join(&others.files),
+            NativeBackend::Remote { source, pieces, .. } => {
+                let source = source.get_mut().unwrap();
+                source.share_requests(&others.requests);
+                source.limit_cache(others.downloads_kept);
+                pieces.share(&others.requests);
+            }
         }
+        let mask = self.mask.as_mut().and_then(|mask| mask.file.as_mut());
+        mask.into_iter().for_each(|file| file.join(&others.files));
     }
 
     fn requests_at_once(&self) -> usize {
@@ -3277,7 +3290,7 @@ impl WindowSource for NativeGeoTiff {
             let mut chunks = self.chunks_in(part.window, part.bands);
             let decoded = self.tile_cache.lock().unwrap();
             chunks.retain(|&chunk| {
-                let is_decoded = decoded.has(chunk) || self.large_chunks.has([chunk, 0, 0]);
+                let is_decoded = decoded.has(chunk) || self.shared_chunks.has([chunk, 0, 0]);
                 !is_decoded && !all.contains(&chunk)
             });
             drop(decoded);
@@ -3402,7 +3415,7 @@ impl WindowSource for NativeGeoTiff {
                         }
                         pos = end;
                     }
-                } else if let NativeBackend::Local { file, .. } = &self.backend
+                } else if matches!(self.backend, NativeBackend::Local { .. })
                     && indices.len() * (ty1 - ty0 + 1) * (tx1 - tx0 + 1) >= 2
                 {
                     let mut jobs =
@@ -3432,7 +3445,6 @@ impl WindowSource for NativeGeoTiff {
                                     let mut scratch = cell.borrow_mut();
                                     let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
                                     let did_io = self.decode_physical_chunk_local_rows(
-                                        file,
                                         cidx,
                                         ty,
                                         row_lo,
@@ -3697,11 +3709,11 @@ impl WindowSource for NativeGeoTiff {
     }
 
     fn begin_scan(&self) {
-        self.large_chunks.begin_query();
+        self.shared_chunks.begin_query();
     }
 
     fn end_scan(&self) {
-        self.large_chunks.end_query();
+        self.shared_chunks.end_query();
     }
 
     fn reduce_native_tiles(
@@ -3837,14 +3849,13 @@ impl WindowSource for NativeGeoTiff {
                     )?;
                     agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 } else if !should_cache_job {
-                    if let NativeBackend::Local { file, .. } = &self.backend {
+                    if matches!(self.backend, NativeBackend::Local { .. }) {
                         let (row_lo, row_hi) = selection_row_bounds(&task.spans, &task.cells, rows);
                         let (io, dlen, rms, ams) = TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
                             let mut scratch = cell.borrow_mut();
                             let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
                             let t0 = Instant::now();
                             let io = self.decode_physical_chunk_local_rows(
-                                file,
                                 cidx,
                                 task.tile_y,
                                 row_lo,
@@ -4182,15 +4193,17 @@ impl WindowSource for NativeGeoTiff {
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         max_bytes: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
+        let visitor = &mut hiding(nodata, visitor);
         let (layout, rows) = (&self.layout, self.layout.scan_rows());
         let (ty, first) = (tile_y * rows / layout.tile_h, tile_y * rows % layout.tile_h);
         let rows = first..(first + rows).min(layout.chunk_rows(ty));
-        self.visit_rows([tile_x, ty], rows, bands, max_bytes, cancel, visitor)
+        self.visit_rows([tile_x, ty], rows, wanted.bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_batch_tiles(
@@ -4299,14 +4312,13 @@ impl WindowSource for NativeGeoTiff {
                             check_cancel(cancel)?;
                             let phys_band = self.mapping[bi];
                             let cidx = self.layout.tile_index(phys_band, pty, ptx);
-                            if let NativeBackend::Local { file, .. } = &self.backend {
+                            if matches!(self.backend, NativeBackend::Local { .. }) {
                                 let (io, rms, ams) =
                                     TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
                                         let mut scratch = cell.borrow_mut();
                                         let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
                                         let t0 = Instant::now();
                                         let io = self.decode_physical_chunk_local_rows(
-                                            file,
                                             cidx,
                                             pty,
                                             row_lo,
@@ -4378,13 +4390,12 @@ impl WindowSource for NativeGeoTiff {
                         let rows = self.layout.chunk_rows(pty);
                         let (row_lo, row_hi) = group_row_bounds(win_indices, rows);
                         let cidx = self.layout.tile_index(0, pty, ptx);
-                        if let NativeBackend::Local { file, .. } = &self.backend {
+                        if matches!(self.backend, NativeBackend::Local { .. }) {
                             let (io, rms, ams) = TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
                                 let mut scratch = cell.borrow_mut();
                                 let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
                                 let t0 = Instant::now();
                                 let io = self.decode_physical_chunk_local_rows(
-                                    file,
                                     cidx,
                                     pty,
                                     row_lo,
@@ -4486,13 +4497,12 @@ impl WindowSource for NativeGeoTiff {
                                 .sum();
                             let mut zone_accs: Vec<(usize, Acc)> = Vec::with_capacity(sel_cap);
                             let (io, rms, ams) =
-                                if let NativeBackend::Local { file, .. } = &self.backend {
+                                if matches!(self.backend, NativeBackend::Local { .. }) {
                                     TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
                                         let mut scratch = cell.borrow_mut();
                                         let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
                                         let t0 = Instant::now();
                                         let io = self.decode_physical_chunk_local_rows(
-                                            file,
                                             cidx,
                                             pty,
                                             row_lo,
@@ -4572,28 +4582,50 @@ impl WindowSource for NativeGeoTiff {
                                 .sum();
                             let mut out_entries: Vec<(usize, usize, Acc)> =
                                 Vec::with_capacity(sel_cap * bands.len());
-                            let (io, rms, ams) = if let NativeBackend::Local { file, .. } =
-                                &self.backend
-                            {
-                                TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
-                                    let mut scratch = cell.borrow_mut();
-                                    let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
+                            let (io, rms, ams) =
+                                if matches!(self.backend, NativeBackend::Local { .. }) {
+                                    TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
+                                        let mut scratch = cell.borrow_mut();
+                                        let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
+                                        let t0 = Instant::now();
+                                        let io = self.decode_physical_chunk_local_rows(
+                                            cidx,
+                                            pty,
+                                            row_lo,
+                                            row_hi,
+                                            tile_buf,
+                                            comp_buf,
+                                            pred_scratch,
+                                            cancel,
+                                        )?;
+                                        let rms = t0.elapsed().as_secs_f64() * 1000.0;
+                                        let t1 = Instant::now();
+                                        for (bp, &bi) in bands.iter().enumerate() {
+                                            let view =
+                                                self.make_view(tile_buf, self.mapping[bi], rows);
+                                            for &wi in win_indices {
+                                                let w = &tiles[wi];
+                                                for sel in &w.selections {
+                                                    let mut acc = Acc::new(&recipe);
+                                                    reduce_typed_tile_into_offset(
+                                                        &mut acc, &view, sel.spans, sel.cells,
+                                                        w.local_y, w.local_x, None, cancel,
+                                                    )?;
+                                                    out_entries.push((sel.zone, bp, acc));
+                                                }
+                                            }
+                                        }
+                                        let ams = t1.elapsed().as_secs_f64() * 1000.0;
+                                        Ok((io, rms, ams))
+                                    })?
+                                } else {
                                     let t0 = Instant::now();
-                                    let io = self.decode_physical_chunk_local_rows(
-                                        file,
-                                        cidx,
-                                        pty,
-                                        row_lo,
-                                        row_hi,
-                                        tile_buf,
-                                        comp_buf,
-                                        pred_scratch,
-                                        cancel,
-                                    )?;
+                                    let (arc, _hit, io) =
+                                        self.read_or_cache_chunk(cidx, cache_limit, cancel)?;
                                     let rms = t0.elapsed().as_secs_f64() * 1000.0;
                                     let t1 = Instant::now();
                                     for (bp, &bi) in bands.iter().enumerate() {
-                                        let view = self.make_view(tile_buf, self.mapping[bi], rows);
+                                        let view = self.make_view(&arc, self.mapping[bi], rows);
                                         for &wi in win_indices {
                                             let w = &tiles[wi];
                                             for sel in &w.selections {
@@ -4607,31 +4639,8 @@ impl WindowSource for NativeGeoTiff {
                                         }
                                     }
                                     let ams = t1.elapsed().as_secs_f64() * 1000.0;
-                                    Ok((io, rms, ams))
-                                })?
-                            } else {
-                                let t0 = Instant::now();
-                                let (arc, _hit, io) =
-                                    self.read_or_cache_chunk(cidx, cache_limit, cancel)?;
-                                let rms = t0.elapsed().as_secs_f64() * 1000.0;
-                                let t1 = Instant::now();
-                                for (bp, &bi) in bands.iter().enumerate() {
-                                    let view = self.make_view(&arc, self.mapping[bi], rows);
-                                    for &wi in win_indices {
-                                        let w = &tiles[wi];
-                                        for sel in &w.selections {
-                                            let mut acc = Acc::new(&recipe);
-                                            reduce_typed_tile_into_offset(
-                                                &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                                w.local_x, None, cancel,
-                                            )?;
-                                            out_entries.push((sel.zone, bp, acc));
-                                        }
-                                    }
-                                }
-                                let ams = t1.elapsed().as_secs_f64() * 1000.0;
-                                (io, rms, ams)
-                            };
+                                    (io, rms, ams)
+                                };
                             Ok((out_entries, io, rms, ams))
                         })?;
                     for (entries, io, rms, ams) in partial {

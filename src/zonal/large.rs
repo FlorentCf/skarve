@@ -9,7 +9,7 @@ use super::{
     supply::MOST_PARTS,
     survey::{Reader, Survey},
     tally::{Memory, Needs, State, Weights},
-    tiling::{Tiling, tile_at},
+    tiling::Tiling,
 };
 use crate::{
     aggregate::Recipe,
@@ -71,7 +71,11 @@ impl quantile_select::Tiles for Tiles<'_> {
             bands.chain(engine.weights).collect::<Vec<usize>>()
         };
         let bands: Vec<Vec<usize>> = reads.iter().map(|(_, wanted)| bands(wanted)).collect();
-        let window = |tile: usize| self.tiling.window(tile_at(self.piece(tile).1.tile));
+        let window = |tile: usize| {
+            let (pixels, piece) = self.piece(tile);
+            let part = pixels.bounds(std::slice::from_ref(piece));
+            self.tiling.part(piece.tile, part)
+        };
         let parts: Vec<Wanted<'_>> = (reads.iter().zip(&bands))
             .map(|(&(tile, _), bands)| Wanted {
                 window: window(tile),
@@ -110,15 +114,9 @@ impl quantile_select::Tiles for Tiles<'_> {
             drop(state);
             visit(i, view)
         };
-        let wanted = || pixels.bounds(std::slice::from_ref(piece));
-        self.engine.read_tile(
-            &self.tiling,
-            piece.tile,
-            wanted,
-            &groups,
-            &mut || Ok(()),
-            &mut each,
-        )
+        let place = (piece.tile, pixels.bounds(std::slice::from_ref(piece)));
+        let ready = &mut || Ok(());
+        (self.engine).read_tile(&self.tiling, place, &groups, ready, &mut each)
     }
 }
 

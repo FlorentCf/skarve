@@ -246,14 +246,15 @@ fn standard_name(explicit: &str) -> Result<String> {
     Ok(explicit.to_owned())
 }
 
+/// Whether coordinates are the same in both.
 #[cfg(feature = "gdal")]
-fn is_same(found: &str, explicit: &str) -> Result<bool> {
+pub(crate) fn is_same(found: &str, explicit: &str) -> Result<bool> {
     let explicit = standard_name(explicit)?;
     Ok(crate::projection::Projection::new(found, &explicit)?.is_none())
 }
 
 #[cfg(not(feature = "gdal"))]
-fn is_same(found: &str, explicit: &str) -> Result<bool> {
+pub(crate) fn is_same(found: &str, explicit: &str) -> Result<bool> {
     Ok(crate::proj_native::crs_equivalent(found, explicit) == Some(true))
 }
 

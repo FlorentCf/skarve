@@ -1,15 +1,15 @@
 //! Rasters that the calling program reads, such as files that another library can open, or arrays
 //! that are computed when they are needed. Skarve asks for one block after the other.
 use crate::{
-    large_chunks::{ChunkKey, LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     memory_source::{scalar_type_gdal_name, validate_memory_grid},
     model::{Grid, Raster, check_cancel},
+    shared_chunks::{ChunkKey, LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
         BandMetadata, Chunks, MAX_BANDS, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, WindowSource, nodata_as_stored,
-        source_window_overhead,
+        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, Wanted, WindowSource,
+        nodata_as_stored, source_window_overhead,
     },
-    typed_reduce::TypedBandView,
+    typed_reduce::{TypedBandView, hiding},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -107,7 +107,7 @@ pub struct CallerSource {
     block_bytes: usize,
     /// Rows of a tile. Large blocks are used in parts.
     rows: usize,
-    blocks: LargeChunks,
+    blocks: SharedChunks,
     read: ReadBlock,
     context: *mut c_void,
 }
@@ -214,7 +214,7 @@ impl CallerSource {
             block,
             block_bytes,
             rows,
-            blocks: LargeChunks::default(),
+            blocks: SharedChunks::default(),
             read,
             context,
         })
@@ -410,11 +410,13 @@ impl WindowSource for CallerSource {
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         _max_bytes: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
+        let bands = wanted.bands;
         let grid = &self.metadata.grid;
         let y = tile_y * self.rows;
         ensure!(
@@ -431,7 +433,7 @@ impl WindowSource for CallerSource {
             .iter()
             .map(|&band| self.view(&blocks, band, [width, height], rows.clone()))
             .collect::<Result<Vec<_>>>()?;
-        visitor(&views)?;
+        hiding(nodata, visitor)(&views)?;
         Ok(Some(ReadMetrics {
             read_decode_ms,
             raster_io_calls: count,
@@ -693,6 +695,19 @@ mod tests {
         assert!(in_parts > 0);
     }
 
+    fn scan(
+        source: &CallerSource,
+        [x, y]: [usize; 2],
+        bands: &[usize],
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let grid = &source.metadata().grid;
+        let window = [0, 0, grid.width, grid.height];
+        let wanted = Wanted { window, bands };
+        source.scan_native_tile(y, x, wanted, &[], usize::MAX, cancel, visitor)
+    }
+
     fn check_tiles(program: &Program, source: &CallerSource, bands: &[usize]) {
         let (width, height) = source.scan_tile_grid().unwrap();
         source.begin_scan();
@@ -714,7 +729,7 @@ mod tests {
                     }
                     Ok(())
                 };
-                let read = source.scan_native_tile(y, x, bands, usize::MAX, &LIVE, &mut visit);
+                let read = scan(source, [x, y], bands, &LIVE, &mut visit);
                 assert!(read.unwrap().is_some());
             }
         }
@@ -817,8 +832,7 @@ mod tests {
             };
             let source = program.open([4000, 4000], [512, 512, 1]);
             source.begin_scan();
-            let read =
-                |x| source.scan_native_tile(0, x, &[0], usize::MAX, &LIVE, &mut |_: &[_]| Ok(()));
+            let read = |x| scan(&source, [x, 0], &[0], &LIVE, &mut |_: &[_]| Ok(()));
             assert!(read(0).is_ok() && read(1).is_ok());
             let expected = format!(
                 "the raster cannot be read: {}",
@@ -831,7 +845,7 @@ mod tests {
         let program = Program::new(&[RawScalarType::Int16]);
         let source = program.open([4000, 4000], [512, 512, 1]);
         let stopped = AtomicBool::new(true);
-        let read = source.scan_native_tile(0, 0, &[0], usize::MAX, &stopped, &mut |_: &[_]| Ok(()));
+        let read = scan(&source, [0, 0], &[0], &stopped, &mut |_: &[_]| Ok(()));
         assert!(read.is_err() && program.asked().is_empty());
     }
 

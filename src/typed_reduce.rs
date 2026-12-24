@@ -15,11 +15,11 @@
 use crate::{
     aggregate::Acc,
     coverage::{Cell, Span},
-    model::{Sum, check_cancel},
-    source::{RawScalarType, nodata_as_stored, normalize_raw_sample},
+    model::{Band, Raster, Sum, check_cancel},
+    source::{RasterMetadata, RawScalarType, nodata_as_stored, normalize_raw_sample},
     vectors::wide_vectors,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::sync::atomic::AtomicBool;
 
 /// Borrowed raw little-endian view of one raster band inside a decoded tile buffer.
@@ -139,8 +139,11 @@ impl<'a> TypedBandView<'a> {
             let place = pixel * self.pixel_stride_bytes + self.band_offset_bytes;
             values.contains(&decode_scalar_le(self.samples_le, place, self.scalar_type))
         };
+        // The last row ends with the last pixel, if this is a part of a wider raster in memory.
+        let pixels =
+            (self.samples_le.len() - self.band_offset_bytes).div_ceil(self.pixel_stride_bytes);
         mask.clear();
-        mask.extend((0..self.width * self.height).map(|pixel| {
+        mask.extend((0..pixels.min(self.width * self.height)).map(|pixel| {
             let kept = self.mask.map_or(255, |mask| mask[pixel]);
             if missing(pixel) { 0 } else { kept }
         }));
@@ -183,6 +186,54 @@ impl<'a> TypedBandView<'a> {
         let raw = decode_scalar_le(self.samples_le, off, self.scalar_type);
         normalize_raw_sample(raw, mask_byte, self.nodata, self.scale, self.offset)
     }
+}
+
+/// Pass bands on to a visitor in which pixels with one of some stored values are missing as well.
+pub(crate) fn hiding<'a>(
+    nodata: &'a [f64],
+    visitor: &'a mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+) -> impl FnMut(&[TypedBandView<'_>]) -> Result<()> + 'a {
+    move |views| {
+        if nodata.is_empty() {
+            return visitor(views);
+        }
+        let mut masks = vec![Vec::new(); views.len()];
+        let views = views.iter().zip(&mut masks);
+        let views: Vec<_> = views
+            .map(|(view, mask)| view.without(nodata, mask))
+            .collect();
+        visitor(&views)
+    }
+}
+
+/// Look at decoded bands of a source as if they were a stored tile. Pixels with one of the stored
+/// values in `nodata` are missing as well.
+pub(crate) fn raster_views<'a>(
+    raster: &'a mut Raster,
+    metadata: &RasterMetadata,
+    bands: &[usize],
+    nodata: &[f64],
+) -> Result<Vec<TypedBandView<'a>>> {
+    let (width, height) = (raster.grid.width, raster.grid.height);
+    for (band, &index) in raster.bands.iter_mut().zip(bands) {
+        ensure!(
+            [band.values.len(), band.valid.len()] == [width * height; 2],
+            "source returned a window of the wrong size"
+        );
+        let meta = &metadata.bands[index];
+        let stored = RawScalarType::from_gdal_name(&meta.data_type).ok();
+        for &value in nodata {
+            let value = stored.map_or(value, |t| nodata_as_stored(value, t));
+            let missing = value * meta.scale + meta.offset;
+            let pixels = band.valid.iter_mut().zip(&band.values);
+            pixels.for_each(|(valid, value)| *valid &= *value != missing);
+        }
+    }
+    let view = |band: &'a Band| {
+        let mask = band.valid.contains(&false).then_some(&band.valid[..]);
+        TypedBandView::of(&band.values, mask, width, height)
+    };
+    Ok(raster.bands.iter().map(view).collect())
 }
 
 wide_vectors! {

@@ -24,10 +24,10 @@ use crate::{
     downloads::{Bytes, Downloads, Order, at_once, join},
     http::{Account, Server, Task, Version, Whole},
     io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
-    large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
     parallel::{self, Permits},
     proj_native::{canonical_crs, crs_equivalent},
+    shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
         Ahead, BandMetadata, Chunks, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
         NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
@@ -35,7 +35,8 @@ use crate::{
         RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted,
         WindowSource, are_distinct, nodata_as_stored, source_window_overhead,
     },
-    typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
+    together::Together,
+    typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use flate2::read::{GzDecoder, ZlibDecoder};
@@ -1035,6 +1036,15 @@ impl RemoteZarrStore {
         });
         self.keep(&answer);
         Ok(answer)
+    }
+
+    /// Keep at most so many bytes for the next reads.
+    fn limit_cache(&mut self, most: usize) {
+        self.cache_capacity = self.cache_capacity.min(most);
+        let state = self.state.get_mut().unwrap();
+        state.kept.clear();
+        state.metrics.cache_resident_bytes = 0;
+        state.metrics.cache_capacity_bytes = self.cache_capacity;
     }
 
     /// Keep an answer for the next reads, in the place of the oldest ones.
@@ -2686,7 +2696,9 @@ pub struct ZarrSource {
     verified_bytes: u64,
     verification_ms: f64,
     chunk_cache: Mutex<ChunkLruCache>,
-    large_chunks: LargeChunks,
+    /// Most bytes for this cache, or 0 for one of the rasters of a mosaic.
+    chunk_cache_cap: usize,
+    shared_chunks: SharedChunks,
     shard_index_cache: Mutex<ShardIndexLruCache>,
 }
 
@@ -2991,7 +3003,8 @@ impl ZarrSource {
             verified_bytes,
             verification_ms,
             chunk_cache: Mutex::new(ChunkLruCache::new()),
-            large_chunks: LargeChunks::default(),
+            chunk_cache_cap: MAX_DECODED_CACHE_BYTES,
+            shared_chunks: SharedChunks::default(),
             shard_index_cache: Mutex::new(ShardIndexLruCache::new(shard_index_bytes)),
         };
 
@@ -3148,17 +3161,17 @@ impl ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<(Arc<Vec<u8>>, bool, usize)> {
         check_cancel(cancel)?;
-        let effective_limit = cache_limit.min(MAX_DECODED_CACHE_BYTES);
+        let effective_limit = cache_limit.min(self.chunk_cache_cap);
         let key = (band_chunk_idx, ty, tx);
         let bytes = self.decoded_chunk_bytes();
-        if self.large_chunks.are_shared(bytes) {
+        if self.shared_chunks.are_shared(bytes) {
             let mut calls = 0;
-            let (chunk, decoded) = self.large_chunks.get(key.into(), bytes, cancel, || {
+            let (chunk, decoded) = self.shared_chunks.get(key.into(), bytes, cancel, || {
                 let (chunk, io_calls) = self.decode_chunk(key, cancel)?;
                 calls = io_calls;
-                self.ensure_chunk_unchanged(key)?;
                 Ok(chunk.unwrap_or_else(|| self.empty_chunk()))
             })?;
+            self.ensure_chunk_unchanged(key)?;
             return Ok((chunk, !decoded, calls));
         }
         if effective_limit > 0 {
@@ -4253,11 +4266,14 @@ impl WindowSource for ZarrSource {
     }
 
     fn retained_memory_bound(&self) -> usize {
-        let extra_remote_cache = match &self.backend {
-            ZarrBackend::Remote(r) => r.cache_capacity.saturating_sub(8 * 1024 * 1024),
+        let downloads = match &self.backend {
+            ZarrBackend::Remote(r) => r.cache_capacity,
             ZarrBackend::Local(_) => 0,
         };
-        NATIVE_SOURCE_RETAINED_BYTES.saturating_add(extra_remote_cache)
+        if self.chunk_cache_cap == 0 {
+            return MAX_SHARD_INDEX_CACHE_BYTES + downloads;
+        }
+        NATIVE_SOURCE_RETAINED_BYTES.saturating_add(downloads.saturating_sub(8 << 20))
     }
 
     fn read_buffer_bound(&self, width: usize, height: usize, indices: &[usize]) -> Result<usize> {
@@ -4439,11 +4455,15 @@ impl WindowSource for ZarrSource {
         Ok((raster, metrics))
     }
 
-    fn share_requests(&mut self, permits: &Arc<Permits>) {
+    fn join(&mut self, others: &Together) {
+        // Its chunks are kept with those of the others.
+        self.shared_chunks = SharedChunks::of(&others.chunks);
+        self.chunk_cache_cap = 0;
         if let ZarrBackend::Remote(store) = &mut self.backend {
-            store.permits = Arc::clone(permits);
-            store.chunks.share(permits);
-            store.indexes.share(permits);
+            store.permits = Arc::clone(&others.requests);
+            store.chunks.share(&others.requests);
+            store.indexes.share(&others.requests);
+            store.limit_cache(others.downloads_kept);
         }
     }
 
@@ -4471,7 +4491,7 @@ impl WindowSource for ZarrSource {
             let mut chunks = self.chunks_in(part.window, part.bands);
             let decoded = self.chunk_cache.lock().unwrap();
             chunks.retain(|&chunk| {
-                let is_decoded = decoded.has(chunk) || self.large_chunks.has(chunk.into());
+                let is_decoded = decoded.has(chunk) || self.shared_chunks.has(chunk.into());
                 !is_decoded && !all.contains(&chunk)
             });
             drop(decoded);
@@ -4504,11 +4524,11 @@ impl WindowSource for ZarrSource {
     }
 
     fn begin_scan(&self) {
-        self.large_chunks.begin_query();
+        self.shared_chunks.begin_query();
     }
 
     fn end_scan(&self) {
-        self.large_chunks.end_query();
+        self.shared_chunks.end_query();
     }
 
     fn visit_native_tile(
@@ -4528,15 +4548,17 @@ impl WindowSource for ZarrSource {
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         max_bytes: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
+        let visitor = &mut hiding(nodata, visitor);
         let rows = self.scan_rows();
         let (ty, first) = (tile_y * rows / self.tile_h, tile_y * rows % self.tile_h);
         let rows = first..first + rows;
-        self.visit_rows([tile_x, ty], rows, bands, max_bytes, cancel, visitor)
+        self.visit_rows([tile_x, ty], rows, wanted.bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_tiles(

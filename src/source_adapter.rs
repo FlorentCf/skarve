@@ -8,6 +8,7 @@ use crate::source::{
     MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
 };
 use crate::source::{SharedSource, SourceFormat, SourceSpec, VerificationPolicy};
+use crate::together::Together;
 #[cfg(feature = "gdal")]
 use gdal::Metadata;
 #[cfg(feature = "gdal")]
@@ -32,6 +33,8 @@ struct SourceAdapter {
     verification_ms: f64,
     format_probe_bytes: u64,
     metadata_prefix_seed_bytes: u64,
+    /// Memory for what GDAL knows about the file, and for its pixels.
+    own_bytes: usize,
     extra_encoded_cache_bytes: usize,
     decode_band_factor: usize,
     cog_framed_tiles: bool,
@@ -266,86 +269,101 @@ pub fn open_source_with_gdal(
 ) -> Result<Box<dyn WindowSource>> {
     Ok(open(spec, false, cancel)?)
 }
+fn is_url(location: &str) -> bool {
+    location.starts_with("https://") || location.starts_with("http://")
+}
+
+/// Open the files of a mosaic. They join each other at once, so that not all of them are open at
+/// the same time.
+fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    ensure!(
+        spec.identity.is_none(),
+        "mosaic source does not accept a single-file content identity"
+    );
+    ensure!(
+        !spec.allow_rotated,
+        "the files of a mosaic must be north-up"
+    );
+    let files = spec.locations.as_ref();
+    let files = files.context("mosaic source requires 'locations' array")?;
+    let requests = if files.iter().any(|file| is_url(file)) {
+        spec.http.max_concurrency.max(env_http_concurrency())
+    } else {
+        0
+    };
+    // Without the folders, and without what follows a `?`, which can be secret.
+    let name = |file: &String| {
+        let url = reqwest::Url::parse(file).ok().filter(|_| is_url(file));
+        let path = url.map_or_else(|| file.clone(), |url| url.path().to_owned());
+        let name = Path::new(&path).file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    };
+    let names: Vec<String> = files.iter().map(name).collect();
+    let together = Together::new(files.len(), requests);
+    let threads = if requests > 0 {
+        // They mostly wait.
+        requests
+    } else {
+        parallel::effective_threads(None)
+    };
+    let sources = parallel::map_indexed(threads, files.len(), cancel, |i| {
+        let source = open_shared_source(&spec_of_file(spec, &files[i]), cancel);
+        let mut source =
+            source.with_context(|| format!("file {} of the mosaic ({})", i + 1, names[i]))?;
+        source.join(&together);
+        Ok(source)
+    })?;
+    let mosaic = crate::mosaic_source::MosaicSource::of_joined(sources, &names, cancel)?;
+    Ok(Box::new(mosaic))
+}
+
+/// How to open one of the files of a mosaic.
+fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
+    let url = reqwest::Url::parse(file).ok().filter(|_| is_url(file));
+    let path = url.map_or_else(|| file.to_owned(), |url| url.path().to_owned());
+    let has_suffix = |suffix: &str| {
+        let own = Path::new(&path).extension().unwrap_or_default();
+        own.eq_ignore_ascii_case(suffix)
+    };
+    let is_zarr = || crate::zarr_native::ZarrSource::is_zarr_directory(Path::new(file));
+    let format = if has_suffix("skv") {
+        SourceFormat::Skv
+    } else if has_suffix("zarr") || !is_url(file) && is_zarr() {
+        SourceFormat::Zarr
+    } else {
+        SourceFormat::Geotiff
+    };
+    let mut http = spec.http.clone();
+    http.fused_open &= is_url(file);
+    if !is_url(file) || format != SourceFormat::Geotiff {
+        http.metadata_prefetch_bytes = 0;
+        http.small_read_page_bytes = 0;
+    }
+    if !is_url(file) || format == SourceFormat::Skv {
+        http.coalesce_gap_bytes = 0;
+    }
+    SourceSpec {
+        location: file.to_owned(),
+        locations: None,
+        format,
+        variable: spec.variable.clone(),
+        overview: None,
+        crs: spec.crs.clone(),
+        longitude_shift: 0,
+        bands: spec.bands.clone(),
+        use_summaries: spec.use_summaries,
+        allow_rotated: false,
+        identity: None,
+        http,
+    }
+}
+
 /// Open a raster. GDAL is used for TIFF files that Skarve cannot read `itself`, or for all.
 fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
     if spec.format == SourceFormat::Mosaic {
-        ensure!(
-            spec.identity.is_none(),
-            "mosaic source does not accept a single-file content identity"
-        );
-        ensure!(
-            !spec.allow_rotated,
-            "mosaic source currently requires north-up phase-aligned shards"
-        );
-        let locs = spec
-            .locations
-            .as_ref()
-            .context("mosaic source requires 'locations' array")?;
-        let open_shard = |loc: &String| {
-            let is_child_remote = loc.starts_with("https://") || loc.starts_with("http://");
-            let child_path = if is_child_remote {
-                reqwest::Url::parse(loc).ok().map(|u| u.path().to_owned())
-            } else {
-                Some(loc.clone())
-            };
-            let ext = child_path
-                .as_deref()
-                .and_then(|p| Path::new(p).extension())
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let child_format = if ext.eq_ignore_ascii_case("skv") {
-                SourceFormat::Skv
-            } else if ext.eq_ignore_ascii_case("zarr")
-                || (!is_child_remote
-                    && crate::zarr_native::ZarrSource::is_zarr_directory(Path::new(loc)))
-            {
-                SourceFormat::Zarr
-            } else {
-                SourceFormat::Geotiff
-            };
-            let mut child_http = spec.http.clone();
-            if !is_child_remote {
-                child_http.fused_open = false;
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.coalesce_gap_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            } else if child_format == SourceFormat::Skv {
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.coalesce_gap_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            } else if child_format == SourceFormat::Zarr {
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            }
-            let child_spec = SourceSpec {
-                location: loc.clone(),
-                locations: None,
-                format: child_format,
-                variable: spec.variable.clone(),
-                overview: None,
-                crs: spec.crs.clone(),
-                longitude_shift: 0,
-                bands: spec.bands.clone(),
-                use_summaries: spec.use_summaries,
-                allow_rotated: false,
-                identity: None,
-                http: child_http,
-            };
-            open_shared_source(&child_spec, cancel)
-        };
-        let is_remote = |loc: &String| loc.starts_with("https://") || loc.starts_with("http://");
-        let threads = if locs.iter().any(is_remote) {
-            // They mostly wait.
-            spec.http.max_concurrency.max(env_http_concurrency())
-        } else {
-            parallel::effective_threads(None)
-        };
-        let shards = parallel::map_indexed(threads, locs.len(), cancel, |i| open_shard(&locs[i]))?;
-        return Ok(Box::new(
-            crate::mosaic_source::MosaicSource::new_cancellable(shards, cancel)?,
-        ));
+        return open_mosaic(spec, cancel);
     }
     let is_remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");
     let suffix_path = if is_remote {
@@ -956,6 +974,7 @@ fn open_gdal_fallback(
         verification_ms,
         format_probe_bytes,
         metadata_prefix_seed_bytes,
+        own_bytes: crate::source::NATIVE_SOURCE_RETAINED_BYTES,
         extra_encoded_cache_bytes,
         decode_band_factor,
         cog_framed_tiles,
@@ -1621,8 +1640,12 @@ impl WindowSource for SourceAdapter {
             .as_ref()
             .and_then(|source| source.registered_identity())
     }
+    fn join(&mut self, _others: &Together) {
+        // GDAL has one cache for all of its files.
+        self.own_bytes = 256 << 10;
+    }
     fn retained_memory_bound(&self) -> usize {
-        crate::source::NATIVE_SOURCE_RETAINED_BYTES
+        self.own_bytes
             + self.extra_encoded_cache_bytes
             + self
                 .pixel_admission

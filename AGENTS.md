@@ -72,7 +72,7 @@ Key files by task:
 - **CRS of a GeoTIFF, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
 - **What GDAL keeps about a TIFF file in tags or files next to it**: `src/gdal_metadata.rs`, `src/xml.rs`
 - **TIFF samples of 1 to 15 bits, 16-bit floats and 64-bit integers**: `src/packed_samples.rs`
-- **Decoded chunks that several tiles share**: `src/large_chunks.rs`
+- **Decoded chunks that several tiles share**: `src/shared_chunks.rs`
 - **DEFLATE and ZSTD, with C libraries or in Rust, & Blosc**: `src/decompress.rs`, `src/blosc.rs`
 - **Rasters that the calling program reads block by block (rasterio, xarray, dask)**: `src/caller_source.rs`, `bindings/python/skarve/reader.py`
 - **Multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`

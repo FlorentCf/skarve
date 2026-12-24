@@ -1378,9 +1378,9 @@ impl SkvSource {
         } else {
             header.leaves() * header.groups_per_tile()?
         };
-        let retained = spec
-            .http
-            .cache_bytes
+        let is_remote = matches!(state.store, Store::Remote(_));
+        let downloads = if is_remote { spec.http.cache_bytes } else { 0 };
+        let retained = downloads
             .min(CACHE_BYTES)
             .saturating_add(PAGE_CACHE * (PAGE + std::mem::size_of::<(usize, Vec<u8>)>()))
             .saturating_add(interval_capacity * std::mem::size_of::<(u64, u64, usize)>())
@@ -1392,7 +1392,6 @@ impl SkvSource {
             "SKV retained source capacity exceeds admission"
         );
         state.intervals = Vec::with_capacity(interval_capacity);
-        let is_remote = matches!(state.store, Store::Remote(_));
         Ok(Self {
             header,
             metadata,
@@ -2324,13 +2323,17 @@ impl WindowSource for SkvSource {
         let remote = self.remote()?;
         Some(remote.source().registered_identity())
     }
-    fn share_requests(&mut self, permits: &Arc<crate::parallel::Permits>) {
+    fn join(&mut self, others: &crate::together::Together) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         if let Store::Remote(remote) = &mut state.store
             && let Some(remote) = Arc::get_mut(remote)
         {
-            remote.source().share_requests(permits);
-            remote.ahead.share(permits);
+            let mut source = remote.source();
+            source.share_requests(&others.requests);
+            let before = source.cache_byte_capacity();
+            self.retained -= before - source.limit_cache(others.downloads_kept);
+            drop(source);
+            remote.ahead.share(&others.requests);
         }
     }
     fn requests_at_once(&self) -> usize {

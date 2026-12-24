@@ -8,10 +8,10 @@ use crate::{
     source::{
         BandMetadata, MAX_BANDS, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
         NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
-        RawScalarType, RawWindow, ReadMetrics, WindowSource, nodata_as_stored,
+        RawScalarType, RawWindow, ReadMetrics, Wanted, WindowSource, nodata_as_stored,
         normalize_raw_sample, source_window_overhead,
     },
-    typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
+    typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -1433,7 +1433,13 @@ impl WindowSource for MemoryRasterSource {
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
         self.verify_immutable()?;
-        let metrics = self.scan_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)?;
+        let grid = &self.metadata.grid;
+        let wanted = Wanted {
+            window: [0, 0, grid.width, grid.height],
+            bands,
+        };
+        let metrics =
+            self.scan_native_tile(tile_y, tile_x, wanted, &[], max_bytes, cancel, visitor)?;
         self.verify_immutable()?;
         Ok(metrics)
     }
@@ -1442,11 +1448,13 @@ impl WindowSource for MemoryRasterSource {
         &self,
         tile_y: usize,
         tile_x: usize,
-        bands: &[usize],
+        wanted: Wanted<'_>,
+        nodata: &[f64],
         max_bytes: usize,
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
+        let bands = wanted.bands;
         check_cancel(cancel)?;
         ensure!(
             !bands.is_empty() && bands.len() <= 64 && bands.iter().all(|&b| b < self.bands.len()),
@@ -1479,7 +1487,7 @@ impl WindowSource for MemoryRasterSource {
             views.push(self.make_tile_view(bi, x0, y0, tw, th, sc)?);
         }
         let prep_ms = started.elapsed().as_secs_f64() * 1000.0;
-        visitor(&views)?;
+        hiding(nodata, visitor)(&views)?;
         Ok(Some(ReadMetrics {
             read_decode_ms: prep_ms,
             normalization_ms: 0.0,

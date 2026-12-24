@@ -2,12 +2,11 @@
 //! blocks of tiles, which one worker handles at a time.
 use super::TILE_BYTES;
 use crate::{
-    coverage::{Scratch, Zone},
-    model::Raster,
-    source::{RawScalarType, SharedSource, nodata_as_stored},
-    typed_reduce::TypedBandView,
+    coverage::{Bounds, Scratch, Zone},
+    source::{RawScalarType, SharedSource, Wanted},
+    typed_reduce::{TypedBandView, raster_views},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::sync::atomic::AtomicBool;
 
 /// A query over one place should still give all cores something to do.
@@ -167,32 +166,25 @@ impl Tiling {
         most.saturating_mul(bands)
     }
 
-    /// Read one tile and pass the wanted bands to `visit`. Pixels with one of the values in
-    /// `nodata` are missing.
+    /// Read one tile and pass the wanted bands to `visit`. Only the pixels in a part of the tile
+    /// have to be right, and those with one of the values in `nodata` are missing.
+    #[allow(clippy::too_many_arguments)]
     pub fn read(
         &self,
         source: &SharedSource,
-        (tx, ty): (usize, usize),
+        tile: u64,
+        part: Bounds,
         bands: &[usize],
         nodata: &[f64],
         cancel: &AtomicBool,
         visit: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<()> {
-        let mut visit_stored = |views: &[TypedBandView<'_>]| {
-            if nodata.is_empty() {
-                return visit(views);
-            }
-            let mut masks = vec![Vec::new(); views.len()];
-            let views = views.iter().zip(&mut masks);
-            visit(
-                &views
-                    .map(|(v, mask)| v.without(nodata, mask))
-                    .collect::<Vec<_>>(),
-            )
-        };
+        let (tx, ty) = tile_at(tile);
+        let window = self.part(tile, part);
+        let wanted = Wanted { window, bands };
         if self.native
             && source
-                .scan_native_tile(ty, tx, bands, TILE_BYTES, cancel, &mut visit_stored)?
+                .scan_native_tile(ty, tx, wanted, nodata, TILE_BYTES, cancel, visit)?
                 .is_some()
         {
             return Ok(());
@@ -200,17 +192,22 @@ impl Tiling {
         let [x, y, width, height] = self.window((tx, ty));
         let (mut raster, _) = source
             .read_selected_window_cancellable(x, y, width, height, bands, TILE_BYTES, cancel)?;
-        for (band, &index) in raster.bands.iter_mut().zip(bands) {
-            let meta = &source.metadata().bands[index];
-            let stored = RawScalarType::from_gdal_name(&meta.data_type).ok();
-            for &value in nodata {
-                let value = stored.map_or(value, |t| nodata_as_stored(value, t));
-                let missing = value * meta.scale + meta.offset;
-                let pixels = band.valid.iter_mut().zip(&band.values);
-                pixels.for_each(|(valid, value)| *valid &= *value != missing);
-            }
+        visit(&raster_views(
+            &mut raster,
+            source.metadata(),
+            bands,
+            nodata,
+        )?)
+    }
+
+    /// Column, row, width and height of what is read if a part of a tile is needed.
+    pub fn part(&self, tile: u64, part: Bounds) -> [usize; 4] {
+        let (tx, ty) = tile_at(tile);
+        if !self.native {
+            return self.window((tx, ty));
         }
-        visit(&views(&raster)?)
+        let [x, y, width, height] = part.window();
+        [tx * self.tile[0] + x, ty * self.tile[1] + y, width, height]
     }
 
     /// Column, row, width and height of a tile.
@@ -223,24 +220,6 @@ impl Tiling {
             self.tile[1].min(self.size[1] - y),
         ]
     }
-}
-
-/// Look at decoded values as if they were a stored tile.
-fn views(raster: &Raster) -> Result<Vec<TypedBandView<'_>>> {
-    let (width, height) = (raster.grid.width, raster.grid.height);
-    let pixels = width * height;
-    raster
-        .bands
-        .iter()
-        .map(|band| {
-            ensure!(
-                band.values.len() == pixels && band.valid.len() == pixels,
-                "source returned a window of the wrong size"
-            );
-            let mask = band.valid.contains(&false).then_some(&band.valid[..]);
-            Ok(TypedBandView::of(&band.values, mask, width, height))
-        })
-        .collect()
 }
 
 #[cfg(test)]
