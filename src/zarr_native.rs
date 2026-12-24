@@ -18,7 +18,7 @@
 //!   reduction. `docs/sources-and-caching.md` has the rules for transforms, NoData and changes.
 
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     io::{
         RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange, env_http_concurrency,
         geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
@@ -5111,20 +5111,9 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let per_chunk_bytes = self.decoded_chunk_bytes();
@@ -5141,7 +5130,6 @@ impl WindowSource for ZarrSource {
             MAX_DECODED_CACHE_BYTES
         }
         .min(max_bytes);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
         // Maximum parallelism across `(task_idx, band_pos)` when unweighted and band-planar (`chunk_b == 1`).
         if weight_band.is_none() && self.chunk_b == 1 {
@@ -5165,24 +5153,13 @@ impl WindowSource for ZarrSource {
 
                 let t1 = Instant::now();
                 let view = self.make_view(&arc, phys_band);
-                let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
-                reduce_typed_tile_into(
-                    &mut acc,
-                    &view,
-                    &task.spans,
-                    &task.cells,
-                    options,
-                    None,
-                    cancel,
-                )?;
+                let mut acc = Acc::new(&recipe);
+                reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, read_ms, agg_ms, hit, calls, arc.len()))
             })?;
 
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut cache_hits = 0usize;
             let mut cache_misses = 0usize;
             let mut io_calls = 0usize;
@@ -5221,10 +5198,7 @@ impl WindowSource for ZarrSource {
         // Multi-band 3D chunks (`chunk_b > 1`) or weighted reductions: parallelize across tile tasks.
         let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
             let task = &tasks[task_idx];
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_ms = 0.0f64;
             let mut agg_ms = 0.0f64;
             let mut hits = 0usize;
@@ -5310,7 +5284,6 @@ impl WindowSource for ZarrSource {
                     &view,
                     &task.spans,
                     &task.cells,
-                    options,
                     w_view.as_ref(),
                     cancel,
                 )?;
@@ -5322,10 +5295,7 @@ impl WindowSource for ZarrSource {
             ))
         })?;
 
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut cache_hits = 0usize;
         let mut cache_misses = 0usize;
         let mut io_calls = 0usize;
@@ -5443,7 +5413,6 @@ impl WindowSource for ZarrSource {
                                 sel.cells,
                                 w.local_y,
                                 w.local_x,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -5461,18 +5430,15 @@ impl WindowSource for ZarrSource {
         }
 
         // Parallel multi-core batch execution with canonical group-order merge (`0.00e+00` parity).
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         let partial = parallel::map_indexed(effective_workers, groups.len(), cancel, |gi| {
             let &((pty, ptx), ref win_indices) = &groups[gi];
             let mut zone_accs: BTreeMap<usize, Vec<Acc>> = BTreeMap::new();
             for &wi in win_indices {
                 for sel in &tiles[wi].selections {
-                    zone_accs.entry(sel.zone).or_insert_with(|| {
-                        (0..bands.len())
-                            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                            .collect()
-                    });
+                    zone_accs
+                        .entry(sel.zone)
+                        .or_insert_with(|| (0..bands.len()).map(|_| Acc::new(&recipe)).collect());
                 }
             }
 
@@ -5516,7 +5482,6 @@ impl WindowSource for ZarrSource {
                             sel.cells,
                             w.local_y,
                             w.local_x,
-                            options,
                             None,
                             cancel,
                         )?;
@@ -6629,7 +6594,7 @@ mod tests {
         .unwrap();
 
         remote_src.verify_before_query().unwrap();
-        let mut accs = vec![vec![Acc::new(0, &Options::default())]];
+        let mut accs = vec![vec![Acc::new(&Recipe::new(&Options::default()))]];
         let batch_spans = [Span {
             row: 0,
             start: 0,

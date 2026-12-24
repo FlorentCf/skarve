@@ -300,7 +300,6 @@ fn boundary_pair_quota_fits(
 fn consume_boundary(
     source: &dyn crate::source::WindowSource,
     bands: &[usize],
-    options: &Options,
     leaf: BoundaryLeaf,
     cache_identity: &str,
     cache: &mut crate::tile_cache::TileCache,
@@ -416,7 +415,6 @@ fn consume_boundary(
                             view,
                             local_spans,
                             local_cells,
-                            options,
                             None,
                             cancel,
                         )?;
@@ -466,7 +464,7 @@ fn consume_boundary(
             for col in span.start..span.end {
                 let pos = row_base + col - bounds[0];
                 for (offset, band) in raster.bands.iter().enumerate() {
-                    accumulators[group_start + offset].cell(band, pos, 1.0, None, None);
+                    accumulators[group_start + offset].cell(band, pos, 1.0, None);
                 }
             }
         }
@@ -476,7 +474,7 @@ fn consume_boundary(
             }
             let pos = (cell.row - bounds[1]) * width + cell.col - bounds[0];
             for (offset, band) in raster.bands.iter().enumerate() {
-                accumulators[group_start + offset].cell(band, pos, cell.fraction, None, None);
+                accumulators[group_start + offset].cell(band, pos, cell.fraction, None);
             }
         }
         group_start = group_end;
@@ -564,7 +562,6 @@ fn flush_local_parallel_leaves(
             consume_boundary(
                 source,
                 bands,
-                options,
                 leaf,
                 cache_identity,
                 cache,
@@ -587,7 +584,6 @@ fn flush_local_parallel_leaves(
             consume_boundary(
                 source,
                 bands,
-                options,
                 leaf,
                 cache_identity,
                 cache,
@@ -653,7 +649,6 @@ fn flush_local_parallel_leaves(
         consume_boundary(
             source,
             bands,
-            options,
             leaf,
             cache_identity,
             cache,
@@ -673,7 +668,6 @@ fn flush_boundary_wave(
     provider: &dyn StoredSummarySource,
     layout: &SummaryLayout,
     bands: &[usize],
-    options: &Options,
     wave_steps: &mut Vec<WaveStep>,
     wave_leaves: &mut Vec<BoundaryLeaf>,
     wave_cell_bytes: &mut usize,
@@ -788,7 +782,6 @@ fn flush_boundary_wave(
                 consume_boundary(
                     source,
                     bands,
-                    options,
                     leaf,
                     cache_identity,
                     cache,
@@ -816,7 +809,7 @@ pub(crate) fn measure(
     open_ms: f64,
 ) -> Result<serde_json::Value> {
     use crate::{
-        aggregate::Acc,
+        aggregate::{Acc, Recipe},
         hierarchy::{GeometryPredicate, Relation},
         model::check_cancel,
     };
@@ -857,7 +850,8 @@ pub(crate) fn measure(
         memory_bound <= crate::model::MAX_BYTES,
         "source summary query memory budget exceeded"
     );
-    let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(0, options)).collect();
+    let recipe = Recipe::new(options);
+    let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(&recipe)).collect();
     let mut pending = if layout.levels.len() == 1 {
         let [x0, y0, x1, y1] = predicate.bounds();
         let count = (x1.div_ceil(layout.tile_edge) - x0 / layout.tile_edge)
@@ -945,7 +939,6 @@ pub(crate) fn measure(
                         provider,
                         layout,
                         &bands,
-                        options,
                         &mut wave_steps,
                         &mut wave_leaves,
                         &mut wave_cell_bytes,
@@ -970,7 +963,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -1036,7 +1028,6 @@ pub(crate) fn measure(
                         provider,
                         layout,
                         &bands,
-                        options,
                         &mut wave_steps,
                         &mut wave_leaves,
                         &mut wave_cell_bytes,
@@ -1069,7 +1060,6 @@ pub(crate) fn measure(
                         consume_boundary(
                             source,
                             &bands,
-                            options,
                             first,
                             &cache_identity,
                             cache,
@@ -1119,7 +1109,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     leaf,
                     &cache_identity,
                     cache,
@@ -1152,7 +1141,6 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
-                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -1173,7 +1161,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     leaf,
                     &cache_identity,
                     cache,
@@ -1198,7 +1185,6 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
-                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -1241,7 +1227,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -1255,7 +1240,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -1294,7 +1278,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 first,
                 &cache_identity,
                 cache,
@@ -1307,7 +1290,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -1345,7 +1327,6 @@ pub(crate) fn measure(
             provider,
             layout,
             &bands,
-            options,
             &mut wave_steps,
             &mut wave_leaves,
             &mut wave_cell_bytes,
@@ -1368,7 +1349,6 @@ pub(crate) fn measure(
         consume_boundary(
             source,
             &bands,
-            options,
             first,
             &cache_identity,
             cache,
@@ -1425,7 +1405,7 @@ pub(crate) fn measure_order_stats(
     open_ms: f64,
 ) -> Result<serde_json::Value> {
     use crate::{
-        aggregate::Acc,
+        aggregate::{Acc, Recipe},
         coverage::{Cell, Span},
         hierarchy::{GeometryPredicate, Relation},
         model::check_cancel,
@@ -1666,27 +1646,28 @@ pub(crate) fn measure_order_stats(
         drop(boundary_leaves);
 
         let other_options = options.without_unweighted_quantiles();
-        accumulators = bands.iter().map(|_| Acc::new(0, &other_options)).collect();
+        let others = Recipe::new(&other_options);
+        accumulators = bands.iter().map(|_| Acc::new(&others)).collect();
         let reads;
         (surveys, reads) = quantile_select::survey(
             source,
             &boundary_tasks,
             &bands,
-            &other_options,
             &mut accumulators,
             READ_BYTES,
             cancel,
         )?;
         boundary.add_reads(&reads);
-        let merge_key: std::sync::Arc<str> = std::sync::Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         for (acc, survey) in accumulators.iter_mut().zip(&surveys) {
-            let reducers = acc.add_unweighted_quantiles(options, &merge_key);
+            let reducers = acc.add_unweighted_quantiles(&recipe);
             for &(value, fraction) in &survey.cells {
                 reducers.push_quantile_sample(value, fraction, None)?;
             }
         }
     } else {
-        accumulators = bands.iter().map(|_| Acc::new(0, options)).collect();
+        let recipe = Recipe::new(options);
+        accumulators = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut leaves = boundary_leaves.into_iter();
         while leaves.len() > 0 {
             let mut batch: Vec<BoundaryLeaf> = leaves.by_ref().take(64).collect();
@@ -1710,7 +1691,6 @@ pub(crate) fn measure_order_stats(
                     consume_boundary(
                         source,
                         &bands,
-                        options,
                         leaf,
                         &cache_identity,
                         cache,

@@ -9,7 +9,7 @@
 //! exotic codecs) returns `Ok(None)` so `open_source` falls back cleanly to GDAL.
 use super::*;
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     model::{Grid, Raster, check_cancel},
     parallel,
     source::{
@@ -3263,20 +3263,9 @@ impl WindowSource for NativeGeoTiff {
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
         self.verify_local_unchanged()?;
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let per_chunk_bytes = self.layout.expected_decoded_bytes(0);
@@ -3289,8 +3278,6 @@ impl WindowSource for NativeGeoTiff {
         } else {
             self.tile_cache_cap
         };
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
         // Remote backend: for Pixel-interleaved or weighted Band queries, prefetch upfront.
         // Unweighted Band-planar remote queries execute in physical-offset-sorted cache-bounded
@@ -3369,7 +3356,7 @@ impl WindowSource for NativeGeoTiff {
                     && (matches!(self.backend, NativeBackend::Remote { .. })
                         || (max_cache_slots > 0 && job + max_cache_slots >= total_jobs));
 
-                let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                let mut acc = Acc::new(&recipe);
                 let read_ms;
                 let agg_ms;
                 let mut hit = false;
@@ -3388,7 +3375,6 @@ impl WindowSource for NativeGeoTiff {
                         &view,
                         &task.spans,
                         &task.cells,
-                        options,
                         None,
                         cancel,
                     )?;
@@ -3420,7 +3406,6 @@ impl WindowSource for NativeGeoTiff {
                                 &view,
                                 &task.spans,
                                 &task.cells,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -3451,7 +3436,6 @@ impl WindowSource for NativeGeoTiff {
                             &view,
                             &task.spans,
                             &task.cells,
-                            options,
                             None,
                             cancel,
                         )?;
@@ -3477,7 +3461,6 @@ impl WindowSource for NativeGeoTiff {
                         &view,
                         &task.spans,
                         &task.cells,
-                        options,
                         None,
                         cancel,
                     )?;
@@ -3544,10 +3527,7 @@ impl WindowSource for NativeGeoTiff {
                     parallel::map_indexed(effective_workers, total_jobs, cancel, run_job)?
                 };
 
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut cache_hits = 0usize;
             let mut cache_misses = 0usize;
             let mut io_calls = 0usize;
@@ -3589,10 +3569,7 @@ impl WindowSource for NativeGeoTiff {
         let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
             let task = &tasks[task_idx];
             let rows = self.layout.chunk_rows(task.tile_y);
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_ms = 0.0f64;
             let mut agg_ms = 0.0f64;
             let mut hits = 0usize;
@@ -3628,7 +3605,6 @@ impl WindowSource for NativeGeoTiff {
                             &view,
                             &task.spans,
                             &task.cells,
-                            options,
                             weight_view.as_ref(),
                             cancel,
                         )?;
@@ -3689,7 +3665,6 @@ impl WindowSource for NativeGeoTiff {
                             &view,
                             &task.spans,
                             &task.cells,
-                            options,
                             Some(&w_view),
                             cancel,
                         )?;
@@ -3702,10 +3677,7 @@ impl WindowSource for NativeGeoTiff {
             ))
         })?;
 
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut cache_hits = 0usize;
         let mut cache_misses = 0usize;
         let mut io_calls = 0usize;
@@ -3863,8 +3835,7 @@ impl WindowSource for NativeGeoTiff {
         let worker_scratch = per_chunk_bytes.saturating_mul(2).max(1);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         let cache_limit = self.tile_cache_cap.min(max_bytes);
 
         let mut total_io_calls = 0usize;
@@ -3939,7 +3910,6 @@ impl WindowSource for NativeGeoTiff {
                                                     sel.cells,
                                                     w.local_y,
                                                     w.local_x,
-                                                    options,
                                                     None,
                                                     cancel,
                                                 )?;
@@ -3973,7 +3943,6 @@ impl WindowSource for NativeGeoTiff {
                                             sel.cells,
                                             w.local_y,
                                             w.local_x,
-                                            options,
                                             None,
                                             cancel,
                                         )?;
@@ -4020,7 +3989,6 @@ impl WindowSource for NativeGeoTiff {
                                                 sel.cells,
                                                 w.local_y,
                                                 w.local_x,
-                                                options,
                                                 None,
                                                 cancel,
                                             )?;
@@ -4056,7 +4024,6 @@ impl WindowSource for NativeGeoTiff {
                                             sel.cells,
                                             w.local_y,
                                             w.local_x,
-                                            options,
                                             None,
                                             cancel,
                                         )?;
@@ -4099,67 +4066,61 @@ impl WindowSource for NativeGeoTiff {
                                 .map(|&wi| tiles[wi].selections.len())
                                 .sum();
                             let mut zone_accs: Vec<(usize, Acc)> = Vec::with_capacity(sel_cap);
-                            let (io, rms, ams) = if let NativeBackend::Local { file, .. } =
-                                &self.backend
-                            {
-                                TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
-                                    let mut scratch = cell.borrow_mut();
-                                    let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
+                            let (io, rms, ams) =
+                                if let NativeBackend::Local { file, .. } = &self.backend {
+                                    TL_DECODE_SCRATCH.with(|cell| -> Result<_> {
+                                        let mut scratch = cell.borrow_mut();
+                                        let (tile_buf, comp_buf, pred_scratch) = &mut *scratch;
+                                        let t0 = Instant::now();
+                                        let io = self.decode_physical_chunk_local_rows(
+                                            file,
+                                            cidx,
+                                            pty,
+                                            row_lo,
+                                            row_hi,
+                                            tile_buf,
+                                            comp_buf,
+                                            pred_scratch,
+                                            cancel,
+                                        )?;
+                                        let rms = t0.elapsed().as_secs_f64() * 1000.0;
+                                        let t1 = Instant::now();
+                                        let view = self.make_view(tile_buf, phys_band, rows);
+                                        for &wi in win_indices {
+                                            let w = &tiles[wi];
+                                            for sel in &w.selections {
+                                                let mut acc = Acc::new(&recipe);
+                                                reduce_typed_tile_into_offset(
+                                                    &mut acc, &view, sel.spans, sel.cells,
+                                                    w.local_y, w.local_x, None, cancel,
+                                                )?;
+                                                zone_accs.push((sel.zone, acc));
+                                            }
+                                        }
+                                        let ams = t1.elapsed().as_secs_f64() * 1000.0;
+                                        Ok((io, rms, ams))
+                                    })?
+                                } else {
                                     let t0 = Instant::now();
-                                    let io = self.decode_physical_chunk_local_rows(
-                                        file,
-                                        cidx,
-                                        pty,
-                                        row_lo,
-                                        row_hi,
-                                        tile_buf,
-                                        comp_buf,
-                                        pred_scratch,
-                                        cancel,
-                                    )?;
+                                    let (arc, _hit, io) =
+                                        self.read_or_cache_chunk(cidx, pty, cache_limit, cancel)?;
                                     let rms = t0.elapsed().as_secs_f64() * 1000.0;
                                     let t1 = Instant::now();
-                                    let view = self.make_view(tile_buf, phys_band, rows);
+                                    let view = self.make_view(&arc, phys_band, rows);
                                     for &wi in win_indices {
                                         let w = &tiles[wi];
                                         for sel in &w.selections {
-                                            let mut acc = Acc::new_shared(
-                                                bins,
-                                                options,
-                                                Arc::clone(&merge_key),
-                                            );
+                                            let mut acc = Acc::new(&recipe);
                                             reduce_typed_tile_into_offset(
                                                 &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                                w.local_x, options, None, cancel,
+                                                w.local_x, None, cancel,
                                             )?;
                                             zone_accs.push((sel.zone, acc));
                                         }
                                     }
                                     let ams = t1.elapsed().as_secs_f64() * 1000.0;
-                                    Ok((io, rms, ams))
-                                })?
-                            } else {
-                                let t0 = Instant::now();
-                                let (arc, _hit, io) =
-                                    self.read_or_cache_chunk(cidx, pty, cache_limit, cancel)?;
-                                let rms = t0.elapsed().as_secs_f64() * 1000.0;
-                                let t1 = Instant::now();
-                                let view = self.make_view(&arc, phys_band, rows);
-                                for &wi in win_indices {
-                                    let w = &tiles[wi];
-                                    for sel in &w.selections {
-                                        let mut acc =
-                                            Acc::new_shared(bins, options, Arc::clone(&merge_key));
-                                        reduce_typed_tile_into_offset(
-                                            &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                            w.local_x, options, None, cancel,
-                                        )?;
-                                        zone_accs.push((sel.zone, acc));
-                                    }
-                                }
-                                let ams = t1.elapsed().as_secs_f64() * 1000.0;
-                                (io, rms, ams)
-                            };
+                                    (io, rms, ams)
+                                };
                             Ok((bp, zone_accs, io, rms, ams))
                         })?;
                     for (bp, zone_accs, io, rms, ams) in partial {
@@ -4217,14 +4178,10 @@ impl WindowSource for NativeGeoTiff {
                                         for &wi in win_indices {
                                             let w = &tiles[wi];
                                             for sel in &w.selections {
-                                                let mut acc = Acc::new_shared(
-                                                    bins,
-                                                    options,
-                                                    Arc::clone(&merge_key),
-                                                );
+                                                let mut acc = Acc::new(&recipe);
                                                 reduce_typed_tile_into_offset(
                                                     &mut acc, &view, sel.spans, sel.cells,
-                                                    w.local_y, w.local_x, options, None, cancel,
+                                                    w.local_y, w.local_x, None, cancel,
                                                 )?;
                                                 out_entries.push((sel.zone, bp, acc));
                                             }
@@ -4244,14 +4201,10 @@ impl WindowSource for NativeGeoTiff {
                                     for &wi in win_indices {
                                         let w = &tiles[wi];
                                         for sel in &w.selections {
-                                            let mut acc = Acc::new_shared(
-                                                bins,
-                                                options,
-                                                Arc::clone(&merge_key),
-                                            );
+                                            let mut acc = Acc::new(&recipe);
                                             reduce_typed_tile_into_offset(
                                                 &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                                w.local_x, options, None, cancel,
+                                                w.local_x, None, cancel,
                                             )?;
                                             out_entries.push((sel.zone, bp, acc));
                                         }

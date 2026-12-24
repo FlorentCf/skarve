@@ -13,7 +13,7 @@
 //! - Non-finite samples (`NaN` / `±Inf`), mask zeros, and NoData values follow the exact
 //!   same validity contract as `crate::source::normalize_raw_sample`.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::Acc,
     coverage::{Cell, Span},
     model::{Sum, check_cancel},
     source::{RawScalarType, normalize_raw_sample},
@@ -1723,11 +1723,10 @@ pub(crate) fn reduce_typed_tile_into(
     view: &TypedBandView<'_>,
     spans: &[Span],
     cells: &[Cell],
-    options: &Options,
     weights: Option<&TypedBandView<'_>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    reduce_typed_tile_into_offset(acc, view, spans, cells, 0, 0, options, weights, cancel)
+    reduce_typed_tile_into_offset(acc, view, spans, cells, 0, 0, weights, cancel)
 }
 
 /// Reduce `spans` and `cells` whose coordinates are local to a sub-window starting at
@@ -1740,16 +1739,11 @@ pub(crate) fn reduce_typed_tile_into_offset(
     cells: &[Cell],
     row_offset: usize,
     col_offset: usize,
-    options: &Options,
     weights: Option<&TypedBandView<'_>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let edges = options.histogram_edges.as_deref();
-    if options.summaries_eligible() {
-        let need_sum = options.needs_sum();
-        let need_min = options.needs_min();
-        let need_max = options.needs_max();
-
+    let (need_sum, need_min, need_max) = (acc.recipe.sum, acc.recipe.min, acc.recipe.max);
+    if acc.recipe.simple {
         // Dispatch once per tile on the exact requested stat mask so inner loops have zero branches.
         macro_rules! run_spans {
             ($ns:expr, $nmin:expr, $nmax:expr) => {{
@@ -1803,7 +1797,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
             }
             let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
             if valid {
-                acc.add_valid_sample(v, c.fraction, None, None);
+                acc.add_valid_sample(v, c.fraction, None);
             }
         }
         return Ok(());
@@ -1811,10 +1805,10 @@ pub(crate) fn reduce_typed_tile_into_offset(
 
     // Fast path for unweighted extended reducers (median, quantiles, variance, stddev,
     // categories, majority, variety) without fixed-bin histogram_edges:
-    if weights.is_none() && edges.is_none() && !spans.is_empty() {
+    if weights.is_none() && acc.hist.is_empty() && !spans.is_empty() {
         if matches!(view.scalar_type, RawScalarType::Byte | RawScalarType::Int8)
             && view.is_contiguous()
-            && options.quantile_max_samples.is_none()
+            && acc.recipe.options.quantile_max_samples.is_none()
         {
             // 4-way interleaved 256-bin histogram collapses arbitrary-length u8/i8 spans
             // into <= 256 exact counts in O(N) without store-to-load stalls or per-pixel branches!
@@ -1870,13 +1864,13 @@ pub(crate) fn reduce_typed_tile_into_offset(
                     continue;
                 }
                 total_count += cnt as usize;
-                if options.needs_sum() {
+                if need_sum {
                     sum.add(v * (cnt as f64));
                 }
-                if options.needs_min() {
+                if need_min {
                     vmin = vmin.min(v);
                 }
-                if options.needs_max() {
+                if need_max {
                     vmax = vmax.max(v);
                 }
                 if let Some(reducers) = &mut acc.extensions {
@@ -1892,7 +1886,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
                 }
                 let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
                 if valid {
-                    acc.add_valid_sample(v, c.fraction, None, None);
+                    acc.add_valid_sample(v, c.fraction, None);
                 }
             }
             return Ok(());
@@ -1907,9 +1901,6 @@ pub(crate) fn reduce_typed_tile_into_offset(
         let mut vmin = f64::INFINITY;
         let mut vmax = f64::NEG_INFINITY;
         let mut total_count = 0usize;
-        let need_sum = options.needs_sum();
-        let need_min = options.needs_min();
-        let need_max = options.needs_max();
 
         for s in spans {
             check_cancel(cancel)?;
@@ -1963,7 +1954,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
             }
             let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
             if valid {
-                acc.add_valid_sample(v, c.fraction, None, None);
+                acc.add_valid_sample(v, c.fraction, None);
             }
         }
         return Ok(());
@@ -1984,7 +1975,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
                     let (wval, wok) = wv.sample_normalized(row, ccol);
                     (wok && wval >= 0.0).then_some(wval)
                 });
-                acc.add_valid_sample(v, 1.0, w, edges);
+                acc.add_valid_sample(v, 1.0, w);
             }
         }
     }
@@ -2000,7 +1991,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
                 let (wval, wok) = wv.sample_normalized(row, col);
                 (wok && wval >= 0.0).then_some(wval)
             });
-            acc.add_valid_sample(v, c.fraction, w, edges);
+            acc.add_valid_sample(v, c.fraction, w);
         }
     }
     Ok(())
@@ -2010,7 +2001,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
 mod tests {
     use super::*;
     use crate::{
-        aggregate::measure_states,
+        aggregate::{Options, Recipe, measure_states},
         coverage::Plan,
         model::Grid,
         source::{RawBandMetadata, RawBandWindow, RawRasterMetadata, RawWindow},
@@ -2111,17 +2102,8 @@ mod tests {
             scale,
             offset,
         };
-        let mut fast_acc = Acc::new(0, &options);
-        reduce_typed_tile_into(
-            &mut fast_acc,
-            &view,
-            &spans,
-            &cells,
-            &options,
-            None,
-            &cancel,
-        )
-        .unwrap();
+        let mut fast_acc = Acc::new(&Recipe::new(&options));
+        reduce_typed_tile_into(&mut fast_acc, &view, &spans, &cells, None, &cancel).unwrap();
         let fast_res = fast_acc
             .finish_cancellable(0, 100.0, 100.0, 100, None, &options, &cancel)
             .unwrap();

@@ -1,6 +1,6 @@
 //! Bounded local-file execution: compile once, partition coverage, decode one tile at a time.
 use crate::{
-    aggregate::{self, Acc, Options},
+    aggregate::{self, Acc, Options, Recipe},
     coverage::{self, Cell, Plan, Span},
     io::LocalSource,
     model::{Sum, check_cancel},
@@ -631,18 +631,8 @@ pub fn measure_cached_source(
             <= crate::model::MAX_BYTES,
         "streamed reducer memory budget exceeded"
     );
-    let mut accumulators: Vec<_> = band_indices
-        .iter()
-        .map(|_| {
-            Acc::new(
-                options
-                    .histogram_edges
-                    .as_ref()
-                    .map_or(0, |edges| edges.len() - 1),
-                &tile_options,
-            )
-        })
-        .collect();
+    let recipe = Recipe::new(&tile_options);
+    let mut accumulators: Vec<_> = band_indices.iter().map(|_| Acc::new(&recipe)).collect();
     let mut io_ms = open_ms;
     let mut aggregation_ms = 0.;
     let mut decoded_bytes: u64 = 0;
@@ -899,7 +889,7 @@ fn reduce_huge_unweighted_quantiles(
 
     let started = Instant::now();
     let probabilities = tile_options.target_unweighted_probabilities();
-    let merge_key: Arc<str> = Arc::from(tile_options.reducer_identity());
+    let recipe = Recipe::new(tile_options);
     let share = Share::new(source, probabilities.len(), band_indices.len());
     let mut read_ms = 0.0;
     for (accumulators, bands) in reduction
@@ -915,7 +905,7 @@ fn reduce_huge_unweighted_quantiles(
         reduction.raster_io_calls += reads.metrics.raster_io_calls;
         read_ms += reads.metrics.read_decode_ms;
         for (acc, selection) in accumulators.iter_mut().zip(selections) {
-            selection.finish(acc.add_unweighted_quantiles(tile_options, &merge_key))?;
+            selection.finish(acc.add_unweighted_quantiles(&recipe))?;
         }
     }
     reduction.read_decode_ms += read_ms;

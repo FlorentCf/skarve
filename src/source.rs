@@ -523,6 +523,24 @@ pub struct NativeTileReduction {
     pub aggregation_ms: f64,
     pub max_tile_resident_bytes: usize,
 }
+impl NativeTileReduction {
+    /// The result without any tiles.
+    pub(crate) fn empty(recipe: &std::sync::Arc<crate::aggregate::Recipe>, bands: usize) -> Self {
+        Self {
+            accumulators: (0..bands)
+                .map(|_| crate::aggregate::Acc::new(recipe))
+                .collect(),
+            tiles_read: 0,
+            cache_hits: 0,
+            cache_misses: 0,
+            decoded_bytes: 0,
+            raster_io_calls: 0,
+            read_decode_ms: 0.0,
+            aggregation_ms: 0.0,
+            max_tile_resident_bytes: 0,
+        }
+    }
+}
 
 /// Borrowed per-zone spans and boundary cells within one batch window.
 pub struct NativeBatchSelection<'a> {

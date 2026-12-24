@@ -2539,19 +2539,14 @@ impl WindowSource for SkvSource {
         cancel: &AtomicBool,
     ) -> Result<Option<crate::source::NativeTileReduction>> {
         use crate::{
-            aggregate::Acc,
+            aggregate::{Acc, Recipe},
             parallel,
             typed_reduce::{TypedBandView, reduce_typed_tile_into},
         };
-        use std::sync::Arc;
         check_cancel(cancel)?;
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let accumulators = bands.iter().map(|_| Acc::new(&recipe)).collect();
             return Ok(Some(crate::source::NativeTileReduction {
                 accumulators,
                 tiles_read: 0,
@@ -2602,10 +2597,7 @@ impl WindowSource for SkvSource {
             let header = &self.header;
             let raw_bands = &self.raw_metadata.bands;
             let is_delta = header.predictor == "byte_delta_v1";
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_decode_ms = 0.0;
             let mut aggregation_ms = 0.0;
             let mut decoded_bytes = 0u64;
@@ -2680,13 +2672,12 @@ impl WindowSource for SkvSource {
                                 scale: f64::from_bits(info.scale_f64_bits),
                                 offset: f64::from_bits(info.offset_f64_bits),
                             };
-                            let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                            let mut acc = Acc::new(&recipe);
                             reduce_typed_tile_into(
                                 &mut acc,
                                 &view,
                                 &task.spans,
                                 &task.cells,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -2801,7 +2792,6 @@ impl WindowSource for SkvSource {
                                 &view,
                                 &task.spans,
                                 &task.cells,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -2858,10 +2848,7 @@ impl WindowSource for SkvSource {
         } else {
             None
         };
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut read_decode_ms = 0.0;
         let mut aggregation_ms = 0.0;
         let mut decoded_bytes = 0u64;
@@ -2921,7 +2908,6 @@ impl WindowSource for SkvSource {
                         view,
                         &task.spans,
                         &task.cells,
-                        options,
                         weight_view,
                         cancel,
                     )?;
@@ -2954,11 +2940,10 @@ impl WindowSource for SkvSource {
         cancel: &AtomicBool,
     ) -> Result<Option<crate::source::NativeBatchReduction>> {
         use crate::{
-            aggregate::Acc,
+            aggregate::{Acc, Recipe},
             parallel,
             typed_reduce::{TypedBandView, reduce_typed_tile_into_offset},
         };
-        use std::sync::Arc;
         check_cancel(cancel)?;
         if tiles.is_empty() || bands.is_empty() {
             return Ok(Some(crate::source::NativeBatchReduction::default()));
@@ -2995,8 +2980,7 @@ impl WindowSource for SkvSource {
         };
         if let Some(file) = local_file {
             self.guarded(|| self.state().store.verify_local())?;
-            let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-            let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+            let recipe = Recipe::new(options);
             let mut records: Vec<(usize, usize, usize, [u8; RECORD], usize, usize)> =
                 Vec::with_capacity(groups.len() * bands.len());
             for (gi, &((pty, ptx), _)) in groups.iter().enumerate() {
@@ -3104,11 +3088,10 @@ impl WindowSource for SkvSource {
                                 for &wi in win_indices {
                                     let w = &tiles[wi];
                                     for sel in &w.selections {
-                                        let mut acc =
-                                            Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                                        let mut acc = Acc::new(&recipe);
                                         reduce_typed_tile_into_offset(
                                             &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                            w.local_x, options, None, cancel,
+                                            w.local_x, None, cancel,
                                         )?;
                                         zone_accs.push((sel.zone, acc));
                                     }
@@ -3228,7 +3211,6 @@ impl WindowSource for SkvSource {
                                         sel.cells,
                                         w.local_y,
                                         w.local_x,
-                                        options,
                                         None,
                                         cancel,
                                     )?;
@@ -3305,7 +3287,6 @@ impl WindowSource for SkvSource {
                                         sel.cells,
                                         w.local_y,
                                         w.local_x,
-                                        options,
                                         None,
                                         cancel,
                                     )?;

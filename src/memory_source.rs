@@ -2,7 +2,7 @@
 //! plus C ABI descriptor structures for NumPy `ndarray`, Xarray `DataArray`,
 //! Node.js `TypedArray`/`Buffer`, and native Rust callers.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     model::{Band, Grid, MAX_BYTES, Raster, check_cancel},
     parallel,
     source::{
@@ -1497,20 +1497,9 @@ impl WindowSource for MemoryRasterSource {
             "band index out of range"
         );
 
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let mut check_indices = bands.to_vec();
@@ -1522,7 +1511,6 @@ impl WindowSource for MemoryRasterSource {
         let worker_scratch = self.per_worker_scratch_bound(&check_indices, options);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
         if weight_band.is_none() {
             let total_jobs = tasks.len() * bands.len();
@@ -1543,24 +1531,13 @@ impl WindowSource for MemoryRasterSource {
                 let view = self.make_tile_view(bi, x0, y0, tw, th, &scratch)?;
                 let prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let t1 = Instant::now();
-                let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
-                reduce_typed_tile_into(
-                    &mut acc,
-                    &view,
-                    &task.spans,
-                    &task.cells,
-                    options,
-                    None,
-                    cancel,
-                )?;
+                let mut acc = Acc::new(&recipe);
+                reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, prep_ms, agg_ms, resident))
             })?;
 
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_decode_ms = 0.0f64;
             let mut aggregation_ms = 0.0f64;
             let mut decoded_bytes = 0u64;
@@ -1601,10 +1578,7 @@ impl WindowSource for MemoryRasterSource {
             let w_view = self.make_tile_view(wb, x0, y0, tw, th, &w_scratch)?;
             let mut prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let mut agg_ms = 0.0f64;
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
 
             for (pos, &bi) in bands.iter().enumerate() {
                 if bi == wb {
@@ -1614,7 +1588,6 @@ impl WindowSource for MemoryRasterSource {
                         &w_view,
                         &task.spans,
                         &task.cells,
-                        options,
                         Some(&w_view),
                         cancel,
                     )?;
@@ -1637,7 +1610,6 @@ impl WindowSource for MemoryRasterSource {
                         &b_view,
                         &task.spans,
                         &task.cells,
-                        options,
                         Some(&w_view),
                         cancel,
                     )?;
@@ -1647,10 +1619,7 @@ impl WindowSource for MemoryRasterSource {
             Ok((band_accs, prep_ms, agg_ms, resident))
         })?;
 
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut decoded_bytes = 0u64;
@@ -1718,8 +1687,7 @@ impl WindowSource for MemoryRasterSource {
         let worker_scratch = self.per_worker_scratch_bound(bands, options);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
 
         let total_jobs = groups.len() * bands.len();
         let mut total_read_ms = 0.0f64;
@@ -1751,10 +1719,10 @@ impl WindowSource for MemoryRasterSource {
                 for &wi in win_indices {
                     let w = &tiles[wi];
                     for sel in &w.selections {
-                        let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                        let mut acc = Acc::new(&recipe);
                         reduce_typed_tile_into_offset(
-                            &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, options,
-                            None, cancel,
+                            &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, None,
+                            cancel,
                         )?;
                         zone_accs.push((sel.zone, acc));
                     }
@@ -2171,20 +2139,12 @@ mod tests {
             }
         }
 
-        let mk: Arc<str> = Arc::from(opts.reducer_identity());
+        let recipe = Recipe::new(&opts);
         let mut accs_1: Vec<Vec<Acc>> = (0..2)
-            .map(|_| {
-                (0..2)
-                    .map(|_| Acc::new_shared(0, &opts, Arc::clone(&mk)))
-                    .collect()
-            })
+            .map(|_| (0..2).map(|_| Acc::new(&recipe)).collect())
             .collect();
         let mut accs_8: Vec<Vec<Acc>> = (0..2)
-            .map(|_| {
-                (0..2)
-                    .map(|_| Acc::new_shared(0, &opts, Arc::clone(&mk)))
-                    .collect()
-            })
+            .map(|_| (0..2).map(|_| Acc::new(&recipe)).collect())
             .collect();
 
         src.reduce_native_batch_tiles(

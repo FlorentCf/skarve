@@ -2,7 +2,7 @@
 //! A complete index is committed atomically. No query scans the raw source
 //! to verify identity, and no fully covered eligible tile requires a raw page.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     hierarchy::{GeometryPredicate, Relation},
     io::{LocalSource, RangeSource, RemoteLimits},
     model::*,
@@ -1244,11 +1244,8 @@ fn query_impl(
         ensure!(rh == h, "raw and summary capability/provenance mismatch");
         Some(raw)
     };
-    let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-    let mut accumulators: Vec<_> = selected_bands
-        .iter()
-        .map(|_| Acc::new(bins, options))
-        .collect();
+    let recipe = Recipe::new(options);
+    let mut accumulators: Vec<_> = selected_bands.iter().map(|_| Acc::new(&recipe)).collect();
     let mut selected = Sum::default();
     let mut intersecting = 0usize;
     let mut full = 0usize;
@@ -1633,13 +1630,7 @@ fn query_impl(
             intersecting += 1;
             raw_cells += 1;
             for (ai, acc) in accumulators.iter_mut().enumerate() {
-                acc.cell(
-                    &bands[ai],
-                    pos,
-                    cell.fraction,
-                    weights,
-                    options.histogram_edges.as_deref(),
-                );
+                acc.cell(&bands[ai], pos, cell.fraction, weights);
             }
         }
         raw_tiles += 1;

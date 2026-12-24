@@ -6,7 +6,7 @@
 //! they are kept exactly. Pixels outside every interval are kept as counts with their extrema, so
 //! the final selection in [`Reducers`] still sees exact ranks.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::Acc,
     model::check_cancel,
     reducers::Reducers,
     source::{NativeTileTask, ReadMetrics, WindowSource},
@@ -785,7 +785,6 @@ pub(crate) fn survey(
     source: &dyn WindowSource,
     tasks: &[NativeTileTask],
     bands: &[usize],
-    options: &Options,
     accumulators: &mut [Acc],
     max_bytes: usize,
     cancel: &AtomicBool,
@@ -803,7 +802,6 @@ pub(crate) fn survey(
                 view,
                 &task.spans,
                 &task.cells,
-                options,
                 None,
                 cancel,
             )?;
@@ -893,7 +891,7 @@ fn read_tile(
 mod tests {
     use super::*;
     use crate::{
-        aggregate::Options,
+        aggregate::{Options, Recipe},
         coverage::{Cell, Span},
     };
     use num_rational::BigRational;
@@ -1071,7 +1069,7 @@ mod tests {
                 quantiles: Some(self.probabilities.clone()),
                 ..Default::default()
             };
-            let mut reducers = Reducers::new(&options);
+            let mut reducers = Reducers::new(&Recipe::new(&options));
             if !selection.surveying {
                 for &(v, fraction) in &self.cells {
                     reducers.push_quantile_sample(v, fraction, None)?;

@@ -10,7 +10,7 @@
 //! dataset, and no pixel measured twice. The checksum catches damaged envelopes. It has no key, so
 //! it does not prove who made one: partials must travel over a channel the caller trusts.
 use crate::{
-    aggregate::{self, Acc, Options},
+    aggregate::{self, Acc, Options, Recipe},
     coverage::{self, Cell, Plan, Span},
     geometry,
     model::{Grid, MAX_BYTES, Sum, check_cancel},
@@ -467,17 +467,13 @@ fn export_acc(
 fn import_acc(
     payload: &PartialBandPayload,
     tile_options: &Options,
-    merge_key: &Arc<str>,
+    recipe: &Arc<Recipe>,
 ) -> Result<Acc> {
-    let bins = tile_options
-        .histogram_edges
-        .as_ref()
-        .map_or(0, |e| e.len().saturating_sub(1));
+    let mut acc = Acc::new(recipe);
     ensure!(
-        payload.hist_parts_bits.len() == bins,
+        payload.hist_parts_bits.len() == acc.hist.len(),
         "partial accumulator histogram bin count mismatch"
     );
-    let mut acc = Acc::new_shared(bins, tile_options, Arc::clone(merge_key));
     acc.sum = decode_sum_bits(payload.sum_parts_bits)?;
     acc.valid = decode_sum_bits(payload.valid_parts_bits)?;
     acc.count = payload.count;
@@ -724,15 +720,8 @@ pub fn carve_partial_source(
         }
     }
 
-    let bins = tile_options
-        .histogram_edges
-        .as_ref()
-        .map_or(0, |e| e.len().saturating_sub(1));
-    let merge_key: Arc<str> = Arc::from(tile_options.reducer_identity());
-    let mut accumulators: Vec<Acc> = band_indices
-        .iter()
-        .map(|_| Acc::new_shared(bins, &tile_options, Arc::clone(&merge_key)))
-        .collect();
+    let recipe = Recipe::new(&tile_options);
+    let mut accumulators: Vec<Acc> = band_indices.iter().map(|_| Acc::new(&recipe)).collect();
 
     if intersecting > 0 {
         let mut used_native = false;
@@ -1169,15 +1158,8 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         "distributed merge reducer memory budget exceeded"
     );
 
-    let bins = tile_options
-        .histogram_edges
-        .as_ref()
-        .map_or(0, |e| e.len().saturating_sub(1));
-    let merge_key: Arc<str> = Arc::from(tile_options.reducer_identity());
-    let mut accumulators: Vec<Acc> = band_indices
-        .iter()
-        .map(|_| Acc::new_shared(bins, &tile_options, Arc::clone(&merge_key)))
-        .collect();
+    let recipe = Recipe::new(&tile_options);
+    let mut accumulators: Vec<Acc> = band_indices.iter().map(|_| Acc::new(&recipe)).collect();
     let mut band_units: Vec<Option<String>> =
         first_body.bands.iter().map(|b| b.unit.clone()).collect();
 
@@ -1217,7 +1199,7 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
                     payload.band_index
                 );
             }
-            let part_acc = import_acc(payload, &tile_options, &merge_key)?;
+            let part_acc = import_acc(payload, &tile_options, &recipe)?;
             accumulators[pos].merge_acc(part_acc)?;
         }
     }

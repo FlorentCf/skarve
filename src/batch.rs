@@ -1,6 +1,6 @@
 //! Native bounded polygon x raster execution. Geometry is reusable; validity is not.
 use crate::{
-    aggregate::{Acc, BAND_STATUSES, NumericBand, Options, band_status},
+    aggregate::{Acc, BAND_STATUSES, NumericBand, Options, Recipe, band_status},
     coverage::{self, Cell, Span},
     expression::Expr,
     model::{Band, Grid, Raster, Sum, check_cancel},
@@ -1289,17 +1289,11 @@ impl Job {
         );
         self.metrics.accumulator_reserved_bytes = acc_bytes;
         self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked);
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(&options);
         self.metrics.reducer_identity_builds += 1;
         self.metrics.accumulator_states += self.spec.zones.len() * output_bands.len();
         let mut accumulators: Vec<Vec<Acc>> = (0..self.spec.zones.len())
-            .map(|_| {
-                output_bands
-                    .iter()
-                    .map(|_| Acc::new_shared(bins, &options, Arc::clone(&merge_key)))
-                    .collect()
-            })
+            .map(|_| output_bands.iter().map(|_| Acc::new(&recipe)).collect())
             .collect();
         let mut slice_windows = 0usize;
         let mut slice_decoded = 0u64;
@@ -1918,7 +1912,7 @@ impl Job {
                                                 self.spec.budget.max_contributions,
                                                 cancel,
                                             )?;
-                                            acc.cell(band, row * width + col, 1., None, None);
+                                            acc.cell(band, row * width + col, 1., None);
                                             self.metrics.raw_band_cell_visits += 1;
                                         }
                                     }
@@ -1944,7 +1938,7 @@ impl Job {
                                     )?;
                                     let base = span.row * width;
                                     for col in span.start..span.end {
-                                        acc.cell(band, base + col, 1., None, None);
+                                        acc.cell(band, base + col, 1., None);
                                     }
                                     self.metrics.raw_band_cell_visits += len as u64;
                                 }
@@ -1960,7 +1954,6 @@ impl Job {
                                             band,
                                             cell.row * width + cell.col,
                                             cell.fraction,
-                                            None,
                                             None,
                                         );
                                     }
@@ -2040,7 +2033,6 @@ impl Job {
                                             p.row * width + p.start,
                                             p.fraction,
                                             None,
-                                            None,
                                         );
                                     }
                                 }
@@ -2069,7 +2061,6 @@ impl Job {
                                     |d| &d[oi],
                                 );
                                 let acc = &mut accumulators[selection.zone][oi];
-                                let edges = options.histogram_edges.as_deref();
                                 for span in &selection.spans {
                                     let len = span.end - span.start;
                                     work_n(
@@ -2080,7 +2071,7 @@ impl Job {
                                     )?;
                                     let base = span.row * width;
                                     for col in span.start..span.end {
-                                        acc.cell(band, base + col, 1., weights, edges);
+                                        acc.cell(band, base + col, 1., weights);
                                     }
                                     self.metrics.raw_band_cell_visits += len as u64;
                                 }
@@ -2097,7 +2088,6 @@ impl Job {
                                             cell.row * width + cell.col,
                                             cell.fraction,
                                             weights,
-                                            edges,
                                         );
                                     }
                                     self.metrics.raw_band_cell_visits +=

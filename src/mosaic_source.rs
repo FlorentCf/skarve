@@ -4,7 +4,7 @@
 //! GeoTIFFs, COGs, SKVs, or in-memory rasters) into a single virtual north-up
 //! native grid without implicit resampling or coordinate reprojection.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     coverage::{Cell, Span},
     model::{Band, Grid, Raster, check_cancel},
     parallel,
@@ -1349,20 +1349,9 @@ impl WindowSource for MosaicSource {
             "band index out of range"
         );
 
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let mut read_bands = bands.to_vec();
@@ -1387,11 +1376,7 @@ impl WindowSource for MosaicSource {
             .map(|t| self.classify_virtual_tile(t.x, t.y, t.width, t.height))
             .collect();
 
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut tiles_read = 0usize;
         let mut cache_hits = 0usize;
         let mut cache_misses = 0usize;
@@ -1525,9 +1510,7 @@ impl WindowSource for MosaicSource {
                         bands,
                         &read_bands,
                         weight_pos,
-                        options,
-                        bins,
-                        &merge_key,
+                        &recipe,
                         max_bytes,
                         effective_workers,
                         &mut accumulators,
@@ -1553,9 +1536,7 @@ impl WindowSource for MosaicSource {
                         bands,
                         &read_bands,
                         weight_pos,
-                        options,
-                        bins,
-                        &merge_key,
+                        &recipe,
                         max_bytes,
                         effective_workers,
                         &mut accumulators,
@@ -1654,8 +1635,7 @@ impl WindowSource for MosaicSource {
             .max(4096);
         let max_workers = (max_bytes / acc_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
 
         let mut total_io_calls = 0usize;
         let mut total_read_ms = 0.0f64;
@@ -1745,9 +1725,7 @@ impl WindowSource for MosaicSource {
                         &bounds[cursor..wave_end],
                         bands,
                         band_offset,
-                        options,
-                        bins,
-                        &merge_key,
+                        &recipe,
                         max_bytes,
                         effective_workers,
                         accumulators,
@@ -1770,9 +1748,7 @@ impl WindowSource for MosaicSource {
                         &bounds[cursor..wave_end],
                         bands,
                         band_offset,
-                        options,
-                        bins,
-                        &merge_key,
+                        &recipe,
                         max_bytes,
                         effective_workers,
                         accumulators,
@@ -1803,9 +1779,7 @@ impl MosaicSource {
         bands: &[usize],
         read_bands: &[usize],
         weight_pos: Option<usize>,
-        options: &Options,
-        bins: usize,
-        merge_key: &Arc<str>,
+        recipe: &Arc<Recipe>,
         max_bytes: usize,
         effective_workers: usize,
         accumulators: &mut [Acc],
@@ -1884,10 +1858,7 @@ impl MosaicSource {
                 })
                 .collect();
             let weight_view = weight_pos.map(|p| &views[p]);
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(recipe)).collect();
             let t1 = Instant::now();
             for (pos, view) in views.iter().take(bands.len()).enumerate() {
                 reduce_typed_tile_into(
@@ -1895,7 +1866,6 @@ impl MosaicSource {
                     view,
                     &task.spans,
                     &task.cells,
-                    options,
                     weight_view,
                     cancel,
                 )?;
@@ -1921,9 +1891,7 @@ impl MosaicSource {
         wave_bounds: &[(usize, usize, usize, usize)],
         bands: &[usize],
         band_offset: usize,
-        options: &Options,
-        bins: usize,
-        merge_key: &Arc<str>,
+        recipe: &Arc<Recipe>,
         max_bytes: usize,
         effective_workers: usize,
         accumulators: &mut [Vec<Acc>],
@@ -1992,10 +1960,9 @@ impl MosaicSource {
             for &wi in win_indices {
                 let w = &tiles[wi];
                 for sel in &w.selections {
-                    let mut acc = Acc::new_shared(bins, options, Arc::clone(merge_key));
+                    let mut acc = Acc::new(recipe);
                     reduce_typed_tile_into_offset(
-                        &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, options, None,
-                        cancel,
+                        &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, None, cancel,
                     )?;
                     zone_accs.push((sel.zone, acc));
                 }

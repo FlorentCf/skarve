@@ -2,7 +2,7 @@
 //! Geometry supplies unchanged positive native-cell fractions. These reducers
 //! neither infer a mask nor reconstruct joint fields from marginal summaries.
 use crate::{
-    aggregate::Options,
+    aggregate::{Options, Recipe},
     model::{Sum, check_cancel},
 };
 use anyhow::{Result, ensure};
@@ -10,7 +10,7 @@ use num_bigint::{BigInt, BigUint};
 use num_rational::BigRational;
 use num_traits::{ToPrimitive, Zero};
 use serde::Serialize;
-use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, atomic::AtomicBool};
 
 pub const DEFAULT_QUANTILE_SAMPLES: usize = 65_536;
 pub const MAX_QUANTILE_SAMPLES: usize = 1_000_000;
@@ -720,8 +720,7 @@ const AUTO_COMPACT_SAMPLES: usize = 131_072;
 const AUTO_MAX_DISTINCT_SAMPLES: usize = 8_388_608;
 
 pub(crate) struct Reducers {
-    pub(crate) options: Options,
-    identity: std::sync::Arc<str>,
+    pub(crate) recipe: Arc<Recipe>,
     moments: Option<Moments>,
     weighted_moments: Option<Moments>,
     pub(crate) categories: Option<Categories>,
@@ -768,23 +767,12 @@ impl Reducers {
                 0
             }
     }
-    #[cfg(test)]
-    pub(crate) fn new(options: &Options) -> Self {
-        Self::new_with_identity(options, std::sync::Arc::from(options.reducer_identity()))
-    }
-    pub(crate) fn set_options(&mut self, options: &Options, identity: std::sync::Arc<str>) {
-        self.options = options.clone();
-        self.identity = identity;
-    }
-    pub(crate) fn new_with_identity(options: &Options, identity: std::sync::Arc<str>) -> Self {
+    pub(crate) fn new(recipe: &Arc<Recipe>) -> Self {
+        let options = &recipe.options;
         Self {
-            options: options.clone(),
-            identity,
-            moments: (options.wants_new("variance") || options.wants_new("stddev"))
-                .then(Moments::default),
-            weighted_moments: (options.wants_new("weighted_variance")
-                || options.wants_new("weighted_stddev"))
-            .then(Moments::default),
+            recipe: Arc::clone(recipe),
+            moments: recipe.moments.then(Moments::default),
+            weighted_moments: recipe.weighted_moments.then(Moments::default),
             categories: options.category_values.as_ref().map(|values| Categories {
                 domain: values
                     .iter()
@@ -885,8 +873,7 @@ impl Reducers {
     /// `u8`/`i8`/`u16`/`i16` and plateau rasters in O(|distinct|) memory regardless
     /// of total pixel count!
     pub(crate) fn compact_unweighted_samples(&mut self) {
-        if self.options.wants_new("weighted_median") || self.options.wants_new("weighted_quantiles")
-        {
+        if self.recipe.weighted_quantiles {
             // Weighted samples are never combined, so don't try again on every push.
             self.compact_at = usize::MAX;
             return;
@@ -926,7 +913,7 @@ impl Reducers {
         coverage: f64,
         weight: Option<f64>,
     ) -> Result<()> {
-        if let Some(limit) = self.options.quantile_max_samples {
+        if let Some(limit) = self.recipe.options.quantile_max_samples {
             // Explicit caller sample budget: enforce per-sample count strictly.
             let add_n = if coverage > 1.0 && coverage.fract() == 0.0 {
                 coverage as usize
@@ -954,7 +941,7 @@ impl Reducers {
                 "exact quantile sample budget exceeded ({AUTO_MAX_DISTINCT_SAMPLES})"
             );
             if self.samples.len() == self.samples.capacity() {
-                let grow = self.samples.len().clamp(4096, 65_536);
+                let grow = self.samples.len().clamp(64, 65_536);
                 self.samples.try_reserve(grow)?;
             }
         }
@@ -989,7 +976,7 @@ impl Reducers {
         if let Some(c) = &mut self.categories {
             c.add_count(value, count)?;
         }
-        if self.options.needs_unweighted_quantiles() {
+        if self.recipe.quantiles {
             self.push_quantile_sample(value, count as f64, None)?;
         }
         Ok(())
@@ -1015,7 +1002,7 @@ impl Reducers {
                 c.add_count(v, 1)?;
             }
         }
-        if self.options.needs_unweighted_quantiles() {
+        if self.recipe.quantiles {
             for &v in values {
                 self.push_quantile_sample(v, 1.0, None)?;
             }
@@ -1101,8 +1088,7 @@ impl Reducers {
         if let (Some(m), Some(w)) = (&mut self.weighted_moments, weight) {
             m.sample_product(value, fraction, w)?;
         }
-        if self.options.needs_quantiles()
-            && (self.options.needs_unweighted_quantiles() || weight.is_some_and(|w| w > 0.))
+        if self.recipe.quantiles || self.recipe.weighted_quantiles && weight.is_some_and(|w| w > 0.)
         {
             self.push_quantile_sample(value, fraction, weight)?;
         }
@@ -1113,7 +1099,7 @@ impl Reducers {
             anyhow::bail!("{error}");
         }
         ensure!(
-            std::sync::Arc::ptr_eq(&self.identity, &rhs.identity) || self.identity == rhs.identity,
+            self.recipe.same_as(&rhs.recipe),
             "reducer configurations differ"
         );
         if let (Some(a), Some(b)) = (&mut self.moments, rhs.moments.take()) {
@@ -1127,7 +1113,7 @@ impl Reducers {
         }
         self.uncertain_spans.append(&mut rhs.uncertain_spans);
         if !rhs.samples.is_empty() {
-            if let Some(limit) = self.options.quantile_max_samples {
+            if let Some(limit) = self.recipe.options.quantile_max_samples {
                 let total = self
                     .explicit_sample_count
                     .checked_add(rhs.explicit_sample_count)
@@ -1419,34 +1405,34 @@ impl Reducers {
             });
         }
         if let Some(m) = &self.moments {
-            if self.options.wants_new("variance") {
+            if self.recipe.options.wants_new("variance") {
                 out.variance = Some(m.variance()?);
             }
-            if self.options.wants_new("stddev") {
+            if self.recipe.options.wants_new("stddev") {
                 out.stddev = Some(m.stddev()?);
             }
         }
         if let Some(m) = &self.weighted_moments {
-            if self.options.wants_new("weighted_variance") {
+            if self.recipe.options.wants_new("weighted_variance") {
                 out.weighted_variance = Some(m.variance()?);
             }
-            if self.options.wants_new("weighted_stddev") {
+            if self.recipe.options.wants_new("weighted_stddev") {
                 out.weighted_stddev = Some(m.stddev()?);
             }
         }
         if let Some(c) = self.categories.take() {
             let (categories, majority, variety) = c.finish()?;
-            if self.options.wants_new("categories") {
+            if self.recipe.options.wants_new("categories") {
                 out.categories = Some(categories);
             }
-            if self.options.wants_new("majority") {
+            if self.recipe.options.wants_new("majority") {
                 out.majority = Some(majority);
             }
-            if self.options.wants_new("variety") {
+            if self.recipe.options.wants_new("variety") {
                 out.variety = Some(variety);
             }
         }
-        if self.options.needs_quantiles() {
+        if self.recipe.quantiles || self.recipe.weighted_quantiles {
             self.samples
                 .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
             check_cancel(cancel)?;
@@ -1458,10 +1444,11 @@ impl Reducers {
                 };
                 // Reuse only an existing public target, independently per mode.
                 // Missing 0.5 retains the original separate-call path below.
-                let shared_median_index = if self.options.wants_new(median_name)
-                    && self.options.wants_new(quantile_name)
+                let shared_median_index = if self.recipe.options.wants_new(median_name)
+                    && self.recipe.options.wants_new(quantile_name)
                 {
-                    self.options
+                    self.recipe
+                        .options
                         .quantiles
                         .as_ref()
                         .expect("validated quantiles")
@@ -1470,7 +1457,7 @@ impl Reducers {
                 } else {
                     None
                 };
-                if self.options.wants_new(median_name) && shared_median_index.is_none() {
+                if self.recipe.options.wants_new(median_name) && shared_median_index.is_none() {
                     let v = self.quantiles(&[0.5], weighted, cancel)?[0];
                     if !weighted {
                         self.certify_unweighted(&[0.5], &[v])?;
@@ -1481,8 +1468,9 @@ impl Reducers {
                         out.median = Some(v);
                     }
                 }
-                if self.options.wants_new(quantile_name) {
+                if self.recipe.options.wants_new(quantile_name) {
                     let probabilities = self
+                        .recipe
                         .options
                         .quantiles
                         .as_ref()
@@ -1541,7 +1529,7 @@ mod quantile_interval_tests {
         if weighted {
             opts.weight_band = Some(0);
         }
-        let mut r = Reducers::new(&opts);
+        let mut r = Reducers::new(&Recipe::new(&opts));
         r.samples = samples;
         r.samples
             .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
