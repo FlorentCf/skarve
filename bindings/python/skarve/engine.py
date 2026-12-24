@@ -195,6 +195,8 @@ class Source:
     """An explicitly owned registered reader; the containing Engine must stay open."""
     def __init__(self, engine, source_id, metadata):
         self.engine, self.id, self.metadata = engine, source_id, metadata
+        # Reads the raster, if that is Python.
+        self.reader = None
         self.closed = False
 
     def _ensure_open(self):

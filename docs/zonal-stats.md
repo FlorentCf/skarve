@@ -47,11 +47,18 @@ resolve the crossings. A missing geometry gives a row with a count of 0.
 `raster` can be
 
 - the path or URL of a GeoTIFF, a Zarr array or an [SKV file](skv.md),
+- if `rasterio` is installed, the path or URL of anything it can open, such as JPEG 2000,
+  VRT or GRIB files, or `netcdf:file.nc:variable` for a file with several rasters,
 - a [source specification](sources-and-caching.md) as a dictionary,
 - a `skarve.Source` that is already open,
 - an open rasterio dataset, including a `WarpedVRT` or a `MemoryFile`,
 - an xarray DataArray with coordinates, for example from `rioxarray`,
 - a NumPy array together with `transform`, an `Affine` or a GDAL geotransform.
+
+Skarve reads GeoTIFF, Zarr and SKV files itself, also if rasterio or rioxarray opened the
+file. It asks rasterio, xarray or dask for the blocks of other rasters that touch a zone, one
+after the other. So a DataArray does not have to be loaded or computed before, and can be
+larger than the memory. A NumPy array is used where it is, without a copy.
 
 The rows of a raster may go north or south, and the grid may be rotated. A raster can
 have up to 65,535 bands. By default all of them are measured, and the columns are named

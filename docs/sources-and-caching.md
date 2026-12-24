@@ -37,7 +37,9 @@ Files next to the raster are only used if it is on disk.
 Everything else needs a build with GDAL, which then reads such a file more slowly:
 JPEG, LERC, WebP and other compressions, complex numbers, positions given by control
 points, masks that differ between the bands, and coordinate systems on a rare datum
-that only the EPSG dataset describes. A build without GDAL names what it cannot read. `source.inspect()["diagnostics"]["reader"]` is `skarve_native_geotiff` if
+that only the EPSG dataset describes. A build without GDAL names what it cannot read. In
+Python, [`zonal_stats`](zonal-stats.md#rasters) reads such files through `rasterio` if that
+is installed. `source.inspect()["diagnostics"]["reader"]` is `skarve_native_geotiff` if
 GDAL is not involved, and `sk.call({"op": "backends"})["gdal"]` tells whether a build
 has it.
 

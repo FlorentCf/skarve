@@ -31,8 +31,10 @@ pub struct RasterMetadata {
 pub enum RawScalarType {
     Byte,
     Int8,
+    #[serde(alias = "uint16")]
     UInt16,
     Int16,
+    #[serde(alias = "uint32")]
     UInt32,
     Int32,
     Float32,

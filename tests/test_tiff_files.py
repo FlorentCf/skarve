@@ -1,6 +1,7 @@
 """TIFF files of any kind give the numbers that were written into them, without GDAL."""
 
 import math
+import sys
 import warnings
 
 import geopandas
@@ -186,22 +187,23 @@ def test_a_crs_without_an_epsg_code_is_understood(tmp_path, crs):
         assert zonal_stats(zones, path, "sum", reproject=True)["sum"].item() == pytest.approx(expected, rel=1e-5)
 
 
-def test_what_cannot_be_read_is_named(tmp_path):
+def test_what_cannot_be_read_is_named(tmp_path, monkeypatch):
     zone = [shapely.box(500_000, 5_999_960, 500_020, 6_000_000)]
     other = tmp_path / "text.tif"
     other.write_text("This is no raster.")
     with pytest.raises(EngineError, match="the raster is not a TIFF file"):
         zonal_stats(zone, other, crs=CRS)
+    jpeg, numbers = tmp_path / "jpeg.tif", tmp_path / "complex.tif"
+    write(jpeg, np.full((1, 16, 16), 100, "uint8"), compress="jpeg")
+    write(numbers, np.full((1, 16, 16), 100, "complex64"))
+    # GDAL can read this, and so can rasterio if there is no GDAL.
+    assert zonal_stats(zone, jpeg, "mean")["mean"].item() == pytest.approx(100, abs=2)
+    with pytest.raises((EngineError, TypeError), match="complex"):
+        zonal_stats(zone, numbers)
     with Skarve() as engine:
         has_gdal = engine.call({"op": "backends"})["gdal"]
-    for name, kind, options in [
-        ("compressed with JPEG", "uint8", {"compress": "jpeg"}),
-        ("complex numbers", "complex64", {}),
-    ]:
-        path = tmp_path / f"{kind}.tif"
-        write(path, np.full((1, 16, 16), 100, dtype=kind), **options)
-        if has_gdal and kind == "uint8":
-            assert zonal_stats(zone, path, "mean")["mean"].item() == pytest.approx(100, abs=2)
-        else:
-            with pytest.raises(EngineError, match="unsupported" if has_gdal else f"{name}, which needs .* with GDAL"):
+    if not has_gdal:
+        monkeypatch.setitem(sys.modules, "rasterio", None)
+        for path, reason in [(jpeg, "compressed with JPEG"), (numbers, "complex numbers")]:
+            with pytest.raises(EngineError, match=f"{reason}, which needs .* with GDAL.* if rasterio is installed"):
                 zonal_stats(zone, path)

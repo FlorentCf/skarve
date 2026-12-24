@@ -120,6 +120,11 @@ impl Session {
         id: String,
         source: crate::memory_source::MemoryRasterSource,
     ) -> Result<Value> {
+        self.register(id, Box::new(source))
+    }
+
+    /// Keep an open source under an id.
+    pub(crate) fn register(&mut self, id: String, boxed: Box<SharedSource>) -> Result<Value> {
         ensure!(
             !id.is_empty() && id.len() <= 1024,
             "id must be 1..=1024 bytes"
@@ -130,12 +135,10 @@ impl Session {
                 && self.readers.len() < 32,
             "source ID already exists or reader count budget exceeded"
         );
-        use crate::source::WindowSource;
         ensure!(
-            source.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
+            boxed.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
             "source retained capacity exceeds remaining session budget"
         );
-        let boxed: Box<SharedSource> = Box::new(source);
         let result = json!({
             "source": id,
             "metadata": boxed.metadata(),

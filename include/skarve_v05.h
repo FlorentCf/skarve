@@ -91,6 +91,49 @@ char *re_register_memory_source(
     const SkarveMemoryRasterC *raster
 );
 
+/* A part of a raster that the program reads itself. */
+typedef struct {
+    size_t x;       /* first column, from 0 */
+    size_t y;       /* first row, from 0 */
+    size_t width;
+    size_t height;
+    size_t band;    /* first band, from 0 */
+    size_t bands;
+    void *values;   /* for bands * height * width values: the first row of the first band, then its
+                     * next row, and so on. They have the data type of these bands. */
+    uint8_t *valid; /* for as many bytes, which are 0 for missing values */
+    char *reason;   /* for the reason if the block cannot be read, as UTF-8 that ends with a 0 */
+    size_t reason_bytes;
+} SkarveBlock;
+
+enum {
+    SKARVE_BLOCK_FILLED = 1, /* values is filled */
+    SKARVE_BLOCK_MASKED = 2  /* values and valid are filled */
+};
+
+/* Reads a block, and returns one of the values above. Anything else means that it failed. */
+typedef int32_t (*SkarveReadBlock)(void *context, const SkarveBlock *block);
+
+/* Open a raster that the program reads itself, block by block. Only blocks that a query needs are
+ * read. description_json is an object with
+ *   width, height
+ *   transform   GDAL geotransform
+ *   crs
+ *   bands       for each band an object with data_type ("byte", "int8", "uint16", "int16",
+ *               "uint32", "int32", "float32" or "float64") and, if needed, nodata, scale, offset,
+ *               unit and description
+ *   block       columns, rows and bands of the blocks in which the raster is stored, if there are
+ *               any. What is read together consists of whole blocks if possible.
+ * read is called with context, also from several threads at the same time, until the source is
+ * closed or the engine is dropped. */
+char *re_register_reader(
+    struct Handle *handle,
+    const char *id,
+    const char *description_json,
+    SkarveReadBlock read,
+    void *context
+);
+
 char *re_cleave_arrow(
     struct Handle *handle,
     const char *job_json,

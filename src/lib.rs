@@ -20,6 +20,7 @@ pub mod arrow_abi;
 pub mod backend;
 pub mod batch;
 pub mod bulk;
+pub mod caller_source;
 pub mod coverage;
 pub mod cumulative;
 pub mod exactextract;
@@ -147,6 +148,51 @@ pub unsafe extern "C" fn re_register_memory_source(
             let mem_source =
                 unsafe { memory_source::MemoryRasterSource::from_c_descriptor(raster, &h.cancel) }?;
             session.register_memory_source(id_str, mem_source)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Open a raster that the program reads itself under `id`. `description_json` holds its size,
+/// transform, CRS, bands and blocks. Returns a JSON envelope that must be freed with
+/// `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `id` and `description_json` valid NUL-terminated
+/// strings. Until the source is closed or the handle is dropped, `read` must be a function that can
+/// be called with `context` from several threads at the same time, and that writes nothing but the
+/// memory of its block.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_register_reader(
+    handle: *mut Handle,
+    id: *const c_char,
+    description_json: *const c_char,
+    read: Option<caller_source::ReadBlock>,
+    context: *mut std::ffi::c_void,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let read =
+                read.filter(|_| !handle.is_null() && !id.is_null() && !description_json.is_null());
+            let read =
+                read.ok_or_else(|| anyhow::anyhow!("null handle, id, description or read"))?;
+            let h = unsafe { &*handle };
+            let mut session = h
+                .session
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+            h.cancel.store(false, Ordering::Relaxed);
+            let id = unsafe { CStr::from_ptr(id) }.to_str()?.to_owned();
+            let description = unsafe { CStr::from_ptr(description_json) }.to_bytes();
+            let description = serde_json::from_slice(description)?;
+            let source = unsafe { caller_source::CallerSource::new(description, read, context) }?;
+            session.register(id, Box::new(source))
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
     let envelope = match result {

@@ -7,13 +7,16 @@ import ctypes
 import importlib
 import itertools
 import json
+import math
 import operator
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import warnings
 
+from skarve import reader
 from skarve.engine import (
     _ARROW_RELEASE_CB,
     Engine,
@@ -40,6 +43,8 @@ HTTP = {
     "cache_bytes": 16 << 20,
 }
 HTTP_SKV = {"max_requests": 65536, "max_download_bytes": 768 << 20, "max_concurrency": 8}
+# What the engine says about rasters that it cannot read, but rasterio perhaps can.
+OTHER_RASTERS = ("not a TIFF file", "needs a build of Skarve with GDAL", "unsupported source transport")
 
 
 def zonal_stats(
@@ -152,7 +157,7 @@ def zonal_stats(
             "invalid": invalid,
             "threads": threads,
         }
-        table, info = _query(source.engine, request, zones)
+        table, info = _query(source, request, zones)
     if info["invalid"]:
         reasons = "; ".join(f"zone {index}: {reason}" for index, reason in info["faults"])
         zones_are = "1 zone is not valid and has" if info["invalid"] == 1 else f"{info['invalid']} zones are not valid and have"
@@ -472,29 +477,69 @@ def _open_raster(raster, zones_crs, transform, nodata):
         raster._ensure_open()
         yield raster
         return
-    with Engine() as engine:
+    with Engine() as engine, contextlib.ExitStack() as opened:
         if hasattr(raster, "nodatavals") and hasattr(raster, "read"):
             yield _from_rasterio(engine, raster, zones_crs, nodata)
         elif hasattr(raster, "data_vars"):
             names = ", ".join(map(str, raster.data_vars))
             raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
         elif hasattr(raster, "dims") and hasattr(raster, "coords"):
-            yield _from_xarray(engine, raster, zones_crs, nodata)
+            found = _file_of(raster)
+            if found is None:
+                yield _from_xarray(engine, raster, zones_crs, nodata)
+            else:
+                yield _from_rasterio(engine, found[0], zones_crs, nodata, found[1])
         elif hasattr(raster, "__array__"):
             if transform is None:
                 raise TypeError("a NumPy array needs a transform, which says where its pixels are")
             crs = LOCAL_CRS if zones_crs is None else _crs_text(zones_crs)
-            yield _from_array(engine, raster, transform, crs, nodata)
+            values = raster if isinstance(raster, _need("numpy", "an array").ndarray) else raster.__array__()
+            yield reader.from_array(values, _geotransform(transform), crs, missing=nodata).register(engine)
         else:
-            yield _from_location(engine, raster, zones_crs)
+            if isinstance(raster, (str, os.PathLike)):
+                raster = {"location": os.fspath(raster)}
+            if not isinstance(raster, dict):
+                raise TypeError(f"a raster cannot be a {type(raster).__name__}")
+            yield _from_file(engine, opened, raster, zones_crs, nodata)
+
+
+def _from_file(engine, opened, spec, zones_crs, missing):
+    """The raster at a path or URL, which rasterio reads if Skarve itself cannot."""
+    try:
+        return _from_location(engine, spec, zones_crs)
+    except EngineError as error:
+        dataset = opened.enter_context(_open_with_rasterio(spec, error))
+    return _read_dataset(engine, dataset, zones_crs, missing, spec.get("crs"), spec.get("bands"))
+
+
+def _open_with_rasterio(spec, error):
+    """Open a raster that the engine cannot read, which is what `error` says."""
+    location = str(spec.get("location", ""))
+    # A name such as netcdf:file.nc:variable, but not a path on another drive of Windows.
+    has_driver = re.match(r"\w{2,}:(?!//)", location) or location.startswith("/vsi")
+    if not has_driver and not any(reason in str(error) for reason in OTHER_RASTERS):
+        raise error
+    if not spec.keys() <= {"location", "crs", "format", "variable", "bands"}:
+        raise error
+    try:
+        import rasterio
+    except ImportError:
+        raise EngineError(f"{error}. More kinds of rasters can be used if rasterio is installed") from None
+    if "variable" in spec:
+        location = f"{spec.get('format', 'netcdf')}:{location}:{spec['variable']}"
+    try:
+        dataset = rasterio.open(location)
+    except rasterio.errors.RasterioError as other:
+        raise EngineError(f"{error}, and rasterio cannot read it either: {other}") from other
+    if not dataset.count:
+        names = ", ".join(dataset.subdatasets) or "none"
+        dataset.close()
+        raise EngineError(f"{location} can hold several rasters; choose one of them: {names}")
+    return dataset
 
 
 def _from_location(engine, raster, zones_crs):
-    """The raster at a path or URL, or in a source specification."""
-    if isinstance(raster, (str, os.PathLike)):
-        raster = {"location": os.fspath(raster)}
-    if not isinstance(raster, dict):
-        raise TypeError(f"a raster cannot be a {type(raster).__name__}")
+    """The raster in a source specification, which can be just its path or URL."""
     spec = dict(raster)
     locations = list(map(str, spec.get("locations") or [spec.get("location", "")]))
     is_skv = spec.get("format") == "skv" or locations[0].split("?")[0].lower().endswith(".skv")
@@ -518,42 +563,138 @@ def _assumed_crs(zones_crs):
     return _crs_text(zones_crs)
 
 
-def _from_array(engine, values, transform, crs, missing, nodata=None, **options):
-    np = _need("numpy", "an array")
-    valid = None
-    if isinstance(values, np.ma.MaskedArray):
-        valid, values = ~np.ma.getmaskarray(values), values.data
-    values = np.asarray(values)
-    kind, size = values.dtype.kind, values.dtype.itemsize
-    if kind in "iu" and size == 8:
-        # The engine has no such type. A Float64 holds whole numbers up to 2**53.
-        limits = np.iinfo(values.dtype)
-        missing = [v for v in (*missing, nodata) if v is not None and limits.min <= v <= limits.max]
-        present = ~np.isin(values, [int(v) for v in missing if v == int(v)])
-        valid = present if valid is None else valid & present
-        values, nodata = np.where(valid, values, 0), None
-        if values.size and max(int(values.max()), -int(values.min())) > 1 << 53:
-            raise ValueError("64-bit integers beyond 2**53 are not supported")
-        values = values.astype("f8")
-    elif kind == "b" or kind == "f" and size not in (4, 8):
-        values = values.astype({1: "u1", 2: "f4"}.get(size, "f8"))
-    return engine.infuse_array(values, transform, crs, mask=valid, nodata=nodata, allow_rotated=True, **options)
+def _geotransform(transform):
+    values = transform.to_gdal() if hasattr(transform, "to_gdal") else transform
+    values = [float(value) for value in values]
+    if len(values) != 6:
+        raise ValueError("a transform is an Affine or a GDAL geotransform of 6 numbers")
+    return values
 
 
-def _from_rasterio(engine, dataset, zones_crs, missing):
-    if dataset.mode == "r" and Path(dataset.name).is_file():
-        try:
-            source = _from_location(engine, dataset.name, zones_crs)
-        except EngineError:
-            pass
-        else:
-            grid = source.metadata["metadata"]["grid"]
-            # The dataset can also be an overview of the file.
-            if (grid["width"], grid["height"]) == (dataset.width, dataset.height):
-                return source
-    crs = dataset.crs.to_string() if dataset.crs else _assumed_crs(zones_crs)
-    scale, offset = list(dataset.scales), list(dataset.offsets)
-    return _from_array(engine, dataset.read(masked=True), dataset.transform, crs, missing, scale=scale, offset=offset)
+def _from_rasterio(engine, dataset, zones_crs, missing, bands=None):
+    """An open dataset of rasterio, or some of its bands, which are counted from 0."""
+    source = _from_file_of(engine, dataset, zones_crs, bands)
+    return source or _read_dataset(engine, dataset, zones_crs, missing, bands=bands)
+
+
+def _from_file_of(engine, dataset, zones_crs, bands):
+    """The file of a dataset of rasterio, if Skarve can read it itself, which is faster."""
+    name = dataset.name or ""
+    if dataset.mode != "r" or type(dataset).__name__ != "DatasetReader":
+        return None
+    if not name.startswith("https://") and not os.path.isfile(name):
+        return None
+    try:
+        source = _from_location(engine, {"location": name, "bands": bands}, zones_crs)
+    except EngineError:
+        return None
+    # The dataset can also be an overview of the file, or be opened with other options.
+    raster, crs = source.metadata["metadata"], dataset.crs
+    grid = raster["grid"]
+    is_same = (
+        (grid["width"], grid["height"]) == (dataset.width, dataset.height)
+        and len(raster["bands"]) == len(range(dataset.count) if bands is None else bands)
+        and all(map(math.isclose, grid["transform"], _geotransform(dataset.transform)))
+        and (crs is None or _is_same_crs(crs.to_string(), grid["crs"]))
+    )
+    return source if is_same else None
+
+
+def _read_dataset(engine, dataset, zones_crs, missing, crs=None, bands=None):
+    """A dataset of rasterio that rasterio has to read."""
+    if crs is None and dataset.crs:
+        crs = dataset.crs.to_string()
+    if crs is None:
+        # NetCDF files often say only this.
+        is_known = "degrees_east" in dataset.tags().values()
+        crs = LONGITUDE_LATITUDE if is_known else _assumed_crs(zones_crs)
+    return reader.from_dataset(dataset, _geotransform(dataset.transform), crs, missing, bands).register(engine)
+
+
+# What rioxarray keeps about a file that it reads when its values are needed.
+RIOXARRAY_FILE = {
+    "manager", "lock", "masked", "mask_and_scale", "vrt_params", "_shape", "_dtype", "_fill_value", "_unsigned_dtype",
+}
+
+
+def _file_of(data):
+    """The dataset of rasterio and the bands of it that are in a DataArray of rioxarray, or `None`.
+
+    This has to know how xarray and rioxarray work inside. If they change, there is always the way
+    of reading that works with every DataArray.
+    """
+    import numpy as np
+
+    array, bands = getattr(data.variable, "_data", None), slice(None)
+    while hasattr(array, "array"):
+        key = getattr(getattr(array, "key", None), "tuple", None)
+        if key is not None:
+            bands, *window = key
+            if not all(isinstance(part, slice) and part == slice(None) for part in window):
+                return None
+        array = array.array
+    if type(array).__name__ != "RasterioArrayWrapper" or vars(array).keys() != RIOXARRAY_FILE or data.ndim < 2:
+        return None
+    if array.vrt_params or array._unsigned_dtype is not None:
+        return None
+    dataset = array.manager.acquire()
+    bands = np.atleast_1d(np.arange(dataset.count)[bands]).tolist()
+
+    # What the array says can have been changed since.
+    affine, (y, x) = dataset.transform, data.dims[-2:]
+    for dim, size, step, start in ((x, dataset.width, affine.a, affine.c), (y, dataset.height, affine.e, affine.f)):
+        if data.sizes[dim] != size or dim not in data.coords:
+            return None
+        places = np.asarray(data.coords[dim].values, dtype="f8")
+        if np.abs(places - start - step * (np.arange(size) + 0.5)).max() > 0.01 * abs(step):
+            return None
+    crs = _xarray_crs(data)
+    if (crs is None) != (dataset.crs is None) or crs and not _is_same_crs(crs, dataset.crs.to_wkt()):
+        return None
+    nodata, (scales, offsets) = _xarray_nodata(data), _xarray_scales(data)
+    if len(scales) != len(bands):
+        return None
+    for band, *numbers in zip(bands, scales, offsets):
+        if numbers != ([1, 0] if array.mask_and_scale else [dataset.scales[band], dataset.offsets[band]]):
+            return None
+        flags = {flag.name for flag in dataset.mask_flag_enums[band]}
+        # As text, in which NaN is equal to NaN.
+        missing = {None if value is None else str(float(value)) for value in (nodata, dataset.nodatavals[band])}
+        if not array.masked and (len(missing) > 1 or flags not in ({"all_valid"}, {"nodata"})):
+            return None
+    return dataset, bands
+
+
+def _xarray_nodata(data):
+    """The value that marks missing pixels of a DataArray."""
+    import numpy as np
+
+    # What was set through rioxarray belongs to this object, and not to arrays made from it.
+    rio = getattr(data, "rio", None)
+    if rio is not None and rio.nodata is not None:
+        values = [rio.nodata]
+    else:
+        values = [data.attrs[name] for name in ("_FillValue", "missing_value", "nodata") if name in data.attrs]
+    return np.asarray(values[0]).ravel()[0].item() if values else None
+
+
+def _xarray_scales(data):
+    """Scale and offset of each band of a DataArray with the dimensions band, row and column."""
+    import numpy as np
+
+    count = data.shape[0] if data.ndim > 2 else 1
+
+    def each(one, several, default):
+        # rioxarray gives a number for each band of the file if they differ.
+        numbers = data.attrs.get(several)
+        if numbers is None:
+            return [float(data.attrs.get(one, default))] * count
+        if "band" in data.coords:
+            bands = np.atleast_1d(data.coords["band"].values)
+            return [float(numbers[int(band) - 1]) for band in bands]
+        return list(map(float, numbers))
+
+    return each("scale_factor", "scales", 1.0), each("add_offset", "offsets", 0.0)
 
 
 def _from_xarray(engine, data, zones_crs, missing):
@@ -561,6 +702,7 @@ def _from_xarray(engine, data, zones_crs, missing):
     x = _find_dimension(data, ("x", "lon", "longitude", "easting", "xc"), "X", "degrees_east")
     y = _find_dimension(data, ("y", "lat", "latitude", "northing", "yc"), "Y", "degrees_north")
     others = [dim for dim in data.dims if dim not in (x, y)]
+    crs, nodata = _xarray_crs(data), _xarray_nodata(data)
     data = data.squeeze([dim for dim in others if data.sizes[dim] == 1])
     if data.ndim > 3:
         raise ValueError(f"besides {y} and {x} a raster can have one more dimension, and not {others}")
@@ -577,25 +719,15 @@ def _from_xarray(engine, data, zones_crs, missing):
         if not step or np.abs(places - even).max() > 0.01 * abs(step):
             raise ValueError(f"the coordinates along {dim} are not evenly spaced")
         transform += [places[0] - step / 2, step if dim == x else 0.0, 0.0 if dim == x else step]
-    crs = _xarray_crs(data)
     if crs is None and str(x).lower() in ("lon", "longitude"):
         crs = LONGITUDE_LATITUDE
     crs = _assumed_crs(zones_crs) if crs is None else _crs_text(crs)
 
-    rio, attributes = getattr(data, "rio", None), data.attrs
-    nodata = [attributes[name] for name in ("_FillValue", "missing_value", "nodata") if name in attributes]
-    if rio is not None and rio.nodata is not None:
-        nodata = [rio.nodata]
-    return _from_array(
-        engine,
-        data.values,
-        transform,
-        crs,
-        missing,
-        nodata=np.asarray(nodata[0]).ravel()[0].item() if nodata else None,
-        scale=float(attributes.get("scale_factor", 1.0)),
-        offset=float(attributes.get("add_offset", 0.0)),
-    )
+    scales, offsets = _xarray_scales(data)
+    # Values that are not in memory are read when they are needed.
+    is_loaded = getattr(data.variable, "_in_memory", False)
+    values, read = (data.values, reader.from_array) if is_loaded else (data.variable, reader.from_variable)
+    return read(values, transform, crs, nodata, scales, offsets, missing).register(engine)
 
 
 def _find_dimension(data, names, axis, units):
@@ -651,23 +783,31 @@ def _wkb_array(items):
     return (wkb, schema), (data, offsets, present, buffers)
 
 
-def _query(engine, request, zones):
+def _query(source, request, zones):
     """Returns the table in Arrow structures, and what the engine says about it. Ctrl-C stops it."""
-    if threading.current_thread() is not threading.main_thread():
-        return _ask(engine, request, zones)
+    engine, blocks = source.engine, source.reader
+    is_served = blocks is not None and not blocks.is_shared
+    if not is_served and threading.current_thread() is not threading.main_thread():
+        return _ask(source, request, zones)
     answers, is_answered = [], threading.Lock()
 
     def work():
         # What the engine uses belongs to this thread, which may outlive an interrupted call.
         try:
-            answers.append(_ask(engine, request, zones))
+            answers.append(_ask(source, request, zones))
         except BaseException as error:
             answers.append(error)
         is_answered.release()
+        if is_served:
+            blocks.finish()
 
     is_answered.acquire()
     threading.Thread(target=work, name="skarve", daemon=True).start()
     try:
+        if is_served:
+            blocks.helpers = (request["threads"] or os.cpu_count() or 1) - 1 if blocks.open_again else 0
+            blocks.serve(lambda: answers)
+            blocks.wait()
         # Not Thread.join(): up to Python 3.12, an interrupt makes it take the thread for finished.
         while not answers:
             is_answered.acquire(timeout=0.1)
@@ -675,17 +815,21 @@ def _query(engine, request, zones):
         while not answers:
             with contextlib.suppress(KeyboardInterrupt):
                 engine.cancel()
+                if is_served:
+                    blocks.stop()
                 is_answered.acquire(timeout=0.02)
         if isinstance(answers[0], tuple):
             _release_arrow_pair(*answers[0][0])
+        if is_served:
+            blocks.wait()
         raise
     if isinstance(answers[0], BaseException):
         raise answers[0]
     return answers[0]
 
 
-def _ask(engine, request, zones):
-    given, held = (None, None), None
+def _ask(source, request, zones):
+    engine, given, held = source.engine, (None, None), None
     if zones.wkb is None:
         request["zones"] = zones.geojson
     elif hasattr(zones.wkb, "_export_to_c"):
@@ -721,7 +865,8 @@ def _ask(engine, request, zones):
             _release_arrow_pair(*given)
         del held
     if not response["ok"]:
-        raise EngineError(response["error"])
+        # What Python raised while it read the raster says more.
+        raise source.reader and source.reader.error or EngineError(response["error"])
     return table, response["result"]
 
 

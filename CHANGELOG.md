@@ -99,6 +99,16 @@ A test writes random files with GDAL and compares both readers: numbers, masks, 
 
 Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as Mollweide, could be taken for one in longitude and latitude, in builds with GDAL as well. And without GDAL, a coordinate system in WKT counted as WGS 84, a UTM zone or Web Mercator by its name alone, even if its numbers said something else.
 
+### 10. Rasters that Python reads
+
+`zonal_stats` works with whatever other Python packages can open. It asks them for the blocks that touch a zone, one after the other, and never needs the whole raster in memory.
+
+- **Files in other formats**, such as JPEG 2000, NetCDF, GRIB, VRT or TIFF with LERC compression, by their path, if rasterio is installed. Several threads read different blocks at the same time.
+- **xarray and dask**: a DataArray whose values are still in a file, or are computed when they are needed, does not have to be loaded before. Skarve reads GeoTIFF files that rioxarray opened itself: 10,000 small zones on 100 million pixels take 0.25 s instead of 1.6 s.
+- **NumPy arrays** are used where they are, instead of being copied and hashed: 0.08 s instead of 0.46 s for the same zones.
+- **Errors** while reading are raised as rasterio, xarray or dask raised them, and Ctrl-C stops the query.
+- **C interface**: `re_register_reader` takes a function that reads a block, for programs with rasters of their own.
+
 ## 0.4.0
 
 **Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).
