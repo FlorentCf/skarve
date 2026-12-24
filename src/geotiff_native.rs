@@ -3720,8 +3720,20 @@ impl WindowSource for NativeGeoTiff {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
         self.verify_local_unchanged()?;
+        self.scan_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
+    }
+
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
         let rows = self.layout.chunk_rows(tile_y);
         let started = Instant::now();
         let cache_limit = (16 << 20).min(max_bytes);

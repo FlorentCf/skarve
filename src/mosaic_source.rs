@@ -1193,137 +1193,19 @@ impl WindowSource for MosaicSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
-        let Some(raw_meta) = &self.raw_metadata else {
-            return Ok(None);
-        };
-        ensure!(
-            !bands.is_empty()
-                && bands.len() <= self.max_raw_read_band_cap
-                && bands.iter().all(|&b| b < raw_meta.bands.len()),
-            "band index out of range"
-        );
-        let gw = self.metadata.grid.width;
-        let gh = self.metadata.grid.height;
-        let x0 = tile_x
-            .checked_mul(MOSAIC_TILE_EDGE)
-            .context("mosaic tile_x overflow")?;
-        let y0 = tile_y
-            .checked_mul(MOSAIC_TILE_EDGE)
-            .context("mosaic tile_y overflow")?;
-        ensure!(
-            x0 < gw && y0 < gh,
-            "mosaic native tile ({tile_y}, {tile_x}) out of bounds"
-        );
-        let tw = MOSAIC_TILE_EDGE.min(gw - x0);
-        let th = MOSAIC_TILE_EDGE.min(gh - y0);
+        self.read_native_tile(false, tile_y, tile_x, bands, max_bytes, cancel, visitor)
+    }
 
-        match self.classify_virtual_tile(x0, y0, tw, th) {
-            TaskPlan::Empty => {
-                // Synthesize all-masked (mask = 0) zero-I/O static view with zero heap allocation!
-                let cells = tw * th;
-                let mask_slice = &ZERO_MASK_TILE[..cells];
-                let views: Vec<TypedBandView<'_>> = bands
-                    .iter()
-                    .map(|&bi| {
-                        let info = &raw_meta.bands[bi];
-                        let bw = info.scalar_type.byte_width();
-                        TypedBandView {
-                            samples_le: &ZERO_SAMPLE_TILE[..cells * bw],
-                            mask: Some(mask_slice),
-                            width: tw,
-                            height: th,
-                            scalar_type: info.scalar_type,
-                            pixel_stride_bytes: bw,
-                            band_offset_bytes: 0,
-                            nodata: info.nodata_f64_bits.map(f64::from_bits),
-                            scale: f64::from_bits(info.scale_f64_bits),
-                            offset: f64::from_bits(info.offset_f64_bits),
-                        }
-                    })
-                    .collect();
-                visitor(&views)?;
-                return Ok(Some(ReadMetrics::default()));
-            }
-            TaskPlan::SingleAligned {
-                shard_idx,
-                shard_ty,
-                shard_tx,
-                sub_y,
-                sub_x,
-            } => {
-                let mut delegated_ok = false;
-                let mut visitor_result: Result<()> = Ok(());
-                let metrics = self.shards[shard_idx].visit_native_tile(
-                    shard_ty,
-                    shard_tx,
-                    bands,
-                    max_bytes,
-                    cancel,
-                    &mut |phys_views| {
-                        if sub_x == 0 && sub_y == 0 {
-                            delegated_ok = true;
-                            visitor_result = visitor(phys_views);
-                            return Ok(());
-                        }
-                        let mut sub_views = Vec::with_capacity(phys_views.len());
-                        for pv in phys_views {
-                            let start_elem = sub_y * pv.width + sub_x;
-                            let end_elem = (sub_y + th - 1) * pv.width + (sub_x + tw);
-                            let byte_end = end_elem.saturating_mul(pv.pixel_stride_bytes);
-                            if byte_end > pv.samples_le.len()
-                                || pv.mask.is_some_and(|m| end_elem > m.len())
-                            {
-                                return Ok(());
-                            }
-                            sub_views.push(TypedBandView {
-                                samples_le: &pv.samples_le
-                                    [start_elem * pv.pixel_stride_bytes..byte_end],
-                                mask: pv.mask.map(|m| &m[start_elem..end_elem]),
-                                width: pv.width,
-                                height: th,
-                                ..*pv
-                            });
-                        }
-                        delegated_ok = true;
-                        visitor_result = visitor(&sub_views);
-                        Ok(())
-                    },
-                )?;
-                if let Some(m) = metrics {
-                    if delegated_ok {
-                        visitor_result?;
-                        return Ok(Some(m));
-                    }
-                }
-            }
-            TaskPlan::Composite => {}
-        }
-
-        let (raw, metrics) =
-            self.read_raw_selected_window_cancellable(x0, y0, tw, th, bands, max_bytes, cancel)?;
-        let views: Vec<TypedBandView<'_>> = bands
-            .iter()
-            .zip(&raw.bands)
-            .map(|(&bi, bw_win)| {
-                let info = &raw_meta.bands[bi];
-                let mask_slice = bw_win.mask.as_slice();
-                TypedBandView {
-                    samples_le: &bw_win.samples_le,
-                    mask: (!all_mask_nonzero(mask_slice)).then_some(mask_slice),
-                    width: tw,
-                    height: th,
-                    scalar_type: info.scalar_type,
-                    pixel_stride_bytes: info.scalar_type.byte_width(),
-                    band_offset_bytes: 0,
-                    nodata: info.nodata_f64_bits.map(f64::from_bits),
-                    scale: f64::from_bits(info.scale_f64_bits),
-                    offset: f64::from_bits(info.offset_f64_bits),
-                }
-            })
-            .collect();
-        visitor(&views)?;
-        Ok(Some(metrics))
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.read_native_tile(true, tile_y, tile_x, bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_tiles(
@@ -1772,6 +1654,150 @@ impl WindowSource for MosaicSource {
 }
 
 impl MosaicSource {
+    /// `scan` says whether the caller checks the shards itself. See `scan_native_tile`.
+    #[allow(clippy::too_many_arguments)]
+    fn read_native_tile(
+        &self,
+        scan: bool,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
+        let Some(raw_meta) = &self.raw_metadata else {
+            return Ok(None);
+        };
+        ensure!(
+            !bands.is_empty()
+                && bands.len() <= self.max_raw_read_band_cap
+                && bands.iter().all(|&b| b < raw_meta.bands.len()),
+            "band index out of range"
+        );
+        let gw = self.metadata.grid.width;
+        let gh = self.metadata.grid.height;
+        let x0 = tile_x
+            .checked_mul(MOSAIC_TILE_EDGE)
+            .context("mosaic tile_x overflow")?;
+        let y0 = tile_y
+            .checked_mul(MOSAIC_TILE_EDGE)
+            .context("mosaic tile_y overflow")?;
+        ensure!(
+            x0 < gw && y0 < gh,
+            "mosaic native tile ({tile_y}, {tile_x}) out of bounds"
+        );
+        let tw = MOSAIC_TILE_EDGE.min(gw - x0);
+        let th = MOSAIC_TILE_EDGE.min(gh - y0);
+
+        match self.classify_virtual_tile(x0, y0, tw, th) {
+            TaskPlan::Empty => {
+                // Synthesize all-masked (mask = 0) zero-I/O static view with zero heap allocation!
+                let cells = tw * th;
+                let mask_slice = &ZERO_MASK_TILE[..cells];
+                let views: Vec<TypedBandView<'_>> = bands
+                    .iter()
+                    .map(|&bi| {
+                        let info = &raw_meta.bands[bi];
+                        let bw = info.scalar_type.byte_width();
+                        TypedBandView {
+                            samples_le: &ZERO_SAMPLE_TILE[..cells * bw],
+                            mask: Some(mask_slice),
+                            width: tw,
+                            height: th,
+                            scalar_type: info.scalar_type,
+                            pixel_stride_bytes: bw,
+                            band_offset_bytes: 0,
+                            nodata: info.nodata_f64_bits.map(f64::from_bits),
+                            scale: f64::from_bits(info.scale_f64_bits),
+                            offset: f64::from_bits(info.offset_f64_bits),
+                        }
+                    })
+                    .collect();
+                visitor(&views)?;
+                return Ok(Some(ReadMetrics::default()));
+            }
+            TaskPlan::SingleAligned {
+                shard_idx,
+                shard_ty,
+                shard_tx,
+                sub_y,
+                sub_x,
+            } => {
+                let mut delegated_ok = false;
+                let mut visitor_result: Result<()> = Ok(());
+                let shard = &self.shards[shard_idx];
+                let mut each = |phys_views: &[TypedBandView<'_>]| -> Result<()> {
+                    if sub_x == 0 && sub_y == 0 {
+                        delegated_ok = true;
+                        visitor_result = visitor(phys_views);
+                        return Ok(());
+                    }
+                    let mut sub_views = Vec::with_capacity(phys_views.len());
+                    for pv in phys_views {
+                        let start_elem = sub_y * pv.width + sub_x;
+                        let end_elem = (sub_y + th - 1) * pv.width + (sub_x + tw);
+                        let byte_end = end_elem.saturating_mul(pv.pixel_stride_bytes);
+                        if byte_end > pv.samples_le.len()
+                            || pv.mask.is_some_and(|m| end_elem > m.len())
+                        {
+                            return Ok(());
+                        }
+                        sub_views.push(TypedBandView {
+                            samples_le: &pv.samples_le
+                                [start_elem * pv.pixel_stride_bytes..byte_end],
+                            mask: pv.mask.map(|m| &m[start_elem..end_elem]),
+                            width: pv.width,
+                            height: th,
+                            ..*pv
+                        });
+                    }
+                    delegated_ok = true;
+                    visitor_result = visitor(&sub_views);
+                    Ok(())
+                };
+                let metrics = if scan {
+                    shard.scan_native_tile(shard_ty, shard_tx, bands, max_bytes, cancel, &mut each)
+                } else {
+                    shard.visit_native_tile(shard_ty, shard_tx, bands, max_bytes, cancel, &mut each)
+                }?;
+                if let Some(m) = metrics {
+                    if delegated_ok {
+                        visitor_result?;
+                        return Ok(Some(m));
+                    }
+                }
+            }
+            TaskPlan::Composite => {}
+        }
+
+        let (raw, metrics) =
+            self.read_raw_selected_window_cancellable(x0, y0, tw, th, bands, max_bytes, cancel)?;
+        let views: Vec<TypedBandView<'_>> = bands
+            .iter()
+            .zip(&raw.bands)
+            .map(|(&bi, bw_win)| {
+                let info = &raw_meta.bands[bi];
+                let mask_slice = bw_win.mask.as_slice();
+                TypedBandView {
+                    samples_le: &bw_win.samples_le,
+                    mask: (!all_mask_nonzero(mask_slice)).then_some(mask_slice),
+                    width: tw,
+                    height: th,
+                    scalar_type: info.scalar_type,
+                    pixel_stride_bytes: info.scalar_type.byte_width(),
+                    band_offset_bytes: 0,
+                    nodata: info.nodata_f64_bits.map(f64::from_bits),
+                    scale: f64::from_bits(info.scale_f64_bits),
+                    offset: f64::from_bits(info.offset_f64_bits),
+                }
+            })
+            .collect();
+        visitor(&views)?;
+        Ok(Some(metrics))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn reduce_composite_task_wave(
         &self,

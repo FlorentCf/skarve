@@ -1,0 +1,343 @@
+//! Statistics of any number of zones, on all cores and in bounded memory.
+//!
+//! First every zone is read, checked, and placed on the raster. Then the zones are sorted along a
+//! curve through the raster, and workers take one group of neighbors after the other. A worker
+//! finds the pixels of its zones, sorts them by tile, and reads each tile once for all of them.
+//! A zone that reaches over several blocks of tiles is divided between workers.
+//!
+//! What a zone gets depends only on that zone and the raster. The tiles of a zone are always
+//! merged in the same order, so neither the number of threads nor the other zones change a digit.
+mod input;
+mod large;
+mod measure;
+mod pixels;
+pub(crate) mod request;
+mod statistics;
+mod survey;
+mod tiling;
+
+pub(crate) use input::{Offsets, WkbArray, Zones};
+pub(crate) use statistics::Statistic;
+
+use crate::{
+    aggregate::{Acc, Recipe},
+    geometry::Reprojector,
+    model::{Grid, check_cancel},
+    parallel,
+    source::{RawScalarType, SharedSource},
+};
+use anyhow::{Context, Result, ensure};
+use measure::{LIMITS, Limits};
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+
+/// Zones that an error message names.
+const NAMED_FAULTS: usize = 5;
+/// Distinct values of a band for which `frac` makes a column each.
+const MAX_CLASSES: usize = 1000;
+/// Values in all columns of `frac` together.
+const MAX_CLASS_VALUES: usize = 1 << 28;
+/// Memory a source may use to decode one tile.
+const TILE_BYTES: usize = 1 << 30;
+
+/// What to do with a zone whose area is not clear, or that cannot be placed on the raster.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Invalid {
+    /// Stop before any pixel is read, and name the zones.
+    #[default]
+    Error,
+    /// Leave all values of the zone empty.
+    Null,
+    /// Resolve outlines that cross themselves or each other. Anything else is still an error.
+    Repair,
+}
+
+pub(crate) struct Query<'a> {
+    pub source: &'a SharedSource,
+    pub zones: &'a dyn Zones,
+    /// CRS of the zones.
+    pub crs: &'a str,
+    /// Whether the zones may be moved to the CRS of the raster if they have another one.
+    pub reproject: bool,
+    pub bands: Vec<usize>,
+    /// Band that holds the weights.
+    pub weights: Option<usize>,
+    pub statistics: Vec<Statistic>,
+    pub invalid: Invalid,
+    pub threads: Option<usize>,
+    pub cancel: &'a AtomicBool,
+}
+
+/// The value of one statistic of one band for each zone.
+#[derive(Debug)]
+pub(crate) struct Column {
+    /// Position in [`Query::bands`].
+    pub band: usize,
+    /// Position in [`Query::statistics`].
+    pub statistic: usize,
+    /// The value of the pixels that this column is about, if it is about a class of pixels.
+    pub class: Option<f64>,
+    /// NaN marks a missing value.
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Table {
+    /// Number of zones, which is the length of each column.
+    pub zones: usize,
+    /// All statistics of the first band, then those of the next one.
+    pub columns: Vec<Column>,
+    /// Number of zones without values because they are not valid, and the reasons for the first.
+    pub invalid: usize,
+    pub faults: Vec<(usize, String)>,
+}
+
+pub(crate) fn run(query: &Query<'_>) -> Result<Table> {
+    run_with(query, LIMITS)
+}
+
+fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
+    let (source, meta) = (query.source, query.source.metadata());
+    check_cancel(query.cancel)?;
+    let mut read = query.bands.clone();
+    read.extend(query.weights);
+    ensure!(
+        !query.bands.is_empty() && read.iter().all(|&b| b < meta.bands.len()),
+        "the raster has {} bands, and a query needs one or more of them",
+        meta.bands.len()
+    );
+    ensure!(
+        !query.statistics.is_empty(),
+        "a query needs at least one statistic"
+    );
+    meta.grid.validate_planar()?;
+    let reprojector = Reprojector::new(query.crs, &meta.grid.crs)?;
+    ensure!(
+        reprojector.is_none() || query.reproject,
+        "the zones are in {}, but the raster is in {}; ask for reprojection to allow that",
+        query.crs,
+        meta.grid.crs
+    );
+    let (options, classes) = statistics::options(&query.statistics, query.weights)?;
+    let recipe = Recipe::with_classes(&options, classes);
+    let zones = query.zones.len();
+    let unknown = || AtomicU64::new(f64::NAN.to_bits());
+    let column = |statistic: &Statistic| {
+        let zones = if statistic.has_one_value() { zones } else { 0 };
+        (0..zones).map(|_| unknown()).collect()
+    };
+    let columns = (query.bands.iter()).flat_map(|_| query.statistics.iter().map(column));
+    let distinct = |band: &usize| match RawScalarType::from_gdal_name(&meta.bands[*band].data_type)
+        .map(|t| t.byte_width())
+    {
+        Ok(1) => 1 << 8,
+        Ok(2) => 1 << 16,
+        _ => u64::MAX,
+    };
+    let engine = Engine {
+        query,
+        limits,
+        grid: &meta.grid,
+        moves: reprojector.is_some(),
+        keeps_values: recipe.quantiles || recipe.weighted_quantiles,
+        distinct: query.bands.iter().map(distinct).max().unwrap_or(u64::MAX),
+        weights: options.weight_band,
+        recipe,
+        threads: parallel::effective_threads(query.threads),
+        columns: columns.collect(),
+        classes: Mutex::new(Classes {
+            values: vec![BTreeSet::new(); query.bands.len()],
+            entries: Vec::new(),
+        }),
+    };
+    source.verify_before_query()?;
+    let (mut invalid, mut faults) = (0, Vec::new());
+    for first in (0..zones).step_by(limits.zones) {
+        let survey = engine.survey(first, (zones - first).min(limits.zones))?;
+        engine.measure(&survey)?;
+        invalid += survey.invalid;
+        faults.extend(survey.faults);
+        faults.truncate(NAMED_FAULTS);
+    }
+    source.verify_immutable()?;
+    Ok(Table {
+        zones,
+        columns: engine.into_columns()?,
+        invalid,
+        faults,
+    })
+}
+
+struct Engine<'a> {
+    query: &'a Query<'a>,
+    limits: Limits,
+    grid: &'a Grid,
+    /// Whether the zones have to be reprojected.
+    moves: bool,
+    recipe: Arc<Recipe>,
+    /// Whether the statistics need all values of a zone, and how many different ones a band can
+    /// have.
+    keeps_values: bool,
+    distinct: u64,
+    weights: Option<usize>,
+    threads: usize,
+    /// One for each band and statistic. Those of a statistic with several values are empty.
+    columns: Vec<Vec<AtomicU64>>,
+    classes: Mutex<Classes>,
+}
+
+/// Share of the pixels in a zone that have one value.
+#[derive(Clone, Copy, Debug)]
+struct Class {
+    zone: usize,
+    /// Position in [`Query::bands`].
+    band: usize,
+    value: f64,
+    share: f64,
+}
+
+struct Classes {
+    /// The bits of all values, for each band.
+    values: Vec<BTreeSet<u64>>,
+    /// Those of a zone and band follow each other.
+    entries: Vec<Class>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine<'_> {
+    /// Write the values of a zone to the table. `states` belong to the bands from `band` on.
+    fn finish(
+        &self,
+        index: usize,
+        area: f64,
+        band: usize,
+        states: impl Iterator<Item = Acc>,
+        classes: &mut Vec<Class>,
+    ) -> Result<()> {
+        let statistics = &self.query.statistics;
+        let mut values = vec![f64::NAN; statistics.len()];
+        for (band, acc) in (band..).zip(states) {
+            let found = statistics::finish(acc, area, statistics, &mut values, self.query.cancel)
+                .with_context(|| format!("zone {index}"))?;
+            let columns = &self.columns[band * statistics.len()..][..statistics.len()];
+            for (column, value) in columns.iter().zip(&values) {
+                if let Some(place) = column.get(index) {
+                    place.store(value.to_bits(), Ordering::Relaxed);
+                }
+            }
+            if !statistics.contains(&Statistic::Fractions) {
+                continue;
+            }
+            ensure!(
+                found.len() <= MAX_CLASSES,
+                "{}",
+                self.too_many_classes(band)
+            );
+            let total: f64 = found.iter().map(|(_, area)| area).sum();
+            classes.extend(found.into_iter().map(|(value, area)| Class {
+                zone: index,
+                band,
+                value,
+                share: area / total,
+            }));
+        }
+        Ok(())
+    }
+
+    fn too_many_classes(&self, band: usize) -> String {
+        format!(
+            "band {} has more than {MAX_CLASSES} different values in the zones; \
+             frac makes a column for each and is meant for rasters of classes",
+            self.query.bands[band] + 1
+        )
+    }
+
+    /// Take over the classes that a worker has found.
+    fn keep(&self, found: &mut Vec<Class>) -> Result<()> {
+        if found.is_empty() {
+            return Ok(());
+        }
+        let all = &mut *lock(&self.classes);
+        for class in found.iter() {
+            let values = &mut all.values[class.band];
+            values.insert(class.value.to_bits());
+            ensure!(
+                values.len() <= MAX_CLASSES,
+                "{}",
+                self.too_many_classes(class.band)
+            );
+        }
+        all.entries.append(found);
+        Ok(())
+    }
+
+    fn into_columns(self) -> Result<Vec<Column>> {
+        let zones = self.query.zones.len();
+        let Classes { values, entries } = self
+            .classes
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let values: Vec<Vec<f64>> = values
+            .into_iter()
+            .map(|bits| {
+                let mut values: Vec<f64> = bits.into_iter().map(f64::from_bits).collect();
+                values.sort_by(f64::total_cmp);
+                values
+            })
+            .collect();
+        let count: usize = values.iter().map(Vec::len).sum();
+        ensure!(
+            count.saturating_mul(zones) <= MAX_CLASS_VALUES,
+            "frac needs {count} columns for {zones} zones, which is too much for one query"
+        );
+        let mut shares: Vec<Vec<Vec<f64>>> = (values.iter())
+            .map(|values| vec![vec![f64::NAN; zones]; values.len()])
+            .collect();
+        for found in entries.chunk_by(|a, b| (a.zone, a.band) == (b.zone, b.band)) {
+            let (zone, band) = (found[0].zone, found[0].band);
+            shares[band].iter_mut().for_each(|column| column[zone] = 0.);
+            for class in found {
+                let column = values[band].binary_search_by(|v| v.total_cmp(&class.value));
+                let column = column.ok().context("a class got lost")?;
+                shares[band][column][zone] = class.share;
+            }
+        }
+        let mut columns = Vec::with_capacity(self.columns.len() + count);
+        for (i, bits) in self.columns.into_iter().enumerate() {
+            let statistics = &self.query.statistics;
+            let (band, statistic) = (i / statistics.len(), i % statistics.len());
+            if statistics[statistic].has_one_value() {
+                let bits = bits.into_iter().map(AtomicU64::into_inner);
+                columns.push(Column {
+                    band,
+                    statistic,
+                    class: None,
+                    values: bits.map(f64::from_bits).collect(),
+                });
+                continue;
+            }
+            for (value, shares) in values[band].iter().zip(std::mem::take(&mut shares[band])) {
+                columns.push(Column {
+                    band,
+                    statistic,
+                    class: Some(*value),
+                    values: shares,
+                });
+            }
+        }
+        Ok(columns)
+    }
+}
+
+#[cfg(test)]
+mod tests;

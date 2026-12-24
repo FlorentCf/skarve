@@ -177,8 +177,14 @@ struct SchemaPrivateData {
     children_ptrs: Box<[*mut ArrowSchema]>,
 }
 
+/// Memory that an exported array refers to.
+enum Buffer {
+    Aligned(#[allow(dead_code)] AlignedBuffer),
+    Floats(#[allow(dead_code)] Vec<f64>),
+}
+
 struct ArrayPrivateData {
-    _owned_buffers: Vec<AlignedBuffer>,
+    _owned_buffers: Vec<Buffer>,
     #[allow(dead_code)]
     buffers_ptrs: Box<[*const c_void]>,
     children_ptrs: Box<[*mut ArrowArray]>,
@@ -304,6 +310,17 @@ fn build_array_node(
     null_count: usize,
     buffers_ptrs_vec: Vec<*const c_void>,
     owned_buffers: Vec<AlignedBuffer>,
+    children: Vec<ArrowArray>,
+) -> ArrowArray {
+    let buffers = owned_buffers.into_iter().map(Buffer::Aligned).collect();
+    build_array_node_from(length, null_count, buffers_ptrs_vec, buffers, children)
+}
+
+fn build_array_node_from(
+    length: usize,
+    null_count: usize,
+    buffers_ptrs_vec: Vec<*const c_void>,
+    owned_buffers: Vec<Buffer>,
     children: Vec<ArrowArray>,
 ) -> ArrowArray {
     let mut buffers_ptrs = buffers_ptrs_vec.into_boxed_slice();
@@ -579,6 +596,149 @@ fn build_nullable_f64_column(
     let arr = build_array_node(n, null_count, ptrs, owned, Vec::new());
     let sch = build_schema_node("g", name, ARROW_FLAG_NULLABLE, Vec::new())?;
     Ok((arr, sch))
+}
+
+/// Export columns of numbers as an Arrow struct array, without copying the numbers. NaN becomes a
+/// null, and stays in the buffer for callers that read it directly.
+///
+/// On an error, `out_array` and `out_schema` are left as they are.
+pub(crate) fn export_columns(
+    columns: Vec<(String, Vec<f64>)>,
+    rows: usize,
+    out_array: *mut ArrowArray,
+    out_schema: *mut ArrowSchema,
+) -> Result<()> {
+    ensure!(
+        !out_array.is_null() && !out_schema.is_null(),
+        "out_array and out_schema pointers must be non-null"
+    );
+    ensure!(
+        columns
+            .iter()
+            .all(|(name, values)| values.len() == rows && !name.contains('\0')),
+        "invalid column"
+    );
+    let mut arrays = Vec::with_capacity(columns.len());
+    let mut schemas = Vec::with_capacity(columns.len());
+    for (name, values) in columns {
+        schemas.push(build_schema_node(
+            "g",
+            &name,
+            ARROW_FLAG_NULLABLE,
+            Vec::new(),
+        )?);
+        let mut bitmap = AlignedBuffer::zeroed(rows.div_ceil(8));
+        let mut nulls = 0;
+        for (byte, values) in bitmap.as_mut_bytes().iter_mut().zip(values.chunks(8)) {
+            for (bit, value) in values.iter().enumerate() {
+                *byte |= u8::from(!value.is_nan()) << bit;
+                nulls += usize::from(value.is_nan());
+            }
+        }
+        let valid = if nulls > 0 {
+            bitmap.as_ptr()
+        } else {
+            ptr::null()
+        };
+        let data = if rows > 0 {
+            values.as_ptr().cast::<c_void>()
+        } else {
+            EMPTY_BLOCK_64.0.as_ptr().cast::<c_void>()
+        };
+        let buffers = vec![Buffer::Aligned(bitmap), Buffer::Floats(values)];
+        arrays.push(build_array_node_from(
+            rows,
+            nulls,
+            vec![valid, data],
+            buffers,
+            Vec::new(),
+        ));
+    }
+    let schema = build_schema_node("+s", "", 0, schemas)?;
+    let array = build_array_node(rows, 0, vec![ptr::null()], Vec::new(), arrays);
+    unsafe {
+        out_array.write(array);
+        out_schema.write(schema);
+    }
+    Ok(())
+}
+
+/// Look at an Arrow array of WKB geometries without copying it.
+///
+/// # Safety
+/// `array` and `schema` must point to valid Arrow C Data Interface structures that are not
+/// released or changed during `'a`.
+pub(crate) unsafe fn borrow_wkb_array<'a>(
+    array: *const ArrowArray,
+    schema: *const ArrowSchema,
+) -> Result<crate::zonal::WkbArray<'a>> {
+    use crate::zonal::{Offsets, WkbArray};
+    ensure!(
+        !array.is_null() && !schema.is_null(),
+        "ArrowArray and ArrowSchema pointers must be non-null"
+    );
+    let (arr, sch) = unsafe { (&*array, &*schema) };
+    ensure!(
+        arr.release.is_some() && sch.release.is_some() && !sch.format.is_null(),
+        "the Arrow array of zones was released"
+    );
+    let format = unsafe { CStr::from_ptr(sch.format) }.to_bytes();
+    ensure!(
+        matches!(format, b"z" | b"Z"),
+        "zones must be an Arrow array of type binary or large_binary, not {:?}",
+        String::from_utf8_lossy(format)
+    );
+    let length = usize::try_from(arr.length).context("negative Arrow array length")?;
+    let offset = usize::try_from(arr.offset).context("negative Arrow array offset")?;
+    let end = offset
+        .checked_add(length)
+        .context("Arrow offset overflow")?;
+    if length == 0 {
+        return WkbArray::new(&[], Offsets::Small(&[]), None);
+    }
+    ensure!(
+        arr.n_buffers == 3 && !arr.buffers.is_null(),
+        "an Arrow binary array has three buffers"
+    );
+    let [valid, offsets, data] = [0, 1, 2].map(|i| unsafe { *arr.buffers.add(i) });
+    ensure!(
+        !offsets.is_null(),
+        "the Arrow array of zones has no offsets"
+    );
+    let (offsets, bytes) = if format == b"z" {
+        ensure!(
+            offsets.cast::<i32>().is_aligned(),
+            "the offsets of the zones are not aligned"
+        );
+        let all =
+            unsafe { std::slice::from_raw_parts(offsets.cast::<i32>().add(offset), length + 1) };
+        (Offsets::Small(all), i64::from(all[length]))
+    } else {
+        ensure!(
+            offsets.cast::<i64>().is_aligned(),
+            "the offsets of the zones are not aligned"
+        );
+        let all =
+            unsafe { std::slice::from_raw_parts(offsets.cast::<i64>().add(offset), length + 1) };
+        (Offsets::Large(all), all[length])
+    };
+    let bytes = usize::try_from(bytes).context("negative offset of a zone")?;
+    ensure!(
+        bytes == 0 || !data.is_null(),
+        "the Arrow array of zones has no data"
+    );
+    let data = if bytes == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data.cast::<u8>(), bytes) }
+    };
+    let present = if arr.null_count == 0 || valid.is_null() {
+        None
+    } else {
+        let bits = unsafe { std::slice::from_raw_parts(valid.cast::<u8>(), end.div_ceil(8)) };
+        Some((bits, offset))
+    };
+    WkbArray::new(data, offsets, present)
 }
 
 /// Export a [`ColumnarBatchTable`] into caller-allocated [`ArrowArray`] and [`ArrowSchema`]

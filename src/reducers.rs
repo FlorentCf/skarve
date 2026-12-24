@@ -63,6 +63,47 @@ struct ExactMoments {
     mean: BigRational,
     m2: BigRational,
 }
+/// A requested fraction from 0 to 1. It counts as the shortest decimal number that gives it: `0.1`
+/// is a tenth, and not the slightly larger binary number.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probability {
+    pub value: f64,
+    /// Binary numbers just below and above the decimal one, or `value` itself if that is exact.
+    pub below: f64,
+    pub above: f64,
+}
+impl Probability {
+    pub const HALF: Self = Self {
+        value: 0.5,
+        below: 0.5,
+        above: 0.5,
+    };
+    pub fn new(value: f64) -> Self {
+        let mut p = Self {
+            value,
+            below: value,
+            above: value,
+        };
+        if p.exact() != rational(value) {
+            (p.below, p.above) = (value.next_down(), value.next_up());
+        }
+        p
+    }
+    fn exact(self) -> BigRational {
+        let text = format!("{:e}", self.value);
+        let (digits, exponent) = text.split_once('e').expect("the format has an exponent");
+        let (whole, decimals) = digits.split_once('.').unwrap_or((digits, ""));
+        let exponent: i32 = exponent.parse().expect("an exponent is a number");
+        let digits: BigInt = (format!("{whole}{decimals}").parse()).expect("digits are a number");
+        let shift = decimals.len() as i32 - exponent;
+        let scale = BigInt::from(10u8).pow(shift.unsigned_abs());
+        if shift > 0 {
+            BigRational::new(digits, scale)
+        } else {
+            BigRational::from_integer(digits * scale)
+        }
+    }
+}
 fn rational(x: f64) -> BigRational {
     BigRational::from_float(x).expect("finite central state")
 }
@@ -703,6 +744,9 @@ pub struct ReducerResult {
     pub weighted_median: Option<Option<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weighted_quantiles: Option<QuantileResult>,
+    /// Every distinct value in ascending order, with its area.
+    #[serde(skip)]
+    pub(crate) classes: Vec<(f64, f64)>,
 }
 
 /// Values in `(above, through]` that pruning reduced to a count.
@@ -1049,8 +1093,12 @@ impl Reducers {
 
     /// Fail closed if a quantile lies where pruning kept only a count. This does not rely on the
     /// code that decided what to prune.
-    fn certify_unweighted(&self, probabilities: &[f64], values: &[Option<f64>]) -> Result<()> {
-        for (&p, value) in probabilities.iter().zip(values) {
+    fn certify_unweighted(
+        &self,
+        probabilities: &[Probability],
+        values: &[Option<f64>],
+    ) -> Result<()> {
+        for (p, value) in probabilities.iter().map(|p| p.value).zip(values) {
             // Pruned blocks keep their extrema, so the overall minimum and maximum are exact.
             let Some(v) = value.filter(|_| p > 0. && p < 1.) else {
                 continue;
@@ -1148,7 +1196,7 @@ impl Reducers {
     }
     fn quantiles_exact(
         &self,
-        probabilities: &[f64],
+        probabilities: &[Probability],
         weighted: bool,
         cancel: &AtomicBool,
     ) -> Result<Vec<Option<f64>>> {
@@ -1175,10 +1223,7 @@ impl Reducers {
         if total.is_zero() {
             return Ok(vec![None; probabilities.len()]);
         }
-        let thresholds: Vec<_> = probabilities
-            .iter()
-            .map(|&p| BigRational::from_float(p).unwrap() * &total)
-            .collect();
+        let thresholds: Vec<_> = probabilities.iter().map(|p| p.exact() * &total).collect();
         let mut results = vec![None; probabilities.len()];
         let mut cumulative = BigRational::zero();
         for (n, sample) in self.samples.iter().enumerate() {
@@ -1203,7 +1248,7 @@ impl Reducers {
     }
     fn quantiles(
         &self,
-        probabilities: &[f64],
+        probabilities: &[Probability],
         weighted: bool,
         cancel: &AtomicBool,
     ) -> Result<Vec<Option<f64>>> {
@@ -1303,14 +1348,14 @@ impl Reducers {
         let mut thresh_lo = vec![0.0_f64; probabilities.len()];
         let mut thresh_hi = vec![0.0_f64; probabilities.len()];
         let mut need_scan = false;
-        for (i, &p) in probabilities.iter().enumerate() {
-            if p == 0. {
+        for (i, p) in probabilities.iter().enumerate() {
+            if p.value == 0. {
                 results[i] = Some(first_val);
-            } else if p == 1. {
+            } else if p.value == 1. {
                 results[i] = Some(last_val);
             } else {
-                let lo = mul_lo(p, total_lo);
-                let hi = mul_hi(p, total_hi);
+                let lo = mul_lo(p.below, total_lo);
+                let hi = mul_hi(p.above, total_hi);
                 if !lo.is_finite() || !hi.is_finite() {
                     return self.quantiles_exact(probabilities, weighted, cancel);
                 }
@@ -1344,10 +1389,18 @@ impl Reducers {
                 return self.quantiles_exact(probabilities, weighted, cancel);
             }
             for i in 0..probabilities.len() {
-                if results[i].is_some() {
+                if results[i].is_some() || cum_hi < thresh_lo[i] {
                     continue;
                 }
-                if first_possible[i].is_none() && cum_hi >= thresh_lo[i] {
+                // Whole pixels often add up to a threshold exactly. As long as nothing was
+                // rounded, one comparison settles that.
+                if total_lo == total_hi && cum_hi < thresh_hi[i] {
+                    if rational(cum_hi) >= probabilities[i].exact() * rational(total_hi) {
+                        results[i] = Some(sample.value);
+                    }
+                    continue;
+                }
+                if first_possible[i].is_none() {
                     first_possible[i] = Some(sample.value);
                 }
                 if first_certain[i].is_none() && cum_lo >= thresh_hi[i] {
@@ -1436,6 +1489,15 @@ impl Reducers {
             self.samples
                 .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
             check_cancel(cancel)?;
+            if self.recipe.classes {
+                let same = |a: &Sample, b: &Sample| a.value == b.value;
+                let area = |samples: &[Sample]| {
+                    let mut area = Sum::default();
+                    samples.iter().for_each(|s| area.add(s.coverage));
+                    (samples[0].value, area.value())
+                };
+                out.classes = self.samples.chunk_by(same).map(area).collect();
+            }
             for weighted in [false, true] {
                 let (median_name, quantile_name) = if weighted {
                     ("weighted_median", "weighted_quantiles")
@@ -1458,9 +1520,10 @@ impl Reducers {
                     None
                 };
                 if self.recipe.options.wants_new(median_name) && shared_median_index.is_none() {
-                    let v = self.quantiles(&[0.5], weighted, cancel)?[0];
+                    let half = [Probability::HALF];
+                    let v = self.quantiles(&half, weighted, cancel)?[0];
                     if !weighted {
-                        self.certify_unweighted(&[0.5], &[v])?;
+                        self.certify_unweighted(&half, &[v])?;
                     }
                     if weighted {
                         out.weighted_median = Some(v);
@@ -1469,18 +1532,13 @@ impl Reducers {
                     }
                 }
                 if self.recipe.options.wants_new(quantile_name) {
-                    let probabilities = self
-                        .recipe
-                        .options
-                        .quantiles
-                        .as_ref()
-                        .expect("validated quantiles");
+                    let probabilities = &self.recipe.probabilities;
                     let values = self.quantiles(probabilities, weighted, cancel)?;
                     if !weighted {
                         self.certify_unweighted(probabilities, &values)?;
                     }
                     let result = QuantileResult {
-                        probabilities: probabilities.clone(),
+                        probabilities: probabilities.iter().map(|p| p.value).collect(),
                         values,
                         method: "inverted_cdf",
                         weighting: if weighted {
@@ -1537,8 +1595,44 @@ mod quantile_interval_tests {
     }
 
     #[test]
+    fn a_probability_is_the_decimal_number_that_was_written() {
+        let text = |p: f64| Probability::new(p).exact().to_string();
+        let numbers = [0., 1., 0.5, 0.1, 0.999, 2.5e-7, 5e-324];
+        let small = format!("1/2{}", "0".repeat(323));
+        assert_eq!(
+            numbers.map(text),
+            ["0", "1", "1/2", "1/10", "999/1000", "1/4000000", &small]
+        );
+        let half = Probability::new(0.5);
+        assert_eq!((half.below, half.above), (0.5, 0.5));
+
+        // A tenth of some equal pixels, and so on.
+        let cancel = AtomicBool::new(false);
+        let probabilities: Vec<_> = (1..=9)
+            .map(|tenths| Probability::new(f64::from(tenths) / 10.))
+            .collect();
+        for repeat in [1_u32, 2, 1000, 30_000] {
+            let sample = |i: u32| Sample {
+                value: f64::from(i),
+                coverage: 1.,
+                weight: 0.25,
+            };
+            for weighted in [false, true] {
+                let r = make_reducers((1..=10 * repeat).map(sample).collect(), weighted);
+                let found = r.quantiles(&probabilities, weighted, &cancel).unwrap();
+                let first = |tenths: u32| Some(f64::from(tenths * repeat));
+                assert_eq!(found, (1..=9).map(first).collect::<Vec<_>>());
+                if repeat < 1000 {
+                    let exact = r.quantiles_exact(&probabilities, weighted, &cancel);
+                    assert_eq!(found, exact.unwrap());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn interval_quantiles_match_exact_rational_on_ties_subnormals_and_overflow() {
-        let probs = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let probs = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0].map(Probability::new);
         let cancel = AtomicBool::new(false);
 
         // 1. Exact tie and 1-ULP perturbation around 0.5

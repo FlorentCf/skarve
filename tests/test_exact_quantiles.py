@@ -27,9 +27,9 @@ def star(edge, radii):
 
 
 def inverted_cdf(values, probabilities):
-    """Smallest value whose cumulative count reaches p * n, with p as its exact binary value."""
+    """Smallest value whose cumulative count reaches p * n, with p as it is written."""
     ordered = np.sort(values, axis=None).astype(float)
-    ranks = (max(math.ceil(Fraction(p) * ordered.size), 1) for p in probabilities)
+    ranks = (max(math.ceil(Fraction(str(p)) * ordered.size), 1) for p in probabilities)
     return [float(ordered[rank - 1]) for rank in ranks]
 
 

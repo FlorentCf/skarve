@@ -1,4 +1,4 @@
-use crate::{coverage::Plan, model::*};
+use crate::{coverage::Plan, model::*, reducers::Probability};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -352,7 +352,7 @@ impl Options {
     }
 }
 /// What has to be computed, worked out once from [`Options`] and shared by all states of a query.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Recipe {
     pub options: Options,
     /// States can be merged if this is the same for both.
@@ -364,20 +364,27 @@ pub(crate) struct Recipe {
     pub weight_sum: bool,
     pub moments: bool,
     pub weighted_moments: bool,
-    /// Medians and quantiles by covered area.
+    /// Whether every value is kept with its area, for unweighted quantiles and for classes.
     pub quantiles: bool,
+    pub probabilities: Vec<Probability>,
+    /// Whether the area of every distinct value is wanted.
+    pub classes: bool,
     /// Medians and quantiles by covered area times weight.
     pub weighted_quantiles: bool,
     /// Nothing but what a stored summary holds: sum, area, count, minimum and maximum.
     pub simple: bool,
     /// Whether a state needs [`Reducers`](crate::reducers::Reducers).
-    extended: bool,
+    pub extended: bool,
 }
 impl Recipe {
     pub fn new(options: &Options) -> Arc<Self> {
+        Self::with_classes(options, false)
+    }
+    /// A recipe that also keeps the area of every distinct value if `classes` is set.
+    pub fn with_classes(options: &Options, classes: bool) -> Arc<Self> {
         let any = |names: &[&str]| names.iter().any(|name| options.wants_new(name));
         Arc::new(Self {
-            identity: options.reducer_identity(),
+            identity: format!("{classes} {}", options.reducer_identity()),
             sum: options.needs_sum(),
             min: options.needs_min(),
             max: options.needs_max(),
@@ -385,12 +392,21 @@ impl Recipe {
             weight_sum: options.needs_weight_sum(),
             moments: any(&["variance", "stddev"]),
             weighted_moments: any(&["weighted_variance", "weighted_stddev"]),
-            quantiles: options.needs_unweighted_quantiles(),
+            quantiles: classes || options.needs_unweighted_quantiles(),
+            probabilities: (options.quantiles.iter().flatten())
+                .map(|&p| Probability::new(p))
+                .collect(),
+            classes,
             weighted_quantiles: any(&["weighted_median", "weighted_quantiles"]),
-            simple: options.summaries_eligible(),
-            extended: options.has_new_reducers(),
+            simple: !classes && options.summaries_eligible(),
+            extended: classes || options.has_new_reducers(),
             options: options.clone(),
         })
+    }
+    /// The same recipe for another thread, so that the two need not wait for each other to count
+    /// the users.
+    pub fn copy(&self) -> Arc<Self> {
+        Arc::new(self.clone())
     }
     /// Whether states of the two can be merged.
     pub fn same_as(self: &Arc<Self>, other: &Arc<Self>) -> bool {

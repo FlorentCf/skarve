@@ -1,0 +1,99 @@
+//! A query as the bindings send it: options in JSON, and zones in JSON or in an Arrow array.
+use super::{Column, Invalid, Query, Statistic, Table, WkbArray, Zones};
+use crate::session::Session;
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    /// Id under which the raster was opened.
+    source: String,
+    /// CRS of the zones.
+    crs: String,
+    statistics: Vec<String>,
+    /// Counted from 1. If there are none, all bands of the raster.
+    #[serde(default)]
+    bands: Vec<usize>,
+    /// Band that holds the weights, counted from 1.
+    #[serde(default)]
+    weights: Option<usize>,
+    #[serde(default)]
+    reproject: bool,
+    #[serde(default)]
+    invalid: Invalid,
+    #[serde(default)]
+    threads: Option<usize>,
+    /// GeoJSON geometries, unless the zones are passed as an Arrow array.
+    #[serde(default)]
+    zones: Option<Vec<Value>>,
+}
+
+/// Run a query. Returns the name of each column with the table.
+pub(crate) fn run(
+    session: &Session,
+    request: Value,
+    zones: Option<WkbArray<'_>>,
+    cancel: &AtomicBool,
+) -> Result<(Vec<String>, Table)> {
+    let request: Request = serde_json::from_value(request).context("invalid request")?;
+    let source = session.reader(&request.source)?;
+    let count = source.metadata().bands.len();
+    let from_one = |band: usize| {
+        ensure!(
+            (1..=count).contains(&band),
+            "there is no band {band}; the raster has bands 1 to {count}"
+        );
+        Ok(band - 1)
+    };
+    let bands: Vec<usize> = if request.bands.is_empty() {
+        (0..count).collect()
+    } else {
+        let bands = request.bands.iter().map(|&band| from_one(band));
+        bands.collect::<Result<_>>()?
+    };
+    for (i, name) in request.statistics.iter().enumerate() {
+        ensure!(
+            !request.statistics[..i].contains(name),
+            "{name} was asked for twice"
+        );
+    }
+    for (i, band) in bands.iter().enumerate() {
+        ensure!(
+            !bands[..i].contains(band),
+            "band {} was asked for twice",
+            band + 1
+        );
+    }
+    let zones: &dyn Zones = match (&zones, &request.zones) {
+        (Some(zones), None) => zones,
+        (None, Some(zones)) => zones,
+        _ => anyhow::bail!("a query needs zones, either as an Arrow array or in the request"),
+    };
+    let statistics = request.statistics.iter().map(|name| Statistic::parse(name));
+    let table = super::run(&Query {
+        source,
+        zones,
+        crs: &request.crs,
+        reproject: request.reproject,
+        bands: bands.clone(),
+        weights: request.weights.map(from_one).transpose()?,
+        statistics: statistics.collect::<Result<_>>()?,
+        invalid: request.invalid,
+        threads: request.threads,
+        cancel,
+    })?;
+    let name = |column: &Column| {
+        let mut name = request.statistics[column.statistic].clone();
+        if bands.len() > 1 {
+            name = format!("band_{}_{name}", bands[column.band] + 1);
+        }
+        match column.class {
+            Some(value) => format!("{name}_{value}"),
+            None => name,
+        }
+    };
+    Ok((table.columns.iter().map(name).collect(), table))
+}

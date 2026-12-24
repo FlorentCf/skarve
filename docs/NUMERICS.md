@@ -52,9 +52,8 @@ sum, support and mean.
 
 ## Quantiles
 
-The requested fraction counts with its exact binary value. `0.1` is slightly more
-than a tenth, so it selects the second of 10 equal pixels. NumPy's `inverted_cdf`
-method rounds before it selects, and returns the first.
+The requested fraction counts as the decimal number you write. `0.1` is a tenth,
+so it selects the first of 10 equal pixels, like NumPy's `inverted_cdf` method.
 
 `carve` takes unweighted medians and quantiles of any number of pixels. It counts
 the values that are certainly too low or too high, and reads undecided tiles again

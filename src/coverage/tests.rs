@@ -2,28 +2,28 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// SplitMix64.
-struct Random(u64);
+pub(crate) struct Random(pub u64);
 
 impl Random {
-    fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     }
-    fn float(&mut self, from: f64, to: f64) -> f64 {
+    pub fn float(&mut self, from: f64, to: f64) -> f64 {
         from + (to - from) * ((self.next() >> 11) as f64 / (1_u64 << 53) as f64)
     }
-    fn int(&mut self, from: i64, to: i64) -> i64 {
+    pub fn int(&mut self, from: i64, to: i64) -> i64 {
         from + (self.next() % (to - from + 1) as u64) as i64
     }
-    fn pick(&mut self, values: &[f64]) -> f64 {
+    pub fn pick(&mut self, values: &[f64]) -> f64 {
         values[self.next() as usize % values.len()]
     }
 }
 
-type Points = Vec<Coord<f64>>;
+pub(crate) type Points = Vec<Coord<f64>>;
 
 fn closed(points: &[(f64, f64)]) -> Points {
     let first = points.first();
@@ -46,7 +46,7 @@ fn star(r: &mut Random, (x, y): (f64, f64), near: f64, far: f64, corners: i64) -
 }
 
 /// Rings of a random zone in pixels, with their part and whether they are holes.
-fn random_rings(r: &mut Random, width: f64, height: f64) -> Vec<(u32, bool, Points)> {
+pub(crate) fn random_rings(r: &mut Random, width: f64, height: f64) -> Vec<(u32, bool, Points)> {
     let center = (r.float(-3., width + 3.), r.float(-3., height + 3.));
     let (x, y) = (center.0.floor(), center.1.floor());
     let one = |ring| vec![(0, false, ring)];
@@ -120,7 +120,7 @@ fn random_rings(r: &mut Random, width: f64, height: f64) -> Vec<(u32, bool, Poin
     }
 }
 
-fn random_grid(r: &mut Random) -> Grid {
+pub(crate) fn random_grid(r: &mut Random) -> Grid {
     let x = r.pick(&[1., 0.1, 10., 30., 1. / 3600., 0.25, 463.312_716_5]);
     let mut y = -r.pick(&[x, x, x, 1., 0.1, 10.]);
     let (x0, y0) = (
@@ -208,8 +208,7 @@ fn fast_coverage_agrees_with_exact_coverage() {
         }
         assert!(parts.keys().eq(fast.keys()), "zone {number}");
         for (key, part) in &parts {
-            let difference = (part - fast[key]).abs();
-            assert!(difference <= 4e-16, "zone {number}: {difference:e}");
+            assert_eq!(*part, fast[key], "zone {number}");
         }
         if zone.exact {
             exact += 1;

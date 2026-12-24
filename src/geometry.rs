@@ -238,6 +238,11 @@ impl Reprojector {
         if let Err(fault) = self.checker.check(shape, cancel)? {
             bail!("invalid polygon: {fault}");
         }
+        self.move_corners(shape, cancel)
+    }
+
+    /// Like [`apply`](Self::apply), for a zone that was checked before.
+    pub fn move_corners(&mut self, shape: &mut Shape, cancel: &AtomicBool) -> Result<()> {
         let (mut xs, mut ys) = (Vec::new(), Vec::new());
         for points in shape.points.chunks_mut(TRANSFORM_CHUNK) {
             check_cancel(cancel)?;

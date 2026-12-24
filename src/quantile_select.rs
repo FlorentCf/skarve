@@ -7,6 +7,7 @@
 //! the final selection in [`Reducers`] still sees exact ranks.
 use crate::{
     aggregate::Acc,
+    coverage::{Cell, Span},
     model::check_cancel,
     reducers::Reducers,
     source::{NativeTileTask, ReadMetrics, WindowSource},
@@ -345,22 +346,28 @@ impl Selection {
     }
 
     /// Record what one tile holds for this band.
-    fn observe(&mut self, tile: usize, task: &NativeTileTask, band: &TileBand<'_>) -> Result<()> {
+    fn observe(
+        &mut self,
+        tile: usize,
+        spans: &[Span],
+        cells: &[Cell],
+        band: &TileBand<'_>,
+    ) -> Result<()> {
         let mut extent = Extent::default();
         if self.surveying {
             let everything = &mut self.ranges[0];
-            band.each_pixel(task, |value| {
+            band.each_pixel(spans, |value| {
                 let key = key_of(value);
                 extent.add(key, 1);
                 everything.counts[(key >> everything.shift) as usize] += 1;
                 self.found.add(key, 1);
             });
-            band.each_cell(task, |value, fraction| {
+            band.each_cell(cells, |value, fraction| {
                 self.fixed.push((key_of(value), fraction))
             });
             self.tiles[tile] = extent;
         } else {
-            band.each_pixel(task, |value| {
+            band.each_pixel(spans, |value| {
                 extent.count += 1;
                 self.add(key_of(value), 1);
             });
@@ -385,6 +392,55 @@ impl Selection {
                 self.found.add(key, count);
             }
             _ => self.gaps[i].add(key, count),
+        }
+    }
+
+    /// A selection that takes some tiles of the current pass off this one. `workers` of them share
+    /// the memory for distinct values.
+    fn fork(&self, workers: usize) -> Self {
+        let empty = |range: &Range| Range {
+            counts: vec![0; range.counts.len()],
+            ..*range
+        };
+        Self {
+            targets: Vec::new(),
+            fixed: Vec::new(),
+            tiles: self.tiles.clone(),
+            unread: self.unread.clone(),
+            ranges: self.ranges.iter().map(empty).collect(),
+            gaps: vec![Extent::default(); self.gaps.len()],
+            found: Distinct {
+                entries: Vec::new(),
+                limit: (self.found.limit / workers).max(LIMITS.distinct),
+                full: self.found.full,
+            },
+            ..*self
+        }
+    }
+
+    /// Take over what a fork has found.
+    fn absorb(&mut self, fork: Self) {
+        for (tile, unread) in self.unread.iter_mut().enumerate() {
+            if *unread && !fork.unread[tile] {
+                *unread = false;
+                self.tiles[tile] = fork.tiles[tile];
+            }
+        }
+        self.fixed.extend(fork.fixed);
+        for (range, more) in self.ranges.iter_mut().zip(fork.ranges) {
+            for (count, more) in range.counts.iter_mut().zip(more.counts) {
+                *count += more;
+            }
+        }
+        for (gap, more) in self.gaps.iter_mut().zip(&fork.gaps) {
+            gap.merge(more);
+        }
+        if fork.found.full {
+            self.found.full = true;
+            self.found.entries = Vec::new();
+        }
+        for (key, count) in fork.found.entries {
+            self.found.add(key, count);
         }
     }
 
@@ -700,14 +756,14 @@ impl TileBand<'_> {
         }
     }
 
-    /// Visit the valid whole pixels of a task.
-    fn each_pixel(&self, task: &NativeTileTask, each: impl FnMut(f64)) {
+    /// Visit the valid ones of some whole pixels.
+    fn each_pixel(&self, spans: &[Span], each: impl FnMut(f64)) {
         fn visit(
-            task: &NativeTileTask,
+            spans: &[Span],
             sample: impl Fn(usize, usize) -> (f64, bool),
             mut each: impl FnMut(f64),
         ) {
-            for span in &task.spans {
+            for span in spans {
                 for col in span.start..span.end {
                     let (value, valid) = sample(span.row, col);
                     if valid {
@@ -718,14 +774,14 @@ impl TileBand<'_> {
         }
         // One loop per kind, so the choice is not repeated for every pixel.
         match *self {
-            Self::Native(view) => visit(task, |row, col| view.sample_normalized(row, col), each),
-            Self::Window { .. } => visit(task, |row, col| self.sample(row, col), each),
+            Self::Native(view) => visit(spans, |row, col| view.sample_normalized(row, col), each),
+            Self::Window { .. } => visit(spans, |row, col| self.sample(row, col), each),
         }
     }
 
-    /// Visit the value and covered fraction of the valid partly covered cells of a task.
-    fn each_cell(&self, task: &NativeTileTask, mut each: impl FnMut(f64, f64)) {
-        for cell in task.cells.iter().filter(|c| c.fraction > 0.0) {
+    /// Visit the value and covered fraction of the valid ones of some partly covered pixels.
+    fn each_cell(&self, cells: &[Cell], mut each: impl FnMut(f64, f64)) {
+        for cell in cells.iter().filter(|c| c.fraction > 0.0) {
             let (value, valid) = self.sample(cell.row, cell.col);
             if valid {
                 each(value, cell.fraction);
@@ -754,7 +810,9 @@ pub(crate) fn run<T: Borrow<NativeTileTask>>(
                 .copied()
                 .filter(|&i| selections[i].needs(ti))
                 .collect();
-            let visit = |i: usize, band: TileBand<'_>| selections[i].observe(ti, task, &band);
+            let visit = |i: usize, band: TileBand<'_>| {
+                selections[i].observe(ti, &task.spans, &task.cells, &band)
+            };
             read_tile(
                 source, task, bands, &wanted, max_bytes, cancel, &mut reads, visit,
             )?;
@@ -768,6 +826,81 @@ pub(crate) fn run<T: Borrow<NativeTileTask>>(
         open = undecided;
     }
     Ok(reads)
+}
+
+/// The tiles of a zone, for several threads to read.
+pub(crate) trait Tiles: Sync {
+    fn len(&self) -> usize;
+    /// The whole and the partly covered pixels of the zone in a tile.
+    fn pixels(&self, tile: usize) -> (&[Span], &[Cell]);
+    /// Read some bands of a tile. `visit` gets each with its position in `bands`.
+    fn read(
+        &self,
+        tile: usize,
+        bands: &[usize],
+        visit: &mut dyn FnMut(usize, &TypedBandView<'_>) -> Result<()>,
+    ) -> Result<()>;
+}
+
+/// Most memory for the counts of all threads in [`run_parallel`].
+const FORK_BYTES: usize = 1 << 30;
+
+/// Like [`run`], on several threads. There is one selection for each band.
+pub(crate) fn run_parallel(
+    tiles: &impl Tiles,
+    selections: &mut [Selection],
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let mut open: Vec<usize> = (0..selections.len()).collect();
+    while !open.is_empty() {
+        let needed: Vec<usize> = (0..tiles.len())
+            .filter(|&tile| open.iter().any(|&i| selections[i].needs(tile)))
+            .collect();
+        let shared = &*selections;
+        let buckets = |i: &usize| {
+            shared[*i]
+                .ranges
+                .iter()
+                .map(|r| r.counts.len())
+                .sum::<usize>()
+        };
+        let counts: usize = open.iter().map(buckets).sum();
+        let threads = threads.min(FORK_BYTES / (8 * counts).max(1)).max(1);
+        let forks = crate::parallel::collect_with(
+            threads,
+            needed.len(),
+            cancel,
+            || {
+                Ok(open
+                    .iter()
+                    .map(|&i| shared[i].fork(threads))
+                    .collect::<Vec<_>>())
+            },
+            |forks, i| {
+                let tile = needed[i];
+                let (spans, cells) = tiles.pixels(tile);
+                let wanted: Vec<usize> = (0..open.len())
+                    .filter(|&position| shared[open[position]].needs(tile))
+                    .collect();
+                let bands: Vec<usize> = wanted.iter().map(|&position| open[position]).collect();
+                tiles.read(tile, &bands, &mut |i, view| {
+                    forks[wanted[i]].observe(tile, spans, cells, &TileBand::Native(view))
+                })
+            },
+        )?;
+        for (position, fork) in forks.into_iter().flat_map(|f| f.into_iter().enumerate()) {
+            selections[open[position]].absorb(fork);
+        }
+        let mut undecided = Vec::with_capacity(open.len());
+        for i in open {
+            if !selections[i].end_pass()? {
+                undecided.push(i);
+            }
+        }
+        open = undecided;
+    }
+    Ok(())
 }
 
 /// What one band holds in a set of tiles.
@@ -806,9 +939,9 @@ pub(crate) fn survey(
                 cancel,
             )?;
             let mut extent = Extent::default();
-            band.each_pixel(task, |value| extent.add(key_of(value), 1));
+            band.each_pixel(&task.spans, |value| extent.add(key_of(value), 1));
             surveys[i].tiles.push(extent);
-            band.each_cell(task, |value, fraction| {
+            band.each_cell(&task.cells, |value, fraction| {
                 surveys[i].cells.push((value, fraction))
             });
             Ok(())
@@ -894,6 +1027,7 @@ mod tests {
         aggregate::{Options, Recipe},
         coverage::{Cell, Span},
     };
+    use num_bigint::BigInt;
     use num_rational::BigRational;
     use num_traits::Zero;
 
@@ -993,9 +1127,18 @@ mod tests {
             }
         }
 
-        /// The smallest value whose cumulative mass reaches `p` times the total, in exact arithmetic.
+        /// The smallest value whose cumulative mass reaches `p` times the total, in exact arithmetic
+        /// and with `p` as the decimal number that is written.
         fn expected(&self) -> Vec<Option<f64>> {
             let exact = |x: f64| BigRational::from_float(x).unwrap();
+            let decimal = |p: f64| {
+                let text = p.to_string();
+                let decimals = text
+                    .split_once('.')
+                    .map_or(0, |(_, decimals)| decimals.len());
+                let digits: BigInt = text.replace('.', "").parse().unwrap();
+                BigRational::new(digits, BigInt::from(10).pow(decimals as u32))
+            };
             let mut masses: Vec<(f64, f64)> = self.cells.clone();
             masses.extend(self.tiles.iter().flatten().map(|&v| (v, 1.0)));
             for m in &mut masses {
@@ -1008,7 +1151,7 @@ mod tests {
             self.probabilities
                 .iter()
                 .map(|&p| {
-                    let rank = exact(p) * &total;
+                    let rank = decimal(p) * &total;
                     let mut cumulative = BigRational::zero();
                     masses
                         .iter()
@@ -1063,7 +1206,11 @@ mod tests {
             (task, values)
         }
 
-        fn run(&self, mut selection: Selection) -> Result<Vec<Option<f64>>> {
+        fn run(&self, selection: Selection) -> Result<Vec<Option<f64>>> {
+            self.run_with(0, selection)
+        }
+
+        fn run_with(&self, workers: usize, mut selection: Selection) -> Result<Vec<Option<f64>>> {
             let options = Options {
                 statistics: Some(vec!["quantiles".into()]),
                 quantiles: Some(self.probabilities.clone()),
@@ -1076,6 +1223,7 @@ mod tests {
                 }
             }
             loop {
+                let mut forks: Vec<_> = (0..workers).map(|_| selection.fork(workers)).collect();
                 for (i, tile) in self.tiles.iter().enumerate() {
                     if selection.needs(i) {
                         let (task, values) = self.task(i, tile);
@@ -1084,9 +1232,15 @@ mod tests {
                             valid: &vec![true; values.len()],
                             width: values.len(),
                         };
-                        selection.observe(i, &task, &band)?;
+                        // Without forks the selection does all itself.
+                        let worker = match workers {
+                            0 => &mut selection,
+                            _ => &mut forks[i % workers],
+                        };
+                        worker.observe(i, &task.spans, &task.cells, &band)?;
                     }
                 }
+                forks.into_iter().for_each(|fork| selection.absorb(fork));
                 if selection.end_pass()? {
                     break;
                 }
@@ -1136,9 +1290,12 @@ mod tests {
         let mut random = Random(1);
         for i in 0..1500 {
             let case = Case::random(&mut random);
-            let selection =
-                Selection::survey_with(&case.probabilities, case.tiles.len(), case.limits);
-            assert_eq!(case.run(selection).unwrap(), case.expected(), "case {i}");
+            for workers in [0, 1, 3] {
+                let selection =
+                    Selection::survey_with(&case.probabilities, case.tiles.len(), case.limits);
+                let found = case.run_with(workers, selection).unwrap();
+                assert_eq!(found, case.expected(), "case {i}, {workers} workers");
+            }
         }
     }
 

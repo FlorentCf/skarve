@@ -10,8 +10,8 @@ use rayon::prelude::*;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -131,10 +131,150 @@ where
     Ok(out)
 }
 
+/// Let workers take tasks in the order of their index. Every worker makes its own tools with
+/// `prepare`, and turns them into a result with `finish` when no tasks are left.
+fn take_turns<W, R: Send>(
+    threads: usize,
+    count: usize,
+    cancel: &AtomicBool,
+    prepare: impl Fn() -> Result<W> + Sync,
+    run: impl Fn(&mut W, usize) -> Result<()> + Sync,
+    finish: impl Fn(W) -> R + Sync,
+) -> Result<Vec<R>> {
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    // The failure of the first task, so that a message does not depend on the threads.
+    let failure: Mutex<Option<(usize, anyhow::Error)>> = Mutex::new(None);
+    let work = || {
+        let mut tools = None;
+        while !failed.load(Ordering::Relaxed) {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= count {
+                break;
+            }
+            let result = check_cancel(cancel).and_then(|()| {
+                if tools.is_none() {
+                    tools = Some(prepare()?);
+                }
+                run(tools.as_mut().expect("tools were prepared"), index)
+            });
+            if let Err(error) = result {
+                failed.store(true, Ordering::Relaxed);
+                let mut first = failure.lock().unwrap_or_else(PoisonError::into_inner);
+                if first.as_ref().is_none_or(|(i, _)| index < *i) {
+                    *first = Some((index, error));
+                }
+            }
+        }
+        tools.map(&finish)
+    };
+    let workers = threads.min(count).clamp(1, MAX_THREADS);
+    let done = if workers == 1 {
+        vec![work()]
+    } else {
+        pool_for(workers)?.broadcast(|_| work())
+    };
+    check_cancel(cancel)?;
+    match failure.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        Some((_, error)) => Err(error),
+        None => Ok(done.into_iter().flatten().collect()),
+    }
+}
+
+/// Like [`map_indexed`], for tasks that share expensive tools. Every worker makes its own with
+/// `prepare`, and then takes one task after the other in the order of their index.
+pub(crate) fn map_with<W, T: Send>(
+    threads: usize,
+    count: usize,
+    cancel: &AtomicBool,
+    prepare: impl Fn() -> Result<W> + Sync,
+    run: impl Fn(&mut W, usize) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    let parts = take_turns(
+        threads,
+        count,
+        cancel,
+        || Ok((prepare()?, Vec::new())),
+        |(tools, done), index| {
+            done.push((index, run(tools, index)?));
+            Ok(())
+        },
+        |(_, done)| done,
+    )?;
+    let mut done: Vec<(usize, T)> = parts.into_iter().flatten().collect();
+    done.sort_unstable_by_key(|(index, _)| *index);
+    anyhow::ensure!(done.len() == count, "a worker task was skipped");
+    Ok(done.into_iter().map(|(_, result)| result).collect())
+}
+
+/// Like [`map_with`], for workers that collect their results in their tools. Which worker does
+/// which task is up to chance.
+pub(crate) fn collect_with<W: Send>(
+    threads: usize,
+    count: usize,
+    cancel: &AtomicBool,
+    prepare: impl Fn() -> Result<W> + Sync,
+    run: impl Fn(&mut W, usize) -> Result<()> + Sync,
+) -> Result<Vec<W>> {
+    take_turns(threads, count, cancel, prepare, run, |tools| tools)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{thread::sleep, time::Duration};
+
+    #[test]
+    fn workers_keep_their_tools_and_results_keep_their_order() {
+        let made = AtomicUsize::new(0);
+        let results = map_with(
+            4,
+            100,
+            &AtomicBool::new(false),
+            || Ok(made.fetch_add(1, Ordering::Relaxed)),
+            |_, index| {
+                sleep(Duration::from_micros(200));
+                Ok(index)
+            },
+        );
+        assert_eq!(results.unwrap(), (0..100).collect::<Vec<_>>());
+        assert!(made.into_inner() <= 4);
+
+        let parts = collect_with(
+            4,
+            100,
+            &AtomicBool::new(false),
+            || Ok(Vec::new()),
+            |tools, index| {
+                tools.push(index);
+                Ok(())
+            },
+        );
+        let mut all: Vec<usize> = parts.unwrap().into_iter().flatten().collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..100).collect::<Vec<_>>());
+
+        let failure = map_with(
+            4,
+            100,
+            &AtomicBool::new(false),
+            || Ok(()),
+            |(), index| {
+                anyhow::ensure!(index < 50, "task {index} failed");
+                Ok(index)
+            },
+        );
+        assert_eq!(failure.unwrap_err().to_string(), "task 50 failed");
+
+        let cancelled = map_with(
+            4,
+            9,
+            &AtomicBool::new(true),
+            || Ok(()),
+            |(), index| Ok(index),
+        );
+        assert!(cancelled.unwrap_err().to_string().contains("cancel"));
+    }
 
     #[test]
     fn a_failure_is_reported_with_its_cause() {

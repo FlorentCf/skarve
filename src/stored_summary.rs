@@ -1806,7 +1806,10 @@ pub(crate) fn measure_order_stats(
         }
         let thresholds: Vec<(f64, f64)> = interior_probs
             .iter()
-            .map(|&p| (mul_lo(p, total_lo), mul_hi(p, total_hi)))
+            .map(|&p| {
+                let p = crate::reducers::Probability::new(p);
+                (mul_lo(p.below, total_lo), mul_hi(p.above, total_hi))
+            })
             .collect();
 
         let mut active = std::mem::take(&mut band_boxes[bi]);

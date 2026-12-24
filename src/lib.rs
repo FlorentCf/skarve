@@ -55,6 +55,7 @@ pub mod streaming;
 pub mod tile_cache;
 pub(crate) mod typed_reduce;
 pub mod zarr_native;
+mod zonal;
 
 use std::{
     ffi::{CStr, CString, c_char},
@@ -244,6 +245,66 @@ pub unsafe extern "C" fn re_cleave_arrow_wkb(
             let rows = table.len();
             arrow_abi::export_table_to_arrow(table, out_array, out_schema)?;
             Ok(serde_json::json!({"rows": rows, "info": info}))
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Compute statistics of many zones at once. `request_json` holds the options, and also the zones
+/// if `zones_array` and `zones_schema` are null. The result is an Arrow struct array with one row
+/// per zone and one column of numbers per band and statistic. Returns a JSON envelope that must be
+/// freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `request_json` a valid NUL-terminated UTF-8
+/// string. `zones_array` and `zones_schema` must be null, or point to a valid Arrow array of type
+/// binary or large_binary that does not change during the call. `out_array` and `out_schema` must
+/// point to writable structures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_zonal_stats(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    zones_array: *const arrow_abi::ArrowArray,
+    zones_schema: *const arrow_abi::ArrowSchema,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(
+                !handle.is_null() && !request_json.is_null(),
+                "null handle or request"
+            );
+            anyhow::ensure!(
+                zones_array.is_null() == zones_schema.is_null(),
+                "zones_array and zones_schema must both be null or both be non-null"
+            );
+            let h = unsafe { &*handle };
+            let session = h
+                .session
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+            h.cancel.store(false, Ordering::Relaxed);
+            let request =
+                serde_json::from_slice(unsafe { CStr::from_ptr(request_json) }.to_bytes())?;
+            let zones = if zones_array.is_null() {
+                None
+            } else {
+                Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
+            };
+            let (names, table) = zonal::request::run(&session, request, zones, &h.cancel)?;
+            let values = table.columns.into_iter().map(|column| column.values);
+            let columns = names.into_iter().zip(values).collect();
+            arrow_abi::export_columns(columns, table.zones, out_array, out_schema)?;
+            Ok(serde_json::json!({
+                "rows": table.zones, "invalid": table.invalid, "faults": table.faults,
+            }))
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
     let envelope = match result {

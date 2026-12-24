@@ -1432,8 +1432,22 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
         self.verify_immutable()?;
+        let metrics = self.scan_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)?;
+        self.verify_immutable()?;
+        Ok(metrics)
+    }
+
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
         ensure!(
             !bands.is_empty() && bands.len() <= 64 && bands.iter().all(|&b| b < self.bands.len()),
             "band index out of range"
@@ -1466,7 +1480,6 @@ impl WindowSource for MemoryRasterSource {
         }
         let prep_ms = started.elapsed().as_secs_f64() * 1000.0;
         visitor(&views)?;
-        self.verify_immutable()?;
         Ok(Some(ReadMetrics {
             read_decode_ms: prep_ms,
             normalization_ms: 0.0,

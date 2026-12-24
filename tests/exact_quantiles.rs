@@ -64,14 +64,10 @@ fn band_f32(values: &[f32]) -> MemoryBandInput {
     MemoryBandInput::new(RawScalarType::Float32, MemoryStorage::owned(bytes))
 }
 
-/// The smallest whole number that reaches `p * n`, with `p` taken as its exact binary value.
+/// The smallest whole number that reaches `p * n`. All fractions here have at most 6 decimals.
 fn rank(p: f64, n: usize) -> usize {
-    let product = p * n as f64;
-    let mut rank = product.ceil() as usize;
-    if product.fract() == 0.0 && p.mul_add(n as f64, -product) > 0.0 {
-        rank += 1;
-    }
-    rank.clamp(1, n)
+    let millionths = (p * 1e6).round() as usize;
+    (millionths * n).div_ceil(1_000_000).clamp(1, n)
 }
 
 fn quantiles(source: &mut raster_engine::Source<'_>, zone: &Value, p: &[f64]) -> Vec<f64> {

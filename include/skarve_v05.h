@@ -108,6 +108,31 @@ char *re_cleave_arrow_wkb(
     struct ArrowSchema *out_schema
 );
 
+/* Statistics of many zones at once. request_json is an object with
+ *   source      id of a registered raster
+ *   crs         CRS of the zones
+ *   statistics  names, such as "mean", "p90", "majority" or "weighted_mean"
+ *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
+ *   bands       numbers of the bands, from 1 (default: all)
+ *   weights     number of the band that holds the weights, from 1
+ *   reproject   whether the zones may be moved to the CRS of the raster (default: false)
+ *   invalid     "error" (default), "null" or "repair", for zones whose outline is not clear
+ *   threads     most threads to use
+ * zones_array holds the zones as WKB, in an Arrow array of type binary or large_binary. It is only
+ * read, and stays the property of the caller. Pass NULL for it and for zones_schema if the
+ * request holds the zones.
+ *
+ * The result is a struct array with a row for each zone and a column of float64 for each band and
+ * statistic. Missing values are null. The caller releases both structures. */
+char *re_zonal_stats(
+    struct Handle *handle,
+    const char *request_json,
+    const struct ArrowArray *zones_array,
+    const struct ArrowSchema *zones_schema,
+    struct ArrowArray *out_array,
+    struct ArrowSchema *out_schema
+);
+
 #ifdef __cplusplus
 }
 #endif

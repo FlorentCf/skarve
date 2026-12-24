@@ -479,6 +479,21 @@ pub trait WindowSource {
     ) -> Result<Option<ReadMetrics>> {
         Ok(None)
     }
+    /// Like [`visit_native_tile`](Self::visit_native_tile), for a query that reads many tiles from
+    /// several threads. It calls `verify_before_query` before the first tile and
+    /// `verify_immutable` after the last one, so sources need not check every tile again.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.visit_native_tile(tile_y, tile_x, bands, max_bytes, cancel, visitor)
+    }
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact

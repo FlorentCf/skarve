@@ -15,7 +15,7 @@ use anyhow::{Result, bail, ensure};
 use geo::Coord;
 use serde::Serialize;
 use serde_json::Value;
-use std::{sync::atomic::AtomicBool, time::Instant};
+use std::{ops::Range, sync::atomic::AtomicBool, time::Instant};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Span {
@@ -112,8 +112,34 @@ pub(crate) struct Zone {
     blur: f64,
     /// How far the fractions of a pixel may be outside 0 to 1, because parts overlap slightly.
     slack: f64,
+    /// What the fractions of all pixels must add up to.
+    pub expected: Expected,
     /// Whether the zone is so small or thin that rounding would change its result.
     pub exact: bool,
+}
+
+/// What the fractions of all pixels of a zone must add up to.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Expected {
+    /// Area in pixels, including that outside the raster.
+    pub area: f64,
+    least: f64,
+    most: f64,
+}
+
+impl Expected {
+    pub fn allows(&self, selected: f64) -> bool {
+        (self.least..=self.most).contains(&selected)
+    }
+
+    pub fn check(&self, selected: f64) -> Result<()> {
+        ensure!(
+            self.allows(selected),
+            "the pixels add up to {selected}, but the area is {}",
+            self.area
+        );
+        Ok(())
+    }
 }
 
 impl Zone {
@@ -148,6 +174,7 @@ impl Zone {
         self.edges.clear();
         self.reach.clear();
         (self.area, self.slack, self.exact) = (0., 0., false);
+        self.expected = Expected::default();
         self.window = [0; 4];
         let Some((lo, hi)) = self.pixels.bounds() else {
             return Ok(());
@@ -206,6 +233,10 @@ impl Zone {
             clip(hi.x.ceil(), self.origin[0], wider, grid.width),
             clip(hi.y.ceil(), self.origin[1], wider, grid.height),
         ];
+        let inside = lo.x >= -self.origin[0] as f64
+            && lo.y >= -self.origin[1] as f64
+            && hi.x <= (grid.width as i64 - self.origin[0]) as f64
+            && hi.y <= (grid.height as i64 - self.origin[1]) as f64;
         if self.exact {
             ensure!(
                 self.vertices().saturating_mul(crate::precise::VERTEX_BYTES) <= max_bytes,
@@ -217,7 +248,23 @@ impl Zone {
         // What `Checker` accepts, in pixels.
         self.slack =
             2. * crate::shape_check::NEGLIGIBLE * self.area + self.blur * (length + 8.) + 1e-9;
+        let more = 1e-8 + self.area * 1e-10 + self.slack;
+        // Pixels whose part of the zone could be a rounding error are left out.
+        let less = more + 4. * self.blur * (length + self.edges.len() as f64);
+        self.expected = Expected {
+            area: self.area,
+            least: if inside { self.area - less } else { 0. },
+            most: self.area + more,
+        };
         Ok(())
+    }
+
+    /// Free what only [`place`](Self::place) needs.
+    pub fn shrink(&mut self) {
+        self.pixels = Shape::default();
+        if !self.exact {
+            self.world = Shape::default();
+        }
     }
 
     pub fn vertices(&self) -> usize {
@@ -231,9 +278,72 @@ impl Zone {
         Checker::bytes(vertices).saturating_add(vertices.saturating_mul(scan))
     }
 
+    /// Find the blocks of `size` pixels that the zone can touch. `each` gets the columns of one
+    /// row of blocks after the other.
+    pub fn blocks(
+        &self,
+        size: [usize; 2],
+        scratch: &mut Scratch,
+        mut each: impl FnMut(usize, Range<usize>),
+    ) {
+        let w = self.window;
+        if w[0] >= w[2] || w[1] >= w[3] {
+            return;
+        }
+        let all = w[0] / size[0]..(w[2] - 1) / size[0] + 1;
+        let rows = w[1] / size[1]..(w[3] - 1) / size[1] + 1;
+        if self.exact {
+            rows.for_each(|row| each(row, all.clone()));
+            return;
+        }
+        let x = |column: usize| (column as i64 - self.origin[0]) as f64;
+        let y = |row: usize| (row as i64 - self.origin[1]) as f64;
+        let (left, right) = (x(w[0]), x(w[2]));
+        let mut next = self.reach.partition_point(|&reach| reach <= y(w[1]));
+        scratch.active.clear();
+        let mut ranges = Vec::new();
+        for row in rows {
+            let top = y((row * size[1]).max(w[1]));
+            let bottom = y(((row + 1) * size[1]).min(w[3]));
+            scratch.active.retain(|e| e.b.y > top);
+            while let Some(edge) = self.edges.get(next).filter(|e| e.a.y < bottom) {
+                if edge.b.y > top {
+                    scratch.active.push(*edge);
+                }
+                next += 1;
+            }
+            scratch.cut_edges(top, bottom, left, right);
+            // A block without edges lies inside the zone if its middle row does.
+            ranges.clear();
+            ranges.extend_from_slice(&scratch.touched);
+            let (mut enclosed, mut start) = (scratch.enclosed, left);
+            for &(x, side) in scratch.crossings.iter().chain([&(right, f64::INFINITY)]) {
+                let was_inside = enclosed > 0.;
+                enclosed -= side;
+                if was_inside && enclosed <= 0. {
+                    ranges.push([start, x]);
+                } else if !was_inside && enclosed > 0. {
+                    start = x;
+                }
+            }
+            join(&mut ranges);
+            let mut done = all.start;
+            for &[from, to] in &ranges {
+                // An edge at the border of a block can be rounded into the next one.
+                let from = (from - 1e-6).floor().max(left) as i64 + self.origin[0];
+                let to = (to + 1e-6).ceil().min(right) as i64 + self.origin[0];
+                let columns = (from as usize / size[0]).max(done)..(to as usize).div_ceil(size[0]);
+                if !columns.is_empty() {
+                    done = columns.end;
+                    each(row, columns);
+                }
+            }
+        }
+    }
+
     /// Whether a sum of fractions agrees with the area of the zone.
     pub fn allows(&self, selected: f64) -> bool {
-        selected <= self.area + 1e-8 + self.area * 1e-10 + self.slack
+        self.expected.allows(selected)
     }
 
     /// Add the pixels of `window` that the zone covers to `out`, row by row and from left to
@@ -287,7 +397,7 @@ impl Zone {
                 row = (edge.a.y.floor() as i64 + self.origin[1]) as usize;
                 continue;
             }
-            scratch.cut_edges(top, left, right);
+            scratch.cut_edges(top, top + 1., left, right);
             let slots = scratch.touched.iter().map(|t| t[1] - t[0]).sum::<f64>() as usize;
             ensure!(
                 out.len() + slots + scratch.crossings.len() < limit,
@@ -414,6 +524,11 @@ impl Covered {
         self.spans.len() + self.cells.len()
     }
 
+    /// Number of pixels.
+    pub fn pixels(&self) -> usize {
+        self.cells.len() + self.spans.iter().map(|s| s.end - s.start).sum::<usize>()
+    }
+
     /// Covered area, and number of pixels.
     pub fn total(&self) -> (Sum, usize) {
         let (mut selected, mut pixels) = (Sum::default(), self.cells.len());
@@ -470,13 +585,13 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    /// Cut all active edges to the row that begins at `top`.
-    fn cut_edges(&mut self, top: f64, left: f64, right: f64) {
+    /// Cut all active edges to the rows from `top` to `bottom`.
+    fn cut_edges(&mut self, top: f64, bottom: f64, left: f64, right: f64) {
         self.pieces.clear();
         self.touched.clear();
         self.crossings.clear();
         self.enclosed = 0.;
-        let (middle, bottom) = (top + 0.5, top + 1.);
+        let middle = (top + bottom) * 0.5;
         let mut beyond = Sum::default();
         for edge in &self.active {
             let (u, from) = if edge.a.y >= top {
@@ -751,4 +866,4 @@ fn clip(ring: &[Coord<f64>], axis: usize, bound: f64, keep_greater: bool) -> Vec
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
