@@ -398,6 +398,11 @@ fn assert_same(ours: &dyn WindowSource, gdals: &dyn WindowSource, what: &str) {
     }
 }
 
+fn has_overview_of(path: &Path) -> bool {
+    let dataset = Dataset::open(path).unwrap();
+    dataset.rasterband(1).unwrap().overview_count().unwrap() > 0
+}
+
 /// `SKARVE_FUZZ=<first seed>,<rasters>` compares others.
 #[test]
 fn both_readers_find_the_same_in_any_file() {
@@ -423,10 +428,7 @@ fn both_readers_find_the_same_in_any_file() {
         if let Err(error) = write(&path, &fixture, &mut random) {
             panic!("{name}: {error}");
         }
-        let has_overview = {
-            let dataset = Dataset::open(&path).unwrap();
-            dataset.rasterband(1).unwrap().overview_count().unwrap() > 0
-        };
+        let has_overview = has_overview_of(&path);
         for overview in [None, Some(0)]
             .into_iter()
             .take(1 + usize::from(has_overview))
@@ -435,8 +437,9 @@ fn both_readers_find_the_same_in_any_file() {
             let spec: SourceSpec = serde_json::from_value(spec).unwrap();
             let cancel = AtomicBool::new(false);
             let what = format!("{name}, overview {overview:?}");
-            if overview.is_some() && path.with_extension("tif.msk").exists() {
-                // GDAL makes no overviews of such a mask.
+            let mask = path.with_extension("tif.msk");
+            if overview.is_some() && mask.exists() && !has_overview_of(&mask) {
+                // Older versions of GDAL make no overviews of such a mask.
                 let error = open_source(&spec, &cancel).err().unwrap().to_string();
                 assert!(error.contains("this overview does not"), "{what}: {error}");
                 continue;

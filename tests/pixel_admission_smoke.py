@@ -48,7 +48,8 @@ with Engine() as e:
   try:source.read_window([0,0,1,1],[0])
   except EngineError as ex:assert "changed" in str(ex)
   else:raise AssertionError("mutation accepted")
-# A genuine independent/internal mask must not enter the tightened contract.
+# With an independent/internal mask, the native reader still counts what it really needs. Any other
+# reader must not enter the tightened contract.
 masked=root/"masked.tif";shutil.copyfile(root/"uint32.tif",masked)
 with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
  with rasterio.open(masked,"r+") as ds:
@@ -56,7 +57,17 @@ with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
 with Engine() as e:
  with e.infuse({"format":"geotiff","location":str(masked)}) as source:
   assert "raw_window_admission" not in source.inspect()["access_layout"]
-  try:source.read_window([0,0,1,1],[0])
-  except EngineError as ex:assert "budget" in str(ex)
-  else:raise AssertionError("masked layout unexpectedly tightened")
+  if source.inspect()["diagnostics"].get("reader")=="skarve_native_geotiff":
+   result=source.read_window([0,0,4,3],[32,0],working_bytes=128<<20)
+   with rasterio.open(masked) as oracle:expected=oracle.read([33,1],window=rasterio.windows.Window(0,0,4,3))
+   for index,b in enumerate(result["bands"]):
+    assert bytes(b["values"])==expected[index].tobytes()
+    assert np.array_equal(np.asarray(b["mask"]).reshape(3,4),mask[:3,:4])
+   try:source.read_window([0,0,4,3],[32,0],working_bytes=16<<20)
+   except EngineError as ex:assert "budget" in str(ex)
+   else:raise AssertionError("insufficient budget accepted for a masked tile")
+  else:
+   try:source.read_window([0,0,1,1],[0])
+   except EngineError as ex:assert "budget" in str(ex)
+   else:raise AssertionError("masked layout unexpectedly tightened")
 print(json.dumps({"checks":len(records),"records":records,"peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))

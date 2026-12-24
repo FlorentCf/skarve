@@ -1758,6 +1758,20 @@ fn metadata_selected_with_crs_limit(
         false,
     )
 }
+/// GDAL has a type for 16-bit floats since version 3.11, which the bindings do not know. It converts
+/// such values to Float32, as it always did before.
+#[cfg(feature = "gdal")]
+fn type_name(band: &gdal::raster::RasterBand<'_>) -> String {
+    const FLOAT16: i64 = 15;
+    // SAFETY: the band belongs to an open dataset.
+    let kind = unsafe { gdal_sys::GDALGetRasterDataType(band.c_rasterband()) };
+    if kind as i64 == FLOAT16 {
+        "Float32".to_owned()
+    } else {
+        band.band_type().name()
+    }
+}
+
 #[cfg(feature = "gdal")]
 fn metadata_selected_with_crs_limit_rot(
     dataset: &Dataset,
@@ -1803,7 +1817,7 @@ fn metadata_selected_with_crs_limit_rot(
     );
     for &i in indices {
         let band = dataset.rasterband(i + 1)?;
-        let data_type = band.band_type().name();
+        let data_type = type_name(&band);
         ensure!(
             matches!(
                 data_type.as_str(),
