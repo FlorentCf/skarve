@@ -1743,7 +1743,7 @@ pub(crate) fn read_exact_at(file: &fs::File, offset: u64, bytes: &mut [u8]) -> R
     #[cfg(unix)]
     let result = std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset);
     #[cfg(windows)]
-    let result = (|| {
+    let result = (|| -> std::io::Result<()> {
         let mut done = 0;
         while done < length {
             let at = offset + done as u64;
