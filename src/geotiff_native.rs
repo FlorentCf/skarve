@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     aggregate::{Acc, Options, Recipe},
     decompress::{Codec, fill},
+    downloads::Downloads,
     gdal_metadata::{self, Notes},
     geotiff_crs::{GeoKeys, find_crs},
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
@@ -18,9 +19,9 @@ use crate::{
     packed_samples::{Packed, nearest_half},
     parallel,
     source::{
-        BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
+        Ahead, BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, WindowSource,
+        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, Wanted, WindowSource,
         nodata_as_stored,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
@@ -29,7 +30,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::Read,
     ops::Range,
@@ -1799,6 +1800,10 @@ struct CompactTileCache {
 }
 
 impl CompactTileCache {
+    fn has(&self, key: usize) -> bool {
+        self.entries.iter().any(|(k, _)| *k == key)
+    }
+
     fn get(&mut self, key: usize) -> Option<Arc<Vec<u8>>> {
         let pos = self.entries.iter().position(|(k, _)| *k == key)?;
         let entry = self.entries.remove(pos).unwrap();
@@ -1847,6 +1852,10 @@ enum NativeBackend {
     },
     Remote {
         source: Mutex<RangeSource>,
+        /// Pieces of the stored chunks, for queries that read many tiles. A piece has `piece`
+        /// bytes, and mostly it is the whole chunk.
+        pieces: Downloads<(usize, usize), Vec<u8>>,
+        piece: usize,
     },
 }
 
@@ -2130,7 +2139,7 @@ impl NativeGeoTiff {
     #[cfg(not(feature = "gdal"))]
     pub(crate) fn remote_metrics(&self) -> Result<RemoteMetrics> {
         match &self.backend {
-            NativeBackend::Remote { source } => Ok(source
+            NativeBackend::Remote { source, .. } => Ok(source
                 .lock()
                 .map_err(|_| anyhow!("remote source lock poisoned"))?
                 .metrics
@@ -2211,6 +2220,8 @@ impl NativeGeoTiff {
             spec,
             parsed,
             NativeBackend::Remote {
+                pieces: Downloads::new(source.permits()),
+                piece: source.max_range_bytes() as usize,
                 source: Mutex::new(source),
             },
             base_id,
@@ -2336,7 +2347,7 @@ impl NativeGeoTiff {
         };
         let table_bytes = table_bytes(&parsed.layout, parsed.mask.as_ref());
         let remote_cache = match &backend {
-            NativeBackend::Remote { source } => source.lock().unwrap().cache_byte_capacity(),
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().cache_byte_capacity(),
             NativeBackend::Local { .. } => 0,
         };
         let remote_in_base = remote_cache.min(8 * 1024 * 1024);
@@ -2555,7 +2566,7 @@ impl NativeGeoTiff {
     ) -> Result<bool> {
         check_cancel(cancel)?;
         let layout = image.layout;
-        let mut start = layout.tile_offsets[chunk];
+        let mut start = 0;
         let mut bytes = layout.tile_byte_counts[chunk] as usize;
         if bytes == 0 {
             image.fill_missing(chunk, out);
@@ -2572,41 +2583,141 @@ impl NativeGeoTiff {
                 "a chunk of the raster has {bytes} bytes instead of {}",
                 part.end
             );
-            start += part.start as u64;
+            start = part.start;
             bytes = part.len();
             if layout.packed.is_none() {
-                self.read_stored(image, start, &mut out[part], cancel)?;
+                self.read_stored(image, chunk, start, &mut out[part], cancel)?;
                 undo_predictor_and_endian_rows(out, scratch, layout, rows)?;
                 return Ok(true);
             }
         }
         stored.resize(bytes, 0);
-        self.read_stored(image, start, stored, cancel)?;
+        self.read_stored(image, chunk, start, stored, cancel)?;
         image.decode(chunk, rows, stored, out, scratch)?;
         Ok(true)
     }
 
+    /// Read a stored chunk from the byte `first` on.
     fn read_stored(
         &self,
         image: Image<'_>,
-        start: u64,
+        chunk: usize,
+        first: usize,
         buffer: &mut [u8],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        match (image.file, &self.backend) {
-            (Some(file), _) => read_exact_at(file, start, buffer)?,
-            (None, NativeBackend::Local { file, .. }) => read_exact_at(file, start, buffer)?,
-            (None, NativeBackend::Remote { source }) => {
-                let mut source = source.lock().unwrap();
-                let step = source.max_range_bytes() as usize;
-                for (i, part) in buffer.chunks_mut(step).enumerate() {
-                    let start = start + (i * step) as u64;
-                    let bytes = source.read_range_cancellable(start, part.len() as u64, cancel)?;
-                    part.copy_from_slice(&bytes);
+        let start = image.layout.tile_offsets[chunk] + first as u64;
+        let (source, step) = match (image.file, &self.backend) {
+            (Some(file), _) => return read_exact_at(file, start, buffer),
+            (None, NativeBackend::Local { file, .. }) => {
+                return read_exact_at(file, start, buffer);
+            }
+            (None, NativeBackend::Remote { source, piece, .. }) => (source, *piece),
+        };
+        if self.large_chunks.is_queried() {
+            let chunk = image.first_key + chunk;
+            if !self.copy_downloaded(chunk, first, buffer) {
+                let _held = self.download_chunks([chunk], cancel)?;
+                let is_here = self.copy_downloaded(chunk, first, buffer);
+                ensure!(is_here, "a chunk of the raster got lost");
+            }
+            return Ok(());
+        }
+        let mut source = source.lock().unwrap();
+        for (i, part) in buffer.chunks_mut(step).enumerate() {
+            let start = start + (i * step) as u64;
+            let bytes = source.read_range_cancellable(start, part.len() as u64, cancel)?;
+            part.copy_from_slice(&bytes);
+        }
+        Ok(())
+    }
+
+    /// Download chunks, which stay in memory as long as the result exists.
+    fn download_chunks(
+        &self,
+        chunks: impl IntoIterator<Item = usize>,
+        cancel: &AtomicBool,
+    ) -> Result<Held> {
+        let NativeBackend::Remote {
+            source,
+            pieces,
+            piece,
+        } = &self.backend
+        else {
+            return Ok(Held::new());
+        };
+        let count = |chunk: usize| (self.place_of(chunk).1 as usize).div_ceil(*piece);
+        let wanted = (chunks.into_iter())
+            .flat_map(|chunk| (0..count(chunk)).map(move |i| (chunk, i)))
+            .collect();
+        let place = |&(chunk, i): &(usize, usize)| {
+            let (start, bytes) = self.place_of(chunk);
+            let first = (i * piece) as u64;
+            (start + first, (bytes - first).min(*piece as u64))
+        };
+        // Between the tiles of a COG are a few bytes with their size.
+        let between = self.layout.cog_leader_bytes + self.layout.cog_trailer_bytes;
+        let gap = between.max(self.coalesce_gap_bytes as u64);
+        RangeSource::download(source, pieces, wanted, place, gap, cancel)
+    }
+
+    /// Copy a stored chunk from the byte `first` on, if it was downloaded.
+    fn copy_downloaded(&self, chunk: usize, mut first: usize, mut to: &mut [u8]) -> bool {
+        let NativeBackend::Remote { pieces, piece, .. } = &self.backend else {
+            return false;
+        };
+        while !to.is_empty() {
+            let Some((answer, place)) = pieces.find(&(chunk, first / piece)) else {
+                return false;
+            };
+            let from = &answer[place][first % piece..];
+            let (part, rest) = to.split_at_mut(from.len().min(to.len()));
+            if part.is_empty() {
+                return false;
+            }
+            part.copy_from_slice(&from[..part.len()]);
+            first += part.len();
+            to = rest;
+        }
+        true
+    }
+
+    /// The first byte of a stored chunk, and how many it has. The chunks of the image that masks
+    /// the raster follow those of the raster.
+    fn place_of(&self, chunk: usize) -> (u64, u64) {
+        let of_mask = chunk.checked_sub(self.layout.tile_offsets.len());
+        let (layout, chunk) = match (self.mask_image(), of_mask) {
+            (Some(image), Some(chunk)) => (image.layout, chunk),
+            _ => (&self.layout, chunk),
+        };
+        (layout.tile_offsets[chunk], layout.tile_byte_counts[chunk])
+    }
+
+    /// The chunks that a window needs, each once.
+    fn chunks_in(&self, [x, y, width, height]: [usize; 4], bands: &[usize]) -> Vec<usize> {
+        let mut chunks = Vec::new();
+        if width == 0 || height == 0 {
+            return chunks;
+        }
+        let layout = &self.layout;
+        let is_masked = self.are_masked(bands);
+        for ty in y / layout.tile_h..=(y + height - 1) / layout.tile_h {
+            for tx in x / layout.tile_w..=(x + width - 1) / layout.tile_w {
+                match layout.planar {
+                    PlanarConfig::Pixel => chunks.push(layout.tile_index(0, ty, tx)),
+                    PlanarConfig::Band => {
+                        let bands = bands.iter().map(|&band| self.mapping[band]);
+                        chunks.extend(bands.map(|band| layout.tile_index(band, ty, tx)));
+                    }
+                }
+                if is_masked {
+                    chunks.extend(self.masks_at(bands, [tx, ty]));
                 }
             }
         }
-        Ok(())
+        chunks.sort_unstable();
+        chunks.dedup();
+        chunks
     }
 
     /// Read which pixels of a window `[column, row, width, height]` are missing: they get a 0. The
@@ -2759,7 +2870,7 @@ impl NativeGeoTiff {
 
     fn remote_transport_bound(&self) -> usize {
         match &self.backend {
-            NativeBackend::Remote { source } => {
+            NativeBackend::Remote { source, .. } => {
                 (source.lock().unwrap().max_range_bytes() as usize).saturating_add(65536)
             }
             NativeBackend::Local { .. } => 0,
@@ -2768,7 +2879,7 @@ impl NativeGeoTiff {
 
     fn remote_cache_wave_cap(&self) -> Option<usize> {
         match &self.backend {
-            NativeBackend::Remote { source } => {
+            NativeBackend::Remote { source, .. } => {
                 let cap = source.lock().unwrap().cache_byte_capacity();
                 (cap > 0).then(|| (cap * 3 / 4).max(1))
             }
@@ -2776,43 +2887,40 @@ impl NativeGeoTiff {
         }
     }
 
-    /// Read chunks of the raster, and of the image that masks it, with few requests.
+    /// Read chunks of the raster, and of the image that masks it, with few requests. They are here
+    /// as long as the result exists, and may stay longer in the cache.
     fn prefetch_remote_chunks(
         &self,
         chunk_indices: &[usize],
         _scratch_limit: usize,
         cancel: &AtomicBool,
-    ) -> Result<()> {
-        let NativeBackend::Remote { source } = &self.backend else {
-            return Ok(());
+    ) -> Result<Held> {
+        let NativeBackend::Remote { source, .. } = &self.backend else {
+            return Ok(Held::new());
         };
         if chunk_indices.is_empty() {
-            return Ok(());
+            return Ok(Held::new());
+        }
+        if self.large_chunks.is_queried() {
+            // Most of them were downloaded before.
+            return self.download_chunks(chunk_indices.iter().copied(), cancel);
         }
         let (cap, max_range) = {
             let guard = source.lock().unwrap();
             (guard.cache_byte_capacity(), guard.max_range_bytes())
         };
         if cap == 0 {
-            return Ok(());
+            return Ok(Held::new());
         }
         let leader = self.layout.cog_leader_bytes;
         let trailer = self.layout.cog_trailer_bytes;
         let file_len = self.layout.file_len;
         let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(chunk_indices.len());
         for &idx in chunk_indices {
-            let (layout, idx) = match (
-                self.mask_image(),
-                idx.checked_sub(self.layout.tile_offsets.len()),
-            ) {
-                (Some(image), Some(idx)) => (image.layout, idx),
-                _ => (&self.layout, idx),
-            };
-            let cnt = layout.tile_byte_counts[idx];
+            let (off, cnt) = self.place_of(idx);
             if cnt == 0 {
                 continue;
             }
-            let off = layout.tile_offsets[idx];
             let (start, len) = if leader > 0 && off >= leader {
                 let s = off - leader;
                 let e = off
@@ -2835,7 +2943,7 @@ impl NativeGeoTiff {
             ranges.push((start, len));
         }
         if ranges.len() < 2 {
-            return Ok(());
+            return Ok(Held::new());
         }
         ranges.sort_unstable();
         // Clip overlapping leader/trailer edges into strictly non-overlapping touching
@@ -2872,7 +2980,7 @@ impl NativeGeoTiff {
             deduped.push((off, len));
         }
         if deduped.len() < 2 {
-            return Ok(());
+            return Ok(Held::new());
         }
         // Only prefetch ranges that fit simultaneously inside RangeSource's cache so
         // earlier prefetched entries are never evicted before consumption. Within that
@@ -2890,7 +2998,7 @@ impl NativeGeoTiff {
             total_end += 1;
         }
         if total_end < 2 {
-            return Ok(());
+            return Ok(Held::new());
         }
         let mut guard = source.lock().unwrap();
         let scratch = (guard.max_range_bytes() as usize + crate::io::HTTP_SCRATCH_BYTES)
@@ -2915,7 +3023,7 @@ impl NativeGeoTiff {
             }
             pos = end;
         }
-        Ok(())
+        Ok(Held::new())
     }
 
     fn make_view<'a>(&self, buf: &'a [u8], phys_band: usize, rows: usize) -> TypedBandView<'a> {
@@ -2966,11 +3074,14 @@ impl WindowSource for NativeGeoTiff {
     fn verify_immutable(&self) -> Result<()> {
         match &self.backend {
             NativeBackend::Local { .. } => self.verify_local_unchanged(),
-            NativeBackend::Remote { source } => source.lock().unwrap().verify_remote(),
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().verify_remote(),
         }
     }
 
     fn verify_before_query(&self) -> Result<()> {
+        if let NativeBackend::Remote { source, .. } = &self.backend {
+            source.lock().unwrap().begin_query();
+        }
         if self.fused_open
             && self
                 .fresh_remote_open
@@ -2984,21 +3095,23 @@ impl WindowSource for NativeGeoTiff {
     fn begin_query_budget(&self) -> Result<()> {
         match &self.backend {
             NativeBackend::Local { .. } => self.verify_local_unchanged(),
-            NativeBackend::Remote { source } => source.lock().unwrap().begin_query_budget(),
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().begin_query_budget(),
         }
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
         match &self.backend {
             NativeBackend::Local { .. } => self.verify_local_unchanged(),
-            NativeBackend::Remote { source } => source.lock().unwrap().begin_verified_query(renew),
+            NativeBackend::Remote { source, .. } => {
+                source.lock().unwrap().begin_verified_query(renew)
+            }
         }
     }
 
     fn end_verified_query(&self) -> Result<()> {
         match &self.backend {
             NativeBackend::Local { .. } => self.verify_local_unchanged(),
-            NativeBackend::Remote { source } => source.lock().unwrap().end_verified_query(),
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().end_verified_query(),
         }
     }
 
@@ -3008,7 +3121,9 @@ impl WindowSource for NativeGeoTiff {
 
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
         match &self.backend {
-            NativeBackend::Remote { source } => Some(source.lock().unwrap().registered_identity()),
+            NativeBackend::Remote { source, .. } => {
+                Some(source.lock().unwrap().registered_identity())
+            }
             NativeBackend::Local { .. } => None,
         }
     }
@@ -3030,7 +3145,7 @@ impl WindowSource for NativeGeoTiff {
     fn diagnostics(&self) -> Value {
         let is_remote = matches!(self.backend, NativeBackend::Remote { .. });
         let remote = match &self.backend {
-            NativeBackend::Remote { source } => Some(source.lock().unwrap().metrics.clone()),
+            NativeBackend::Remote { source, .. } => Some(source.lock().unwrap().metrics.clone()),
             NativeBackend::Local { .. } => None,
         };
         json!({
@@ -3055,7 +3170,7 @@ impl WindowSource for NativeGeoTiff {
 
     fn retained_memory_bound(&self) -> usize {
         let extra_remote_cache = match &self.backend {
-            NativeBackend::Remote { source } => source
+            NativeBackend::Remote { source, .. } => source
                 .lock()
                 .unwrap()
                 .cache_byte_capacity()
@@ -3124,46 +3239,61 @@ impl WindowSource for NativeGeoTiff {
         if !matches!(self.backend, NativeBackend::Remote { .. }) || windows.is_empty() {
             return Ok(());
         }
-        let is_masked = self.are_masked(bands);
-        let mut chunks = Vec::new();
-        for &[x, y, w, h] in windows {
-            if w == 0 || h == 0 {
-                continue;
-            }
-            let tx0 = x / self.layout.tile_w;
-            let tx1 = (x + w - 1) / self.layout.tile_w;
-            let ty0 = y / self.layout.tile_h;
-            let ty1 = (y + h - 1) / self.layout.tile_h;
-            if is_masked {
-                for ty in ty0..=ty1 {
-                    for tx in tx0..=tx1 {
-                        chunks.extend(self.masks_at(bands, [tx, ty]));
-                    }
-                }
-            }
-            match self.layout.planar {
-                PlanarConfig::Pixel => {
-                    for ty in ty0..=ty1 {
-                        for tx in tx0..=tx1 {
-                            chunks.push(self.layout.tile_index(0, ty, tx));
-                        }
-                    }
-                }
-                PlanarConfig::Band => {
-                    for &bi in bands {
-                        let pb = self.mapping[bi];
-                        for ty in ty0..=ty1 {
-                            for tx in tx0..=tx1 {
-                                chunks.push(self.layout.tile_index(pb, ty, tx));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let mut chunks: Vec<usize> = (windows.iter())
+            .flat_map(|&window| self.chunks_in(window, bands))
+            .collect();
         chunks.sort_unstable();
         chunks.dedup();
-        self.prefetch_remote_chunks(&chunks, max_bytes, cancel)
+        let _held = self.prefetch_remote_chunks(&chunks, max_bytes, cancel)?;
+        Ok(())
+    }
+
+    fn share_requests(&mut self, permits: &Arc<crate::parallel::Permits>) {
+        if let NativeBackend::Remote { source, pieces, .. } = &mut self.backend {
+            source.get_mut().unwrap().share_requests(permits);
+            pieces.share(permits);
+        }
+    }
+
+    fn requests_at_once(&self) -> usize {
+        match &self.backend {
+            NativeBackend::Remote { source, .. } => source.lock().unwrap().max_concurrency(),
+            NativeBackend::Local { .. } => 0,
+        }
+    }
+
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        if !matches!(self.backend, NativeBackend::Remote { .. }) {
+            return Ok(Ahead::nothing_for(wanted.len()));
+        }
+        let mut all = BTreeSet::new();
+        let (mut enough_for, mut bytes) = (0, 0);
+        for part in wanted {
+            let mut chunks = self.chunks_in(part.window, part.bands);
+            let decoded = self.tile_cache.lock().unwrap();
+            chunks.retain(|&chunk| {
+                let is_decoded = decoded.has(chunk) || self.large_chunks.has([chunk, 0, 0]);
+                !is_decoded && !all.contains(&chunk)
+            });
+            drop(decoded);
+            let size: u64 = chunks.iter().map(|&chunk| self.place_of(chunk).1).sum();
+            if enough_for > 0 && bytes + size > max_bytes as u64 {
+                break;
+            }
+            enough_for += 1;
+            bytes += size;
+            all.extend(chunks);
+        }
+        Ok(Ahead {
+            enough_for,
+            bytes: bytes as usize,
+            held: self.download_chunks(all, cancel)?,
+        })
     }
 
     fn read_raw_selected_window_cancellable(
@@ -3246,7 +3376,7 @@ impl WindowSource for NativeGeoTiff {
                                 wave_cidxs.extend(self.masks_at(indices, [tx, ty]));
                             }
                         }
-                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        let _held = self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
                         for &(out_i, ty, tx, cidx) in &items[pos..end] {
                             check_cancel(cancel)?;
                             let (tile, _hit, did_io) =
@@ -3430,7 +3560,7 @@ impl WindowSource for NativeGeoTiff {
                                 wave_cidxs.extend(self.masks_at(indices, [tx, ty]));
                             }
                         }
-                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        let _held = self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
                         for &(ty, tx, cidx) in &items[pos..end] {
                             check_cancel(cancel)?;
                             let (tile, _hit, did_io) =
@@ -3642,7 +3772,7 @@ impl WindowSource for NativeGeoTiff {
             }
             needed_chunks.sort_unstable();
             needed_chunks.dedup();
-            self.prefetch_remote_chunks(&needed_chunks, max_bytes, cancel)?;
+            let _held = self.prefetch_remote_chunks(&needed_chunks, max_bytes, cancel)?;
         }
 
         // Fast parallel execution path!
@@ -3834,7 +3964,7 @@ impl WindowSource for NativeGeoTiff {
                             }
                             end += 1;
                         }
-                        self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                        let _held = self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
                         let wave = &uncached[pos..end];
                         let wave_out =
                             parallel::map_indexed(effective_workers, wave.len(), cancel, |wi| {
@@ -4117,7 +4247,7 @@ impl WindowSource for NativeGeoTiff {
             }
             needed.sort_unstable();
             needed.dedup();
-            self.prefetch_remote_chunks(&needed, max_bytes, cancel)?;
+            let _held = self.prefetch_remote_chunks(&needed, max_bytes, cancel)?;
         }
 
         let per_chunk_bytes = self.layout.expected_decoded_bytes(0);

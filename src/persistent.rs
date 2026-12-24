@@ -255,7 +255,7 @@ pub fn build_from_source(
 ) -> Result<Value> {
     let started = Instant::now();
     check_cancel(cancel)?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     ensure!(
         ["flat", "hierarchy"].contains(&summary_backend),
         "summary_backend must be flat or hierarchy"
@@ -1132,7 +1132,7 @@ fn query_impl(
         None
     };
     if let Some(source) = original_reader {
-        source.verify_immutable()?;
+        source.verify_before_query()?;
         ensure!(
             source.metadata().source_id == h.source_id
                 && serde_json::to_value(source.metadata())? == h.source_metadata,

@@ -1,6 +1,7 @@
 //! Bounded exact-adjacency prefetch for two already-required native boundary leaves.
 //! All returned rasters, decoding and numerical consumption remain in the ordinary path.
 use super::*;
+use std::collections::BTreeSet;
 
 impl SkvSource {
     // Build only the ordinary reader's exact physical demand ranges. This
@@ -12,26 +13,58 @@ impl SkvSource {
         bands: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if !matches!(
-            &self.state().store,
-            Store::Remote(s) if s.cache_byte_capacity() > 0 && s.max_concurrency() > 1
-        ) {
+        let Some(remote) = self.remote() else {
             return Ok(());
+        };
+        {
+            let source = remote.source();
+            if source.cache_byte_capacity() == 0 || source.max_concurrency() < 2 {
+                return Ok(());
+            }
         }
         let [x, y, w, h] = window;
         let edge = self.header.chunk_edge;
-        let nx = self.metadata.grid.width.div_ceil(edge);
         let tiles = ((x + w - 1) / edge - x / edge + 1)
             .checked_mul((y + h - 1) / edge - y / edge + 1)
             .context("SKV plan overflow")?;
         if tiles > 128 || (tiles == 1 && bands.len() == 1) {
             return Ok(());
         }
+        let Some(mut demands) = self.demands(window, bands, 128, cancel)? else {
+            return Ok(());
+        };
+        demands.retain(|range| remote.ahead.find(range).is_none());
+        if demands.is_empty() {
+            return Ok(());
+        }
+        demands.sort_unstable();
+        demands.dedup();
+        if demands.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
+            return Ok(());
+        }
+        // No decoder/output coexist here. Existing8MiB per-read scratch,
+        // minus descriptors/directory/planner overhead; cache is unchanged.
+        let scratch = (8 << 20) - (256 << 10);
+        (remote.source()).prefetch_exact_ranges(&demands, scratch, cancel)?;
+        Ok(())
+    }
+
+    /// The parts of the file that reading a window asks for, or `None` if there are more than
+    /// `most`.
+    fn demands(
+        &self,
+        [x, y, w, h]: [usize; 4],
+        bands: &[usize],
+        most: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<Bytes>>> {
+        let edge = self.header.chunk_edge;
+        let nx = self.metadata.grid.width.div_ceil(edge);
         let mut limit = self.state().store.raw_range_limit();
         if self.header.grouped() {
             limit = limit.min(group::MAX_BYTES);
         }
-        let mut demands = Vec::with_capacity(128);
+        let mut demands = Vec::new();
         let (mut offset, mut length, mut count) = (0, 0usize, 0usize);
         for ty in y / edge..=(y + h - 1) / edge {
             for tx in x / edge..=(x + w - 1) / edge {
@@ -49,8 +82,8 @@ impl SkvSource {
                     if count > 0
                         && !pending_range_fits(offset, length, count, &entry, members, limit)
                     {
-                        if demands.len() == 128 {
-                            return Ok(());
+                        if demands.len() == most {
+                            return Ok(None);
                         }
                         demands.push((offset, length as u64));
                         count = 0;
@@ -68,23 +101,106 @@ impl SkvSource {
             }
         }
         if count > 0 {
-            if demands.len() == 128 {
-                return Ok(());
+            if demands.len() == most {
+                return Ok(None);
             }
             demands.push((offset, length as u64));
         }
-        demands.sort_unstable();
-        demands.dedup();
-        if demands.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
-            return Ok(());
+        Ok(Some(demands))
+    }
+
+    /// Download what a scan reads next, see [`WindowSource::download`].
+    pub(super) fn download_from(
+        &self,
+        remote: &Remote,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        // The directory says how small everything is. Ask for enough of it at once.
+        let mut likely = 0usize;
+        let begins = |part: &&Wanted<'_>| {
+            let before = likely;
+            let cells = part.window[2] * part.window[3];
+            let bands = part.bands.iter();
+            let per_cell: usize = bands
+                .map(|&band| self.raw_metadata.bands[band].scalar_type.byte_width())
+                .sum();
+            likely = likely.saturating_add(cells * per_cell / 8);
+            before <= max_bytes
+        };
+        let wanted = &wanted[..wanted.iter().take_while(begins).count()];
+        let mut held = self.download_directory(remote, wanted, cancel)?;
+        let (mut payloads, mut bytes, mut enough_for) = (BTreeSet::new(), 0usize, 0);
+        for part in wanted {
+            let demands = self.demands(part.window, part.bands, usize::MAX, cancel)?;
+            let demands = demands.unwrap_or_default().into_iter();
+            let new: BTreeSet<Bytes> = demands.filter(|part| !payloads.contains(part)).collect();
+            let more: u64 = new.iter().map(|(_, length)| length).sum();
+            if enough_for > 0 && bytes + more as usize > max_bytes {
+                break;
+            }
+            enough_for += 1;
+            bytes += more as usize;
+            payloads.extend(new);
         }
-        let mut state = self.state();
-        if let Store::Remote(source) = &mut state.store {
-            // No decoder/output coexist here. Existing8MiB per-read scratch,
-            // minus descriptors/directory/planner overhead; cache is unchanged.
-            source.prefetch_exact_ranges(&demands, (8 << 20) - (256 << 10), cancel)?;
+        let payloads = payloads.into_iter().collect();
+        let place = |part: &Bytes| *part;
+        let more = RangeSource::download(&remote.source, &remote.ahead, payloads, place, 0, cancel);
+        held.extend(more?);
+        Ok(Ahead {
+            enough_for,
+            bytes,
+            held,
+        })
+    }
+
+    /// Download the pages of the directory with the records of some windows.
+    fn download_directory(
+        &self,
+        remote: &Remote,
+        wanted: &[Wanted<'_>],
+        cancel: &AtomicBool,
+    ) -> Result<Held> {
+        let edge = self.header.chunk_edge;
+        let nx = self.metadata.grid.width.div_ceil(edge);
+        let mut records = BTreeSet::new();
+        for part in wanted {
+            let [x, y, w, h] = part.window;
+            self.validate_window(x, y, w, h, part.bands)?;
+            for ty in y / edge..=(y + h - 1) / edge {
+                for tx in x / edge..=(x + w - 1) / edge {
+                    let first = (ty * nx + tx) * self.header.bands();
+                    records.extend(part.bands.iter().map(|&band| first + self.mapping[band]));
+                }
+            }
         }
-        Ok(())
+        // A record is checked against others.
+        let mut pages = BTreeSet::new();
+        for id in records {
+            let (leader, _) = self.header.canonical_group(id)?;
+            pages.extend([id, leader].map(|id| id / RECORDS_PER_PAGE));
+            if self.header.ordered_large_payloads() {
+                let (before, after) = self.header.physical_neighbors(leader)?;
+                let neighbors = [before, after].into_iter().flatten();
+                pages.extend(neighbors.map(|id| id / RECORDS_PER_PAGE));
+            }
+        }
+        let at_once = self.state().store.directory_range_pages();
+        ensure!(at_once > 0, "SKV directory page exceeds range limit");
+        let all = self.header.pages()?;
+        let blocks: BTreeSet<usize> = pages.into_iter().map(|page| page / at_once).collect();
+        let place = |block: &usize| {
+            let first = block * at_once;
+            let count = at_once.min(all - first);
+            let offset = BOOTSTRAP as u64 + first as u64 * PAGE as u64;
+            (offset, (count * PAGE) as u64)
+        };
+        let blocks: Vec<Bytes> = blocks.iter().map(place).collect();
+        let place = |block: &Bytes| *block;
+        let held = RangeSource::download(&remote.source, &remote.ahead, blocks, place, 0, cancel)?;
+        remote.keep_directory(&held);
+        Ok(held)
     }
 
     pub(super) fn selected_leaf_records(
@@ -168,7 +284,7 @@ impl SkvSource {
             let Store::Remote(remote) = &state.store else {
                 return Ok(());
             };
-            if remote.cache_byte_capacity() < PAGE + 128 {
+            if remote.source().cache_byte_capacity() < PAGE + 128 {
                 return Ok(());
             }
             let cap = state.store.directory_range_pages();
@@ -202,8 +318,7 @@ impl SkvSource {
         if blocks.len() < 2 {
             return Ok(());
         }
-        let mut state = self.state();
-        let Store::Remote(remote) = &mut state.store else {
+        let Some(remote) = self.remote() else {
             return Ok(());
         };
         let scratch = (8 << 20) - (256 << 10);
@@ -211,7 +326,7 @@ impl SkvSource {
             if chunk.len() < 2 {
                 break;
             }
-            let _ = remote.prefetch_exact_ranges(chunk, scratch, cancel)?;
+            (remote.source()).prefetch_exact_ranges(chunk, scratch, cancel)?;
         }
         Ok(())
     }
@@ -226,10 +341,11 @@ impl SkvSource {
         self.guarded(|| {
             check_cancel(cancel)?;
             self.state().store.verify_local()?;
-            let cache_capacity = match &self.state().store {
-                Store::Remote(remote) if self.boundary_read_ahead => remote.cache_byte_capacity(),
-                _ => 0,
+            let remote = self.remote().filter(|_| self.boundary_read_ahead);
+            let Some(remote) = remote else {
+                return Ok(windows.len());
             };
+            let cache_capacity = remote.source().cache_byte_capacity();
             if cache_capacity < 4096 || windows.len() < 2 || windows.len() > 256 {
                 return Ok(windows.len());
             }
@@ -367,19 +483,12 @@ impl SkvSource {
             state.metrics.boundary_prefetch_plan_ms += started.elapsed().as_secs_f64() * 1000.;
             // Extra preparation calls cannot consume headroom reserved for the
             // subsequent ordinary demands. No physical/logical limit is raised.
-            if state
-                .metrics
-                .logical_reads
-                .saturating_add(demands.len() * 2)
-                > MAX_READS
-            {
+            if !state.admits(demands.len() * 2) {
                 return Ok(covered);
             }
             let begin_ms = state.started.elapsed().as_secs_f64() * 1000.;
-            let Store::Remote(remote) = &mut state.store else {
-                return Ok(covered);
-            };
-            let prepared = remote.prefetch_exact_ranges(&demands, RESERVE - DESCRIPTORS, cancel)?;
+            let scratch = RESERVE - DESCRIPTORS;
+            let prepared = (remote.source()).prefetch_exact_ranges(&demands, scratch, cancel)?;
             state.metrics.boundary_prefetch_plan_ms += prepared.planning_ms;
             state.metrics.boundary_prefetch_fetch_ms += prepared.fetch_ms;
             state.metrics.boundary_prefetch_admissions += usize::from(prepared.admitted);
@@ -415,13 +524,6 @@ impl SkvSource {
                     });
                 }
             }
-            ensure!(
-                state
-                    .store
-                    .remote_metrics()
-                    .is_none_or(|m| m.ranges.capacity() <= MAX_READS),
-                "SKV remote request log capacity exceeds admission"
-            );
             check_cancel(cancel)?;
             Ok(covered)
         })

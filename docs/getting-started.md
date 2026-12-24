@@ -39,16 +39,17 @@ with Skarve() as engine:
         print(result["bands"][0])
 ```
 
-For remote HTTP/HTTPS Cloud Optimized GeoTIFFs (e.g., S3, Cloudflare R2, GCS), configure cold-start HTTP options explicitly:
+For Cloud Optimized GeoTIFFs on a server (e.g., S3, Cloudflare R2, GCS), some
+[HTTP options](sources-and-caching.md#rasters-on-a-server) make a big difference:
 
 ```python
 spec = {
     "location": "https://example.com/elevation_cog.tif",
     "http": {
-        "max_concurrency": 4,
+        "max_concurrency": 16,
         "cache_bytes": 16 << 20,
-        "metadata_prefetch_bytes": 262144,
-        "small_read_page_bytes": 32768,
+        "fused_open": True,
+        "metadata_prefetch_bytes": 1 << 16,
     },
 }
 with Skarve() as engine:

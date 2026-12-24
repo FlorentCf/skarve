@@ -134,6 +134,13 @@ impl Registration {
             .map_err(|_| anyhow!("source lock poisoned"))?
             .verify_remote()
     }
+    pub fn begin_query(&self) -> Result<()> {
+        let source = self.state.source.lock();
+        source
+            .map_err(|_| anyhow!("source lock poisoned"))?
+            .begin_query();
+        Ok(())
+    }
     pub fn begin_query_budget(&self) -> Result<()> {
         self.check_error()?;
         self.state

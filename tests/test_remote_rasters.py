@@ -11,7 +11,7 @@ import threading
 import time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import cycle
+from itertools import cycle, product
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -28,18 +28,30 @@ from skarve import EngineError, Skarve, zonal_stats
 CRS = "EPSG:32631"
 SIZE = 1024
 STATS = ["count", "mean", "median", "std", "majority"]
+# Where the raster is divided into the files of a mosaic, in both directions.
+CUT = 500
+PARTS = [f"part_{row}_{column}.tif" for row in range(2) for column in range(2)]
+RASTERS = ["dem.tif", "dem.skv", "dem.zarr", "shards.zarr", "mosaic"]
 
 
 @pytest.fixture(scope="module")
 def folder(tmp_path_factory):
-    """The same pixels in several formats, as `dem.tif`, `dem.skv`, `dem.zarr` and `shards.zarr`."""
+    """The same pixels as `dem.tif`, `dem.skv`, `dem.zarr` and `shards.zarr`, and divided into `PARTS`."""
     folder = tmp_path_factory.mktemp("remote")
     values = np.random.default_rng(1).normal(500, 100, (SIZE, SIZE)).round().astype("f4")
-    options = {"driver": "GTiff", "width": SIZE, "height": SIZE, "count": 1, "dtype": "float32", "crs": CRS}
-    transform = Affine(10, 0, 500_000, 0, -10, 6_000_000)
-    tiles = {"tiled": True, "blockxsize": 128, "blockysize": 128, "compress": "deflate"}
-    with rasterio.open(folder / "dem.tif", "w", transform=transform, **options, **tiles) as dataset:
-        dataset.write(values, 1)
+
+    def write(name, rows, columns):
+        part = values[rows, columns]
+        transform = Affine(10, 0, 500_000 + 10 * columns.start, 0, -10, 6_000_000 - 10 * rows.start)
+        options = {"driver": "GTiff", "count": 1, "dtype": "float32", "crs": CRS, "transform": transform}
+        tiles = {"tiled": True, "blockxsize": 128, "blockysize": 128, "compress": "deflate"}
+        with rasterio.open(folder / name, "w", height=part.shape[0], width=part.shape[1], **options, **tiles) as dataset:
+            dataset.write(part, 1)
+
+    halves = slice(0, CUT), slice(CUT, SIZE)
+    write("dem.tif", slice(0, SIZE), slice(0, SIZE))
+    for name, (rows, columns) in zip(PARTS, product(halves, halves)):
+        write(name, rows, columns)
     engine = Skarve()
     with engine.infuse(str(folder / "dem.tif")) as source:
         engine.compile_source(str(folder / "dem.skv"), source=source.id)
@@ -51,19 +63,23 @@ def folder(tmp_path_factory):
 
 
 ZONES = [box(500_000 + 990 * x, 5_990_000 + 980 * y, 500_950 + 990 * x, 5_990_970 + 980 * y) for x in range(10) for y in range(10)]
+# Their pixels are not next to each other in a file.
+SCATTERED = [box(500_900 + 2560 * x, 5_999_100 - 2560 * y, 501_000 + 2560 * x, 5_999_200 - 2560 * y) for x in range(4) for y in range(4)]
 
 
 class Server:
     """Serves the files of a folder. `trouble` says what goes wrong with a request, if anything.
 
-    It gets the handler of the request and returns "busy", "cut off", "no answer", "answered" if it
-    has done that itself, or `None`. Each answer takes `delay` seconds, and `most` is how many
-    requests were waiting at the same time.
+    It gets the handler of the request and returns "busy", "forbidden", "cut off", "no answer",
+    "answered" if it has done that itself, or `None`. Each answer takes `delay` seconds, `most` is
+    how many requests were waiting at the same time, and `sent` how many bytes of files it has sent.
+    `ranges` says which parts of a file it can send: "all", "none", or "known" for those whose first
+    byte the client knows.
     """
 
-    def __init__(self, folder, trouble=lambda request: None, identity="etag", has_head=True, has_ranges=True, context=None):
+    def __init__(self, folder, trouble=lambda request: None, identity="etag", has_head=True, ranges="all", context=None):
         self.requests, lock = [], threading.Lock()
-        self.delay = self.waiting = self.most = 0
+        self.delay = self.waiting = self.most = self.sent = 0
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -71,9 +87,10 @@ class Server:
 
             def do_GET(self):
                 # A proxy gets the whole address.
-                path = folder / urlsplit(self.path).path.lstrip("/")
+                name = urlsplit(self.path).path.lstrip("/")
+                path = folder / name
                 with lock:
-                    server.requests.append((self.command, path.name, {name.lower(): value for name, value in self.headers.items()}))
+                    server.requests.append((self.command, name, {name.lower(): value for name, value in self.headers.items()}))
                     problem = trouble(self)
                     server.waiting += 1
                     server.most = max(server.most, server.waiting)
@@ -86,6 +103,8 @@ class Server:
                     self.connection.shutdown(socket.SHUT_RDWR)
                 elif problem == "busy":
                     self.answer(503, {"Retry-After": "0"})
+                elif problem == "forbidden":
+                    self.answer(403)
                 elif not path.is_file():
                     self.answer(404)
                 elif self.command == "HEAD" and not has_head:
@@ -97,8 +116,12 @@ class Server:
 
             def send(self, path, problem):
                 length, time_changed = path.stat().st_size, path.stat().st_mtime
-                part = has_ranges and re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
-                first, last = (int(part[1]), min(int(part[2]), length - 1)) if part else (0, length - 1)
+                known = {"all": r"bytes=(\d*)-(\d+)", "known": r"bytes=(\d+)-(\d+)", "none": "nothing"}[ranges]
+                part, first, last = re.fullmatch(known, self.headers.get("Range", "")), 0, length - 1
+                if part and part[1]:
+                    first, last = int(part[1]), min(int(part[2]), last)
+                elif part:
+                    first = max(length - int(part[2]), 0)
                 headers = {"Content-Range": f"bytes {first}-{last}/{length}"} if part else {}
                 if identity in ("etag", "weak"):
                     headers["ETag"] = f'{"W/" * (identity == "weak")}"{time_changed}"'
@@ -116,6 +139,8 @@ class Server:
                 self.end_headers()
                 if self.command == "GET":
                     self.wfile.write(body[:sent])
+                    with lock:
+                        server.sent += sent
                 if sent < len(body):
                     self.connection.shutdown(socket.SHUT_RDWR)
 
@@ -140,13 +165,76 @@ class Server:
 
 
 def spec(server, name, **http):
+    options = {"http": {"allow_http": True, **http}}
+    if name == "mosaic":
+        return {"format": "mosaic", "locations": [f"{server.url}/{part}" for part in PARTS], **options}
     kind = {".tif": {}, ".skv": {"format": "skv"}, ".zarr": {"format": "zarr"}}[Path(name).suffix]
-    return {"location": f"{server.url}/{name}", **kind, "http": {"allow_http": True, **http}}
+    return {"location": f"{server.url}/{name}", **kind, **options}
 
 
-@pytest.mark.parametrize("name", ["dem.tif", "dem.skv", "dem.zarr", "shards.zarr"])
+@pytest.mark.parametrize(
+    # Pixels that are next to each other in a file are downloaded with one request.
+    "name, least",
+    [("dem.tif", 8), ("dem.skv", 1), ("dem.zarr", 8), ("shards.zarr", 8), ("mosaic", len(PARTS))],
+)
+def test_many_parts_at_the_same_time(name, least, folder):
+    with Server(folder) as server:
+        server.delay = 0.1
+        # What is needed soon stays here, whatever the size of the cache.
+        small = {"cache_bytes": 1 << 17}
+        for zones, http, least, most in ((SCATTERED, {}, least, 16), (SCATTERED, {"max_concurrency": 1}, 1, 1), (ZONES, small, 1, 16)):
+            server.requests.clear()
+            server.most = server.sent = 0
+            found = zonal_stats(zones, spec(server, name, **http), STATS)
+            pd.testing.assert_frame_equal(found, zonal_stats(zones, str(folder / "dem.tif"), STATS), check_exact=True)
+            assert least <= server.most <= most
+            # Nothing is downloaded twice, except a bit after the beginning of a file.
+            files = {folder / path for _, path, _ in server.requests}
+            files = [file for file in files if file.is_file()]
+            assert server.sent <= sum(file.stat().st_size for file in files) + len(files) * (1 << 15)
+
+
+@pytest.mark.parametrize(
+    "name, most",
+    # The beginning of the file, the pixels, and a last look whether the file is still the same. SKV files and
+    # shards have a directory, and nobody knows what is in the folder of a Zarr array.
+    [("dem.tif", 3), ("dem.skv", 5), ("dem.zarr", 5), ("shards.zarr", 6), ("mosaic", 9)],
+)
+def test_few_requests_for_one_zone(name, most, folder):
+    zone = [box(500_100, 5_998_900, 500_900, 5_999_900)]
+    expected = zonal_stats(zone, str(folder / "dem.tif"), STATS)
+    with Server(folder) as server:
+        pd.testing.assert_frame_equal(zonal_stats(zone, spec(server, name), STATS), expected, check_exact=True)
+        assert len(server.requests) <= most, [(command, path, headers.get("range")) for command, path, headers in server.requests]
+
+
+@pytest.mark.parametrize("name", RASTERS)
+def test_a_part_that_is_refused_ends_a_query(name, folder):
+    def has_pixels(request):
+        # A chunk of a Zarr array is a file. The others have everything else at the beginning.
+        part = re.fullmatch(r"bytes=(\d+)-\d+", request.headers.get("Range", ""))
+        return "/c/" in request.path if name.endswith(".zarr") else part and int(part[1]) > 24_000
+
+    with Server(folder, lambda request: "forbidden" if has_pixels(request) else None) as server:
+        server.delay = 0.05
+        with pytest.raises(EngineError, match="HTTP 403"):
+            zonal_stats(SCATTERED, spec(server, name), STATS)
+        # Those that were on the way when the first one failed.
+        assert len(server.requests) <= 2 * len(PARTS) + 16
+
+
+def test_a_file_whose_name_does_not_say_what_it_is(folder, tmp_path):
+    for number, name in enumerate(["dem.tif", "dem.skv"]):
+        shutil.copy(folder / name, tmp_path / str(number))
+    with Server(tmp_path) as server:
+        for number in range(2):
+            found = zonal_stats(ZONES, f"{server.url}/{number}?key=value", STATS)
+            pd.testing.assert_frame_equal(found, zonal_stats(ZONES, str(folder / "dem.tif"), STATS), check_exact=True)
+
+
+@pytest.mark.parametrize("name", RASTERS)
 def test_trouble_changes_nothing(name, folder):
-    expected = zonal_stats(ZONES, str(folder / name), STATS)
+    expected = zonal_stats(ZONES, str(folder / "dem.tif"), STATS)
     seen, problems = {}, cycle(["busy", "cut off", None, "no answer"])
 
     def trouble(request):
@@ -177,6 +265,20 @@ def test_the_numbers_of_a_source_tell_about_tries(folder):
         problems = iter(["busy"] * 2)
         with pytest.raises(EngineError, match=r"cannot answer now \(HTTP 503 Service Unavailable\)$"):
             Skarve().infuse(spec(server, "dem.tif", retries=0))
+
+
+@pytest.mark.parametrize("name", RASTERS)
+def test_limits_are_for_a_query_and_not_for_the_life_of_a_source(name, folder):
+    limits = {"max_requests": 12, "max_download_bytes": 1 << 18, "max_range_bytes": 1 << 17, "cache_bytes": 1 << 16}
+    with Server(folder) as server, Skarve() as engine:
+        with engine.infuse(spec(server, name, **limits)) as source:
+            for zone in SCATTERED:
+                found = source.carve(zone, metrics=["mean"])["bands"][0]["coverage_weighted_mean"]
+                assert found == zonal_stats([zone], str(folder / "dem.tif"), "mean")["mean"][0]
+            assert len(server.requests) > 2 * 12 * (len(PARTS) if name == "mosaic" else 1)
+        with engine.infuse(spec(server, name, **limits)) as source:
+            with pytest.raises(EngineError, match="exhausted: `http.max_.*` allows"):
+                source.carve(box(500_000, 5_989_760, 510_240, 6_000_000), metrics=["median"])
 
 
 @pytest.mark.parametrize("identity", ["weak", "time"])
@@ -215,8 +317,17 @@ def test_a_server_that_only_answers_whole_requests(folder):
             pd.testing.assert_frame_equal(zonal_stats(ZONES, spec(server, name), STATS), expected)
 
 
+def test_a_server_that_needs_the_first_byte_of_a_part(folder):
+    # The directory of a shard is at its end.
+    with Server(folder, ranges="known") as server:
+        found = zonal_stats(ZONES, spec(server, "shards.zarr"), STATS)
+        pd.testing.assert_frame_equal(found, zonal_stats(ZONES, str(folder / "dem.tif"), STATS), check_exact=True)
+        from_the_end = [headers["range"] for *_, headers in server.requests if "=-" in headers.get("range", "")]
+        assert 1 <= len(from_the_end) <= 4, "some at the same time, and none after that"
+
+
 def test_a_server_that_only_sends_whole_files(folder):
-    with Server(folder, has_ranges=False) as server:
+    with Server(folder, ranges="none") as server:
         with pytest.raises(EngineError, match="download the file first"):
             Skarve().infuse(spec(server, "dem.tif"))
         # The chunks of a Zarr array are whole files anyway.

@@ -8,9 +8,10 @@
 use crate::{
     aggregate::Acc,
     coverage::{Cell, Span},
+    downloads::in_waves,
     model::check_cancel,
     reducers::Reducers,
-    source::{NativeTileTask, ReadMetrics, WindowSource},
+    source::{Ahead, NativeTileTask, ReadMetrics, WindowSource},
     typed_reduce::{TypedBandView, reduce_typed_tile_into},
 };
 use anyhow::{Result, ensure};
@@ -833,6 +834,9 @@ pub(crate) trait Tiles: Sync {
     fn len(&self) -> usize;
     /// The whole and the partly covered pixels of the zone in a tile.
     fn pixels(&self, tile: usize) -> (&[Span], &[Cell]);
+    /// Get what the first of these reads need from a server, up to about [`WAVE_BYTES`]. Each is a
+    /// tile with some bands.
+    fn download(&self, reads: &[(usize, Vec<usize>)]) -> Result<Ahead>;
     /// Read some bands of a tile. `visit` gets each with its position in `bands`.
     fn read(
         &self,
@@ -844,6 +848,10 @@ pub(crate) trait Tiles: Sync {
 
 /// Most memory for the counts of all threads in [`run_parallel`].
 const FORK_BYTES: usize = 1 << 30;
+/// What is downloaded together, while the threads use what came before it.
+pub(crate) const WAVE_BYTES: usize = 64 << 20;
+/// Most memory for downloads that are kept for the next pass.
+const KEPT_BYTES: usize = 256 << 20;
 
 /// Like [`run`], on several threads. There is one selection for each band.
 pub(crate) fn run_parallel(
@@ -853,45 +861,53 @@ pub(crate) fn run_parallel(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let mut open: Vec<usize> = (0..selections.len()).collect();
+    let (mut kept, mut kept_bytes) = (Vec::new(), 0);
     while !open.is_empty() {
-        let needed: Vec<usize> = (0..tiles.len())
-            .filter(|&tile| open.iter().any(|&i| selections[i].needs(tile)))
+        let bands_of = |tile: usize| {
+            let bands = open.iter().copied();
+            bands
+                .filter(|&i| selections[i].needs(tile))
+                .collect::<Vec<_>>()
+        };
+        let reads: Vec<(usize, Vec<usize>)> = (0..tiles.len())
+            .map(|tile| (tile, bands_of(tile)))
+            .filter(|(_, bands)| !bands.is_empty())
             .collect();
-        let shared = &*selections;
         let buckets = |i: &usize| {
-            shared[*i]
-                .ranges
-                .iter()
-                .map(|r| r.counts.len())
-                .sum::<usize>()
+            let ranges = selections[*i].ranges.iter();
+            ranges.map(|r| r.counts.len()).sum::<usize>()
         };
         let counts: usize = open.iter().map(buckets).sum();
         let threads = threads.min(FORK_BYTES / (8 * counts).max(1)).max(1);
-        let forks = crate::parallel::collect_with(
-            threads,
-            needed.len(),
-            cancel,
-            || {
-                Ok(open
-                    .iter()
-                    .map(|&i| shared[i].fork(threads))
-                    .collect::<Vec<_>>())
-            },
-            |forks, i| {
-                let tile = needed[i];
-                let (spans, cells) = tiles.pixels(tile);
-                let wanted: Vec<usize> = (0..open.len())
-                    .filter(|&position| shared[open[position]].needs(tile))
-                    .collect();
-                let bands: Vec<usize> = wanted.iter().map(|&position| open[position]).collect();
-                tiles.read(tile, &bands, &mut |i, view| {
-                    forks[wanted[i]].observe(tile, spans, cells, &TileBand::Native(view))
-                })
-            },
-        )?;
-        for (position, fork) in forks.into_iter().flat_map(|f| f.into_iter().enumerate()) {
-            selections[open[position]].absorb(fork);
-        }
+        let download = |first: usize| tiles.download(&reads[first..]);
+        in_waves(reads.len(), download, |wave, Ahead { bytes, held, .. }| {
+            let shared = &*selections;
+            let forks = crate::parallel::collect_with(
+                threads,
+                wave.len(),
+                cancel,
+                || {
+                    let forks = open.iter().map(|&i| shared[i].fork(threads));
+                    Ok(forks.collect::<Vec<_>>())
+                },
+                |forks, i| {
+                    let (tile, bands) = &reads[wave.start + i];
+                    let (spans, cells) = tiles.pixels(*tile);
+                    tiles.read(*tile, bands, &mut |i, view| {
+                        let position = open.binary_search(&bands[i]).expect("an open band");
+                        forks[position].observe(*tile, spans, cells, &TileBand::Native(view))
+                    })
+                },
+            )?;
+            for (position, fork) in forks.into_iter().flat_map(|f| f.into_iter().enumerate()) {
+                selections[open[position]].absorb(fork);
+            }
+            if kept_bytes + bytes <= KEPT_BYTES {
+                kept_bytes += bytes;
+                kept.push(held);
+            }
+            Ok(())
+        })?;
         let mut undecided = Vec::with_capacity(open.len());
         for i in open {
             if !selections[i].end_pass()? {

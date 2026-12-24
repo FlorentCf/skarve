@@ -61,7 +61,7 @@ file. It asks rasterio, xarray or dask for the blocks of other rasters that touc
 after the other. So a DataArray does not have to be loaded or computed before, and can be
 larger than the memory. A NumPy array is used where it is, without a copy.
 
-From a server, Skarve only downloads the tiles that touch a zone.
+From a server, Skarve only downloads the tiles that touch a zone, up to 16 parts at the same time.
 [Rasters on a server](sources-and-caching.md#rasters-on-a-server) has the options for logins and
 proxies, and says what happens if a connection breaks.
 

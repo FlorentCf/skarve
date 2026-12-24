@@ -10,9 +10,10 @@ use rayon::prelude::*;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 pub const MAX_THREADS: usize = 64;
@@ -218,10 +219,117 @@ pub(crate) fn collect_with<W: Send>(
     take_turns(threads, count, cancel, prepare, run, |tools| tools)
 }
 
+/// Lets so many threads do something at the same time, such as using a processor.
+#[doc(hidden)]
+pub struct Permits {
+    left: Mutex<Left>,
+    changed: Condvar,
+}
+
+struct Left {
+    permits: usize,
+    /// Threads that wait for one.
+    waiting: usize,
+}
+
+/// Is given back when it is dropped.
+#[doc(hidden)]
+pub struct Permit<'a>(&'a Permits);
+
+impl Permits {
+    /// How often a thread that waits looks whether it was cancelled.
+    const LOOK: Duration = Duration::from_millis(100);
+
+    pub fn new(permits: usize) -> Self {
+        Self {
+            left: Mutex::new(Left {
+                permits: permits.max(1),
+                waiting: 0,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Left> {
+        self.left.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait until there is a permit, and take it.
+    pub fn take(&self, cancel: &AtomicBool) -> Result<Permit<'_>> {
+        let mut left = self.lock();
+        left.waiting += 1;
+        while left.permits == 0 && !cancel.load(Ordering::Relaxed) {
+            let woken = self.changed.wait_timeout(left, Self::LOOK);
+            left = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        left.waiting -= 1;
+        check_cancel(cancel)?;
+        left.permits -= 1;
+        Ok(Permit(self))
+    }
+
+    /// Take a permit that nobody else waits for.
+    pub fn take_spare(&self) -> Option<Permit<'_>> {
+        let mut left = self.lock();
+        if left.permits <= left.waiting {
+            return None;
+        }
+        left.permits -= 1;
+        Some(Permit(self))
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        self.0.lock().permits += 1;
+        self.0.changed.notify_one();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{thread::sleep, time::Duration};
+    use std::thread::{sleep, yield_now};
+
+    #[test]
+    fn permits_are_limited_and_go_to_those_who_wait() {
+        const NEVER: AtomicBool = AtomicBool::new(false);
+        let permits = Permits::new(2);
+        let [working, most] = [const { AtomicUsize::new(0) }; 2];
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..20 {
+                        let permit = permits.take(&NEVER).unwrap();
+                        most.fetch_max(
+                            working.fetch_add(1, Ordering::SeqCst) + 1,
+                            Ordering::SeqCst,
+                        );
+                        yield_now();
+                        working.fetch_sub(1, Ordering::SeqCst);
+                        drop(permit);
+                    }
+                });
+            }
+        });
+        assert!((1..=2).contains(&most.into_inner()));
+
+        let first = permits.take_spare().unwrap();
+        let second = permits.take_spare().unwrap();
+        assert!(permits.take_spare().is_none());
+        let cancelled = permits.take(&AtomicBool::new(true));
+        assert!(cancelled.is_err_and(|error| error.to_string().contains("cancel")));
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| drop(permits.take(&NEVER).unwrap()));
+            while permits.lock().waiting == 0 {
+                yield_now();
+            }
+            drop(first);
+            waiting.join().unwrap();
+        });
+        drop(second);
+        assert_eq!(permits.lock().permits, 2);
+    }
 
     #[test]
     fn workers_keep_their_tools_and_results_keep_their_order() {

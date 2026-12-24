@@ -1,12 +1,15 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
+use crate::{
+    downloads::{Bytes, Downloads, STACK_BYTES, join},
+    http::{Account, MAX_CONCURRENCY, Server, Task, Version, check_budget},
+    model::{Raster, check_cancel},
+    parallel::Permits,
+    source::Held,
+};
 #[cfg(feature = "gdal")]
 use crate::{
     geotiff_crs,
     model::{Band, Grid},
-};
-use crate::{
-    http::{Server, Task, Version, check_budget},
-    model::{Raster, check_cancel},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 #[cfg(feature = "gdal")]
@@ -24,9 +27,10 @@ use std::net::TcpStream;
 use std::sync::atomic::AtomicU64;
 use std::{
     fs,
+    hash::Hash,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
@@ -93,8 +97,7 @@ pub struct RemoteIdentity {
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct RemoteMetrics {
-    /// Explicit query budgets retain cumulative traffic counters. Only the range
-    /// detail vector and logical-read allowance restart at this boundary.
+    /// How many queries the caller has begun explicitly. That empties `ranges`.
     pub budget_epoch: u64,
     pub budget_requests_base: u64,
     pub budget_received_bytes_base: u64,
@@ -130,6 +133,13 @@ pub struct RemoteMetrics {
     /// Extra bytes beyond the triggering small request, not zero-overread.
     pub small_read_page_overread_bytes: u64,
 }
+impl RemoteMetrics {
+    /// Count what a query may still use from here.
+    pub(crate) fn begin_query(&mut self) {
+        self.budget_requests_base = self.requests;
+        self.budget_received_bytes_base = self.received_bytes;
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct RemoteRange {
     pub offset: u64,
@@ -139,7 +149,7 @@ pub struct RemoteRange {
 /// Explicitly registered immutable HTTP source. No implicit downloads, and redirects only on
 /// request. The caller allowlists the URL; never use an untrusted demo request URL here.
 pub struct RangeSource {
-    server: Server,
+    server: Arc<Server>,
     url: reqwest::Url,
     version: Version,
     pub length: u64,
@@ -147,11 +157,22 @@ pub struct RangeSource {
     pub source_id: String,
     pub metrics: RemoteMetrics,
     cancel: Arc<AtomicBool>,
-    cache: std::collections::VecDeque<((u64, u64), Vec<u8>)>,
+    cache: std::collections::VecDeque<((u64, u64), Arc<Vec<u8>>)>,
     logical_reads: u64,
-    invalidated: bool,
+    /// Why this cannot be used any more.
+    invalidated: Option<String>,
     verified_query: bool,
     max_concurrency: usize,
+    /// For the requests of several threads at the same time.
+    permits: Arc<Permits>,
+}
+impl Account for Mutex<RangeSource> {
+    fn change(&self, change: &mut dyn FnMut(&mut RemoteMetrics)) {
+        change(&mut lock_source(self).metrics);
+    }
+}
+fn lock_source(source: &Mutex<RangeSource>) -> MutexGuard<'_, RangeSource> {
+    source.lock().unwrap_or_else(PoisonError::into_inner)
 }
 /// A validated registration range, consumed once by the format reader. It is
 /// separate from the optional response cache and already charged to transport.
@@ -189,17 +210,18 @@ pub(crate) fn env_http_concurrency() -> usize {
     std::env::var("SKARVE_HTTP_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| (2..=8).contains(n))
+        .filter(|n| (2..=MAX_CONCURRENCY).contains(n))
         .unwrap_or(1)
 }
 #[cfg(test)]
 pub(crate) fn concurrent_transport_enabled() -> bool {
     env_http_concurrency() > 1
 }
-const TRANSPORT_WORKER_STACK: usize = 256 << 10;
+/// Requests at the same time for one read. [`RangeSource::download`] can have more.
+const READ_CONCURRENCY: usize = 8;
 fn concurrent_control_bytes(workers: usize) -> usize {
     workers
-        .saturating_mul(TRANSPORT_WORKER_STACK + HTTP_SCRATCH_BYTES)
+        .saturating_mul(STACK_BYTES + HTTP_SCRATCH_BYTES)
         .saturating_add(16_384)
 }
 
@@ -217,10 +239,7 @@ impl RangeSource {
     }
     pub(crate) fn begin_verified_query(&mut self, renew: bool) -> Result<()> {
         ensure!(!self.verified_query, "source already has a verified query");
-        ensure!(
-            !self.invalidated,
-            "remote source handle invalidated by an earlier failure"
-        );
+        self.check_valid()?;
         check_cancel(&self.cancel)?;
         if renew {
             self.begin_query_budget()?;
@@ -245,21 +264,23 @@ impl RangeSource {
             !self.verified_query,
             "cannot renew a budget inside a verified query"
         );
-        ensure!(
-            !self.invalidated,
-            "remote source handle invalidated by an earlier failure"
-        );
+        self.check_valid()?;
         check_cancel(&self.cancel)?;
         self.metrics.budget_epoch = self
             .metrics
             .budget_epoch
             .checked_add(1)
             .context("source query budget counter overflow")?;
-        self.metrics.budget_requests_base = self.metrics.requests;
-        self.metrics.budget_received_bytes_base = self.metrics.received_bytes;
         self.metrics.ranges.clear();
-        self.logical_reads = 0;
+        self.begin_query();
         Ok(())
+    }
+    /// Count the requests and bytes of a query from here, if it is not a part of a verified query.
+    pub(crate) fn begin_query(&mut self) {
+        if !self.verified_query {
+            self.metrics.begin_query();
+            self.logical_reads = 0;
+        }
     }
     fn query_requests(&self) -> u64 {
         self.metrics
@@ -341,7 +362,7 @@ impl RangeSource {
                 && limits.timeout_seconds > 0,
             "remote budgets must be positive"
         );
-        let server = Server::new(limits, configured)?;
+        let server = Arc::new(Server::new(limits, configured)?);
         let url = server.address(url)?;
         ensure!(
             configured.is_some() || url.query().is_none(),
@@ -382,6 +403,10 @@ impl RangeSource {
             version.kind(),
             Sha256::digest(version.digest_input(&url))
         );
+        let max_concurrency = match configured.map_or(1, |c| c.max_concurrency) {
+            1 => env_http_concurrency(),
+            more => more,
+        };
         Ok((
             Self {
                 server,
@@ -394,45 +419,153 @@ impl RangeSource {
                 cancel,
                 cache: std::collections::VecDeque::new(),
                 logical_reads: 0,
-                invalidated: false,
+                invalidated: None,
                 verified_query: false,
-                max_concurrency: configured.map_or(1, |c| c.max_concurrency.clamp(1, 8)),
+                max_concurrency,
+                permits: Arc::new(Permits::new(max_concurrency)),
             },
             registered_prefix,
         ))
     }
+    /// How many requests this source sends at the same time.
     pub(crate) fn max_concurrency(&self) -> usize {
-        if self.max_concurrency > 1 {
-            self.max_concurrency
-        } else {
-            env_http_concurrency()
-        }
+        self.max_concurrency
+    }
+    /// Share a limit for requests at the same time with other sources.
+    pub(crate) fn share_requests(&mut self, permits: &Arc<Permits>) {
+        self.permits = Arc::clone(permits);
+    }
+    /// What the requests of several threads need, see [`download`](Self::download).
+    pub(crate) fn permits(&self) -> Arc<Permits> {
+        Arc::clone(&self.permits)
     }
     /// Store an already-fetched registration prefix in the existing bounded
     /// response cache without altering request/transfer counters.
     pub(crate) fn seed_cached_range(&mut self, offset: u64, data: Vec<u8>) {
-        let length = data.len() as u64;
+        self.keep(offset, Arc::new(data));
+    }
+    /// Put a part of the file into the cache, if it fits, in the place of those that were not used
+    /// for the longest time.
+    fn keep(&mut self, offset: u64, data: Arc<Vec<u8>>) {
         let charged = data.len().saturating_add(128);
-        if length == 0 || charged > self.metrics.cache_capacity_bytes {
+        if data.is_empty() || charged > self.metrics.cache_capacity_bytes {
             return;
         }
         while self.metrics.cache_resident_bytes.saturating_add(charged)
             > self.metrics.cache_capacity_bytes
             || self.cache.len() >= 2048
         {
-            if let Some((_, old)) = self.cache.pop_front() {
-                self.metrics.cache_resident_bytes -= old.len() + 128;
-                self.metrics.cache_evictions += 1;
-            } else {
+            let Some((_, old)) = self.cache.pop_front() else {
                 break;
-            }
+            };
+            self.metrics.cache_resident_bytes -= old.len() + 128;
+            self.metrics.cache_evictions += 1;
         }
-        self.cache.push_back(((offset, length), data));
+        self.cache.push_back(((offset, data.len() as u64), data));
         self.metrics.cache_resident_bytes += charged;
         self.metrics.cache_peak_bytes = self
             .metrics
             .cache_peak_bytes
             .max(self.metrics.cache_resident_bytes);
+    }
+    /// Get parts of the file, which stay in `downloads` as long as the result exists. Several
+    /// threads can do this at the same time, and each with several requests. `place` says where a
+    /// part is. Up to `gap` bytes between two of them are downloaded with them.
+    pub(crate) fn download<K: Clone + Eq + Hash + Send + Sync>(
+        source: &Mutex<Self>,
+        downloads: &Downloads<K, Vec<u8>>,
+        mut wanted: Vec<K>,
+        place: impl Fn(&K) -> Bytes,
+        gap: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Held> {
+        let mut held = Held::new();
+        let (server, url, version, own_cancel) = {
+            let mut source = lock_source(source);
+            source.check_valid()?;
+            let mut outside = false;
+            wanted.retain(|key| {
+                let (offset, length) = place(key);
+                let end = offset.checked_add(length);
+                outside |= end.is_none_or(|end| end > source.length);
+                let Some((data, first)) = source.cached(offset, length) else {
+                    return true;
+                };
+                downloads.put(&[(key.clone(), first..first + length as usize)], &data);
+                held.push(data);
+                false
+            });
+            ensure!(!outside, "HTTP range lies outside source");
+            (
+                Arc::clone(&source.server),
+                source.url.clone(),
+                source.version.clone(),
+                Arc::clone(&source.cancel),
+            )
+        };
+        let plan = |missing: Vec<K>| {
+            let parts = missing.into_iter().map(|key| (place(&key), key)).collect();
+            let orders = join(parts, gap, server.limits.max_range_bytes);
+            let mut source = lock_source(source);
+            source.use_logical_reads(orders.len() as u64)?;
+            if orders.len() > 1 {
+                source.metrics.parallel_batches += 1;
+                source.metrics.parallel_requests += orders.len() as u64;
+            }
+            source.metrics.cache_misses += orders.len() as u64;
+            Ok(orders)
+        };
+        let send = |&(offset, length): &Bytes, failed: &AtomicBool| {
+            lock_source(source).check_valid()?;
+            let task = Task {
+                account: source,
+                stops: &[&own_cancel, cancel, failed],
+            };
+            let result = server.read(&url, &version, offset, length, &task);
+            let mut source = lock_source(source);
+            match result {
+                Ok(bytes) => {
+                    let bytes = Arc::new(bytes);
+                    source.keep(offset, Arc::clone(&bytes));
+                    Ok(bytes)
+                }
+                Err(error) => {
+                    if !failed.load(Ordering::Acquire) {
+                        source.invalidate(&error);
+                    }
+                    Err(error)
+                }
+            }
+        };
+        held.extend(downloads.get(wanted, cancel, plan, send)?);
+        Ok(held)
+    }
+    /// A part of the file that the cache has in one piece, and where it begins there.
+    fn cached(&mut self, offset: u64, length: u64) -> Option<(Arc<Vec<u8>>, usize)> {
+        let covers = |&((begin, size), _): &((u64, u64), _)| {
+            begin <= offset && offset - begin <= size && length <= size - (offset - begin)
+        };
+        let entry = self.cache.remove(self.cache.iter().position(covers)?)?;
+        let ((begin, size), data) = (entry.0, Arc::clone(&entry.1));
+        self.cache.push_back(entry);
+        self.metrics.cache_hits += 1;
+        self.metrics.cache_contained_hits += u64::from((begin, size) != (offset, length));
+        self.metrics.cache_hit_bytes += length;
+        Some((data, (offset - begin) as usize))
+    }
+    pub(crate) fn check_valid(&self) -> Result<()> {
+        if let Some(cause) = &self.invalidated {
+            bail!("remote source handle invalidated by an earlier failure: {cause}");
+        }
+        Ok(())
+    }
+    fn use_logical_reads(&mut self, reads: u64) -> Result<()> {
+        self.logical_reads = self.logical_reads.saturating_add(reads);
+        ensure!(
+            self.logical_reads <= self.server.limits.max_requests.saturating_mul(16),
+            "source logical range work budget exhausted"
+        );
+        Ok(())
     }
     /// Inspect already-cached bytes at file offset 0 without issuing any I/O.
     #[cfg(feature = "gdal")]
@@ -454,8 +587,19 @@ impl RangeSource {
     pub(crate) fn cache_byte_capacity(&self) -> usize {
         self.metrics.cache_capacity_bytes
     }
+    /// Keep at most so many bytes for later, and return how many that can be.
+    pub(crate) fn limit_cache(&mut self, most: usize) -> usize {
+        let limit = self.metrics.cache_capacity_bytes.min(most);
+        self.metrics.cache_capacity_bytes = limit;
+        while self.metrics.cache_resident_bytes > limit
+            && let Some((_, data)) = self.cache.pop_front()
+        {
+            self.metrics.cache_resident_bytes -= data.len() + 128;
+        }
+        limit
+    }
     pub(super) fn is_invalidated(&self) -> bool {
-        self.invalidated
+        self.invalidated.is_some()
     }
     /// Prepare whole future demands using only the existing response cache.
     /// Inputs must be sorted, nonoverlapping, and already required by the caller.
@@ -476,10 +620,7 @@ impl RangeSource {
                 ..Default::default()
             })
         };
-        ensure!(
-            !self.invalidated,
-            "remote source handle invalidated by an earlier failure"
-        );
+        self.check_valid()?;
         check_cancel(&self.cancel)?;
         check_cancel(cancel)?;
         ensure!(
@@ -544,7 +685,7 @@ impl RangeSource {
                 planned.push((offset, length));
             }
         }
-        let concurrency = self.max_concurrency();
+        let concurrency = self.max_concurrency().min(READ_CONCURRENCY);
         if planned.len() >= missing && !(concurrency > 1 && planned.len() >= 2) {
             return no_op(&self.cancel);
         }
@@ -710,7 +851,7 @@ impl RangeSource {
             for _ in 0..workers.clamp(1, ranges.len().max(1)) {
                 let thread = thread::Builder::new()
                     .name("skarve-range".into())
-                    .stack_size(TRANSPORT_WORKER_STACK);
+                    .stack_size(STACK_BYTES);
                 match thread.spawn_scoped(scope, work) {
                     Ok(handle) => handles.push(handle),
                     Err(error) => {
@@ -733,33 +874,20 @@ impl RangeSource {
             .or_else(|| check_cancel(cancel).err())
             .or_else(|| check_cancel(&self.cancel).err())
         {
-            self.invalidate();
+            self.invalidate(&error);
             return Err(error);
         }
         self.metrics.parallel_batches += 1;
         self.metrics.parallel_requests += ranges.len() as u64;
-        for (&range, part) in ranges.iter().zip(parts) {
+        for (&(offset, _), part) in ranges.iter().zip(parts) {
             let bytes = part.into_inner().expect("no worker failed");
-            let charge = bytes.len() + 128;
-            while self.metrics.cache_resident_bytes + charge > self.cache_byte_capacity()
-                || self.cache.len() >= 2048
-            {
-                let (_, old) = self.cache.pop_front().expect("admitted cache capacity");
-                self.metrics.cache_resident_bytes -= old.len() + 128;
-                self.metrics.cache_evictions += 1;
-            }
-            self.metrics.cache_resident_bytes += charge;
-            self.metrics.cache_peak_bytes = self
-                .metrics
-                .cache_peak_bytes
-                .max(self.metrics.cache_resident_bytes);
-            self.cache.push_back((range, bytes));
+            self.keep(offset, Arc::new(bytes));
         }
         Ok(())
     }
     /// Use nothing of this source any more.
-    fn invalidate(&mut self) {
-        self.invalidated = true;
+    fn invalidate(&mut self, cause: &anyhow::Error) {
+        self.invalidated.get_or_insert_with(|| format!("{cause:#}"));
         self.cache.clear();
         self.metrics.cache_resident_bytes = 0;
     }
@@ -877,38 +1005,20 @@ impl RangeSource {
         length: u64,
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>> {
-        ensure!(
-            !self.invalidated,
-            "remote source handle invalidated by an earlier failure"
-        );
+        self.check_valid()?;
         check_cancel(&self.cancel)?;
         check_cancel(cancel)?;
-        self.logical_reads = self.logical_reads.saturating_add(1);
-        ensure!(
-            self.logical_reads <= self.server.limits.max_requests.saturating_mul(16),
-            "source logical range work budget exhausted"
-        );
+        self.use_logical_reads(1)?;
         ensure!(
             length > 0 && length <= self.server.limits.max_range_bytes,
             "HTTP range exceeds per-request byte budget"
         );
         let end = offset.checked_add(length).context("HTTP range overflow")?;
         ensure!(end <= self.length, "HTTP range lies outside source");
-        if let Some(position) = self
-            .cache
-            .iter()
-            .position(|((begin, size), _)| offset >= *begin && end <= begin.saturating_add(*size))
-        {
-            let entry = self.cache.remove(position).expect("cache position exists");
-            let begin = (offset - entry.0.0) as usize;
-            let result = entry.1[begin..begin + length as usize].to_vec();
-            self.metrics.cache_contained_hits += u64::from(entry.0 != (offset, length));
-            self.cache.push_back(entry);
-            self.metrics.cache_hits += 1;
-            self.metrics.cache_hit_bytes += length;
+        if let Some((data, first)) = self.cached(offset, length) {
             check_cancel(&self.cancel)?;
             check_cancel(cancel)?;
-            return Ok(result);
+            return Ok(data[first..first + length as usize].to_vec());
         }
         if self.cache.len() >= 2
             && let Some(result) = self.read_covered_from_cache(offset, length)
@@ -919,25 +1029,8 @@ impl RangeSource {
         }
         self.metrics.cache_misses += 1;
         let data = self.read_uncached_range(offset, length, cancel)?;
-        let charged = data.len().saturating_add(128);
-        if charged <= self.metrics.cache_capacity_bytes {
-            while self.metrics.cache_resident_bytes.saturating_add(charged)
-                > self.metrics.cache_capacity_bytes
-                || self.cache.len() >= 2048
-            {
-                if let Some((_, old)) = self.cache.pop_front() {
-                    self.metrics.cache_resident_bytes -= old.len() + 128;
-                    self.metrics.cache_evictions += 1;
-                } else {
-                    break;
-                }
-            }
-            self.cache.push_back(((offset, length), data.clone()));
-            self.metrics.cache_resident_bytes += charged;
-            self.metrics.cache_peak_bytes = self
-                .metrics
-                .cache_peak_bytes
-                .max(self.metrics.cache_resident_bytes);
+        if data.len().saturating_add(128) <= self.metrics.cache_capacity_bytes {
+            self.keep(offset, Arc::new(data.clone()));
         }
         check_cancel(&self.cancel)?;
         check_cancel(cancel)?;
@@ -965,16 +1058,13 @@ impl RangeSource {
         let result = self
             .server
             .read(&self.url, &self.version, offset, length, &task);
-        if result.is_err() {
-            self.invalidate();
+        if let Err(error) = &result {
+            self.invalidate(error);
         }
         result
     }
     pub(crate) fn verify_remote(&mut self) -> Result<()> {
-        ensure!(
-            !self.invalidated,
-            "remote source handle invalidated by an earlier failure"
-        );
+        self.check_valid()?;
         check_cancel(&self.cancel)?;
         // Explicit transaction mode only: intermediate values remain provisional
         // until end_verified_query physically validates the entire operation.
@@ -989,8 +1079,8 @@ impl RangeSource {
             stops: &[&self.cancel],
         };
         let result = self.server.verify(&self.url, &self.version, &task);
-        if result.is_err() {
-            self.invalidate();
+        if let Err(error) = &result {
+            self.invalidate(error);
         }
         result
     }
@@ -2115,8 +2205,8 @@ mod range_prefetch_tests {
     fn explicit_query_budgets_keep_cache_counters_limits_and_failure_state() {
         let server = Server::new(None);
         let mut reader = source(&format!("{}?signed=1", server.url), 4096);
-        reader.server.limits.max_requests = 2;
-        reader.server.limits.max_download_bytes = 64;
+        limits(&mut reader).max_requests = 2;
+        limits(&mut reader).max_download_bytes = 64;
         assert_eq!(reader.read_range(128, 32).unwrap(), bytes(128, 32));
         assert_eq!(reader.read_range(160, 32).unwrap(), bytes(160, 32));
         assert!(reader.read_range(192, 32).is_err());
@@ -2139,7 +2229,7 @@ mod range_prefetch_tests {
         reader.cancel.store(true, Ordering::Relaxed);
         assert!(reader.begin_query_budget().is_err());
         reader.cancel.store(false, Ordering::Relaxed);
-        reader.invalidated = true;
+        reader.invalidated = Some("no luck".to_owned());
         assert!(reader.begin_query_budget().is_err());
         assert_eq!(reader.metrics.budget_epoch, 1);
     }
@@ -2156,7 +2246,7 @@ mod range_prefetch_tests {
         };
         let etag = "\"fixed\"".to_owned();
         RangeSource {
-            server: super::Server::new(limits, None).unwrap(),
+            server: Arc::new(super::Server::new(limits, None).unwrap()),
             url: reqwest::Url::parse(url).unwrap(),
             version: Version {
                 length: 4096,
@@ -2173,16 +2263,20 @@ mod range_prefetch_tests {
             cancel: Arc::new(AtomicBool::new(false)),
             cache: Default::default(),
             logical_reads: 0,
-            invalidated: false,
+            invalidated: None,
             verified_query: false,
-            max_concurrency: 1,
+            max_concurrency: env_http_concurrency(),
+            permits: Arc::new(Permits::new(1)),
         }
     }
 
+    fn limits(source: &mut RangeSource) -> &mut RemoteLimits {
+        &mut Arc::get_mut(&mut source.server).unwrap().limits
+    }
+
     fn cache(source: &mut RangeSource, offset: u64, length: u64) {
-        source
-            .cache
-            .push_back(((offset, length), bytes(offset, length)));
+        let data = Arc::new(bytes(offset, length));
+        source.cache.push_back(((offset, length), data));
         source.metrics.cache_resident_bytes += length as usize + 128;
         source.metrics.cache_peak_bytes = source.metrics.cache_resident_bytes;
         assert!(source.metrics.cache_resident_bytes <= source.cache_byte_capacity());
@@ -2195,6 +2289,8 @@ mod range_prefetch_tests {
         thread: Option<JoinHandle<()>>,
     }
     impl Server {
+        /// Refuses a part of the file. If it is not the first part, there has to be a request for
+        /// another one, and the server answers that first.
         fn new(fail_at: Option<u64>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -2204,6 +2300,10 @@ mod range_prefetch_tests {
             let thread_stop = stop.clone();
             let thread_ranges = ranges.clone();
             let thread = thread::spawn(move || {
+                let refuse = |mut stream: std::net::TcpStream| {
+                    let _ = stream.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length:0\r\nConnection:close\r\n\r\n");
+                };
+                let mut refused = None;
                 while !thread_stop.load(Ordering::Relaxed) {
                     let mut stream = match listener.accept() {
                         Ok((stream, _)) => stream,
@@ -2255,13 +2355,16 @@ mod range_prefetch_tests {
                     let length = end - offset + 1;
                     thread_ranges.lock().unwrap().push((offset, length));
                     if fail_at == Some(offset) {
-                        let _ = stream.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length:0\r\nConnection:close\r\n\r\n");
+                        refused = Some(stream);
                     } else {
                         let response = format!(
                             "HTTP/1.1 206 Partial Content\r\nContent-Length:{length}\r\nContent-Range:bytes {offset}-{end}/4096\r\nETag:\"fixed\"\r\nConnection:close\r\n\r\n"
                         );
                         let _ = stream.write_all(response.as_bytes());
                         let _ = stream.write_all(&bytes(offset, length));
+                    }
+                    if fail_at == Some(0) || thread_ranges.lock().unwrap().len() > 1 {
+                        refused.take().into_iter().for_each(refuse);
                     }
                 }
             });
@@ -2331,8 +2434,8 @@ mod range_prefetch_tests {
         let mut second = source(&url, 4096);
         for (source, credential) in [(&mut first, "first"), (&mut second, "second")] {
             let credential = reqwest::header::HeaderValue::from_static(credential);
-            source
-                .server
+            Arc::get_mut(&mut source.server)
+                .unwrap()
                 .headers
                 .insert(reqwest::header::AUTHORIZATION, credential);
         }
@@ -2450,7 +2553,7 @@ mod range_prefetch_tests {
                 .prefetch_parallel_pair(&[(0, 64), (128, 64)], &cancel)
                 .is_err()
         );
-        assert!(reader.invalidated);
+        assert!(reader.is_invalidated());
         assert!(reader.cache.is_empty());
         assert_eq!(reader.metrics.cache_resident_bytes, 0);
         assert_eq!(reader.metrics.get_requests, 2);
@@ -2482,7 +2585,7 @@ mod range_prefetch_tests {
                 .prefetch_parallel_pair(&[(0, 64), (128, 64)], &cancel)
                 .is_err()
         );
-        assert!(reader.invalidated);
+        assert!(reader.is_invalidated());
         assert!(reader.cache.is_empty());
         assert_eq!(reader.metrics.cache_resident_bytes, 0);
         assert_eq!(reader.metrics.get_requests, 2);
@@ -2494,7 +2597,7 @@ mod range_prefetch_tests {
         let server = Server::new(None);
         let mut source = source(&server.url, 8192);
         source.url.set_query(Some("signed-test=1"));
-        source.server.limits.max_range_bytes = 4096;
+        limits(&mut source).max_range_bytes = 4096;
         assert_eq!(
             source.read_small_page_range(3000, 8, 4096).unwrap(),
             bytes(3000, 8)
@@ -2518,8 +2621,8 @@ mod range_prefetch_tests {
     fn small_tiff_pages_do_not_expand_limits_or_recover_after_failed_reads() {
         let server = Server::new(None);
         let mut limited = source(&server.url, 8192);
-        limited.server.limits.max_range_bytes = 4096;
-        limited.server.limits.max_download_bytes = 32;
+        limits(&mut limited).max_range_bytes = 4096;
+        limits(&mut limited).max_download_bytes = 32;
         assert_eq!(
             limited.read_small_page_range(3000, 8, 4096).unwrap(),
             bytes(3000, 8)
@@ -2528,10 +2631,10 @@ mod range_prefetch_tests {
         assert_eq!(limited.metrics.small_read_page_fetches, 0);
         let server = Server::new(Some(0));
         let mut failed = source(&server.url, 8192);
-        failed.server.limits.max_range_bytes = 4096;
+        limits(&mut failed).max_range_bytes = 4096;
         assert!(failed.read_small_page_range(3000, 8, 4096).is_err());
         assert!(failed.read_small_page_range(3000, 8, 4096).is_err());
-        assert!(failed.invalidated);
+        assert!(failed.is_invalidated());
         assert_eq!(*server.ranges.lock().unwrap(), vec![(0, 4096)]);
     }
 
@@ -2564,14 +2667,14 @@ mod range_prefetch_tests {
                     .admitted
             );
         }
-        source.server.limits.max_download_bytes = 127;
+        limits(&mut source).max_download_bytes = 127;
         assert!(
             !source
                 .prefetch_exact_ranges(&demands, 1 << 20, &cancel)
                 .unwrap()
                 .admitted
         );
-        source.server.limits.max_download_bytes = 4096;
+        limits(&mut source).max_download_bytes = 4096;
         source.metrics.requests = source.server.limits.max_requests;
         assert!(
             !source
@@ -2647,7 +2750,7 @@ mod range_prefetch_tests {
             "cancelled"
         );
         source.cancel.store(false, Ordering::Relaxed);
-        source.invalidated = true;
+        source.invalidated = Some("no luck".to_owned());
         assert!(
             source
                 .prefetch_exact_ranges(&[], 0, &cancel)
@@ -2721,7 +2824,7 @@ mod range_prefetch_tests {
         let demands = [(0, 64), (64, 32), (96, 64), (160, 32)];
         for (range_limit, scratch_response) in [(96, 1024), (1024, 96)] {
             let mut source = source(&server.url, 1024);
-            source.server.limits.max_range_bytes = range_limit;
+            limits(&mut source).max_range_bytes = range_limit;
             let result = source
                 .prefetch_exact_ranges(
                     &demands,
@@ -2784,8 +2887,14 @@ mod range_prefetch_tests {
         observed.sort_unstable();
         assert_eq!(observed, [(0, 64), (128, 64)]);
         assert_eq!(source.metrics.requests, 2);
-        assert_eq!(source.metrics.received_bytes, 64);
-        assert_eq!(source.metrics.failed_requests, 1);
+        if concurrent_transport_enabled() {
+            // The failure stops the other request, unless that has just ended.
+            assert!(source.metrics.received_bytes <= 64);
+            assert!((1..=2).contains(&source.metrics.failed_requests));
+        } else {
+            assert_eq!(source.metrics.received_bytes, 64);
+            assert_eq!(source.metrics.failed_requests, 1);
+        }
         assert_eq!(source.metrics.cache_resident_bytes, 0);
         assert!(source.cache.is_empty());
         assert!(

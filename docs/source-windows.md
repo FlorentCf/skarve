@@ -94,17 +94,18 @@ cooperative cancellation, not process isolation.
 ## Reuse a source across queries
 
 Node `source.metrics()` returns observational counters without source access;
-it does not prove the current remote generation. `source.beginQuery()` renews
-an HTTP source's original per-query request, download and transport logical-read
-allowances without enlarging them. Counters remain cumulative and budget-base
-fields identify each epoch. Registration and initial metadata consume the
-initial allowance unless the application explicitly starts another epoch.
-Cache capacity, identity and invalidation rules do not change. Local sources
-verify their identity rather than receiving HTTP budgets.
+it does not prove the current remote generation. Each `readWindow`, and each other
+query, starts with the full allowance of requests, downloads and logical reads of
+its HTTP source, so a source can stay open for any number of them. Opening a
+source has an allowance of its own. The reads of a `withVerifiedQuery` group share
+one. Counters remain cumulative, and the budget-base fields say where they stood
+when the last query began. `source.beginQuery()` also empties the list of
+downloaded `ranges` and counts in `budget_epoch`. Cache capacity, identity and
+invalidation rules do not change. Local sources verify their identity rather than
+receiving HTTP budgets.
 
-SKV also has a separate **65,536 logical-read lifetime limit** in its reader.
-Query renewal does not reset this limit. Reopen a source when a fresh reader
-is needed; a failed or cancelled handle must be discarded. Expired signed URLs
+The reader of an SKV file also allows **65,536 logical reads per query**.
+A failed or cancelled handle must be discarded. Expired signed URLs
 also require reopening with a usable URL.
 
 For a multi-window operation, Node provides `source.withVerifiedQuery`:

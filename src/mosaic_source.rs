@@ -6,13 +6,14 @@
 use crate::{
     aggregate::{Acc, Options, Recipe},
     coverage::{Cell, Span},
+    downloads::at_once,
     model::{Band, Grid, Raster, check_cancel},
-    parallel,
+    parallel::{self, Permits},
     source::{
-        BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchSelection,
+        Ahead, BandMetadata, Chunks, Held, MAX_BANDS, NativeBatchReduction, NativeBatchSelection,
         NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata,
         RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SharedSource,
-        WindowSource, source_window_overhead,
+        Wanted, WindowSource, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -155,6 +156,10 @@ pub struct MosaicSource {
     max_read_band_cap: usize,
     max_raw_read_band_cap: usize,
     retained_bytes: usize,
+    /// How many requests all shards together send at the same time.
+    requests: usize,
+    /// For threads that wait for the servers of several shards.
+    waiting: Permits,
 }
 
 impl MosaicSource {
@@ -164,12 +169,21 @@ impl MosaicSource {
     }
 
     /// Cancellable constructor for [`MosaicSource`].
-    pub fn new_cancellable(shards: Vec<Box<SharedSource>>, cancel: &AtomicBool) -> Result<Self> {
+    pub fn new_cancellable(
+        mut shards: Vec<Box<SharedSource>>,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
         check_cancel(cancel)?;
         ensure!(
             (1..=MAX_MOSAIC_SHARDS).contains(&shards.len()),
             "mosaic requires 1..={MAX_MOSAIC_SHARDS} shards"
         );
+        let requests = shards.iter().map(|shard| shard.requests_at_once()).max();
+        let requests = requests.unwrap_or(0);
+        let permits = Arc::new(Permits::new(requests));
+        for shard in &mut shards {
+            shard.share_requests(&permits);
+        }
 
         let ref_meta = shards[0].metadata().clone();
         ref_meta.grid.validate()?;
@@ -435,7 +449,43 @@ impl MosaicSource {
             max_read_band_cap,
             max_raw_read_band_cap,
             retained_bytes,
+            requests,
+            waiting: Permits::new(requests),
         })
+    }
+
+    /// The shards that a window needs, in the order of their priority, and which window of each.
+    fn parts_of(&self, [x, y, width, height]: [usize; 4]) -> Vec<(usize, [usize; 4])> {
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let shards = match self.route_window(x, y, width, height) {
+            WindowRouting::Empty => Vec::new(),
+            WindowRouting::Single(shard) => vec![shard],
+            WindowRouting::Composite(shards) => shards,
+        };
+        let part = |shard: usize| {
+            let p = &self.placements[shard];
+            let (x0, y0) = (x.max(p.x0), y.max(p.y0));
+            let (x1, y1) = ((x + width).min(p.x1), (y + height).min(p.y1));
+            (shard, [x0 - p.x0, y0 - p.y0, x1 - x0, y1 - y0])
+        };
+        shards.into_iter().map(part).collect()
+    }
+
+    /// Do something with each shard. If they are on servers, do it with several at the same time.
+    fn each_shard(&self, work: impl Fn(&SharedSource) -> Result<()> + Sync) -> Result<()> {
+        if self.requests < 2 {
+            return self
+                .shards
+                .iter()
+                .try_for_each(|shard| work(shard.as_ref()));
+        }
+        let never = AtomicBool::new(false);
+        at_once(&self.waiting, self.shards.len(), &never, |i, _| {
+            work(self.shards[i].as_ref())
+        })?;
+        Ok(())
     }
 
     pub fn shard_count(&self) -> usize {
@@ -649,38 +699,23 @@ impl WindowSource for MosaicSource {
     }
 
     fn verify_immutable(&self) -> Result<()> {
-        for shard in &self.shards {
-            shard.verify_immutable()?;
-        }
-        Ok(())
+        self.each_shard(|shard| shard.verify_immutable())
     }
 
     fn verify_window(
         &self,
-        [x, y, width, height]: [usize; 4],
+        window: [usize; 4],
         bands: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let shards = match self.route_window(x, y, width, height) {
-            WindowRouting::Empty => Vec::new(),
-            WindowRouting::Single(shard) => vec![shard],
-            WindowRouting::Composite(shards) => shards,
-        };
-        for s in shards {
-            let p = &self.placements[s];
-            let (x0, y0) = (x.max(p.x0), y.max(p.y0));
-            let (x1, y1) = ((x + width).min(p.x1), (y + height).min(p.y1));
-            let window = [x0 - p.x0, y0 - p.y0, x1 - x0, y1 - y0];
-            self.shards[s].verify_window(window, bands, cancel)?;
+        for (shard, window) in self.parts_of(window) {
+            self.shards[shard].verify_window(window, bands, cancel)?;
         }
         Ok(())
     }
 
     fn verify_before_query(&self) -> Result<()> {
-        for shard in &self.shards {
-            shard.verify_before_query()?;
-        }
-        Ok(())
+        self.each_shard(|shard| shard.verify_before_query())
     }
 
     fn begin_query_budget(&self) -> Result<()> {
@@ -691,17 +726,64 @@ impl WindowSource for MosaicSource {
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        for shard in &self.shards {
-            shard.begin_verified_query(renew)?;
-        }
-        Ok(())
+        self.each_shard(|shard| shard.begin_verified_query(renew))
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        for shard in &self.shards {
-            shard.end_verified_query()?;
+        self.each_shard(|shard| shard.end_verified_query())
+    }
+
+    fn requests_at_once(&self) -> usize {
+        self.requests
+    }
+
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        let bytes_of = |band: usize| {
+            let raw = self.raw_metadata.as_ref();
+            raw.map_or(8, |raw| raw.bands[band].scalar_type.byte_width())
+        };
+        let (mut all, mut enough_for) = (0usize, 0);
+        let mut by_shard: BTreeMap<usize, Vec<Wanted<'_>>> = BTreeMap::new();
+        for part in wanted {
+            // Nobody knows yet how small they are.
+            let per_pixel: usize = part.bands.iter().map(|&band| bytes_of(band)).sum();
+            all = all.saturating_add(part.window[2] * part.window[3] * per_pixel);
+            if enough_for > 0 && all > max_bytes {
+                break;
+            }
+            enough_for += 1;
+            for (shard, window) in self.parts_of(part.window) {
+                if self.shards[shard].requests_at_once() > 0 {
+                    let bands = part.bands;
+                    by_shard
+                        .entry(shard)
+                        .or_default()
+                        .push(Wanted { window, bands });
+                }
+            }
         }
-        Ok(())
+        let by_shard: Vec<_> = by_shard.into_iter().collect();
+        let downloads = at_once(&self.waiting, by_shard.len(), cancel, |i, _| {
+            let (shard, mut wanted) = (&self.shards[by_shard[i].0], &by_shard[i].1[..]);
+            let (mut bytes, mut held) = (0, Held::new());
+            while !wanted.is_empty() {
+                let ahead = shard.download(wanted, max_bytes, cancel)?;
+                bytes += ahead.bytes;
+                held.extend(ahead.held);
+                wanted = &wanted[ahead.enough_for.clamp(1, wanted.len())..];
+            }
+            Ok((bytes, held))
+        })?;
+        Ok(Ahead {
+            enough_for,
+            bytes: downloads.iter().map(|(bytes, _)| bytes).sum(),
+            held: downloads.into_iter().flat_map(|(_, held)| held).collect(),
+        })
     }
 
     fn access_layout(&self) -> Value {
@@ -785,39 +867,8 @@ impl WindowSource for MosaicSource {
             return Ok(());
         }
         let mut per_shard: BTreeMap<usize, Vec<[usize; 4]>> = BTreeMap::new();
-        for &[x, y, w, h] in windows {
-            if w == 0 || h == 0 {
-                continue;
-            }
-            match self.route_window(x, y, w, h) {
-                WindowRouting::Empty => {}
-                WindowRouting::Single(s) => {
-                    let p = &self.placements[s];
-                    per_shard
-                        .entry(s)
-                        .or_default()
-                        .push([x - p.x0, y - p.y0, w, h]);
-                }
-                WindowRouting::Composite(active) => {
-                    let wx1 = x + w;
-                    let wy1 = y + h;
-                    for s in active {
-                        let p = &self.placements[s];
-                        let ix0 = x.max(p.x0);
-                        let iy0 = y.max(p.y0);
-                        let ix1 = wx1.min(p.x1);
-                        let iy1 = wy1.min(p.y1);
-                        if ix0 < ix1 && iy0 < iy1 {
-                            per_shard.entry(s).or_default().push([
-                                ix0 - p.x0,
-                                iy0 - p.y0,
-                                ix1 - ix0,
-                                iy1 - iy0,
-                            ]);
-                        }
-                    }
-                }
-            }
+        for (shard, window) in windows.iter().flat_map(|&window| self.parts_of(window)) {
+            per_shard.entry(shard).or_default().push(window);
         }
         for (s, shard_wins) in per_shard {
             check_cancel(cancel)?;

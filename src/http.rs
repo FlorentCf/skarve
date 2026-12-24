@@ -36,6 +36,8 @@ pub const RETRIES: u32 = 6;
 pub const MAX_RETRIES: u32 = 10;
 /// How many redirects a source can follow at most.
 pub const MAX_REDIRECTS: usize = 10;
+/// How many requests a source can send at the same time.
+pub const MAX_CONCURRENCY: usize = 64;
 /// How often to try again at an address where nothing has ever answered. It may be wrong.
 const FIRST_RETRIES: u32 = 2;
 /// The first pause before another try. Each one is twice as long as the last, up to a limit.
@@ -111,7 +113,7 @@ fn new_client(url: &Url, timeout: Duration) -> Result<Client> {
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .tcp_nodelay(true)
-            .pool_max_idle_per_host(8)
+            .pool_max_idle_per_host(MAX_CONCURRENCY)
             .pool_idle_timeout(Duration::from_secs(30));
         if is_this_computer(url) {
             client = client.no_proxy();
@@ -222,7 +224,11 @@ impl<'a> Task<'a> {
     /// Count a request, if the source may still make it.
     fn admit(&self, limits: &RemoteLimits, ask: &Ask) -> Result<Sent<'a>> {
         self.check()?;
-        let bytes = ask.range.map_or(0, |(_, length)| length);
+        let (first, bytes) = match ask.part {
+            Some(Part::From(first, bytes)) => (first, bytes),
+            Some(Part::Last(bytes)) => (0, bytes),
+            None => (0, 0),
+        };
         self.change(|metrics| {
             check_budget(limits, metrics, bytes)?;
             metrics.requests += 1;
@@ -236,7 +242,7 @@ impl<'a> Task<'a> {
         })?;
         Ok(Sent {
             task: *self,
-            range: (ask.method == Method::GET).then_some((ask.range.unwrap_or_default().0, bytes)),
+            range: (ask.method == Method::GET).then_some((first, bytes)),
             missing: bytes,
             started: Instant::now(),
             accepted: false,
@@ -252,7 +258,8 @@ pub(crate) fn check_budget(
 ) -> Result<()> {
     ensure!(
         metrics.requests - metrics.budget_requests_base < limits.max_requests,
-        "HTTP request budget exhausted"
+        "HTTP request budget exhausted: `http.max_requests` allows {} for a query",
+        limits.max_requests
     );
     check_download_budget(limits, metrics, bytes)
 }
@@ -264,7 +271,8 @@ fn check_download_budget(limits: &RemoteLimits, metrics: &RemoteMetrics, bytes: 
             .checked_add(metrics.expected_bytes)
             .and_then(|sum| sum.checked_add(bytes))
             .is_some_and(|sum| sum <= limits.max_download_bytes),
-        "HTTP download budget exhausted"
+        "HTTP download budget exhausted: `http.max_download_bytes` allows {} for a query",
+        limits.max_download_bytes
     );
     Ok(())
 }
@@ -332,12 +340,20 @@ impl Drop for Sent<'_> {
     }
 }
 
+/// Some bytes of a file.
+#[derive(Clone, Copy)]
+enum Part {
+    /// The first one, and how many.
+    From(u64, u64),
+    /// So many at the end of the file.
+    Last(u64),
+}
+
 /// What to ask a server for.
 struct Ask<'a> {
     method: Method,
     url: &'a Url,
-    /// The first byte, and how many.
-    range: Option<(u64, u64)>,
+    part: Option<Part>,
     /// Only if the file still has this ETag.
     etag: Option<&'a str>,
 }
@@ -401,6 +417,8 @@ pub(crate) struct Server {
     has_answered: AtomicBool,
     /// Whether requests without a body (HEAD) are no use here.
     without_head: AtomicBool,
+    /// Whether it is no use to ask for the end of a file without knowing its length.
+    without_ends: AtomicBool,
     clients: Mutex<Vec<(String, Own<Client>)>>,
     /// Where servers said that files are now. This can depend on the kind of request.
     moved: Mutex<VecDeque<((Method, Url), Url)>>,
@@ -416,6 +434,7 @@ impl Server {
             needs_strong_etag: options.is_none_or(|options| options.require_strong_etag),
             has_answered: AtomicBool::new(false),
             without_head: AtomicBool::new(false),
+            without_ends: AtomicBool::new(false),
             clients: Mutex::default(),
             moved: Mutex::default(),
         })
@@ -450,7 +469,7 @@ impl Server {
             let ask = Ask {
                 method: Method::HEAD,
                 url,
-                range: None,
+                part: None,
                 etag,
             };
             let found = self.persist(task, || {
@@ -493,30 +512,61 @@ impl Server {
         etag: Option<&str>,
         task: &Task,
     ) -> Result<Option<(Version, Vec<u8>)>> {
-        let range = (0, bytes as u64);
+        let part = Part::From(0, bytes as u64);
         let ask = Ask {
             method: Method::GET,
             url,
-            range: Some(range),
+            part: Some(part),
             etag,
         };
         self.persist(task, || {
-            let (answer, mut sent) = self.send(&ask, task)?;
+            let (answer, sent) = self.send(&ask, task)?;
             if answer.status() == StatusCode::NOT_FOUND {
                 sent.accept();
                 return Ok(None);
             }
-            let version = self.check_part(&answer, range)?;
+            let version = self.check_part(&answer, part)?;
             let length = version.length.min(bytes as u64) as usize;
-            let mut body = Vec::with_capacity(length);
-            self.receive(answer, length, &mut body, &mut sent)?;
-            if body.len() < length {
-                return Err(Trouble::passing("the connection was cut off"));
-            }
-            sent.accept();
-            task.change(|metrics| metrics.accepted_bytes += length as u64);
-            Ok(Some((version, body)))
+            Ok(Some((version, self.receive_all(answer, length, sent)?)))
         })
+    }
+
+    /// The version and the last bytes of a file, or `None` if the server has no such file.
+    pub fn end(&self, url: &Url, bytes: usize, task: &Task) -> Result<Option<(Version, Vec<u8>)>> {
+        let part = Part::Last(bytes as u64);
+        let ask = Ask {
+            method: Method::GET,
+            url,
+            part: Some(part),
+            etag: None,
+        };
+        if !self.without_ends.load(Relaxed) {
+            let found = self.persist(task, || {
+                let (answer, sent) = self.send(&ask, task)?;
+                if answer.status() == StatusCode::NOT_FOUND {
+                    sent.accept();
+                    return Ok(Some(None));
+                }
+                let Ok(version) = self.check_part(&answer, part) else {
+                    // Some servers send the whole file instead, or say that this is not possible.
+                    sent.accept();
+                    return Ok(None);
+                };
+                let length = version.length.min(bytes as u64) as usize;
+                let body = self.receive_all(answer, length, sent)?;
+                Ok(Some(Some((version, body))))
+            })?;
+            if let Some(found) = found {
+                return Ok(found);
+            }
+            self.without_ends.store(true, Relaxed);
+        }
+        let Some(version) = self.describe(url, task)? else {
+            return Ok(None);
+        };
+        let length = version.length.min(bytes as u64);
+        let body = self.read(url, &version, version.length - length, length, task)?;
+        Ok(Some((version, body)))
     }
 
     /// A part of a file. If a connection fails, the next one continues where it stopped.
@@ -532,15 +582,15 @@ impl Server {
         let mut body = Vec::with_capacity(whole);
         self.persist(task, || {
             let before = body.len();
-            let range = (offset + before as u64, (whole - before) as u64);
+            let part = Part::From(offset + before as u64, (whole - before) as u64);
             let ask = Ask {
                 method: Method::GET,
                 url,
-                range: Some(range),
+                part: Some(part),
                 etag: version.condition(),
             };
             let (answer, mut sent) = self.send(&ask, task)?;
-            version.check(&self.check_part(&answer, range)?)?;
+            version.check(&self.check_part(&answer, part)?)?;
             let mut result = self.receive(answer, whole, &mut body, &mut sent);
             if result.is_ok() && body.len() < whole {
                 result = Err(Trouble::passing("the connection was cut off"));
@@ -559,7 +609,7 @@ impl Server {
         let ask = Ask {
             method: Method::GET,
             url,
-            range: None,
+            part: None,
             etag: None,
         };
         self.persist(task, || {
@@ -646,9 +696,12 @@ impl Server {
             if url.origin() == ask.url.origin() {
                 request = request.headers(self.headers.clone());
             }
-            if let Some((offset, length)) = ask.range {
-                let last = offset + length - 1;
-                request = request.header(header::RANGE, format!("bytes={offset}-{last}"));
+            if let Some(part) = ask.part {
+                let bytes = match part {
+                    Part::From(first, length) => format!("bytes={first}-{}", first + length - 1),
+                    Part::Last(length) => format!("bytes=-{length}"),
+                };
+                request = request.header(header::RANGE, bytes);
             }
             if let Some(etag) = ask.etag {
                 request = request.header(header::IF_MATCH, etag);
@@ -755,6 +808,23 @@ impl Server {
         })
     }
 
+    /// The bytes of an answer that has so many.
+    fn receive_all(
+        &self,
+        answer: Response,
+        length: usize,
+        mut sent: Sent,
+    ) -> Result<Vec<u8>, Trouble> {
+        let mut body = Vec::with_capacity(length);
+        self.receive(answer, length, &mut body, &mut sent)?;
+        if body.len() < length {
+            return Err(Trouble::passing("the connection was cut off"));
+        }
+        (sent.task).change(|metrics| metrics.accepted_bytes += length as u64);
+        sent.accept();
+        Ok(body)
+    }
+
     /// Add the bytes of an answer to `body`, which may then have at most `most` bytes.
     fn receive(
         &self,
@@ -790,7 +860,7 @@ impl Server {
 
     /// Check that an answer has the bytes that were asked for, up to the end of the file. Return
     /// the version of the file.
-    fn check_part(&self, answer: &Response, (offset, length): (u64, u64)) -> Result<Version> {
+    fn check_part(&self, answer: &Response, part: Part) -> Result<Version> {
         // Look at this first. The whole file could be very large.
         ensure!(
             answer.status() == StatusCode::PARTIAL_CONTENT,
@@ -803,13 +873,16 @@ impl Server {
             .rsplit_once('/')
             .and_then(|(_, total)| total.parse::<u64>().ok());
         let total = total.context("the server does not say which bytes it sends")?;
-        let end = total.min(offset.saturating_add(length));
+        let (first, end) = match part {
+            Part::From(first, length) => (first, total.min(first.saturating_add(length))),
+            Part::Last(length) => (total.saturating_sub(length), total),
+        };
         ensure!(
-            end > offset && range == format!("bytes {offset}-{}/{total}", end - 1),
+            end > first && range == format!("bytes {first}-{}/{total}", end - 1),
             "remote Content-Range does not match the request"
         );
         ensure!(
-            number(headers, header::CONTENT_LENGTH).is_none_or(|length| length == end - offset),
+            number(headers, header::CONTENT_LENGTH).is_none_or(|length| length == end - first),
             "remote Content-Length does not match the request"
         );
         self.version(headers, total)

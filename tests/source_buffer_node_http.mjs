@@ -75,14 +75,14 @@ try {
   }
   assert.equal(observations.slice(beforeMetrics).filter(r=>r.start===0&&r.end===0).length, 2);
   await source.close();
-  if(!path.endsWith('.skv')) {
-    const larger=await engine.infuse({...spec,http:{...spec.http,cache_bytes:16<<20}});
-    assert.equal(larger.metadata.diagnostics.adapter_retained_capacity_bytes,source.metadata.diagnostics.adapter_retained_capacity_bytes+(8<<20));
-    const result=await larger.readWindow({window:[1,1,7,8],bands:selected});
-    for(const [i,band] of result.bands.entries()) assert.deepEqual(bytes(band.values),bytes(complete.bands[i].values));
-    await larger.close();
-    await assert.rejects(engine.infuse({...spec,http:{...spec.http,cache_bytes:(16<<20)+1}}));
-  } else await assert.rejects(engine.infuse({...spec,http:{...spec.http,cache_bytes:16<<20}}));
+  const larger=await engine.infuse({...spec,http:{...spec.http,cache_bytes:16<<20}});
+  if(path.endsWith('.skv')) // which never keeps more than 8 MiB
+    assert.equal(larger.metadata.diagnostics.remote.cache_capacity_bytes,8<<20);
+  else assert.equal(larger.metadata.diagnostics.adapter_retained_capacity_bytes,source.metadata.diagnostics.adapter_retained_capacity_bytes+(8<<20));
+  const result=await larger.readWindow({window:[1,1,7,8],bands:selected});
+  for(const [i,band] of result.bands.entries()) assert.deepEqual(bytes(band.values),bytes(complete.bands[i].values));
+  await larger.close();
+  await assert.rejects(engine.infuse({...spec,http:{...spec.http,cache_bytes:(16<<20)+1}}));
 
   // Several complete native reads share one generation bracket only when the
   // caller explicitly withholds the useful result until the scope succeeds.

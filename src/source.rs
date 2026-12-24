@@ -7,8 +7,11 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct BandMetadata {
@@ -267,6 +270,36 @@ pub type SharedSource = dyn WindowSource + Send + Sync;
 /// `max_bytes` bounds returned values/masks; adapter caches must be separately
 /// bounded and reported. Window coordinates address the declared grid, including
 /// an explicitly selected existing stored view; the reader never resamples.
+/// Something that a query is going to read.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted<'a> {
+    /// `[x, y, width, height]`
+    pub window: [usize; 4],
+    pub bands: &'a [usize],
+}
+
+/// Keeps what was downloaded in memory.
+pub type Held = Vec<Arc<dyn Any + Send + Sync>>;
+
+/// What was downloaded for the first of some wanted parts.
+#[derive(Default)]
+pub struct Ahead {
+    /// How many of them can be read without more downloads.
+    pub enough_for: usize,
+    pub bytes: usize,
+    pub held: Held,
+}
+
+impl Ahead {
+    /// So many parts need no downloads.
+    pub fn nothing_for(parts: usize) -> Self {
+        Self {
+            enough_for: parts,
+            ..Self::default()
+        }
+    }
+}
+
 pub trait WindowSource {
     fn metadata(&self) -> &RasterMetadata;
     fn verify_immutable(&self) -> Result<()>;
@@ -274,6 +307,8 @@ pub trait WindowSource {
     /// opened with explicit `http.fused_open: true` may skip the duplicate
     /// pre-query HEAD on the very first query after open while retaining
     /// `If-Match` on every payload GET and mandatory post-query `verify_immutable()`.
+    /// HTTP readers also count the traffic of the query from here, unless it is a
+    /// part of a verified query.
     fn verify_before_query(&self) -> Result<()> {
         self.verify_immutable()
     }
@@ -451,6 +486,33 @@ pub trait WindowSource {
         _cancel: &AtomicBool,
     ) -> Result<()> {
         Ok(())
+    }
+    /// How many requests this source can send to a server at the same time, or 0 if it does not need
+    /// one.
+    fn requests_at_once(&self) -> usize {
+        usize::from(self.registered_http_identity().is_some())
+    }
+    /// Share a limit for requests at the same time with other sources.
+    #[doc(hidden)]
+    fn share_requests(&mut self, _permits: &Arc<crate::parallel::Permits>) {}
+    /// Download what a query reads next, with several requests at the same time: the first of the
+    /// `wanted` parts, and more if they have less than `max_bytes` bytes together. Several threads
+    /// can do this, and what two of them need is downloaded once.
+    ///
+    /// It is there as long as the result exists. Reads also work without it, but take longer.
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        let mut windows: Vec<[usize; 4]> = wanted.iter().map(|part| part.window).collect();
+        windows.dedup();
+        let mut bands: Vec<usize> = wanted.iter().flat_map(|part| part.bands).copied().collect();
+        bands.sort_unstable();
+        bands.dedup();
+        self.prepare_windows(&windows, &bands, max_bytes, cancel)?;
+        Ok(Ahead::nothing_for(wanted.len()))
     }
     /// Physical native tile dimensions `(tile_w, tile_h)` when the source supports
     /// direct zero-copy typed tile execution via `reduce_native_tiles` / `visit_native_tile`.
@@ -829,7 +891,7 @@ pub(crate) const MISSING_POSITION: &str = "the raster does not say where its pix
 pub(crate) const MISSING_CRS: &str =
     "the raster does not say its CRS; pass it as `crs` in the source specification";
 
-/// The largest limits that a caller can set for reading a GeoTIFF or Zarr array over HTTP.
+/// The largest limits that a caller can set for reading a raster over HTTP.
 pub(crate) const MAX_HTTP_REQUESTS: u64 = 1 << 32;
 pub(crate) const MAX_HTTP_DOWNLOAD_BYTES: u64 = 1 << 50;
 
@@ -901,37 +963,21 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && (spec.longitude_shift == 0 || spec.format == SourceFormat::Netcdf),
         "longitude shift requires NetCDF and0 or plus/minus360 degrees"
     );
-    let allows_large_http = matches!(
-        spec.format,
-        SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
-    );
-    let (most_requests, most_bytes) = if allows_large_http {
-        (MAX_HTTP_REQUESTS, MAX_HTTP_DOWNLOAD_BYTES)
-    } else {
-        (65_536, 768 << 20)
-    };
+    let is_remote = remote && spec.format != SourceFormat::Netcdf;
     ensure!(
-        (1..=most_requests).contains(&spec.http.max_requests)
-            && (1..=most_bytes).contains(&spec.http.max_download_bytes)
+        (1..=MAX_HTTP_REQUESTS).contains(&spec.http.max_requests)
+            && (1..=MAX_HTTP_DOWNLOAD_BYTES).contains(&spec.http.max_download_bytes)
             && spec.http.max_range_bytes > 0
             && (spec.http.max_range_bytes <= 4 * 1024 * 1024
-                || (remote && allows_large_http && spec.http.max_range_bytes <= 8 * 1024 * 1024))
+                || (is_remote && spec.http.max_range_bytes <= 8 * 1024 * 1024))
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
             && spec.http.retries <= http::MAX_RETRIES
             && spec.http.redirects <= http::MAX_REDIRECTS
-            && (1..=8).contains(&spec.http.max_concurrency)
+            && (1..=http::MAX_CONCURRENCY).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
-                || (remote && allows_large_http && spec.http.cache_bytes <= 16 * 1024 * 1024))
-            && (!spec.http.fused_open
-                || (remote
-                    && matches!(
-                        spec.format,
-                        SourceFormat::Geotiff
-                            | SourceFormat::Skv
-                            | SourceFormat::Zarr
-                            | SourceFormat::Mosaic
-                    ))),
+                || (is_remote && spec.http.cache_bytes <= 16 * 1024 * 1024))
+            && (!spec.http.fused_open || is_remote),
         "source transport limits exceed supported budget"
     );
     ensure!(
@@ -942,7 +988,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     );
     ensure!(
         spec.http.coalesce_gap_bytes <= 256 * 1024
-            && (spec.http.coalesce_gap_bytes == 0 || (remote && allows_large_http)),
+            && (spec.http.coalesce_gap_bytes == 0
+                || (is_remote && spec.format != SourceFormat::Skv)),
         "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic and at most 256KiB (strictly 0 on SKV)"
     );
     ensure!(
@@ -1015,8 +1062,8 @@ pub struct HttpOptions {
     pub small_read_page_bytes: usize,
     /// Enable eligible SKV summary-HTTP boundary preparation; false is an eager ablation.
     pub boundary_read_ahead: bool,
-    /// Bounded parallel HTTP range requests (1..=8). Default 1 preserves serial
-    /// transport unless SKARVE_HTTP_CONCURRENCY overrides it.
+    /// How many requests to send at the same time (1 to 64). With 1, `SKARVE_HTTP_CONCURRENCY`
+    /// can name another number.
     pub max_concurrency: usize,
     /// Opt-in single-request fused open (GET 0..metadata_prefetch_bytes) for
     /// public HTTP/HTTPS COGs without a separate opening HEAD roundtrip.

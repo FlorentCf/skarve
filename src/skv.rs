@@ -10,12 +10,13 @@ mod native_deflate;
 #[path = "skv_native.rs"]
 mod native_window;
 use crate::{
+    downloads::{Bytes, Downloads},
     io::{RangeSource, RegistrationPrefix, RemoteLimits, read_exact_at},
     model::{Grid, Raster, Sum, check_cancel},
     persistent::TileSummary,
     source::{
-        BandMetadata, RasterMetadata, RawBandWindow, RawRasterMetadata, RawWindow, ReadMetrics,
-        SourceSpec, VerificationPolicy, WindowSource, nodata_as_stored,
+        Ahead, BandMetadata, Held, RasterMetadata, RawBandWindow, RawRasterMetadata, RawWindow,
+        ReadMetrics, SourceSpec, VerificationPolicy, Wanted, WindowSource, nodata_as_stored,
     },
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
@@ -25,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    any::Any,
     cell::RefCell,
     collections::VecDeque,
     fs::{self, File, OpenOptions},
@@ -46,6 +48,10 @@ pub const MAX_OBJECT: u64 = 128 * 1024 * 1024 * 1024;
 const MAX_METADATA: usize = 65_536;
 const PAGE_CACHE: usize = 64;
 const DIRECTORY_RANGE_PAGES: usize = 8;
+/// Most bytes that a file on a server keeps for later.
+const CACHE_BYTES: usize = 8 << 20;
+/// Most bytes of the directory to hold during a scan, beyond what is needed at the moment.
+const DIRECTORY_BYTES: usize = 32 << 20;
 const MAX_READS: usize = 65_536;
 const MAX_LEAF_RECORDS: usize = 131_072;
 // Previously inadmissible large objects use the existing writer's contiguous
@@ -816,7 +822,57 @@ enum Store {
         signature: String,
         length: u64,
     },
-    Remote(RangeSource),
+    Remote(Arc<Remote>),
+}
+/// A file on a server.
+struct Remote {
+    source: Mutex<RangeSource>,
+    /// What a scan reads next, by its place in the file.
+    ahead: Downloads<Bytes, Vec<u8>>,
+    /// Parts of the directory that a scan needs again and again.
+    directory: Mutex<VecDeque<Arc<dyn Any + Send + Sync>>>,
+}
+impl Remote {
+    fn new(mut source: RangeSource) -> Self {
+        source.limit_cache(CACHE_BYTES);
+        Self {
+            ahead: Downloads::new(source.permits()),
+            source: Mutex::new(source),
+            directory: Mutex::new(VecDeque::new()),
+        }
+    }
+    fn source(&self) -> MutexGuard<'_, RangeSource> {
+        self.source.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn directory(&self) -> MutexGuard<'_, VecDeque<Arc<dyn Any + Send + Sync>>> {
+        self.directory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Hold parts of the directory instead of those that nobody needed for the longest time.
+    fn keep_directory(&self, held: &Held) {
+        let mut directory = self.directory();
+        for answer in held {
+            directory.retain(|kept| !std::ptr::addr_eq(Arc::as_ptr(kept), Arc::as_ptr(answer)));
+            directory.push_back(Arc::clone(answer));
+        }
+        let size = |answer: &Arc<dyn Any + Send + Sync>| {
+            answer.downcast_ref::<Vec<u8>>().map_or(0, Vec::len)
+        };
+        let mut all: usize = directory.iter().map(size).sum();
+        while all > DIRECTORY_BYTES
+            && let Some(answer) = directory.pop_front()
+        {
+            all -= size(&answer);
+        }
+    }
+    fn read(&self, offset: u64, length: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        if let Some((bytes, place)) = self.ahead.find(&(offset, length)) {
+            self.source().check_valid()?;
+            return Ok(bytes[place].to_vec());
+        }
+        self.source().read_range_cancellable(offset, length, cancel)
+    }
 }
 // SKV serving is self-contained. GeoTIFF mask/PAM siblings do not participate
 // in this generation pin, and neither source paths nor credentials are exposed.
@@ -861,7 +917,7 @@ impl Store {
     fn length(&self) -> u64 {
         match self {
             Self::Local { length, .. } => *length,
-            Self::Remote(s) => s.length,
+            Self::Remote(remote) => remote.source().length,
         }
     }
     fn verify_local(&self) -> Result<()> {
@@ -885,7 +941,7 @@ impl Store {
     fn verify(&mut self) -> Result<()> {
         match self {
             Self::Local { .. } => self.verify_local(),
-            Self::Remote(s) => s.verify_remote(),
+            Self::Remote(remote) => remote.source().verify_remote(),
         }
     }
     fn read(&mut self, offset: u64, length: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
@@ -908,7 +964,7 @@ impl Store {
                 }
                 v
             }
-            Self::Remote(source) => source.read_range_cancellable(offset, length as u64, cancel)?,
+            Self::Remote(remote) => remote.read(offset, length as u64, cancel)?,
         };
         check_cancel(cancel)?;
         self.verify_local()?;
@@ -917,34 +973,33 @@ impl Store {
     fn diagnostics(&self) -> Value {
         match self {
             Self::Local { .. } => json!({"kind":"local","authority":"pinned_file_stat"}),
-            Self::Remote(s) => {
-                json!({"kind":"http","authority":"strong_etag_conditional_ranges","metrics":s.metrics})
-            }
+            Self::Remote(_) => json!({"kind":"http","authority":"strong_etag_conditional_ranges",
+                "metrics":self.remote_metrics()}),
         }
     }
-    fn generation(&self) -> &str {
+    fn generation(&self) -> String {
         match self {
-            Self::Local { signature, .. } => signature,
-            Self::Remote(source) => &source.source_id,
+            Self::Local { signature, .. } => signature.clone(),
+            Self::Remote(remote) => remote.source().source_id.clone(),
         }
     }
-    fn remote_metrics(&self) -> Option<&crate::io::RemoteMetrics> {
+    fn remote_metrics(&self) -> Option<crate::io::RemoteMetrics> {
         match self {
-            Self::Remote(source) => Some(&source.metrics),
+            Self::Remote(remote) => Some(remote.source().metrics.clone()),
             _ => None,
         }
     }
     fn raw_range_limit(&self) -> usize {
         match self {
             Self::Local { .. } => 4 << 20,
-            Self::Remote(source) => source.range_byte_limit().min(4 << 20) as usize,
+            Self::Remote(remote) => remote.source().range_byte_limit().min(4 << 20) as usize,
         }
     }
     fn directory_range_pages(&self) -> usize {
         match self {
             Self::Local { .. } => 1,
-            Self::Remote(source) => {
-                (source.range_byte_limit() as usize / PAGE).min(DIRECTORY_RANGE_PAGES)
+            Self::Remote(remote) => {
+                (remote.source().range_byte_limit() as usize / PAGE).min(DIRECTORY_RANGE_PAGES)
             }
         }
     }
@@ -1016,10 +1071,26 @@ struct ReaderState {
     /// insertion; the payload layout itself is unchanged.
     intervals: Vec<(u64, u64, usize)>,
     started: Instant,
+    /// How many reads a query can make. A scan reads each part of the file a few times at most, so
+    /// it needs no limit.
     logical_read_limit: usize,
+    /// How many reads there were before this query.
+    earlier_reads: usize,
+    scans: usize,
     exhaustive_ordered_verify: bool,
 }
 impl ReaderState {
+    fn begin_query(&mut self) {
+        self.earlier_reads = self.metrics.logical_reads;
+    }
+    /// How many reads this query has made.
+    fn reads(&self) -> usize {
+        self.metrics.logical_reads - self.earlier_reads
+    }
+    /// Whether so many more reads are within the limit.
+    fn admits(&self, reads: usize) -> bool {
+        self.scans > 0 || self.reads().saturating_add(reads) <= self.logical_read_limit
+    }
     fn read(
         &mut self,
         kind: &'static str,
@@ -1027,19 +1098,10 @@ impl ReaderState {
         length: usize,
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>> {
-        ensure!(
-            self.metrics.logical_reads < self.logical_read_limit,
-            "SKV logical read budget exceeded"
-        );
+        ensure!(self.admits(1), "SKV logical read budget exceeded");
         let start = Instant::now();
         let begin_ms = self.started.elapsed().as_secs_f64() * 1000.;
         let value = self.store.read(offset, length, cancel)?;
-        ensure!(
-            self.store
-                .remote_metrics()
-                .is_none_or(|m| m.ranges.capacity() <= MAX_READS),
-            "SKV remote request log capacity exceeds admission"
-        );
         let elapsed = start.elapsed().as_secs_f64() * 1000.;
         self.metrics.logical_reads += 1;
         self.metrics.logical_bytes += length as u64;
@@ -1127,7 +1189,8 @@ impl SkvSource {
                     .and_then(|identity| identity.etag.as_deref()),
                 cancel,
             )?;
-            Self::from_store_with_prefix(spec, Store::Remote(source), cancel, Some(prefix))
+            let store = Store::Remote(Arc::new(Remote::new(source)));
+            Self::from_store_with_prefix(spec, store, cancel, Some(prefix))
         } else {
             Self::from_store(spec, Store::local(&spec.location)?, cancel)
         }
@@ -1137,7 +1200,8 @@ impl SkvSource {
         cancel: &AtomicBool,
         source: RangeSource,
     ) -> Result<Self> {
-        Self::from_store(spec, Store::Remote(source), cancel)
+        let store = Store::Remote(Arc::new(Remote::new(source)));
+        Self::from_store(spec, store, cancel)
     }
     fn from_store(spec: &SourceSpec, store: Store, cancel: &AtomicBool) -> Result<Self> {
         Self::from_store_with_prefix(spec, store, cancel, None)
@@ -1154,14 +1218,6 @@ impl SkvSource {
             spec.variable.is_none() && spec.overview.is_none() && spec.longitude_shift == 0,
             "SKV does not support source reinterpretation selectors"
         );
-        ensure!(
-            spec.http.cache_bytes <= 8 << 20
-                && spec.http.max_range_bytes <= 4 << 20
-                && spec.http.max_requests <= 65_536
-                && spec.http.max_download_bytes <= 768 << 20
-                && spec.http.timeout_seconds <= 30,
-            "SKV transport options exceed source limits"
-        );
         let length = store.length();
         let mut state = ReaderState {
             store,
@@ -1172,6 +1228,8 @@ impl SkvSource {
             pages: VecDeque::with_capacity(PAGE_CACHE),
             intervals: Vec::new(),
             logical_read_limit: MAX_READS,
+            earlier_reads: 0,
+            scans: 0,
             exhaustive_ordered_verify: false,
             started: prefix.as_ref().map_or_else(Instant::now, |p| p.started),
         };
@@ -1214,9 +1272,9 @@ impl SkvSource {
                     && identity.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
                 "SKV content identity mismatch"
             );
-            if let Store::Remote(source) = &state.store {
+            if let Store::Remote(remote) = &state.store {
                 if let Some(etag) = &identity.etag {
-                    ensure!(etag == &source.etag, "SKV expected ETag mismatch");
+                    ensure!(*etag == remote.source().etag, "SKV expected ETag mismatch");
                 }
                 if identity.policy == VerificationPolicy::TrustedManifest {
                     ensure!(
@@ -1323,6 +1381,7 @@ impl SkvSource {
         let retained = spec
             .http
             .cache_bytes
+            .min(CACHE_BYTES)
             .saturating_add(PAGE_CACHE * (PAGE + std::mem::size_of::<(usize, Vec<u8>)>()))
             .saturating_add(interval_capacity * std::mem::size_of::<(u64, u64, usize)>())
             .saturating_add(4096 * std::mem::size_of::<ReadRecord>())
@@ -1355,6 +1414,13 @@ impl SkvSource {
     /// call this again before it has dropped the guard.
     fn state(&self) -> MutexGuard<'_, ReaderState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// The file, if it is on a server.
+    fn remote(&self) -> Option<Arc<Remote>> {
+        match &self.state().store {
+            Store::Remote(remote) => Some(Arc::clone(remote)),
+            Store::Local { .. } => None,
+        }
     }
     fn guarded<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         ensure!(
@@ -1506,6 +1572,15 @@ impl SkvSource {
                         position == state.intervals.len() || end <= state.intervals[position].0,
                         "overlapping SKV payload records"
                     );
+                    if state.intervals.len() == state.intervals.capacity()
+                        && self.header.ordered_large_payloads()
+                    {
+                        // The neighbors of each payload are checked as well, and so is its content,
+                        // which goes with its number. That goes on without the ones from before.
+                        state.intervals.clear();
+                        state.intervals.push((begin, end, id));
+                        return Ok(bytes);
+                    }
                     ensure!(
                         state.intervals.len() < state.intervals.capacity(),
                         "SKV visited interval budget exceeded"
@@ -2153,10 +2228,9 @@ impl WindowSource for SkvSource {
     fn boundary_prefetch_enabled(&self) -> bool {
         self.boundary_read_ahead
             && self.summaries
-            && matches!(
-                &self.state().store,
-                Store::Remote(source) if source.cache_byte_capacity() >= 4096
-            )
+            && self
+                .remote()
+                .is_some_and(|remote| remote.source().cache_byte_capacity() >= 4096)
     }
     fn boundary_prefetch_batch_size(&self, bands: &[usize]) -> usize {
         if !self.boundary_prefetch_enabled() {
@@ -2195,12 +2269,8 @@ impl WindowSource for SkvSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if self.boundary_read_ahead
-            && matches!(
-                &self.state().store,
-                Store::Remote(source) if source.cache_byte_capacity() >= 4096
-            )
-        {
+        let can_keep = |remote: Arc<Remote>| remote.source().cache_byte_capacity() >= 4096;
+        if self.boundary_read_ahead && self.remote().is_some_and(can_keep) {
             self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
         }
         Ok(())
@@ -2218,26 +2288,32 @@ impl WindowSource for SkvSource {
         self.guarded(|| self.state().store.verify())
     }
     fn verify_before_query(&self) -> Result<()> {
+        self.state().begin_query();
+        if let Some(remote) = self.remote() {
+            remote.source().begin_query();
+        }
         if self.fused_open && self.fresh_remote_open.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
         self.verify_immutable()
     }
     fn begin_query_budget(&self) -> Result<()> {
+        self.state().begin_query();
         self.guarded(|| match &mut self.state().store {
-            Store::Remote(source) => source.begin_query_budget(),
+            Store::Remote(remote) => remote.source().begin_query_budget(),
             store => store.verify_local(),
         })
     }
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
+        self.state().begin_query();
         self.guarded(|| match &mut self.state().store {
-            Store::Remote(source) => source.begin_verified_query(renew),
+            Store::Remote(remote) => remote.source().begin_verified_query(renew),
             store => store.verify_local(),
         })
     }
     fn end_verified_query(&self) -> Result<()> {
         self.guarded(|| match &mut self.state().store {
-            Store::Remote(source) => source.end_verified_query(),
+            Store::Remote(remote) => remote.source().end_verified_query(),
             store => store.verify_local(),
         })
     }
@@ -2245,9 +2321,41 @@ impl WindowSource for SkvSource {
         self.summaries.then_some(self)
     }
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
-        match &self.state().store {
-            Store::Remote(source) => Some(source.registered_identity()),
-            _ => None,
+        let remote = self.remote()?;
+        Some(remote.source().registered_identity())
+    }
+    fn share_requests(&mut self, permits: &Arc<crate::parallel::Permits>) {
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Store::Remote(remote) = &mut state.store
+            && let Some(remote) = Arc::get_mut(remote)
+        {
+            remote.source().share_requests(permits);
+            remote.ahead.share(permits);
+        }
+    }
+    fn requests_at_once(&self) -> usize {
+        let remote = self.remote();
+        remote.map_or(0, |remote| remote.source().max_concurrency())
+    }
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        match self.remote() {
+            Some(remote) => self.guarded(|| self.download_from(&remote, wanted, max_bytes, cancel)),
+            None => Ok(Ahead::nothing_for(wanted.len())),
+        }
+    }
+    fn begin_scan(&self) {
+        self.state().scans += 1;
+    }
+    fn end_scan(&self) {
+        let mut state = self.state();
+        state.scans = state.scans.saturating_sub(1);
+        if let (0, Store::Remote(remote)) = (state.scans, &state.store) {
+            remote.directory().clear();
         }
     }
     fn retained_memory_bound(&self) -> usize {
@@ -2400,11 +2508,7 @@ impl WindowSource for SkvSource {
                 let id = (tile_y * nx + tile_x) * self.header.bands() + self.mapping[bi];
                 let rec = self.record(id, cancel)?;
                 {
-                    let state = self.state();
-                    ensure!(
-                        state.metrics.logical_reads < state.logical_read_limit,
-                        "SKV read budget exceeded"
-                    );
+                    ensure!(self.state().admits(1), "SKV read budget exceeded");
                 }
                 let info = &self.raw_metadata.bands[bi];
                 let scalar = info.scalar_type.byte_width();
@@ -2561,10 +2665,8 @@ impl WindowSource for SkvSource {
                 }
             }
             {
-                let state = self.state();
                 ensure!(
-                    state.metrics.logical_reads.saturating_add(records.len())
-                        <= state.logical_read_limit,
+                    self.state().admits(records.len()),
                     "SKV read budget exceeded"
                 );
             }
@@ -2938,10 +3040,8 @@ impl WindowSource for SkvSource {
                 }
             }
             {
-                let state = self.state();
                 ensure!(
-                    state.metrics.logical_reads.saturating_add(records.len())
-                        <= state.logical_read_limit,
+                    self.state().admits(records.len()),
                     "SKV read budget exceeded"
                 );
             }
@@ -3570,8 +3670,7 @@ fn verify_complete(source: &SkvSource, check_logical: bool, cancel: &AtomicBool)
             .context("SKV verification read budget overflow")?;
         let mut state = source.state();
         state.logical_read_limit = state
-            .metrics
-            .logical_reads
+            .reads()
             .checked_add(extra)
             .context("SKV verification read budget overflow")?
             .max(prior_limit);
@@ -3992,7 +4091,7 @@ pub fn compile(
     let started = Instant::now();
     check_cancel(cancel)?;
     options.validate()?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     let raw_metadata = source
         .raw_metadata()
         .context("source does not support lossless typed SKV compilation")?
@@ -5525,6 +5624,33 @@ mod tests {
         cancel.store(true, Ordering::Relaxed);
         assert!(verify_complete(&source, true, &cancel).is_err());
         assert_eq!(source.state().logical_read_limit, MAX_READS);
+    }
+    #[test]
+    fn each_query_has_its_own_reads_and_a_scan_has_no_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+        let can_read = || source.state().read("raw", 0, 1, &cancel).is_ok();
+        let read_a_lot = || source.state().metrics.logical_reads += MAX_READS;
+        read_a_lot();
+        assert!(!can_read());
+        let begin: [fn(&SkvSource) -> Result<()>; 3] = [
+            |source| source.verify_before_query(),
+            |source| source.begin_query_budget(),
+            |source| source.begin_verified_query(true),
+        ];
+        for begin in begin {
+            begin(&source).unwrap();
+            assert!(can_read());
+            read_a_lot();
+            assert!(!can_read());
+        }
+        source.begin_scan();
+        read_a_lot();
+        assert!(can_read());
+        source.end_scan();
+        assert!(!can_read());
     }
     #[test]
     fn full_verification_and_parser_reject_coherent_corruption() {

@@ -326,10 +326,10 @@ descriptors. Complete verification checks every adjacency; partial reads retain
 a bounded cross-visited overlap check and fail closed when its capacity is
 exhausted. It records at most 4,096 typed trace events. There is no decoded payload cache in
 this first version. The configured transport cache remains bounded separately;
-the reader's aggregate retained bound includes both. A source handle admits at
-most 65,536 lifetime logical reads and the existing configured HTTP request/byte
-limits. Explicit query renewal resets transport allowances, not this separate
-SKV lifetime limit. Full local verification uses a finite record/page-derived
+the reader's aggregate retained bound includes both. A query admits at
+most 65,536 logical reads and the existing configured HTTP request/byte
+limits. The count starts again with each query. A query of `zonal_stats` reads each
+part of the file a few times at most and has no such limit. Full local verification uses a finite record/page-derived
 allowance and restores the serving limit afterward, including on failure.
 Remote verification retains ordinary limits.
 

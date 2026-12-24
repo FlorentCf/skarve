@@ -261,7 +261,8 @@ fn tries_come_to_an_end() {
     let (result, metrics) = with(|task| limited.read(&script.url(), &version(), 0, 10, task));
     assert_eq!(
         result.unwrap_err().to_string(),
-        "the server cannot answer now (HTTP 503 Service Unavailable); HTTP request budget exhausted"
+        "the server cannot answer now (HTTP 503 Service Unavailable); HTTP request budget \
+         exhausted: `http.max_requests` allows 2 for a query"
     );
     assert_eq!((metrics.requests, metrics.retries), (2, 1));
     script.requests();
@@ -485,6 +486,48 @@ fn a_server_that_only_knows_whole_requests_is_asked_for_one_byte() {
 }
 
 #[test]
+fn the_end_of_a_file_takes_one_request_where_the_server_knows_how() {
+    let script = Script::new([part(299_990, 10, 10, STRONG), status("404 Not Found")]);
+    let (url, server) = (script.url(), server(|_| {}));
+    let ((found, missing), metrics) =
+        with(|task| (server.end(&url, 10, task), server.end(&url, 10, task)));
+    let (found, bytes) = found.unwrap().unwrap();
+    assert_eq!(found, version());
+    assert!(bytes.len() == 10 && is_text_of_file(&bytes, 299_990));
+    assert!(missing.unwrap().is_none());
+    assert_eq!((metrics.requests, metrics.failed_requests), (2, 0));
+    assert_eq!((metrics.received_bytes, metrics.accepted_bytes), (10, 10));
+    assert!(script.requests()[0].contains("range: bytes=-10\r\n"));
+
+    // Other servers send everything, the beginning, or an error. They are not asked again.
+    let whole = "HTTP/1.1 200 OK\r\nETag: \"1\"\r\nContent-Length: 300000\r\n\r\nabc";
+    for unknown in [
+        whole.to_owned(),
+        part(0, 11, 11, STRONG),
+        status("416 Range Not Satisfiable"),
+        status("400 Bad Request"),
+    ] {
+        let size = "HTTP/1.1 200 OK\r\nETag: \"1\"\r\nContent-Length: 300000\r\n\r\n";
+        let end = || part(299_990, 10, 10, STRONG);
+        let (first, second) = ([unknown, size.into(), end()], [size.into(), end()]);
+        let script = Script::new(first.into_iter().chain(second));
+        let (url, server) = (script.url(), self::server(|_| {}));
+        let (_, metrics) = with(|task| {
+            for _ in 0..2 {
+                let (found, bytes) = server.end(&url, 10, task).unwrap().unwrap();
+                assert_eq!(found, version());
+                assert!(bytes.len() == 10 && is_text_of_file(&bytes, 299_990));
+            }
+        });
+        assert_eq!((metrics.requests, metrics.failed_requests), (5, 0));
+        assert_eq!(metrics.received_bytes, 20);
+        let requests = script.requests();
+        assert!(requests[1].starts_with("head ") && requests[3].starts_with("head "));
+        assert!(requests[4].contains("range: bytes=299990-299999\r\n"));
+    }
+}
+
+#[test]
 fn a_file_that_is_not_there_is_no_error_unless_it_was_there() {
     let missing = || status("404 Not Found");
     let script = Script::new([missing(), missing(), missing(), missing()]);
@@ -512,6 +555,8 @@ fn a_whole_file_has_a_limit_even_if_the_server_does_not_say_how_long_it_is() {
     let known = "HTTP/1.1 200 OK\r\nETag: \"1\"\r\nContent-Length: 20\r\n\r\n";
     let unknown = "HTTP/1.1 200 OK\r\nETag: \"1\"\r\nConnection: close\r\n\r\n";
     let text = &file()[..20];
+    let exhausted =
+        "HTTP download budget exhausted: `http.max_download_bytes` allows 19 for a query";
     for (head, most, budget, why) in [
         (known, 20, 20, None),
         (unknown, 20, 20, None),
@@ -522,8 +567,8 @@ fn a_whole_file_has_a_limit_even_if_the_server_does_not_say_how_long_it_is() {
             100,
             Some("the server sends more bytes than it should"),
         ),
-        (known, 100, 19, Some("HTTP download budget exhausted")),
-        (unknown, 100, 19, Some("HTTP download budget exhausted")),
+        (known, 100, 19, Some(exhausted)),
+        (unknown, 100, 19, Some(exhausted)),
     ] {
         let script = Script::new([format!("{head}{text}")]);
         let server = server(|options| options.max_download_bytes = budget);

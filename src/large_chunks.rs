@@ -113,9 +113,21 @@ impl LargeChunks {
         }
     }
 
+    /// Whether there is a query, see [`begin_query`](Self::begin_query).
+    pub fn is_queried(&self) -> bool {
+        self.queries.load(Ordering::SeqCst) > 0
+    }
+
     /// Whether to use [`get`](Self::get) for a chunk with so many decoded bytes.
     pub fn are_shared(&self, bytes: usize) -> bool {
-        bytes > LARGE_CHUNK_BYTES && self.queries.load(Ordering::SeqCst) > 0
+        bytes > LARGE_CHUNK_BYTES && self.is_queried()
+    }
+
+    /// Whether a chunk is decoded at the moment.
+    pub fn has(&self, key: ChunkKey) -> bool {
+        let state = self.store.lock();
+        let mut decoded = state.decoded.iter();
+        decoded.any(|(raster, known, _)| (*raster, *known) == (self.raster, key))
     }
 
     /// Get a chunk that has `bytes` decoded bytes. Returns whether this call decoded it.

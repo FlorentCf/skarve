@@ -1,5 +1,6 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
+use crate::parallel;
 #[cfg(feature = "gdal")]
 use crate::per_process::{Own, generation};
 #[cfg(feature = "gdal")]
@@ -282,9 +283,7 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
             .locations
             .as_ref()
             .context("mosaic source requires 'locations' array")?;
-        let mut shards = Vec::with_capacity(locs.len());
-        for loc in locs {
-            check_cancel(cancel)?;
+        let open_shard = |loc: &String| {
             let is_child_remote = loc.starts_with("https://") || loc.starts_with("http://");
             let child_path = if is_child_remote {
                 reqwest::Url::parse(loc).ok().map(|u| u.path().to_owned())
@@ -334,8 +333,16 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
                 identity: None,
                 http: child_http,
             };
-            shards.push(open_shared_source(&child_spec, cancel)?);
-        }
+            open_shared_source(&child_spec, cancel)
+        };
+        let is_remote = |loc: &String| loc.starts_with("https://") || loc.starts_with("http://");
+        let threads = if locs.iter().any(is_remote) {
+            // They mostly wait.
+            spec.http.max_concurrency.max(env_http_concurrency())
+        } else {
+            parallel::effective_threads(None)
+        };
+        let shards = parallel::map_indexed(threads, locs.len(), cancel, |i| open_shard(&locs[i]))?;
         return Ok(Box::new(
             crate::mosaic_source::MosaicSource::new_cancellable(shards, cancel)?,
         ));
@@ -382,10 +389,6 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
     }
     // A suffix is only a routing hint; the SKV reader validates magic/version.
     if spec.format == SourceFormat::Skv || (spec.format == SourceFormat::Geotiff && skv_suffix) {
-        ensure!(
-            spec.http.metadata_prefetch_bytes == 0 && spec.http.small_read_page_bytes == 0,
-            "metadata prefetch is only supported for original TIFF sources"
-        );
         return Ok(Box::new(crate::skv::SkvSource::open(spec, cancel)?));
     }
     ensure!(
@@ -417,8 +420,7 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
         // Fuse registration and the opt-in TIFF metadata prefix into one RTT
         // whenever either the manifest pins an ETag (If-Match from request #1)
         // or a signed query URL already registers with GET rather than HEAD.
-        let can_fuse_prefix = tiff_suffix
-            && prefetch > 0
+        let can_fuse_prefix = prefetch > 0
             && !verify_whole
             && (expected_etag.is_some() || url_has_query || spec.http.fused_open)
             && (prefetch as u64) <= spec.http.max_range_bytes
@@ -457,10 +459,6 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
         }
         format_probe_bytes = probe_length;
         if prefix.as_slice() == crate::skv::MAGIC {
-            ensure!(
-                spec.http.metadata_prefetch_bytes == 0 && spec.http.small_read_page_bytes == 0,
-                "metadata prefetch is only supported for original TIFF sources"
-            );
             return Ok(Box::new(crate::skv::SkvSource::open_registered(
                 spec, cancel, source,
             )?));
@@ -1587,6 +1585,12 @@ impl WindowSource for SourceAdapter {
     }
     fn identity_descriptor(&self) -> Option<Value> {
         self.descriptor.clone()
+    }
+    fn verify_before_query(&self) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            remote.begin_query()?;
+        }
+        self.verify_immutable()
     }
     fn begin_query_budget(&self) -> Result<()> {
         if let Some(remote) = &self.remote {

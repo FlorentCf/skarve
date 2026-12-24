@@ -13,6 +13,7 @@ mod measure;
 mod pixels;
 pub(crate) mod request;
 mod statistics;
+mod supply;
 mod survey;
 mod tally;
 mod tiling;
@@ -24,7 +25,7 @@ pub(crate) use statistics::Statistic;
 use crate::{
     ground::PixelAreas,
     model::{Grid, check_cancel},
-    parallel,
+    parallel::{self, MAX_THREADS, Permits},
     projection::Projection,
     reproject::Route,
     source::{RawScalarType, SharedSource},
@@ -187,6 +188,12 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         Ok(2) => 1 << 16,
         _ => u64::MAX,
     };
+    let threads = parallel::effective_threads(query.threads);
+    let requests = source.requests_at_once();
+    let workers = match requests {
+        0 | 1 => threads,
+        _ => requests.max(2 * threads).min(MAX_THREADS),
+    };
     let engine = Engine {
         query,
         limits,
@@ -197,7 +204,10 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         weights,
         ground: ground.transpose()?,
         needs,
-        threads: parallel::effective_threads(query.threads),
+        threads,
+        requests,
+        workers,
+        processors: (workers > threads).then(|| Permits::new(threads)),
         columns,
         classes: Mutex::new(Classes {
             values: vec![BTreeSet::new(); query.bands.len()],
@@ -257,7 +267,14 @@ struct Engine<'a> {
     weights: Option<usize>,
     /// The area of the pixels on the ground, if a statistic needs it.
     ground: Option<PixelAreas>,
+    /// Threads that compute at the same time.
     threads: usize,
+    /// Requests to a server at the same time, or 0 if the raster is not on one.
+    requests: usize,
+    /// Threads that read the raster. If there are more than `threads`, some of them wait for the
+    /// server, and those that compute need a permit.
+    workers: usize,
+    processors: Option<Permits>,
     /// One for each band and statistic. Those of a statistic with several values are empty.
     columns: Vec<Vec<AtomicU64>>,
     classes: Mutex<Classes>,

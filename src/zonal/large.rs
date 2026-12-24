@@ -6,15 +6,17 @@ use super::{
     Engine, lock,
     measure::Part,
     pixels::{Piece, Pixels},
+    supply::MOST_PARTS,
     survey::{Reader, Survey},
     tally::{Memory, Needs, State, Weights},
-    tiling::Tiling,
+    tiling::{Tiling, tile_at},
 };
 use crate::{
     aggregate::Recipe,
     coverage::{Cell, Covered, Scratch, Span},
     parallel,
-    quantile_select::{self, Selection, Share},
+    quantile_select::{self, Selection, Share, WAVE_BYTES},
+    source::{Ahead, Wanted},
     typed_reduce::TypedBandView,
 };
 use anyhow::{Context, Result, ensure};
@@ -58,6 +60,27 @@ impl quantile_select::Tiles for Tiles<'_> {
         pixels.of(piece)
     }
 
+    fn download(&self, reads: &[(usize, Vec<usize>)]) -> Result<Ahead> {
+        let (engine, query) = (self.engine, self.engine.query);
+        if engine.requests == 0 {
+            return Ok(Ahead::nothing_for(reads.len()));
+        }
+        let reads = &reads[..reads.len().min(MOST_PARTS)];
+        let bands = |wanted: &Vec<usize>| {
+            let bands = wanted.iter().map(|&i| self.bands[i]);
+            bands.chain(engine.weights).collect::<Vec<usize>>()
+        };
+        let bands: Vec<Vec<usize>> = reads.iter().map(|(_, wanted)| bands(wanted)).collect();
+        let window = |tile: usize| self.tiling.window(tile_at(self.piece(tile).1.tile));
+        let parts: Vec<Wanted<'_>> = (reads.iter().zip(&bands))
+            .map(|(&(tile, _), bands)| Wanted {
+                window: window(tile),
+                bands,
+            })
+            .collect();
+        query.source.download(&parts, WAVE_BYTES, query.cancel)
+    }
+
     fn read(
         &self,
         tile: usize,
@@ -67,6 +90,7 @@ impl quantile_select::Tiles for Tiles<'_> {
         let (pixels, piece) = self.piece(tile);
         let (spans, cells) = pixels.of(piece);
         let bands: Vec<usize> = wanted.iter().map(|&i| self.bands[i]).collect();
+        let groups = self.engine.groups(&self.tiling, &bands);
         let mut memory = Memory::default();
         let mut each = |i: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
             let mut state = lock(&self.states[tile * self.bands.len() + wanted[i]]);
@@ -87,7 +111,14 @@ impl quantile_select::Tiles for Tiles<'_> {
             visit(i, view)
         };
         let wanted = || pixels.bounds(std::slice::from_ref(piece));
-        (self.engine).read_tile(&self.tiling, piece.tile, wanted, &bands, &mut each)
+        self.engine.read_tile(
+            &self.tiling,
+            piece.tile,
+            wanted,
+            &groups,
+            &mut || Ok(()),
+            &mut each,
+        )
     }
 }
 

@@ -25,6 +25,7 @@ pub mod caller_source;
 pub mod coverage;
 pub mod cumulative;
 mod decompress;
+mod downloads;
 mod ellipsoids;
 pub mod exactextract;
 pub mod exactextract_job;

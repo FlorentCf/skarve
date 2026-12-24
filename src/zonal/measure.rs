@@ -1,7 +1,8 @@
 //! The second pass over the zones: find their pixels, read these, and compute the statistics.
 use super::{
     ClassOfZone, Engine, TILE_BYTES, Weighting, lock,
-    pixels::Pixels,
+    pixels::{Piece, Pixels},
+    supply::Supply,
     survey::{Placed, Reader, Survey},
     tally::{Memory, Needs, State, Weights},
     tiling::{Tiling, tile_at, tile_key},
@@ -12,6 +13,7 @@ use crate::{
     model::Sum,
     parallel,
     reducers::Reducers,
+    source::Wanted,
     typed_reduce::{SEPARATED, TypedBandView, are_far_apart, separate_bands},
 };
 use anyhow::{Context, Result, ensure};
@@ -72,6 +74,17 @@ const READ_BYTES: usize = 1 << 20;
 
 /// Gets a band of a tile with its position in a list, and what the pixels weigh.
 type Visit<'a> = dyn FnMut(usize, &TypedBandView<'_>, Weights<'_>) -> Result<()> + 'a;
+
+/// Bands that are read together.
+pub(super) struct Group {
+    /// The positions of these bands in the list of all that are wanted.
+    places: Range<usize>,
+    /// In the raster. If the band with the weights is not one of those that are wanted, it is the
+    /// last.
+    pub bands: Vec<usize>,
+    /// Position of the weights in `bands`.
+    weights: Option<usize>,
+}
 
 impl Engine<'_> {
     /// Most memory for the statistics of a zone for one band, while it is held as `parts` parts.
@@ -174,29 +187,60 @@ impl Engine<'_> {
         for first in (0..bands).step_by(bands_at_once) {
             let bands = first..(first + bands_at_once).min(bands);
             let (batch, jobs, tasks) = Batch::new(self, survey, tiling, order, bands)?;
+            let workers = self.workers.min(tasks.len());
             parallel::map_with(
-                self.threads,
+                workers,
                 tasks.len(),
                 self.query.cancel,
-                || Worker::new(&batch),
+                || Worker::new(&batch, workers),
                 |worker, i| worker.run(&jobs[tasks[i].jobs.clone()], tasks[i].group),
             )?;
         }
         Ok(())
     }
 
-    /// Read some bands of a tile. `visit` gets each with its position in `bands`. It may only look
-    /// at the weights of the pixels that are wanted, from one column and row to before another one.
+    /// Divide bands into groups that are read together.
+    pub(super) fn groups(&self, tiling: &Tiling, bands: &[usize]) -> Vec<Group> {
+        let source = self.query.source;
+        let mut most = tiling.bands_at_once(source, TILE_BYTES / self.workers);
+        if self.weights.is_some() {
+            most = most.max(2) - 1;
+        } else {
+            // What was just decoded is still in the cache of the processor.
+            let few = READ_BYTES / tiling.tile_bytes(source);
+            most = most.min(few.max(source.scan_chunks().bands).max(1));
+        }
+        let group = |(i, wanted): (usize, &[usize])| {
+            let mut bands = wanted.to_vec();
+            let weights = self.weights.map(|band| {
+                bands.iter().position(|&b| b == band).unwrap_or_else(|| {
+                    bands.push(band);
+                    bands.len() - 1
+                })
+            });
+            Group {
+                places: i * most..i * most + wanted.len(),
+                bands,
+                weights,
+            }
+        };
+        bands.chunks(most).enumerate().map(group).collect()
+    }
+
+    /// Read some bands of a tile. `ready` is called before each group, and `visit` gets each band
+    /// with its position in the list of all that are wanted. It may only look at the weights of the
+    /// pixels that are wanted, from one column and row to before another one.
     pub(super) fn read_tile(
         &self,
         tiling: &Tiling,
         tile: u64,
         wanted: impl FnOnce() -> [usize; 4],
-        bands: &[usize],
+        groups: &[Group],
+        ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut Visit<'_>,
     ) -> Result<()> {
         let Some(ground) = &self.ground else {
-            return self.read_bands(tiling, tile, bands, &mut |band, view, weights| {
+            return self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
                 let weights = Weights {
                     chosen: weights,
                     areas: None,
@@ -207,7 +251,7 @@ impl Engine<'_> {
         let window = tiling.window(tile_at(tile));
         ground.with(window, wanted(), self.query.cancel, |areas| {
             let areas = TypedBandView::of(areas, None, window[2], window[3]);
-            self.read_bands(tiling, tile, bands, &mut |band, view, weights| {
+            self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
                 let weights = Weights {
                     chosen: match self.query.weights {
                         Weighting::Area => Some(&areas),
@@ -225,34 +269,20 @@ impl Engine<'_> {
         &self,
         tiling: &Tiling,
         tile: u64,
-        bands: &[usize],
+        groups: &[Group],
+        ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()>,
     ) -> Result<()> {
         let query = self.query;
-        let mut most = tiling.bands_at_once(query.source, TILE_BYTES / self.threads);
-        if self.weights.is_some() {
-            most = most.max(2) - 1;
-        } else {
-            // What was just decoded is still in the cache of the processor.
-            let few = READ_BYTES / tiling.tile_bytes(query.source);
-            most = most.min(few.max(query.source.scan_chunks().bands).max(1));
-        }
-        for (group, wanted) in bands.chunks(most).enumerate() {
-            let mut read = wanted.to_vec();
-            let weights = self.weights.map(|w| {
-                read.iter().position(|&b| b == w).unwrap_or_else(|| {
-                    read.push(w);
-                    read.len() - 1
-                })
-            });
-            let source = query.source;
+        for group in groups {
+            ready()?;
             let mut each = |views: &[TypedBandView<'_>]| {
                 ensure!(
-                    views.len() == read.len(),
+                    views.len() == group.bands.len(),
                     "source returned the wrong number of bands"
                 );
-                let (first, weights) = (group * most, weights.map(|w| &views[w]));
-                let views = &views[..wanted.len()];
+                let (first, weights) = (group.places.start, group.weights.map(|w| &views[w]));
+                let views = &views[..group.places.len()];
                 if !are_far_apart(views) {
                     let mut views = views.iter().enumerate();
                     return views.try_for_each(|(i, view)| visit(first + i, view, weights));
@@ -267,32 +297,15 @@ impl Engine<'_> {
                 Ok(())
             };
             tiling.read(
-                source,
+                query.source,
                 tile_at(tile),
-                &read,
+                &group.bands,
                 &query.nodata,
                 query.cancel,
                 &mut each,
             )?;
         }
         Ok(())
-    }
-
-    /// Tell a remote source which tiles are needed next, so that it can fetch them together.
-    pub(super) fn prepare(
-        &self,
-        tiling: &Tiling,
-        tiles: impl Iterator<Item = u64>,
-        bands: &[usize],
-    ) -> Result<()> {
-        let query = self.query;
-        if query.source.registered_http_identity().is_none() {
-            return Ok(());
-        }
-        let mut bands = bands.to_vec();
-        bands.extend(self.weights);
-        let windows: Vec<[usize; 4]> = tiles.map(|tile| tiling.window(tile_at(tile))).collect();
-        (query.source).prepare_windows(&windows, &bands, TILE_BYTES, query.cancel)
     }
 }
 
@@ -602,6 +615,9 @@ struct Open {
 
 struct Worker<'a> {
     batch: &'a Batch<'a>,
+    /// How many there are.
+    workers: usize,
+    supply: Supply<'a>,
     group: usize,
     reader: Reader<'a>,
     /// An own copy.
@@ -620,9 +636,11 @@ struct Worker<'a> {
 }
 
 impl<'a> Worker<'a> {
-    fn new(batch: &'a Batch<'a>) -> Result<Self> {
+    fn new(batch: &'a Batch<'a>, workers: usize) -> Result<Self> {
         Ok(Self {
             batch,
+            workers,
+            supply: Supply::new(batch.engine, workers),
             group: 0,
             reader: Reader::new(batch.engine)?,
             needs: batch.engine.needs.copy(),
@@ -644,7 +662,10 @@ impl<'a> Worker<'a> {
         let bands = batch.groups[group].len() as u64;
         let (engine, tiling) = (batch.engine, &batch.tiling);
         let limits = &engine.limits;
-        let most_bytes = limits.worker.min(limits.workers / engine.threads as u64);
+        let most_bytes = limits.worker.min(limits.workers / self.workers as u64);
+        // More workers than threads have to share their memory.
+        let most_entries = limits.entries * engine.threads.min(self.workers) / self.workers;
+        self.supply.begin()?;
         for &job in jobs {
             self.covered.spans.clear();
             self.covered.cells.clear();
@@ -678,11 +699,12 @@ impl<'a> Worker<'a> {
             let pieces = (self.pixels.pieces.len() - before) as u64;
             let bytes = engine.state_bytes(self.covered.pixels() as u64, pieces);
             self.bytes += bytes * bands;
-            if self.pixels.len() >= limits.entries || self.bytes >= most_bytes {
+            if self.pixels.len() >= most_entries || self.bytes >= most_bytes {
                 self.flush()?;
             }
         }
         self.flush()?;
+        self.supply.end();
         engine.keep(&mut self.classes)
     }
 
@@ -699,10 +721,22 @@ impl<'a> Worker<'a> {
         let pieces = &self.pixels.pieces[..];
         self.states.clear();
         (self.states).resize_with(pieces.len() * bands, || Some(State::new(needs)));
-        let tiles = || pieces.chunk_by(|a, b| a.tile == b.tile);
-        engine.prepare(&batch.tiling, tiles().map(|t| t[0].tile), raster_bands)?;
+        let groups = engine.groups(&batch.tiling, raster_bands);
+        // What is read, in this order: each group of each tile.
+        let tiles: Vec<&[Piece]> = pieces.chunk_by(|a, b| a.tile == b.tile).collect();
+        let part = |i: usize| Wanted {
+            window: batch
+                .tiling
+                .window(tile_at(tiles[i / groups.len()][0].tile)),
+            bands: &groups[i % groups.len()].bands,
+        };
+        let (mut next, parts) = (0, tiles.len() * groups.len());
+        let mut ready = || {
+            next += 1;
+            self.supply.get((next - 1..parts).map(part))
+        };
         let mut states = &mut self.states[..];
-        for pieces in tiles() {
+        for &pieces in &tiles {
             let (these, others) = states.split_at_mut(pieces.len() * bands);
             states = others;
             let mut each = |band: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
@@ -714,9 +748,8 @@ impl<'a> Worker<'a> {
                 }
                 Ok(())
             };
-            let wanted = || self.pixels.bounds(pieces);
-            let tile = pieces[0].tile;
-            engine.read_tile(&batch.tiling, tile, wanted, raster_bands, &mut each)?;
+            let (tile, wanted) = (pieces[0].tile, || self.pixels.bounds(pieces));
+            engine.read_tile(&batch.tiling, tile, wanted, &groups, &mut ready, &mut each)?;
         }
 
         for (i, piece) in pieces.iter().enumerate() {

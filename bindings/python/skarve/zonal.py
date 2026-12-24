@@ -37,15 +37,18 @@ LOCAL_CRS = "LOCAL"
 LONGITUDE_LATITUDE = "EPSG:4326"
 # The usual limits are for a small query over HTTP, and not for reading a whole raster. Nobody uses
 # the raster again after this one call, so it is enough that it stays the same for so long.
-HTTP_ALL = {"max_concurrency": 8, "redirects": 5, "require_strong_etag": False}
 HTTP = {
-    **HTTP_ALL,
+    "max_concurrency": 16,
     "max_requests": 1 << 32,
     "max_download_bytes": 1 << 50,
     "max_range_bytes": 8 << 20,
     "cache_bytes": 16 << 20,
+    "redirects": 5,
+    "require_strong_etag": False,
+    "fused_open": True,
 }
-HTTP_SKV = {**HTTP_ALL, "max_requests": 65536, "max_download_bytes": 768 << 20}
+# The first request for a file. It brings everything that has to be known about most of them.
+FIRST_BYTES = 1 << 16
 # What the engine says about rasters that it cannot read, but rasterio perhaps can.
 OTHER_RASTERS = (
     "not a TIFF file",
@@ -517,12 +520,16 @@ def _from_location(engine, raster, assumed_crs):
     """The raster in a source specification, which can be just its path or URL."""
     spec = dict(raster)
     locations = list(map(str, spec.get("locations") or [spec.get("location", "")]))
-    is_skv = spec.get("format") == "skv" or locations[0].split("?")[0].lower().endswith(".skv")
+    kind = spec.get("format", "geotiff")
+    is_skv = kind == "skv" or locations[0].split("?")[0].lower().endswith(".skv")
     if any(location.startswith(REMOTE) for location in locations):
+        http = {**HTTP, **spec.get("http", {})}
         # Whoever writes such an address wants a connection that is not encrypted.
-        is_open = any(location.startswith("http://") for location in locations)
-        spec["http"] = {**(HTTP_SKV if is_skv else HTTP), "allow_http": is_open, **spec.get("http", {})}
-    if not is_skv and spec.get("format") != "mosaic":
+        http.setdefault("allow_http", any(location.startswith("http://") for location in locations))
+        if kind in ("geotiff", "mosaic") and min(http["max_range_bytes"], http["cache_bytes"]) > FIRST_BYTES:
+            http.setdefault("metadata_prefetch_bytes", FIRST_BYTES)
+        spec["http"] = http
+    if not is_skv and kind != "mosaic":
         spec.setdefault("allow_rotated", True)
     try:
         return engine.infuse(spec)

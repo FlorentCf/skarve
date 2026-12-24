@@ -159,10 +159,13 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
 
 ### 15. Rasters on any server
+- **Many parts at the same time.** `zonal_stats` downloads up to 16 parts of a raster at the same time, and computes meanwhile. 100 zones that cover a COG of 10,980 × 10,980 pixels take 0.6 seconds on a server that needs 50 ms for each answer, instead of 3.8 seconds with one request after the other. For a single zone, three requests are enough, one of them to open the file. This works for Zarr, SKV and mosaics as well, and `http.max_concurrency` allows up to 64 requests.
+- **Limits for requests and downloads are for a query**, not for as long as a raster is open. Before, a program that keeps a raster open could not read it any more after 4,096 requests or 128 MiB, whatever it had asked for. The message names the option that allows more.
 - **A lost connection does not end a query.** Skarve tries again if a server is busy, does not answer or breaks off, and goes on where a download stopped. Before, the first failure ended the query, and the source could not be used any more. `http.retries` sets the number of tries, see [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
 - **Proxies** from `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are used, and **certificates** of the operating system and of `SSL_CERT_FILE`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are trusted. Before, no raster on a server could be read in a network that needs them.
 - **Servers without a strong `ETag`** can be used with `http.require_strong_etag: false`, and redirects with `http.redirects`. `zonal_stats` allows both, and also `http://` addresses that the caller passes to it. Servers that do not answer `HEAD` requests work as well.
 - Messages say what went wrong, such as "the server has no such file (HTTP 404)" or "the certificate of the server is not trusted", and never contain the address.
+- An SKV file on a server accepts the same `http` options as other rasters. Before, it had smaller limits for the cache and for a request, and could not be read any more after 65,536 reads.
 - Two remote Zarr arrays with the same metadata file had the same identity, so a saved index of one was accepted for the other.
 
 ## 0.4.0

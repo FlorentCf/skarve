@@ -21,18 +21,19 @@ use crate::{
     aggregate::{Acc, Options, Recipe},
     blosc,
     decompress::{Codec, fill_exactly},
+    downloads::{Bytes, Downloads, Order, at_once, join},
     http::{Account, Server, Task, Version, Whole},
     io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
     large_chunks::{LARGE_CHUNK_BYTES, LargeChunks, MAX_CHUNK_BYTES, part_rows},
     model::{Grid, Raster, check_cancel},
-    parallel,
+    parallel::{self, Permits},
     proj_native::{canonical_crs, crs_equivalent},
     source::{
-        BandMetadata, Chunks, HttpOptions, MAX_BANDS, MISSING_CRS, NATIVE_SOURCE_RETAINED_BYTES,
-        NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata,
-        RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics,
-        SourceSpec, VerificationPolicy, WindowSource, are_distinct, nodata_as_stored,
-        source_window_overhead,
+        Ahead, BandMetadata, Chunks, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
+        NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
+        NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
+        RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted,
+        WindowSource, are_distinct, nodata_as_stored, source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
@@ -49,7 +50,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Instant, SystemTime},
 };
@@ -746,13 +747,26 @@ impl LocalZarrStore {
     }
 }
 
+/// A file or a part of it, or `None` if the server has no such file.
+type Answer = Option<Vec<u8>>;
+
+/// What to ask the server for.
+enum Question {
+    /// Nothing, because these chunks are not stored.
+    Nothing,
+    File(String),
+    /// Some bytes of a shard.
+    Part(String, Version, Bytes),
+}
+
 struct RemoteStoreState {
     metrics: RemoteMetrics,
     invalidated: bool,
     verified_query: bool,
-    range_cache: VecDeque<((String, u64, u64), Vec<u8>)>,
+    /// The last answers with chunks. As long as they are here, `chunks` finds them.
+    kept: VecDeque<Arc<Answer>>,
     /// The version of each shard, or `None` if there is no such file.
-    shards: HashMap<String, Option<Version>>,
+    shards: HashMap<ChunkKey, Option<Version>>,
 }
 
 impl Account for Mutex<RemoteStoreState> {
@@ -766,6 +780,12 @@ struct RemoteZarrStore {
     base_url: reqwest::Url,
     cache_capacity: usize,
     max_concurrency: usize,
+    /// Bytes between two chunks of a shard that may be downloaded with them.
+    gap: u64,
+    /// For requests at the same time.
+    permits: Arc<Permits>,
+    chunks: Downloads<ChunkKey, Answer>,
+    indexes: Downloads<ChunkKey, Option<ShardIndex>>,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
     /// The file with the metadata, which is checked before and after each query.
@@ -777,11 +797,17 @@ struct RemoteZarrStore {
 impl RemoteZarrStore {
     fn new(location: &str, http: &HttpOptions) -> Result<Self> {
         let server = Server::new(RemoteLimits::from(http), Some(http))?;
+        let max_concurrency = http.max_concurrency.max(env_http_concurrency());
+        let permits = Arc::new(Permits::new(max_concurrency));
         Ok(Self {
             base_url: server.address(location)?,
             server,
             cache_capacity: http.cache_bytes,
-            max_concurrency: http.max_concurrency.max(env_http_concurrency()).clamp(1, 8),
+            max_concurrency,
+            gap: http.coalesce_gap_bytes as u64,
+            chunks: Downloads::new(Arc::clone(&permits)),
+            indexes: Downloads::new(Arc::clone(&permits)),
+            permits,
             fused_open: http.fused_open,
             fresh_remote_open: AtomicBool::new(http.fused_open),
             root: None,
@@ -793,7 +819,7 @@ impl RemoteZarrStore {
                 },
                 invalidated: false,
                 verified_query: false,
-                range_cache: VecDeque::new(),
+                kept: VecDeque::new(),
                 shards: HashMap::new(),
             }),
         })
@@ -823,21 +849,22 @@ impl RemoteZarrStore {
     }
 
     /// Ask the server for something about a file. If that fails, the array cannot be used any more.
+    /// One of the flags in `stops` can end it.
     fn ask<T>(
         &self,
         key: &str,
-        cancel: &AtomicBool,
+        stops: &[&AtomicBool],
         question: impl FnOnce(&reqwest::Url, &Task) -> Result<T>,
     ) -> Result<T> {
         drop(self.valid_state()?);
         let url = self.key_url(key)?;
         let task = Task {
             account: &self.state,
-            stops: &[cancel],
+            stops,
         };
         question(&url, &task).map_err(|error| {
             self.state.lock().unwrap().invalidated = true;
-            match check_cancel(cancel) {
+            match stops.iter().try_for_each(|stop| check_cancel(stop)) {
                 Ok(()) => error.context(format!("cannot read `{key}` of the remote Zarr array")),
                 Err(cancelled) => cancelled,
             }
@@ -881,9 +908,17 @@ impl RemoteZarrStore {
             .budget_epoch
             .checked_add(1)
             .context("query budget epoch overflow")?;
-        st.metrics.budget_requests_base = st.metrics.requests;
-        st.metrics.budget_received_bytes_base = st.metrics.received_bytes;
         st.metrics.ranges.clear();
+        st.metrics.begin_query();
+        Ok(())
+    }
+
+    /// Count the requests and bytes of a query from here, if it is not a part of a verified query.
+    fn begin_query(&self) -> Result<()> {
+        let mut state = self.valid_state()?;
+        if !state.verified_query {
+            state.metrics.begin_query();
+        }
         Ok(())
     }
 
@@ -913,18 +948,16 @@ impl RemoteZarrStore {
         let Some((key, version)) = &self.root else {
             return Ok(());
         };
-        self.ask(key, &AtomicBool::new(false), |url, task| {
-            self.server.verify(url, version, task)
-        })
+        self.ask(key, &[], |url, task| self.server.verify(url, version, task))
     }
 
     fn get_key(
         &self,
         rel_key: &str,
         max_len: usize,
-        cancel: &AtomicBool,
+        stops: &[&AtomicBool],
     ) -> Result<Option<Vec<u8>>> {
-        self.ask(rel_key, cancel, |url, task| {
+        self.ask(rel_key, stops, |url, task| {
             match self.server.whole(url, max_len, task)? {
                 Whole::File(bytes, _) => Ok(Some(bytes)),
                 Whole::Missing => Ok(None),
@@ -935,107 +968,93 @@ impl RemoteZarrStore {
         })
     }
 
-    /// The version of a file, which every part of it has to have.
-    fn shard(&self, rel_key: &str, cancel: &AtomicBool) -> Result<Option<Version>> {
-        if let Some(known) = self.valid_state()?.shards.get(rel_key) {
-            return Ok(known.clone());
-        }
-        let found = self.ask(rel_key, cancel, |url, task| self.server.describe(url, task))?;
-        let mut st = self.state.lock().unwrap();
-        if st.shards.len() < 4096 {
-            st.shards.insert(rel_key.to_owned(), found.clone());
-        }
-        Ok(found)
-    }
-
-    fn get_key_range(
+    /// Where the chunks of a shard are, or `None` if there is no such file.
+    fn shard_index(
         &self,
-        rel_key: &str,
-        offset: u64,
-        len: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Vec<u8>>> {
-        check_cancel(cancel)?;
-        if len == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let Some(version) = self.shard(rel_key, cancel)? else {
+        shard: ChunkKey,
+        file: &str,
+        sharding: &ShardingPlan,
+        stops: &[&AtomicBool],
+    ) -> Result<Option<ShardIndex>> {
+        let known = self.valid_state()?.shards.get(&shard).cloned();
+        if let Some(None) = known {
             return Ok(None);
-        };
-        let end = offset
-            .checked_add(len as u64)
-            .context("Zarr HTTP shard range overflow")?;
-        ensure!(
-            end <= version.length,
-            "Zarr HTTP shard range [{offset}..{end}] exceeds shard length {}",
-            version.length
-        );
-        let mut out = Vec::with_capacity(len);
-        let mut cur = offset;
-        while cur < end {
-            let step = (end - cur).min(self.server.limits.max_range_bytes);
-            out.extend_from_slice(&self.cached_range(rel_key, &version, cur, step, cancel)?);
-            cur += step;
         }
-        Ok(Some(out))
+        let bytes = sharding.index_encoded_bytes;
+        let index = self.ask(file, stops, |url, task| {
+            let found = if sharding.index_at_start {
+                self.server.start(url, bytes, None, task)?
+            } else {
+                self.server.end(url, bytes, task)?
+            };
+            let Some((version, encoded)) = found else {
+                return Ok(None);
+            };
+            ensure!(
+                encoded.len() == bytes,
+                "the shard has only {} bytes, and its index alone {bytes}",
+                version.length
+            );
+            if let Some(Some(known)) = &known {
+                ensure!(*known == version, "the remote source changed");
+            }
+            Ok(Some(ShardIndex {
+                chunks: parse_shard_index_table(sharding, &encoded)?,
+                version: Some(version),
+            }))
+        })?;
+        let mut state = self.state.lock().unwrap();
+        if known.is_none() && state.shards.len() < MAX_STAMPED_FILES {
+            let version = index.as_ref().and_then(|index| index.version.clone());
+            state.shards.insert(shard, version);
+        }
+        Ok(index)
     }
 
-    fn cached_range(
-        &self,
-        rel_key: &str,
-        version: &Version,
-        offset: u64,
-        len: u64,
-        cancel: &AtomicBool,
-    ) -> Result<Vec<u8>> {
-        check_cancel(cancel)?;
-        // Check bounded range cache (exact or contained hit).
-        {
-            let mut st = self.valid_state()?;
-            if let Some(pos) = st.range_cache.iter().position(|((k, co, cl), _)| {
-                k == rel_key && *co <= offset && offset + len <= *co + *cl
-            }) {
-                let entry = st.range_cache.remove(pos).unwrap();
-                let start = (offset - entry.0.1) as usize;
-                let slice = entry.1[start..start + (len as usize)].to_vec();
-                let exact = entry.0.1 == offset && entry.0.2 == len;
-                st.range_cache.push_back(entry);
-                st.metrics.cache_hits += 1;
-                if !exact {
-                    st.metrics.cache_contained_hits += 1;
+    /// The answer to a question about chunks.
+    fn answer(&self, question: &Question, stops: &[&AtomicBool]) -> Result<Arc<Answer>> {
+        let answer = Arc::new(match question {
+            Question::Nothing => return Ok(Arc::new(None)),
+            Question::File(file) => self.get_key(file, MAX_DECODED_CHUNK_BYTES, stops)?,
+            Question::Part(file, version, (offset, length)) => {
+                let step = self.server.limits.max_range_bytes;
+                let mut bytes = Vec::new();
+                while (bytes.len() as u64) < *length {
+                    let (first, left) = (offset + bytes.len() as u64, length - bytes.len() as u64);
+                    let mut part = self.ask(file, stops, |url, task| {
+                        (self.server).read(url, version, first, left.min(step), task)
+                    })?;
+                    if bytes.is_empty() {
+                        bytes = part;
+                    } else {
+                        bytes.append(&mut part);
+                    }
                 }
-                st.metrics.cache_hit_bytes += len;
-                return Ok(slice);
+                Some(bytes)
             }
-            st.metrics.cache_misses += 1;
+        });
+        self.keep(&answer);
+        Ok(answer)
+    }
+
+    /// Keep an answer for the next reads, in the place of the oldest ones.
+    fn keep(&self, answer: &Arc<Answer>) {
+        let size = |answer: &Answer| answer.as_ref().map_or(0, Vec::len) + 128;
+        let state = &mut *self.state.lock().unwrap();
+        let metrics = &mut state.metrics;
+        if size(answer) > self.cache_capacity {
+            return;
         }
-        let buf = self.ask(rel_key, cancel, |url, task| {
-            self.server.read(url, version, offset, len, task)
-        })?;
-        let mut st = self.state.lock().unwrap();
-        let charge = buf.len().saturating_add(rel_key.len()).saturating_add(128);
-        if charge <= self.cache_capacity {
-            while st.metrics.cache_resident_bytes + charge > self.cache_capacity {
-                let Some((old_k, old_v)) = st.range_cache.pop_front() else {
-                    break;
-                };
-                let old_charge = old_v
-                    .len()
-                    .saturating_add(old_k.0.len())
-                    .saturating_add(128);
-                st.metrics.cache_resident_bytes =
-                    st.metrics.cache_resident_bytes.saturating_sub(old_charge);
-                st.metrics.cache_evictions += 1;
-            }
-            st.range_cache
-                .push_back(((rel_key.to_owned(), offset, len), buf.clone()));
-            st.metrics.cache_resident_bytes += charge;
-            st.metrics.cache_peak_bytes = st
-                .metrics
-                .cache_peak_bytes
-                .max(st.metrics.cache_resident_bytes);
+        while metrics.cache_resident_bytes + size(answer) > self.cache_capacity {
+            let Some(oldest) = state.kept.pop_front() else {
+                break;
+            };
+            metrics.cache_resident_bytes -= size(&oldest);
+            metrics.cache_evictions += 1;
         }
-        Ok(buf)
+        metrics.cache_resident_bytes += size(answer);
+        metrics.cache_peak_bytes = metrics.cache_peak_bytes.max(metrics.cache_resident_bytes);
+        state.kept.push_back(Arc::clone(answer));
     }
 }
 
@@ -1053,27 +1072,7 @@ impl ZarrBackend {
     ) -> Result<Option<Vec<u8>>> {
         match self {
             Self::Local(s) => s.get_key(rel_key, max_len, cancel),
-            Self::Remote(s) => s.get_key(rel_key, max_len, cancel),
-        }
-    }
-
-    fn key_len(&self, rel_key: &str, cancel: &AtomicBool) -> Result<Option<u64>> {
-        match self {
-            Self::Local(s) => s.key_len(rel_key),
-            Self::Remote(s) => Ok(s.shard(rel_key, cancel)?.map(|version| version.length)),
-        }
-    }
-
-    fn get_key_range(
-        &self,
-        rel_key: &str,
-        offset: u64,
-        len: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Vec<u8>>> {
-        match self {
-            Self::Local(s) => s.get_key_range(rel_key, offset, len, cancel),
-            Self::Remote(s) => s.get_key_range(rel_key, offset, len, cancel),
+            Self::Remote(s) => s.get_key(rel_key, max_len, &[cancel]),
         }
     }
 }
@@ -1083,6 +1082,37 @@ impl ZarrBackend {
 // ============================================================================
 
 type ChunkKey = (usize, usize, usize);
+
+/// Where the chunks of a shard are in its file.
+struct ShardIndex {
+    /// Which file that is, if it is on a server.
+    version: Option<Version>,
+    /// The first byte of each chunk, and how many.
+    chunks: Vec<Bytes>,
+}
+
+impl ShardIndex {
+    /// The place of a chunk, unless it is not stored.
+    fn place(&self, chunk: usize) -> Result<Option<Bytes>> {
+        let place = self.chunks.get(chunk);
+        let place = *place.context("shard inner chunk index out of bounds")?;
+        if place == (u64::MAX, u64::MAX) {
+            return Ok(None);
+        }
+        let (offset, bytes) = place;
+        ensure!(
+            bytes <= MAX_DECODED_CHUNK_BYTES as u64,
+            "encoded shard inner chunk ({bytes} bytes) exceeds the limit of 1 GiB"
+        );
+        let end = offset.checked_add(bytes);
+        let length = self.version.as_ref().map_or(u64::MAX, |v| v.length);
+        ensure!(
+            end.is_some_and(|end| end <= length),
+            "shard inner chunk range exceeds shard size"
+        );
+        Ok(Some(place))
+    }
+}
 
 struct ChunkLruCache {
     entries: VecDeque<(ChunkKey, Arc<Vec<u8>>)>,
@@ -1095,6 +1125,10 @@ impl ChunkLruCache {
             entries: VecDeque::new(),
             resident_bytes: 0,
         }
+    }
+
+    fn has(&self, key: ChunkKey) -> bool {
+        self.entries.iter().any(|(k, _)| *k == key)
     }
 
     fn get(&mut self, key: ChunkKey) -> Option<Arc<Vec<u8>>> {
@@ -1129,8 +1163,9 @@ impl ChunkLruCache {
     }
 }
 
+/// The indexes of the shards that were used last, or `None` for those that do not exist.
 struct ShardIndexLruCache {
-    entries: VecDeque<(ChunkKey, Arc<Vec<(u64, u64)>>)>,
+    entries: VecDeque<(ChunkKey, Arc<Option<ShardIndex>>)>,
     resident_bytes: usize,
     limit: usize,
 }
@@ -1144,7 +1179,12 @@ impl ShardIndexLruCache {
         }
     }
 
-    fn get(&mut self, key: ChunkKey) -> Option<Arc<Vec<(u64, u64)>>> {
+    fn bytes(index: &Option<ShardIndex>) -> usize {
+        let chunks = index.as_ref().map_or(0, |index| index.chunks.len());
+        chunks.saturating_mul(16).saturating_add(256)
+    }
+
+    fn get(&mut self, key: ChunkKey) -> Option<Arc<Option<ShardIndex>>> {
         let pos = self.entries.iter().position(|(k, _)| *k == key)?;
         let entry = self.entries.remove(pos).unwrap();
         let arc = Arc::clone(&entry.1);
@@ -1152,24 +1192,20 @@ impl ShardIndexLruCache {
         Some(arc)
     }
 
-    fn insert(&mut self, key: ChunkKey, val: Arc<Vec<(u64, u64)>>) {
-        let charge = val.len().saturating_mul(16).saturating_add(128);
+    fn insert(&mut self, key: ChunkKey, val: Arc<Option<ShardIndex>>) {
+        let charge = Self::bytes(&val);
         if charge > self.limit {
             return;
         }
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             let removed = self.entries.remove(pos).unwrap();
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(removed.1.len().saturating_mul(16).saturating_add(128));
+            self.resident_bytes -= Self::bytes(&removed.1);
         }
         while self.resident_bytes + charge > self.limit {
             let Some(evicted) = self.entries.pop_front() else {
                 break;
             };
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(evicted.1.len().saturating_mul(16).saturating_add(128));
+            self.resident_bytes -= Self::bytes(&evicted.1);
         }
         self.resident_bytes += charge;
         self.entries.push_back((key, val));
@@ -3156,6 +3192,52 @@ impl ZarrSource {
         Arc::clone(self.fill_chunk.get_or_init(make))
     }
 
+    /// The chunks that a window needs, each once.
+    fn chunks_in(&self, [x, y, width, height]: [usize; 4], bands: &[usize]) -> BTreeSet<ChunkKey> {
+        if width == 0 || height == 0 {
+            return BTreeSet::new();
+        }
+        let bands = bands.iter().map(|&band| self.mapping[band] / self.chunk_b);
+        let bands: BTreeSet<usize> = bands
+            .map(|band| if self.is_3d { band } else { 0 })
+            .collect();
+        let rows = y / self.tile_h..=(y + height - 1) / self.tile_h;
+        let columns = x / self.tile_w..=(x + width - 1) / self.tile_w;
+        bands
+            .iter()
+            .flat_map(|&band| rows.clone().map(move |row| (band, row)))
+            .flat_map(|(band, row)| columns.clone().map(move |column| (band, row, column)))
+            .collect()
+    }
+
+    /// The shard that holds a chunk, and the position of the chunk in it.
+    fn shard_of(&self, sharding: &ShardingPlan, (band, ty, tx): ChunkKey) -> (ChunkKey, usize) {
+        let [bands, rows, columns] = match sharding.chunks_per_shard[..] {
+            [bands, rows, columns] => [bands, rows, columns],
+            [rows, columns] => [1, rows, columns],
+            _ => unreachable!("arrays have two or three dimensions"),
+        };
+        let place = (band % bands * rows + ty % rows) * columns + tx % columns;
+        ((band / bands, ty / rows, tx / columns), place)
+    }
+
+    /// The name of the file with a shard.
+    fn shard_file(&self, (band, row, column): ChunkKey) -> String {
+        let all = [band, row, column];
+        let coords = &all[usize::from(!self.is_3d)..];
+        join_prefix_key(&self.array_prefix, &self.key_encoding.encode(coords))
+    }
+
+    fn decode_stored(&self, encoded: &[u8]) -> Result<Option<Arc<Vec<u8>>>> {
+        let shape = [self.chunk_b, self.tile_h, self.tile_w];
+        let (shape, pipeline) = match &self.sharding {
+            Some(sharding) => (&sharding.inner_chunk_shape[..], &sharding.inner_pipeline),
+            None => (&shape[usize::from(!self.is_3d)..], &self.leaf_pipeline),
+        };
+        let chunk = decode_leaf_chunk(encoded, shape, self.scalar_type, pipeline)?;
+        Ok(Some(Arc::new(chunk)))
+    }
+
     /// Read and decode a chunk, which is `None` if it is not stored. Also returns the number of
     /// reads.
     fn decode_chunk(
@@ -3163,190 +3245,292 @@ impl ZarrSource {
         key: ChunkKey,
         cancel: &AtomicBool,
     ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
-        if let Some(sharding) = &self.sharding {
-            return self.decode_sharded_inner_chunk(sharding, key, cancel);
+        let outer = self.sharding.as_ref().map(|s| &s.outer_bytes_codecs[..]);
+        if let Some([_, ..]) = outer {
+            return self.decode_chunk_of_packed_shard(key, cancel);
         }
-        let file = self.chunk_file_key(key);
-        let Some(encoded) = self
-            .backend
-            .get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?
-        else {
-            return Ok((None, 0));
+        let store = match &self.backend {
+            ZarrBackend::Local(store) => store,
+            ZarrBackend::Remote(store) => {
+                let mut reads = 0;
+                let mut found = store.chunks.find(&key);
+                if found.is_none() {
+                    let _held;
+                    (_held, reads) = self.download_chunks(store, vec![key], cancel)?;
+                    found = store.chunks.find(&key);
+                }
+                let (answer, place) = found.context("a chunk of the array got lost")?;
+                let Some(bytes) = &*answer else {
+                    return Ok((None, reads));
+                };
+                let encoded = &bytes[place.start..place.end.min(bytes.len())];
+                return Ok((self.decode_stored(encoded)?, reads));
+            }
         };
-        let shape = [self.chunk_b, self.tile_h, self.tile_w];
-        let shape = &shape[usize::from(!self.is_3d)..];
-        let chunk = decode_leaf_chunk(&encoded, shape, self.scalar_type, &self.leaf_pipeline)?;
-        Ok((Some(Arc::new(chunk)), 1))
+        let Some(sharding) = &self.sharding else {
+            let file = self.chunk_file_key(key);
+            let encoded = store.get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?;
+            return match encoded {
+                Some(encoded) => Ok((self.decode_stored(&encoded)?, 1)),
+                None => Ok((None, 0)),
+            };
+        };
+        let (shard, place) = self.shard_of(sharding, key);
+        let file = self.shard_file(shard);
+        let (index, reads) = self.local_shard_index(store, sharding, shard, &file, cancel)?;
+        let Some(index) = &*index else {
+            return Ok((None, reads));
+        };
+        let Some((offset, bytes)) = index.place(place)? else {
+            return Ok((None, reads));
+        };
+        let encoded = store.get_key_range(&file, offset, bytes as usize, cancel)?;
+        let encoded = encoded
+            .with_context(|| format!("Zarr v3 shard {file} disappeared during inner chunk read"))?;
+        Ok((self.decode_stored(&encoded)?, reads + 1))
     }
 
-    fn decode_sharded_inner_chunk(
+    /// Where the chunks of a local shard are, and the number of reads.
+    fn local_shard_index(
         &self,
+        store: &LocalZarrStore,
         sharding: &ShardingPlan,
-        (band_chunk_idx, ty, tx): ChunkKey,
+        shard: ChunkKey,
+        file: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(Arc<Option<ShardIndex>>, usize)> {
+        let known = self.shard_index_cache.lock().unwrap().get(shard);
+        if let Some(index) = known {
+            return Ok((index, 0));
+        }
+        let bytes = sharding.index_encoded_bytes;
+        let Some(length) = store.key_len(file)? else {
+            return Ok((Arc::new(None), 0));
+        };
+        ensure!(
+            length >= bytes as u64,
+            "Zarr v3 shard {file} ({length} bytes) shorter than index ({bytes} bytes)"
+        );
+        let first = if sharding.index_at_start {
+            0
+        } else {
+            length - bytes as u64
+        };
+        let Some(encoded) = store.get_key_range(file, first, bytes, cancel)? else {
+            return Ok((Arc::new(None), 0));
+        };
+        let index = Arc::new(Some(ShardIndex {
+            version: None,
+            chunks: parse_shard_index_table(sharding, &encoded)?,
+        }));
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        cache.insert(shard, Arc::clone(&index));
+        Ok((index, 1))
+    }
+
+    /// Where the chunks of some shards on a server are, and the number of requests.
+    fn remote_shard_indexes(
+        &self,
+        store: &RemoteZarrStore,
+        sharding: &ShardingPlan,
+        shards: impl IntoIterator<Item = ChunkKey>,
+        cancel: &AtomicBool,
+    ) -> Result<(HashMap<ChunkKey, Arc<Option<ShardIndex>>>, usize)> {
+        let (mut found, mut missing) = (HashMap::new(), Vec::new());
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        for shard in shards {
+            match cache.get(shard) {
+                Some(index) => drop(found.insert(shard, index)),
+                None => missing.push(shard),
+            }
+        }
+        drop(cache);
+        let requests = AtomicUsize::new(0);
+        let order = |shard| Order {
+            request: shard,
+            parts: vec![(shard, 0..0)],
+        };
+        let _held = store.indexes.get(
+            missing.clone(),
+            cancel,
+            |missing| Ok(missing.into_iter().map(order).collect()),
+            |&shard, failed| {
+                requests.fetch_add(1, Ordering::Relaxed);
+                let file = self.shard_file(shard);
+                let index = store.shard_index(shard, &file, sharding, &[cancel, failed])?;
+                Ok(Arc::new(index))
+            },
+        )?;
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        for shard in missing {
+            let (index, _) = store.indexes.find(&shard).context("an index got lost")?;
+            cache.insert(shard, Arc::clone(&index));
+            found.insert(shard, index);
+        }
+        Ok((found, requests.into_inner()))
+    }
+
+    /// Download chunks, which stay in memory as long as the result exists. Also returns the number
+    /// of requests.
+    fn download_chunks(
+        &self,
+        store: &RemoteZarrStore,
+        chunks: Vec<ChunkKey>,
+        cancel: &AtomicBool,
+    ) -> Result<(Held, usize)> {
+        let here = chunks.iter().filter_map(|chunk| store.chunks.find(chunk));
+        let (mut hits, mut hit_bytes) = (0, 0);
+        for (answer, place) in here {
+            let bytes = answer.as_ref().as_ref().map_or(0, Vec::len);
+            hits += 1;
+            hit_bytes += (place.end.min(bytes) - place.start.min(bytes)) as u64;
+        }
+        let indexes = |chunks: &[ChunkKey]| match &self.sharding {
+            Some(sharding) => {
+                let shards = chunks.iter().map(|&chunk| self.shard_of(sharding, chunk).0);
+                let shards: BTreeSet<ChunkKey> = shards.collect();
+                self.remote_shard_indexes(store, sharding, shards, cancel)
+            }
+            None => Ok(Default::default()),
+        };
+        let requests = AtomicUsize::new(0);
+        let plan = |missing: Vec<ChunkKey>| {
+            let (indexes, sent) = indexes(&missing)?;
+            requests.fetch_add(sent, Ordering::Relaxed);
+            let orders = self.orders(store, missing, &indexes)?;
+            let mut state = store.state.lock().unwrap();
+            state.metrics.cache_misses += orders.len() as u64;
+            if orders.len() > 1 {
+                state.metrics.parallel_batches += 1;
+                state.metrics.parallel_requests += orders.len() as u64;
+            }
+            Ok(orders)
+        };
+        let held = store.chunks.get(chunks, cancel, plan, |question, failed| {
+            if !matches!(question, Question::Nothing) {
+                requests.fetch_add(1, Ordering::Relaxed);
+            }
+            store.answer(question, &[cancel, failed])
+        })?;
+        let mut state = store.state.lock().unwrap();
+        state.metrics.cache_hits += hits;
+        state.metrics.cache_hit_bytes += hit_bytes;
+        Ok((held, requests.into_inner()))
+    }
+
+    /// What to ask the server for to get some chunks.
+    fn orders(
+        &self,
+        store: &RemoteZarrStore,
+        chunks: Vec<ChunkKey>,
+        indexes: &HashMap<ChunkKey, Arc<Option<ShardIndex>>>,
+    ) -> Result<Vec<Order<ChunkKey, Question>>> {
+        let Some(sharding) = &self.sharding else {
+            let file = |chunk| Order {
+                request: Question::File(self.chunk_file_key(chunk)),
+                parts: vec![(chunk, 0..usize::MAX)],
+            };
+            return Ok(chunks.into_iter().map(file).collect());
+        };
+        let mut nothing = Vec::new();
+        let mut shards: BTreeMap<ChunkKey, Vec<(Bytes, ChunkKey)>> = BTreeMap::new();
+        for chunk in chunks {
+            let (shard, place) = self.shard_of(sharding, chunk);
+            let index = indexes.get(&shard).context("an index got lost")?;
+            match index.as_ref().as_ref().map(|index| index.place(place)) {
+                Some(place) => match place? {
+                    Some(bytes) => shards.entry(shard).or_default().push((bytes, chunk)),
+                    None => nothing.push((chunk, 0..0)),
+                },
+                None => nothing.push((chunk, 0..0)),
+            }
+        }
+        let mut orders = Vec::new();
+        if !nothing.is_empty() {
+            orders.push(Order {
+                request: Question::Nothing,
+                parts: nothing,
+            });
+        }
+        for (shard, parts) in shards {
+            let index = indexes[&shard].as_ref().as_ref();
+            let version = index.and_then(|index| index.version.as_ref());
+            let version = version.context("a shard has no version")?;
+            let file = self.shard_file(shard);
+            let most = store.server.limits.max_range_bytes;
+            let joined = join(parts, store.gap, most).into_iter();
+            orders.extend(joined.map(|order| Order {
+                request: Question::Part(file.clone(), version.clone(), order.request),
+                parts: order.parts,
+            }));
+        }
+        Ok(orders)
+    }
+
+    /// Like [`decode_chunk`](Self::decode_chunk), if the shards are compressed as a whole (rare).
+    fn decode_chunk_of_packed_shard(
+        &self,
+        key: ChunkKey,
         cancel: &AtomicBool,
     ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
-        let (shard_key_tuple, shard_coords, inner_linear_idx) = if self.is_3d {
-            let cps_b = sharding.chunks_per_shard[0];
-            let cps_y = sharding.chunks_per_shard[1];
-            let cps_x = sharding.chunks_per_shard[2];
-            let sb = band_chunk_idx / cps_b;
-            let sy = ty / cps_y;
-            let sx = tx / cps_x;
-            let ib = band_chunk_idx % cps_b;
-            let iy = ty % cps_y;
-            let ix = tx % cps_x;
-            let lin = (ib * cps_y + iy) * cps_x + ix;
-            ((sb, sy, sx), vec![sb, sy, sx], lin)
-        } else {
-            let cps_y = sharding.chunks_per_shard[0];
-            let cps_x = sharding.chunks_per_shard[1];
-            let sy = ty / cps_y;
-            let sx = tx / cps_x;
-            let iy = ty % cps_y;
-            let ix = tx % cps_x;
-            let lin = iy * cps_x + ix;
-            ((0, sy, sx), vec![sy, sx], lin)
+        let sharding = self.sharding.as_ref().context("the array has no shards")?;
+        let (shard, place) = self.shard_of(sharding, key);
+        let file = self.shard_file(shard);
+        let encoded = self
+            .backend
+            .get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?;
+        let Some(mut shard_bytes) = encoded else {
+            return Ok((None, 0));
         };
-
-        let shard_rel_key =
-            join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&shard_coords));
-
-        let inner_shape = &sharding.inner_chunk_shape;
-
-        // If the entire shard is wrapped in an outer bytes->bytes codec (rare), decode the outer
-        // shard once and slice the inner chunk directly.
-        if !sharding.outer_bytes_codecs.is_empty() {
-            let Some(outer_enc) =
-                self.backend
-                    .get_key(&shard_rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
-            else {
-                return Ok((None, 0));
+        for &bc in sharding.outer_bytes_codecs.iter().rev() {
+            shard_bytes = match bc {
+                BytesCodec::Crc32c => verify_and_strip_crc32c(&shard_bytes)?.to_vec(),
+                BytesCodec::Zstd => decompress_bounded_reader(
+                    ruzstd::decoding::StreamingDecoder::new(shard_bytes.as_slice())
+                        .map_err(|e| anyhow!("shard outer zstd invalid: {e}"))?,
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Gzip => decompress_bounded_reader(
+                    GzDecoder::new(shard_bytes.as_slice()),
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Zlib => decompress_bounded_reader(
+                    ZlibDecoder::new(shard_bytes.as_slice()),
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Blosc => {
+                    let bytes = blosc::size(&shard_bytes)?;
+                    ensure!(
+                        bytes <= MAX_DECODED_CHUNK_BYTES,
+                        "a shard exceeds the limit of 1 GiB"
+                    );
+                    let mut out = vec![0u8; bytes];
+                    blosc::decompress(&shard_bytes, &mut out)?;
+                    out
+                }
             };
-            let mut shard_bytes = outer_enc;
-            for &bc in sharding.outer_bytes_codecs.iter().rev() {
-                shard_bytes = match bc {
-                    BytesCodec::Crc32c => verify_and_strip_crc32c(&shard_bytes)?.to_vec(),
-                    BytesCodec::Zstd => decompress_bounded_reader(
-                        ruzstd::decoding::StreamingDecoder::new(shard_bytes.as_slice())
-                            .map_err(|e| anyhow!("shard outer zstd invalid: {e}"))?,
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Gzip => decompress_bounded_reader(
-                        GzDecoder::new(shard_bytes.as_slice()),
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Zlib => decompress_bounded_reader(
-                        ZlibDecoder::new(shard_bytes.as_slice()),
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Blosc => {
-                        let bytes = blosc::size(&shard_bytes)?;
-                        ensure!(
-                            bytes <= MAX_DECODED_CHUNK_BYTES,
-                            "a shard exceeds the limit of 1 GiB"
-                        );
-                        let mut out = vec![0u8; bytes];
-                        blosc::decompress(&shard_bytes, &mut out)?;
-                        out
-                    }
-                };
-            }
-            ensure!(
-                shard_bytes.len() >= sharding.index_encoded_bytes,
-                "Zarr v3 shard shorter than index table"
-            );
-            let idx_slice = if sharding.index_at_start {
-                &shard_bytes[..sharding.index_encoded_bytes]
-            } else {
-                &shard_bytes[shard_bytes.len() - sharding.index_encoded_bytes..]
-            };
-            let table = parse_shard_index_table(sharding, idx_slice)?;
-            let (off, nbytes) = table[inner_linear_idx];
-            if off == u64::MAX && nbytes == u64::MAX {
-                return Ok((None, 1));
-            }
-            let end = off
-                .checked_add(nbytes)
-                .context("shard inner chunk range overflow")?;
-            ensure!(
-                end <= shard_bytes.len() as u64,
-                "shard inner chunk range exceeds shard size"
-            );
-            let inner_enc = &shard_bytes[off as usize..end as usize];
-            let decoded = decode_leaf_chunk(
-                inner_enc,
-                inner_shape,
-                self.scalar_type,
-                &sharding.inner_pipeline,
-            )?;
-            return Ok((Some(Arc::new(decoded)), 1));
         }
-
-        // Fast random-access shard path: cache the compact `(offset, nbytes)` table and fetch
-        // ONLY the requested inner chunk's exact byte range!
-        let mut io_calls = 0usize;
-        let index_table = if let Some(cached) =
-            self.shard_index_cache.lock().unwrap().get(shard_key_tuple)
-        {
-            cached
-        } else {
-            let Some(shard_len) = self.backend.key_len(&shard_rel_key, cancel)? else {
-                return Ok((None, 0));
-            };
-            ensure!(
-                shard_len >= sharding.index_encoded_bytes as u64,
-                "Zarr v3 shard {shard_rel_key} ({shard_len} bytes) shorter than index ({} bytes)",
-                sharding.index_encoded_bytes
-            );
-            let idx_offset = if sharding.index_at_start {
-                0
-            } else {
-                shard_len - (sharding.index_encoded_bytes as u64)
-            };
-            let Some(idx_bytes) = self.backend.get_key_range(
-                &shard_rel_key,
-                idx_offset,
-                sharding.index_encoded_bytes,
-                cancel,
-            )?
-            else {
-                return Ok((None, 0));
-            };
-            io_calls += 1;
-            let parsed_table = Arc::new(parse_shard_index_table(sharding, &idx_bytes)?);
-            self.shard_index_cache
-                .lock()
-                .unwrap()
-                .insert(shard_key_tuple, Arc::clone(&parsed_table));
-            parsed_table
-        };
-
-        let (offset, nbytes) = *index_table
-            .get(inner_linear_idx)
-            .context("shard inner chunk index out of bounds")?;
-        if offset == u64::MAX && nbytes == u64::MAX {
-            return Ok((None, io_calls));
-        }
-        let nbytes_usize =
-            usize::try_from(nbytes).context("shard inner chunk byte count overflow")?;
+        let index_bytes = sharding.index_encoded_bytes;
         ensure!(
-            nbytes_usize <= MAX_DECODED_CHUNK_BYTES,
-            "encoded shard inner chunk ({nbytes_usize} bytes) exceeds the limit of 1 GiB"
+            shard_bytes.len() >= index_bytes,
+            "Zarr v3 shard shorter than index table"
         );
-        let Some(inner_enc) =
-            self.backend
-                .get_key_range(&shard_rel_key, offset, nbytes_usize, cancel)?
-        else {
-            bail!("Zarr v3 shard {shard_rel_key} disappeared during inner chunk read");
+        let encoded = if sharding.index_at_start {
+            &shard_bytes[..index_bytes]
+        } else {
+            &shard_bytes[shard_bytes.len() - index_bytes..]
         };
-        io_calls += 1;
-        let decoded = decode_leaf_chunk(
-            &inner_enc,
-            inner_shape,
-            self.scalar_type,
-            &sharding.inner_pipeline,
-        )?;
-        Ok((Some(Arc::new(decoded)), io_calls))
+        let index = ShardIndex {
+            version: None,
+            chunks: parse_shard_index_table(sharding, encoded)?,
+        };
+        let Some((offset, bytes)) = index.place(place)? else {
+            return Ok((None, 1));
+        };
+        let encoded = shard_bytes
+            .get(offset as usize..(offset + bytes) as usize)
+            .context("shard inner chunk range exceeds shard size")?;
+        Ok((self.decode_stored(encoded)?, 1))
     }
 }
 
@@ -3383,7 +3567,7 @@ fn read_metadata_candidate(
         ZarrBackend::Local(s) => Ok(s
             .get_key(rel_key, MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| (b, None))),
-        ZarrBackend::Remote(r) => r.ask(rel_key, cancel, |url, task| {
+        ZarrBackend::Remote(r) => r.ask(rel_key, &[cancel], |url, task| {
             Ok(match r.server.whole(url, MAX_METADATA_JSON_BYTES, task)? {
                 Whole::File(bytes, version) => Some((bytes, Some(version))),
                 // Many servers do not say whether a file exists that they do not show. If it
@@ -3392,6 +3576,33 @@ fn read_metadata_candidate(
             })
         }),
     }
+}
+
+/// Look for the metadata of an array in some files. On a server, all of them are asked for at the
+/// same time.
+fn read_metadata_candidates<const N: usize>(
+    backend: &ZarrBackend,
+    names: [&str; N],
+    cancel: &AtomicBool,
+) -> Result<[Option<Candidate>; N]> {
+    let ZarrBackend::Remote(store) = backend else {
+        let mut found = [const { None }; N];
+        for (found, name) in found.iter_mut().zip(names) {
+            *found = read_metadata_candidate(backend, name, cancel)?;
+            if found.is_some() {
+                break;
+            }
+        }
+        return Ok(found);
+    };
+    let all = at_once(&store.permits, N, cancel, |i, _| {
+        read_metadata_candidate(backend, names[i], cancel).map(Mutex::new)
+    })?;
+    let mut all = all.into_iter();
+    Ok(names.map(|_| {
+        all.next()
+            .and_then(|found| found.into_inner().ok().flatten())
+    }))
 }
 
 #[allow(clippy::type_complexity)]
@@ -3407,8 +3618,11 @@ fn discover_and_parse_zarr_metadata(
     String,
     Option<Result<Version>>,
 )> {
+    let [consolidated, v3] =
+        read_metadata_candidates(backend, [".zmetadata", "zarr.json"], cancel)?;
+
     // 1. Try Zarr v2 consolidated `.zmetadata` first (1 HTTP GET for entire hierarchy!).
-    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zmetadata", cancel)? {
+    if let Some((bytes, version)) = consolidated {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr .zmetadata")?;
         let meta_map = doc
@@ -3480,7 +3694,7 @@ fn discover_and_parse_zarr_metadata(
     }
 
     // 2. Try Zarr v3 `zarr.json` at root.
-    if let Some((bytes, version)) = read_metadata_candidate(backend, "zarr.json", cancel)? {
+    if let Some((bytes, version)) = v3 {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr v3 zarr.json")?;
         let obj = doc.as_object().context("zarr.json must be JSON object")?;
@@ -3578,8 +3792,10 @@ fn discover_and_parse_zarr_metadata(
         return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), version));
     }
 
+    let [array, group] = read_metadata_candidates(backend, [".zarray", ".zgroup"], cancel)?;
+
     // 3. Try Zarr v2 `.zarray` directly at root.
-    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zarray", cancel)? {
+    if let Some((bytes, version)) = array {
         ensure!(
             variable.is_none(),
             "Zarr v2 root is already an array; variable selector '{}' is invalid",
@@ -3600,7 +3816,7 @@ fn discover_and_parse_zarr_metadata(
     }
 
     // 4. Try Zarr v2 `.zgroup` at root + `variable` (or local auto-discovery).
-    if let Some((bytes, version)) = read_metadata_candidate(backend, ".zgroup", cancel)? {
+    if let Some((bytes, version)) = group {
         let root_attrs = backend
             .get_key(".zattrs", MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| serde_json::from_slice::<Value>(&b))
@@ -3696,6 +3912,25 @@ fn discover_single_local_subarray(
         candidates.len()
     );
     Ok(candidates.into_iter().next().unwrap())
+}
+
+/// Do two things that read a few files. If these are on a server, do both at the same time.
+fn both<T: Send + Sync>(
+    backend: &ZarrBackend,
+    cancel: &AtomicBool,
+    first: impl Fn() -> Result<T> + Sync,
+    second: impl Fn() -> Result<T> + Sync,
+) -> Result<(T, T)> {
+    let ZarrBackend::Remote(store) = backend else {
+        return Ok((first()?, second()?));
+    };
+    let work = |i: usize, _: &AtomicBool| if i == 0 { first() } else { second() };
+    let results = at_once(&store.permits, 2, cancel, work)?;
+    let mut results = results.into_iter();
+    results
+        .next()
+        .zip(results.next())
+        .context("two things have two results")
 }
 
 fn load_auxiliary_node_attrs(
@@ -3847,8 +4082,12 @@ fn resolve_georeferencing(
             }
             Ok(None)
         };
-        let xs_found = find(&x_names, parsed.width)?;
-        let ys_found = find(&y_names, parsed.height)?;
+        let (xs_found, ys_found) = both(
+            backend,
+            cancel,
+            || find(&x_names, parsed.width),
+            || find(&y_names, parsed.height),
+        )?;
 
         if let (Some((x_axis, xs)), Some((y_axis, ys))) = (xs_found, ys_found) {
             let derived = affine_from_1d_centers(&xs, &ys)?;
@@ -3938,6 +4177,7 @@ impl WindowSource for ZarrSource {
 
     fn verify_before_query(&self) -> Result<()> {
         if let ZarrBackend::Remote(r) = &self.backend {
+            r.begin_query()?;
             if r.fused_open && r.fresh_remote_open.swap(false, Ordering::AcqRel) {
                 return Ok(());
             }
@@ -4197,6 +4437,62 @@ impl WindowSource for ZarrSource {
         raster.grid = self.metadata.grid.shifted_window(x, y, width, height);
         metrics.normalization_ms = norm_started.elapsed().as_secs_f64() * 1000.0;
         Ok((raster, metrics))
+    }
+
+    fn share_requests(&mut self, permits: &Arc<Permits>) {
+        if let ZarrBackend::Remote(store) = &mut self.backend {
+            store.permits = Arc::clone(permits);
+            store.chunks.share(permits);
+            store.indexes.share(permits);
+        }
+    }
+
+    fn requests_at_once(&self) -> usize {
+        match &self.backend {
+            ZarrBackend::Remote(store) => store.max_concurrency,
+            ZarrBackend::Local(_) => 0,
+        }
+    }
+
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        let has_packed_shards =
+            (self.sharding.as_ref()).is_some_and(|s| !s.outer_bytes_codecs.is_empty());
+        let store = match &self.backend {
+            ZarrBackend::Remote(store) if !has_packed_shards => store,
+            _ => return Ok(Ahead::nothing_for(wanted.len())),
+        };
+        let (mut all, mut enough_for) = (BTreeSet::new(), 0);
+        for part in wanted {
+            let mut chunks = self.chunks_in(part.window, part.bands);
+            let decoded = self.chunk_cache.lock().unwrap();
+            chunks.retain(|&chunk| {
+                let is_decoded = decoded.has(chunk) || self.large_chunks.has(chunk.into());
+                !is_decoded && !all.contains(&chunk)
+            });
+            drop(decoded);
+            // Nobody knows yet how small they are.
+            let bytes = (all.len() + chunks.len()).saturating_mul(self.decoded_chunk_bytes());
+            if enough_for > 0 && bytes > max_bytes {
+                break;
+            }
+            enough_for += 1;
+            all.extend(chunks);
+        }
+        let (held, _) = self.download_chunks(store, all.iter().copied().collect(), cancel)?;
+        let bytes = |chunk: &ChunkKey| {
+            let (answer, place) = store.chunks.find(chunk)?;
+            Some(place.end.min(answer.as_ref().as_ref()?.len()) - place.start)
+        };
+        Ok(Ahead {
+            enough_for,
+            bytes: all.iter().filter_map(bytes).sum(),
+            held,
+        })
     }
 
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
@@ -5644,8 +5940,13 @@ mod tests {
                     let _ = stream.write_all(hdr.as_bytes());
                 } else if let Some(r) = range_hdr {
                     let (s_str, e_str) = r.split_once('-').unwrap();
-                    let start: usize = s_str.parse().unwrap();
+                    let last = payload.len() - 1;
                     let end: usize = e_str.parse().unwrap();
+                    let (start, end) = match s_str.parse() {
+                        Ok(start) => (start, end),
+                        // The last bytes of the file.
+                        Err(_) => (last + 1 - end, last),
+                    };
                     let slice = &payload[start..=end];
                     let hdr = format!(
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nETag: {etag}\r\nConnection: close\r\n\r\n",

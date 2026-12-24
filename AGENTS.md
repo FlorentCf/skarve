@@ -78,6 +78,7 @@ Key files by task:
 - **Multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
 - **SKV format, multi-core SIMD writer/verifier, reader, deflate, row-groups, order-stat pruning**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
 - **Requests to servers: connections, proxies, certificates, redirects, retries, versions of files**: `src/http.rs`
+- **Many downloads at the same time, before they are needed**: `src/downloads.rs`, `src/zonal/supply.rs`
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
 - **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`
 - **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`

@@ -349,7 +349,7 @@ pub fn execute(
             rasterio_metadata(input.source)?;
             coverage_grid(&meta.grid, true)?;
         }
-        input.source.verify_immutable()?;
+        input.source.verify_before_query()?;
         descriptors.push(Descriptor {
             source_id: meta.source_id.clone(),
             grid: meta.grid.clone(),

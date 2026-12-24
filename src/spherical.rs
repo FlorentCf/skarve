@@ -320,7 +320,7 @@ pub fn measure(
         "spherical reader budget must be 1..64MiB"
     );
     check_cancel(cancel)?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     let meta = source.metadata();
     let grid = &meta.grid;
     ensure!(

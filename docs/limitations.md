@@ -41,9 +41,8 @@
   unsupported statistics, policies or execution envelopes fail explicitly.
   Integer counts and spherical semantics cannot be inferred from fractional
   support.
-- **Concurrency**: Ordinary native jobs run serially per session. Remote HTTP
-  range sources support configurable bounded worker concurrency (`http.max_concurrency`
-  from `1` to `8`), plus multi-leaf wave boundary coalescing for remote SKV.
+- **Concurrency**: Ordinary native jobs run serially per session. A query of a raster on a
+  server sends up to 64 requests at the same time ([`http.max_concurrency`](sources-and-caching.md#rasters-on-a-server)).
   For concurrent application requests, run bounded separate `Skarve` sessions
   under an application scheduler. See [source-window limits](source-windows.md).
 

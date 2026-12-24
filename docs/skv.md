@@ -15,9 +15,9 @@ Cancellation is checked before and after each bounded decode (at most 4 MiB
 output).
 
 Known remote HTTP/HTTPS SKV sources combine registration and their 16 KiB
-bootstrap into one validated range request, and use bounded multi-leaf wave
-boundary coalescing + concurrent range prefetch (`http.max_concurrency` up to 8)
-with zero unselected gap bytes. Use an explicit `format: "skv"` when the URL has
+bootstrap into one validated range request. A query downloads several parts of the
+file at the same time (up to `http.max_concurrency`, at most 64), and parts that follow
+each other with one request, without unselected bytes between them. Use an explicit `format: "skv"` when the URL has
 a non-SKV suffix. Query-boundary generation checks contact the provider via
 conditional `HEAD` (or uncached conditional byte-0 `GET` for query-bearing
 signed URLs). Subsequent ranges remain conditional (`If-Match`). Registration

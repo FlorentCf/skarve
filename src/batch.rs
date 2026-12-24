@@ -940,7 +940,7 @@ impl Job {
         cache: &mut TileCache,
     ) -> Result<Vec<(ReadyRow, usize)>> {
         let verification_start = Instant::now();
-        source.verify_immutable()?;
+        source.verify_before_query()?;
         let meta = source.metadata();
         meta.grid.validate()?;
         let cache_identity = crate::tile_cache::source_key(source)?;
@@ -3149,6 +3149,9 @@ impl WindowSource for BorrowedSource<'_> {
     }
     fn verify_immutable(&self) -> Result<()> {
         self.0.verify_immutable()
+    }
+    fn verify_before_query(&self) -> Result<()> {
+        self.0.verify_before_query()
     }
     fn verify_window(
         &self,

@@ -109,10 +109,18 @@ spec = {
 | `redirects` | 0 | 5 | How many redirects to follow, up to 10. Your headers are only sent to the server that you named. |
 | `require_strong_etag` | `true` | `false` | Whether to refuse a server that does not mark each version of a file, see [below](#if-the-file-changes) |
 | `allow_http` | `false` | `true` if the address begins with `http://` | Whether to allow addresses without encryption |
-| `max_concurrency` | 1 | 8 | How many requests to send at the same time, up to 8 |
-| `max_requests`, `max_download_bytes` | 4096, 128 MiB | no limit | Limits for a query. For SKV files they are 65,536 and 768 MiB in `zonal_stats`. |
-| `max_range_bytes` | 4 MiB | 8 MiB | Largest part of a file to ask for at once |
-| `cache_bytes` | 4 MiB | 16 MiB | Memory for downloaded parts that may be needed again |
+| `max_concurrency` | 1 | 16 | How many requests to send at the same time, up to 64 |
+| `max_requests`, `max_download_bytes` | 4096, 128 MiB | no limit | Limits for each query. The files of a mosaic have them each. |
+| `max_range_bytes` | 4 MiB | 8 MiB | Largest part of a file to ask for at once, up to 8 MiB |
+| `cache_bytes` | 4 MiB | 16 MiB | Memory for downloaded parts that may be needed again, up to 16 MiB |
+| `fused_open` | `false` | `true` | Whether to save the check that a file is still the same between opening it and the first query. It is checked with each download and after the query in any case. |
+| `metadata_prefetch_bytes` | 0 | 64 KiB | How much of a GeoTIFF file to get with the first request, up to 512 KiB. Most files have everything there that has to be known about them. |
+
+Three things decide how long a query takes: how long the server needs for an answer, how many
+requests are sent at the same time, and how fast the connection is. `zonal_stats` knows which tiles
+it needs next. It asks for all of them that fit in its memory for downloads, 256 MiB, and computes
+while others are on their way. If a server refuses so many requests at the same time, lower
+`max_concurrency`. If it is far away and the connection is fast, a higher number helps.
 
 ### If something goes wrong
 
@@ -158,12 +166,11 @@ and size cache budgets explicitly. Warm hits, misses, eviction, metadata checks
 and original read counts belong in the returned diagnostics. HTTP encoded
 bytes, decoded values, index metadata and output pages are separate stores.
 
-Two more options of `http` can save requests: `metadata_prefetch_bytes` (up to
-512 KiB for remote GeoTIFF/COG) and `small_read_page_bytes` (4–64 KiB). When
-`metadata_prefetch_bytes` fits the configured range, download
-and cache budgets on a manifest-pinned (`identity.etag`) or signed query URL,
-registration and header prefetch fuse into a single initial bounded `GET`
-request. Cache hits can avoid GET bodies while still issuing metadata HEAD or
+The option `small_read_page_bytes` (4–64 KiB) can save requests for GeoTIFF files that
+GDAL reads. When `metadata_prefetch_bytes` fits the configured range, download
+and cache budgets with `fused_open`, or on a manifest-pinned (`identity.etag`) or
+signed query URL, registration and header prefetch fuse into a single initial bounded
+`GET` request. Cache hits can avoid GET bodies while still issuing metadata HEAD or
 conditional probes at query boundaries. Adjacent or overlapping remote tile
 ranges (including GDAL COG leader/trailer framing) coalesce within existing
 range and cache budgets without adding gap bytes, and execute in bounded

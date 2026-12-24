@@ -1,4 +1,5 @@
 mod layouts;
+mod servers;
 
 use super::*;
 use crate::{
@@ -12,7 +13,8 @@ use crate::{
 };
 use num_bigint::BigUint;
 use serde_json::{Value, json};
-use std::sync::atomic::AtomicUsize;
+use servers::Remote;
+use std::sync::{Arc, atomic::AtomicUsize};
 
 /// A raster in memory that can be stored in tiles of any size.
 struct Source {
@@ -478,6 +480,7 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
             3 => r.pick(&[-1., 0.25, 1e6, 3., 1e-3]),
             _ => r.int(0, 3) as f64,
         });
+        let source = Arc::new(source);
 
         let stored = Weighting::Band(4);
         let all_bands = [0, 1, 2, 3];
@@ -494,9 +497,9 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
         }
         for (names, bands, weights) in queries {
             let statistics = parse(names);
-            let run = |zones: &Vec<Value>, threads, limits| {
+            let run_on = |source: &SharedSource, zones: &Vec<Value>, threads, limits| {
                 let query = Query {
-                    source: &source,
+                    source,
                     zones,
                     crs: &grid.crs,
                     reproject: false,
@@ -510,6 +513,8 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
                 };
                 run_with(&query, limits).unwrap()
             };
+            let run =
+                |zones: &Vec<Value>, threads, limits| run_on(&*source, zones, threads, limits);
             let table = run(&zones, 1, LIMITS);
             for (threads, limits) in [(3, LIMITS), (1, TIGHT), (4, TIGHT)] {
                 let other = run(&zones, threads, limits);
@@ -519,6 +524,11 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
                     "raster {number}, {threads} threads"
                 );
             }
+            let remote = Remote::new(&source, 5, r.int(1, 9) as usize);
+            let limits = if r.int(0, 1) == 0 { LIMITS } else { TIGHT };
+            let other = run_on(&remote, &zones, 2, limits);
+            assert_eq!(bits(&other), bits(&table), "raster {number} on a server");
+            assert!(remote.reading.most() <= 2);
             let alone = r.int(0, zones.len() as i64 - 1) as usize;
             for one in run(&vec![zones[alone].clone()], 2, LIMITS).columns {
                 // There may be fewer classes.
@@ -576,11 +586,11 @@ fn numbered(width: usize, height: usize, crs: &str) -> Source {
     source.fill(|_, i| i as f64)
 }
 
-fn query<'a>(source: &'a Source, zones: &'a dyn Zones, cancel: &'a AtomicBool) -> Query<'a> {
+fn query<'a>(source: &'a SharedSource, zones: &'a dyn Zones, cancel: &'a AtomicBool) -> Query<'a> {
     Query {
         source,
         zones,
-        crs: &source.metadata.grid.crs,
+        crs: &source.metadata().grid.crs,
         reproject: false,
         bands: vec![0],
         weights: Weighting::None,

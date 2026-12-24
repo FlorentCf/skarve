@@ -434,7 +434,7 @@ pub fn execute(
         ..Default::default()
     };
     let read_bytes = request.budget.working_bytes - admission.planning;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     // A one-cell admission maximizes band count at the cost of repeatedly
     // decoding the same physical blocks in one-row stripes. Admit against a
     // useful bounded spatial envelope first. This changes physical grouping
