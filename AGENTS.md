@@ -78,6 +78,7 @@ Key files by task:
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
 - **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`
 - **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`
+- **Longitudes that mean the same place, such as −10 and 350**: `src/longitudes.rs`
 - **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`

@@ -3,6 +3,7 @@ use super::{Engine, Invalid, NAMED_FAULTS};
 use crate::{
     coverage::{ZONE_BYTES, Zone},
     geometry::Reprojector,
+    longitudes::Longitudes,
     model::check_cancel,
     parallel,
     shape::{Ring, Shape},
@@ -122,6 +123,7 @@ impl Shapes {
 pub(super) struct Reader<'a> {
     engine: &'a Engine<'a>,
     reprojector: Option<Reprojector>,
+    longitudes: Option<Longitudes>,
     checker: Checker,
     pub zone: Zone,
 }
@@ -136,13 +138,14 @@ impl<'a> Reader<'a> {
         Ok(Self {
             engine,
             reprojector,
+            longitudes: Longitudes::of(engine.grid),
             checker: Checker::default(),
             zone: Zone::default(),
         })
     }
 
-    /// Read a zone. Its outline is then clear, and in the CRS of the raster. Returns whether it
-    /// had to be changed for that, or `None` if there is no geometry.
+    /// Read a zone. Its outline is then clear, and in the CRS and longitudes of the raster.
+    /// Returns whether it had to be changed for that, or `None` if there is no geometry.
     fn read(&mut self, index: usize) -> Result<Option<bool>> {
         let query = self.engine.query;
         let world = &mut self.zone.world;
@@ -158,6 +161,9 @@ impl<'a> Reader<'a> {
         if let Some(reprojector) = &mut self.reprojector {
             reprojector.move_corners(world, query.cancel)?;
             changed = true;
+        }
+        if let Some(longitudes) = &self.longitudes {
+            changed |= longitudes.bring(world, &mut self.checker, query.cancel)?;
         }
         Ok((!world.points.is_empty()).then_some(changed))
     }

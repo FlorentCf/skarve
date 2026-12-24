@@ -113,7 +113,7 @@ fn signed_area(points: &[[R; 2]], cancel: &AtomicBool) -> Result<R> {
 pub(crate) fn area(grid: &Grid, shape: &Shape, cancel: &AtomicBool) -> Result<f64> {
     let points = place(grid, shape, cancel)?;
     let mut total = R::zero();
-    for ring in &shape.rings {
+    for ring in shape.rings.iter().filter(|ring| !ring.copy) {
         let area = signed_area(&points[ring.start..ring.end], cancel)?.abs();
         if ring.hole {
             total -= area;

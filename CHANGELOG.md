@@ -59,7 +59,7 @@ Zones had to have at most 10,000 corners, 128 parts and 128 holes, cover at most
 - **Any size**: 710 million pixels of a 10 m raster take 0.1 s on 4 cores. The memory depends on the length of the outline, no longer on the area.
 - **Harmless flaws are accepted**: parts that share an edge, outlines that touch themselves, spikes, and overlaps as small as rounding errors. If the area really is unclear, the error says why and where: `two parts overlap near (500750, 5999250)`. See [Polygons](docs/polygons.md).
 - **Aligned zones stay aligned**: a zone made of whole pixels no longer touches a billionth of its neighbors because of rounding, which could change its minimum, maximum and count.
-- **Latitudes up to ±90°** are accepted on EPSG:4326 rasters, and longitudes up to 360° on rasters that go there.
+- **Latitudes up to ±90°** are accepted on EPSG:4326 rasters.
 
 The same new code (`src/shape.rs`, `src/shape_check.rs`, `src/coverage.rs`, `src/precise.rs`) serves all queries. Tests compare it with exact arithmetic on random zones.
 
@@ -108,6 +108,11 @@ Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as
 - **NumPy arrays** are used where they are, instead of being copied and hashed: 0.08 s instead of 0.46 s for the same zones.
 - **Errors** while reading are raised as rasterio, xarray or dask raised them, and Ctrl-C stops the query.
 - **C interface**: `re_register_reader` takes a function that reads a block, for programs with rasters of their own.
+
+### 11. Anywhere on the globe
+
+- **Longitudes from 0 to 360**, as in most climate data, work with zones from -180 to 180, and the other way round. Such zones silently had no data before.
+- **Zones that cross the edge of a global raster**, such as the United Kingdom at 0° or Fiji at 180°, get their pixels from both ends. This holds for all queries and all coordinate systems in degrees.
 
 ## 0.4.0
 

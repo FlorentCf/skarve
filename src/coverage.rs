@@ -7,6 +7,7 @@
 //! Zones that are so small or thin that rounding would change their result go through the same
 //! steps in exact arithmetic ([`crate::precise`]).
 use crate::{
+    longitudes::Longitudes,
     model::*,
     shape::{Shape, signed_area},
     shape_check::Checker,
@@ -149,21 +150,24 @@ impl Zone {
             world: Shape::from_value(input, cancel)?,
             ..Self::default()
         };
-        let vertices = zone.vertices();
-        ensure!(
-            Self::bytes(vertices) <= max_bytes,
-            "zone memory budget exceeded: it has {vertices} corners"
-        );
-        zone.check(&mut Checker::default(), cancel)?;
-        zone.place(grid, max_bytes, cancel)?;
-        Ok(zone)
-    }
-
-    pub fn check(&self, checker: &mut Checker, cancel: &AtomicBool) -> Result<()> {
-        if let Err(fault) = checker.check(&self.world, cancel)? {
+        let mut checker = Checker::default();
+        let fits = |vertices: usize| {
+            ensure!(
+                Self::bytes(vertices) <= max_bytes,
+                "zone memory budget exceeded: it has {vertices} corners"
+            );
+            Ok(())
+        };
+        fits(zone.vertices())?;
+        if let Err(fault) = checker.check(&zone.world, cancel)? {
             bail!("invalid polygon: {fault}");
         }
-        Ok(())
+        if let Some(longitudes) = Longitudes::of(grid) {
+            longitudes.bring(&mut zone.world, &mut checker, cancel)?;
+            fits(zone.vertices())?;
+        }
+        zone.place(grid, max_bytes, cancel)?;
+        Ok(zone)
     }
 
     /// Compute everything that follows from `world`.
@@ -185,11 +189,13 @@ impl Zone {
         for ring in &self.pixels.rings {
             let points = self.pixels.ring(ring);
             let signed = signed_area(points);
-            area.add(if ring.hole {
-                -signed.abs()
-            } else {
-                signed.abs()
-            });
+            if !ring.copy {
+                area.add(if ring.hole {
+                    -signed.abs()
+                } else {
+                    signed.abs()
+                });
+            }
             let zone_is_left = (signed > 0.) != ring.hole;
             for edge in points.windows(2) {
                 let (a, b) = (edge[0], edge[1]);
@@ -293,7 +299,25 @@ impl Zone {
         let all = w[0] / size[0]..(w[2] - 1) / size[0] + 1;
         let rows = w[1] / size[1]..(w[3] - 1) / size[1] + 1;
         if self.exact {
-            rows.for_each(|row| each(row, all.clone()));
+            let mut ranges: Vec<[f64; 2]> = (self.pixels.rings.iter())
+                .map(|ring| {
+                    let x = self.pixels.ring(ring).iter().map(|p| p.x);
+                    let (lo, hi) = x.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                        (lo.min(x), hi.max(x))
+                    });
+                    let block = |x: f64| {
+                        (x as i64 + self.origin[0]).clamp(w[0] as i64, w[2] as i64) as f64
+                            / size[0] as f64
+                    };
+                    [block(lo.floor() - 1.).floor(), block(hi.ceil() + 1.).ceil()]
+                })
+                .collect();
+            join(&mut ranges);
+            for row in rows {
+                for range in &ranges {
+                    each(row, range[0] as usize..range[1] as usize);
+                }
+            }
             return;
         }
         let x = |column: usize| (column as i64 - self.origin[0]) as f64;
@@ -829,7 +853,13 @@ fn clip_every_pixel(
     Ok(())
 }
 
-fn clip(ring: &[Coord<f64>], axis: usize, bound: f64, keep_greater: bool) -> Vec<Coord<f64>> {
+/// The part of a ring on one side of a line. The result is not closed.
+pub(crate) fn clip(
+    ring: &[Coord<f64>],
+    axis: usize,
+    bound: f64,
+    keep_greater: bool,
+) -> Vec<Coord<f64>> {
     let Some(&last) = ring.last() else {
         return Vec::new();
     };

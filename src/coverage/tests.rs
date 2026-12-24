@@ -185,7 +185,7 @@ fn fast_coverage_agrees_with_exact_coverage() {
             zone.world.push_ring(points, part, hole);
         }
         // Rounding the corners of a thin strip can make it cross itself.
-        if zone.check(&mut checker, &cancel).is_err()
+        if checker.check(&zone.world, &cancel).unwrap().is_err()
             || zone.place(&grid, usize::MAX, &cancel).is_err()
         {
             continue;

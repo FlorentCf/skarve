@@ -515,62 +515,43 @@ fn utm_wgs84_inverse(
 }
 
 fn parse_authority_or_alias(s: &str) -> Option<NativeCrs> {
-    if s.eq_ignore_ascii_case("WGS84")
-        || s.eq_ignore_ascii_case("WGS 84")
-        || s.eq_ignore_ascii_case("OGC:CRS84")
-        || s.eq_ignore_ascii_case("CRS:84")
-        || s.eq_ignore_ascii_case("CRS84")
+    let (authority, code) = authority_and_code(s)?;
+    if authority.eq_ignore_ascii_case("EPSG") {
+        NativeCrs::from_epsg_code(code.parse().ok()?)
+    } else {
+        (code.eq_ignore_ascii_case("CRS84") || code == "84").then_some(NativeCrs::Wgs84Geographic)
+    }
+}
+
+/// Take a name such as `EPSG:4326`, `OGC:CRS84`, `urn:ogc:def:crs:EPSG::4326` or
+/// `http://www.opengis.net/def/crs/EPSG/0/4326` apart. The authority of a code that is not from
+/// EPSG is `OGC`.
+pub(crate) fn authority_and_code(crs: &str) -> Option<(&str, &str)> {
+    if ["WGS84", "WGS 84", "CRS84"]
+        .iter()
+        .any(|name| crs.eq_ignore_ascii_case(name))
     {
-        return Some(NativeCrs::Wgs84Geographic);
+        return Some(("OGC", "CRS84"));
     }
-
-    if let Some(rest) = strip_ascii_prefix_ci(s, "EPSG:") {
-        let code_str = rest.strip_prefix(':').unwrap_or(rest).trim();
-        let code = code_str.parse::<u32>().ok()?;
-        return NativeCrs::from_epsg_code(code);
-    }
-
-    // OGC URNs, e.g. `urn:ogc:def:crs:EPSG::4326`, `urn:ogc:def:crs:EPSG:9.9:32631`,
-    // `urn:ogc:def:crs:OGC:1.3:CRS84`, `urn:ogc:def:crs:OGC::CRS84`.
-    if let Some(rest) = strip_ascii_prefix_ci(s, "urn:ogc:def:crs:") {
-        let parts: Vec<&str> = rest.split(':').collect();
-        if parts.len() == 3 {
-            let auth = parts[0].trim();
-            let code = parts[2].trim();
-            if auth.eq_ignore_ascii_case("OGC")
-                && (code.eq_ignore_ascii_case("CRS84") || code == "84")
-            {
-                return Some(NativeCrs::Wgs84Geographic);
-            }
-            if auth.eq_ignore_ascii_case("EPSG") {
-                return NativeCrs::from_epsg_code(code.parse::<u32>().ok()?);
-            }
-        }
+    let web = strip_ascii_prefix_ci(crs, "https://www.opengis.net/def/crs/")
+        .or_else(|| strip_ascii_prefix_ci(crs, "http://www.opengis.net/def/crs/"));
+    let parts: Vec<&str> = if let Some(rest) = strip_ascii_prefix_ci(crs, "urn:ogc:def:crs:") {
+        rest.split(':').collect()
+    } else if let Some(rest) = web {
+        rest.trim_end_matches('/').split('/').collect()
+    } else {
+        let crs = strip_ascii_prefix_ci(crs, "+init=").unwrap_or(crs);
+        let (authority, code) = crs.split_once(':')?;
+        vec![authority, "", code.strip_prefix(':').unwrap_or(code)]
+    };
+    let [authority, _, code] = parts[..] else {
         return None;
-    }
-
-    // OGC HTTP/HTTPS CRS URIs, e.g. `http://www.opengis.net/def/crs/EPSG/0/32631`
-    // or `http://www.opengis.net/def/crs/OGC/1.3/CRS84`.
-    let uri_rest = strip_ascii_prefix_ci(s, "https://www.opengis.net/def/crs/")
-        .or_else(|| strip_ascii_prefix_ci(s, "http://www.opengis.net/def/crs/"));
-    if let Some(rest) = uri_rest {
-        let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
-        if parts.len() == 3 {
-            let auth = parts[0].trim();
-            let code = parts[2].trim();
-            if auth.eq_ignore_ascii_case("OGC")
-                && (code.eq_ignore_ascii_case("CRS84") || code == "84")
-            {
-                return Some(NativeCrs::Wgs84Geographic);
-            }
-            if auth.eq_ignore_ascii_case("EPSG") {
-                return NativeCrs::from_epsg_code(code.parse::<u32>().ok()?);
-            }
-        }
-        return None;
-    }
-
-    None
+    };
+    let (authority, code) = (authority.trim(), code.trim());
+    let is_known = ["EPSG", "OGC", "CRS"]
+        .iter()
+        .any(|name| authority.eq_ignore_ascii_case(name));
+    is_known.then_some((authority, code))
 }
 
 fn parse_proj_string(s: &str) -> Option<NativeCrs> {
@@ -1045,11 +1026,10 @@ fn unquote_wkt_atom(atom: &str) -> String {
 }
 
 fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
+    let start = s.get(..prefix.len())?;
+    start
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
 }
 
 #[cfg(test)]

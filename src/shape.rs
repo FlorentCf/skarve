@@ -14,9 +14,6 @@ const MAX_PIXEL_COORDINATE: f64 = 1e9;
 /// Rounding error allowed for in a coordinate, relative to its size. A corner that a GIS has
 /// computed as `origin + column * size` is at most this far from the edge of that pixel.
 const ROUNDING: f64 = 4. * f64::EPSILON;
-/// Longitudes and latitudes may exceed their limits by this many degrees (about 10 cm). Published
-/// boundaries contain values such as 180.00000000000003.
-const DEGREE_TOLERANCE: f64 = 1e-6;
 /// Collections inside collections, inside collections, and so on.
 const MAX_COLLECTION_DEPTH: usize = 16;
 
@@ -27,6 +24,9 @@ pub(crate) struct Ring {
     pub end: usize,
     pub part: u32,
     pub hole: bool,
+    /// Whether the same ring is in the list before, at other longitudes. See
+    /// [`crate::longitudes`].
+    pub copy: bool,
 }
 
 /// Where a zone lies on a pixel grid. See [`Shape::to_pixels`].
@@ -131,6 +131,7 @@ impl Shape {
                 end,
                 part,
                 hole,
+                copy: false,
             });
         }
     }
@@ -146,7 +147,7 @@ impl Shape {
             start: r.start + points,
             end: r.end + points,
             part: r.part + parts,
-            hole: r.hole,
+            ..*r
         }));
     }
 
@@ -313,6 +314,7 @@ impl Shape {
             end,
             part,
             hole,
+            copy: false,
         });
         Ok(())
     }
@@ -494,9 +496,6 @@ impl Shape {
         let Some((lo, hi)) = self.bounds() else {
             return Ok(Place::default());
         };
-        if grid.crs.eq_ignore_ascii_case("EPSG:4326") {
-            self.check_degrees(grid, lo, hi)?;
-        }
         let too_far =
             "coordinate precision budget exceeded: the zone reaches too far from the raster";
         let t = &grid.transform;
@@ -530,46 +529,6 @@ impl Shape {
             blur: columns.blur.max(rows.blur),
             moved,
         })
-    }
-
-    /// Longitudes and latitudes must lie on the globe or on the raster, whose longitudes can
-    /// also run from 0 to 360. An edge must not jump over the antimeridian.
-    fn check_degrees(&self, grid: &Grid, lo: Coord<f64>, hi: Coord<f64>) -> Result<()> {
-        let (w, h) = (grid.width as f64, grid.height as f64);
-        let corners = [(0., 0.), (w, 0.), (0., h), (w, h)].map(|(x, y)| grid.pixel_to_world(x, y));
-        let least =
-            |limit: f64, v: [f64; 4]| v.into_iter().fold(limit, f64::min) - DEGREE_TOLERANCE;
-        let most = |limit: f64, v: [f64; 4]| v.into_iter().fold(limit, f64::max) + DEGREE_TOLERANCE;
-        let (x, y) = (corners.map(|c| c.0), corners.map(|c| c.1));
-        for p in [lo, hi] {
-            ensure!(
-                p.x >= least(-180., x)
-                    && p.x <= most(180., x)
-                    && p.y >= least(-90., y)
-                    && p.y <= most(90., y),
-                "geographic bounds exceeded: the zone reaches ({}, {}), which is not a longitude \
-                 and latitude",
-                p.x,
-                p.y
-            );
-        }
-        if hi.x - lo.x <= 180. {
-            return Ok(());
-        }
-        for ring in &self.rings {
-            for edge in self.ring(ring).windows(2) {
-                let width = (edge[1].x - edge[0].x).abs();
-                // An edge all the way around the globe, as along the south pole, is no shortcut.
-                ensure!(
-                    width <= 180. || width >= 360. - 2. * DEGREE_TOLERANCE,
-                    "antimeridian edge unsupported: the edge from longitude {} to {} is longer \
-                     than 180 degrees; split the zone at the antimeridian",
-                    edge[0].x,
-                    edge[1].x
-                );
-            }
-        }
-        Ok(())
     }
 }
 
@@ -745,15 +704,6 @@ mod tests {
         Shape::from_value(&input, &idle())
     }
 
-    fn grid(transform: [f64; 6], width: usize, height: usize, crs: &str) -> Grid {
-        Grid {
-            width,
-            height,
-            transform,
-            crs: crs.into(),
-        }
-    }
-
     fn square(x: f64, y: f64, size: f64) -> Value {
         json!([[
             [x, y],
@@ -880,32 +830,5 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn longitudes_and_latitudes_must_be_on_the_globe_or_on_the_raster() {
-        let world = grid([-180., 1., 0., 90., 0., -1.], 360, 180, "EPSG:4326");
-        let shifted = grid([0., 1., 0., 90., 0., -1.], 360, 180, "EPSG:4326");
-        let bbox = |x0: f64, y0: f64, x1: f64, y1: f64| {
-            shape(json!({"type": "Polygon", "coordinates":
-                [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}))
-            .unwrap()
-        };
-        let place = |s: &Shape, g: &Grid| s.to_pixels(g, &mut Shape::default());
-        place(&bbox(-180., -90., 180., 90.), &world).unwrap();
-        place(&bbox(-180.0000001, -90., 180., -60.), &world).unwrap();
-        place(&bbox(0., 84., 1., 90.), &world).unwrap();
-        place(&bbox(200., 0., 210., 5.), &shifted).unwrap();
-        for (bad, message) in [
-            (bbox(200., 0., 210., 5.), "not a longitude"),
-            (bbox(0., 89., 1., 91.), "not a longitude"),
-            (bbox(-179., 0., 179., 1.), "antimeridian"),
-        ] {
-            let error = place(&bad, &world).unwrap_err().to_string();
-            assert!(error.contains(message), "{error}");
-        }
-        // A projected raster has no such limits.
-        let meters = grid([0., 1., 0., 90., 0., -1.], 360, 180, "EPSG:3857");
-        place(&bbox(-900., -900., 900., 900.), &meters).unwrap();
     }
 }

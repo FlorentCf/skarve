@@ -35,6 +35,7 @@ pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
 mod large_chunks;
+mod longitudes;
 pub mod memory_source;
 pub mod model;
 pub mod mosaic_source;

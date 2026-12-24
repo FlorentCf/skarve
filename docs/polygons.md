@@ -45,11 +45,17 @@ PostGIS. Look at the result: a tool can't know which reading was meant.
 
 ## Zones in degrees
 
-On an EPSG:4326 raster, corners must lie on the globe, between longitudes -180
-and 180 and latitudes -90 and 90, or on the raster. A raster from 0 to 360
-therefore takes zones with longitudes up to 360. An edge longer than 180 degrees
-is refused, because it nearly always belongs to a zone that crosses the
-antimeridian. Split such a zone into two parts at the antimeridian.
+Longitudes that differ by 360 degrees mean the same place. Climate data often run
+from 0 to 360 degrees, and most zones have longitudes from -180 to 180. Both work
+together, and so do zones that cross the edge of a raster around the globe: such
+a zone gets pixels from both ends. A place that a raster shows twice counts once.
+
+Corners must lie on the globe, with latitudes from -90 to 90. Longitudes may go
+a bit beyond the usual ones, as in a zone from 170 to 190. An edge longer than
+180 degrees is refused, because it nearly always belongs to a zone that crosses
+the antimeridian and was not meant to go around the rest of the globe. Split such
+a zone into two parts there, or write 181 instead of -179. If an edge really is
+that long, give it a corner in between.
 
 ## Pixels at the edge
 

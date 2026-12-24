@@ -8,8 +8,8 @@ elsewhere.
 
 | Area | Supported contract | Explicit boundary |
 |---|---|---|
-| Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or WKB/EWKB) with any number of parts and holes. See [Polygons](polygons.md) | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation, resampling, or antimeridian/polar handling |
-| Geographic domain | Validated EPSG:4326 inputs within longitude −180…180 and latitude −85…85 | No arbitrary global spherical or wrapping query |
+| Geometry | Straight-edge Polygon/MultiPolygon (GeoJSON or WKB/EWKB) with any number of parts and holes. See [Polygons](polygons.md) | North-up affine with positive X and negative Y resolution; strict matching CRS by default, with explicit opt-in polygon CRS reprojection (`reproject=true`); no geometry repair, grid rotation or resampling unless asked for |
+| Longitudes and latitudes | The whole globe. Rasters and zones may use longitudes from −180 to 180 or from 0 to 360, see [Zones in degrees](polygons.md#zones-in-degrees) | An edge of more than 180° is refused. The spherical policy takes latitudes −85…85 only |
 | Coordinates | Finite, bounded native-cell coordinates | Absolute native-cell coordinate limit 10⁹ |
 | Source values | Integers of 1–64 bits and floats of 16–64 bits; masks, raw NoData, scale/offset | 64-bit integers must be exact in a 64-bit float; complex values rejected; valid normalized values must be finite |
 | Readers | Source-format-independent `WindowSource`; [TIFF files](sources-and-caching.md#tiff-files), Zarr, SKV and arrays without GDAL; bounded HTTP range access | NetCDF and some TIFF compressions need a build with GDAL; not every GDAL driver/codec is qualified |
