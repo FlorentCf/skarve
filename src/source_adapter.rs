@@ -2,16 +2,19 @@
 use super::*;
 #[cfg(feature = "gdal")]
 use crate::source::{RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow};
-use crate::source::{SourceFormat, SourceSpec, VerificationPolicy};
+use crate::source::{SharedSource, SourceFormat, SourceSpec, VerificationPolicy};
 #[cfg(feature = "gdal")]
 use gdal::Metadata;
 #[cfg(feature = "gdal")]
 use serde_json::{Value, json};
+#[cfg(feature = "gdal")]
+use std::sync::{MutexGuard, PoisonError};
 
 #[cfg(feature = "gdal")]
 struct SourceAdapter {
     // Dataset closes before transport registration is removed (field drop order).
-    dataset: Dataset,
+    // GDAL lets any thread use a dataset, but only one at a time.
+    dataset: Mutex<Dataset>,
     remote: Option<source_vsi::Registration>,
     local: Option<(PathBuf, String)>,
     metadata: RasterMetadata,
@@ -28,8 +31,8 @@ struct SourceAdapter {
     cog_framed_tiles: bool,
     mask_blocks: Vec<(usize, usize)>,
     pixel_admission: Option<PixelAdmission>,
-    decoder_cache_flushes: std::cell::Cell<u64>,
-    decoder_cache_reused_chunks: std::cell::Cell<u64>,
+    decoder_cache_flushes: AtomicU64,
+    decoder_cache_reused_chunks: AtomicU64,
 }
 // Narrow qualification for the audited native GTiff Deflate path. Unknown
 // layouts retain the existing conservative admission; no caller can assert this.
@@ -132,13 +135,13 @@ fn qualify_pixel(
 }
 
 #[cfg(feature = "gdal")]
-struct QualifiedMaskGuard<'a>(&'a SourceAdapter);
+struct QualifiedMaskGuard<'a>(&'a SourceAdapter, &'a Dataset);
 #[cfg(feature = "gdal")]
 impl Drop for QualifiedMaskGuard<'_> {
     fn drop(&mut self) {
         if self.0.pixel_admission.is_some() {
-            for i in 1..=self.0.dataset.raster_count() {
-                if let Ok(b) = self.0.dataset.rasterband(i) {
+            for i in 1..=self.1.raster_count() {
+                if let Ok(b) = self.1.rasterband(i) {
                     if let Ok(m) = b.open_mask_band() {
                         unsafe {
                             gdal_sys::GDALFlushRasterCache(m.c_rasterband());
@@ -194,6 +197,10 @@ fn raw_metadata(
 /// Open once and retain this handle for a query group. Explicit Verify identity
 /// may scan once here; verify_immutable and window reads never hash whole files.
 pub fn open_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<dyn WindowSource>> {
+    Ok(open_shared_source(spec, cancel)?)
+}
+/// Like [`open_source`], for use by several threads.
+pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     open_source_with_band_limit(spec, cancel, 64)
 }
 /// Conversion may inspect an entire supported dataset. Reads remain grouped
@@ -209,13 +216,13 @@ pub fn open_source_for_compile(
         ),
         "lossless compilation currently requires a supported GeoTIFF/COG/Zarr/Mosaic source"
     );
-    open_source_with_band_limit(spec, cancel, 64)
+    open_source(spec, cancel)
 }
 fn open_source_with_band_limit(
     spec: &SourceSpec,
     cancel: &AtomicBool,
     max_bands: usize,
-) -> Result<Box<dyn WindowSource>> {
+) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
     if let Some(ids) = &spec.bands {
@@ -665,7 +672,7 @@ fn open_gdal_fallback(
     metadata_prefix_seed_bytes: u64,
     max_bands: usize,
     cancel: &AtomicBool,
-) -> Result<Box<dyn WindowSource>> {
+) -> Result<Box<SharedSource>> {
     if spec.overview.is_some() && local.is_some() {
         for suffix in [".ovr", ".msk.ovr", ".aux"] {
             ensure!(
@@ -959,7 +966,7 @@ fn open_gdal_fallback(
     }
     drop(_operation);
     let result = SourceAdapter {
-        dataset,
+        dataset: Mutex::new(dataset),
         remote,
         local,
         metadata,
@@ -976,8 +983,8 @@ fn open_gdal_fallback(
         cog_framed_tiles,
         mask_blocks,
         pixel_admission,
-        decoder_cache_flushes: std::cell::Cell::new(0),
-        decoder_cache_reused_chunks: std::cell::Cell::new(0),
+        decoder_cache_flushes: AtomicU64::new(0),
+        decoder_cache_reused_chunks: AtomicU64::new(0),
     };
     // Local files lack per-read validators; re-stat after GDAL open.
     // Remote sources already validated registration and conditional If-Match
@@ -1162,8 +1169,21 @@ impl SourceAdapter {
             .and_then(|r| r.state.source.lock().ok().map(|s| s.max_concurrency()))
             .unwrap_or(1)
     }
+    fn dataset(&self) -> MutexGuard<'_, Dataset> {
+        self.dataset.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn count_decoder_cache_use(&self, metrics: &ReadMetrics) {
+        self.decoder_cache_flushes
+            .fetch_add(metrics.decoder_cache_flushes as u64, Ordering::Relaxed);
+        self.decoder_cache_reused_chunks.fetch_add(
+            metrics.decoder_cache_reused_chunks as u64,
+            Ordering::Relaxed,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
     fn prepare_remote_blocks(
         &self,
+        dataset: &Dataset,
         x: usize,
         y: usize,
         width: usize,
@@ -1171,30 +1191,28 @@ impl SourceAdapter {
         indices: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        self.prepare_remote_windows(&[[x, y, width, height]], indices, cancel)
+        self.prepare_remote_windows(dataset, &[[x, y, width, height]], indices, cancel)
     }
     fn prepare_remote_windows(
         &self,
+        dataset: &Dataset,
         windows: &[[usize; 4]],
         indices: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if windows.is_empty() || indices.is_empty() || self.dataset.driver().short_name() != "GTiff"
-        {
+        if windows.is_empty() || indices.is_empty() || dataset.driver().short_name() != "GTiff" {
             return Ok(());
         }
         let Some(remote) = &self.remote else {
             return Ok(());
         };
-        let is_cog = self
-            .dataset
+        let is_cog = dataset
             .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
             .as_deref()
             == Some("COG");
         let is_band_interleaved_multi = gdal_at_least_3_8()
-            && self.dataset.raster_count() > 1
-            && self
-                .dataset
+            && dataset.raster_count() > 1
+            && dataset
                 .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
                 .as_deref()
                 == Some("BAND");
@@ -1220,8 +1238,7 @@ impl SourceAdapter {
         if cache_capacity == 0 {
             return Ok(());
         }
-        let pixel_interleaved = self
-            .dataset
+        let pixel_interleaved = dataset
             .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
             .as_deref()
             == Some("PIXEL");
@@ -1258,7 +1275,7 @@ impl SourceAdapter {
                     .mapping
                     .get(index)
                     .context("source band out of bounds")?;
-                let band = self.dataset.rasterband(mapping + 1)?;
+                let band = dataset.rasterband(mapping + 1)?;
                 let (bw, bh) = band.block_size();
                 ensure!(bw > 0 && bh > 0, "invalid TIFF block dimensions");
                 for by in y / bh..=(y + height - 1) / bh {
@@ -1509,6 +1526,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
+        let dataset = self.dataset();
         let _operation = self
             .remote
             .as_ref()
@@ -1519,11 +1537,12 @@ impl WindowSource for SourceAdapter {
         } else {
             None
         };
-        let _mask_guard = QualifiedMaskGuard(self);
+        let _mask_guard = QualifiedMaskGuard(self, &dataset);
         let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
             if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
+                    &dataset,
                     x,
                     y + row,
                     w,
@@ -1536,7 +1555,7 @@ impl WindowSource for SourceAdapter {
             }
         };
         let result = read_raw_window_mapped(
-            &self.dataset,
+            &dataset,
             &self.metadata,
             self.raw_metadata
                 .as_ref()
@@ -1558,16 +1577,7 @@ impl WindowSource for SourceAdapter {
         }
         check_cancel(cancel)?;
         if let Ok((_, metrics)) = &result {
-            self.decoder_cache_flushes.set(
-                self.decoder_cache_flushes
-                    .get()
-                    .saturating_add(metrics.decoder_cache_flushes as u64),
-            );
-            self.decoder_cache_reused_chunks.set(
-                self.decoder_cache_reused_chunks
-                    .get()
-                    .saturating_add(metrics.decoder_cache_reused_chunks as u64),
-            );
+            self.count_decoder_cache_use(metrics);
         }
         result
     }
@@ -1608,7 +1618,7 @@ impl WindowSource for SourceAdapter {
         }
     }
     fn diagnostics(&self) -> Value {
-        json!({"kind":if self.remote.is_some(){"http_original"}else{"local_original"},"content_verification_bytes":self.verified_bytes,"content_verification_ms":self.verification_ms,"format_probe_bytes":self.format_probe_bytes,"metadata_prefix_seed_bytes":self.metadata_prefix_seed_bytes,"identity_policy":if self.descriptor.is_some(){if self.verified_bytes>0{"verified_registration"}else{"trusted_manifest"}}else{"session_stat_or_object_validator"},"remote":self.remote.as_ref().map(|r|r.metrics()),"adapter_retained_capacity_bytes":self.retained_memory_bound(),"physical_bytes_known":self.remote.is_some(),"gdal_block_cache":"shared_only_for_identical_data_and_mask_block_footprints_then_flushed_on_transition_or_window_exit","decode_band_factor":self.decode_band_factor,"decoder_cache_flushes":self.decoder_cache_flushes.get(),"decoder_cache_reused_chunks":self.decoder_cache_reused_chunks.get()})
+        json!({"kind":if self.remote.is_some(){"http_original"}else{"local_original"},"content_verification_bytes":self.verified_bytes,"content_verification_ms":self.verification_ms,"format_probe_bytes":self.format_probe_bytes,"metadata_prefix_seed_bytes":self.metadata_prefix_seed_bytes,"identity_policy":if self.descriptor.is_some(){if self.verified_bytes>0{"verified_registration"}else{"trusted_manifest"}}else{"session_stat_or_object_validator"},"remote":self.remote.as_ref().map(|r|r.metrics()),"adapter_retained_capacity_bytes":self.retained_memory_bound(),"physical_bytes_known":self.remote.is_some(),"gdal_block_cache":"shared_only_for_identical_data_and_mask_block_footprints_then_flushed_on_transition_or_window_exit","decode_band_factor":self.decode_band_factor,"decoder_cache_flushes":self.decoder_cache_flushes.load(Ordering::Relaxed),"decoder_cache_reused_chunks":self.decoder_cache_reused_chunks.load(Ordering::Relaxed)})
     }
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
         self.remote
@@ -1671,6 +1681,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
+        let dataset = self.dataset();
         let _operation = self
             .remote
             .as_ref()
@@ -1681,11 +1692,12 @@ impl WindowSource for SourceAdapter {
         } else {
             None
         };
-        let _mask_guard = QualifiedMaskGuard(self);
+        let _mask_guard = QualifiedMaskGuard(self, &dataset);
         let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
             if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
+                    &dataset,
                     x,
                     y + row,
                     w,
@@ -1698,7 +1710,7 @@ impl WindowSource for SourceAdapter {
             }
         };
         let result = read_selected_window_mapped(
-            &self.dataset,
+            &dataset,
             &self.metadata,
             x,
             y,
@@ -1718,16 +1730,7 @@ impl WindowSource for SourceAdapter {
         }
         check_cancel(cancel)?;
         if let Ok((_, metrics)) = &result {
-            self.decoder_cache_flushes.set(
-                self.decoder_cache_flushes
-                    .get()
-                    .saturating_add(metrics.decoder_cache_flushes as u64),
-            );
-            self.decoder_cache_reused_chunks.set(
-                self.decoder_cache_reused_chunks
-                    .get()
-                    .saturating_add(metrics.decoder_cache_reused_chunks as u64),
-            );
+            self.count_decoder_cache_use(metrics);
         }
         result
     }
@@ -1741,13 +1744,14 @@ impl WindowSource for SourceAdapter {
         if self.remote.is_none() || windows.is_empty() || bands.is_empty() {
             return Ok(());
         }
+        let dataset = self.dataset();
         let _operation = self
             .remote
             .as_ref()
             .map(|r| r.operation(cancel))
             .transpose()?;
         let _options = Some(GdalOptions::remote()?);
-        self.prepare_remote_windows(windows, bands, cancel)?;
+        self.prepare_remote_windows(&dataset, windows, bands, cancel)?;
         if let Some(remote) = &self.remote {
             remote.check_error()?;
         }

@@ -13,7 +13,7 @@ impl SkvSource {
         cancel: &AtomicBool,
     ) -> Result<()> {
         if !matches!(
-            &self.state.borrow().store,
+            &self.state().store,
             Store::Remote(s) if s.cache_byte_capacity() > 0 && s.max_concurrency() > 1
         ) {
             return Ok(());
@@ -27,7 +27,7 @@ impl SkvSource {
         if tiles > 128 || (tiles == 1 && bands.len() == 1) {
             return Ok(());
         }
-        let mut limit = self.state.borrow().store.raw_range_limit();
+        let mut limit = self.state().store.raw_range_limit();
         if self.header.grouped() {
             limit = limit.min(group::MAX_BYTES);
         }
@@ -78,7 +78,7 @@ impl SkvSource {
         if demands.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
             return Ok(());
         }
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         if let Store::Remote(source) = &mut state.store {
             // No decoder/output coexist here. Existing8MiB per-read scratch,
             // minus descriptors/directory/planner overhead; cache is unchanged.
@@ -164,7 +164,7 @@ impl SkvSource {
         let total_pages = self.header.pages()?;
         let mut blocks: Vec<(u64, u64)> = Vec::new();
         {
-            let state = self.state.borrow();
+            let state = self.state();
             let Store::Remote(remote) = &state.store else {
                 return Ok(());
             };
@@ -202,7 +202,7 @@ impl SkvSource {
         if blocks.len() < 2 {
             return Ok(());
         }
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         let Store::Remote(remote) = &mut state.store else {
             return Ok(());
         };
@@ -225,15 +225,15 @@ impl SkvSource {
     ) -> Result<usize> {
         self.guarded(|| {
             check_cancel(cancel)?;
-            self.state.borrow().store.verify_local()?;
-            let cache_capacity = match &self.state.borrow().store {
+            self.state().store.verify_local()?;
+            let cache_capacity = match &self.state().store {
                 Store::Remote(remote) if self.boundary_read_ahead => remote.cache_byte_capacity(),
                 _ => 0,
             };
             if cache_capacity < 4096 || windows.len() < 2 || windows.len() > 256 {
                 return Ok(windows.len());
             }
-            self.state.borrow_mut().metrics.boundary_prefetch_calls += 1;
+            self.state().metrics.boundary_prefetch_calls += 1;
             // Reuse the existing per-read 8MiB scratch reservation. Includes one
             // selected-leaf descriptor vector, all demand ranges, directory page
             // input/copies and the transport planner plus largest response. The
@@ -277,7 +277,7 @@ impl SkvSource {
                 }
                 self.prefetch_directory_for_records(&dir_ids, cancel)?;
             }
-            let mut limit = self.state.borrow().store.raw_range_limit();
+            let mut limit = self.state().store.raw_range_limit();
             if self.header.grouped() {
                 limit = limit.min(group::MAX_BYTES);
             }
@@ -363,7 +363,7 @@ impl SkvSource {
                 "SKV boundary prefetch descriptor budget exceeded"
             );
             check_cancel(cancel)?;
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state();
             state.metrics.boundary_prefetch_plan_ms += started.elapsed().as_secs_f64() * 1000.;
             // Extra preparation calls cannot consume headroom reserved for the
             // subsequent ordinary demands. No physical/logical limit is raised.

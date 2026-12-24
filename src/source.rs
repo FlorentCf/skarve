@@ -254,6 +254,9 @@ pub struct ReadMetrics {
     pub decoder_cache_reused_chunks: usize,
 }
 
+/// A source that several threads can read at the same time, as every built-in one is.
+pub type SharedSource = dyn WindowSource + Send + Sync;
+
 /// A stable declared source grid with independently normalized band masks.
 /// Return bands in requested order, never resample, and reject changes/cancel.
 /// `max_bytes` bounds returned values/masks; adapter caches must be separately

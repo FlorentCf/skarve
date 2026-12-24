@@ -1,4 +1,4 @@
-use crate::{aggregate::*, coverage::*, model::*};
+use crate::{aggregate::*, coverage::*, model::*, source::SharedSource};
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::atomic::AtomicBool, time::Instant};
@@ -13,7 +13,7 @@ pub struct Session {
     transient_reserve: usize,
     files: HashMap<String, RegisteredFile>,
     tile_cache: crate::tile_cache::TileCache,
-    readers: HashMap<String, Box<dyn crate::source::WindowSource>>,
+    readers: HashMap<String, Box<SharedSource>>,
     jobs: HashMap<String, crate::batch::Job>,
     exactextract_jobs: HashMap<String, crate::exactextract_job::Job>,
     job_provenance: HashMap<String, Value>,
@@ -68,7 +68,7 @@ fn options(v: &Value) -> Result<Options> {
     })
 }
 impl Session {
-    pub(crate) fn reader(&self, id: &str) -> Result<&dyn crate::source::WindowSource> {
+    pub(crate) fn reader(&self, id: &str) -> Result<&SharedSource> {
         self.readers
             .get(id)
             .map(|s| s.as_ref())
@@ -135,7 +135,7 @@ impl Session {
             source.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
             "source retained capacity exceeds remaining session budget"
         );
-        let boxed: Box<dyn crate::source::WindowSource> = Box::new(source);
+        let boxed: Box<SharedSource> = Box::new(source);
         let result = json!({
             "source": id,
             "metadata": boxed.metadata(),
@@ -614,7 +614,7 @@ impl Session {
                             .saturating_add(spec.http.cache_bytes.saturating_sub(8 * 1024 * 1024)),
                     "insufficient session reader memory"
                 );
-                let source = crate::io::open_source(&spec, cancel)?;
+                let source = crate::io::open_shared_source(&spec, cancel)?;
                 ensure!(
                     source.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
                     "source retained capacity exceeds remaining session budget"

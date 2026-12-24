@@ -37,7 +37,7 @@ mod source_adapter;
 #[cfg(feature = "gdal")]
 #[path = "source_vsi.rs"]
 mod source_vsi;
-pub use source_adapter::{open_source, open_source_for_compile};
+pub use source_adapter::{open_shared_source, open_source, open_source_for_compile};
 
 pub(crate) const HTTP_SCRATCH_BYTES: usize = 65_536;
 

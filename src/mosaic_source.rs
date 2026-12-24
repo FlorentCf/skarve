@@ -11,7 +11,7 @@ use crate::{
     source::{
         BandMetadata, NativeBatchReduction, NativeBatchSelection, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, WindowSource,
+        RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SharedSource, WindowSource,
         source_window_overhead,
     },
     typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
@@ -148,7 +148,7 @@ enum TaskPlan {
 pub struct MosaicSource {
     metadata: RasterMetadata,
     raw_metadata: Option<RawRasterMetadata>,
-    shards: Vec<Box<dyn WindowSource>>,
+    shards: Vec<Box<SharedSource>>,
     placements: Vec<ShardPlacement>,
     bin_edge: usize,
     spatial_bins: HashMap<(usize, usize), Vec<u16>>,
@@ -159,15 +159,12 @@ pub struct MosaicSource {
 
 impl MosaicSource {
     /// Construct a validated virtual native-grid [`MosaicSource`] from `1..=4096` compatible shards.
-    pub fn new(shards: Vec<Box<dyn WindowSource>>) -> Result<Self> {
+    pub fn new(shards: Vec<Box<SharedSource>>) -> Result<Self> {
         Self::new_cancellable(shards, &AtomicBool::new(false))
     }
 
     /// Cancellable constructor for [`MosaicSource`].
-    pub fn new_cancellable(
-        shards: Vec<Box<dyn WindowSource>>,
-        cancel: &AtomicBool,
-    ) -> Result<Self> {
+    pub fn new_cancellable(shards: Vec<Box<SharedSource>>, cancel: &AtomicBool) -> Result<Self> {
         check_cancel(cancel)?;
         ensure!(
             (1..=MAX_MOSAIC_SHARDS).contains(&shards.len()),
