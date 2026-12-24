@@ -441,6 +441,7 @@ def mean_in_another_process(location, **settings):
     code = f"from skarve import zonal_stats; print(zonal_stats([{ZONES[0].wkb!r}], {location!r}, 'mean', output='records')[0]['mean'])"
     names = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"]
     env = {name: value for name, value in os.environ.items() if name.upper() not in names}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, sys.path))
     run = subprocess.run([sys.executable, "-c", code], env={**env, **settings}, capture_output=True, text=True, timeout=120)
     return run.stdout.strip() or run.stderr.strip().splitlines()[-1]
 
