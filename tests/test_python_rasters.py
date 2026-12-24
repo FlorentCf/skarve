@@ -261,6 +261,7 @@ def test_other_threads_help_to_read(tmp_path, values, monkeypatch):
     path = write(tmp_path / "raster.img", "HFA", values)
     expected = of_array(values)
     opened, open_file = [], rasterio.open
+    before = threading.enumerate()
 
     def notice(*args, **options):
         opened.append(threading.get_ident())
@@ -284,10 +285,9 @@ def test_other_threads_help_to_read(tmp_path, values, monkeypatch):
         # If they cannot, it works without them.
         monkeypatch.setattr(rasterio, "open", lambda *args, **options: open_file(tmp_path / "none.img"))
         assert np.array_equal(statistics(dataset, threads=4), expected)
-    for thread in threading.enumerate():
-        if thread.name.startswith("skarve"):
-            thread.join(10)
-            assert not thread.is_alive()
+    for thread in set(threading.enumerate()) - set(before):
+        thread.join(10)
+        assert not thread.is_alive(), thread
 
 
 def test_rasters_that_nothing_can_read(tmp_path, monkeypatch):
