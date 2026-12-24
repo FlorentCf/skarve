@@ -62,8 +62,8 @@ def build(request, tmp_path):
         if result.returncode:
             return result.stderr
         version, *options = (tmp_path / "built").read_text().rstrip("\n").split(" ")
-        options = options[options.index("2") + 1 :]
-        return version, options
+        # They follow the number of jobs, which can also be a setting of this computer.
+        return version, options[options.index("-j") + 2 :]
 
     return run
 
