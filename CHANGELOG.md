@@ -93,8 +93,11 @@ The built-in reader now also handles what it had left to GDAL, so that builds wi
 - **Missing pixels**: masks inside the file or in a file `.msk`, alpha bands, and a NoData value for each band.
 - **Files next to the raster**: `.aux.xml` files of GDAL and QGIS, and world files.
 - **Overviews**, also in builds with GDAL. If a raster has a mask but the chosen overview has none, opening it fails, because all of its pixels would count.
+- **Coordinate systems without an EPSG code**, such as the sinusoidal grid of MODIS or the Albers projection of US land cover. Of all 7,343 projected and geographic systems of EPSG and ESRI, stored without their code, 84% are understood and lie where GDAL puts them. The others are refused with an explanation.
 
 A test writes random files with GDAL and compares both readers: numbers, masks, metadata and results. The pixels that a mask needs are fetched together with the data over HTTP.
+
+Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as Mollweide, could be taken for one in longitude and latitude, in builds with GDAL as well. And without GDAL, a coordinate system in WKT counted as WGS 84, a UTM zone or Web Mercator by its name alone, even if its numbers said something else.
 
 ## 0.4.0
 

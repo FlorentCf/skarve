@@ -3,7 +3,9 @@
 import math
 import warnings
 
+import geopandas
 import numpy as np
+import pyproj
 import pytest
 import rasterio
 from rasterio.transform import Affine
@@ -154,6 +156,34 @@ def test_files_next_to_a_raster_say_what_it_does_not(tmp_path):
         '<PAMRasterBand band="1"><NoDataValue>7</NoDataValue><Scale>2</Scale></PAMRasterBand></PAMDataset>')
     result = zonal_stats(zone, path, ["sum", "pixels"])
     assert result["sum"].item() == 2 * (2 + 3 + 6) and result["pixels"].item() == 3
+
+
+@pytest.mark.parametrize("crs", [
+    "+proj=sinu +R=6371007.181 +units=m",  # products of MODIS and VIIRS
+    "+proj=aea +lat_0=23 +lon_0=-96 +lat_1=29.5 +lat_2=45.5 +datum=NAD83 +units=m",  # land cover of the US
+    "+proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +R=6371229 +units=m",  # weather model of the US
+    "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=-45 +a=6378273 +b=6356889.449 +units=m",  # sea ice
+    "+proj=cea +lat_ts=30 +datum=WGS84 +units=m",  # soil moisture
+    "+proj=utm +zone=33 +ellps=bessel +units=us-ft",
+    "+proj=moll +datum=WGS84 +units=m",  # GeoTIFF has no keys for this one
+    "+proj=longlat +a=3396190 +b=3376200",  # Mars
+], ids=lambda crs: crs.split()[0][6:])
+def test_a_crs_without_an_epsg_code_is_understood(tmp_path, crs):
+    values = np.arange(48, dtype="float32").reshape(1, 6, 8)
+    on_earth = "3396190" not in crs
+    corner = pyproj.Transformer.from_crs(4326, crs, always_xy=True).transform(-60, 72) if on_earth else (-60, 72)
+    size = 1000 if on_earth else 0.01
+    path = tmp_path / "raster.tif"
+    write(path, values, crs=crs, transform=Affine(size, 0, corner[0], 0, -size, corner[1]))
+    zone = shapely.box(corner[0] + 2 * size, corner[1] - 5 * size, corner[0] + 6 * size, corner[1] - size)
+    zones = geopandas.GeoSeries([zone.segmentize(size / 10)], crs=crs)
+    expected = values[0, 1:5, 2:6].sum()
+    assert zonal_stats(zones, path, "sum")["sum"].item() == expected
+    if on_earth:
+        zones = zones.to_crs(4326)
+        with pytest.raises(ValueError, match="the zones are in EPSG:4326, but the raster is in "):
+            zonal_stats(zones, path)
+        assert zonal_stats(zones, path, "sum", reproject=True)["sum"].item() == pytest.approx(expected, rel=1e-5)
 
 
 def test_what_cannot_be_read_is_named(tmp_path):

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  # Also run on macOS and Windows. Linux runs all tests.
+  # Also run on macOS and Windows, and without GDAL. Linux runs all tests.
   PORTABLE_PYTHON_TESTS: >-
     tests/test_band_metadata.py
     tests/test_columnar_output.py
@@ -75,6 +75,12 @@ jobs:
         run: |
           SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
           python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal --skip-node
+      - name: Python tests of sources and results without GDAL
+        if: matrix.backend == 'native'
+        env:
+          PYTHONPATH: bindings/python
+          SKARVE_LIBRARY: ${{ github.workspace }}/target/no-gdal/release/libraster_engine.so
+        run: python -m pytest -q $PORTABLE_PYTHON_TESTS
       - name: HTTP transport configuration matrix
         env:
           OPTIONAL_BACKEND: ${{ matrix.backend }}

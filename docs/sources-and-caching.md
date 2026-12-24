@@ -26,6 +26,8 @@ Skarve reads GeoTIFF, BigTIFF and COG files itself, on disk and over HTTP. It re
 - uncompressed files, and Deflate, LZW, ZSTD and PackBits with any predictor;
 - tiles or strips, any byte order, and bands stored one after the other or mixed;
 - NoData, scale, offset, unit and description of each band;
+- the coordinate system, also if it has no EPSG code but only a projection with its
+  parameters, as in products of MODIS, land cover of the US and many polar grids;
 - masks inside the file, masks in a file `.msk`, and alpha bands;
 - overviews inside the file, if the source specification asks for one;
 - what GDAL and QGIS keep in a file `.aux.xml` next to the raster, and world files.
@@ -34,8 +36,8 @@ Files next to the raster are only used if it is on disk.
 
 Everything else needs a build with GDAL, which then reads such a file more slowly:
 JPEG, LERC, WebP and other compressions, complex numbers, positions given by control
-points, and masks that differ between the bands. A build without GDAL names what it
-cannot read. `source.inspect()["diagnostics"]["reader"]` is `skarve_native_geotiff` if
+points, masks that differ between the bands, and coordinate systems on a rare datum
+that only the EPSG dataset describes. A build without GDAL names what it cannot read. `source.inspect()["diagnostics"]["reader"]` is `skarve_native_geotiff` if
 GDAL is not involved, and `sk.call({"op": "backends"})["gdal"]` tells whether a build
 has it.
 

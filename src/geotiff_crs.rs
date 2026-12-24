@@ -11,11 +11,12 @@ pub(crate) struct GeoKeys {
     pub text: String,
 }
 
+const MODEL: u16 = 1024;
 const GEOGRAPHIC_CRS: u16 = 2048;
 const PROJECTED_CRS: u16 = 3072;
 const RASTER_TYPE: u16 = 1025;
 /// Value of a key for a CRS that is described by other keys.
-const USER_DEFINED: u16 = 32767;
+pub(crate) const USER_DEFINED: u16 = 32767;
 
 impl GeoKeys {
     pub fn is_whole(&self) -> bool {
@@ -23,11 +24,35 @@ impl GeoKeys {
         count.is_some_and(|count| self.directory.len() >= 4 + count * 4)
     }
 
-    /// A number that is stored in the directory itself.
-    fn number(&self, key: u16) -> Option<u16> {
+    /// The place of the value of a key, if it is stored in this tag. A 0 means the directory.
+    fn find(&self, key: u16, tag: u16) -> Option<(usize, usize)> {
         let count = usize::from(self.directory[3]);
         let mut entries = self.directory[4..].chunks_exact(4).take(count);
-        entries.find(|e| e[0] == key && e[1] == 0).map(|e| e[3])
+        let entry = entries.find(|e| e[0] == key && e[1] == tag)?;
+        Some((entry[3].into(), entry[2].into()))
+    }
+
+    /// A number that is stored in the directory itself.
+    pub fn number(&self, key: u16) -> Option<u16> {
+        self.find(key, 0).map(|(value, _)| value as u16)
+    }
+
+    #[cfg(any(test, not(feature = "gdal")))]
+    pub fn doubles(&self, key: u16) -> Option<&[f64]> {
+        let (start, count) = self.find(key, 34736)?;
+        self.doubles.get(start..start + count)
+    }
+
+    #[cfg(any(test, not(feature = "gdal")))]
+    pub fn double(&self, key: u16) -> Option<f64> {
+        self.doubles(key)?.first().copied()
+    }
+
+    #[cfg(any(test, not(feature = "gdal")))]
+    pub fn text(&self, key: u16) -> Option<&str> {
+        let (start, count) = self.find(key, 34737)?;
+        let end = self.text.len().min(start + count); // the last character may be missing
+        self.text.get(start..end)
     }
 
     /// Whether coordinates belong to the centers of pixels and not to their corners. `None` if
@@ -40,15 +65,18 @@ impl GeoKeys {
         }
     }
 
+    /// The EPSG code of the CRS. A geographic code may also belong to the base of a projection
+    /// that has no code, or that GeoTIFF has no keys for.
     fn code(&self) -> Option<String> {
-        let code = |key| {
-            self.number(key)
-                .filter(|code| (1..USER_DEFINED).contains(code))
+        let key = match self.number(MODEL) {
+            Some(2) => GEOGRAPHIC_CRS,
+            Some(1 | USER_DEFINED) | None => PROJECTED_CRS,
+            _ => return None,
         };
-        let projected = self.number(PROJECTED_CRS) == Some(USER_DEFINED);
-        code(PROJECTED_CRS)
-            .or_else(|| code(GEOGRAPHIC_CRS).filter(|_| !projected))
-            .map(|code| format!("EPSG:{code}"))
+        let code = self.number(key)?;
+        (1..USER_DEFINED)
+            .contains(&code)
+            .then(|| format!("EPSG:{code}"))
     }
 
     /// Whether the CRS is only described, and has no code.
@@ -161,9 +189,12 @@ pub(crate) fn find_crs(
     let mut found = noted.and_then(noted_name);
     let keys = keys.filter(|_| found.is_none());
     found = found.or_else(|| keys.and_then(GeoKeys::code));
-    #[cfg(feature = "gdal")]
     if let (None, Some(keys)) = (&found, keys) {
-        found = keys.describe()?;
+        #[cfg(feature = "gdal")]
+        let described = keys.describe()?;
+        #[cfg(not(feature = "gdal"))]
+        let described = crate::geotiff_wkt::describe(keys);
+        found = described;
     }
     if let Some(explicit) = explicit {
         return assign_crs(found.take(), explicit).map(Some);
@@ -256,6 +287,12 @@ mod tests {
             }
             .is_whole()
         );
+
+        // The geographic code is only that of the base if the raster is projected.
+        for model in [None, Some([1024, 0, 1, 1]), Some([1024, 0, 1, 32767])] {
+            let entries: Vec<_> = model.into_iter().chain([[2048, 0, 1, 4326]]).collect();
+            assert_eq!(keys(&entries).code(), None);
+        }
 
         // An explicit CRS must agree with that of the file.
         assert_eq!(find(&utm, Some("epsg:32631")).unwrap(), "EPSG:32631");

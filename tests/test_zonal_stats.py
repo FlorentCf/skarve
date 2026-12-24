@@ -43,7 +43,9 @@ def folder(tmp_path_factory, values):
     write(folder / "dem.tif", values)
     zones().to_file(folder / "zones.gpkg")
     zones().to_file(folder / "zones.geojson")
-    zones().to_parquet(folder / "zones.parquet")
+    # Not by name: with GDAL from Homebrew there are two copies of Arrow, which disturbs pyarrow.
+    with open(folder / "zones.parquet", "wb") as file:
+        zones().to_parquet(file)
     return folder
 
 
@@ -109,7 +111,7 @@ def test_zones_can_come_in_any_form(folder):
     expected = digits(zonal_stats(frame, raster, STATS))
     collection = json.loads(frame.to_json())
     wkb = frame.geometry.to_wkb().tolist()
-    table = pq.read_table(folder / "zones.parquet")
+    table = pq.read_table((folder / "zones.parquet").open("rb"))
     forms = {
         "GeoSeries": frame.geometry,
         "GeometryArray": frame.geometry.values,

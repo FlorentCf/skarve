@@ -355,12 +355,14 @@ def _read_file(path, layer, include):
     suffix = Path(path).suffix.lower()
     if suffix in PARQUET_SUFFIXES and layer is None:
         pq = _need("pyarrow.parquet", "a Parquet file")
-        geo = json.loads((pq.read_schema(path).metadata or {}).get(b"geo", b"{}"))
-        name = geo.get("primary_column")
-        if name and geo["columns"][name].get("encoding") != "WKB":
-            return _need("geopandas", "a Parquet file without WKB").read_parquet(path)
-        columns = None if include is True or not name else [name, *include]
-        return _from_arrow(pq.read_table(path, columns=columns), include)
+        # Next to a GDAL with its own copy of Arrow, pyarrow may be unable to open files by name.
+        with _need("pyarrow", "a Parquet file").OSFile(str(path)) as file:
+            geo = json.loads((pq.read_schema(file).metadata or {}).get(b"geo", b"{}"))
+            name = geo.get("primary_column")
+            if name and geo["columns"][name].get("encoding") != "WKB":
+                return _need("geopandas", "a Parquet file without WKB").read_parquet(file)
+            columns = None if include is True or not name else [name, *include]
+            return _from_arrow(pq.read_table(file, columns=columns), include)
     try:
         import pyogrio
     except ImportError:
@@ -414,7 +416,17 @@ def _is_same_crs(one, other):
     if one.equals(other, ignore_axis_order=True):
         return True
     code = one.to_epsg()
-    return code is not None and code == other.to_epsg()
+    if code is not None and code == other.to_epsg():
+        return True
+    # Definitions of polar projections often disagree on where the axes point.
+    if not (one.is_projected and other.is_projected):
+        return False
+    units = [[axis.unit_conversion_factor for axis in crs.axis_info] for crs in (one, other)]
+    return (
+        units[0] == units[1]
+        and one.coordinate_operation == other.coordinate_operation
+        and one.geodetic_crs.equals(other.geodetic_crs, ignore_axis_order=True)
+    )
 
 
 def _match_crs(engine, zones, raster_crs, reproject):

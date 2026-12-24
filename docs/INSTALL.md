@@ -28,6 +28,8 @@ brew install gdal pkg-config
 ```
 The Python (`setup.py`) and Node (`install.mjs`) source installers automatically detect Homebrew GDAL 3.13+ and set `GDAL_VERSION=3.12.0` for `gdal-sys` ABI compatibility. If building directly with `cargo` against Homebrew GDAL 3.13+, export `GDAL_VERSION=3.12.0`.
 
+GDAL from Homebrew has its own copy of Apache Arrow. After Skarve has loaded it, `pyarrow` in the same process may refuse to open files by name (`Attempted to register factory for scheme 'file'`). Give it an open file, as in `pyarrow.parquet.read_table(open(path, "rb"))`. Builds of Skarve without GDAL don't have this problem.
+
 ### Windows (x64)
 Install GDAL 3.8–3.12 (for example via Conda/Micromamba `conda-forge`):
 ```powershell

@@ -852,28 +852,35 @@ fn parse_wkt_crs(wkt: &str) -> Option<NativeCrs> {
         || upper_wkt.contains("\"WGS 84\"")
         || upper_wkt.contains("\"WORLD GEODETIC SYSTEM 1984\"")
         || upper_wkt.contains("\"D_WGS_1984\"");
-    if !has_wgs84_datum {
+    // Not only the names, also the numbers must be right.
+    let compact: String = upper_wkt.split_whitespace().collect();
+    let compact = compact.replace('(', "[").replace(')', "]");
+    let has_wgs84_shape = [",6378137", ",298.257223563"].map(|part| compact.contains(part));
+    let from_greenwich = wkt_numbers(&compact, "PRIMEM[")?.iter().all(|&v| v == 0.);
+    let axis_unit = *wkt_numbers(&compact, "UNIT[")?.last()?;
+    if !has_wgs84_datum || has_wgs84_shape != [true; 2] || !from_greenwich {
         return None;
     }
 
     match kind {
         WktKind::Geographic => {
-            if name.eq_ignore_ascii_case("WGS 84")
-                || name.eq_ignore_ascii_case("WGS_1984")
-                || name.eq_ignore_ascii_case("GCS_WGS_1984")
-                || name.eq_ignore_ascii_case("WGS84")
-            {
-                Some(NativeCrs::Wgs84Geographic)
-            } else {
-                None
-            }
+            let is_named = ["WGS 84", "WGS_1984", "GCS_WGS_1984", "WGS84"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known));
+            let in_degrees = (axis_unit - 1f64.to_radians()).abs() < 1e-12;
+            (is_named && in_degrees).then_some(NativeCrs::Wgs84Geographic)
         }
         WktKind::Projected => {
             let uname = name.to_ascii_uppercase();
+            let mut parameters = wkt_numbers(&compact, "PARAMETER[")?;
+            if axis_unit != 1. {
+                return None; // not in meters
+            }
             if uname == "WGS 84 / PSEUDO-MERCATOR"
                 || uname == "WGS_1984_WEB_MERCATOR_AUXILIARY_SPHERE"
             {
-                return Some(NativeCrs::WebMercator);
+                let is_standard = parameters.iter().all(|v| [0., 1.].contains(v));
+                return is_standard.then_some(NativeCrs::WebMercator);
             }
             for prefix in ["WGS 84 / UTM ZONE ", "WGS_1984_UTM_ZONE_"] {
                 if let Some(tail) = uname.strip_prefix(prefix) {
@@ -886,7 +893,17 @@ fn parse_wkt_crs(wkt: &str) -> Option<NativeCrs> {
                         return None;
                     };
                     let zone = num_str.parse::<u8>().ok()?;
-                    if (1..=60).contains(&zone) {
+                    let northing = if north { 0. } else { 10_000_000. };
+                    let mut standard = [
+                        0.,
+                        f64::from(zone) * 6. - 183.,
+                        UTM_K0,
+                        UTM_FALSE_EASTING,
+                        northing,
+                    ];
+                    standard.sort_unstable_by(f64::total_cmp);
+                    parameters.sort_unstable_by(f64::total_cmp);
+                    if (1..=60).contains(&zone) && parameters == standard {
                         return Some(NativeCrs::UtmWgs84 { zone, north });
                     }
                 }
@@ -894,6 +911,18 @@ fn parse_wkt_crs(wkt: &str) -> Option<NativeCrs> {
             None
         }
     }
+}
+
+/// The number after the name in each node of a kind. Projection parameters have other names and
+/// another order in each flavor of WKT.
+fn wkt_numbers(compact_wkt: &str, node: &str) -> Option<Vec<f64>> {
+    let nodes = compact_wkt.split(node).skip(1);
+    nodes
+        .map(|node| {
+            let number = node.split([',', ']']).nth(1)?;
+            number.parse().ok().map(|v: f64| v + 0.) // no negative zero
+        })
+        .collect()
 }
 
 fn read_wkt_quoted_string(s: &str, quote_idx: usize) -> Option<(String, usize)> {
@@ -1155,6 +1184,64 @@ mod tests {
         let custom_albers_no_root_auth = r#"PROJCS["Custom_Albers",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]],PROJECTION["Albers_Conic_Equal_Area"],UNIT["metre",1]]"#;
         assert!(parse_crs(custom_albers_no_root_auth).is_none());
         assert!(!can_transform(custom_albers_no_root_auth, "EPSG:4326"));
+
+        // Without a code, the numbers must be right and not only the name.
+        let esri = r#"GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]"#;
+        let utm = format!(
+            r#"PROJCS["WGS_1984_UTM_Zone_33S",{esri},PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",10000000.0],PARAMETER["Central_Meridian",15.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]"#
+        );
+        let mercator = format!(
+            r#"PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",{esri},PROJECTION["Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],PARAMETER["Standard_Parallel_1",0.0],PARAMETER["Auxiliary_Sphere_Type",0.0],UNIT["Meter",1.0]]"#
+        );
+        let utm2 = r#"PROJCRS["WGS 84 / UTM zone 33S",
+            BASEGEOGCRS["WGS 84", DATUM["World Geodetic System 1984",
+                ELLIPSOID["WGS 84", 6378137, 298.257223563, LENGTHUNIT["metre", 1]]],
+                PRIMEM["Greenwich", 0, ANGLEUNIT["degree", 0.0174532925199433]]],
+            CONVERSION["UTM zone 33S", METHOD["Transverse Mercator", ID["EPSG", 9807]],
+                PARAMETER["Latitude of natural origin", 0, ANGLEUNIT["degree", 0.0174532925199433]],
+                PARAMETER["Longitude of natural origin", 15, ANGLEUNIT["degree", 0.0174532925199433]],
+                PARAMETER["Scale factor at natural origin", 0.9996, SCALEUNIT["unity", 1]],
+                PARAMETER["False easting", 500000, LENGTHUNIT["metre", 1]],
+                PARAMETER["False northing", 10000000, LENGTHUNIT["metre", 1]]],
+            CS[Cartesian, 2], AXIS["(E)", east], AXIS["(N)", north], LENGTHUNIT["metre", 1.0]]"#;
+        assert_eq!(
+            canonical_crs(&utm.replace('[', "(").replace(']', ")")).as_deref(),
+            Some("EPSG:32733")
+        );
+        for (wkt, code, number, other) in [
+            (esri, "EPSG:4326", "6378137", "6371000"),
+            (&utm, "EPSG:32733", "15.0", "16.0"),
+            (&utm, "EPSG:32733", "0.9996", "0.9999"),
+            (
+                &mercator,
+                "EPSG:3857",
+                r#"Meridian",0.0"#,
+                r#"Meridian",10.0"#,
+            ),
+            (utm2, "EPSG:32733", "500000", "500001"),
+            (
+                utm2,
+                "EPSG:32733",
+                r#"["metre", 1.0]"#,
+                r#"["kilometre", 1000]"#,
+            ),
+            (
+                esri,
+                "EPSG:4326",
+                "0.0174532925199433",
+                "0.0157079632679489",
+            ),
+            (
+                esri,
+                "EPSG:4326",
+                r#""Greenwich",0.0"#,
+                r#""Paris",2.33722917"#,
+            ),
+        ] {
+            assert_eq!(canonical_crs(wkt).as_deref(), Some(code));
+            assert!(wkt.contains(number));
+            assert_eq!(canonical_crs(&wkt.replace(number, other)), None);
+        }
 
         // Transform using WKT definitions directly.
         let mut xs = [4.3517];

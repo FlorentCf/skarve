@@ -68,7 +68,7 @@ Key files by task:
 - **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
 - **Exact quantiles of large zones, for native tiles and SKV**: `src/quantile_select.rs`
 - **Statistics of any number of zones (`zonal_stats`)**: `src/zonal.rs`, `src/zonal/`, `bindings/python/skarve/zonal.py`
-- **CRS of a GeoTIFF**: `src/geotiff_crs.rs`
+- **CRS of a GeoTIFF, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
 - **What GDAL keeps about a TIFF file in tags or files next to it**: `src/gdal_metadata.rs`, `src/xml.rs`
 - **TIFF samples of 1 to 15 bits, 16-bit floats and 64-bit integers**: `src/packed_samples.rs`
 - **Decoded chunks that several tiles share**: `src/large_chunks.rs`

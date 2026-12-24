@@ -28,6 +28,8 @@ pub mod expression;
 mod gdal_metadata;
 pub mod geometry;
 mod geotiff_crs;
+#[cfg(any(test, not(feature = "gdal")))]
+mod geotiff_wkt;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
