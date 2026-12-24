@@ -25,3 +25,5 @@ geopandas==1.2.1
 pyarrow==27.0.0
 pyproj==3.8.0
 pyogrio==0.13.0
+polars==2.2.0
+polars-runtime-32==2.2.0

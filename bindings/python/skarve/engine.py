@@ -51,6 +51,8 @@ def resolve_library(library=None):
 _LOADED_LIBS: dict[str, ctypes.CDLL] = {}
 _LOADED_LIBS_LOCK = threading.Lock()
 
+# Most bands of one raster.
+MAX_BANDS = 65_535
 SKARVE_MEMORY_MODE_COPY = 0
 SKARVE_MEMORY_MODE_PINNED = 1
 
@@ -284,6 +286,11 @@ class Source:
         return await self.engine.call_async(dict(
             op="measure_source", source=self.id, geometry=_normalize_geometry(zone),
             crs=self._carve_crs(crs), **opts))
+
+    def zonal_stats(self, zones, stats=("count", "min", "max", "mean"), **options):
+        """Statistics of the pixels in every zone; see `skarve.zonal_stats`."""
+        from skarve.zonal import zonal_stats
+        return zonal_stats(zones, self, stats, **options)
 
     def _carve_crs(self, crs):
         if crs is not None:
@@ -606,8 +613,8 @@ class Engine:
             band_arrays = [arr[b] for b in range(arr.shape[0])]
         else:
             raise ValueError("infuse_array requires a 2D (H, W) or 3D (B, H, W) array")
-        if not (1 <= len(band_arrays) <= 64):
-            raise ValueError("infuse_array supports 1..=64 bands")
+        if not (1 <= len(band_arrays) <= MAX_BANDS):
+            raise ValueError(f"infuse_array supports 1..={MAX_BANDS} bands")
         height, width = int(band_arrays[0].shape[0]), int(band_arrays[0].shape[1])
         if height <= 0 or width <= 0:
             raise ValueError("array height and width must be positive")

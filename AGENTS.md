@@ -10,7 +10,8 @@ Core capabilities:
 - **Direct native-grid execution** via pure-Rust SIMD GeoTIFF/BigTIFF/COG (`src/geotiff_native.rs`), pure-Rust Zarr v2/v3 (`src/zarr_native.rs`), zero-copy/owned in-memory buffers (`src/memory_source.rs`), multi-file virtual mosaics (`src/mosaic_source.rs`), and optional GDAL 3.8+ fallback (`--features gdal`, default) for non-standard TIFFs and supported CF NetCDF grids, plus bounded remote HTTP/HTTPS transport (`fused_open`, multi-wave coalescing, up to 8 MiB range coalescing + opt-in `coalesce_gap_bytes` on COG/Zarr).
 - **Deterministic multi-core (`src/parallel.rs`, `SKARVE_THREADS`) & distributed Map-Reduce (`src/partial.rs`)** with bounded per-worker scratch, checksummed partial accumulators (`carve_partial` + `merge_partials`), and canonical merge order (the same result in any arrival order).
 - **Optional lossless SKV v0 snapshots** (`compile`): multi-core SIMD compilation into self-contained chunked raster + mask + hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`), including spatial-interval order-statistic pruning (`measure_order_stats`) on unweighted `median`/`quantiles`.
-- **1,000,000-zone shared-scan batch execution (`cleave`) & zero-copy Apache Arrow C Data Interface (`src/arrow_abi.rs`)** across polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, GeoArrow WKB import, and Arrow `RecordBatch` export.
+- **Statistics of any number of zones in one call (`zonal_stats`, `src/zonal.rs`)** in bounded memory on all cores, with results that depend neither on the number of threads nor on the other zones.
+- **Shared-scan batch execution (`cleave`) & zero-copy Apache Arrow C Data Interface (`src/arrow_abi.rs`)** across polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, GeoArrow WKB import, and Arrow `RecordBatch` export.
 - **Exact fractional pixel coverage** (including opt-in analytical $2\times 2$ affine pullback `allow_rotated: true` for rotated/sheared/south-up grids) with exact `i128`/compensated `f64` summation, bounded rational fallback for central moments, and IEEE-754 interval-certified exact inverted-CDF quantiles/medians for zones of any size in bounded memory ([limits](docs/NUMERICS.md#quantiles)).
 - **Optional zero-C-dependency pure-Rust build (`--no-default-features`, `SKARVE_LIBDEFLATE=0`)** with pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator reprojection (`src/proj_native.rs`) and cross-platform prebuilt wheel / standalone CLI packaging (`scripts/package_wheel.py`).
 
@@ -45,7 +46,8 @@ Input Geometry (GeoJSON / WKB / GeoArrow WKB / GDAL or proj_native reproject)
         ├──► stored_summary.rs ──► skv.rs / skv_prefetch.rs          │ (SKV summary + order-stat pruning)
         ├──► streaming.rs      ──► geotiff_native / zarr / memory    │ (Pure-Rust SIMD + quantile_select.rs)
         ├──► partial.rs        ──► mosaic_source.rs                  │ (Distributed Map-Reduce & virtual mosaics)
-        └──► batch.rs          ──► shared_rows / arrow_abi / parallel│ (1M-zone batch + Arrow RecordBatch ABI)
+        ├──► zonal.rs          ──► survey / tiling / measure         │ (Any number of zones in one call)
+        └──► batch.rs          ──► shared_rows / arrow_abi / parallel│ (Shared batch + Arrow RecordBatch ABI)
                                        │
                                        ▼
                 typed_reduce.rs (AVX2/SSE2) + aggregate.rs + reducers.rs + spherical.rs
@@ -65,7 +67,10 @@ Key files by task:
 - **Bounded deterministic multi-core pool (`SKARVE_THREADS`)**: `src/parallel.rs`
 - **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
 - **Exact quantiles of large zones, for native tiles and SKV**: `src/quantile_select.rs`
-- **1M-zone / multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
+- **Statistics of any number of zones (`zonal_stats`)**: `src/zonal.rs`, `src/zonal/`, `bindings/python/skarve/zonal.py`
+- **CRS of a GeoTIFF**: `src/geotiff_crs.rs`
+- **Decoded chunks that several tiles share**: `src/large_chunks.rs`
+- **Multi-slice batch execution (`cleave`), `rebucket_geometry`, `ReadyRow::Numeric`**: `src/batch.rs`, `src/shared_rows.rs`, `src/expression.rs`
 - **SKV format, multi-core SIMD writer/verifier, reader, deflate, row-groups, order-stat pruning**: `src/skv.rs`, `src/skv_group.rs`, `src/skv_deflate.rs`, `src/skv_native.rs`, `src/skv_prefetch.rs`, `src/stored_summary.rs`
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
 - **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`

@@ -21,11 +21,15 @@
   versioning.
 - **Geometry & numerical limits**: The outline of a zone, rather than its area,
   sets the memory that a query needs: up to 256 MiB for the pixels along it.
-  Unweighted multi-band queries adaptively split into memory-bounded band groups
-  for any band count `1..=64`. Zones that are very small or thin compared with a
+  Unweighted multi-band queries adaptively split into memory-bounded band groups.
+  One `carve` or `cleave` query takes up to 64 bands, and `zonal_stats` up to
+  65,535. Zones that are very small or thin compared with a
   pixel use exact rational arithmetic (`src/precise.rs`); optional `exactextract`
   has its own declared fractional policy and known finite-precision differences.
   Medians and quantiles have [limits of their own](NUMERICS.md#quantiles).
+- **Many zones**: `cleave` keeps the geometry of all zones in memory and stops with
+  an error if they need more than its budget, which happens at about 30,000 small
+  zones. [`zonal_stats`](zonal-stats.md) takes any number.
 - **Memory & cancellation**: Tracked cache/window/output budgets do not bound
   every GDAL/GEOS/allocator allocation. Embedded execution is cooperative,
   without a hard kill guarantee.

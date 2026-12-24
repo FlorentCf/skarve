@@ -4,6 +4,10 @@
 execution reuses geometry across compatible grids and scans source windows for
 multiple zones. It does not call the single-polygon API once per row.
 
+To measure many zones on one raster, [`zonal_stats`](zonal-stats.md) is simpler and
+takes any number of zones. `cleave` keeps the geometry of all zones in memory, which
+its budget allows for about 30,000 small ones.
+
 ```python
 job = {
     'zones': [{'id': 'area', 'version': '1', 'geometry': polygon}],

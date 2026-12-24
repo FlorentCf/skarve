@@ -1,5 +1,19 @@
 # Python
 
+## Many zones at once
+
+```python
+from skarve import zonal_stats
+
+table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
+```
+
+This is the call for most work. It takes GeoDataFrames, vector files, Shapely
+geometries, Arrow tables and more as zones, and files, URLs, rasterio, xarray and
+NumPy as raster. See [Statistics of many zones](zonal-stats.md).
+
+## One zone, with all details
+
 ```python
 from skarve import Skarve
 

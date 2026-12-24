@@ -18,6 +18,7 @@ env:
     tests/test_partial_shards.py
     tests/test_v05_capabilities.py
     tests/test_zarr_sources.py
+    tests/test_zonal_stats.py
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

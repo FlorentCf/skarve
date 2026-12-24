@@ -1,0 +1,753 @@
+"""Statistics of the pixels in many zones, with one call."""
+from __future__ import annotations
+
+import array
+import contextlib
+import ctypes
+import importlib
+import itertools
+import json
+import operator
+import os
+from pathlib import Path
+import sys
+import threading
+import warnings
+
+from skarve.engine import (
+    _ARROW_RELEASE_CB,
+    Engine,
+    EngineError,
+    Source,
+    _ArrowArray,
+    _ArrowSchema,
+    _release_arrow_pair,
+)
+
+OUTPUTS = ("pandas", "geopandas", "polars", "arrow", "numpy", "records")
+RASTER_SUFFIXES = {".tif", ".tiff", ".vrt", ".nc", ".skv", ".zarr", ".img", ".jp2", ".asc"}
+PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
+GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
+# What the engine calls a CRS that nobody knows. It equals only itself.
+LOCAL_CRS = "LOCAL"
+LONGITUDE_LATITUDE = "EPSG:4326"
+# The usual limits are for a small query over HTTP, and not for reading a whole raster.
+HTTP = {
+    "max_requests": 1 << 32,
+    "max_download_bytes": 1 << 50,
+    "max_range_bytes": 8 << 20,
+    "max_concurrency": 8,
+    "cache_bytes": 16 << 20,
+}
+HTTP_SKV = {"max_requests": 65536, "max_download_bytes": 768 << 20, "max_concurrency": 8}
+
+
+def zonal_stats(
+    zones,
+    raster,
+    stats=("count", "min", "max", "mean"),
+    *,
+    bands=None,
+    weights=None,
+    nodata=None,
+    crs=None,
+    reproject=False,
+    invalid="error",
+    include=None,
+    output="pandas",
+    layer=None,
+    transform=None,
+    threads=None,
+):
+    """Compute statistics of the pixels in every zone.
+
+    A pixel that lies partly in a zone counts with exactly the part that does.
+
+    >>> zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max"], include="name")
+
+    Parameters
+    ----------
+    zones
+        A GeoDataFrame or GeoSeries, the path of a vector file, a list of Shapely or GeoJSON
+        geometries or of WKB, a GeoJSON FeatureCollection, or an Arrow table or array with WKB.
+    raster
+        The path or URL of a GeoTIFF, Zarr array or SKV file, a source specification, a
+        `skarve.Source`, an open rasterio dataset, an xarray DataArray, or a NumPy array together
+        with `transform`.
+    stats
+        Names in a list, or in one text with spaces: count, pixels, coverage, sum, mean, min, max,
+        range, median, std, var, cv, p0 to p100, majority, minority, variety and frac. With
+        `weights` also weights and weighted_sum, weighted_mean, weighted_median, weighted_std,
+        weighted_var and weighted_p0 to weighted_p100.
+    bands
+        One or more numbers of bands, counted from 1. All of them by default. If there are several,
+        columns are named like `band_2_mean`.
+    weights
+        Number of the band that holds the weights of the pixels.
+    nodata
+        One or more values that mark missing pixels, besides those that the raster itself names.
+        They are compared with the values as stored, before any scale and offset. NaN always counts
+        as missing.
+    crs
+        CRS of the zones, if they do not say it themselves. By default that of the raster.
+    reproject
+        Allow to move zones to the CRS of the raster if they have another one.
+    invalid
+        What to do about zones whose area is not clear, for example because their outline crosses
+        itself: "error", "null" to leave their values empty, or "repair".
+    include
+        Names of columns of the zones to put before the statistics, or `True` for all.
+    output
+        "pandas", "geopandas" with the zones as geometry, "polars", "arrow", "numpy" for a
+        dictionary of arrays, or "records" for a list of dictionaries. A value that does not
+        exist, such as the mean of a zone without data, is NaN, or null in "polars" and "arrow"
+        and `None` in "records".
+    layer
+        Layer of the file with the zones.
+    transform
+        Position of a NumPy array, as an `Affine` or a GDAL geotransform. The array is taken to be
+        in the CRS of the zones.
+    threads
+        Number of threads. All cores by default.
+    """
+    if output not in OUTPUTS:
+        raise ValueError(f"unknown output {output!r}; possible are {', '.join(OUTPUTS)}")
+    if output not in ("numpy", "records"):
+        # Better now than after the work is done.
+        _need({"arrow": "pyarrow"}.get(output, output), f"output={output!r}")
+    if _is_raster(zones) and not _is_raster(raster):
+        raise TypeError("the zones come first and then the raster: zonal_stats(zones, raster, stats)")
+    stats = stats.replace(",", " ").split() if isinstance(stats, str) else list(stats)
+    if include is None or include is False:
+        include = []
+    elif include is not True:
+        include = [include] if isinstance(include, str) else list(include)
+
+    zones = _read_zones(zones, layer, include)
+    if crs is not None:
+        if zones.crs is not None and not _is_same_crs(zones.crs, crs):
+            raise ValueError(f"the zones are in {_crs_name(zones.crs)}, and not in {_crs_name(crs)}")
+        zones.crs = crs
+    if output == "geopandas":
+        # They may be moved later.
+        zones.geometry, geometry_crs = zones.shapes(), zones.crs
+    nodata = [] if nodata is None else list(nodata) if hasattr(nodata, "__iter__") else [nodata]
+    with _open_raster(raster, zones.crs, transform, nodata) as source:
+        raster_crs = source.metadata["metadata"]["grid"]["crs"]
+        if bands is None:
+            bands = range(1, len(source.metadata["metadata"]["bands"]) + 1)
+        elif hasattr(bands, "__index__"):
+            bands = [bands]
+        bands = [operator.index(band) for band in bands]
+        _check_names(zones.columns, stats, bands)
+        request = {
+            "source": source.id,
+            "crs": _match_crs(source.engine, zones, raster_crs, reproject),
+            "statistics": stats,
+            "bands": bands,
+            "weights": None if weights is None else operator.index(weights),
+            # NaN and infinity cannot be written in JSON, and always count as missing.
+            "nodata": [value for value in map(float, nodata) if value - value == 0],
+            "reproject": bool(reproject),
+            "invalid": invalid,
+            "threads": threads,
+        }
+        table, info = _query(source.engine, request, zones)
+    if info["invalid"]:
+        reasons = "; ".join(f"zone {index}: {reason}" for index, reason in info["faults"])
+        zones_are = "1 zone is not valid and has" if info["invalid"] == 1 else f"{info['invalid']} zones are not valid and have"
+        _warn(f"{zones_are} no values; {reasons}")
+    if info["rows"] > info["invalid"] and not info["touching"]:
+        _warn(
+            f"no zone touches the raster. The zones are in {_crs_name(zones.crs or raster_crs)}, "
+            f"and the raster is in {_crs_name(raster_crs)}"
+        )
+    result = _convert(table, zones, output)
+    if output == "geopandas":
+        crs = None if geometry_crs is None else _known_crs(geometry_crs)
+        result = result.set_geometry(list(zones.geometry), crs=crs)
+    return result
+
+
+def _is_raster(value):
+    """Whether something can only be a raster, and not zones."""
+    if isinstance(value, (str, os.PathLike)):
+        return Path(str(value).split("?")[0]).suffix.lower() in RASTER_SUFFIXES
+    return (
+        isinstance(value, Source)
+        or hasattr(value, "nodatavals")
+        or type(value).__name__ in ("DataArray", "Dataset")
+        or (isinstance(value, dict) and "location" in value)
+    )
+
+
+def _need(module, purpose):
+    try:
+        return importlib.import_module(module)
+    except ImportError as error:
+        package = module.split(".")[0]
+        raise ImportError(f"{purpose} needs {package}, which is not installed") from error
+
+
+def _warn(message):
+    """Warn about the line that called this package."""
+    ours = {os.path.dirname(__file__), os.path.dirname(contextlib.__file__)}
+    frame, level = sys._getframe(1), 2
+    while frame.f_back and os.path.dirname(frame.f_code.co_filename) in ours:
+        frame, level = frame.f_back, level + 1
+    warnings.warn(message, stacklevel=level)
+
+
+def _check_names(columns, stats, bands):
+    """Find columns that would be there twice before the work is done."""
+    names = [f"band_{band}_{stat}" for band in bands for stat in stats] if len(bands) > 1 else stats
+    classes = tuple(f"{name}_" for name in names if name.endswith("frac"))
+    for column in map(str, columns):
+        if column in names or column.startswith(classes):
+            raise ValueError(f"the zones have a column {column}, which is also the name of a statistic")
+
+
+# Zones
+
+
+class _Zones:
+    def __init__(self, wkb=None, geojson=None, crs=None, index=None, columns=None, geometry=None):
+        # The outlines: an Arrow array or a list of WKB, or a list of GeoJSON geometries.
+        self.wkb, self.geojson = wkb, geojson
+        # A pyproj object or text, or `None` if the CRS is not known.
+        self.crs = crs
+        # What describes the rows of the result: a pandas index, columns by name, and geometries.
+        self.index, self.columns, self.geometry = index, columns or {}, geometry
+
+    def shapes(self):
+        """The zones as Shapely geometries."""
+        if self.geometry is not None:
+            return self.geometry
+        shapely = _need("shapely", "a geometry")
+        if self.wkb is None:
+            return [None if zone is None else shapely.geometry.shape(zone) for zone in self.geojson]
+        return shapely.from_wkb(_to_list(self.wkb))
+
+
+def _read_zones(zones, layer, include):
+    if isinstance(zones, (str, os.PathLike)):
+        zones = _read_file(os.fspath(zones), layer, include)
+    elif layer is not None:
+        raise TypeError("layer needs the path of a file with zones")
+    if isinstance(zones, _Zones):
+        return zones
+    if hasattr(getattr(zones, "geometry", None), "to_wkb"):
+        return _from_geopandas(zones, include)
+    if any(hasattr(zones, name) for name in ("column_names", "__arrow_c_stream__", "__arrow_c_array__")):
+        return _from_arrow(zones, include)
+    return _from_geometries(zones, include)
+
+
+def _from_geopandas(frame, include):
+    geometry = frame.geometry
+    if include and not hasattr(frame, "columns"):
+        raise ValueError("a GeoSeries has no columns to include")
+    if include is True:
+        include = [name for name in frame.columns if name != geometry.name]
+    shapely = _need("shapely", "GeoPandas")
+    return _Zones(
+        # Heights are not needed.
+        wkb=shapely.to_wkb(geometry.values, output_dimension=2).tolist(),
+        crs=geometry.crs,
+        index=geometry.index,
+        columns={name: frame[name] for name in include},
+        geometry=geometry,
+    )
+
+
+def _from_geometries(zones, include):
+    """Zones from GeoJSON, or from geometries in any kind of list."""
+    crs, index = getattr(zones, "crs", None), None
+    if isinstance(getattr(zones, "geom_type", None), str) or isinstance(zones, (bytes, bytearray)):
+        zones = [zones]
+    elif isinstance(zones, dict):
+        crs = ((zones.get("crs") or {}).get("properties") or {}).get("name")
+        zones = zones["features"] if zones.get("type") == "FeatureCollection" else [zones]
+    zones = [_plain_zone(zone) for zone in zones]
+    features = [zone if isinstance(zone, dict) and "geometry" in zone else {"geometry": zone} for zone in zones]
+    properties = [feature.get("properties") or {} for feature in features]
+    if include is True:
+        include = list(dict.fromkeys(itertools.chain.from_iterable(properties)))
+    for name in include:
+        if properties and not any(name in row for row in properties):
+            raise ValueError(f"the zones have no property {name}")
+    columns = {name: [row.get(name) for row in properties] for name in include}
+    zones = [feature["geometry"] for feature in features]
+    if any(isinstance(zone, dict) for zone in zones):
+        return _Zones(geojson=zones, crs=crs, columns=columns)
+    return _Zones(wkb=zones, crs=crs, columns=columns)
+
+
+def _plain_zone(zone):
+    """A geometry as WKB, or a geometry or feature as GeoJSON."""
+    if zone is None or isinstance(zone, (dict, bytes)):
+        return zone
+    if isinstance(zone, bytearray):
+        return bytes(zone)
+    if isinstance(zone, str):
+        shapely = _need("shapely", "WKT")
+        return shapely.to_wkb(shapely.from_wkt(zone))
+    if hasattr(zone, "geom_type") and hasattr(zone, "wkb"):
+        return zone.wkb
+    if hasattr(zone, "__geo_interface__"):
+        return zone.__geo_interface__
+    raise TypeError(f"a zone cannot be a {type(zone).__name__}")
+
+
+def _from_arrow(data, include):
+    """Zones from an Arrow table or array with WKB, or from anything that can be one."""
+    pa = _need("pyarrow", "an Arrow table")
+    # A pandas DataFrame or Series also names its rows.
+    index = data.index if hasattr(data, "iloc") else None
+    table = data
+    if not hasattr(data, "column_names"):
+        try:
+            table = pa.table(data)
+        except (TypeError, ValueError):
+            if include:
+                raise ValueError("one column of zones has no others to include") from None
+            column = data if hasattr(data, "to_pylist") else pa.chunked_array(data)
+            return _Zones(wkb=_plain_wkb(column), index=index)
+    geo = json.loads((table.schema.metadata or {}).get(b"geo", b"{}"))
+    name = geo.get("primary_column")
+    if name not in table.column_names:
+        known = [n for n in GEOMETRY_NAMES if n in table.column_names]
+        known += [field.name for field in table.schema if "binary" in str(field.type)]
+        if not known:
+            raise ValueError(f"the table has no column with WKB, such as {GEOMETRY_NAMES[0]}")
+        name = known[0]
+    column = geo.get("columns", {}).get(name, {})
+    if column.get("encoding", "WKB") != "WKB":
+        raise ValueError(f"the geometries are stored as {column['encoding']}, and not as WKB")
+    # In GeoParquet a column without a CRS has longitudes and latitudes, and null means unknown.
+    crs = column.get("crs", LONGITUDE_LATITUDE) if column else None
+    extension = (table.schema.field(name).metadata or {}).get(b"ARROW:extension:metadata")
+    if crs is None and extension:
+        crs = json.loads(extension).get("crs")
+    return _from_table(table, name, json.dumps(crs) if isinstance(crs, dict) else crs, include, index)
+
+
+def _from_table(table, name, crs, include, index=None):
+    if include is True:
+        include = [n for n in table.column_names if n != name]
+    columns = {n: table.column(n) for n in include}
+    return _Zones(wkb=_plain_wkb(table.column(name)), crs=crs, index=index, columns=columns)
+
+
+def _plain_wkb(column):
+    """One Arrow array of type binary or large_binary."""
+    pa = _need("pyarrow", "an Arrow array")
+    chunks = column.chunks if isinstance(column, pa.ChunkedArray) else [column]
+    chunks = [getattr(chunk, "storage", chunk) for chunk in chunks]
+    if len(chunks) == 1 and chunks[0].type in (pa.binary(), pa.large_binary()):
+        return chunks[0]
+    if not chunks:
+        return pa.array([], type=pa.binary())
+    return pa.concat_arrays([chunk.cast(pa.large_binary()) for chunk in chunks])
+
+
+def _read_file(path, layer, include):
+    suffix = Path(path).suffix.lower()
+    if suffix in PARQUET_SUFFIXES and layer is None:
+        pq = _need("pyarrow.parquet", "a Parquet file")
+        geo = json.loads((pq.read_schema(path).metadata or {}).get(b"geo", b"{}"))
+        name = geo.get("primary_column")
+        if name and geo["columns"][name].get("encoding") != "WKB":
+            return _need("geopandas", "a Parquet file without WKB").read_parquet(path)
+        columns = None if include is True or not name else [name, *include]
+        return _from_arrow(pq.read_table(path, columns=columns), include)
+    try:
+        import pyogrio
+    except ImportError:
+        if suffix in (".geojson", ".json"):
+            zones = _from_geometries(json.loads(Path(path).read_text(encoding="utf-8")), include)
+            zones.crs = zones.crs or LONGITUDE_LATITUDE
+            return zones
+        return _need("geopandas", "a vector file").read_file(path, layer=layer)
+    meta, table = pyogrio.read_arrow(path, layer=layer, columns=None if include is True else include)
+    return _from_table(table, meta["geometry_name"] or "wkb_geometry", meta["crs"], include)
+
+
+# Coordinate reference systems
+
+
+def _known_crs(crs):
+    """The CRS as a pyproj object. `None` without pyproj, or if that does not know the CRS."""
+    try:
+        import pyproj
+    except ImportError:
+        return None
+    try:
+        return pyproj.CRS.from_user_input(crs)
+    except pyproj.exceptions.CRSError:
+        return None
+
+
+def _crs_text(crs):
+    """The CRS as text for the engine."""
+    known = _known_crs(crs)
+    if known is None:
+        return str(crs)
+    authority = known.to_authority()
+    return ":".join(authority) if authority else known.to_wkt()
+
+
+def _crs_name(crs):
+    """The CRS in a message."""
+    text = _crs_text(crs)
+    known = _known_crs(crs) if len(text) > 40 else None
+    return known.name if known else text[:80]
+
+
+def _is_same_crs(one, other):
+    if one is other or str(one) == str(other):
+        return True
+    one, other = _known_crs(one), _known_crs(other)
+    if one is None or other is None:
+        return False
+    # Here x always comes before y, whatever the CRS says.
+    if one.equals(other, ignore_axis_order=True):
+        return True
+    code = one.to_epsg()
+    return code is not None and code == other.to_epsg()
+
+
+def _match_crs(engine, zones, raster_crs, reproject):
+    """The CRS of the zones as the engine should know it."""
+    if zones.crs is None or _is_same_crs(zones.crs, raster_crs):
+        return raster_crs
+    text = _crs_text(zones.crs)
+    try:
+        same = engine.call({"op": "compare_crs", "from": text, "to": raster_crs})["same"]
+    except EngineError:
+        # The engine cannot move zones from one to the other. Perhaps pyproj can.
+        same = None
+    if same:
+        return raster_crs
+    if not reproject:
+        raise ValueError(
+            f"the zones are in {_crs_name(zones.crs)}, but the raster is in {_crs_name(raster_crs)}; "
+            "pass reproject=True to move the zones to the CRS of the raster"
+        )
+    if same is None:
+        _move(zones, raster_crs)
+        return raster_crs
+    return text
+
+
+def _move(zones, crs):
+    """Move the corners of the zones to another CRS with pyproj."""
+    purpose = f"moving zones from {_crs_name(zones.crs)} to {_crs_name(crs)}"
+    pyproj, shapely = _need("pyproj", purpose), _need("shapely", purpose)
+    move = pyproj.Transformer.from_crs(zones.crs, crs, always_xy=True).transform
+    shapes = shapely.transform(zones.shapes(), move, interleaved=False)
+    zones.wkb, zones.geojson = shapely.to_wkb(shapes).tolist(), None
+
+
+# Rasters
+
+
+@contextlib.contextmanager
+def _open_raster(raster, zones_crs, transform, nodata):
+    if transform is not None and (hasattr(raster, "dims") or not hasattr(raster, "__array__")):
+        raise TypeError("transform is only for a NumPy array")
+    if isinstance(raster, Source):
+        raster._ensure_open()
+        yield raster
+        return
+    with Engine() as engine:
+        if hasattr(raster, "nodatavals") and hasattr(raster, "read"):
+            yield _from_rasterio(engine, raster, zones_crs, nodata)
+        elif hasattr(raster, "data_vars"):
+            names = ", ".join(map(str, raster.data_vars))
+            raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
+        elif hasattr(raster, "dims") and hasattr(raster, "coords"):
+            yield _from_xarray(engine, raster, zones_crs, nodata)
+        elif hasattr(raster, "__array__"):
+            if transform is None:
+                raise TypeError("a NumPy array needs a transform, which says where its pixels are")
+            crs = LOCAL_CRS if zones_crs is None else _crs_text(zones_crs)
+            yield _from_array(engine, raster, transform, crs, nodata)
+        else:
+            yield _from_location(engine, raster, zones_crs)
+
+
+def _from_location(engine, raster, zones_crs):
+    """The raster at a path or URL, or in a source specification."""
+    if isinstance(raster, (str, os.PathLike)):
+        raster = {"location": os.fspath(raster)}
+    if not isinstance(raster, dict):
+        raise TypeError(f"a raster cannot be a {type(raster).__name__}")
+    spec = dict(raster)
+    locations = list(map(str, spec.get("locations") or [spec.get("location", "")]))
+    is_skv = spec.get("format") == "skv" or locations[0].split("?")[0].lower().endswith(".skv")
+    if any(location.startswith(("https://", "http://")) for location in locations):
+        spec["http"] = {**(HTTP_SKV if is_skv else HTTP), **spec.get("http", {})}
+    if not is_skv and spec.get("format") != "mosaic":
+        spec.setdefault("allow_rotated", True)
+    try:
+        return engine.infuse(spec)
+    except EngineError as error:
+        if "crs" in spec or "does not say its CRS" not in str(error):
+            raise
+    return engine.infuse({**spec, "crs": _assumed_crs(zones_crs)})
+
+
+def _assumed_crs(zones_crs):
+    """The CRS of a raster that does not say what it is."""
+    if zones_crs is None:
+        return LOCAL_CRS
+    _warn(f"the raster does not say its CRS. It is taken to be that of the zones, {_crs_name(zones_crs)}")
+    return _crs_text(zones_crs)
+
+
+def _from_array(engine, values, transform, crs, missing, nodata=None, **options):
+    np = _need("numpy", "an array")
+    valid = None
+    if isinstance(values, np.ma.MaskedArray):
+        valid, values = ~np.ma.getmaskarray(values), values.data
+    values = np.asarray(values)
+    kind, size = values.dtype.kind, values.dtype.itemsize
+    if kind in "iu" and size == 8:
+        # The engine has no such type. A Float64 holds whole numbers up to 2**53.
+        limits = np.iinfo(values.dtype)
+        missing = [v for v in (*missing, nodata) if v is not None and limits.min <= v <= limits.max]
+        present = ~np.isin(values, [int(v) for v in missing if v == int(v)])
+        valid = present if valid is None else valid & present
+        values, nodata = np.where(valid, values, 0), None
+        if values.size and max(int(values.max()), -int(values.min())) > 1 << 53:
+            raise ValueError("64-bit integers beyond 2**53 are not supported")
+        values = values.astype("f8")
+    elif kind == "b" or kind == "f" and size not in (4, 8):
+        values = values.astype({1: "u1", 2: "f4"}.get(size, "f8"))
+    return engine.infuse_array(values, transform, crs, mask=valid, nodata=nodata, allow_rotated=True, **options)
+
+
+def _from_rasterio(engine, dataset, zones_crs, missing):
+    if dataset.mode == "r" and Path(dataset.name).is_file():
+        try:
+            source = _from_location(engine, dataset.name, zones_crs)
+        except EngineError:
+            pass
+        else:
+            grid = source.metadata["metadata"]["grid"]
+            # The dataset can also be an overview of the file.
+            if (grid["width"], grid["height"]) == (dataset.width, dataset.height):
+                return source
+    crs = dataset.crs.to_string() if dataset.crs else _assumed_crs(zones_crs)
+    scale, offset = list(dataset.scales), list(dataset.offsets)
+    return _from_array(engine, dataset.read(masked=True), dataset.transform, crs, missing, scale=scale, offset=offset)
+
+
+def _from_xarray(engine, data, zones_crs, missing):
+    np = _need("numpy", "a DataArray")
+    x = _find_dimension(data, ("x", "lon", "longitude", "easting", "xc"), "X", "degrees_east")
+    y = _find_dimension(data, ("y", "lat", "latitude", "northing", "yc"), "Y", "degrees_north")
+    others = [dim for dim in data.dims if dim not in (x, y)]
+    data = data.squeeze([dim for dim in others if data.sizes[dim] == 1])
+    if data.ndim > 3:
+        raise ValueError(f"besides {y} and {x} a raster can have one more dimension, and not {others}")
+    data = data.transpose(..., y, x)
+
+    transform = []
+    for dim in (x, y):
+        places = np.asarray(data.coords[dim].values, dtype="f8")
+        if places.ndim != 1 or len(places) < 2:
+            raise ValueError(f"the raster needs two or more coordinates along {dim}")
+        step = (places[-1] - places[0]) / (len(places) - 1)
+        # Coordinates are often rounded to a few digits, or stored as Float32.
+        even = places[0] + step * np.arange(len(places))
+        if not step or np.abs(places - even).max() > 0.01 * abs(step):
+            raise ValueError(f"the coordinates along {dim} are not evenly spaced")
+        transform += [places[0] - step / 2, step if dim == x else 0.0, 0.0 if dim == x else step]
+    crs = _xarray_crs(data)
+    if crs is None and str(x).lower() in ("lon", "longitude"):
+        crs = LONGITUDE_LATITUDE
+    crs = _assumed_crs(zones_crs) if crs is None else _crs_text(crs)
+
+    rio, attributes = getattr(data, "rio", None), data.attrs
+    nodata = [attributes[name] for name in ("_FillValue", "missing_value", "nodata") if name in attributes]
+    if rio is not None and rio.nodata is not None:
+        nodata = [rio.nodata]
+    return _from_array(
+        engine,
+        data.values,
+        transform,
+        crs,
+        missing,
+        nodata=np.asarray(nodata[0]).ravel()[0].item() if nodata else None,
+        scale=float(attributes.get("scale_factor", 1.0)),
+        offset=float(attributes.get("add_offset", 0.0)),
+    )
+
+
+def _find_dimension(data, names, axis, units):
+    for dim in data.dims:
+        attributes = data.coords[dim].attrs if dim in data.coords else {}
+        if str(dim).lower() in names or attributes.get("axis") == axis or attributes.get("units") == units:
+            if dim not in data.coords:
+                raise ValueError(f"the raster has no coordinates along {dim}")
+            return dim
+    raise ValueError(f"cannot tell which dimension of the raster is {axis.lower()}: {', '.join(map(str, data.dims))}")
+
+
+def _xarray_crs(data):
+    rio = getattr(data, "rio", None)
+    if rio is not None and rio.crs is not None:
+        return rio.crs.to_wkt()
+    holders = [data.attrs]
+    mapping = data.encoding.get("grid_mapping", data.attrs.get("grid_mapping", "spatial_ref"))
+    if mapping in data.coords:
+        holders.append(data.coords[mapping].attrs)
+    for holder in holders:
+        for name in ("crs_wkt", "spatial_ref", "crs", "proj4"):
+            if isinstance(holder.get(name), str) and holder[name].strip():
+                return holder[name]
+    return None
+
+
+# The query
+
+
+_NOTHING = _ARROW_RELEASE_CB(lambda _: None)
+
+
+def _wkb_array(items):
+    """An Arrow array of WKB, and the objects that hold its memory."""
+    missing, present = items.count(None), None
+    if missing:
+        present = (ctypes.c_uint8 * ((len(items) + 7) // 8))()
+        for i, item in enumerate(items):
+            if item is not None:
+                present[i >> 3] |= 1 << (i & 7)
+        items = [item or b"" for item in items]
+    data = b"".join(items)
+    offsets = array.array("q", itertools.accumulate(map(len, items), initial=0))
+    buffers = (ctypes.c_void_p * 3)(
+        ctypes.addressof(present) if present else None,
+        offsets.buffer_info()[0],
+        ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p).value,
+    )
+    pointers = ctypes.addressof(buffers)
+    wkb = _ArrowArray(len(items), missing, 0, 3, 0, pointers, None, None, _NOTHING, None)
+    schema = _ArrowSchema(b"Z", b"", None, 2, 0, None, None, _NOTHING, None)
+    return (wkb, schema), (data, offsets, present, buffers)
+
+
+def _query(engine, request, zones):
+    """Returns the table in Arrow structures, and what the engine says about it."""
+    given, held = (None, None), None
+    if zones.wkb is None:
+        request["zones"] = zones.geojson
+    elif hasattr(zones.wkb, "_export_to_c"):
+        given = _ArrowArray(), _ArrowSchema()
+        zones.wkb._export_to_c(*map(ctypes.addressof, given))
+    else:
+        given, held = _wkb_array(zones.wkb)
+    table = _ArrowArray(), _ArrowSchema()
+    pointers = [None if part is None else ctypes.addressof(part) for part in (*given, *table)]
+    try:
+        encoded = json.dumps(request).encode()
+        function = engine._lib.re_zonal_stats
+        function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * 4]
+        function.restype = ctypes.c_void_p
+        if not engine._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with engine._state:
+                if not engine._handle:
+                    raise EngineError("engine is closed")
+                handle = engine._handle
+            pointer = _run(engine, lambda: function(handle, encoded, *pointers))
+            if not pointer:
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                engine._lib.re_free_string(pointer)
+        finally:
+            engine._guard.release()
+    finally:
+        if given[0] is not None:
+            _release_arrow_pair(*given)
+        del held
+    if not response["ok"]:
+        raise EngineError(response["error"])
+    return table, response["result"]
+
+
+def _run(engine, call):
+    """Run a native call so that Ctrl-C stops it."""
+    if threading.current_thread() is not threading.main_thread():
+        return call()
+    result = []
+    worker = threading.Thread(target=lambda: result.append(call()), name="skarve", daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(0.1)
+    except BaseException:
+        # Until it has stopped, the engine uses memory that belongs to this query.
+        while worker.is_alive():
+            with contextlib.suppress(KeyboardInterrupt):
+                engine.cancel()
+                worker.join(0.02)
+        raise
+    return result[0]
+
+
+# Results
+
+
+def _convert(table, zones, output):
+    if output == "arrow":
+        import pyarrow as pa
+
+        batch = pa.RecordBatch._import_from_c(*map(ctypes.addressof, table))
+        columns = {name: c if hasattr(c, "to_pylist") else pa.array(c) for name, c in zones.columns.items()}
+        return pa.table({**columns, **dict(zip(batch.schema.names, batch.columns))})
+    try:
+        if output == "records":
+            columns = {name: _to_list(values) for name, values in zones.columns.items()}
+            for name, values in _columns(table):
+                columns[name] = [None if value != value else value for value in values]
+            return [dict(zip(columns, row)) for row in zip(*columns.values())]
+        np = _need("numpy", f"output={output!r}")
+        # Copies, because the memory of the engine is given back.
+        columns = {name: np.array(values) for name, values in _columns(table)}
+    finally:
+        _release_arrow_pair(*table)
+    if output == "numpy":
+        return {**{name: np.asarray(_to_list(values)) for name, values in zones.columns.items()}, **columns}
+    if output == "polars":
+        import polars as pl
+
+        included = [pl.Series(name, _to_list(values)) for name, values in zones.columns.items()]
+        return pl.DataFrame([*included, *(pl.Series(name, c, nan_to_null=True) for name, c in columns.items())])
+
+    module = importlib.import_module(output)
+    included = {name: c.to_pandas() if hasattr(c, "to_pandas") else c for name, c in zones.columns.items()}
+    # Without their own index, so that rows are not looked up in another order.
+    included = {name: getattr(c, "array", c) for name, c in included.items()}
+    frame = module.GeoDataFrame if output == "geopandas" else module.DataFrame
+    return frame({**included, **columns}, index=zones.index)
+
+
+def _columns(table):
+    """Name and values of each column. The values are in memory of the engine."""
+    values, schema = table
+    schemas = ctypes.cast(schema.children, ctypes.POINTER(ctypes.POINTER(_ArrowSchema)))
+    children = ctypes.cast(values.children, ctypes.POINTER(ctypes.POINTER(_ArrowArray)))
+    for i in range(schema.n_children):
+        buffers = ctypes.cast(children[i].contents.buffers, ctypes.POINTER(ctypes.c_void_p))
+        name = schemas[i].contents.name.decode()
+        yield name, (ctypes.c_double * values.length).from_address(buffers[1] or 0)
+
+
+def _to_list(values):
+    return values.to_pylist() if hasattr(values, "to_pylist") else list(values)

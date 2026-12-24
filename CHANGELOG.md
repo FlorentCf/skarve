@@ -63,6 +63,28 @@ Zones had to have at most 10,000 corners, 128 parts and 128 holes, cover at most
 
 The same new code (`src/shape.rs`, `src/shape_check.rs`, `src/coverage.rs`, `src/precise.rs`) serves all queries. Tests compare it with exact arithmetic on random zones.
 
+### 8. Statistics of many zones in one call
+
+`zonal_stats(zones, raster, stats)` in Python takes a GeoDataFrame, vector file, Arrow table or list of geometries, and a file, URL, rasterio dataset, xarray DataArray or NumPy array. It returns a table with one row for each zone. See [Statistics of many zones](docs/zonal-stats.md).
+
+A new engine works behind it (`src/zonal.rs`):
+
+- **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take about 4 s on 4 cores, starting from a GeoDataFrame. `cleave` stopped with an error above about 20,000 zones.
+- **Bounded memory**: the engine reads one group of blocks after the other, whatever the size of the raster. Large zones are divided between the cores.
+- **The same digits every time**: neither the number of threads nor the other zones change a result.
+- **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use.
+- **Many bands**: up to 65,535 instead of 64, in files with any order of the bands.
+- **Any layout**: TIFF files with compressed strips or blocks up to 1 GiB instead of 64 MB.
+- **More missing values**: `nodata` names values that the file does not.
+
+Coordinate systems, for all queries:
+
+- GeoTIFF files with a CRS without an EPSG code, such as the sinusoidal one of MODIS, use the fast reader. A file without a CRS can be opened with `crs` in the source specification.
+- Rasters in NAD83, ETRS89 and other geographic systems besides EPSG:4326 are accepted.
+- Two definitions of one CRS count as equal, also if one is a code and the other a text.
+
+Limits for reading over HTTP can be raised up to what a whole raster needs. The defaults are unchanged.
+
 ## 0.4.0
 
 **Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).

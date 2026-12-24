@@ -2,6 +2,18 @@
 
 Install Skarve using [INSTALL.md](INSTALL.md) (works on Linux, macOS, and Windows for Python, Node.js/TypeScript, Rust, and CLI).
 
+## Measure many zones with one call
+
+```python
+from skarve import zonal_stats
+
+table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max"], include="name")
+```
+
+This is all that most work in Python needs. See [Statistics of many zones](zonal-stats.md)
+for the zones, rasters and statistics it takes. The rest of this page is about single
+zones, with full control and all details in the result.
+
 ## 1. Query any GeoTIFF or Cloud Optimized GeoTIFF directly
 
 You do **not** need to preprocess your rasters to use Skarve. Pass any local GeoTIFF/COG path or remote HTTP/HTTPS COG URL directly to `infuse`:
