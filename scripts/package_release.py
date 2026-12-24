@@ -155,7 +155,7 @@ def local_system_runtime_inventory(binary, inventory, destination):
         for candidate in dict.fromkeys((str(path), str(path.resolve()), str(path).replace('/lib/', '/usr/lib/', 1))):
             try:
                 owners = [line for line in run(['dpkg-query', '-S', candidate]).strip().splitlines()
-                          if ': ' in line and not line.startswith('diversion ')]
+                          if ': ' in line and not line.startswith(('diversion ','local diversion '))]
                 if owners:
                     break
             except RuntimeError:
@@ -163,7 +163,7 @@ def local_system_runtime_inventory(binary, inventory, destination):
         if not owners:
             raise RuntimeError('Cannot identify installed system library package: ' + library['soname'])
         names = sorted({line.rsplit(': ', 1)[0] for line in owners
-                        if ': ' in line and not line.startswith('diversion ')})
+                        if ': ' in line and not line.startswith(('diversion ','local diversion '))})
         if not names:
             raise RuntimeError('Cannot identify installed system library package: ' + library['soname'])
         libraries.append(dict(library, packages=names))
@@ -242,7 +242,7 @@ def main():
         inventory_path=out/'DEPENDENCIES.json';inventory_path.write_text(json.dumps(inventory,indent=2)+'\n')
         manifest={'product':'Skarve','publication_control':'Owner approval required before initial distribution','version':VERSION,'source_commit':head,'label':args.label,'library_sha256':library_sha,'cli_sha256':binary_sha,'runtime':RUNTIME,'python_distribution':'skarve-engine','python_import':'skarve','npm_package':'@skarve/engine','distribution':'GitHub Release assets; no npm or PyPI registry publication implied.','project_license':'Apache-2.0','dependency_inventory_sha256':sha(inventory_path),
                   'source_worktree_clean':True,'source_provenance':'clean_git_checkout' if checkout else 'verified_source_distribution',
-                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted((ROOT/'src').glob('*.rs'))+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
+                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted((ROOT/'src').rglob('*.rs'))+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
         manifest['local_use_only']=args.local_use_only
         manifest['distribution_qualified']=False
         if args.local_use_only:
