@@ -46,9 +46,11 @@ pub mod partial;
 pub mod persistent;
 mod precise;
 pub mod proj_native;
+mod projection;
 mod quantile_select;
 mod range_schedule;
 pub mod reducers;
+mod reproject;
 pub mod serving_profile;
 pub mod session;
 mod shape;
@@ -203,6 +205,21 @@ pub unsafe extern "C" fn re_register_reader(
     CString::new(envelope.to_string())
         .expect("JSON contains no NUL")
         .into_raw()
+}
+
+/// Ask the program about each CRS that this build does not know, when zones have to be moved to the
+/// CRS of a raster. That holds for all engines. NULL ends it.
+///
+/// # Safety
+/// `move_points` must be a function that several threads can call with `context` at the same time
+/// until the program ends, and that writes nothing but the coordinates and the reason of its
+/// points.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_set_projection(
+    move_points: Option<projection::MovePoints>,
+    context: *mut std::ffi::c_void,
+) {
+    unsafe { projection::set_caller(move_points, context) }
 }
 
 /// Execute a batch `cleave` job and export the results directly into Apache Arrow C Data Interface

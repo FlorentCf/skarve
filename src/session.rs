@@ -517,7 +517,7 @@ impl Session {
             // Fails if polygons cannot be moved from one to the other.
             "compare_crs" => {
                 let (from, to) = (text(&v, "from")?, text(&v, "to")?);
-                let moves = crate::geometry::Reprojector::new(from, to)?;
+                let moves = crate::projection::Projection::new(from, to)?;
                 Ok(json!({"same": moves.is_none()}))
             }
             "register_index" => {
@@ -900,7 +900,8 @@ impl Session {
                 let o = options(&v)?;
                 let reproject = v["reproject"] == true;
                 let requested_crs = text(&v, "crs")?;
-                let target_crs = source.metadata().grid.crs.clone();
+                let grid = source.metadata().grid.clone();
+                let target_crs = grid.crs.clone();
                 let (prepared_geometry, did_reproject) = if requested_crs == target_crs
                     && decision.selected != crate::backend::Backend::Exactextract
                     && v.get("index").is_none()
@@ -911,7 +912,7 @@ impl Session {
                     crate::geometry::prepare_geometry(
                         &v["geometry"],
                         requested_crs,
-                        &target_crs,
+                        &grid,
                         reproject,
                         cancel,
                     )?
@@ -1427,11 +1428,12 @@ impl Session {
                     }
                     let open_ms = locate_start.elapsed().as_secs_f64() * 1000.;
                     let source = file.source.as_ref().expect("source opened");
-                    let target_crs = source.metadata.grid.crs.clone();
+                    let grid = source.metadata.grid.clone();
+                    let target_crs = grid.crs.clone();
                     let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
                         &v["geometry"],
                         requested_crs,
-                        &target_crs,
+                        &grid,
                         reproject,
                         cancel,
                     )?;
@@ -1458,11 +1460,12 @@ impl Session {
                     let open_start = Instant::now();
                     let source = crate::io::LocalSource::open(text(&v, "path")?)?;
                     let open_ms = open_start.elapsed().as_secs_f64() * 1000.;
-                    let target_crs = source.metadata.grid.crs.clone();
+                    let grid = source.metadata.grid.clone();
+                    let target_crs = grid.crs.clone();
                     let (prepared_geometry, did_reproject) = crate::geometry::prepare_geometry(
                         &v["geometry"],
                         requested_crs,
-                        &target_crs,
+                        &grid,
                         reproject,
                         cancel,
                     )?;
@@ -1645,7 +1648,7 @@ impl Session {
                     let (geom, did) = crate::geometry::prepare_geometry(
                         &v["geometry"],
                         req_crs,
-                        &r.grid.crs,
+                        &r.grid,
                         reproject,
                         cancel,
                     )?;

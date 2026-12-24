@@ -249,7 +249,7 @@ fn standard_name(explicit: &str) -> Result<String> {
 #[cfg(feature = "gdal")]
 fn is_same(found: &str, explicit: &str) -> Result<bool> {
     let explicit = standard_name(explicit)?;
-    Ok(crate::geometry::Reprojector::new(found, &explicit)?.is_none())
+    Ok(crate::projection::Projection::new(found, &explicit)?.is_none())
 }
 
 #[cfg(not(feature = "gdal"))]

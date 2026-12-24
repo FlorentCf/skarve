@@ -1,21 +1,19 @@
 //! How zones arrive: GeoJSON or WKB in a request, and opt-in reprojection to the CRS of a raster.
 //!
-//! Zones must be in the CRS of the raster unless a caller passes `reproject: true`. That uses
-//! GDAL/PROJ, or `proj_native` in builds without GDAL, with `(x, y)` / `(lon, lat)` axis order.
+//! Zones must be in the CRS of the raster unless a caller passes `reproject: true`. Then
+//! [`crate::reproject`] moves them.
 use crate::{
-    model::check_cancel,
+    model::{Grid, check_cancel},
+    reproject::Reprojector,
     shape::Shape,
-    shape_check::{Checker, repair},
+    shape_check::Checker,
 };
 use anyhow::{Context, Result, bail, ensure};
-#[cfg(feature = "gdal")]
-use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::atomic::AtomicBool};
 
 /// Largest WKB of one zone: `MAX_VERTICES` vertices with Z and M values, or 512 MiB.
 pub const MAX_WKB_BYTES: usize = 512 << 20;
-const TRANSFORM_CHUNK: usize = 4096;
 
 /// Encode raw WKB bytes into the JSON wire representation accepted by Skarve.
 pub fn wkb_to_value(bytes: &[u8]) -> Value {
@@ -170,129 +168,61 @@ pub fn normalize_geometry<'a>(input: &'a Value, cancel: &AtomicBool) -> Result<C
     Ok(Cow::Borrowed(input))
 }
 
-/// Moves zones from one CRS to another.
-pub(crate) struct Reprojector {
-    #[cfg(not(feature = "gdal"))]
-    crs: [String; 2],
-    #[cfg(feature = "gdal")]
-    transform: CoordTransform,
-    checker: Checker,
-}
-
-impl Reprojector {
-    /// `None` if both names mean the same CRS.
-    pub fn new(from: &str, to: &str) -> Result<Option<Self>> {
-        if from == to {
-            return Ok(None);
-        }
-        ensure!(
-            !from.trim().is_empty() && !to.trim().is_empty(),
-            "explicit source and target CRS definitions are required for reprojection"
-        );
-        #[cfg(feature = "gdal")]
-        {
-            let mut source = SpatialRef::from_definition(from)
-                .with_context(|| format!("invalid query CRS for reprojection: {from}"))?;
-            let mut target = SpatialRef::from_definition(to)
-                .with_context(|| format!("invalid source raster CRS for reprojection: {to}"))?;
-            // Without a mapping of the axes, the order of longitude and latitude makes no
-            // difference. Coordinates always have x first here.
-            if source == target {
-                return Ok(None);
-            }
-            source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-            target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-            let transform = CoordTransform::new(&source, &target).with_context(|| {
-                format!("cannot build coordinate transform from {from} to {to}")
-            })?;
-            Ok(Some(Self {
-                transform,
-                checker: Checker::default(),
-            }))
-        }
-        #[cfg(not(feature = "gdal"))]
-        match crate::proj_native::crs_equivalent(from, to) {
-            Some(true) => Ok(None),
-            Some(false) => Ok(Some(Self {
-                crs: [from.to_owned(), to.to_owned()],
-                checker: Checker::default(),
-            })),
-            None => bail!(
-                "CRS transformation requires the 'gdal' feature for CRS outside WGS84 / WebMercator / WGS84 UTM Zones 1-60 ({from} -> {to})"
-            ),
-        }
-    }
-
-    fn transform(&self, xs: &mut [f64], ys: &mut [f64]) -> Result<()> {
-        #[cfg(feature = "gdal")]
-        let moved = self.transform.transform_coords(xs, ys, &mut []);
-        #[cfg(not(feature = "gdal"))]
-        let moved =
-            crate::proj_native::transform_coords_in_place(&self.crs[0], &self.crs[1], xs, ys);
-        moved.context("CRS coordinate reprojection failed")
-    }
-
-    /// Reproject the corners of a zone. Its edges stay straight, in the new CRS.
-    ///
-    /// The zone must be clear in its own CRS. If moving the corners makes two edges cross that
-    /// did not cross before, the overlap is resolved.
-    pub fn apply(&mut self, shape: &mut Shape, cancel: &AtomicBool) -> Result<()> {
-        if let Err(fault) = self.checker.check(shape, cancel)? {
-            bail!("invalid polygon: {fault}");
-        }
-        self.move_corners(shape, cancel)
-    }
-
-    /// Like [`apply`](Self::apply), for a zone that was checked before.
-    pub fn move_corners(&mut self, shape: &mut Shape, cancel: &AtomicBool) -> Result<()> {
-        let (mut xs, mut ys) = (Vec::new(), Vec::new());
-        for points in shape.points.chunks_mut(TRANSFORM_CHUNK) {
-            check_cancel(cancel)?;
-            xs.clear();
-            ys.clear();
-            xs.extend(points.iter().map(|p| p.x));
-            ys.extend(points.iter().map(|p| p.y));
-            self.transform(&mut xs, &mut ys)?;
-            for ((p, &x), &y) in points.iter_mut().zip(&xs).zip(&ys) {
-                ensure!(
-                    x.is_finite() && y.is_finite(),
-                    "reprojected coordinate is nonfinite"
-                );
-                (p.x, p.y) = (x, y);
-            }
-        }
-        for ring in &shape.rings {
-            shape.points[ring.end - 1] = shape.points[ring.start];
-        }
-        if self.checker.check(shape, cancel)?.is_err() {
-            *shape = repair(shape, &mut self.checker, cancel)?;
-        }
-        Ok(())
-    }
-}
-
-/// Reproject a zone from `src_crs` to `dst_crs` if they differ, which `reproject` must allow.
+/// Move a zone to the CRS of a raster if it has another one, which `reproject` must allow.
 ///
-/// Returns the zone and whether it was reprojected.
+/// Returns the zone and whether it was moved. Of parts far away from the raster only the size is
+/// right.
 pub fn prepare_geometry<'a>(
     input: &'a Value,
-    src_crs: &str,
-    dst_crs: &str,
+    crs: &str,
+    grid: &Grid,
     reproject: bool,
     cancel: &AtomicBool,
 ) -> Result<(Cow<'a, Value>, bool)> {
+    move_zone(input, crs, grid, reproject, false, cancel)
+}
+
+/// Like [`prepare_geometry`], but also move parts far away from the raster if they have a place
+/// on its map. For a raster that is one of several with the same CRS and pixel size.
+pub(crate) fn prepare_whole_geometry<'a>(
+    input: &'a Value,
+    crs: &str,
+    grid: &Grid,
+    reproject: bool,
+    cancel: &AtomicBool,
+) -> Result<(Cow<'a, Value>, bool)> {
+    move_zone(input, crs, grid, reproject, true, cancel)
+}
+
+fn move_zone<'a>(
+    input: &'a Value,
+    crs: &str,
+    grid: &Grid,
+    reproject: bool,
+    all_parts: bool,
+    cancel: &AtomicBool,
+) -> Result<(Cow<'a, Value>, bool)> {
     check_cancel(cancel)?;
-    if src_crs == dst_crs {
+    if crs == grid.crs {
         return Ok((Cow::Borrowed(input), false));
     }
     ensure!(
         reproject,
         "query CRS must exactly match source CRS; reprojection is not implicit (pass reproject=true to explicitly reproject)"
     );
-    let Some(mut reprojector) = Reprojector::new(src_crs, dst_crs)? else {
-        return Ok((Cow::Borrowed(input), false));
-    };
-    let mut shape = Shape::from_value(input, cancel)?;
-    reprojector.apply(&mut shape, cancel)?;
-    Ok((Cow::Owned(wkb_to_value(&shape.to_wkb())), true))
+    let moved = Reprojector::with(crs, grid, |reprojector| {
+        let mut shape = Shape::from_value(input, cancel)?;
+        if let Err(fault) = Checker::default().check(&shape, cancel)? {
+            bail!("invalid polygon: {fault}");
+        }
+        let faults = reprojector.apply(std::slice::from_mut(&mut shape), all_parts, cancel)?;
+        if let Some(fault) = faults.into_iter().flatten().next() {
+            return Err(fault);
+        }
+        Ok(wkb_to_value(&shape.to_wkb()))
+    })?;
+    Ok(match moved {
+        Some(zone) => (Cow::Owned(zone), true),
+        None => (Cow::Borrowed(input), false),
+    })
 }

@@ -244,65 +244,54 @@ pub fn transform_coords_in_place(
         anyhow::anyhow!("unsupported target CRS for native projection: {dst_crs}")
     })?;
 
-    if src == dst {
-        for (&x, &y) in xs.iter().zip(ys.iter()) {
-            validate_domain_in_crs(src, x, y)?;
-        }
-        return Ok(());
-    }
-
-    let e_wgs84 = WGS84_E2.sqrt();
     for (x, y) in xs.iter_mut().zip(ys.iter_mut()) {
-        let xin = *x;
-        let yin = *y;
-        ensure!(
-            xin.is_finite() && yin.is_finite(),
-            "nonfinite input coordinate"
-        );
-
-        let (lon_rad, lat_rad) = match src {
-            NativeCrs::Wgs84Geographic => {
-                ensure!(
-                    (-90.0..=90.0).contains(&yin) && (-360.0..=360.0).contains(&xin),
-                    "geographic coordinate ({xin}, {yin}) out of valid WGS84 domain"
-                );
-                (xin.to_radians(), yin.to_radians())
-            }
-            NativeCrs::WebMercator => web_mercator_inverse(xin, yin)?,
-            NativeCrs::UtmWgs84 { zone, north } => {
-                utm_wgs84_inverse(zone, north, xin, yin, e_wgs84)?
-            }
-        };
-
-        ensure!(
-            lon_rad.is_finite() && lat_rad.is_finite(),
-            "intermediate WGS84 coordinate is nonfinite"
-        );
-
-        let (xout, yout) = match dst {
-            NativeCrs::Wgs84Geographic => {
-                let lat_deg = lat_rad.to_degrees();
-                ensure!(
-                    (-90.0..=90.0).contains(&lat_deg),
-                    "reprojected latitude {lat_deg} exceeds [-90, 90]"
-                );
-                let lon_deg = normalize_lon_deg(lon_rad.to_degrees());
-                (lon_deg, lat_deg)
-            }
-            NativeCrs::WebMercator => web_mercator_forward(lon_rad, lat_rad)?,
-            NativeCrs::UtmWgs84 { zone, north } => {
-                utm_wgs84_forward(zone, north, lon_rad, lat_rad, e_wgs84)?
-            }
-        };
-
-        ensure!(
-            xout.is_finite() && yout.is_finite(),
-            "reprojected coordinate is nonfinite"
-        );
-        *x = xout;
-        *y = yout;
+        (*x, *y) = transform(src, dst, *x, *y)?;
     }
     Ok(())
+}
+
+/// Transform a single coordinate between two CRS that are known already.
+pub(crate) fn transform(src: NativeCrs, dst: NativeCrs, x: f64, y: f64) -> Result<(f64, f64)> {
+    if src == dst {
+        validate_domain_in_crs(src, x, y)?;
+        return Ok((x, y));
+    }
+    ensure!(x.is_finite() && y.is_finite(), "nonfinite input coordinate");
+    let e_wgs84 = WGS84_E2.sqrt();
+    let (lon_rad, lat_rad) = match src {
+        NativeCrs::Wgs84Geographic => {
+            ensure!(
+                (-90.0..=90.0).contains(&y) && (-540.0..=540.0).contains(&x),
+                "geographic coordinate ({x}, {y}) out of valid WGS84 domain"
+            );
+            (x.to_radians(), y.to_radians())
+        }
+        NativeCrs::WebMercator => web_mercator_inverse(x, y)?,
+        NativeCrs::UtmWgs84 { zone, north } => utm_wgs84_inverse(zone, north, x, y, e_wgs84)?,
+    };
+    ensure!(
+        lon_rad.is_finite() && lat_rad.is_finite(),
+        "intermediate WGS84 coordinate is nonfinite"
+    );
+    let (x, y) = match dst {
+        NativeCrs::Wgs84Geographic => {
+            let lat_deg = lat_rad.to_degrees();
+            ensure!(
+                (-90.0..=90.0).contains(&lat_deg),
+                "reprojected latitude {lat_deg} exceeds [-90, 90]"
+            );
+            (normalize_lon_deg(lon_rad.to_degrees()), lat_deg)
+        }
+        NativeCrs::WebMercator => web_mercator_forward(lon_rad, lat_rad)?,
+        NativeCrs::UtmWgs84 { zone, north } => {
+            utm_wgs84_forward(zone, north, lon_rad, lat_rad, e_wgs84)?
+        }
+    };
+    ensure!(
+        x.is_finite() && y.is_finite(),
+        "reprojected coordinate is nonfinite"
+    );
+    Ok((x, y))
 }
 
 fn validate_domain_in_crs(crs: NativeCrs, x: f64, y: f64) -> Result<()> {
@@ -370,8 +359,9 @@ fn web_mercator_inverse(x: f64, y: f64) -> Result<(f64, f64)> {
     let max_extent = WGS84_A * std::f64::consts::PI;
     // Admit tiny sub-millimeter rounding around the +/- 20037508.342789244 m boundary,
     // then strictly enforce |lat_deg| <= MAX_WEBMERCATOR_LAT_DEG.
+    // Beyond the 180th meridian the map begins again.
     ensure!(
-        x.abs() <= max_extent * 2.0 && y.abs() <= max_extent + 1.0,
+        x.is_finite() && y.abs() <= max_extent + 1.0,
         "EPSG:3857 coordinate ({x}, {y}) exceeds Web Mercator domain"
     );
     let lon_rad = x / WGS84_A;

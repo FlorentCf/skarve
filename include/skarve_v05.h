@@ -134,6 +134,32 @@ char *re_register_reader(
     void *context
 );
 
+/* Points that the program is asked to move from one coordinate reference system to another. */
+typedef struct {
+    const char *from_crs; /* as the program or the raster names them */
+    const char *to_crs;
+    size_t count;   /* With 0, the only question is whether the program can do it. */
+    double *x;      /* x or longitude, changed in place. A point without a place in the other CRS
+                     * becomes NaN or infinite. */
+    double *y;      /* y or latitude, likewise */
+    char *reason;   /* for the reason if the program cannot do it, as UTF-8 that ends with a 0 */
+    size_t reason_bytes;
+} SkarvePoints;
+
+enum {
+    SKARVE_POINTS_MOVED = 1, /* all points are moved */
+    SKARVE_POINTS_SAME = 2   /* both names mean the same CRS */
+};
+
+/* Moves points, and returns one of the values above. Anything else means that it failed. */
+typedef int32_t (*SkarveMovePoints)(void *context, const SkarvePoints *points);
+
+/* Ask the program about each CRS that this build does not know, when zones have to be moved to the
+ * CRS of a raster. A build without GDAL knows longitudes and latitudes in WGS 84, Web Mercator and
+ * UTM. That holds for all engines. move_points is called with context, also from several threads
+ * at the same time, and must stay valid until the program ends. NULL ends it. */
+void re_set_projection(SkarveMovePoints move_points, void *context);
+
 char *re_cleave_arrow(
     struct Handle *handle,
     const char *job_json,

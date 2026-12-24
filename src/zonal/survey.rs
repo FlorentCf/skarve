@@ -2,18 +2,24 @@
 use super::{Engine, Invalid, NAMED_FAULTS};
 use crate::{
     coverage::{ZONE_BYTES, Zone},
-    geometry::Reprojector,
-    longitudes::Longitudes,
+    longitudes::{Longitudes, check_edges, divide_edges},
     model::check_cancel,
     parallel,
+    reproject::Reprojector,
     shape::{Ring, Shape},
     shape_check::{Checker, repair},
 };
-use anyhow::{Result, bail, ensure};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use anyhow::{Error, Result, bail, ensure};
+use std::{
+    mem::{size_of_val, swap},
+    ops::Range,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 /// Zones that a worker checks before it takes the next ones.
 const ZONES_PER_CHECK: usize = 256;
+/// Corners of all zones that are moved to another CRS at once, unless a single one has more.
+const CORNERS_AT_ONCE: usize = 1 << 15;
 /// Memory for zones that were reprojected or repaired, so that this need not be repeated.
 const KEPT_BYTES: usize = 256 << 20;
 
@@ -125,47 +131,94 @@ pub(super) struct Reader<'a> {
     reprojector: Option<Reprojector>,
     longitudes: Option<Longitudes>,
     checker: Checker,
+    /// The zones that were read last, whether each was changed, and what is wrong with it.
+    shapes: Vec<Shape>,
+    notes: Vec<(bool, Option<Error>)>,
     pub zone: Zone,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(engine: &'a Engine<'a>) -> Result<Self> {
-        let reprojector = if engine.moves {
-            Reprojector::new(engine.query.crs, &engine.grid.crs)?
-        } else {
-            None
-        };
+        let reprojector = engine.route.as_ref().map(Reprojector::new).transpose()?;
         Ok(Self {
             engine,
             reprojector,
             longitudes: Longitudes::of(engine.grid),
             checker: Checker::default(),
+            shapes: Vec::new(),
+            notes: Vec::new(),
             zone: Zone::default(),
         })
     }
 
-    /// Read a zone. Its outline is then clear, and in the CRS and longitudes of the raster.
-    /// Returns whether it had to be changed for that, or `None` if there is no geometry.
-    fn read(&mut self, index: usize) -> Result<Option<bool>> {
-        let query = self.engine.query;
-        let world = &mut self.zone.world;
-        if !query.zones.read(index, world, query.cancel)? || world.points.is_empty() {
-            return Ok(None);
+    /// Read one or more of some zones and return how many. Those with a clear area are then in
+    /// the CRS and longitudes of the raster.
+    fn read(&mut self, zones: Range<usize>) -> Result<usize> {
+        let cancel = self.engine.query.cancel;
+        self.notes.clear();
+        let mut corners = 0;
+        for index in zones {
+            let count = self.notes.len();
+            if self.shapes.len() == count {
+                self.shapes.push(Shape::default());
+            }
+            let note = self.read_one(index, count).map_or_else(
+                |fault| {
+                    self.shapes[count].clear();
+                    (false, Some(fault))
+                },
+                |changed| (changed, None),
+            );
+            self.notes.push(note);
+            corners += self.shapes[count].points.len();
+            // One by one if there is nothing to move, because each is then used right away.
+            if self.reprojector.is_none() || corners >= CORNERS_AT_ONCE {
+                break;
+            }
         }
-        let mut changed = false;
-        if let Err(fault) = self.checker.check(world, query.cancel)? {
-            ensure!(query.invalid == Invalid::Repair, "{fault}");
-            *world = repair(world, &mut self.checker, query.cancel)?;
-            changed = true;
-        }
+        let shapes = &mut self.shapes[..self.notes.len()];
         if let Some(reprojector) = &mut self.reprojector {
-            reprojector.move_corners(world, query.cancel)?;
-            changed = true;
+            let faults = reprojector.apply(shapes, false, cancel)?;
+            for (note, fault) in self.notes.iter_mut().zip(faults) {
+                *note = (true, note.1.take().or(fault));
+            }
         }
         if let Some(longitudes) = &self.longitudes {
-            changed |= longitudes.bring(world, &mut self.checker, query.cancel)?;
+            for (shape, note) in shapes.iter_mut().zip(&mut self.notes) {
+                if note.1.is_none() {
+                    match longitudes.bring(shape, &mut self.checker, cancel) {
+                        Ok(changed) => note.0 |= changed,
+                        Err(fault) => note.1 = Some(fault),
+                    }
+                }
+            }
         }
-        Ok((!world.points.is_empty()).then_some(changed))
+        // Being stopped is not the fault of a zone.
+        check_cancel(cancel)?;
+        Ok(self.notes.len())
+    }
+
+    /// Read a zone and make its area clear. Returns whether that needed a change.
+    fn read_one(&mut self, index: usize, place: usize) -> Result<bool> {
+        let query = self.engine.query;
+        let shape = &mut self.shapes[place];
+        if !query.zones.read(index, shape, query.cancel)? {
+            shape.clear();
+        }
+        let Err(fault) = self.checker.check(shape, query.cancel)? else {
+            return Ok(false);
+        };
+        ensure!(query.invalid == Invalid::Repair, "{fault}");
+        let route = self.engine.route.as_ref();
+        let in_degrees = route.map_or(self.longitudes.is_some(), |route| route.from_degrees());
+        if in_degrees {
+            check_edges(shape)?;
+        }
+        *shape = repair(shape, &mut self.checker, query.cancel)?;
+        if in_degrees {
+            divide_edges(shape);
+        }
+        Ok(true)
     }
 
     /// Read a zone that the first pass has found to be good.
@@ -176,7 +229,8 @@ impl<'a> Reader<'a> {
         if !survey.found[position].changed {
             query.zones.read(index, world, query.cancel)?;
         } else if !survey.changed[position / ZONES_PER_CHECK].get(index, world) {
-            self.read(index)?;
+            self.read(index..index + 1)?;
+            swap(&mut self.zone.world, &mut self.shapes[0]);
         }
         self.place()
     }
@@ -185,10 +239,17 @@ impl<'a> Reader<'a> {
         (self.zone).place(self.engine.grid, ZONE_BYTES, self.engine.query.cancel)
     }
 
-    fn survey(&mut self, index: usize) -> Result<Found> {
-        let Some(changed) = self.read(index)? else {
+    /// Find out where one of the zones is that were read last.
+    fn find(&mut self, place: usize) -> Result<Found> {
+        let (changed, fault) = &mut self.notes[place];
+        let changed = *changed;
+        if let Some(fault) = fault.take() {
+            return Err(fault);
+        }
+        swap(&mut self.zone.world, &mut self.shapes[place]);
+        if self.zone.world.points.is_empty() {
             return Ok(Found::nothing(State::Empty));
-        };
+        }
         self.place()?;
         let window = self.zone.window;
         let outside = window[0] >= window[2] || window[1] >= window[3];
@@ -216,24 +277,28 @@ impl Engine<'_> {
             || Reader::new(self),
             |reader, group| {
                 let begin = group * ZONES_PER_CHECK;
+                let end = (begin + ZONES_PER_CHECK).min(count);
                 let mut all = Vec::with_capacity(ZONES_PER_CHECK);
                 let (mut changed, mut faults) = (Shapes::default(), Vec::new());
-                for position in begin..(begin + ZONES_PER_CHECK).min(count) {
-                    let index = first + position;
-                    let found = reader.survey(index).or_else(|fault| {
-                        check_cancel(cancel)?;
-                        faults.push((index, format!("{fault:#}")));
-                        anyhow::Ok(Found::nothing(State::Invalid))
-                    })?;
-                    if found.changed {
-                        let shape = &reader.zone.world;
-                        let size = std::mem::size_of_val(&shape.points[..])
-                            + std::mem::size_of_val(&shape.rings[..]);
-                        if bytes.fetch_add(size, Ordering::Relaxed) + size <= KEPT_BYTES {
-                            changed.add(index, shape);
+                while begin + all.len() < end {
+                    let next = first + begin + all.len();
+                    for place in 0..reader.read(next..first + end)? {
+                        let index = next + place;
+                        let found = reader.find(place).or_else(|fault| {
+                            check_cancel(cancel)?;
+                            faults.push((index, format!("{fault:#}")));
+                            anyhow::Ok(Found::nothing(State::Invalid))
+                        })?;
+                        if found.changed {
+                            let shape = &reader.zone.world;
+                            let size =
+                                size_of_val(&shape.points[..]) + size_of_val(&shape.rings[..]);
+                            if bytes.fetch_add(size, Ordering::Relaxed) + size <= KEPT_BYTES {
+                                changed.add(index, shape);
+                            }
                         }
+                        all.push(found);
                     }
-                    all.push(found);
                 }
                 Ok((all, changed, faults))
             },

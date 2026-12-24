@@ -9,7 +9,7 @@
 use crate::{
     longitudes::Longitudes,
     model::*,
-    shape::{Shape, signed_area},
+    shape::{Shape, bounds, signed_area},
     shape_check::Checker,
 };
 use anyhow::{Result, bail, ensure};
@@ -101,7 +101,7 @@ pub(crate) struct Zone {
     /// The outline in pixels, counted from `origin`.
     pixels: Shape,
     pub origin: [i64; 2],
-    /// All edges, sorted by the row where they begin.
+    /// All edges of rings that come near the raster, sorted by the row where they begin.
     pub edges: Vec<Edge>,
     /// The largest row that this edge or one before it reaches.
     pub reach: Vec<f64>,
@@ -184,11 +184,24 @@ impl Zone {
             return Ok(());
         };
 
+        // The corners of the raster, and those of all rings that come near it.
+        let first = self.origin.map(|origin| -origin as f64);
+        let last = [first[0] + grid.width as f64, first[1] + grid.height as f64];
+        let mut near = None;
         self.edges.reserve(self.pixels.points.len());
         let (mut area, mut length) = (Sum::default(), 0.);
         for ring in &self.pixels.rings {
             let points = self.pixels.ring(ring);
             let signed = signed_area(points);
+            let (lo, hi) = bounds(points.iter().copied());
+            let is_near = hi.x >= first[0] - 1.
+                && hi.y >= first[1] - 1.
+                && lo.x <= last[0] + 1.
+                && lo.y <= last[1] + 1.;
+            if is_near {
+                let (from, to) = near.unwrap_or((lo, hi));
+                near = Some(bounds([from, to, lo, hi]));
+            }
             if !ring.copy {
                 area.add(if ring.hole {
                     -signed.abs()
@@ -200,6 +213,9 @@ impl Zone {
             for edge in points.windows(2) {
                 let (a, b) = (edge[0], edge[1]);
                 length += (b.x - a.x).abs() + (b.y - a.y).abs();
+                if !is_near {
+                    continue;
+                }
                 let down = a.y <= b.y;
                 self.edges.push(Edge {
                     a: if down { a } else { b },
@@ -233,16 +249,15 @@ impl Zone {
         let clip = |v: f64, origin: i64, more: i64, size: usize| {
             (v as i64 + origin + more).clamp(0, size as i64) as usize
         };
-        self.window = [
-            clip(lo.x.floor(), self.origin[0], -wider, grid.width),
-            clip(lo.y.floor(), self.origin[1], -wider, grid.height),
-            clip(hi.x.ceil(), self.origin[0], wider, grid.width),
-            clip(hi.y.ceil(), self.origin[1], wider, grid.height),
-        ];
-        let inside = lo.x >= -self.origin[0] as f64
-            && lo.y >= -self.origin[1] as f64
-            && hi.x <= (grid.width as i64 - self.origin[0]) as f64
-            && hi.y <= (grid.height as i64 - self.origin[1]) as f64;
+        if let Some((from, to)) = near {
+            self.window = [
+                clip(from.x.floor(), self.origin[0], -wider, grid.width),
+                clip(from.y.floor(), self.origin[1], -wider, grid.height),
+                clip(to.x.ceil(), self.origin[0], wider, grid.width),
+                clip(to.y.ceil(), self.origin[1], wider, grid.height),
+            ];
+        }
+        let inside = lo.x >= first[0] && lo.y >= first[1] && hi.x <= last[0] && hi.y <= last[1];
         if self.exact {
             ensure!(
                 self.vertices().saturating_mul(crate::precise::VERTEX_BYTES) <= max_bytes,
@@ -300,16 +315,13 @@ impl Zone {
         let rows = w[1] / size[1]..(w[3] - 1) / size[1] + 1;
         if self.exact {
             let mut ranges: Vec<[f64; 2]> = (self.pixels.rings.iter())
-                .map(|ring| {
-                    let x = self.pixels.ring(ring).iter().map(|p| p.x);
-                    let (lo, hi) = x.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
-                        (lo.min(x), hi.max(x))
-                    });
-                    let block = |x: f64| {
-                        (x as i64 + self.origin[0]).clamp(w[0] as i64, w[2] as i64) as f64
-                            / size[0] as f64
-                    };
-                    [block(lo.floor() - 1.).floor(), block(hi.ceil() + 1.).ceil()]
+                .filter_map(|ring| {
+                    let (lo, hi) = bounds(self.pixels.ring(ring).iter().copied());
+                    let column =
+                        |x: f64| (x as i64 + self.origin[0]).clamp(w[0] as i64, w[2] as i64) as f64;
+                    let (from, to) = (column(lo.x.floor() - 1.), column(hi.x.ceil() + 1.));
+                    let size = size[0] as f64;
+                    (from < to).then_some([(from / size).floor(), (to / size).ceil()])
                 })
                 .collect();
             join(&mut ranges);

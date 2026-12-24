@@ -12,7 +12,7 @@ Skarve **0.5.0** builds and runs on **Linux, macOS, and Windows** either in **10
 ## 1. Install system prerequisites
 
 ### Pure-Rust zero-C-dependency mode (no GDAL required)
-If your workloads use GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, virtual Mosaics, in-memory arrays, and WGS84 / WebMercator / UTM Zones 1–60 N/S reprojection, you only need [Rust (`rustup`)](https://rustup.rs/) — set `SKARVE_PURE_RUST=1` when installing Python/Node from source or pass `--no-default-features` to Cargo.
+If your workloads use GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, virtual Mosaics, in-memory arrays, and WGS84 / WebMercator / UTM Zones 1–60 N/S reprojection, you only need [Rust (`rustup`)](https://rustup.rs/) — set `SKARVE_PURE_RUST=1` when installing Python/Node from source or pass `--no-default-features` to Cargo. In Python, zones in any other CRS can be moved if `pyproj` is installed, which comes with GeoPandas.
 
 ### Linux (Ubuntu / Debian, with optional GDAL 3.8+ fallback)
 ```sh

@@ -53,7 +53,8 @@ resolve the crossings. A missing geometry gives a row with a count of 0.
 - a `skarve.Source` that is already open,
 - an open rasterio dataset, including a `WarpedVRT` or a `MemoryFile`,
 - an xarray DataArray with coordinates, for example from `rioxarray`,
-- a NumPy array together with `transform`, an `Affine` or a GDAL geotransform.
+- a NumPy array together with `transform`, an `Affine` or a GDAL geotransform, and
+  `raster_crs` if the zones are in another CRS.
 
 Skarve reads GeoTIFF, Zarr and SKV files itself, also if rasterio or rioxarray opened the
 file. It asks rasterio, xarray or dask for the blocks of other rasters that touch a zone, one
@@ -78,11 +79,12 @@ ValueError: the zones are in EPSG:4326, but the raster is in EPSG:32631; pass re
 to move the zones to the CRS of the raster
 ```
 
-Reprojection moves the corners of a zone. The edges between them stay straight.
+Long edges become curves then, as they should: [Zones in another CRS](polygons.md#zones-in-another-crs)
+says what that means, and how it differs from `GeoDataFrame.to_crs`.
 
 Zones without a CRS, such as a list of WKB, are taken to be in the CRS of the raster,
 unless you pass `crs`. A raster without a CRS is taken to be in the CRS of the zones,
-with a warning.
+with a warning, unless you pass `raster_crs`.
 
 ## Statistics
 

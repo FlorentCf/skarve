@@ -615,17 +615,12 @@ fn zones_are_moved_only_if_that_was_asked_for() {
     let count = table.columns[0].values[0];
     assert!((340. ..360.).contains(&count), "{count}");
 
-    let mut reprojector = crate::geometry::Reprojector::new("EPSG:4326", "EPSG:32631")
-        .unwrap()
-        .unwrap();
-    let mut moved = Vec::new();
-    for i in 0..zones.len() {
-        let mut shape = crate::shape::Shape::default();
-        zones.read(i, &mut shape, &cancel).unwrap();
-        reprojector.move_corners(&mut shape, &cancel).unwrap();
-        let ring: Vec<_> = shape.points.iter().map(|p| json!([p.x, p.y])).collect();
-        moved.push(json!({"type": "Polygon", "coordinates": [ring]}));
-    }
+    let grid = &source.metadata.grid;
+    let moved = zones.iter().map(|zone| {
+        let moved = crate::geometry::prepare_geometry(zone, "EPSG:4326", grid, true, &cancel);
+        moved.unwrap().0.into_owned()
+    });
+    let moved: Vec<_> = moved.collect();
     query.zones = &moved;
     query.crs = "EPSG:32631";
     assert_eq!(bits(&run(&query).unwrap()), bits(&table));

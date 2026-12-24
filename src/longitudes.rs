@@ -16,13 +16,13 @@ use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
 /// Degrees once around the globe.
-const TURN: f64 = 360.;
+pub(crate) const TURN: f64 = 360.;
 /// Longitudes and latitudes may exceed their limits by this many degrees (about 10 cm). Published
 /// boundaries contain values such as 180.00000000000003.
-const TOLERANCE: f64 = 1e-6;
+pub(crate) const TOLERANCE: f64 = 1e-6;
 /// A zone that reaches beyond the edge of a raster by less than this many degrees (about 0.1 mm)
 /// does so because of rounding. That part is not looked for at the other end of the raster.
-const NOISE: f64 = 1e-9;
+pub(crate) const NOISE: f64 = 1e-9;
 
 /// The longitudes and latitudes of a raster.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +32,14 @@ pub(crate) struct Longitudes {
     south: f64,
     north: f64,
 }
+
+/// All longitudes and latitudes.
+pub(crate) const GLOBE: Longitudes = Longitudes {
+    west: -180.,
+    east: 180.,
+    south: -90.,
+    north: 90.,
+};
 
 impl Longitudes {
     /// `None` if the raster is not in degrees.
@@ -144,7 +152,7 @@ impl Longitudes {
     }
 
     /// Refuse a zone that is not in degrees, or that can be understood in two ways.
-    fn check(&self, zone: &Shape, lo: Coord<f64>, hi: Coord<f64>) -> Result<()> {
+    pub fn check(&self, zone: &Shape, lo: Coord<f64>, hi: Coord<f64>) -> Result<()> {
         for p in [lo, hi] {
             ensure!(
                 p.x >= self.west.min(-1.5 * TURN) - TOLERANCE
@@ -160,21 +168,48 @@ impl Longitudes {
         if hi.x - lo.x <= 180. {
             return Ok(());
         }
-        for ring in &zone.rings {
-            for edge in zone.ring(ring).windows(2) {
-                let width = (edge[1].x - edge[0].x).abs();
-                // An edge all the way around the globe, as along the south pole, is no shortcut.
-                ensure!(
-                    width <= 180. || width >= TURN - 2. * TOLERANCE,
-                    "antimeridian edge unsupported: the edge from longitude {} to {} is longer \
-                     than 180 degrees; split the zone at the antimeridian, or give longitudes \
-                     beyond it, such as 181",
-                    edge[0].x,
-                    edge[1].x
-                );
-            }
+        check_edges(zone)
+    }
+}
+
+/// Refuse edges that may be meant to go the shorter way over the antimeridian.
+pub(crate) fn check_edges(zone: &Shape) -> Result<()> {
+    for ring in &zone.rings {
+        for edge in zone.ring(ring).windows(2) {
+            let width = (edge[1].x - edge[0].x).abs();
+            // An edge all the way around the globe is no shortcut, and neither is one along a
+            // pole.
+            ensure!(
+                width <= 180.
+                    || width >= TURN - 2. * TOLERANCE
+                    || edge.iter().all(|p| p.y.abs() >= 90. - NOISE),
+                "antimeridian edge unsupported: the edge from longitude {} to {} is longer than \
+                 180 degrees; split the zone at the antimeridian, or give longitudes beyond it, \
+                 such as 181",
+                edge[0].x,
+                edge[1].x
+            );
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+/// Give long edges corners in between. Repairing a zone leaves out corners on a straight line, so
+/// that an edge along a parallel could look like a shortcut.
+pub(crate) fn divide_edges(zone: &mut Shape) {
+    let width = |edge: &[Coord<f64>]| (edge[1].x - edge[0].x).abs();
+    if zone.points.windows(2).all(|edge| width(edge) <= 90.) {
+        return;
+    }
+    let given = std::mem::take(zone);
+    for ring in &given.rings {
+        let points = given.ring(ring);
+        let divided = points.windows(2).flat_map(|edge| {
+            let count = (width(edge) / 90.).ceil().max(1.) as u32;
+            let step = edge[1] - edge[0];
+            (0..count).map(move |i| edge[0] + step * (f64::from(i) / f64::from(count)))
+        });
+        zone.push_ring(divided.chain(points.last().copied()), ring.part, ring.hole);
     }
 }
 

@@ -35,7 +35,7 @@ Core capabilities:
 ### Rust Module Architecture (`src/`)
 
 ```text
-Input Geometry (GeoJSON / WKB / GeoArrow WKB / GDAL or proj_native reproject)
+Input Geometry (GeoJSON / WKB / GeoArrow WKB; reproject.rs if in another CRS)
         │
         ▼
   shape.rs ──► shape_check.rs ──► coverage.rs (scanline) ──► precise.rs (exact scanline)
@@ -79,6 +79,8 @@ Key files by task:
 - **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`
 - **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`
 - **Longitudes that mean the same place, such as −10 and 350**: `src/longitudes.rs`
+- **Zones in another CRS: long edges, poles, edges of a map**: `src/reproject.rs`, `src/reproject/`
+- **Points in another CRS, by GDAL, `proj_native` or the calling program (pyproj)**: `src/projection.rs`, `bindings/python/skarve/projection.py`
 - **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`

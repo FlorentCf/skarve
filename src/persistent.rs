@@ -1178,7 +1178,7 @@ fn query_impl(
     let schedule_limit = h.summary_records().min(crate::range_schedule::MAX_RECORDS);
     let requested_crs = crs;
     let (prepared_geometry, did_reproject) =
-        crate::geometry::prepare_geometry(geometry, crs, &h.grid.crs, reproject, cancel)?;
+        crate::geometry::prepare_geometry(geometry, crs, &h.grid, reproject, cancel)?;
     let geometry = prepared_geometry.as_ref();
     let crs = h.grid.crs.as_str();
     let predicate = GeometryPredicate::new(&h.grid, geometry, crs, cancel)?;

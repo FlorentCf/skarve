@@ -141,3 +141,24 @@ def test_what_can_be_understood_in_two_ways_is_refused(paths):
                 zonal_stats([zone], path)
             table = zonal_stats([zone, ZONES["Japan"]], path, "coverage", invalid="null")
             assert np.isnan(table["coverage"][0]) and table["coverage"][1] == pytest.approx(1)
+
+
+def test_a_repaired_zone_may_be_wide(paths, tmp_path):
+    # Together, the parts have an edge longer than 180 degrees. None of them does.
+    wide = shapely.MultiPolygon([box(-170, 0, 60, 40), box(20, 0, 165, 40)])
+    zones = gpd.GeoSeries([wide, box(-170, 0, 165, 40)], crs="EPSG:4326")
+    for path in paths.values():
+        found = zonal_stats(zones, path, STATS, invalid="repair")
+        np.testing.assert_allclose(found.iloc[0], found.iloc[1], rtol=1e-9)
+    # On a map, and from a map.
+    flat = np.random.default_rng(6).normal(size=(40, 80)).astype("float32")
+    options = {"transform": from_origin(-20_000_000, 10_000_000, 500_000, 500_000), "raster_crs": "EPSG:3857"}
+    found = zonal_stats(zones, flat, STATS, invalid="repair", reproject=True, **options)
+    np.testing.assert_allclose(found.iloc[0], found.iloc[1], rtol=1e-6)
+    for path in paths.values():
+        found = zonal_stats(zones.to_crs(3857), path, STATS, invalid="repair", reproject=True)
+        np.testing.assert_allclose(found.iloc[0], found.iloc[1], rtol=1e-6)
+    # That does not turn an edge that can be understood in two ways into one that cannot.
+    unclear = shapely.MultiPolygon([shapely.box(-179, 0, 179, 5), shapely.box(0, 0, 5, 10)])
+    with pytest.raises(EngineError, match="longer than 180 degrees"):
+        zonal_stats([unclear], paths["usual"], invalid="repair")

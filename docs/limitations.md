@@ -4,7 +4,8 @@
   GDAL (`libdeflate` acceleration is optional and auto-detected on Linux with
   pure-Rust SIMD `zlib-rs` (`flate2`) fallback everywhere else). Without GDAL,
   NetCDF files and [some TIFF files](sources-and-caching.md#tiff-files) cannot be
-  read, and polygons only move between WGS84, its UTM zones and Web Mercator.
+  read. Polygons then only move between WGS84, its UTM zones and Web Mercator,
+  or any CRS in Python with `pyproj`.
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
   (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass

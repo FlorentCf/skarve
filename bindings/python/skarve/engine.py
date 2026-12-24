@@ -16,6 +16,8 @@ import sys
 import threading
 import time
 
+from skarve import projection
+
 
 class EngineError(RuntimeError):
     pass
@@ -187,6 +189,7 @@ def load_library(library=None):
                     raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
             else:
                 raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
+        projection.help_engine(lib)
         _LOADED_LIBS[key] = lib
         return lib
 

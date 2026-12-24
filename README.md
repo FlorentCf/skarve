@@ -10,14 +10,14 @@ Skarve is a standalone, embeddable raster query engine written in Rust with nati
 - **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
 - **Any number of zones in one call (`zonal_stats`)** — a million polygons from a GeoDataFrame, vector file, Arrow or Polars table take about 4 s on 4 cores, in bounded memory and with the same digits on any number of threads. See [Statistics of many zones](docs/zonal-stats.md).
 - **Shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate many polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
-- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`, powered by GDAL/PROJ or pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator in zero-GDAL builds).
+- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`), in which long edges keep their course, and zones may contain a pole or cross the edge of a map. See [Zones in another CRS](docs/polygons.md#zones-in-another-crs).
 
 ---
 
 ## Install (`v0.5.0`)
 
 Skarve supports both **zero-C-dependency pure-Rust builds/wheels** (`SKARVE_PURE_RUST=1` / `scripts/package_wheel.py`, requiring zero GDAL/PROJ/C libraries) and **full GDAL 3.8+ source builds**:
-- **Pure-Rust zero-GDAL mode** (GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, Mosaic, Memory, WGS84/UTM/WebMercator): requires only Rust (`SKARVE_PURE_RUST=1 pip install ...` or prebuilt wheels from `.github/workflows/build-wheels.yml`).
+- **Pure-Rust zero-GDAL mode** (GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, Mosaic, Memory; zones in WGS84/UTM/WebMercator, or in any CRS with `pyproj`): requires only Rust (`SKARVE_PURE_RUST=1 pip install ...` or prebuilt wheels from `.github/workflows/build-wheels.yml`).
 - **Optional GDAL 3.8+ headers** (adds NetCDF fallback & full EPSG database reprojection):
   - **Ubuntu / Debian**: `sudo apt-get install -y build-essential pkg-config libgdal-dev gdal-data` *(optional `libdeflate-dev`)*
   - **macOS**: `brew install gdal pkg-config` *(Python & Node installers automatically handle Homebrew GDAL 3.13+)*

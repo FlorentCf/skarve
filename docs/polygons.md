@@ -15,9 +15,8 @@ Z and M values are ignored. The direction of rings does not matter. A zone can
 have any number of parts and holes. The largest zone in one JSON request has
 about 3 million corners as WKB, and half as many as GeoJSON.
 
-Edges are straight lines in the CRS of the raster. That also holds after
-`reproject`, which moves only the corners. Add corners to long edges if they
-should follow a straight line in another CRS.
+Edges are straight lines in the CRS of the zone. That may be a curve on the
+raster: see [Zones in another CRS](#zones-in-another-crs).
 
 ## What is accepted, and what is refused
 
@@ -56,6 +55,33 @@ a bit beyond the usual ones, as in a zone from 170 to 190. An edge longer than
 the antimeridian and was not meant to go around the rest of the globe. Split such
 a zone into two parts there, or write 181 instead of -179. If an edge really is
 that long, give it a corner in between.
+
+## Zones in another CRS
+
+A zone in another CRS than the raster is refused, unless you allow to move it with
+`reproject`. It is then moved to the CRS of the raster, and never the raster to that
+of the zone, because its pixels would have to be computed anew.
+
+An edge keeps its course. The edge from (2, 60) to (3, 60) in degrees runs along the
+60th parallel, as GeoJSON defines it, and on a map in UTM the middle of that is 106
+meters north of the straight line. Skarve adds as many corners as it takes, so that
+no point of an outline is more than about 1/10,000 of a pixel from where it belongs.
+`GeoDataFrame.to_crs` and most other tools move only the corners. If you want that,
+use them before, and pass zones in the CRS of the raster.
+
+Zones may contain a pole, cross the 180th meridian or the edge of a map, or be much
+larger than the raster. That works for maps with several parts, too, and for climate
+models whose grid has its own north pole. Two things to know:
+
+- Many projections are made for one region and show nothing useful far away from it.
+  The parts of a zone far away from the raster are therefore not moved. Only their
+  size counts, for the share of the zone that has data.
+- A zone with a corner in a place that does not exist, such as the empty corners of
+  an oval map of the world, is refused.
+
+With GDAL, zones can have any CRS that PROJ knows. Without GDAL, Skarve itself knows
+longitudes and latitudes in WGS 84, its UTM zones and Web Mercator. In Python it asks
+pyproj about all others, if that is installed.
 
 ## Pixels at the edge
 

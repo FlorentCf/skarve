@@ -16,7 +16,7 @@ import sys
 import threading
 import warnings
 
-from skarve import reader
+from skarve import projection, reader
 from skarve.engine import (
     _ARROW_RELEASE_CB,
     Engine,
@@ -67,6 +67,7 @@ def zonal_stats(
     output="pandas",
     layer=None,
     transform=None,
+    raster_crs=None,
     threads=None,
 ):
     """Compute statistics of the pixels in every zone.
@@ -101,7 +102,8 @@ def zonal_stats(
     crs
         CRS of the zones, if they do not say it themselves. By default that of the raster.
     reproject
-        Allow to move zones to the CRS of the raster if they have another one.
+        Allow to move zones to the CRS of the raster if they have another one. Their edges keep
+        the course that they have in their own CRS, and may be curves on the raster.
     invalid
         What to do about zones whose area is not clear, for example because their outline crosses
         itself: "error", "null" to leave their values empty, or "repair".
@@ -115,8 +117,10 @@ def zonal_stats(
     layer
         Layer of the file with the zones.
     transform
-        Position of a NumPy array, as an `Affine` or a GDAL geotransform. The array is taken to be
-        in the CRS of the zones.
+        Position of a NumPy array, as an `Affine` or a GDAL geotransform.
+    raster_crs
+        CRS of the raster, if it does not say it itself, as a NumPy array. By default that of the
+        zones.
     threads
         Number of threads. All cores by default.
     """
@@ -135,15 +139,19 @@ def zonal_stats(
 
     zones = _read_zones(zones, layer, include)
     if crs is not None:
-        if zones.crs is not None and not _is_same_crs(zones.crs, crs):
-            raise ValueError(f"the zones are in {_crs_name(zones.crs)}, and not in {_crs_name(crs)}")
+        if zones.crs is not None and not projection.is_same(zones.crs, crs):
+            raise ValueError(f"the zones are in {projection.name(zones.crs)}, and not in {projection.name(crs)}")
         zones.crs = crs
     if output == "geopandas":
         # They may be moved later.
         zones.geometry, geometry_crs = zones.shapes(), zones.crs
     nodata = [] if nodata is None else list(nodata) if hasattr(nodata, "__iter__") else [nodata]
-    with _open_raster(raster, zones.crs, transform, nodata) as source:
-        raster_crs = source.metadata["metadata"]["grid"]["crs"]
+    with _open_raster(raster, raster_crs, zones.crs, transform, nodata) as source:
+        found_crs = source.metadata["metadata"]["grid"]["crs"]
+        if raster_crs is not None and not _is_same_crs(source.engine, raster_crs, found_crs):
+            raise ValueError(
+                f"the raster is in {projection.name(found_crs)}, and not in {projection.name(raster_crs)}"
+            )
         if bands is None:
             bands = range(1, len(source.metadata["metadata"]["bands"]) + 1)
         elif hasattr(bands, "__index__"):
@@ -152,7 +160,7 @@ def zonal_stats(
         _check_names(zones.columns, stats, bands)
         request = {
             "source": source.id,
-            "crs": _match_crs(source.engine, zones, raster_crs, reproject),
+            "crs": _match_crs(source.engine, zones, found_crs, reproject),
             "statistics": stats,
             "bands": bands,
             "weights": None if weights is None else operator.index(weights),
@@ -169,12 +177,12 @@ def zonal_stats(
         _warn(f"{zones_are} no values; {reasons}")
     if info["rows"] > info["invalid"] and not info["touching"]:
         _warn(
-            f"no zone touches the raster. The zones are in {_crs_name(zones.crs or raster_crs)}, "
-            f"and the raster is in {_crs_name(raster_crs)}"
+            f"no zone touches the raster. The zones are in {projection.name(zones.crs or found_crs)}, "
+            f"and the raster is in {projection.name(found_crs)}"
         )
     result = _convert(table, zones, output)
     if output == "geopandas":
-        crs = None if geometry_crs is None else _known_crs(geometry_crs)
+        crs = None if geometry_crs is None else projection.known(geometry_crs)
         result = result.set_geometry(list(zones.geometry), crs=crs)
     return result
 
@@ -388,94 +396,47 @@ def _read_file(path, layer, include):
 # Coordinate reference systems
 
 
-def _known_crs(crs):
-    """The CRS as a pyproj object. `None` without pyproj, or if that does not know the CRS."""
+def _is_same_crs(engine, crs, raster_crs):
+    """`None` if the engine cannot move zones from one to the other."""
+    if projection.is_same(crs, raster_crs):
+        return True
     try:
-        import pyproj
-    except ImportError:
+        return engine.call({"op": "compare_crs", "from": projection.text(crs), "to": raster_crs})["same"]
+    except EngineError:
         return None
-    try:
-        return pyproj.CRS.from_user_input(crs)
-    except pyproj.exceptions.CRSError:
-        return None
-
-
-def _crs_text(crs):
-    """The CRS as text for the engine."""
-    known = _known_crs(crs)
-    if known is None:
-        return str(crs)
-    authority = known.to_authority()
-    return ":".join(authority) if authority else known.to_wkt()
-
-
-def _crs_name(crs):
-    """The CRS in a message."""
-    text = _crs_text(crs)
-    known = _known_crs(crs) if len(text) > 40 else None
-    return known.name if known else text[:80]
-
-
-def _is_same_crs(one, other):
-    if one is other or str(one) == str(other):
-        return True
-    one, other = _known_crs(one), _known_crs(other)
-    if one is None or other is None:
-        return False
-    # Here x always comes before y, whatever the CRS says.
-    if one.equals(other, ignore_axis_order=True):
-        return True
-    code = one.to_epsg()
-    if code is not None and code == other.to_epsg():
-        return True
-    # Definitions of polar projections often disagree on where the axes point.
-    if not (one.is_projected and other.is_projected):
-        return False
-    units = [[axis.unit_conversion_factor for axis in crs.axis_info] for crs in (one, other)]
-    return (
-        units[0] == units[1]
-        and one.coordinate_operation == other.coordinate_operation
-        and one.geodetic_crs.equals(other.geodetic_crs, ignore_axis_order=True)
-    )
 
 
 def _match_crs(engine, zones, raster_crs, reproject):
     """The CRS of the zones as the engine should know it."""
-    if zones.crs is None or _is_same_crs(zones.crs, raster_crs):
-        return raster_crs
-    text = _crs_text(zones.crs)
-    try:
-        same = engine.call({"op": "compare_crs", "from": text, "to": raster_crs})["same"]
-    except EngineError:
-        # The engine cannot move zones from one to the other. Perhaps pyproj can.
-        same = None
+    same = zones.crs is None or _is_same_crs(engine, zones.crs, raster_crs)
     if same:
         return raster_crs
     if not reproject:
         raise ValueError(
-            f"the zones are in {_crs_name(zones.crs)}, but the raster is in {_crs_name(raster_crs)}; "
+            f"the zones are in {projection.name(zones.crs)}, but the raster is in {projection.name(raster_crs)}; "
             "pass reproject=True to move the zones to the CRS of the raster"
         )
     if same is None:
-        _move(zones, raster_crs)
-        return raster_crs
-    return text
-
-
-def _move(zones, crs):
-    """Move the corners of the zones to another CRS with pyproj."""
-    purpose = f"moving zones from {_crs_name(zones.crs)} to {_crs_name(crs)}"
-    pyproj, shapely = _need("pyproj", purpose), _need("shapely", purpose)
-    move = pyproj.Transformer.from_crs(zones.crs, crs, always_xy=True).transform
-    shapes = shapely.transform(zones.shapes(), move, interleaved=False)
-    zones.wkb, zones.geojson = shapely.to_wkb(shapes).tolist(), None
+        _need("pyproj", f"moving zones from {projection.name(zones.crs)} to {projection.name(raster_crs)}")
+    return projection.text(zones.crs)
 
 
 # Rasters
 
 
 @contextlib.contextmanager
-def _open_raster(raster, zones_crs, transform, nodata):
+def _open_raster(raster, raster_crs, zones_crs, transform, nodata):
+    def assumed_crs(guess=None, fault=None):
+        """The CRS of a raster that does not say it itself."""
+        if raster_crs is not None:
+            return projection.text(raster_crs)
+        if fault is not None:
+            raise ValueError(fault)
+        if guess is not None or zones_crs is None:
+            return guess or LOCAL_CRS
+        _warn(f"the raster does not say its CRS. It is taken to be that of the zones, {projection.name(zones_crs)}")
+        return projection.text(zones_crs)
+
     if transform is not None and (hasattr(raster, "dims") or not hasattr(raster, "__array__")):
         raise TypeError("transform is only for a NumPy array")
     if isinstance(raster, Source):
@@ -484,20 +445,20 @@ def _open_raster(raster, zones_crs, transform, nodata):
         return
     with Engine() as engine, contextlib.ExitStack() as opened:
         if hasattr(raster, "nodatavals") and hasattr(raster, "read"):
-            yield _from_rasterio(engine, raster, zones_crs, nodata)
+            yield _from_rasterio(engine, raster, assumed_crs, nodata)
         elif hasattr(raster, "data_vars"):
             names = ", ".join(map(str, raster.data_vars))
             raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
         elif hasattr(raster, "dims") and hasattr(raster, "coords"):
             found = _file_of(raster)
             if found is None:
-                yield _from_xarray(engine, raster, zones_crs, nodata)
+                yield _from_xarray(engine, raster, assumed_crs, nodata)
             else:
-                yield _from_rasterio(engine, found[0], zones_crs, nodata, found[1])
+                yield _from_rasterio(engine, found[0], assumed_crs, nodata, found[1])
         elif hasattr(raster, "__array__"):
             if transform is None:
                 raise TypeError("a NumPy array needs a transform, which says where its pixels are")
-            crs = LOCAL_CRS if zones_crs is None else _crs_text(zones_crs)
+            crs = assumed_crs(zones_crs and projection.text(zones_crs))
             values = raster if isinstance(raster, _need("numpy", "an array").ndarray) else raster.__array__()
             yield reader.from_array(values, _geotransform(transform), crs, missing=nodata).register(engine)
         else:
@@ -505,16 +466,16 @@ def _open_raster(raster, zones_crs, transform, nodata):
                 raster = {"location": os.fspath(raster)}
             if not isinstance(raster, dict):
                 raise TypeError(f"a raster cannot be a {type(raster).__name__}")
-            yield _from_file(engine, opened, raster, zones_crs, nodata)
+            yield _from_file(engine, opened, raster, assumed_crs, nodata)
 
 
-def _from_file(engine, opened, spec, zones_crs, missing):
+def _from_file(engine, opened, spec, assumed_crs, missing):
     """The raster at a path or URL, which rasterio reads if Skarve itself cannot."""
     try:
-        return _from_location(engine, spec, zones_crs)
+        return _from_location(engine, spec, assumed_crs)
     except EngineError as error:
         dataset = opened.enter_context(_open_with_rasterio(spec, error))
-    return _read_dataset(engine, dataset, zones_crs, missing, spec.get("crs"), spec.get("bands"))
+    return _read_dataset(engine, dataset, assumed_crs, missing, spec.get("crs"), spec.get("bands"))
 
 
 def _open_with_rasterio(spec, error):
@@ -543,7 +504,7 @@ def _open_with_rasterio(spec, error):
     return dataset
 
 
-def _from_location(engine, raster, zones_crs):
+def _from_location(engine, raster, assumed_crs):
     """The raster in a source specification, which can be just its path or URL."""
     spec = dict(raster)
     locations = list(map(str, spec.get("locations") or [spec.get("location", "")]))
@@ -557,15 +518,7 @@ def _from_location(engine, raster, zones_crs):
     except EngineError as error:
         if "crs" in spec or "does not say its CRS" not in str(error):
             raise
-    return engine.infuse({**spec, "crs": _assumed_crs(zones_crs)})
-
-
-def _assumed_crs(zones_crs):
-    """The CRS of a raster that does not say what it is."""
-    if zones_crs is None:
-        return LOCAL_CRS
-    _warn(f"the raster does not say its CRS. It is taken to be that of the zones, {_crs_name(zones_crs)}")
-    return _crs_text(zones_crs)
+    return engine.infuse({**spec, "crs": assumed_crs()})
 
 
 def _geotransform(transform):
@@ -576,13 +529,13 @@ def _geotransform(transform):
     return values
 
 
-def _from_rasterio(engine, dataset, zones_crs, missing, bands=None):
+def _from_rasterio(engine, dataset, assumed_crs, missing, bands=None):
     """An open dataset of rasterio, or some of its bands, which are counted from 0."""
-    source = _from_file_of(engine, dataset, zones_crs, bands)
-    return source or _read_dataset(engine, dataset, zones_crs, missing, bands=bands)
+    source = _from_file_of(engine, dataset, assumed_crs, bands)
+    return source or _read_dataset(engine, dataset, assumed_crs, missing, bands=bands)
 
 
-def _from_file_of(engine, dataset, zones_crs, bands):
+def _from_file_of(engine, dataset, assumed_crs, bands):
     """The file of a dataset of rasterio, if Skarve can read it itself, which is faster."""
     name = dataset.name or ""
     if dataset.mode != "r" or type(dataset).__name__ != "DatasetReader":
@@ -590,7 +543,7 @@ def _from_file_of(engine, dataset, zones_crs, bands):
     if not name.startswith("https://") and not os.path.isfile(name):
         return None
     try:
-        source = _from_location(engine, {"location": name, "bands": bands}, zones_crs)
+        source = _from_location(engine, {"location": name, "bands": bands}, assumed_crs)
     except EngineError:
         return None
     # The dataset can also be an overview of the file, or be opened with other options.
@@ -600,19 +553,19 @@ def _from_file_of(engine, dataset, zones_crs, bands):
         (grid["width"], grid["height"]) == (dataset.width, dataset.height)
         and len(raster["bands"]) == len(range(dataset.count) if bands is None else bands)
         and all(map(math.isclose, grid["transform"], _geotransform(dataset.transform)))
-        and (crs is None or _is_same_crs(crs.to_string(), grid["crs"]))
+        and (crs is None or projection.is_same(crs.to_string(), grid["crs"]))
     )
     return source if is_same else None
 
 
-def _read_dataset(engine, dataset, zones_crs, missing, crs=None, bands=None):
+def _read_dataset(engine, dataset, assumed_crs, missing, crs=None, bands=None):
     """A dataset of rasterio that rasterio has to read."""
     if crs is None and dataset.crs:
         crs = dataset.crs.to_string()
     if crs is None:
         # NetCDF files often say only this.
         is_known = "degrees_east" in dataset.tags().values()
-        crs = LONGITUDE_LATITUDE if is_known else _assumed_crs(zones_crs)
+        crs = assumed_crs(LONGITUDE_LATITUDE if is_known else None)
     return reader.from_dataset(dataset, _geotransform(dataset.transform), crs, missing, bands).register(engine)
 
 
@@ -654,7 +607,7 @@ def _file_of(data):
         if np.abs(places - start - step * (np.arange(size) + 0.5)).max() > 0.01 * abs(step):
             return None
     crs = _xarray_crs(data)
-    if (crs is None) != (dataset.crs is None) or crs and not _is_same_crs(crs, dataset.crs.to_wkt()):
+    if (crs is None) != (dataset.crs is None) or crs and not projection.is_same(crs, dataset.crs.to_wkt()):
         return None
     nodata, (scales, offsets) = _xarray_nodata(data), _xarray_scales(data)
     if len(scales) != len(bands):
@@ -702,10 +655,10 @@ def _xarray_scales(data):
     return each("scale_factor", "scales", 1.0), each("add_offset", "offsets", 0.0)
 
 
-def _from_xarray(engine, data, zones_crs, missing):
+def _from_xarray(engine, data, assumed_crs, missing):
     np = _need("numpy", "a DataArray")
-    x = _find_dimension(data, ("x", "lon", "longitude", "easting", "xc"), "X", "degrees_east")
-    y = _find_dimension(data, ("y", "lat", "latitude", "northing", "yc"), "Y", "degrees_north")
+    x = _find_dimension(data, "X", ("x", "lon", "longitude", "easting", "xc", "rlon"), "longitude", "degrees_east")
+    y = _find_dimension(data, "Y", ("y", "lat", "latitude", "northing", "yc", "rlat"), "latitude", "degrees_north")
     others = [dim for dim in data.dims if dim not in (x, y)]
     crs, nodata = _xarray_crs(data), _xarray_nodata(data)
     data = data.squeeze([dim for dim in others if data.sizes[dim] == 1])
@@ -724,9 +677,17 @@ def _from_xarray(engine, data, zones_crs, missing):
         if not step or np.abs(places - even).max() > 0.01 * abs(step):
             raise ValueError(f"the coordinates along {dim} are not evenly spaced")
         transform += [places[0] - step / 2, step if dim == x else 0.0, 0.0 if dim == x else step]
-    if crs is None and str(x).lower() in ("lon", "longitude"):
-        crs = LONGITUDE_LATITUDE
-    crs = _assumed_crs(zones_crs) if crs is None else _crs_text(crs)
+    if crs is not None:
+        crs = projection.text(crs)
+    elif str(x).lower() in ("lon", "longitude"):
+        crs = assumed_crs(LONGITUDE_LATITUDE)
+    elif (described := _grid_mapping(data)) in (None, *data.coords):
+        crs = assumed_crs()
+    else:
+        crs = assumed_crs(fault=(
+            f"the CRS of the raster is described in the variable {described}, which is not part of it; "
+            'open the file with decode_coords="all", or name the CRS with raster_crs'
+        ))
 
     scales, offsets = _xarray_scales(data)
     # Values that are not in memory are read when they are needed.
@@ -735,14 +696,26 @@ def _from_xarray(engine, data, zones_crs, missing):
     return read(values, transform, crs, nodata, scales, offsets, missing).register(engine)
 
 
-def _find_dimension(data, names, axis, units):
+def _find_dimension(data, axis, names, standard_name, units):
+    """Follows the names in use, and the CF conventions."""
+    standard_names = (standard_name, f"grid_{standard_name}", f"projection_{axis.lower()}_coordinate")
     for dim in data.dims:
         attributes = data.coords[dim].attrs if dim in data.coords else {}
-        if str(dim).lower() in names or attributes.get("axis") == axis or attributes.get("units") == units:
+        if (
+            str(dim).lower() in names
+            or attributes.get("axis") == axis
+            or attributes.get("standard_name") in standard_names
+            or attributes.get("units") == units
+        ):
             if dim not in data.coords:
                 raise ValueError(f"the raster has no coordinates along {dim}")
             return dim
     raise ValueError(f"cannot tell which dimension of the raster is {axis.lower()}: {', '.join(map(str, data.dims))}")
+
+
+def _grid_mapping(data):
+    """Name of the variable that describes the CRS."""
+    return data.encoding.get("grid_mapping", data.attrs.get("grid_mapping"))
 
 
 def _xarray_crs(data):
@@ -750,13 +723,15 @@ def _xarray_crs(data):
     if rio is not None and rio.crs is not None:
         return rio.crs.to_wkt()
     holders = [data.attrs]
-    mapping = data.encoding.get("grid_mapping", data.attrs.get("grid_mapping", "spatial_ref"))
+    mapping = _grid_mapping(data) or "spatial_ref"
     if mapping in data.coords:
         holders.append(data.coords[mapping].attrs)
     for holder in holders:
         for name in ("crs_wkt", "spatial_ref", "crs", "proj4"):
             if isinstance(holder.get(name), str) and holder[name].strip():
                 return holder[name]
+        if "grid_mapping_name" in holder:
+            return _need("pyproj", f"the CRS in {mapping}").CRS.from_cf(holder)
     return None
 
 

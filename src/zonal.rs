@@ -21,9 +21,10 @@ pub(crate) use statistics::Statistic;
 
 use crate::{
     aggregate::{Acc, Recipe},
-    geometry::Reprojector,
     model::{Grid, check_cancel},
     parallel,
+    projection::Projection,
+    reproject::Route,
     source::{RawScalarType, SharedSource},
 };
 use anyhow::{Context, Result, ensure};
@@ -123,13 +124,21 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         "a query needs at least one statistic"
     );
     meta.grid.validate_planar()?;
-    let reprojector = Reprojector::new(query.crs, &meta.grid.crs)?;
+    let moves = query.crs != meta.grid.crs && {
+        // The names can differ although the CRS is the same.
+        Projection::new(query.crs, &meta.grid.crs)?.is_some()
+    };
     ensure!(
-        reprojector.is_none() || query.reproject,
+        !moves || query.reproject,
         "the zones are in {}, but the raster is in {}; ask for reprojection to allow that",
         query.crs,
         meta.grid.crs
     );
+    let route = if moves {
+        Route::new(query.crs, &meta.grid)?.map(Arc::new)
+    } else {
+        None
+    };
     let (options, classes) = statistics::options(&query.statistics, query.weights)?;
     let recipe = Recipe::with_classes(&options, classes);
     let zones = query.zones.len();
@@ -158,7 +167,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         query,
         limits,
         grid: &meta.grid,
-        moves: reprojector.is_some(),
+        route,
         keeps_values: recipe.quantiles || recipe.weighted_quantiles,
         distinct: query.bands.iter().map(distinct).max().unwrap_or(u64::MAX),
         weights: options.weight_band,
@@ -212,8 +221,8 @@ struct Engine<'a> {
     query: &'a Query<'a>,
     limits: Limits,
     grid: &'a Grid,
-    /// Whether the zones have to be reprojected.
-    moves: bool,
+    /// How the zones get to the CRS of the raster if they have another one.
+    route: Option<Arc<Route>>,
     recipe: Arc<Recipe>,
     /// Whether the statistics need all values of a zone, and how many different ones a band can
     /// have.

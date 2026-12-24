@@ -152,7 +152,6 @@ impl Shape {
     }
 
     /// Area of all parts without their holes.
-    #[cfg(test)]
     pub fn area(&self) -> f64 {
         let mut total = Sum::default();
         for ring in &self.rings {
@@ -187,19 +186,7 @@ impl Shape {
 
     /// Smallest and largest coordinates, or `None` without points.
     pub fn bounds(&self) -> Option<(Coord<f64>, Coord<f64>)> {
-        let first = *self.points.first()?;
-        Some(self.points.iter().fold((first, first), |(lo, hi), p| {
-            (
-                Coord {
-                    x: lo.x.min(p.x),
-                    y: lo.y.min(p.y),
-                },
-                Coord {
-                    x: hi.x.max(p.x),
-                    y: hi.y.max(p.y),
-                },
-            )
-        }))
+        (!self.points.is_empty()).then(|| bounds(self.points.iter().copied()))
     }
 
     /// Read GeoJSON, or the object that wraps WKB in a JSON request.
@@ -530,6 +517,16 @@ impl Shape {
             moved,
         })
     }
+}
+
+/// Smallest and largest coordinates. Without points, the first are infinite.
+pub(crate) fn bounds(points: impl IntoIterator<Item = Coord<f64>>) -> (Coord<f64>, Coord<f64>) {
+    let (most, least) = (f64::INFINITY, f64::NEG_INFINITY);
+    let nothing = (Coord { x: most, y: most }, Coord { x: least, y: least });
+    points.into_iter().fold(nothing, |(lo, hi), p| {
+        let lo = (lo.x.min(p.x), lo.y.min(p.y)).into();
+        (lo, (hi.x.max(p.x), hi.y.max(p.y)).into())
+    })
 }
 
 /// Columns or rows of a grid whose axes run along those of its CRS.

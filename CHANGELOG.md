@@ -113,6 +113,15 @@ Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as
 
 - **Longitudes from 0 to 360**, as in most climate data, work with zones from -180 to 180, and the other way round. Such zones silently had no data before.
 - **Zones that cross the edge of a global raster**, such as the United Kingdom at 0° or Fiji at 180°, get their pixels from both ends. This holds for all queries and all coordinate systems in degrees.
+- **`reproject` is right everywhere**, and not only for zones close to the raster:
+  - **Edges keep their course.** Only the corners were moved before, so that a box of 5° at 60° N was up to 2.6 km off on a map in UTM. Now no point of an outline is off by more than about 1/10,000 of a pixel. Results of zones with long edges change.
+  - **Zones much larger than the raster work.** Russia on a map of Moscow, or any country on a map in UTM, was refused, lost or had a wrong shape if one of its corners could not be moved.
+  - **Zones may contain a pole or cross the edge of a map**, such as Antarctica in a polar projection, or Fiji in Web Mercator. Some had no data before, and Greenland had 75,373 pixels too many on one map.
+  - **Grids of climate models with their own north pole** (`rotated_pole`, as in CORDEX) work with zones in any CRS.
+- **All coordinate systems without GDAL**: in Python, the engine asks `pyproj` about those that it does not know itself. This holds for all queries and was only possible in `zonal_stats` before. C programs can do the same with `re_set_projection`.
+- **`carve_partial` measures the same zone in every shard** if it is reprojected, and says so if workers got it with different corners or in different coordinate systems.
+- **xarray rasters named `rlon` and `rlat`**, or described by the CF conventions, are understood without help. An error says so if the variable with the CRS is missing.
+- **`raster_crs` in `zonal_stats`** names the CRS of a raster that does not say it itself, such as a NumPy array.
 
 ## 0.4.0
 

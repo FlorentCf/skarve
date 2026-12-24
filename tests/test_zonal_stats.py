@@ -223,7 +223,8 @@ def test_polars(folder):
 def test_zones_and_raster_must_have_the_same_crs(folder, tmp_path, values):
     frame, raster = zones().iloc[:7], folder / "dem.tif"
     expected = digits(zonal_stats(frame, raster, STATS))
-    degrees = frame.to_crs(4326)
+    # `to_crs` moves only the corners, so there must be enough of them.
+    degrees = frame.set_geometry(frame.segmentize(5)).to_crs(4326)
     with pytest.raises(ValueError, match=r"in EPSG:4326, but the raster is in EPSG:32631; pass reproject=True"):
         zonal_stats(degrees, raster)
     moved = digits(zonal_stats(degrees, raster, STATS, reproject=True))
@@ -259,6 +260,12 @@ def test_a_raster_without_a_crs_takes_that_of_the_zones(folder, tmp_path, values
         assert np.array_equal(digits(zonal_stats(list(zones().geometry), raster, STATS)), expected, equal_nan=True)
         found = zonal_stats(list(zones().geometry), values, STATS, transform=TRANSFORM, nodata=NODATA)
         assert np.array_equal(digits(found), expected, equal_nan=True)
+        assert np.array_equal(digits(zonal_stats(zones(), raster, STATS, raster_crs=32631)), expected, equal_nan=True)
+        degrees = zones().set_geometry(zones().segmentize(5)).to_crs(4326).iloc[:6]
+        found = zonal_stats(degrees, values, STATS, transform=TRANSFORM, nodata=NODATA, raster_crs=32631, reproject=True)
+        np.testing.assert_allclose(digits(found), expected[:6], rtol=1e-5)
+    with pytest.raises(ValueError, match="the raster is in EPSG:32631, and not in EPSG:4326"):
+        zonal_stats(zones(), folder / "dem.tif", raster_crs="EPSG:4326")
 
 
 def test_values_can_be_missing_and_weighted(folder, values):

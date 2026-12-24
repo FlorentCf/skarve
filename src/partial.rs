@@ -187,8 +187,9 @@ struct PartialBandPayload {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PartialCarveBody {
     schema: String,
-    /// Digest of the zone's vertices in the raster's CRS.
+    /// Digest of the zone's vertices as the caller gave them.
     zone_digest: String,
+    zone_crs: String,
     /// The raster as this worker opened it. Copies of one file have different identities.
     source_id: String,
     /// The caller's name for the dataset, the same for all its files and copies.
@@ -255,6 +256,7 @@ fn body_checksum(body: &PartialCarveBody) -> Result<String> {
     let PartialCarveBody {
         schema,
         zone_digest,
+        zone_crs,
         source_id,
         dataset_id,
         shard_grid,
@@ -283,6 +285,7 @@ fn body_checksum(body: &PartialCarveBody) -> Result<String> {
     };
     hash_str(&mut h, schema);
     hash_str(&mut h, zone_digest);
+    hash_str(&mut h, zone_crs);
     hash_str(&mut h, source_id);
     optional(&mut h, dataset_id);
     h.update(&(shard_grid.width as u64).to_le_bytes());
@@ -654,7 +657,7 @@ pub fn carve_partial_source(
     }
 
     let (prepared_geom, _did_reproject) =
-        geometry::prepare_geometry(geometry, crs, &grid.crs, reproject, cancel)?;
+        geometry::prepare_whole_geometry(geometry, crs, grid, reproject, cancel)?;
     let (active_geom, active_crs): (&Value, &str) = (prepared_geom.as_ref(), grid.crs.as_str());
 
     let mut read_bands = band_indices.clone();
@@ -894,7 +897,8 @@ pub fn carve_partial_source(
     }
     let body = PartialCarveBody {
         schema: PARTIAL_SCHEMA.to_string(),
-        zone_digest: Shape::from_value(active_geom, cancel)?.digest(),
+        zone_digest: Shape::from_value(geometry, cancel)?.digest(),
+        zone_crs: crs.to_owned(),
         source_id: meta.source_id.clone(),
         dataset_id: dataset_id.map(str::to_owned),
         shard_grid: grid.clone(),
@@ -1061,8 +1065,9 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         );
         if let Some(Shard { body: first, .. }) = parsed.first() {
             ensure!(
-                first.zone_digest == env.body.zone_digest,
-                "partial shards measure different zones: every worker needs the same vertices (if the workers reproject the zone themselves, a different PROJ version can also cause this)"
+                first.zone_digest == env.body.zone_digest
+                    && crs_compatible(&first.zone_crs, &env.body.zone_crs),
+                "partial shards measure different zones: every worker needs the same vertices, in the same CRS"
             );
             let name =
                 |id: &Option<String>| id.as_ref().map_or("missing".into(), |id| format!("{id:?}"));
@@ -1165,11 +1170,6 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
 
     let mut total_selected = Sum::default();
     let mut total_intersecting = 0usize;
-    let polygon_area = f64::from_bits(first_body.polygon_area_bits.0);
-    ensure!(
-        polygon_area.is_finite() && polygon_area >= 0.0,
-        "nonfinite partial polygon_area"
-    );
     let min_r = parsed.iter().map(|p| p.window[0]).min().unwrap_or(0);
     let min_c = parsed.iter().map(|p| p.window[1]).min().unwrap_or(0);
     let max_r = parsed.iter().map(|p| p.window[2]).max().unwrap_or(1);
@@ -1182,11 +1182,23 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
         (max_r - min_r).max(1) as usize,
     );
 
+    // If the zone was moved to another CRS, and has parts far away from a raster, its size in
+    // pixels is an estimate. That of the raster with the largest part should be the best.
+    let (mut largest, mut polygon_area) = (f64::NEG_INFINITY, 0.);
     for (idx, Shard { body, .. }) in parsed.iter().enumerate() {
         if idx & 31 == 0 {
             check_cancel(cancel)?;
         }
-        total_selected.merge(decode_sum_bits(body.selected_parts_bits)?);
+        let selected = decode_sum_bits(body.selected_parts_bits)?;
+        let area = f64::from_bits(body.polygon_area_bits.0);
+        ensure!(
+            area.is_finite() && area >= 0.0,
+            "nonfinite partial polygon_area"
+        );
+        if selected.value() > largest {
+            (largest, polygon_area) = (selected.value(), area);
+        }
+        total_selected.merge(selected);
         total_intersecting = total_intersecting
             .checked_add(body.intersecting)
             .context("intersecting cell count overflow")?;
@@ -1205,6 +1217,9 @@ pub fn merge_partials(partials: &[Value], cancel: &AtomicBool) -> Result<Value> 
     }
 
     let selected_val = total_selected.value();
+    if selected_val > polygon_area * (1. + 1e-9) {
+        polygon_area = selected_val;
+    }
     let unmeasured = rasters
         .values()
         .any(|(measured, touched)| measured < touched);

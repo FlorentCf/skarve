@@ -2304,14 +2304,8 @@ fn compile_one_zone(
     let prepared = if spec.crs == grid.crs {
         std::borrow::Cow::Borrowed(&zone.geometry)
     } else {
-        crate::geometry::prepare_geometry(
-            &zone.geometry,
-            &spec.crs,
-            &grid.crs,
-            spec.reproject,
-            cancel,
-        )?
-        .0
+        crate::geometry::prepare_geometry(&zone.geometry, &spec.crs, grid, spec.reproject, cancel)?
+            .0
     };
     let plan = coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?;
     let temporary = plan.bytes();
