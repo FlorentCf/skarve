@@ -20,7 +20,7 @@ import xarray as xr
 from xarray.backends import BackendArray
 from xarray.core import indexing
 
-from skarve import EngineError, reader, zonal_stats
+from skarve import Engine, EngineError, reader, zonal_stats
 
 WIDTH, HEIGHT = 330, 270
 CRS = "EPSG:32631"
@@ -119,6 +119,19 @@ def test_files_of_other_formats(tmp_path, values):
     with rasterio.MemoryFile(files[3].read_bytes()) as memory, memory.open() as dataset:
         assert np.array_equal(statistics(dataset), expected)
     assert np.array_equal(statistics(f"GTIFF_DIR:1:{tmp_path / 'plain.tif'}"), expected)
+
+
+def test_compressions_that_only_rasterio_has(tmp_path, values, monkeypatch):
+    """GDAL from Homebrew, for example, is built without LERC."""
+    expected = of_array(values)
+    path = write(tmp_path / "plain.tif", "GTiff", values)
+
+    def infuse(engine, source):
+        raise EngineError("cannot open supported GeoTIFF source: GDAL method 'GDALOpenEx' returned a NULL pointer. "
+                          "Error msg: 'plain.tif: Cannot open TIFF file due to missing codec LERC.'")
+
+    monkeypatch.setattr(Engine, "infuse", infuse)
+    assert np.array_equal(statistics(path), expected)
 
 
 @pytest.mark.parametrize("kind", ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64"])

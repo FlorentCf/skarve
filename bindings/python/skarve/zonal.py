@@ -44,7 +44,12 @@ HTTP = {
 }
 HTTP_SKV = {"max_requests": 65536, "max_download_bytes": 768 << 20, "max_concurrency": 8}
 # What the engine says about rasters that it cannot read, but rasterio perhaps can.
-OTHER_RASTERS = ("not a TIFF file", "needs a build of Skarve with GDAL", "unsupported source transport")
+OTHER_RASTERS = (
+    "not a TIFF file",
+    "needs a build of Skarve with GDAL",
+    "missing codec",
+    "unsupported source transport",
+)
 
 
 def zonal_stats(
