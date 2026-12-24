@@ -640,7 +640,39 @@ def _wkb_array(items):
 
 
 def _query(engine, request, zones):
-    """Returns the table in Arrow structures, and what the engine says about it."""
+    """Returns the table in Arrow structures, and what the engine says about it. Ctrl-C stops it."""
+    if threading.current_thread() is not threading.main_thread():
+        return _ask(engine, request, zones)
+    answers, is_answered = [], threading.Lock()
+
+    def work():
+        # What the engine uses belongs to this thread, which may outlive an interrupted call.
+        try:
+            answers.append(_ask(engine, request, zones))
+        except BaseException as error:
+            answers.append(error)
+        is_answered.release()
+
+    is_answered.acquire()
+    threading.Thread(target=work, name="skarve", daemon=True).start()
+    try:
+        # Not Thread.join(): up to Python 3.12, an interrupt makes it take the thread for finished.
+        while not answers:
+            is_answered.acquire(timeout=0.1)
+    except BaseException:
+        while not answers:
+            with contextlib.suppress(KeyboardInterrupt):
+                engine.cancel()
+                is_answered.acquire(timeout=0.02)
+        if isinstance(answers[0], tuple):
+            _release_arrow_pair(*answers[0][0])
+        raise
+    if isinstance(answers[0], BaseException):
+        raise answers[0]
+    return answers[0]
+
+
+def _ask(engine, request, zones):
     given, held = (None, None), None
     if zones.wkb is None:
         request["zones"] = zones.geojson
@@ -663,7 +695,7 @@ def _query(engine, request, zones):
                 if not engine._handle:
                     raise EngineError("engine is closed")
                 handle = engine._handle
-            pointer = _run(engine, lambda: function(handle, encoded, *pointers))
+            pointer = function(handle, encoded, *pointers)
             if not pointer:
                 raise EngineError("native returned null")
             try:
@@ -679,26 +711,6 @@ def _query(engine, request, zones):
     if not response["ok"]:
         raise EngineError(response["error"])
     return table, response["result"]
-
-
-def _run(engine, call):
-    """Run a native call so that Ctrl-C stops it."""
-    if threading.current_thread() is not threading.main_thread():
-        return call()
-    result = []
-    worker = threading.Thread(target=lambda: result.append(call()), name="skarve", daemon=True)
-    worker.start()
-    try:
-        while worker.is_alive():
-            worker.join(0.1)
-    except BaseException:
-        # Until it has stopped, the engine uses memory that belongs to this query.
-        while worker.is_alive():
-            with contextlib.suppress(KeyboardInterrupt):
-                engine.cancel()
-                worker.join(0.02)
-        raise
-    return result[0]
 
 
 # Results
