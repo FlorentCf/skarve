@@ -23,7 +23,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ops::RangeInclusive,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(test)]
@@ -294,10 +297,15 @@ fn common_tile(grid: &Grid, rasters: &[Placed]) -> [usize; 2] {
             None => found.push((tile, bands)),
         }
     }
-    if let (true, [(tile, _)]) = (all_have, &found[..]) {
+    let pixels = |[width, height]: [usize; 2]| width.min(grid.width) * height.min(grid.height);
+    let is_unscaled = rasters
+        .iter()
+        .all(|placed| placed.fits.iter().all(|fit| fit.factor == [1; 2]));
+    if let (true, [(tile, _)]) = (all_have, &found[..])
+        && (is_unscaled || pixels(*tile) <= *TILE_PIXELS.end())
+    {
         return *tile;
     }
-    let pixels = |[width, height]: [usize; 2]| width.min(grid.width) * height.min(grid.height);
     found.retain(|(tile, _)| TILE_PIXELS.contains(&pixels(*tile)));
     // The first one, if several have the same number of bands.
     let best = found
@@ -372,11 +380,62 @@ impl WindowSource for StackSource {
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        self.for_each(|raster| raster.begin_verified_query(renew))
+        let started: Vec<AtomicBool> = (0..self.members.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let failure = Mutex::new(None);
+        let start = |i: usize| {
+            match self.members[i].raster.begin_verified_query(renew) {
+                Ok(()) => started[i].store(true, Ordering::Release),
+                Err(error) => {
+                    failure
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_or_insert(error);
+                }
+            }
+            Ok(())
+        };
+        if self.requests < 2 {
+            for i in 0..self.members.len() {
+                start(i)?;
+                if failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_some()
+                {
+                    break;
+                }
+            }
+        } else {
+            let never = AtomicBool::new(false);
+            at_once(&self.waiting, self.members.len(), &never, |i, _| start(i))?;
+        }
+        if let Some(error) = failure.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            for (member, did_start) in self.members.iter().zip(&started) {
+                if did_start.load(Ordering::Acquire) {
+                    let _ = member.raster.end_verified_query();
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        self.for_each(WindowSource::end_verified_query)
+        // The query ends for every member, even if one of them has changed.
+        let failure = Mutex::new(None);
+        self.for_each(|raster| {
+            if let Err(error) = raster.end_verified_query() {
+                failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_or_insert(error);
+            }
+            Ok(())
+        })?;
+        let failure = failure.into_inner().unwrap_or_else(PoisonError::into_inner);
+        failure.map_or(Ok(()), Err)
     }
 
     fn verify_window(

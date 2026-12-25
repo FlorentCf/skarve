@@ -157,6 +157,14 @@ struct Piece {
 }
 
 impl Piece {
+    /// A piece with `count` missing items and no bytes.
+    fn empty(count: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            ends: vec![0; count],
+        }
+    }
+
     /// Add an item, given a function that writes it. It is missing if that writes nothing.
     fn push(&mut self, write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<()> {
         write(&mut self.bytes)?;
@@ -427,7 +435,8 @@ fn read_as(
     cancel: &AtomicBool,
 ) -> Result<Features> {
     if wanted.path == "-" {
-        let bytes = read_whole(&mut io::stdin().lock())?;
+        let bytes = read_whole(&mut io::stdin().lock(), MAX_FILE_BYTES, cancel)?;
+        check_size(bytes.len() as u64)?;
         return read_input("geojson", Input::Bytes(bytes), wanted, threads, cancel);
     }
     let path = path_of(wanted.path);
@@ -464,11 +473,14 @@ fn read_place(
                 "gz" => &inner.to_string_lossy().to_ascii_lowercase(),
                 _ => return read_input(suffix, input, wanted, threads, cancel),
             };
+            check_size(input.len())?;
+            check_cancel(cancel)?;
             let packed = input.into_bytes()?;
-            let most = zip::FREE_BYTES.max(zip::MOST_GROWTH * packed.len() as u64);
-            let mut bytes = Vec::new();
-            let mut unpacked = MultiGzDecoder::new(&packed[..]).take(most + 1);
-            unpacked.read_to_end(&mut bytes)?;
+            let most = zip::FREE_BYTES
+                .max(zip::MOST_GROWTH.saturating_mul(packed.len() as u64))
+                .min(MAX_FILE_BYTES);
+            let mut decoder = MultiGzDecoder::new(&packed[..]);
+            let bytes = read_whole(&mut decoder, most, cancel)?;
             ensure!(
                 bytes.len() as u64 <= most,
                 "it has more than {most} bytes, which is too many for the {} that they are packed in",
@@ -497,6 +509,8 @@ fn read_input(
             check_layer(wanted.layer, &[])?;
             let names = wanted.include.names(|| Ok(Vec::new()))?;
             check_columns(&names, |_| false, Vec::new)?;
+            check_size(input.len())?;
+            check_cancel(cancel)?;
             let bytes = input.into_bytes()?;
             let mut part = Part::new(0);
             let copy = |_, out: &mut Vec<u8>| Ok(out.extend(&bytes));
@@ -511,6 +525,7 @@ fn read_input(
         refusal("GeoJSON has no layers, so `layer` cannot choose one")
     );
     check_size(input.len())?;
+    check_cancel(cancel)?;
     let text = String::from_utf8(input.into_bytes()?);
     let text = text.ok().context("it is not text in UTF-8")?;
     geojson::read(&text, wanted, threads, cancel)
@@ -534,10 +549,27 @@ fn check_size(bytes: u64) -> Result<()> {
     Ok(())
 }
 
-fn read_whole(input: &mut dyn Read) -> Result<Vec<u8>> {
+fn read_whole(input: &mut dyn Read, max_bytes: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    const CHUNK: usize = 1 << 20;
+    let limit = max_bytes.saturating_add(1);
     let mut bytes = Vec::new();
-    input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    check_size(bytes.len() as u64)?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut remaining = limit;
+    while remaining > 0 {
+        check_cancel(cancel)?;
+        let want = remaining.min(CHUNK as u64) as usize;
+        let mut chunk_read = 0;
+        while chunk_read < want {
+            let take = (want - chunk_read).min(buf.len());
+            let read = input.read(&mut buf[..take])?;
+            if read == 0 {
+                return Ok(bytes);
+            }
+            bytes.extend_from_slice(&buf[..read]);
+            chunk_read += read;
+        }
+        remaining -= chunk_read as u64;
+    }
     Ok(bytes)
 }
 

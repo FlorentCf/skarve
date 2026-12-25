@@ -46,16 +46,48 @@ fn write_coordinates(
 ) -> Result<()> {
     let positions = |reader: &mut WkbReader<'_>, out: &mut Vec<u8>| {
         let count = reader.count(header.little, header.dimensions * 8)?;
-        write_list(count, out, |out| write_position(reader, header, out))
+        write_list(count, out, |out| {
+            write_position(reader, header, false, out)?;
+            Ok(())
+        })
     };
     match header.kind {
-        1 => write_position(reader, header, out),
+        1 => {
+            write_position(reader, header, false, out)?;
+            Ok(())
+        }
         2 => positions(reader, out),
         3 => {
             let count = reader.count(header.little, 4)?;
             write_list(count, out, |out| positions(reader, out))
         }
-        4..=6 => {
+        4 => {
+            // In WKB, empty points inside a MultiPoint are stored as (NaN, NaN), which GeoJSON
+            // omits from the coordinate list rather than emitting `[[]]`.
+            let count = reader.count(header.little, 5)?;
+            out.push(b'[');
+            let mut wrote = false;
+            for _ in 0..count {
+                let member = reader.header()?;
+                ensure!(
+                    member.kind == 1,
+                    "a WKB MultiPoint cannot contain a {}",
+                    wkb_name(member.kind)
+                );
+                let before = out.len();
+                if wrote {
+                    out.push(b',');
+                }
+                if write_position(reader, &member, true, out)? {
+                    wrote = true;
+                } else {
+                    out.truncate(before);
+                }
+            }
+            out.push(b']');
+            Ok(())
+        }
+        5..=6 => {
             let count = reader.count(header.little, 5)?;
             write_list(count, out, |out| {
                 let member = reader.header()?;
@@ -71,7 +103,12 @@ fn write_coordinates(
     }
 }
 
-fn write_position(reader: &mut WkbReader<'_>, header: &WkbHeader, out: &mut Vec<u8>) -> Result<()> {
+fn write_position(
+    reader: &mut WkbReader<'_>,
+    header: &WkbHeader,
+    in_multipoint: bool,
+    out: &mut Vec<u8>,
+) -> Result<bool> {
     let mut point = [0.; 4];
     for value in &mut point[..header.dimensions] {
         *value = reader.double(header.little)?;
@@ -79,8 +116,11 @@ fn write_position(reader: &mut WkbReader<'_>, header: &WkbHeader, out: &mut Vec<
     let [x, y, height, _] = point;
     if header.kind == 1 && x.is_nan() && y.is_nan() {
         // This is how a point without a place is stored.
+        if in_multipoint {
+            return Ok(false);
+        }
         out.extend(b"[]");
-        return Ok(());
+        return Ok(true);
     }
     ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
     write!(out, "[{},{}", number(x), number(y))?;
@@ -88,7 +128,7 @@ fn write_position(reader: &mut WkbReader<'_>, header: &WkbHeader, out: &mut Vec<
         write!(out, ",{}", number(height))?;
     }
     out.push(b']');
-    Ok(())
+    Ok(true)
 }
 
 /// Append a geometry in GeoJSON to `out` as WKB, with its heights. Fails if it has a fault, and also

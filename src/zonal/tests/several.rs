@@ -525,3 +525,66 @@ fn messages_say_which_raster_they_are_about() {
     let message = failure(&[("a", &values)], Weights::Other(values.clone(), 1));
     assert_eq!(message, "there is no band 2; the weights raster has 1 band");
 }
+
+#[test]
+fn invalid_zone_faults_merge_across_rasters_without_dropping_or_double_counting() {
+    let cancel = AtomicBool::new(false);
+    // Two rasters in different UTM zones: Zone 0 is outside UTM 31N (lon ~ -120 deg),
+    // Zone 1 is outside UTM 18N (lon ~ +120 deg), Zone 2 is a valid zone in Europe, and
+    // Zone 3 is a self-intersecting bowtie (invalid in both rasters).
+    let utm31 = Grid {
+        width: 4,
+        height: 4,
+        transform: [500_000., 100., 0., 5_000_000., 0., -100.],
+        crs: "EPSG:32631".into(),
+    };
+    let utm18 = Grid {
+        width: 4,
+        height: 4,
+        transform: [500_000., 100., 0., 4_500_000., 0., -100.],
+        crs: "EPSG:32618".into(),
+    };
+    let r1 = Arc::new(Source::new(utm31, &[RawScalarType::Int16], Some((4, 4))).fill(|_, _| 1.));
+    let r2 = Arc::new(Source::new(utm18, &[RawScalarType::Int16], Some((4, 4))).fill(|_, _| 2.));
+    // Self-intersecting bowtie + valid square in EPSG:4326.
+    let bowtie = json!({
+        "type": "Polygon",
+        "coordinates": [[[3.0, 45.0], [3.1, 45.1], [3.1, 45.0], [3.0, 45.1], [3.0, 45.0]]]
+    });
+    let zones = vec![bowtie, square(3.0, 45.0, 0.01)];
+    let mut q = queries(
+        vec![chosen(&r1, &[0]), chosen(&r2, &[0])],
+        Weights::None,
+        &zones,
+        &["mean"],
+        &cancel,
+    );
+    q.crs = Some("EPSG:4326");
+    q.reproject = true;
+    q.invalid = Invalid::Null;
+    let tables = q.run().unwrap();
+    // Same invalid zone in both rasters must not be double-counted.
+    assert_eq!(tables.invalid, 1);
+    assert_eq!(tables.faults.len(), 1);
+    assert_eq!(tables.faults[0].0, 0);
+
+    // Disjoint invalid zones across two rasters: Zone 0 sits inside Raster B (2e9 px away from
+    // Raster A, exceeding MAX_PIXEL_COORDINATE = 1e9), while Zone 1 sits inside Raster A (2e9 px
+    // away from Raster B). Both faults must be preserved and distinct invalid count must be 2.
+    let far = 2e9;
+    let r_a = plain([4, 4], [0., 4.], 1., |_| 1.);
+    let r_b = plain([4, 4], [far, 4.], 1., |_| 2.);
+    let zones_disjoint = vec![square(far + 1., 1., 1.), square(1., 1., 1.)];
+    let mut q2 = queries(
+        vec![chosen(&r_a, &[0]), chosen(&r_b, &[0])],
+        Weights::None,
+        &zones_disjoint,
+        &["mean"],
+        &cancel,
+    );
+    q2.invalid = Invalid::Null;
+    let tables2 = q2.run().unwrap();
+    assert_eq!(tables2.invalid, 2, "faults: {:?}", tables2.faults);
+    let fault_zones: Vec<usize> = tables2.faults.iter().map(|(z, _)| *z).collect();
+    assert_eq!(fault_zones, [0, 1]);
+}

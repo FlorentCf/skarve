@@ -206,3 +206,134 @@ fn only_the_rasters_with_the_wanted_bands_are_read() {
         assert_eq!(reads(), expected);
     }
 }
+
+#[test]
+fn giant_scaled_tiles_are_capped_and_verified_queries_clean_up() {
+    // A 256x256 tile scaled by 16x16 = 4096x4096 = 16M pixels (> TILE_PIXELS max 1M) must fall
+    // back to TILE_EDGE instead of allocating a giant tile.
+    let raster = Arc::new(Image::with_bands(
+        [0, 0, 512, 512],
+        Access::Tiles([256, 256], false),
+        1,
+    )) as Arc<SharedSource>;
+    let grid = Grid {
+        width: 8192,
+        height: 8192,
+        ..raster.metadata().grid.clone()
+    };
+    let placed = Placed {
+        raster,
+        fits: vec![Fit {
+            first: [0, 0],
+            factor: [16, 16],
+        }],
+        takes_nodata: true,
+    };
+    assert_eq!(
+        StackSource::on_grid(grid, vec![placed]).unwrap().tile,
+        [TILE_EDGE; 2]
+    );
+
+    // Wrapper around Image that tracks verified-query open/close state and simulates mid-query
+    // source changes without relying on private fields of mosaic_source::tests::Log.
+    struct ToggleSource {
+        inner: Image,
+        changed: Arc<AtomicBool>,
+        verified: Arc<AtomicBool>,
+    }
+    impl WindowSource for ToggleSource {
+        fn metadata(&self) -> &RasterMetadata {
+            self.inner.metadata()
+        }
+        fn raw_metadata(&self) -> Option<&RawRasterMetadata> {
+            self.inner.raw_metadata()
+        }
+        fn verify_immutable(&self) -> Result<()> {
+            ensure!(!self.changed.load(Ordering::Relaxed), "changed");
+            Ok(())
+        }
+        fn begin_verified_query(&self, _renew: bool) -> Result<()> {
+            self.verify_immutable()?;
+            ensure!(
+                !self.verified.swap(true, Ordering::AcqRel),
+                "already verified"
+            );
+            Ok(())
+        }
+        fn end_verified_query(&self) -> Result<()> {
+            ensure!(self.verified.swap(false, Ordering::AcqRel), "not verified");
+            self.verify_immutable()
+        }
+        fn native_tile_grid(&self) -> Option<(usize, usize)> {
+            self.inner.native_tile_grid()
+        }
+        fn scan_native_tile(
+            &self,
+            tile_y: usize,
+            tile_x: usize,
+            wanted: Wanted<'_>,
+            nodata: &[f64],
+            max_bytes: usize,
+            cancel: &AtomicBool,
+            visitor: Visitor<'_>,
+        ) -> Result<Option<ReadMetrics>> {
+            self.inner
+                .scan_native_tile(tile_y, tile_x, wanted, nodata, max_bytes, cancel, visitor)
+        }
+        fn read_selected_window_cancellable(
+            &self,
+            x: usize,
+            y: usize,
+            width: usize,
+            height: usize,
+            bands: &[usize],
+            max_bytes: usize,
+            cancel: &AtomicBool,
+        ) -> Result<(Raster, ReadMetrics)> {
+            self.inner
+                .read_selected_window_cancellable(x, y, width, height, bands, max_bytes, cancel)
+        }
+    }
+    let make = || {
+        let changed = Arc::new(AtomicBool::new(false));
+        let verified = Arc::new(AtomicBool::new(false));
+        let src: Box<SharedSource> = Box::new(ToggleSource {
+            inner: Image::new([0, 0, 8, 8], TILES),
+            changed: Arc::clone(&changed),
+            verified: Arc::clone(&verified),
+        });
+        (src, changed, verified)
+    };
+    let (a, changed_a, verified_a) = make();
+    let (b, changed_b, verified_b) = make();
+    let stack = StackSource::new(vec![a, b]).unwrap();
+
+    // If member 0 fails end_verified_query, member 1 must still have end_verified_query called so
+    // it is not left poisoned for the next verified query.
+    stack.begin_verified_query(false).unwrap();
+    stack
+        .visit_native_tile(0, 0, &[0, 1], BYTES, &LIVE, &mut |_: &[_]| Ok(()))
+        .unwrap();
+    assert!(verified_a.load(Ordering::Acquire) && verified_b.load(Ordering::Acquire));
+    changed_a.store(true, Ordering::Relaxed);
+    assert!(stack.end_verified_query().is_err());
+    assert!(!verified_a.load(Ordering::Acquire) && !verified_b.load(Ordering::Acquire));
+
+    // Resetting member 0 makes the stack reusable.
+    changed_a.store(false, Ordering::Relaxed);
+    stack.begin_verified_query(true).unwrap();
+    stack.end_verified_query().unwrap();
+
+    // If member 1 fails begin_verified_query (changed before start), member 0 must be rolled back.
+    stack
+        .visit_native_tile(0, 0, &[0, 1], BYTES, &LIVE, &mut |_: &[_]| Ok(()))
+        .unwrap();
+    changed_b.store(true, Ordering::Relaxed);
+    assert!(stack.begin_verified_query(false).is_err());
+    assert!(!verified_a.load(Ordering::Acquire) && !verified_b.load(Ordering::Acquire));
+
+    // Once member 1 is clean again, starting a verified query succeeds cleanly.
+    changed_b.store(false, Ordering::Relaxed);
+    stack.begin_verified_query(false).unwrap();
+    stack.end_verified_query().unwrap();
+}

@@ -10,11 +10,14 @@ use super::{Column, Invalid, Limits, NAMED_FAULTS, Query, Statistic, Weighting, 
 use crate::{
     alignment::{Fit, common_grid},
     projection::{is_same, title},
-    source::SharedSource,
+    source::{MAX_BANDS, SharedSource},
     stack_source::{Placed, StackSource},
 };
 use anyhow::{Context, Result, ensure};
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Most rasters that are measured together.
 const MOST_TOGETHER: usize = 1024;
@@ -151,6 +154,7 @@ impl Queries<'_> {
             invalid: 0,
             faults: Vec::new(),
         };
+        let mut faults: BTreeMap<usize, String> = BTreeMap::new();
         for part in &plan.parts {
             let statistics = part.statistics.iter().map(|&i| self.statistics[i]);
             let query = Query {
@@ -180,10 +184,12 @@ impl Queries<'_> {
                 all.touching[raster] = table.touching;
             }
             all.empty = table.empty;
-            if table.invalid > all.invalid {
-                (all.invalid, all.faults) = (table.invalid, table.faults);
+            for (zone, fault) in table.faults {
+                faults.entry(zone).or_insert(fault);
             }
+            all.invalid = all.invalid.max(table.invalid).max(faults.len());
         }
+        all.faults = faults.into_iter().take(NAMED_FAULTS).collect();
         debug_assert!(all.faults.len() <= NAMED_FAULTS);
         // The columns of classes keep their order.
         (all.columns).sort_by_key(|column| [column.raster, column.band, column.statistic]);
@@ -207,21 +213,31 @@ impl Queries<'_> {
     /// Divide the rasters into those that are measured together. They have exactly the same grid, so
     /// that the results for a raster do not depend on the others.
     fn groups(&self) -> Vec<Vec<usize>> {
-        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let weights_bands = match &self.weights {
+            Weights::Other(weights, _) => weights.metadata().bands.len(),
+            _ => 0,
+        };
+        let band_limit = MAX_BANDS.saturating_sub(weights_bands);
+        let mut groups: Vec<(Vec<usize>, usize)> = Vec::new();
         for (i, own) in self.rasters.iter().enumerate() {
-            let grid = &own.raster.metadata().grid;
-            let has_same = |group: &&mut Vec<usize>| {
+            let meta = own.raster.metadata();
+            let own_bands = meta.bands.len();
+            let has_same = |(group, bands): &&mut (Vec<usize>, usize)| {
                 group.len() < MOST_TOGETHER
-                    && self.rasters[group[0]].raster.metadata().grid == *grid
+                    && bands.saturating_add(own_bands) <= band_limit
+                    && self.rasters[group[0]].raster.metadata().grid == meta.grid
             };
             // A query has the same weights for all of its bands.
             let can_join = !matches!(self.weights, Weights::Own(_));
             match groups.iter_mut().find(|group| can_join && has_same(group)) {
-                Some(group) => group.push(i),
-                None => groups.push(vec![i]),
+                Some((group, bands)) => {
+                    group.push(i);
+                    *bands += own_bands;
+                }
+                None => groups.push((vec![i], own_bands)),
             }
         }
-        groups
+        groups.into_iter().map(|(group, _)| group).collect()
     }
 
     /// The queries for some rasters with the same grid.

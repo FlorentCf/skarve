@@ -935,3 +935,133 @@ mod with_gdal {
         }
     }
 }
+
+#[test]
+fn geojson_crs_conflicts_cancellation_and_wkb_edge_cases() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let square = json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]});
+    let wanted_all = Wanted {
+        path: "",
+        layer: None,
+        include: &Include::Everything,
+        form: Form::Short,
+    };
+
+    // Conflicting CRS declarations across GeoJSONSeq lines fail closed.
+    let conflict = format!(
+        "{}\n{}",
+        json!({"type": "Feature", "crs": {"type": "name", "properties": {"name": "EPSG:4326"}}, "geometry": square, "properties": {"a": 1}}),
+        json!({"type": "Feature", "crs": {"type": "name", "properties": {"name": "EPSG:3857"}}, "geometry": square, "properties": {"a": 2}}),
+    );
+    let err = geojson::read(&conflict, &wanted_all, 2, &CANCEL).unwrap_err();
+    assert!(
+        err.to_string().contains("different CRS"),
+        "unexpected error: {err:#}"
+    );
+
+    // Identical CRS across lines succeeds, and non-EPSG authority codes keep their authority.
+    let esri = json!({
+        "type": "FeatureCollection",
+        "crs": {"type": "ESRI", "properties": {"code": 102003}},
+        "features": [{"type": "Feature", "geometry": square, "properties": {"k": 7}}]
+    })
+    .to_string();
+    let found = geojson::read(&esri, &wanted_all, 2, &CANCEL).unwrap();
+    assert_eq!(found.crs.as_deref(), Some("ESRI:102003"));
+
+    // A stray backslash outside a JSON string must not break NaN replacement or string state.
+    let bogus = r#"{"type":"Feature",\"geometry":null,"properties":{"x":NaN}}"#;
+    assert!(geojson::read(bogus, &wanted_all, 1, &CANCEL).is_err());
+
+    // Pre-cancelled flag stops GeoJSON parsing immediately.
+    let stop = AtomicBool::new(true);
+    assert!(geojson::read(&esri, &wanted_all, 2, &stop).is_err());
+
+    // Single-pass Include::Everything across > PIECE features preserves first-seen column order,
+    // sparse columns appearing only in later pieces, and last-wins duplicate keys.
+    let mut lines = String::new();
+    for i in 0..(PIECE + 5) {
+        if i == 0 {
+            lines.push_str(&format!(
+                r#"{{"type":"Feature","geometry":{square},"properties":{{"a":1,"a":2,"b":"first"}}}}"#
+            ));
+        } else if i == PIECE + 2 {
+            lines.push_str(&format!(
+                r#"{{"type":"Feature","geometry":{square},"properties":{{"c":99,"a":{i}}}}}"#
+            ));
+        } else {
+            lines.push_str(&format!(
+                r#"{{"type":"Feature","geometry":{square},"properties":{{"a":{i}}}}}"#
+            ));
+        }
+        lines.push('\n');
+    }
+    let multi = geojson::read(&lines, &wanted_all, 2, &CANCEL).unwrap();
+    let col_names: Vec<&str> = multi.columns.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(col_names, vec!["a", "b", "c"]);
+    assert_eq!(multi.columns[0].1.get(0), Some("2"));
+    assert_eq!(multi.columns[1].1.get(0), Some("\"first\""));
+    assert_eq!(multi.columns[1].1.get(1), None);
+    assert_eq!(multi.columns[2].1.get(0), None);
+    assert_eq!(multi.columns[2].1.get(PIECE + 2), Some("99"));
+
+    // `.wkb` refuses `layer` and handles 0-byte empty files identically across Form modes.
+    let empty_wkb = dir.path().join("empty.wkb");
+    std::fs::write(&empty_wkb, []).unwrap();
+    let empty_path = empty_wkb.to_string_lossy().into_owned();
+    let with_layer = Wanted {
+        path: &empty_path,
+        layer: Some("layer0"),
+        include: &Include::Nothing,
+        form: Form::Short,
+    };
+    assert!(read(&with_layer, 1, &CANCEL).is_err());
+    for form in [Form::Short, Form::Wkb, Form::GeoJson] {
+        let w = Wanted {
+            path: &empty_path,
+            layer: None,
+            include: &Include::Nothing,
+            form,
+        };
+        let empty = read(&w, 1, &CANCEL).unwrap();
+        assert_eq!(empty.outlines.len(), 1);
+        assert!(empty.outlines.text(0).is_none());
+    }
+
+    // WKB MultiPoint containing POINT EMPTY (NaN, NaN) omits empty points instead of emitting `[[]]`.
+    let mut mp = Vec::new();
+    mp.push(1u8);
+    mp.extend(4u32.to_le_bytes()); // MultiPoint
+    mp.extend(2u32.to_le_bytes()); // 2 members
+    // Member 1: POINT EMPTY (NaN, NaN)
+    mp.push(1u8);
+    mp.extend(1u32.to_le_bytes());
+    mp.extend(f64::NAN.to_le_bytes());
+    mp.extend(f64::NAN.to_le_bytes());
+    // Member 2: POINT (1, 2)
+    mp.push(1u8);
+    mp.extend(1u32.to_le_bytes());
+    mp.extend(1.0_f64.to_le_bytes());
+    mp.extend(2.0_f64.to_le_bytes());
+    let mut out = Vec::new();
+    wkb::to_geojson(&mp, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text, r#"{"type":"MultiPoint","coordinates":[[1,2]]}"#);
+    assert!(serde_json::from_str::<Value>(&text).is_ok());
+
+    // WKB MultiPoint with only POINT EMPTY yields an empty coordinate array `[]`.
+    let mut mp_empty = Vec::new();
+    mp_empty.push(1u8);
+    mp_empty.extend(4u32.to_le_bytes());
+    mp_empty.extend(1u32.to_le_bytes());
+    mp_empty.push(1u8);
+    mp_empty.extend(1u32.to_le_bytes());
+    mp_empty.extend(f64::NAN.to_le_bytes());
+    mp_empty.extend(f64::NAN.to_le_bytes());
+    let mut out_empty = Vec::new();
+    wkb::to_geojson(&mp_empty, &mut out_empty).unwrap();
+    assert_eq!(
+        String::from_utf8(out_empty).unwrap(),
+        r#"{"type":"MultiPoint","coordinates":[]}"#
+    );
+}

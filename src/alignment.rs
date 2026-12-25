@@ -97,7 +97,8 @@ pub(crate) fn common_grid(raster: &Grid, weights: &Grid) -> Result<Common> {
     let turn = TURN / raster.transform[1];
     let touches = |axis: usize, begin: f64| {
         let end = begin + count[axis] * ratio[axis];
-        begin.max(0.) + TOLERANCE < end.min(size[axis])
+        let tolerance = TOLERANCE * ratio[axis].min(1.);
+        begin.max(0.) + tolerance < end.min(size[axis])
     };
     let is_turned = (row_end.1 - begin.1).abs() > TOLERANCE
         || (column_end.0 - begin.0).abs() > TOLERANCE
@@ -112,7 +113,14 @@ pub(crate) fn common_grid(raster: &Grid, weights: &Grid) -> Result<Common> {
     }
     let across = || divide(size[0], &columns, count[0], ratio[0]);
     let down = || divide(size[1], &[begin.1], count[1], ratio[1]);
-    let found = (!is_turned).then(|| across().zip(down())).flatten();
+    let found = (!is_turned)
+        .then(|| across().zip(down()))
+        .flatten()
+        .filter(|(across, down)| {
+            // Check skew in fine-grid pixels too: small fine rasters can hide sub-coarse rotation.
+            (row_end.1 - begin.1).abs() * down.parts as f64 <= TOLERANCE
+                && (column_end.0 - begin.0).abs() * across.parts as f64 <= TOLERANCE
+        });
     let Some((across, down)) = found else {
         let describe = |grid: &Grid| {
             let [x, across, a, y, b, down] = grid.transform;
@@ -154,10 +162,12 @@ struct Division {
 /// consist of whole parts. That has `count` pixels, which are `ratio` times as large, and begins at
 /// some places.
 fn divide(size: f64, begins: &[f64], count: f64, ratio: f64) -> Option<Division> {
-    let small = (1. / ratio).round();
     let several = (1..=MOST_PARTS).map(|n| n as f64);
-    let mut candidates: Vec<f64> = several.clone().chain(several.map(|n| n * small)).collect();
-    candidates.retain(|&parts| parts >= 1. && parts * size <= 1e7);
+    let mut candidates: Vec<f64> = several
+        .clone()
+        .chain(several.map(|n| (n / ratio).round()))
+        .collect();
+    candidates.retain(|&parts| parts.is_finite() && parts >= 1. && parts * size <= 1e7);
     candidates.sort_by(f64::total_cmp);
     candidates.dedup();
     candidates.into_iter().find_map(|parts| {
@@ -169,6 +179,9 @@ fn divide(size: f64, begins: &[f64], count: f64, ratio: f64) -> Option<Division>
             let edges = [(-begin / ratio).floor(), ((size - begin) / ratio).ceil()];
             let edges = edges.map(|edge| edge.clamp(0., count));
             let first = (parts * begin + edges[0] * drift).round();
+            if !first.is_finite() || first.abs() > 1e15 {
+                return None;
+            }
             let off = |edge: f64| (parts * begin + edge * drift - first).abs();
             edges
                 .into_iter()
@@ -371,5 +384,46 @@ mod tests {
             let other = square([100, 80], x, 9000., 10.);
             assert_eq!(found(&raster, &other), ([1, 1], Vec::new()));
         }
+    }
+
+    #[test]
+    fn fine_weights_inside_coarse_raster_and_rational_ratios() {
+        // 1000 m climate raster + 30 m Copernicus/Landsat weights (gcd = 10 m, ratio = 3/100).
+        let coarse = square([100, 80], 0., 80_000., 1000.);
+        let dem30 = square([1000, 1000], 0., 80_000., 30.);
+        assert_eq!(
+            found(&coarse, &dem30),
+            ([100, 100], vec![fit([0, 0], [3, 3])])
+        );
+        // Symmetric: 30 m raster + 1000 m weights.
+        assert_eq!(
+            found(&dem30, &coarse),
+            ([3, 3], vec![fit([0, 0], [100, 100])])
+        );
+        // 1000 m raster + 15 m weights (gcd = 5 m, ratio = 3/200).
+        let pan15 = square([1000, 1000], 0., 80_000., 15.);
+        assert_eq!(
+            found(&coarse, &pan15),
+            ([200, 200], vec![fit([0, 0], [3, 3])])
+        );
+
+        // Single 30" (1/120 deg = 0.00833 deg < 0.01 coarse pixel) weight pixel inside a 1 deg grid.
+        let deg = grid([10, 10], [0., 1., 0., 10., 0., -1.], "EPSG:4326");
+        let fine = grid([1, 1], [4., 1. / 120., 0., 6., 0., -1. / 120.], "EPSG:4326");
+        assert_eq!(
+            found(&deg, &fine),
+            ([120, 120], vec![fit([480, 480], [1, 1])])
+        );
+
+        // Slightly rotated fine weights (0.5 deg over 1 km = 8.7 m = 0.87 fine pixels off-grid,
+        // even though it is only 0.0087 coarse pixels) must be refused.
+        let angle = 0.5_f64.to_radians();
+        let (c, s) = (angle.cos(), angle.sin());
+        let rotated_fine = grid(
+            [100, 100],
+            [1000., 10. * c, 10. * s, 79_000., 10. * s, -10. * c],
+            "EPSG:32632",
+        );
+        assert!(common_grid(&coarse, &rotated_fine).is_err());
     }
 }
