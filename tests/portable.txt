@@ -4,6 +4,7 @@ tests/test_columnar_output.py
 tests/test_exact_quantiles.py
 tests/test_forked_processes.py
 tests/test_longitudes.py
+tests/test_many_rasters.py
 tests/test_memory_lifetime.py
 tests/test_nodata.py
 tests/test_package_wheel.py

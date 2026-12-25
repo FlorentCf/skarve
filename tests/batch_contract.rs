@@ -472,7 +472,7 @@ fn large_zone_cleave_unweighted_quantiles_match_zonal_stats_exact() {
     let ref_tbl = session
         .zonal_stats(
             json!({
-                "source": "r",
+                "rasters": [{"source": "r"}],
                 "crs": "EPSG:32631",
                 "statistics": ["sum", "mean", "median", "p10", "p25", "p75", "p90"],
                 "zones": [large_zone, small_zone, empty_zone],

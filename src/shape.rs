@@ -6,8 +6,9 @@
 use crate::model::{Grid, MAX_VERTICES, Sum, check_cancel};
 use anyhow::{Context, Result, bail, ensure};
 use geo::Coord;
-use serde_json::{Value, json};
-use std::sync::atomic::AtomicBool;
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
+use std::{borrow::Cow, sync::atomic::AtomicBool};
 
 /// Farthest a corner may lie from the first pixel, in pixels.
 const MAX_PIXEL_COORDINATE: f64 = 1e9;
@@ -244,6 +245,111 @@ impl Shape {
         }
     }
 
+    /// Read GeoJSON that was not parsed yet. This is several times as fast as `from_value`.
+    pub fn read_text(&mut self, text: &RawValue, cancel: &AtomicBool) -> Result<()> {
+        self.clear();
+        let mut part = 0;
+        self.add_text(text, &mut part, 0, cancel)
+    }
+
+    fn add_text(
+        &mut self,
+        text: &RawValue,
+        part: &mut u32,
+        depth: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Geometry<'a> {
+            #[serde(borrow, default, rename = "type")]
+            kind: Cow<'a, str>,
+            #[serde(borrow, default)]
+            coordinates: Option<&'a RawValue>,
+            #[serde(borrow, default)]
+            geometries: Option<Vec<&'a RawValue>>,
+        }
+        ensure!(text.get().starts_with('{'), "{}", unsupported(""));
+        let geometry: Geometry<'_> = serde_json::from_str(text.get())?;
+        let mut numbers = Numbers::new(geometry.coordinates.map_or("", RawValue::get));
+        match &*geometry.kind {
+            "Polygon" => self.add_text_polygon(&mut numbers, part, cancel),
+            "MultiPolygon" => {
+                numbers.begin("multipolygon coordinates must be array")?;
+                while numbers.has_more() {
+                    self.add_text_polygon(&mut numbers, part, cancel)?;
+                }
+                Ok(())
+            }
+            "GeometryCollection" => {
+                ensure!(
+                    depth < MAX_COLLECTION_DEPTH,
+                    "too many nested geometry collections"
+                );
+                let members = geometry
+                    .geometries
+                    .context("the geometries of a collection must be an array")?;
+                for member in members {
+                    self.add_text(member, part, depth + 1, cancel)?;
+                }
+                Ok(())
+            }
+            // Points and lines in a collection do not add to its area.
+            "Point" | "MultiPoint" | "LineString" | "MultiLineString" if depth > 0 => Ok(()),
+            // WKB in an object.
+            "WKB" if depth == 0 => {
+                *self = Self::from_value(&serde_json::from_str(text.get())?, cancel)?;
+                Ok(())
+            }
+            name => bail!("{}", unsupported(name)),
+        }
+    }
+
+    fn add_text_polygon(
+        &mut self,
+        numbers: &mut Numbers<'_>,
+        part: &mut u32,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        numbers.begin("polygon coordinates must be array")?;
+        let mut is_hole = false;
+        while numbers.has_more() {
+            check_cancel(cancel)?;
+            numbers.begin("ring must be array")?;
+            let start = self.points.len();
+            while numbers.has_more() {
+                numbers.begin("coordinate must be array")?;
+                let mut position = [0.; 2];
+                let mut count = 0;
+                while numbers.has_more() {
+                    match position.get_mut(count) {
+                        Some(number) => *number = numbers.next()?,
+                        // Heights and measures do not change the area on the map.
+                        None => numbers.skip()?,
+                    }
+                    count += 1;
+                }
+                ensure!(
+                    (2..=4).contains(&count),
+                    "a coordinate must have 2 to 4 numbers"
+                );
+                if self.points.len() == self.points.capacity() {
+                    self.reserve(1)?;
+                }
+                let [x, y] = position;
+                self.points.push(Coord { x, y });
+            }
+            ensure!(
+                self.points.len() - start >= 4,
+                "closed ring requires >=4 coordinates"
+            );
+            self.reserve(0)?;
+            self.finish_ring(start, *part, is_hole)?;
+            is_hole = true;
+        }
+        *part += 1;
+        Ok(())
+    }
+
     fn add_geojson_polygon(
         &mut self,
         polygon: &Value,
@@ -441,7 +547,14 @@ impl Shape {
 
     /// The zone as a little-endian WKB `MultiPolygon`.
     pub fn to_wkb(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(9 + self.points.len() * 16 + self.rings.len() * 13);
+        let mut out = Vec::new();
+        self.write_wkb(&mut out);
+        out
+    }
+
+    /// Append the zone to `out` as a little-endian WKB `MultiPolygon`.
+    pub fn write_wkb(&self, out: &mut Vec<u8>) {
+        out.reserve(9 + self.points.len() * 16 + self.rings.len() * 13);
         out.push(1);
         out.extend(6_u32.to_le_bytes());
         let count_at = out.len();
@@ -468,7 +581,6 @@ impl Shape {
             first += rings;
         }
         out[count_at..count_at + 4].copy_from_slice(&parts.to_le_bytes());
-        out
     }
 
     /// Write the zone to `out` in pixels of `grid`: columns to the right, rows down.
@@ -603,6 +715,72 @@ fn wkb_name(kind: u32) -> &'static str {
         16 => "TIN",
         17 => "Triangle",
         _ => "an unknown WKB type",
+    }
+}
+
+/// Reads the numbers in lists of lists. Their text has to be valid JSON.
+struct Numbers<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Numbers<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, at: 0 }
+    }
+
+    /// The next character that is not a space, or 0 at the end.
+    fn peek(&mut self) -> u8 {
+        let rest = &self.text.as_bytes()[self.at..];
+        let next = rest.iter().position(|c| !c.is_ascii_whitespace());
+        self.at += next.unwrap_or(rest.len());
+        next.map_or(0, |at| rest[at])
+    }
+
+    /// Go into a list. Fails with `problem` if there is something else.
+    fn begin(&mut self, problem: &'static str) -> Result<()> {
+        ensure!(self.peek() == b'[', problem);
+        self.at += 1;
+        Ok(())
+    }
+
+    /// Go to the next item of a list, or behind the list if there are no more.
+    fn has_more(&mut self) -> bool {
+        let next = self.peek();
+        if matches!(next, b',' | b']') {
+            self.at += 1;
+        }
+        !matches!(next, b']' | 0)
+    }
+
+    /// The characters up to the end of a number.
+    fn word(&mut self) -> &'a str {
+        self.peek();
+        let rest = &self.text[self.at..];
+        let is_part = |c: &u8| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E');
+        let end = rest.bytes().position(|c| !is_part(&c));
+        let word = &rest[..end.unwrap_or(rest.len())];
+        self.at += word.len();
+        word
+    }
+
+    fn next(&mut self) -> Result<f64> {
+        let number = self.word().parse::<f64>().ok();
+        let number = number.filter(|number| number.is_finite());
+        number.context("nonfinite coordinate")
+    }
+
+    /// Leave a number out, or `null` in its place.
+    fn skip(&mut self) -> Result<()> {
+        let is_null = self.word().is_empty() && self.text[self.at..].starts_with("null");
+        if is_null {
+            self.at += 4;
+        }
+        ensure!(
+            matches!(self.peek(), b',' | b']'),
+            "a coordinate must have 2 to 4 numbers"
+        );
+        Ok(())
     }
 }
 

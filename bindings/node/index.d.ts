@@ -34,32 +34,54 @@ export interface MemoryRasterDescriptor { width:number; height:number; transform
 /** One entry per zone, slice and band. `variance`, `stddev` and `median` are null unless requested; other statistics have no column and are refused. */
 export interface CleaveColumnsResult { rows:number; info:Record<string,unknown>; columns:{ zone_id:string[]; slice_id:string[]; band:number[]; status:string[]; fractional_sum:number[]; covered_cell_equivalents:number[]; selected_cell_equivalents:number[]; valid_cell_count:number[]; coverage_weighted_mean:(number|null)[]; min:(number|null)[]; max:(number|null)[]; variance:(number|null)[]; stddev:(number|null)[]; median:(number|null)[] } }
 export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'|'stack'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean;retries?:number;redirects?:number;require_strong_etag?:boolean} }
+/** A path such as `tiles/*.tif` stands for all files that match, which together are one raster, like `mosaic(files)`. */
 export type ZonalRasterSingle = string | URL | SourceSpec | Source | MemoryRasterDescriptor;
-export type ZonalRasterInput = ZonalRasterSingle | ZonalRasterSingle[] | Record<string, ZonalRasterSingle>;
-export type ZonalZonesInput = string | URL | Geometry | Record<string, unknown> | Array<Geometry | Record<string, unknown> | Uint8Array | null>;
+/** One raster, or several of them in a list or by name. A list in a list holds the files of a mosaic. */
+export type ZonalRasterInput = ZonalRasterSingle | (ZonalRasterSingle | (string | URL)[])[] | { [name: string]: ZonalRasterSingle | (string | URL)[] };
+/** The path of a file with GeoJSON or WKB, GeoJSON objects, WKB, or a list of these. */
+export type ZonalZonesInput = string | URL | Geometry | Record<string, unknown> | Iterable<Geometry | Record<string, unknown> | Uint8Array | null>;
+export type ZonalWeightsArray = Omit<MemoryRasterDescriptor, 'width' | 'height' | 'transform' | 'crs'> & Partial<MemoryRasterDescriptor>;
 export interface ZonalStatsOptions extends CallOptions {
+  /** Numbers of bands, counted from 1. All by default. */
   bands?: number | number[] | Record<string, number | number[]>;
-  weights?: number | 'area' | ZonalRasterSingle;
+  /** The number of a band, the area of the pixels on the ground, or another raster. What typed arrays do not say is as in the raster. */
+  weights?: number | 'area' | ZonalRasterSingle | ZonalWeightsArray;
+  /** Number of the band with the weights in another raster, if that has several. */
   weightsBand?: number;
-  nodata?: number | number[];
+  /** Values that mark missing pixels, besides those that the raster names. */
+  nodata?: number | Iterable<number>;
+  /** CRS of the zones, if they do not say it. */
   crs?: string;
+  /** CRS of the rasters, if they do not say it. */
   rasterCrs?: string;
+  /** Allow to move zones to the CRS of the raster. */
   reproject?: boolean;
+  /** What to do about zones whose area is not clear. */
   invalid?: 'error' | 'null' | 'repair';
+  /** Properties of the zones to put before the statistics, or `true` for all. */
   include?: string | string[] | boolean;
-  output?: 'records' | 'columns' | 'geojson' | string;
+  /** The form of the result, or the path of a file to write that ends in .csv, .json, .jsonl, .ndjson or .geojson. */
+  output?: 'records' | 'columns' | 'geojson' | string | URL;
+  /** All cores by default. */
   threads?: number;
-  library?: string;
 }
+/** Those of the function `zonalStats`, which opens a session of its own. */
+export type ZonalStatsCallOptions = ZonalStatsOptions & { library?: string };
 export interface ZonalColumnsResult {
   rows: number;
+  /** Statistics are a `Float64Array`, in which NaN marks a missing value. */
   columns: Record<string, Float64Array | unknown[]>;
+  /** Zones that touch the raster. */
   touching: number;
+  /** Zones that are not valid and have no values. */
   invalid: number;
+  /** Position and fault of the first of them. */
   faults: [number, string][];
 }
 export interface ZonalFeatureCollection {
   type: 'FeatureCollection';
+  /** Only if the coordinates are not longitudes and latitudes. */
+  crs?: { type: 'name'; properties: { name: string } };
   features: Array<{ type: 'Feature'; geometry: Record<string, unknown> | null; properties: Record<string, unknown> }>;
 }
 /** Experimental SKV v0 compilation. Bounds are validated by the native engine. */
@@ -183,10 +205,12 @@ export class Source {
   compile(output:string,options?:CompileOptions):Promise<Record<string,unknown>>;
   close():Promise<void>;
 }
-export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
-export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
-export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
-export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsCallOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsCallOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsCallOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsCallOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
+/** Files that lie side by side, as one raster. Where several have a pixel, the first counts in which it is not missing. */
+export function mosaic(files:string|URL|Iterable<string|URL>,options?:Omit<SourceSpec,'location'|'locations'>):SourceSpec;
 export { RasterEngine as Skarve, RasterEngine as Engine, RasterEngineError as SkarveError };
 export default RasterEngine;
 

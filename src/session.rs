@@ -1,16 +1,14 @@
-use crate::{
-    aggregate::*,
-    coverage::*,
-    model::*,
-    source::{SharedSource, WindowSource},
-};
-use anyhow::{Result, bail, ensure};
+use crate::{aggregate::*, coverage::*, model::*, source::SharedSource};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
+
+/// Most rasters that are open at the same time.
+const MOST_READERS: usize = 8192;
 
 #[derive(Default)]
 pub struct Session {
@@ -37,6 +35,10 @@ struct RegisteredFile {
     path: String,
     signature: String,
     source: Option<crate::io::LocalSource>,
+}
+/// Memory that an open raster counts for.
+fn reader_bytes(source: &SharedSource) -> usize {
+    source.retained_memory_bound().max(65_536)
 }
 fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key]
@@ -84,14 +86,17 @@ pub struct ZonalResult {
     pub touching: usize,
     pub invalid: usize,
     pub faults: Vec<(usize, String)>,
+    /// What the caller should know about the result.
+    pub warnings: Vec<String>,
 }
 
 impl Session {
     pub(crate) fn reader(&self, id: &str) -> Result<&SharedSource> {
-        self.readers
-            .get(id)
-            .map(|s| s.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("unknown reader source"))
+        self.shared_reader(id).map(AsRef::as_ref)
+    }
+    pub(crate) fn shared_reader(&self, id: &str) -> Result<&Arc<SharedSource>> {
+        let reader = self.readers.get(id);
+        reader.ok_or_else(|| anyhow::anyhow!("unknown reader source"))
     }
     /// Execute a multi-zone `zonal_stats` query directly on registered sources, optionally reading
     /// zones from a contiguous WKB byte buffer + `i64` offsets array (empty slice = missing zone).
@@ -101,25 +106,18 @@ impl Session {
         wkb_zones: Option<(&[u8], &[i64])>,
         cancel: &AtomicBool,
     ) -> Result<ZonalResult> {
-        let zones = match wkb_zones {
-            Some((data, offsets)) => Some(crate::zonal::WkbArray::new(
-                data,
-                crate::zonal::Offsets::Large(offsets),
-                None,
-            )?),
-            None => None,
-        };
-        let (names, table) = crate::zonal::request::run(self, request, zones, cancel)?;
-        let columns = names
-            .into_iter()
-            .zip(table.columns.into_iter().map(|c| c.values))
-            .collect();
+        use crate::zonal::{Offsets, WkbArray, Zones, request::run};
+        let zones = wkb_zones.map(|(data, ends)| WkbArray::new(data, Offsets::Large(ends), None));
+        let zones = zones.transpose()?;
+        let zones = zones.as_ref().map(|zones| zones as &dyn Zones);
+        let answer = run(self, &request.to_string(), zones, cancel)?;
         Ok(ZonalResult {
-            columns,
-            rows: table.zones,
-            touching: table.touching,
-            invalid: table.invalid,
-            faults: table.faults,
+            columns: answer.columns,
+            rows: answer.zones,
+            touching: answer.touching,
+            invalid: answer.invalid,
+            faults: answer.faults,
+            warnings: answer.warnings,
         })
     }
     pub fn bytes(&self) -> usize {
@@ -137,7 +135,7 @@ impl Session {
             + self
                 .readers
                 .values()
-                .map(|source| source.retained_memory_bound().max(16 * 1024 * 1024))
+                .map(|source| reader_bytes(source.as_ref()))
                 .sum::<usize>()
             + self
                 .exactextract_jobs
@@ -171,20 +169,105 @@ impl Session {
         self.register(id, Box::new(source))
     }
 
-    /// Keep an open source under an id.
-    pub(crate) fn register(&mut self, id: String, boxed: Box<SharedSource>) -> Result<Value> {
+    /// Fails if a raster cannot get this id, or if there are too many of them.
+    fn admit_reader(&self, id: &str) -> Result<()> {
         ensure!(
             !id.is_empty() && id.len() <= 1024,
             "id must be 1..=1024 bytes"
         );
         ensure!(
-            !self.readers.contains_key(&id)
-                && !self.sources.contains_key(&id)
-                && self.readers.len() < 32,
-            "source ID already exists or reader count budget exceeded"
+            !self.readers.contains_key(id) && !self.sources.contains_key(id),
+            "there is already a raster with the id {id}"
         );
         ensure!(
-            boxed.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
+            self.readers.len() < MOST_READERS,
+            "at most {MOST_READERS} rasters can be open at the same time"
+        );
+        Ok(())
+    }
+
+    /// Open several rasters at the same time, with the settings that suit statistics of many zones.
+    /// Those that cannot be opened have an `error` in the answer.
+    pub(crate) fn open_rasters(&mut self, request: Value, cancel: &AtomicBool) -> Result<Value> {
+        use crate::zonal::opening::{Known, open};
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wanted {
+            id: String,
+            /// Without one, it is open already.
+            spec: Option<Value>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Request {
+            rasters: Vec<Wanted>,
+            weights: Option<Wanted>,
+            crs: Option<String>,
+            raster_crs: Option<String>,
+        }
+        let mut request: Request = serde_json::from_value(request)?;
+        let mut new = std::collections::HashSet::new();
+        for Wanted { id, spec } in request.rasters.iter().chain(&request.weights) {
+            if spec.is_some() {
+                self.admit_reader(id)?;
+                ensure!(new.insert(id.clone()), "two rasters have the id {id}");
+            } else {
+                self.shared_reader(id)?;
+            }
+        }
+        ensure!(
+            self.readers.len() + new.len() <= MOST_READERS,
+            "at most {MOST_READERS} rasters can be open at the same time"
+        );
+        let open_already = request.rasters.iter().find(|wanted| wanted.spec.is_none());
+        let open_crs = match open_already {
+            Some(wanted) => Some(self.shared_reader(&wanted.id)?.metadata().grid.crs.clone()),
+            None => None,
+        };
+        let known = Known {
+            raster_crs: request.raster_crs.as_deref(),
+            zones_crs: request.crs.as_deref(),
+            open_crs: open_crs.as_deref(),
+        };
+        let specs = request.rasters.iter_mut();
+        let specs = specs.filter_map(|wanted| wanted.spec.take()).collect();
+        let weights = request.weights.as_mut();
+        let weights = weights.and_then(|wanted| wanted.spec.take());
+        let opening = open(specs, weights, known, cancel)?;
+        let opened = opening.rasters.iter().chain(&opening.weights);
+        let opened = opened.filter_map(|opened| opened.raster.as_ref().ok());
+        let bytes: usize = opened.map(|source| reader_bytes(source.as_ref())).sum();
+        ensure!(
+            bytes <= self.available(),
+            "the rasters need more memory than a session has"
+        );
+
+        let mut opened = opening.rasters.into_iter().chain(opening.weights);
+        let mut keep = |wanted: Wanted| -> Result<Value> {
+            let mut name = None;
+            if new.contains(&wanted.id) {
+                let opened = opened.next().context("a raster is missing")?;
+                name = opened.name;
+                match opened.raster {
+                    Ok(source) => self.readers.insert(wanted.id.clone(), Arc::from(source)),
+                    Err(error) => {
+                        return Ok(json!({"name": name, "error": format!("{error:#}")}));
+                    }
+                };
+            }
+            let raster = self.shared_reader(&wanted.id)?.metadata();
+            Ok(json!({"name": name, "bands": raster.bands.len(), "grid": raster.grid}))
+        };
+        let rasters = request.rasters.into_iter().map(&mut keep);
+        let rasters: Vec<Value> = rasters.collect::<Result<_>>()?;
+        let weights = request.weights.map(&mut keep).transpose()?;
+        Ok(json!({"rasters": rasters, "weights": weights, "warnings": opening.warnings}))
+    }
+
+    /// Keep an open source under an id.
+    pub(crate) fn register(&mut self, id: String, boxed: Box<SharedSource>) -> Result<Value> {
+        self.admit_reader(&id)?;
+        ensure!(
+            reader_bytes(boxed.as_ref()) <= self.available(),
             "source retained capacity exceeds remaining session budget"
         );
         let result = json!({
@@ -442,6 +525,7 @@ impl Session {
             "drop_plan" => &["op", "plan"],
             "stats" | "backends" => &["op"],
             "compare_crs" => &["op", "from", "to"],
+            "raster_name" => &["op", "location"],
             "register_file" => &["op", "id", "path"],
             "close_file" => &["op", "source"],
             "configure_file_cache" => &["op", "bytes"],
@@ -503,7 +587,7 @@ impl Session {
                 "forbidden_raw_tiles",
                 "backend",
             ],
-            "register_stack" => &["op", "id", "sources", "consume"],
+            "open_rasters" => &["op", "rasters", "weights", "crs", "raster_crs"],
             _ => bail!("unknown operation"),
         };
         ensure!(
@@ -568,6 +652,11 @@ impl Session {
                 let (from, to) = (text(&v, "from")?, text(&v, "to")?);
                 let moves = crate::projection::Projection::new(from, to)?;
                 Ok(json!({"same": moves.is_none()}))
+            }
+            // What a raster is called in names of columns.
+            "raster_name" => {
+                let name = crate::zonal::opening::name_of(text(&v, "location")?, None);
+                Ok(json!({"name": name}))
             }
             "register_index" => {
                 let id = text(&v, "id")?.to_owned();
@@ -660,12 +749,7 @@ impl Session {
             }
             "register_source" => {
                 let id = text(&v, "id")?.to_owned();
-                ensure!(
-                    !self.readers.contains_key(&id)
-                        && !self.sources.contains_key(&id)
-                        && self.readers.len() < 32,
-                    "source ID already exists or reader count budget exceeded"
-                );
+                self.admit_reader(&id)?;
                 let spec: crate::source::SourceSpec = serde_json::from_value(v["spec"].clone())?;
                 ensure!(
                     self.available()
@@ -674,82 +758,9 @@ impl Session {
                     "insufficient session reader memory"
                 );
                 let source = crate::io::open_shared_source(&spec, cancel)?;
-                ensure!(
-                    source.retained_memory_bound().max(16 * 1024 * 1024) <= self.available(),
-                    "source retained capacity exceeds remaining session budget"
-                );
-                let result = json!({"source":id,"metadata":source.metadata(),"rawMetadata":crate::source_buffer::metadata(source.as_ref()),"identity":source.identity_descriptor(),"registered_http_identity":source.registered_http_identity(),"access_layout":source.access_layout(),"diagnostics":source.diagnostics()});
-                self.readers.insert(id, Arc::from(source));
-                Ok(result)
+                self.register(id, source)
             }
-            "register_stack" => {
-                let id = text(&v, "id")?.to_owned();
-                ensure!(
-                    !id.is_empty() && id.len() <= 1024,
-                    "id must be 1..=1024 bytes"
-                );
-                let source_ids: Vec<String> = serde_json::from_value(v["sources"].clone())?;
-                let consume: bool = v
-                    .get("consume")
-                    .map(|val| serde_json::from_value(val.clone()))
-                    .transpose()?
-                    .unwrap_or(false);
-                ensure!(
-                    !source_ids.is_empty()
-                        && source_ids.len() <= crate::stack_source::MAX_STACK_SOURCES,
-                    "stack requires 1..={} sources",
-                    crate::stack_source::MAX_STACK_SOURCES
-                );
-                ensure!(
-                    !self.readers.contains_key(&id) && !self.sources.contains_key(&id),
-                    "source ID already exists or reader count budget exceeded"
-                );
-                let mut members = Vec::with_capacity(source_ids.len());
-                let mut unique_consumed: Vec<String> = Vec::new();
-                for sid in &source_ids {
-                    let member = self
-                        .readers
-                        .get(sid)
-                        .ok_or_else(|| anyhow::anyhow!("unknown reader source"))?;
-                    members.push(Arc::clone(member));
-                    if consume && !unique_consumed.contains(sid) {
-                        unique_consumed.push(sid.clone());
-                    }
-                }
-                let final_count = self.readers.len() - unique_consumed.len();
-                ensure!(
-                    final_count < 32,
-                    "source ID already exists or reader count budget exceeded"
-                );
-                let freed: usize = unique_consumed
-                    .iter()
-                    .filter_map(|sid| self.readers.get(sid))
-                    .map(|s| s.retained_memory_bound().max(16 * 1024 * 1024))
-                    .sum();
-                let stack = crate::stack_source::StackSource::from_shared_cancellable(
-                    members, consume, cancel,
-                )?;
-                let stack_charge = stack.retained_memory_bound().max(16 * 1024 * 1024);
-                ensure!(
-                    stack_charge <= self.available().saturating_add(freed),
-                    "source retained capacity exceeds remaining session budget"
-                );
-                let stacked: Arc<SharedSource> = Arc::new(stack);
-                let result = json!({
-                    "source": id,
-                    "metadata": stacked.metadata(),
-                    "rawMetadata": crate::source_buffer::metadata(stacked.as_ref()),
-                    "identity": stacked.identity_descriptor(),
-                    "registered_http_identity": stacked.registered_http_identity(),
-                    "access_layout": stacked.access_layout(),
-                    "diagnostics": stacked.diagnostics(),
-                });
-                for sid in unique_consumed {
-                    self.readers.remove(&sid);
-                }
-                self.readers.insert(id, stacked);
-                Ok(result)
-            }
+            "open_rasters" => self.open_rasters(v, cancel),
             "source_info" => {
                 let source = self
                     .readers
@@ -2102,8 +2113,8 @@ mod resource_tests {
             .insert("small".into(), Arc::new(Reserved(1)));
         session
             .readers
-            .insert("large".into(), Arc::new(Reserved(40 << 20)));
-        assert_eq!(session.bytes() - baseline, 56 << 20);
+            .insert("large".into(), Arc::new(Reserved(60 << 20)));
+        assert_eq!(session.bytes() - baseline, (60 << 20) + 65_536);
         session.transient_reserve = MAX_BYTES - baseline - (80 << 20);
         let error = session
             .call(

@@ -4,14 +4,15 @@
 //! files of a mosaic, whose tiles are mostly not those of the files. The threads of a query often
 //! need different pixels of the same chunk. The first one decodes it, and the others wait for that
 //! instead of decoding it as well.
-use crate::model::check_cancel;
+use crate::{model::check_cancel, per_process::PerProcess};
 use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
-        Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 /// Size above which the chunks of any raster are shared. Tests do not need large files for it.
@@ -49,25 +50,29 @@ pub(crate) struct Family {
     queries: AtomicUsize,
     /// For chunks that are not large, if there are several rasters.
     small: Option<Store>,
-    /// For large ones. All rasters have the same, so that not each of them needs this memory.
-    large: Arc<Store>,
+    /// For large ones, if that is not [`LARGE_CHUNKS`].
+    large: Option<Arc<Store>>,
 }
 
 impl Family {
-    fn new(large: &Arc<Store>, small: Option<Store>) -> Self {
+    fn new(large: Option<Arc<Store>>, small: Option<Store>) -> Self {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         Self {
             id: COUNT.fetch_add(1, Ordering::Relaxed),
             members: AtomicUsize::new(0),
             queries: AtomicUsize::new(0),
             small,
-            large: Arc::clone(large),
+            large,
         }
     }
 
     /// For the files of a mosaic.
     pub fn of_many() -> Self {
-        Self::new(&LARGE_CHUNKS, Some(Store::new(SMALL_CHUNKS_BYTES)))
+        Self::new(None, Some(Store::new(SMALL_CHUNKS_BYTES)))
+    }
+
+    fn large(&self) -> &Store {
+        self.large.as_deref().unwrap_or_else(|| LARGE_CHUNKS.get())
     }
 }
 
@@ -99,7 +104,14 @@ struct State {
     bytes: usize,
 }
 
-static LARGE_CHUNKS: LazyLock<Arc<Store>> = LazyLock::new(|| Arc::new(Store::new(MAX_CHUNK_BYTES)));
+/// All rasters have the same store for large chunks, so that not each of them needs this memory.
+static LARGE_CHUNKS: PerProcess<Store> = PerProcess::new();
+
+impl Default for Store {
+    fn default() -> Self {
+        Self::new(MAX_CHUNK_BYTES)
+    }
+}
 
 impl Store {
     fn new(limit: usize) -> Self {
@@ -117,7 +129,7 @@ impl Store {
 
 impl Default for SharedChunks {
     fn default() -> Self {
-        Self::of(&Arc::new(Family::new(&LARGE_CHUNKS, None)))
+        Self::of(&Arc::new(Family::new(None, None)))
     }
 }
 
@@ -140,10 +152,11 @@ impl SharedChunks {
         if family.queries.fetch_sub(1, Ordering::SeqCst) > 1 {
             return;
         }
+        // Another query can begin in the meantime, and keeps what it uses.
+        let is_over = || family.queries.load(Ordering::SeqCst) == 0;
         let mut old = Vec::new();
-        let mut state = family.large.lock();
-        // Another query can have begun.
-        if family.queries.load(Ordering::SeqCst) == 0 {
+        let mut state = family.large().lock();
+        if is_over() {
             let known = state.decoded.keys().filter(|key| key.0 == family.id);
             for key in known.copied().collect::<Vec<_>>() {
                 old.extend(state.remove(&key));
@@ -151,7 +164,10 @@ impl SharedChunks {
         }
         drop(state);
         if let Some(small) = &family.small {
-            small.lock().make_room(0, KEPT_CHUNKS_BYTES, &mut old);
+            let mut state = small.lock();
+            if is_over() {
+                state.make_room(0, KEPT_CHUNKS_BYTES, &mut old);
+            }
         }
     }
 
@@ -174,7 +190,7 @@ impl SharedChunks {
     }
 
     fn stores(&self) -> impl Iterator<Item = &Store> {
-        (self.family.small.iter()).chain([&*self.family.large])
+        (self.family.small.iter()).chain([self.family.large()])
     }
 
     /// Whether a chunk is decoded at the moment.
@@ -193,7 +209,7 @@ impl SharedChunks {
     ) -> Result<(Arc<Vec<u8>>, bool)> {
         let key = self.key(chunk);
         let small = (self.family.small.as_ref()).filter(|_| bytes <= LARGE_CHUNK_BYTES);
-        let store = small.unwrap_or(&self.family.large);
+        let store = small.unwrap_or_else(|| self.family.large());
         let limit = if small.is_some() && !self.is_queried() {
             KEPT_CHUNKS_BYTES
         } else {
@@ -217,9 +233,11 @@ impl SharedChunks {
                 state = store.lock();
                 continue;
             }
-            // Something is pending, so this ends when that is done.
-            let woken = store.changed.wait(state);
-            state = woken.unwrap_or_else(PoisonError::into_inner);
+            // Something is pending, so this ends when that is done, unless it is cancelled before.
+            let woken = store
+                .changed
+                .wait_timeout(state, Duration::from_millis(100));
+            state = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
         state.pending.insert(key, bytes);
         state.bytes += bytes;
@@ -310,7 +328,7 @@ mod tests {
     /// Rasters that have nothing in common but the memory for large chunks.
     fn rasters(limit: usize, count: usize) -> (Arc<Store>, Vec<SharedChunks>) {
         let store = Arc::new(Store::new(limit));
-        let raster = |_| SharedChunks::of(&Arc::new(Family::new(&store, None)));
+        let raster = |_| SharedChunks::of(&Arc::new(Family::new(Some(store.clone()), None)));
         let rasters = (0..count).map(raster).collect();
         (store, rasters)
     }
@@ -378,6 +396,38 @@ mod tests {
         assert!(!decoded(&rasters[1]));
         let state = store.lock();
         assert_eq!((state.by_time.len(), state.bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_thread_that_waits_for_another_one_can_be_cancelled() {
+        let (_, rasters) = rasters(250, 1);
+        let (began, wait_for_begin) = std::sync::mpsc::channel();
+        let (end, wait_for_end) = std::sync::mpsc::channel::<()>();
+        let get = |cancel: &AtomicBool, decode: &mut dyn FnMut()| {
+            let found = rasters[0].get([0; 3], 100, cancel, || {
+                decode();
+                Ok(Arc::new(vec![1; 100]))
+            });
+            found.map(|(_, decoded)| decoded)
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(move || {
+                get(&AtomicBool::new(false), &mut || {
+                    began.send(()).unwrap();
+                    wait_for_end.recv().unwrap();
+                })
+            });
+            wait_for_begin.recv().unwrap();
+            let cancel = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                let second = scope.spawn(|| get(&cancel, &mut || panic!("it is decoded already")));
+                std::thread::sleep(Duration::from_millis(20));
+                cancel.store(true, SeqCst);
+                assert!(second.join().unwrap().is_err());
+            });
+            end.send(()).unwrap();
+            assert!(first.join().unwrap().unwrap());
+        });
     }
 
     #[test]

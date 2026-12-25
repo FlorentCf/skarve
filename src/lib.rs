@@ -14,8 +14,12 @@
 
 pub mod api;
 pub use api::{Batch, Cancellation, CarveOptions, Skarve, Source};
+pub use features::Include;
+pub use zonal::files::{Weights, ZonalStats};
+pub use zonal::table::{TableFormat, ZonalTable};
 
 pub mod aggregate;
+mod alignment;
 pub mod arrow_abi;
 pub mod backend;
 pub mod batch;
@@ -30,6 +34,7 @@ mod ellipsoids;
 pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
+mod features;
 mod gdal_metadata;
 pub mod geometry;
 mod geotiff_crs;
@@ -49,6 +54,7 @@ pub mod ordered_source;
 mod packed_samples;
 pub mod parallel;
 pub mod partial;
+mod patterns;
 mod per_process;
 pub mod persistent;
 mod precise;
@@ -373,26 +379,27 @@ pub unsafe extern "C" fn re_zonal_stats(
                 .try_lock()
                 .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
             h.cancel.store(false, Ordering::Relaxed);
-            let request =
-                serde_json::from_slice(unsafe { CStr::from_ptr(request_json) }.to_bytes())?;
+            let request = unsafe { CStr::from_ptr(request_json) }.to_str()?;
             let zones = if zones_array.is_null() {
                 None
             } else {
                 Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
             };
-            let (names, table) = zonal::request::run(&session, request, zones, &h.cancel)?;
-            let values = table.columns.into_iter().map(|column| column.values);
-            let columns = names.into_iter().zip(values).collect();
-            arrow_abi::export_columns(columns, table.zones, out_array, out_schema)?;
+            let zones = zones.as_ref().map(|zones| zones as &dyn zonal::Zones);
+            let answer = zonal::request::run(&session, request, zones, &h.cancel)?;
+            arrow_abi::export_columns(answer.columns, answer.zones, out_array, out_schema)?;
             Ok(serde_json::json!({
-                "rows": table.zones, "touching": table.touching,
-                "invalid": table.invalid, "faults": table.faults,
+                "rows": answer.zones, "touching": answer.touching, "invalid": answer.invalid,
+                "faults": answer.faults, "warnings": answer.warnings,
             }))
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
     let envelope = match result {
         Ok(v) => serde_json::json!({"ok": true, "result": v}),
-        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+        Err(e) => serde_json::json!({
+            "ok": false, "error": format!("{e:#}"),
+            "refused": e.is::<zonal::request::Refused>(),
+        }),
     };
     CString::new(envelope.to_string())
         .expect("JSON contains no NUL")

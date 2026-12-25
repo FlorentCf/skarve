@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     any::Any,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -287,6 +287,36 @@ pub struct Wanted<'a> {
 /// Keeps what was downloaded in memory.
 pub type Held = Vec<Arc<dyn Any + Send + Sync>>;
 
+/// Chunks that somebody is going to download, so that each of them counts once.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Counted(HashSet<(usize, [usize; 3])>);
+
+impl Counted {
+    /// Returns `false` for a chunk of a raster that is there already.
+    pub(crate) fn add<S>(&mut self, raster: &S, chunk: [usize; 3]) -> bool {
+        self.0.insert((std::ptr::from_ref(raster).addr(), chunk))
+    }
+}
+
+/// How many of some parts to download at once, so that they have less than `max_bytes` bytes
+/// together, and how many these are. The first part is always one of them.
+pub(crate) fn enough_for(
+    wanted: &[Wanted<'_>],
+    max_bytes: usize,
+    size: impl Fn(Wanted<'_>, &mut Counted) -> usize,
+) -> (usize, usize) {
+    let (mut counted, mut bytes) = (Counted::default(), 0usize);
+    for (i, &part) in wanted.iter().enumerate() {
+        let new = size(part, &mut counted);
+        if i > 0 && new > 0 && bytes.saturating_add(new) > max_bytes {
+            return (i, bytes);
+        }
+        bytes = bytes.saturating_add(new);
+    }
+    (wanted.len(), bytes)
+}
+
 /// What was downloaded for the first of some wanted parts.
 #[derive(Default)]
 pub struct Ahead {
@@ -302,6 +332,15 @@ impl Ahead {
         Self {
             enough_for: parts,
             ..Self::default()
+        }
+    }
+
+    /// What was downloaded from several sources for the same parts.
+    pub(crate) fn of_all(parts: usize, downloads: Vec<Self>) -> Self {
+        Self {
+            enough_for: parts,
+            bytes: downloads.iter().map(|ahead| ahead.bytes).sum(),
+            held: downloads.into_iter().flat_map(|ahead| ahead.held).collect(),
         }
     }
 }
@@ -507,6 +546,12 @@ pub trait WindowSource {
     /// are read together with this one. It is called once, before the source is used.
     #[doc(hidden)]
     fn join(&mut self, _others: &crate::together::Together) {}
+    /// How many bytes a [`download`](Self::download) of a part brings at most, without those chunks
+    /// that are here already or were `counted` before.
+    #[doc(hidden)]
+    fn bytes_to_download(&self, _part: Wanted<'_>, _counted: &mut Counted) -> usize {
+        0
+    }
     /// Download what a query reads next, with several requests at the same time: the first of the
     /// `wanted` parts, and more if they have less than `max_bytes` bytes together. Several threads
     /// can do this, and what two of them need is downloaded once.
@@ -837,10 +882,12 @@ pub const NATIVE_SOURCE_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSpec {
+    /// A path or URL. A pattern such as `tiles/*.tif` stands for a mosaic of the files that match.
     #[serde(default)]
     pub location: String,
-    /// The files of `format: "mosaic"`, which are on the same pixel grid. The first ones come first
-    /// where several have the same pixel.
+    /// The files of a mosaic, which are on the same pixel grid. The first ones come first where
+    /// several have the same pixel. With `format: "stack"`, the rasters whose bands follow each
+    /// other.
     #[serde(default)]
     pub locations: Option<Vec<String>>,
     #[serde(default)]
@@ -913,6 +960,20 @@ pub(crate) const MISSING_CRS: &str =
 /// The largest limits that a caller can set for reading a raster over HTTP.
 pub(crate) const MAX_HTTP_REQUESTS: u64 = 1 << 32;
 pub(crate) const MAX_HTTP_DOWNLOAD_BYTES: u64 = 1 << 50;
+
+/// Memory for what is known about a raster.
+pub(crate) fn described_bytes(metadata: &RasterMetadata, raw: &RawRasterMetadata) -> usize {
+    let unit = |unit: &Option<String>| unit.as_ref().map_or(0, String::len);
+    let bands = metadata.bands.iter();
+    let bands = bands.map(|band| band.data_type.len() + unit(&band.unit));
+    let raw_bands = raw.bands.iter();
+    let raw_bands = raw_bands.map(|band| band.description.len() + unit(&band.unit));
+    let texts = bands.chain(raw_bands).sum::<usize>();
+    let texts = texts + metadata.grid.crs.len() + metadata.source_id.len();
+    texts
+        + metadata.bands.len() * size_of::<BandMetadata>()
+        + raw.bands.len() * size_of::<RawBandMetadata>()
+}
 
 /// Whether no band is there twice.
 pub(crate) fn are_distinct(bands: &[usize]) -> bool {

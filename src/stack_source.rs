@@ -1,412 +1,345 @@
-//! Virtual aligned multi-source band stack (`StackSource`).
+//! Rasters whose bands follow each other, as if they were one raster.
 //!
-//! Combines up to 4,096 rasters that share the exact same pixel grid (dimensions,
-//! affine transform, and CRS) into a single multi-band [`WindowSource`] without
-//! resampling or reprojection, so polygon coverage is computed once across all
-//! stacked files.
+//! Each of them is read through a [view](MosaicSource::view). So they can be stored in different
+//! tiles, and also have pixels of different sizes, if these consist of whole pixels of one grid.
 use crate::{
-    downloads::at_once,
+    aggregate::{Acc, Options, Recipe},
+    alignment::{Fit, have_same_pixels},
+    downloads::{all_of, at_once},
     model::{Band, Grid, Raster, check_cancel},
+    mosaic_source::{Canvases, MosaicSource, TILE_EDGE},
     parallel::Permits,
-    projection::Projection,
     source::{
-        Ahead, BandMetadata, Chunks, Held, MAX_BANDS, RasterMetadata, RawBandMetadata,
-        RawBandWindow, RawRasterMetadata, RawWindow, ReadMetrics, SharedSource, Wanted,
-        WindowSource, source_window_overhead,
+        Ahead, Chunks, Counted, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
+        NativeTileReduction, NativeTileTask, RasterMetadata, RawBandWindow, RawRasterMetadata,
+        RawWindow, ReadMetrics, SharedSource, Wanted, WindowSource, enough_for,
+        source_window_overhead,
     },
-    together::Together,
+    together::{Together, traffic},
     typed_reduce::TypedBandView,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    collections::BTreeMap,
+    ops::RangeInclusive,
+    sync::{Arc, atomic::AtomicBool},
+};
 
-/// Maximum number of aligned sources admitted in one [`StackSource`].
+#[cfg(test)]
+mod tests;
+
+/// Most rasters of a stack.
 pub const MAX_STACK_SOURCES: usize = 4096;
+/// Pixels of the tiles of a stack, unless all of its rasters have the same ones.
+const TILE_PIXELS: RangeInclusive<usize> = 1 << 14..=1 << 20;
 
-const PIXEL_VECTOR_REL_TOL: f64 = 1e-12;
-const PHASE_ALIGNMENT_TOL_PIXELS: f64 = 1e-7;
+type Visitor<'a> = &'a mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>;
 
-/// Verify that `other` shares the same CRS and affine pixel basis as `base`,
-/// and return the integer pixel offset `[ox, oy]` such that pixel `(col, row)`
-/// of `base` aligns with pixel `(col + ox, row + oy)` of `other`.
-pub(crate) fn aligned_pixel_offset(base: &Grid, other: &Grid, label: &str) -> Result<[i64; 2]> {
-    base.validate_planar()?;
-    other.validate_planar()?;
-    let same_crs = base.crs == other.crs || Projection::new(&base.crs, &other.crs)?.is_none();
-    ensure!(
-        same_crs,
-        "{label} CRS {:?} does not match raster CRS {:?}; reprojection is not implicit",
-        other.crs,
-        base.crs
-    );
-    let t0 = base.transform;
-    let t1 = other.transform;
-    let scale_x = t0[1].hypot(t0[4]).max(1e-300);
-    let scale_y = t0[2].hypot(t0[5]).max(1e-300);
-    ensure!(
-        (t1[1] - t0[1]).abs() <= PIXEL_VECTOR_REL_TOL * scale_x
-            && (t1[4] - t0[4]).abs() <= PIXEL_VECTOR_REL_TOL * scale_x
-            && (t1[2] - t0[2]).abs() <= PIXEL_VECTOR_REL_TOL * scale_y
-            && (t1[5] - t0[5]).abs() <= PIXEL_VECTOR_REL_TOL * scale_y,
-        "{label} pixel resolution or orientation does not match raster grid; resampling is not implicit"
-    );
-    let (fx, fy) = other.world_to_pixel(t0[0], t0[3]);
-    if !fx.is_finite() || !fy.is_finite() {
-        bail!("{label} is not phase-aligned to the raster pixel grid; resampling is not implicit");
-    }
-    let rx = fx.round();
-    let ry = fy.round();
-    if (fx - rx).abs() > PHASE_ALIGNMENT_TOL_PIXELS
-        || (fy - ry).abs() > PHASE_ALIGNMENT_TOL_PIXELS
-        || rx.abs() > i64::MAX as f64 / 2.0
-        || ry.abs() > i64::MAX as f64 / 2.0
-    {
-        bail!("{label} is not phase-aligned to the raster pixel grid; resampling is not implicit");
-    }
-    Ok([rx as i64, ry as i64])
+/// A raster, and where its pixels lie on the grid of a stack.
+pub(crate) struct Placed {
+    pub raster: Arc<SharedSource>,
+    pub fits: Vec<Fit>,
+    /// Whether the values that a query names as missing are also missing in this raster.
+    pub takes_nodata: bool,
 }
 
-/// Aligned multi-source band stack implementing [`WindowSource`].
+struct Member {
+    raster: MosaicSource,
+    takes_nodata: bool,
+}
+
+/// Bands that are read from one raster.
+struct Share {
+    member: usize,
+    bands: Vec<usize>,
+    /// Their places among all bands that are read.
+    places: Vec<usize>,
+}
+
+/// Views of the bands of a [`Share`], and of those that came before it.
+struct Views<'a> {
+    places: &'a [usize],
+    own: &'a [TypedBandView<'a>],
+    before: Option<&'a Views<'a>>,
+}
+
+/// The bands of several rasters as those of one [`WindowSource`].
 pub struct StackSource {
     metadata: RasterMetadata,
-    raw_metadata: Option<RawRasterMetadata>,
-    members: Vec<Arc<SharedSource>>,
-    /// Global band index -> `(member_index, local_band_index)`.
-    band_map: Vec<(usize, usize)>,
-    scan_grid: Option<(usize, usize)>,
-    scan_chunks: Chunks,
-    max_read_band_cap: usize,
-    max_raw_read_band_cap: usize,
-    retained_bytes: usize,
+    raw_metadata: RawRasterMetadata,
+    members: Vec<Member>,
+    /// The raster of each band, and its band there.
+    bands: Vec<[usize; 2]>,
+    /// Columns and rows of a tile.
+    tile: [usize; 2],
+    chunks: Chunks,
+    max_bands: [usize; 2],
+    /// How many requests a raster can send at the same time.
     requests: usize,
+    /// For threads that wait for the servers of several rasters.
     waiting: Permits,
 }
 
 impl StackSource {
-    /// Construct a validated [`StackSource`] from `1..=4096` owned aligned sources.
-    pub fn new(members: Vec<Box<SharedSource>>) -> Result<Self> {
-        Self::new_cancellable(members, &AtomicBool::new(false))
+    /// Stack 1 to [`MAX_STACK_SOURCES`] rasters that have the same pixels.
+    pub fn new(rasters: Vec<Box<SharedSource>>) -> Result<Self> {
+        Self::new_cancellable(rasters, &AtomicBool::new(false))
     }
 
-    /// Cancellable constructor taking ownership of `1..=4096` aligned sources and sharing
-    /// HTTP concurrency permits across them.
     pub fn new_cancellable(
-        mut members: Vec<Box<SharedSource>>,
+        mut rasters: Vec<Box<SharedSource>>,
         cancel: &AtomicBool,
     ) -> Result<Self> {
-        check_cancel(cancel)?;
-        ensure!(
-            (1..=MAX_STACK_SOURCES).contains(&members.len()),
-            "stack requires 1..={MAX_STACK_SOURCES} sources"
-        );
-        let requests = members.iter().map(|member| member.requests_at_once());
-        let together = Together::new(members.len(), requests.max().unwrap_or(0));
-        for member in &mut members {
-            member.join(&together);
-        }
-        let shared: Vec<Arc<SharedSource>> = members.into_iter().map(Arc::from).collect();
-        Self::from_shared_cancellable(shared, true, cancel)
+        let requests = rasters.iter().map(|raster| raster.requests_at_once());
+        let together = Together::new(rasters.len(), requests.max().unwrap_or(0));
+        rasters.iter_mut().for_each(|raster| raster.join(&together));
+        Self::of_joined(rasters.into_iter().map(Arc::from).collect(), &[], cancel)
     }
 
-    /// Cancellable constructor over shared (`Arc`) aligned sources.
-    ///
-    /// Pass `owns_members = true` when the stack is the sole owner for session memory
-    /// accounting (e.g. `format: "stack"` or consumed session sources), or `false` when
-    /// member readers remain independently registered in the session.
-    pub fn from_shared_cancellable(
-        members: Vec<Arc<SharedSource>>,
-        owns_members: bool,
+    /// For rasters that have [joined](WindowSource::join) each other, and their names for messages.
+    pub(crate) fn of_joined(
+        rasters: Vec<Arc<SharedSource>>,
+        names: &[String],
         cancel: &AtomicBool,
     ) -> Result<Self> {
-        check_cancel(cancel)?;
+        let grid = rasters.first().context("a stack needs a raster")?;
+        let grid = grid.metadata().grid.clone();
+        for (i, raster) in rasters.iter().enumerate() {
+            check_cancel(cancel)?;
+            ensure!(
+                have_same_pixels(&grid, &raster.metadata().grid),
+                "raster {}{} does not have the same pixels as the first one, which a stack needs",
+                i + 1,
+                names
+                    .get(i)
+                    .map_or(String::new(), |name| format!(" ({name})"))
+            );
+        }
+        let placed = |raster| Placed {
+            raster,
+            fits: vec![Fit::SAME],
+            takes_nodata: true,
+        };
+        Self::on_grid(grid, rasters.into_iter().map(placed).collect())
+    }
+
+    /// Stack rasters whose pixels consist of those of a grid.
+    pub(crate) fn on_grid(grid: Grid, rasters: Vec<Placed>) -> Result<Self> {
         ensure!(
-            (1..=MAX_STACK_SOURCES).contains(&members.len()),
-            "stack requires 1..={MAX_STACK_SOURCES} sources"
+            (1..=MAX_STACK_SOURCES).contains(&rasters.len()),
+            "a stack has 1 to {MAX_STACK_SOURCES} rasters"
         );
-        let ref_meta = members[0].metadata().clone();
-        ref_meta.grid.validate_planar()?;
+        let tile = common_tile(&grid, &rasters);
+        let canvases = Arc::<Canvases>::default();
+        let (mut members, mut bands) = (Vec::with_capacity(rasters.len()), Vec::new());
+        let (mut metadata, mut raw_bands) = (Vec::new(), Vec::new());
+        let mut identity = blake3::Hasher::new();
+        // The number changes when the same rasters give another one.
+        identity.update(b"skarve-stack-source-v2\0");
+        identity.update(&serde_json::to_vec(&grid)?);
+        for (i, placed) in rasters.into_iter().enumerate() {
+            let (raster, fits) = (&placed.raster, &placed.fits);
+            let raster = MosaicSource::view(raster, grid.clone(), tile, fits, &canvases)?;
+            let own = &raster.metadata().bands;
+            bands.extend((0..own.len()).map(|band| [i, band]));
+            metadata.extend(own.iter().cloned());
+            let raw = raster.raw_metadata().context("a view has raw metadata")?;
+            raw_bands.extend(raw.bands.iter().cloned());
+            identity.update(raster.metadata().source_id.as_bytes());
+            identity.update(&[0]);
+            members.push(Member {
+                raster,
+                takes_nodata: placed.takes_nodata,
+            });
+        }
+        ensure!(
+            (1..=MAX_BANDS).contains(&bands.len()),
+            "a stack has 1 to {MAX_BANDS} bands"
+        );
+        for (i, band) in raw_bands.iter_mut().enumerate() {
+            band.original_band_index = i;
+        }
+        // A raster is never asked for more bands than it has.
+        let least = |most: fn(&MosaicSource) -> usize| {
+            let few = members
+                .iter()
+                .map(|member| (&member.raster, most(&member.raster)));
+            let few = few.filter(|(raster, most)| raster.metadata().bands.len() > *most);
+            few.map(|(_, most)| most).min().unwrap_or(64)
+        };
+        let first = &members[0].raster;
+        let pixel_convention = first.raw_metadata().map(|raw| raw.pixel_convention.clone());
+        let chunks = members.iter().map(|member| member.raster.scan_chunks());
+        let chunks = chunks.reduce(|a, b| Chunks {
+            bands: a.bands.max(b.bands),
+            bytes: a.bytes.max(b.bytes),
+        });
         let requests = members
             .iter()
-            .map(|member| member.requests_at_once())
-            .max()
-            .unwrap_or(0);
-
-        let all_have_raw = members.iter().all(|m| m.raw_metadata().is_some());
-        let ref_pixel_convention = members[0]
-            .raw_metadata()
-            .map(|r| r.pixel_convention.clone());
-
-        let mut bands: Vec<BandMetadata> = Vec::new();
-        let mut band_map: Vec<(usize, usize)> = Vec::new();
-        let mut raw_bands: Vec<RawBandMetadata> = Vec::new();
-        let mut max_read_band_cap = 64usize;
-        let mut max_raw_read_band_cap = 64usize;
-        let mut retained_bytes = 65_536usize.saturating_add(members.len().saturating_mul(128));
-
-        let first_scan = members[0].scan_tile_grid().filter(|&(w, h)| w > 0 && h > 0);
-        let mut shared_scan = first_scan;
-        let mut max_chunk_bytes = 0usize;
-
-        for (i, member) in members.iter().enumerate() {
-            check_cancel(cancel)?;
-            let meta = member.metadata();
-            if i > 0 {
-                let offset =
-                    aligned_pixel_offset(&ref_meta.grid, &meta.grid, &format!("stack source {i}"))?;
-                ensure!(
-                    offset == [0, 0]
-                        && meta.grid.width == ref_meta.grid.width
-                        && meta.grid.height == ref_meta.grid.height,
-                    "stack source {i} extent ({}x{}, offset {:?}) does not match source 0 ({}x{}); all stacked sources must share the same grid",
-                    meta.grid.width,
-                    meta.grid.height,
-                    offset,
-                    ref_meta.grid.width,
-                    ref_meta.grid.height,
-                );
-            }
-            ensure!(!meta.bands.is_empty(), "stack source {i} has zero bands");
-            ensure!(
-                bands.len().saturating_add(meta.bands.len()) <= MAX_BANDS,
-                "stack exceeds maximum band count ({MAX_BANDS})"
-            );
-            for (local_band, band_meta) in meta.bands.iter().enumerate() {
-                bands.push(band_meta.clone());
-                band_map.push((i, local_band));
-            }
-            if all_have_raw {
-                let raw = member.raw_metadata().expect("checked all_have_raw");
-                ensure!(
-                    raw.bands.len() == meta.bands.len(),
-                    "stack source {i} raw metadata band count mismatch"
-                );
-                ensure!(
-                    Some(&raw.pixel_convention) == ref_pixel_convention.as_ref(),
-                    "stack source {i} pixel_convention {:?} differs from source 0",
-                    raw.pixel_convention
-                );
-                for rb in &raw.bands {
-                    let mut cloned = rb.clone();
-                    cloned.original_band_index = raw_bands.len();
-                    raw_bands.push(cloned);
-                }
-            }
-            let member_read_cap = if meta.bands.len() <= member.max_read_bands() {
-                64
-            } else {
-                member.max_read_bands()
-            };
-            let member_raw_cap = if meta.bands.len() <= member.max_raw_read_bands() {
-                64
-            } else {
-                member.max_raw_read_bands()
-            };
-            max_read_band_cap = max_read_band_cap.min(member_read_cap);
-            max_raw_read_band_cap = max_raw_read_band_cap.min(member_raw_cap);
-
-            if shared_scan != member.scan_tile_grid().filter(|&(w, h)| w > 0 && h > 0) {
-                shared_scan = None;
-            }
-            max_chunk_bytes = max_chunk_bytes.max(member.scan_chunks().bytes);
-            if owns_members {
-                retained_bytes = retained_bytes.saturating_add(member.retained_memory_bound());
-            }
-        }
-        retained_bytes = retained_bytes.saturating_add(band_map.len().saturating_mul(16));
-        max_read_band_cap = max_read_band_cap.clamp(20, 64);
-        max_raw_read_band_cap = max_raw_read_band_cap.clamp(20, 64);
-
-        let mut id_hasher = blake3::Hasher::new();
-        id_hasher.update(b"skarve-stack-source-v1\0");
-        id_hasher.update(&serde_json::to_vec(&ref_meta.grid)?);
-        id_hasher.update(&serde_json::to_vec(&bands)?);
-        for member in &members {
-            id_hasher.update(member.metadata().source_id.as_bytes());
-            id_hasher.update(&[0u8]);
-        }
-        let source_id = format!("stack-blake3:{}", id_hasher.finalize().to_hex());
-
-        let raw_metadata = if all_have_raw {
-            Some(RawRasterMetadata {
+            .map(|member| member.raster.requests_at_once());
+        let requests = requests.max().unwrap_or(0);
+        Ok(Self {
+            max_bands: [
+                least(|raster| raster.max_read_bands()),
+                least(|raster| raster.max_raw_read_bands()),
+            ],
+            chunks: chunks.context("a stack needs a raster")?,
+            raw_metadata: RawRasterMetadata {
                 source_band_count: bands.len(),
                 bands: raw_bands,
-                pixel_convention: ref_pixel_convention.unwrap_or_else(|| "Area".into()),
+                pixel_convention: pixel_convention.unwrap_or_default(),
                 source_overview: None,
-            })
-        } else {
-            None
-        };
-
-        let scan_chunks = if shared_scan.is_some() {
-            Chunks {
-                bands: if members.len() == 1 {
-                    members[0].scan_chunks().bands
-                } else {
-                    1
-                },
-                bytes: max_chunk_bytes,
-            }
-        } else {
-            Chunks { bands: 1, bytes: 0 }
-        };
-
-        Ok(Self {
-            metadata: RasterMetadata {
-                grid: ref_meta.grid,
-                bands,
-                source_id,
             },
-            raw_metadata,
+            metadata: RasterMetadata {
+                source_id: format!("stack-blake3:{}", identity.finalize().to_hex()),
+                grid,
+                bands: metadata,
+            },
             members,
-            band_map,
-            scan_grid: shared_scan,
-            scan_chunks,
-            max_read_band_cap,
-            max_raw_read_band_cap,
-            retained_bytes,
+            bands,
+            tile,
             requests,
-            waiting: Permits::new(requests.max(1)),
+            waiting: Permits::new(requests),
         })
     }
 
-    /// Partition requested global `indices` by member, preserving exact output positions.
-    /// Returns `(member_index, local_bands, output_positions)` per touched member.
-    fn group_bands(&self, indices: &[usize]) -> Result<Vec<(usize, Vec<usize>, Vec<usize>)>> {
-        let mut groups: Vec<(usize, Vec<usize>, Vec<usize>)> = Vec::new();
-        for (out_pos, &global_band) in indices.iter().enumerate() {
-            let &(member_idx, local_band) = self
-                .band_map
-                .get(global_band)
-                .ok_or_else(|| anyhow::anyhow!("stack band index {global_band} out of range"))?;
-            if let Some(group) = groups.iter_mut().find(|g| g.0 == member_idx) {
-                group.1.push(local_band);
-                group.2.push(out_pos);
-            } else {
-                groups.push((member_idx, vec![local_band], vec![out_pos]));
-            }
+    /// Sort bands by the raster that has them.
+    fn shares(&self, bands: &[usize]) -> Result<Vec<Share>> {
+        let mut shares: Vec<Share> = Vec::new();
+        for (place, &band) in bands.iter().enumerate() {
+            let &[member, band] = self.bands.get(band).context("band index out of range")?;
+            let position = shares.iter().position(|share| share.member == member);
+            let share = position.unwrap_or_else(|| {
+                shares.push(Share {
+                    member,
+                    bands: Vec::new(),
+                    places: Vec::new(),
+                });
+                shares.len() - 1
+            });
+            shares[share].bands.push(band);
+            shares[share].places.push(place);
         }
-        Ok(groups)
+        Ok(shares)
     }
 
-    fn verify_all(&self, check: impl Fn(&SharedSource) -> Result<()> + Sync) -> Result<()> {
-        if self.requests > 0 && self.members.len() > 1 {
-            let cancel = AtomicBool::new(false);
-            at_once(&self.waiting, self.members.len(), &cancel, |i, _| {
-                check(self.members[i].as_ref())
-            })?;
-            Ok(())
-        } else {
-            for member in &self.members {
-                check(member.as_ref())?;
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Zero-allocation stack-linked list collecting borrowed typed views across stacked members.
-enum ViewFrame<'a> {
-    Empty,
-    Node {
-        parent: &'a ViewFrame<'a>,
-        out_positions: &'a [usize],
-        views: &'a [TypedBandView<'a>],
-    },
-}
-
-#[allow(clippy::too_many_arguments)]
-fn visit_stacked_tile(
-    members: &[Arc<SharedSource>],
-    groups: &[(usize, Vec<usize>, Vec<usize>)],
-    total_bands: usize,
-    ty: usize,
-    tx: usize,
-    max_bytes: usize,
-    cancel: &AtomicBool,
-    // The window that has to be right and values that mark missing pixels, for a scan.
-    scan: Option<([usize; 4], &[f64])>,
-    frame: &ViewFrame<'_>,
-    metrics: &mut ReadMetrics,
-    visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
-) -> Result<bool> {
-    if groups.is_empty() {
-        let mut assembled: Vec<Option<TypedBandView<'_>>> = vec![None; total_bands];
-        let mut cursor = frame;
-        while let ViewFrame::Node {
-            parent,
-            out_positions,
-            views,
-        } = cursor
-        {
-            ensure!(
-                views.len() == out_positions.len(),
-                "stack member returned unexpected band count"
-            );
-            for (&out_pos, &view) in out_positions.iter().zip(views.iter()) {
-                assembled[out_pos] = Some(view);
-            }
-            cursor = parent;
-        }
-        let views: Vec<TypedBandView<'_>> = assembled
-            .into_iter()
-            .map(|v| v.context("missing stacked band view"))
-            .collect::<Result<_>>()?;
-        visitor(&views)?;
-        return Ok(true);
+    fn of_share(&self, share: &Share) -> &MosaicSource {
+        &self.members[share.member].raster
     }
 
-    let (member_idx, local_bands, out_positions) = &groups[0];
-    let rest = &groups[1..];
-    let member = members[*member_idx].as_ref();
-    let mut inner_ok = false;
-    let mut inner_visitor = |views: &[TypedBandView<'_>]| {
-        let node = ViewFrame::Node {
-            parent: frame,
-            out_positions,
-            views,
-        };
-        inner_ok = visit_stacked_tile(
-            members,
-            rest,
-            total_bands,
-            ty,
-            tx,
-            max_bytes,
-            cancel,
-            scan,
-            &node,
-            metrics,
-            visitor,
-        )?;
+    /// Do something with each raster. If they are on servers, do it with several at the same time.
+    fn for_each(&self, work: impl Fn(&MosaicSource) -> Result<()> + Sync) -> Result<()> {
+        if self.requests < 2 {
+            return (self.members.iter()).try_for_each(|member| work(&member.raster));
+        }
+        let never = AtomicBool::new(false);
+        at_once(&self.waiting, self.members.len(), &never, |i, _| {
+            work(&self.members[i].raster)
+        })?;
         Ok(())
-    };
-    let member_metrics = if let Some((window, nodata)) = scan {
-        let wanted = Wanted {
-            window,
-            bands: local_bands,
+    }
+
+    /// Read some bands, those of one raster after the other, and put the results into the order in
+    /// which they were asked for.
+    fn read<T>(
+        &self,
+        bands: &[usize],
+        metrics: &mut ReadMetrics,
+        mut read: impl FnMut(&MosaicSource, &[usize]) -> Result<(Vec<T>, ReadMetrics)>,
+    ) -> Result<Vec<T>> {
+        let mut all: Vec<(usize, T)> = Vec::with_capacity(bands.len());
+        for share in self.shares(bands)? {
+            let (found, own) = read(self.of_share(&share), &share.bands)?;
+            metrics.add(own);
+            all.extend(share.places.into_iter().zip(found));
+        }
+        all.sort_unstable_by_key(|(place, _)| *place);
+        Ok(all.into_iter().map(|(_, band)| band).collect())
+    }
+
+    /// What some bands need at most, if `of_one` says it for bands of one raster.
+    fn bound(
+        &self,
+        bands: &[usize],
+        of_one: impl Fn(&MosaicSource, &[usize]) -> Result<usize>,
+    ) -> Result<usize> {
+        let mut bytes = source_window_overhead(bands.len());
+        for share in self.shares(bands)? {
+            bytes = bytes.saturating_add(of_one(self.of_share(&share), &share.bands)?);
+        }
+        Ok(bytes)
+    }
+}
+
+/// The tiles in which some rasters are read: if they have different ones, those of most bands.
+fn common_tile(grid: &Grid, rasters: &[Placed]) -> [usize; 2] {
+    let mut found: Vec<([usize; 2], usize)> = Vec::new();
+    let mut all_have = true;
+    for Placed { raster, fits, .. } in rasters {
+        let tile = raster.scan_tile_grid().and_then(|(width, height)| {
+            let &[fit] = &fits[..] else { return None };
+            let tile = [width * fit.factor[0], height * fit.factor[1]];
+            let lies_there =
+                |side: usize| tile[side] > 0 && fit.first[side] % tile[side] as i64 == 0;
+            (lies_there(0) && lies_there(1)).then_some(tile)
+        });
+        let Some(tile) = tile else {
+            all_have = false;
+            continue;
         };
-        member.scan_native_tile(
-            ty,
-            tx,
-            wanted,
-            nodata,
-            max_bytes,
-            cancel,
-            &mut inner_visitor,
-        )?
-    } else {
-        member.visit_native_tile(ty, tx, local_bands, max_bytes, cancel, &mut inner_visitor)?
+        let bands = raster.metadata().bands.len();
+        match found.iter_mut().find(|(other, _)| *other == tile) {
+            Some((_, count)) => *count += bands,
+            None => found.push((tile, bands)),
+        }
+    }
+    if let (true, [(tile, _)]) = (all_have, &found[..]) {
+        return *tile;
+    }
+    let pixels = |[width, height]: [usize; 2]| width.min(grid.width) * height.min(grid.height);
+    found.retain(|(tile, _)| TILE_PIXELS.contains(&pixels(*tile)));
+    // The first one, if several have the same number of bands.
+    let best = found
+        .into_iter()
+        .reduce(|best, next| if next.1 > best.1 { next } else { best });
+    best.map_or([TILE_EDGE; 2], |(tile, _)| tile)
+}
+
+/// Read bands of several rasters and pass all of them on. This is done for one raster inside of the
+/// other, because a view exists only while its raster is read.
+fn visit_all(
+    shares: &[Share],
+    before: Option<&Views<'_>>,
+    read: &dyn Fn(&Share, Visitor<'_>) -> Result<ReadMetrics>,
+    metrics: &mut ReadMetrics,
+    visitor: Visitor<'_>,
+) -> Result<()> {
+    let Some((share, others)) = shares.split_first() else {
+        let (mut all, mut next) = (Vec::new(), before);
+        while let Some(views) = next {
+            all.extend(views.places.iter().copied().zip(views.own.iter().copied()));
+            next = views.before;
+        }
+        all.sort_unstable_by_key(|(place, _)| *place);
+        let all: Vec<TypedBandView<'_>> = all.into_iter().map(|(_, view)| view).collect();
+        return visitor(&all);
     };
-    let Some(m) = member_metrics else {
-        return Ok(false);
+    let mut inner = |own: &[TypedBandView<'_>]| {
+        ensure!(
+            own.len() == share.places.len(),
+            "source returned the wrong number of bands"
+        );
+        let views = Views {
+            places: &share.places,
+            own,
+            before,
+        };
+        visit_all(others, Some(&views), read, metrics, visitor)
     };
-    metrics.read_decode_ms += m.read_decode_ms;
-    metrics.normalization_ms += m.normalization_ms;
-    metrics.raster_io_calls += m.raster_io_calls;
-    metrics.decoder_cache_flushes += m.decoder_cache_flushes;
-    metrics.decoder_cache_reused_chunks += m.decoder_cache_reused_chunks;
-    Ok(inner_ok)
+    let own = read(share, &mut inner)?;
+    metrics.add(own);
+    Ok(())
 }
 
 impl WindowSource for StackSource {
@@ -414,24 +347,36 @@ impl WindowSource for StackSource {
         &self.metadata
     }
 
+    fn raw_metadata(&self) -> Option<&RawRasterMetadata> {
+        Some(&self.raw_metadata)
+    }
+
+    fn max_read_bands(&self) -> usize {
+        self.max_bands[0]
+    }
+
+    fn max_raw_read_bands(&self) -> usize {
+        self.max_bands[1]
+    }
+
     fn verify_immutable(&self) -> Result<()> {
-        self.verify_all(WindowSource::verify_immutable)
+        self.for_each(WindowSource::verify_immutable)
     }
 
     fn verify_before_query(&self) -> Result<()> {
-        self.verify_all(WindowSource::verify_before_query)
+        self.for_each(WindowSource::verify_before_query)
     }
 
     fn begin_query_budget(&self) -> Result<()> {
-        self.verify_all(WindowSource::begin_query_budget)
+        self.for_each(WindowSource::begin_query_budget)
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        self.verify_all(|m| m.begin_verified_query(renew))
+        self.for_each(|raster| raster.begin_verified_query(renew))
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        self.verify_all(WindowSource::end_verified_query)
+        self.for_each(WindowSource::end_verified_query)
     }
 
     fn verify_window(
@@ -440,287 +385,34 @@ impl WindowSource for StackSource {
         bands: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let groups = self.group_bands(bands)?;
-        for (member_idx, local_bands, _) in &groups {
-            self.members[*member_idx].verify_window(window, local_bands, cancel)?;
-        }
-        Ok(())
-    }
-
-    fn max_read_bands(&self) -> usize {
-        self.max_read_band_cap
-    }
-
-    fn max_raw_read_bands(&self) -> usize {
-        self.max_raw_read_band_cap
+        let shares = self.shares(bands)?;
+        let verify = |share: &Share| {
+            self.of_share(share)
+                .verify_window(window, &share.bands, cancel)
+        };
+        shares.iter().try_for_each(verify)
     }
 
     fn scan_chunks(&self) -> Chunks {
-        self.scan_chunks
+        self.chunks
     }
 
-    fn raw_metadata(&self) -> Option<&RawRasterMetadata> {
-        self.raw_metadata.as_ref()
-    }
-
-    fn raw_read_buffer_bound(
-        &self,
-        width: usize,
-        height: usize,
-        indices: &[usize],
-    ) -> Result<usize> {
-        ensure!(
-            self.raw_metadata.is_some(),
-            "source does not support lossless typed reads"
-        );
-        let groups = self.group_bands(indices)?;
-        let mut total = source_window_overhead(indices.len());
-        for (member_idx, local_bands, _) in &groups {
-            let b = self.members[*member_idx].raw_read_buffer_bound(width, height, local_bands)?;
-            total = total
-                .checked_add(b)
-                .ok_or_else(|| anyhow::anyhow!("stack raw read buffer bound overflow"))?;
-        }
-        Ok(total)
-    }
-
-    fn raw_read_buffer_bound_at(
-        &self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        indices: &[usize],
-    ) -> Result<usize> {
-        ensure!(
-            self.raw_metadata.is_some(),
-            "source does not support lossless typed reads"
-        );
-        let groups = self.group_bands(indices)?;
-        let mut total = source_window_overhead(indices.len());
-        for (member_idx, local_bands, _) in &groups {
-            let b = self.members[*member_idx].raw_read_buffer_bound_at(
-                x,
-                y,
-                width,
-                height,
-                local_bands,
-            )?;
-            total = total
-                .checked_add(b)
-                .ok_or_else(|| anyhow::anyhow!("stack raw read buffer bound overflow"))?;
-        }
-        Ok(total)
-    }
-
-    fn read_raw_selected_window_cancellable(
-        &self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        indices: &[usize],
-        max_bytes: usize,
-        cancel: &AtomicBool,
-    ) -> Result<(RawWindow, ReadMetrics)> {
-        check_cancel(cancel)?;
-        ensure!(
-            self.raw_metadata.is_some(),
-            "source does not support lossless typed reads"
-        );
-        ensure!(
-            !indices.is_empty() && indices.len() <= self.max_raw_read_band_cap,
-            "stack raw read requires 1..={} bands",
-            self.max_raw_read_band_cap
-        );
-        let groups = self.group_bands(indices)?;
-        if groups.len() == 1 {
-            let (member_idx, local_bands, _) = &groups[0];
-            return self.members[*member_idx].read_raw_selected_window_cancellable(
-                x,
-                y,
-                width,
-                height,
-                local_bands,
-                max_bytes,
-                cancel,
-            );
-        }
-        let mut out_bands: Vec<Option<RawBandWindow>> = (0..indices.len()).map(|_| None).collect();
-        let mut metrics = ReadMetrics::default();
-        let mut used = source_window_overhead(indices.len());
-        ensure!(used <= max_bytes, "stack raw read exceeds memory budget");
-        for (member_idx, local_bands, out_positions) in &groups {
-            check_cancel(cancel)?;
-            let remaining = max_bytes.saturating_sub(used);
-            let (raw, m) = self.members[*member_idx].read_raw_selected_window_cancellable(
-                x,
-                y,
-                width,
-                height,
-                local_bands,
-                remaining,
-                cancel,
-            )?;
-            metrics.read_decode_ms += m.read_decode_ms;
-            metrics.normalization_ms += m.normalization_ms;
-            metrics.raster_io_calls += m.raster_io_calls;
-            metrics.decoder_cache_flushes += m.decoder_cache_flushes;
-            metrics.decoder_cache_reused_chunks += m.decoder_cache_reused_chunks;
-            for (&out_pos, band) in out_positions.iter().zip(raw.bands) {
-                used = used
-                    .saturating_add(band.samples_le.len())
-                    .saturating_add(band.mask.len());
-                ensure!(used <= max_bytes, "stack raw read exceeds memory budget");
-                out_bands[out_pos] = Some(band);
-            }
-        }
-        let bands = out_bands
-            .into_iter()
-            .map(|b| b.context("missing stacked raw band"))
-            .collect::<Result<Vec<_>>>()?;
-        Ok((
-            RawWindow {
-                width,
-                height,
-                bands,
-            },
-            metrics,
-        ))
-    }
-
-    fn diagnostics(&self) -> Value {
-        json!({
-            "kind": "stack",
-            "members": self.members.len(),
-            "bands": self.band_map.len(),
-        })
-    }
-
-    fn access_layout(&self) -> Value {
-        let member_band_counts: Vec<usize> = self
-            .members
+    fn begin_scan(&self) {
+        self.members
             .iter()
-            .map(|m| m.metadata().bands.len())
-            .collect();
-        json!({
-            "kind": "stack",
-            "members": self.members.len(),
-            "member_band_counts": member_band_counts,
-            "scan_tile_grid": self.scan_grid,
-        })
+            .for_each(|member| member.raster.begin_scan());
     }
 
-    fn retained_memory_bound(&self) -> usize {
-        self.retained_bytes
+    fn end_scan(&self) {
+        self.members
+            .iter()
+            .for_each(|member| member.raster.end_scan());
     }
 
-    fn read_buffer_bound(&self, width: usize, height: usize, indices: &[usize]) -> Result<usize> {
-        let groups = self.group_bands(indices)?;
-        let mut total = source_window_overhead(indices.len());
-        for (member_idx, local_bands, _) in &groups {
-            let b = self.members[*member_idx].read_buffer_bound(width, height, local_bands)?;
-            total = total
-                .checked_add(b)
-                .ok_or_else(|| anyhow::anyhow!("stack read buffer bound overflow"))?;
+    fn join(&mut self, others: &Together) {
+        for member in &mut self.members {
+            member.raster.join(others);
         }
-        Ok(total)
-    }
-
-    fn read_selected_window_cancellable(
-        &self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        indices: &[usize],
-        max_bytes: usize,
-        cancel: &AtomicBool,
-    ) -> Result<(Raster, ReadMetrics)> {
-        check_cancel(cancel)?;
-        ensure!(
-            width > 0
-                && height > 0
-                && x.checked_add(width)
-                    .is_some_and(|e| e <= self.metadata.grid.width)
-                && y.checked_add(height)
-                    .is_some_and(|e| e <= self.metadata.grid.height),
-            "stack window lies outside raster"
-        );
-        ensure!(
-            !indices.is_empty() && indices.len() <= self.max_read_band_cap,
-            "stack read requires 1..={} bands",
-            self.max_read_band_cap
-        );
-        let groups = self.group_bands(indices)?;
-        let expected_grid = self.metadata.grid.shifted_window(x, y, width, height);
-        if groups.len() == 1 {
-            let (member_idx, local_bands, _) = &groups[0];
-            let (mut raster, metrics) = self.members[*member_idx]
-                .read_selected_window_cancellable(
-                    x,
-                    y,
-                    width,
-                    height,
-                    local_bands,
-                    max_bytes,
-                    cancel,
-                )?;
-            raster.grid = expected_grid;
-            raster.source_id = self.metadata.source_id.clone();
-            return Ok((raster, metrics));
-        }
-
-        let cells = width
-            .checked_mul(height)
-            .ok_or_else(|| anyhow::anyhow!("stack window cell overflow"))?;
-        let needed = cells
-            .checked_mul(indices.len())
-            .and_then(|n| n.checked_mul(9))
-            .and_then(|n| n.checked_add(source_window_overhead(indices.len())))
-            .ok_or_else(|| anyhow::anyhow!("stack window budget overflow"))?;
-        ensure!(
-            needed <= max_bytes,
-            "stack read exceeds output memory budget"
-        );
-
-        let mut out_bands: Vec<Option<Band>> = (0..indices.len()).map(|_| None).collect();
-        let mut metrics = ReadMetrics::default();
-        let mut used = source_window_overhead(indices.len());
-        for (member_idx, local_bands, out_positions) in &groups {
-            check_cancel(cancel)?;
-            let remaining = max_bytes.saturating_sub(used);
-            let (raster, m) = self.members[*member_idx].read_selected_window_cancellable(
-                x,
-                y,
-                width,
-                height,
-                local_bands,
-                remaining,
-                cancel,
-            )?;
-            metrics.read_decode_ms += m.read_decode_ms;
-            metrics.normalization_ms += m.normalization_ms;
-            metrics.raster_io_calls += m.raster_io_calls;
-            metrics.decoder_cache_flushes += m.decoder_cache_flushes;
-            metrics.decoder_cache_reused_chunks += m.decoder_cache_reused_chunks;
-            for (&out_pos, band) in out_positions.iter().zip(raster.bands) {
-                used = used.saturating_add(band.values.len().saturating_mul(9));
-                out_bands[out_pos] = Some(band);
-            }
-        }
-        let bands = out_bands
-            .into_iter()
-            .map(|b| b.context("missing stacked band"))
-            .collect::<Result<Vec<_>>>()?;
-        Ok((
-            Raster {
-                grid: expected_grid,
-                bands,
-                source_id: self.metadata.source_id.clone(),
-            },
-            metrics,
-        ))
     }
 
     fn requests_at_once(&self) -> usize {
@@ -733,69 +425,172 @@ impl WindowSource for StackSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<Ahead> {
-        if wanted.is_empty() || self.requests == 0 {
+        if self.requests == 0 {
             return Ok(Ahead::nothing_for(wanted.len()));
         }
-        check_cancel(cancel)?;
-        // Group wanted windows per touched member, preserving part indices.
-        // Entry: (member_idx, Vec<(part_idx, window, local_bands)>)
-        let mut per_member: Vec<(usize, Vec<(usize, [usize; 4], Vec<usize>)>)> = Vec::new();
-        for (part_idx, part) in wanted.iter().enumerate() {
-            let grouped = self.group_bands(part.bands)?;
-            for (member_idx, local_bands, _) in grouped {
-                if let Some(entry) = per_member.iter_mut().find(|e| e.0 == member_idx) {
-                    entry.1.push((part_idx, part.window, local_bands));
-                } else {
-                    per_member.push((member_idx, vec![(part_idx, part.window, local_bands)]));
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, _) = enough_for(wanted, max_bytes, size);
+        let mut parts = Vec::with_capacity(enough_for);
+        for part in &wanted[..enough_for] {
+            parts.push((part.window, self.shares(part.bands)?));
+        }
+        let mut members: BTreeMap<usize, Vec<Wanted<'_>>> = BTreeMap::new();
+        for (window, shares) in &parts {
+            for share in shares {
+                if self.of_share(share).requests_at_once() > 0 {
+                    let (window, bands) = (*window, &share.bands[..]);
+                    let of_member = members.entry(share.member).or_default();
+                    of_member.push(Wanted { window, bands });
                 }
             }
         }
-        if per_member.is_empty() {
-            return Ok(Ahead::nothing_for(wanted.len()));
+        let members: Vec<(usize, Vec<Wanted<'_>>)> = members.into_iter().collect();
+        let downloads = at_once(&self.waiting, members.len(), cancel, |i, _| {
+            let (member, wanted) = &members[i];
+            let raster = &self.members[*member].raster;
+            all_of(wanted, |wanted| raster.download(wanted, max_bytes, cancel))
+        })?;
+        Ok(Ahead::of_all(enough_for, downloads))
+    }
+
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        // Bands that do not exist fail when they are read.
+        let shares = self.shares(part.bands).unwrap_or_default();
+        let sizes = shares.iter().map(|share| {
+            let (window, bands) = (part.window, &share.bands[..]);
+            let raster = self.of_share(share);
+            raster.bytes_to_download(Wanted { window, bands }, counted)
+        });
+        sizes.fold(0, usize::saturating_add)
+    }
+
+    fn prepare_windows(
+        &self,
+        windows: &[[usize; 4]],
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        for share in self.shares(bands)? {
+            let raster = self.of_share(&share);
+            raster.prepare_windows(windows, &share.bands, max_bytes, cancel)?;
         }
-        let share = (max_bytes / per_member.len()).max(1);
-        let run_one = |(member_idx, items): &(usize, Vec<(usize, [usize; 4], Vec<usize>)>),
-                       stop: &AtomicBool|
-         -> Result<(usize, usize, Held)> {
-            let parts: Vec<Wanted<'_>> = items
-                .iter()
-                .map(|(_, window, bands)| Wanted {
-                    window: *window,
-                    bands,
-                })
-                .collect();
-            let ahead = self.members[*member_idx].download(&parts, share, stop)?;
-            let covered_global = if ahead.enough_for >= items.len() {
-                wanted.len()
-            } else {
-                items[ahead.enough_for].0
-            };
-            Ok((covered_global, ahead.bytes, ahead.held))
-        };
-        let results = if per_member.len() == 1 {
-            vec![run_one(&per_member[0], cancel)?]
-        } else {
-            at_once(&self.waiting, per_member.len(), cancel, |i, stop| {
-                run_one(&per_member[i], stop)
-            })?
-        };
-        let mut enough_for = wanted.len();
-        let mut bytes = 0usize;
-        let mut held = Held::new();
-        for (covered, b, mut h) in results {
-            enough_for = enough_for.min(covered);
-            bytes = bytes.saturating_add(b);
-            held.append(&mut h);
-        }
-        Ok(Ahead {
-            enough_for: enough_for.max(1).min(wanted.len()),
-            bytes,
-            held,
+        Ok(())
+    }
+
+    fn access_layout(&self) -> Value {
+        let bands = self
+            .members
+            .iter()
+            .map(|member| member.raster.metadata().bands.len());
+        json!({
+            "kind": "stack",
+            "members": self.members.len(),
+            "member_band_counts": bands.collect::<Vec<_>>(),
+            "tiled": true,
+            "tile_size": self.tile,
+            "lossless_raw_capable": true,
         })
     }
 
-    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
-        self.scan_grid
+    fn diagnostics(&self) -> Value {
+        let rasters = self
+            .members
+            .iter()
+            .map(|member| &member.raster as &SharedSource);
+        json!({
+            "kind": "stack",
+            "members": self.members.len(),
+            "bands": self.bands.len(),
+            "remote": traffic(rasters),
+            "adapter_retained_capacity_bytes": self.retained_memory_bound(),
+            "decoder_cache_flushes": 0,
+            "decoder_cache_reused_chunks": 0,
+        })
+    }
+
+    fn retained_memory_bound(&self) -> usize {
+        let members = self.members.iter();
+        let members = members.map(|member| member.raster.retained_memory_bound());
+        members.sum::<usize>() + self.bands.len() * size_of::<[usize; 2]>()
+    }
+
+    fn read_buffer_bound(&self, width: usize, height: usize, bands: &[usize]) -> Result<usize> {
+        self.bound(bands, |raster, bands| {
+            raster.read_buffer_bound(width, height, bands)
+        })
+    }
+
+    fn raw_read_buffer_bound(&self, width: usize, height: usize, bands: &[usize]) -> Result<usize> {
+        self.bound(bands, |raster, bands| {
+            raster.raw_read_buffer_bound(width, height, bands)
+        })
+    }
+
+    fn read_raw_selected_window_cancellable(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(RawWindow, ReadMetrics)> {
+        ensure!(
+            (1..=self.max_bands[1]).contains(&bands.len()),
+            "band index out of range"
+        );
+        let mut metrics = ReadMetrics::default();
+        let mut left = max_bytes;
+        let bands = self.read(bands, &mut metrics, |raster, bands| {
+            let (window, metrics) = raster
+                .read_raw_selected_window_cancellable(x, y, width, height, bands, left, cancel)?;
+            let bytes = |band: &RawBandWindow| band.samples_le.len() + band.mask.len();
+            left = left.saturating_sub(window.bands.iter().map(bytes).sum());
+            Ok((window.bands, metrics))
+        })?;
+        let window = RawWindow {
+            width,
+            height,
+            bands,
+        };
+        Ok((window, metrics))
+    }
+
+    fn read_selected_window_cancellable(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Raster, ReadMetrics)> {
+        ensure!(
+            (1..=self.max_bands[0]).contains(&bands.len()),
+            "band index out of range"
+        );
+        let mut metrics = ReadMetrics::default();
+        let mut left = max_bytes;
+        let bands = self.read(bands, &mut metrics, |raster, bands| {
+            let (window, metrics) = raster
+                .read_selected_window_cancellable(x, y, width, height, bands, left, cancel)?;
+            let bytes = |band: &Band| band.values.len() * 9;
+            left = left.saturating_sub(window.bands.iter().map(bytes).sum());
+            Ok((window.bands, metrics))
+        })?;
+        let raster = Raster {
+            grid: self.metadata.grid.shifted_window(x, y, width, height),
+            bands,
+            source_id: self.metadata.source_id.clone(),
+        };
+        Ok((raster, metrics))
+    }
+
+    fn native_tile_grid(&self) -> Option<(usize, usize)> {
+        Some((self.tile[0], self.tile[1]))
     }
 
     fn visit_native_tile(
@@ -805,38 +600,23 @@ impl WindowSource for StackSource {
         bands: &[usize],
         max_bytes: usize,
         cancel: &AtomicBool,
-        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+        visitor: Visitor<'_>,
     ) -> Result<Option<ReadMetrics>> {
-        if self.scan_grid.is_none() {
-            return Ok(None);
-        }
-        let groups = self.group_bands(bands)?;
-        if groups.len() == 1 {
-            let (member_idx, local_bands, _) = &groups[0];
-            return self.members[*member_idx].visit_native_tile(
+        let mut metrics = ReadMetrics::default();
+        let read = |share: &Share, visitor: Visitor<'_>| {
+            let raster = self.of_share(share);
+            let read = raster.visit_native_tile(
                 tile_y,
                 tile_x,
-                local_bands,
+                &share.bands,
                 max_bytes,
                 cancel,
                 visitor,
-            );
-        }
-        let mut metrics = ReadMetrics::default();
-        let ok = visit_stacked_tile(
-            &self.members,
-            &groups,
-            bands.len(),
-            tile_y,
-            tile_x,
-            max_bytes,
-            cancel,
-            None,
-            &ViewFrame::Empty,
-            &mut metrics,
-            visitor,
-        )?;
-        Ok(ok.then_some(metrics))
+            )?;
+            read.context("a view has no tiles")
+        };
+        visit_all(&self.shares(bands)?, None, &read, &mut metrics, visitor)?;
+        Ok(Some(metrics))
     }
 
     fn scan_native_tile(
@@ -847,140 +627,110 @@ impl WindowSource for StackSource {
         nodata: &[f64],
         max_bytes: usize,
         cancel: &AtomicBool,
-        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+        visitor: Visitor<'_>,
     ) -> Result<Option<ReadMetrics>> {
-        if self.scan_grid.is_none() {
+        let mut metrics = ReadMetrics::default();
+        let read = |share: &Share, visitor: Visitor<'_>| {
+            let member = &self.members[share.member];
+            let nodata = if member.takes_nodata { nodata } else { &[] };
+            let bands = &share.bands[..];
+            let wanted = Wanted { window, bands };
+            let read = (member.raster)
+                .scan_native_tile(tile_y, tile_x, wanted, nodata, max_bytes, cancel, visitor)?;
+            read.context("a view has no tiles")
+        };
+        visit_all(&self.shares(bands)?, None, &read, &mut metrics, visitor)?;
+        Ok(Some(metrics))
+    }
+
+    /// This needs bands and weights from the same raster.
+    fn reduce_native_tiles(
+        &self,
+        tasks: &[NativeTileTask],
+        bands: &[usize],
+        weight_band: Option<usize>,
+        options: &Options,
+        max_bytes: usize,
+        cache_budget_bytes: usize,
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<NativeTileReduction>> {
+        let weights = weight_band.map(|band| self.bands.get(band).context("no such weight band"));
+        let weights = weights.transpose()?;
+        let shares = self.shares(bands)?;
+        if shares
+            .iter()
+            .any(|share| weights.is_some_and(|&[member, _]| member != share.member))
+        {
             return Ok(None);
         }
-        let groups = self.group_bands(bands)?;
-        if groups.len() == 1 {
-            let (member_idx, local_bands, _) = &groups[0];
-            let wanted = Wanted {
-                window,
-                bands: local_bands,
-            };
-            return self.members[*member_idx]
-                .scan_native_tile(tile_y, tile_x, wanted, nodata, max_bytes, cancel, visitor);
+        let recipe = Recipe::new(options);
+        let mut all = NativeTileReduction::empty(&recipe, bands.len());
+        for share in shares {
+            let found = self.of_share(&share).reduce_native_tiles(
+                tasks,
+                &share.bands,
+                weights.map(|&[_, band]| band),
+                options,
+                max_bytes,
+                cache_budget_bytes,
+                threads,
+                cancel,
+            )?;
+            let found = found.context("a view has no tiles")?;
+            for (place, acc) in share.places.into_iter().zip(found.accumulators) {
+                all.accumulators[place] = acc;
+            }
+            all.tiles_read += found.tiles_read;
+            all.cache_hits += found.cache_hits;
+            all.cache_misses += found.cache_misses;
+            all.decoded_bytes += found.decoded_bytes;
+            all.raster_io_calls += found.raster_io_calls;
+            all.read_decode_ms += found.read_decode_ms;
+            all.aggregation_ms += found.aggregation_ms;
+            all.max_tile_resident_bytes = all
+                .max_tile_resident_bytes
+                .max(found.max_tile_resident_bytes);
         }
-        let mut metrics = ReadMetrics::default();
-        let ok = visit_stacked_tile(
-            &self.members,
-            &groups,
-            bands.len(),
-            tile_y,
-            tile_x,
-            max_bytes,
-            cancel,
-            Some((window, nodata)),
-            &ViewFrame::Empty,
-            &mut metrics,
-            visitor,
-        )?;
-        Ok(ok.then_some(metrics))
+        Ok(Some(all))
     }
 
-    fn begin_scan(&self) {
-        for member in &self.members {
-            member.begin_scan();
+    fn reduce_native_batch_tiles(
+        &self,
+        tiles: &[NativeBatchTile<'_>],
+        bands: &[usize],
+        band_offset: usize,
+        options: &Options,
+        max_bytes: usize,
+        threads: usize,
+        accumulators: &mut [Vec<Acc>],
+        cancel: &AtomicBool,
+    ) -> Result<Option<NativeBatchReduction>> {
+        let places: Option<Vec<[usize; 2]>> = bands
+            .iter()
+            .map(|&band| self.bands.get(band).copied())
+            .collect();
+        let places = places.context("band index out of range")?;
+        let (mut all, mut first) = (NativeBatchReduction::default(), band_offset);
+        for own in places.chunk_by(|a, b| a[0] == b[0]) {
+            let own_bands: Vec<usize> = own.iter().map(|&[_, band]| band).collect();
+            let found = (self.members[own[0][0]].raster).reduce_native_batch_tiles(
+                tiles,
+                &own_bands,
+                first,
+                options,
+                max_bytes,
+                threads,
+                accumulators,
+                cancel,
+            )?;
+            let found = found.context("a view has no tiles")?;
+            all.raster_io_calls += found.raster_io_calls;
+            all.read_decode_ms += found.read_decode_ms;
+            all.reduction_ms += found.reduction_ms;
+            all.raw_band_cell_visits += found.raw_band_cell_visits;
+            first += own.len();
         }
-    }
-
-    fn end_scan(&self) {
-        for member in &self.members {
-            member.end_scan();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory_source::{MemoryBandInput, MemoryRasterSource, MemoryStorage};
-    use crate::source::RawScalarType;
-
-    fn mem_source(
-        width: usize,
-        height: usize,
-        transform: [f64; 6],
-        crs: &str,
-        values: &[f32],
-        allow_rotated: bool,
-    ) -> Box<SharedSource> {
-        let mut bytes = Vec::with_capacity(values.len() * 4);
-        for &v in values {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        let grid = Grid {
-            width,
-            height,
-            transform,
-            crs: crs.into(),
-        };
-        let band = MemoryBandInput {
-            scalar_type: RawScalarType::Float32,
-            samples_le: MemoryStorage::owned(bytes),
-            mask: None,
-            nodata: None,
-            scale: 1.0,
-            offset: 0.0,
-            unit: None,
-            description: String::new(),
-        };
-        Box::new(MemoryRasterSource::new(grid, vec![band], allow_rotated).unwrap())
-    }
-
-    #[test]
-    fn stacks_mixed_aligned_sources_and_preserves_band_order() {
-        let g = [0.0, 1.0, 0.0, 4.0, 0.0, -1.0];
-        let a = mem_source(4, 4, g, "EPSG:3857", &[1.0; 16], false);
-        let b = mem_source(4, 4, g, "EPSG:3857", &[5.0; 16], false);
-        let stack = StackSource::new(vec![a, b]).unwrap();
-        assert_eq!(stack.metadata().bands.len(), 2);
-        assert!(stack.scan_tile_grid().is_some());
-
-        let cancel = AtomicBool::new(false);
-        let (win, _) = stack
-            .read_selected_window_cancellable(0, 0, 4, 4, &[1, 0], 1 << 20, &cancel)
-            .unwrap();
-        assert_eq!(win.bands.len(), 2);
-        assert_eq!(win.bands[0].values[0], 5.0);
-        assert_eq!(win.bands[1].values[0], 1.0);
-
-        let mut seen = Vec::new();
-        let wanted = Wanted {
-            window: [0, 0, 4, 4],
-            bands: &[1, 0],
-        };
-        stack
-            .scan_native_tile(0, 0, wanted, &[], 1 << 20, &cancel, &mut |views| {
-                assert_eq!(views.len(), 2);
-                seen.push(views[0].sample_normalized(0, 0).0);
-                seen.push(views[1].sample_normalized(0, 0).0);
-                Ok(())
-            })
-            .unwrap()
-            .expect("scan_native_tile supported");
-        assert_eq!(seen, vec![5.0, 1.0]);
-    }
-
-    #[test]
-    fn supports_rotated_aligned_stack_and_rejects_mismatched_grid() {
-        let rotated = [10.0, 0.8, 0.6, 20.0, 0.6, -0.8];
-        let a = mem_source(4, 4, rotated, "EPSG:3857", &[2.0; 16], true);
-        let b = mem_source(4, 4, rotated, "EPSG:3857", &[3.0; 16], true);
-        let stack = StackSource::new(vec![a, b]).unwrap();
-        assert_eq!(stack.metadata().bands.len(), 2);
-
-        let unaligned = [11.0, 0.8, 0.6, 20.0, 0.6, -0.8];
-        let c = mem_source(4, 4, rotated, "EPSG:3857", &[2.0; 16], true);
-        let d = mem_source(4, 4, unaligned, "EPSG:3857", &[3.0; 16], true);
-        let err = StackSource::new(vec![c, d]).err().unwrap().to_string();
-        assert!(err.contains("not phase-aligned"), "unexpected error: {err}");
-
-        let shifted_one_pixel = [10.8, 0.8, 0.6, 20.6, 0.6, -0.8];
-        let e = mem_source(4, 4, rotated, "EPSG:3857", &[2.0; 16], true);
-        let f = mem_source(4, 4, shifted_one_pixel, "EPSG:3857", &[3.0; 16], true);
-        let err = StackSource::new(vec![e, f]).err().unwrap().to_string();
-        assert!(err.contains("same grid"), "unexpected error: {err}");
+        Ok(Some(all))
     }
 }

@@ -7,6 +7,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, BufRead, Read, Write},
+    process::ExitCode,
     sync::atomic::AtomicBool,
 };
 
@@ -15,7 +16,7 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 // Bound that additional staging separately; serve/run retain the raw protocol cap.
 const COMMAND_LIMIT: u64 = 4 * 1024 * 1024;
 const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n\n\
-  skarve zonal-stats ZONES RASTER [RASTER2 ...] [--stats count,min,max,mean] [--bands 1,2] [--weights BAND|area|RASTER] [--weights-band 1] [--nodata V1,V2] [--crs CRS] [--raster-crs CRS] [--reproject] [--invalid error|null|repair] [--include col1,col2|all] [--layer LAYER] [--threads N] [--format csv|json|jsonl|geojson] [--output FILE]\n\
+  skarve zonal-stats ZONES RASTER... [--stats count,mean,p90] [--include COLUMNS] [--output FILE]    (more: skarve zonal-stats --help)\n\
   skarve inspect SOURCE [--allow-rotated]\n\
   skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
   skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--dataset-id NAME] [--bands 0,1] [--metrics sum,mean,min,max]\n\
@@ -29,10 +30,9 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
   skarve --version | smoke | serve | run REQUEST.json\n\n\
-SOURCE is a local/HTTPS GeoTIFF/COG/SKV/Zarr path or @SPEC.json. Band indices are 1-based in\n\
-zonal-stats (alias: zonal) and 0-based in carve/cleave/compile. ZONES may be GeoJSON, GeoJSONSeq,\n\
-WKB, or (with GDAL) GeoPackage/Shapefile/FlatGeobuf/GeoParquet. No implicit reprojection (pass\n\
---reproject to explicitly reproject zones to the raster CRS).";
+SOURCE is a local/HTTPS GeoTIFF/COG/SKV/Zarr path or @SPEC.json. Bands are counted from 1 in\n\
+zonal-stats and from 0 in carve/cleave/compile. No implicit reprojection (pass --reproject to\n\
+explicitly reproject zones to the raster CRS).";
 
 fn read_json(path: &str) -> Result<Value> {
     let mut bytes = Vec::new();
@@ -219,7 +219,16 @@ fn options(args: &[String]) -> Result<(Vec<String>, BTreeMap<String, String>)> {
     }
     Ok((positional, flags))
 }
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.first().map(String::as_str).unwrap_or("help") {
         "carve" => "measure",
@@ -243,7 +252,7 @@ fn main() -> Result<()> {
     let cancel = AtomicBool::new(false);
     match command {
         "zonal-stats" | "zonal" => {
-            zonal_cli::run(&mut session, &args[1..], &cancel)?;
+            zonal_cli::run(&args[1..], &cancel)?;
         }
         "backends" => {
             ensure!(args.len() == 1, "backends accepts no arguments");

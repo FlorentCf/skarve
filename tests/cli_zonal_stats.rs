@@ -1,7 +1,12 @@
-//! Integration tests for `skarve zonal-stats` (and `skarve zonal` alias) CLI subcommand.
+//! The command `skarve zonal-stats`.
 
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 /// Write a valid uncompressed Float32 GeoTIFF (EPSG:32631 or EPSG:4326) with zero external tools.
 fn write_geotiff(
@@ -145,218 +150,553 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
     })
 }
 
-#[test]
-fn cli_zonal_stats_supports_files_stacks_external_weights_and_formats() {
-    let dir = tempfile::tempdir().unwrap();
-    let (w, h) = (8usize, 8usize);
-    let transform = [500_000.0, 10.0, 0.0, 6_000_000.0, 0.0, -10.0];
-    let mut vals = vec![0.0f32; w * h];
-    let mut wts = vec![0.0f32; w * h];
-    let mut cls = vec![0.0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let i = y * w + x;
-            vals[i] = if x == 0 && y == 0 {
-                -9999.0
+const NORTH_WEST: [f64; 6] = [500_000.0, 10.0, 0.0, 6_000_000.0, 0.0, -10.0];
+const NODATA: f64 = -9999.;
+
+/// A folder with rasters and zones.
+struct Folder(tempfile::TempDir);
+
+impl Folder {
+    /// `values.tif` with 1 to 78 in rows of 8, but no first pixel, `weights.tif` with two bands,
+    /// `coarse.tif`, `lonlat.tif`, and the zones `alpha` and `outside`.
+    fn new() -> Self {
+        let folder = Self(tempfile::tempdir().unwrap());
+        let pixels = || (0..64).map(|i| (i % 8, i / 8));
+        let value = |(x, y)| {
+            if (x, y) == (0, 0) {
+                NODATA as f32
             } else {
                 (y * 10 + x + 1) as f32
-            };
-            wts[i] = (1 + (x % 3)) as f32;
-            cls[i] = if (x + y) % 2 == 0 { 1.0 } else { 2.0 };
-        }
+            }
+        };
+        let classes = pixels().map(|(x, y)| if (x + y) % 2 == 0 { 1. } else { 2. });
+        let weights = pixels().map(|(x, _)| (1 + x % 3) as f32);
+        let write = |name: &str, side, bands: &[Vec<f32>], transform, epsg| {
+            write_geotiff(
+                &folder.path(name),
+                side,
+                side,
+                bands,
+                transform,
+                epsg,
+                NODATA,
+            );
+        };
+        write(
+            "values.tif",
+            8,
+            &[pixels().map(value).collect()],
+            NORTH_WEST,
+            32631,
+        );
+        write(
+            "weights.tif",
+            8,
+            &[classes.collect(), weights.collect()],
+            NORTH_WEST,
+            32631,
+        );
+        let large = [500_000.0, 20.0, 0.0, 6_000_000.0, 0.0, -20.0];
+        write("coarse.tif", 4, &[vec![12.5; 16]], large, 32631);
+        write(
+            "lonlat.tif",
+            4,
+            &[vec![2.; 16]],
+            [2.9, 0.1, 0., 54.3, 0., -0.1],
+            4326,
+        );
+        folder.write("zones.geojson", &collection(Some(32631)).to_string());
+        folder
     }
 
-    let val_tif = dir.path().join("values.tif");
-    let wt_tif = dir.path().join("weights.tif");
-    let coarse_tif = dir.path().join("coarse.tif");
-    write_geotiff(
-        &val_tif,
-        w as u32,
-        h as u32,
-        &[vals],
-        transform,
-        32631,
-        -9999.0,
-    );
-    write_geotiff(
-        &wt_tif,
-        w as u32,
-        h as u32,
-        &[cls, wts],
-        transform,
-        32631,
-        -9999.0,
-    );
-    write_geotiff(
-        &coarse_tif,
-        4,
-        4,
-        &[vec![12.5f32; 16]],
-        [500_000.0, 20.0, 0.0, 6_000_000.0, 0.0, -20.0],
-        32631,
-        -9999.0,
-    );
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.0.path().join(name)
+    }
 
-    let zones_path = dir.path().join("zones.geojson");
-    let fc = json!({
-        "type": "FeatureCollection",
-        "features": [
-            {
-                "type": "Feature",
-                "properties": {"name": "alpha", "tag": "a,b"},
-                "geometry": rect(500_000.0, 5_999_960.0, 500_040.0, 6_000_000.0)
-            },
-            {
-                "type": "Feature",
-                "properties": {"name": "outside", "tag": "none"},
-                "geometry": rect(502_000.0, 5_998_000.0, 502_050.0, 5_998_050.0)
-            }
-        ]
-    });
-    fs::write(&zones_path, serde_json::to_string(&fc).unwrap()).unwrap();
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.path(name), text).unwrap();
+    }
 
-    let bin = env!("CARGO_BIN_EXE_raster-engine");
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_raster-engine"));
+        command.args(args).current_dir(self.0.path());
+        command
+    }
 
-    // 1. Default CSV to stdout with --include and CSV quoting of "a,b"
-    let out_csv = Command::new(bin)
-        .args([
-            "zonal-stats",
-            zones_path.to_str().unwrap(),
-            val_tif.to_str().unwrap(),
-            "--crs",
-            "EPSG:32631",
-            "--include",
-            "name,tag",
-            "--stats",
-            "count,min,max,min_center_x,max_center_y",
-        ])
-        .output()
+    /// What the command prints as result and as warnings.
+    fn run(&self, args: &[&str]) -> (String, String) {
+        let output = self.command(args).output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{args:?}: {errors}");
+        (String::from_utf8(output.stdout).unwrap(), errors)
+    }
+
+    fn lines(&self, args: &[&str]) -> Vec<String> {
+        let (result, warnings) = self.run(args);
+        assert_eq!(warnings, "", "{args:?}");
+        result.lines().map(str::to_owned).collect()
+    }
+
+    fn error(&self, args: &[&str]) -> String {
+        let output = self.command(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.lines().count(), 1, "{error}");
+        error
+    }
+}
+
+/// Two zones, of which only the first is on the raster.
+fn collection(epsg: Option<u16>) -> Value {
+    let mut collection = json!({"type": "FeatureCollection", "features": [
+        {
+            "type": "Feature",
+            "properties": {"name": "alpha", "tag": "a,b"},
+            "geometry": rect(500_000.0, 5_999_960.0, 500_040.0, 6_000_000.0)
+        },
+        {
+            "type": "Feature",
+            "properties": {"name": "outside", "tag": null},
+            "geometry": rect(502_000.0, 5_998_000.0, 502_050.0, 5_998_050.0)
+        },
+    ]});
+    if let Some(epsg) = epsg {
+        let name = format!("urn:ogc:def:crs:EPSG::{epsg}");
+        collection["crs"] = json!({"type": "name", "properties": {"name": name}});
+    }
+    collection
+}
+
+#[test]
+fn csv_has_the_properties_and_statistics_of_all_zones() {
+    let folder = Folder::new();
+    let statistics = "count,min,max,min_center_x,max_center_y";
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "values.tif",
+        "--stats",
+        statistics,
+    ];
+    let expected = [
+        "name,tag,count,min,max,min_center_x,max_center_y",
+        "alpha,\"a,b\",15,2,34,500015,5999965",
+        "outside,,0,,,,",
+    ];
+    assert_eq!(
+        folder.lines(&[&args[..], &["--include", "name,tag"]].concat()),
+        expected
+    );
+    assert_eq!(
+        folder.lines(&[&args[..], &["--include=all"]].concat()),
+        expected
+    );
+    let without: Vec<&str> = vec![&expected[0][9..], &expected[1][12..], &expected[2][9..]];
+    assert_eq!(folder.lines(&args), without);
+    // The same zones, one in each line, from another program. These cannot name their CRS.
+    let features = collection(None)["features"].take();
+    let lines = features
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|zone| format!("{zone}\n"));
+    let mut command =
+        folder.command(&[&["zonal", "-"], &args[2..], &["--crs", "EPSG:32631"]].concat());
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(
-        out_csv.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out_csv.stderr)
-    );
-    let csv_text = String::from_utf8(out_csv.stdout).unwrap();
-    let lines: Vec<&str> = csv_text.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0], "name,tag,count,min,max,min_center_x,max_center_y");
-    assert_eq!(lines[1], "alpha,\"a,b\",15,2,34,500015,5999965");
-    assert_eq!(lines[2], "outside,none,0,,,,");
-
-    // 2. Alias `zonal`, external weights raster, weighted_cv, and GeoJSON file output
-    let gj_out = dir.path().join("result.geojson");
-    let out_w = Command::new(bin)
-        .args([
-            "zonal",
-            zones_path.to_str().unwrap(),
-            val_tif.to_str().unwrap(),
-            "--crs",
-            "EPSG:32631",
-            "--weights",
-            wt_tif.to_str().unwrap(),
-            "--weights-band",
-            "2",
-            "--stats",
-            "weighted_mean,weighted_cv",
-            "--include",
-            "name",
-            "-o",
-            gj_out.to_str().unwrap(),
-        ])
-        .output()
+    let mut input = child.stdin.take().unwrap();
+    input
+        .write_all(lines.collect::<String>().as_bytes())
         .unwrap();
-    assert!(
-        out_w.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out_w.stderr)
-    );
-    let parsed_gj: Value = serde_json::from_str(&fs::read_to_string(&gj_out).unwrap()).unwrap();
-    assert_eq!(parsed_gj["type"], "FeatureCollection");
-    assert_eq!(parsed_gj["features"][0]["properties"]["name"], "alpha");
-    assert!(
-        parsed_gj["features"][0]["properties"]["weighted_mean"]
-            .as_f64()
-            .unwrap()
-            > 0.0
-    );
-    assert!(
-        parsed_gj["features"][0]["properties"]["weighted_cv"]
-            .as_f64()
-            .unwrap()
-            > 0.0
-    );
-    assert!(parsed_gj["features"][1]["properties"]["weighted_mean"].is_null());
-
-    // 3. Multi-raster aligned stack AND mixed-grid stack in JSON output
-    let out_stack = Command::new(bin)
-        .args([
-            "zonal-stats",
-            zones_path.to_str().unwrap(),
-            val_tif.to_str().unwrap(),
-            wt_tif.to_str().unwrap(),
-            "--crs",
-            "EPSG:32631",
-            "--stats",
-            "mean",
-            "--format",
-            "json",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out_stack.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out_stack.stderr)
-    );
-    let rows: Vec<Value> = serde_json::from_slice(&out_stack.stdout).unwrap();
-    assert!(rows[0]["values_mean"].as_f64().is_some());
-    assert!(rows[0]["weights_band_1_mean"].as_f64().is_some());
-    assert!(rows[0]["weights_band_2_mean"].as_f64().is_some());
-
-    let out_mixed = Command::new(bin)
-        .args([
-            "zonal-stats",
-            zones_path.to_str().unwrap(),
-            val_tif.to_str().unwrap(),
-            coarse_tif.to_str().unwrap(),
-            "--crs",
-            "EPSG:32631",
-            "--stats",
-            "mean",
-            "--format",
-            "jsonl",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out_mixed.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out_mixed.stderr)
-    );
-    let first_line: Value = serde_json::from_str(
-        std::str::from_utf8(&out_mixed.stdout)
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout)
             .unwrap()
             .lines()
-            .next()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(first_line["coarse_mean"].as_f64().unwrap(), 12.5);
-
-    // 4. Fail-closed on CRS mismatch without --reproject (zones default to EPSG:4326 vs EPSG:32631)
-    let bad_crs = Command::new(bin)
-        .args([
-            "zonal-stats",
-            zones_path.to_str().unwrap(),
-            val_tif.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(!bad_crs.status.success());
-    let err_msg = String::from_utf8_lossy(&bad_crs.stderr);
-    assert!(
-        err_msg.contains("reprojection"),
-        "expected explicit CRS mismatch error, got: {err_msg}"
+            .collect::<Vec<_>>(),
+        without
     );
+}
+
+#[test]
+fn weights_can_be_in_another_raster() {
+    let folder = Folder::new();
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "values.tif",
+        "--weights",
+        "weights.tif",
+        "--stats",
+        "weighted_mean weighted_cv",
+        "--include",
+        "name",
+    ];
+    // Values 1 + x + 10 y, but not that at (0, 0), and weights 1, 2, 3 and 1.
+    let pixels = (1..16).map(|i| ((i / 4 * 10 + i % 4 + 1) as f64, (1 + i % 4 % 3) as f64));
+    let weights: f64 = pixels.clone().map(|(_, w)| w).sum();
+    let mean = pixels.clone().map(|(v, w)| v * w).sum::<f64>() / weights;
+    let variance = pixels.map(|(v, w)| w * (v - mean).powi(2)).sum::<f64>() / weights;
+    let output = [&args[..], &["--weights-band", "2", "-o", "result.geojson"]].concat();
+    assert!(folder.lines(&output).is_empty());
+    let written = fs::read_to_string(folder.path("result.geojson")).unwrap();
+    let written: Value = serde_json::from_str(&written).unwrap();
+    let mut expected = collection(Some(32631));
+    for i in 0..2 {
+        expected["features"][i]["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tag");
+        for name in ["weighted_mean", "weighted_cv"] {
+            let value = written["features"][i]["properties"][name].clone();
+            expected["features"][i]["properties"][name] = value;
+        }
+    }
+    assert_eq!(written, expected);
+    let found = &written["features"][0]["properties"];
+    assert!((found["weighted_mean"].as_f64().unwrap() - mean).abs() < 1e-12);
+    assert!((found["weighted_cv"].as_f64().unwrap() - variance.sqrt() / mean).abs() < 1e-12);
+    assert!(written["features"][1]["properties"]["weighted_mean"].is_null());
+
+    let error = folder.error(&args);
+    assert!(error.contains("has 2 bands"), "{error}");
+    let error = folder.error(&[&args[..], &["--weights-band", "3"]].concat());
+    assert!(
+        error.contains("there is no band 3; the weights raster has 2 bands"),
+        "{error}"
+    );
+}
+
+#[test]
+fn several_rasters_have_columns_of_their_own() {
+    let folder = Folder::new();
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "values.tif",
+        "weights.tif",
+        "coarse.tif",
+    ];
+    let args = [&args[..], &["--stats", "mean"]].concat();
+    let list = folder
+        .lines(&[&args[..], &["--format", "json"]].concat())
+        .concat();
+    let rows: Vec<Value> = serde_json::from_str(&list).unwrap();
+    let names: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
+    let expected = [
+        "coarse_mean",
+        "values_mean",
+        "weights_band_1_mean",
+        "weights_band_2_mean",
+    ];
+    assert_eq!(names, expected);
+    assert_eq!(rows[0]["coarse_mean"], 12.5);
+    assert_eq!(rows[0]["weights_band_1_mean"], 1.5);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].as_object().unwrap().values().all(Value::is_null));
+    let lines = folder.lines(&[&args[..], &["--format", "jsonl"]].concat());
+    let lines = lines
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    assert_eq!(lines.collect::<Vec<_>>(), rows);
+
+    let some = ["--bands", "1", "--names", "a,b,c"];
+    assert_eq!(
+        folder.lines(&[&args[..], &some].concat())[0],
+        "a_mean,b_mean,c_mean"
+    );
+    let error = folder.error(&[&args[..], &["--names", "a,b"]].concat());
+    assert!(error.contains("there are 2 names for 3 rasters"), "{error}");
+    let error = folder.error(&["zonal-stats", "zones.geojson", "values.tif", "none.tif"]);
+    assert!(
+        error.contains("raster none: cannot open none.tif"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_pattern_stands_for_the_parts_of_one_raster() {
+    let folder = Folder::new();
+    fs::create_dir(folder.path("parts")).unwrap();
+    for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let value = |i: usize| ((row * 4 + i / 4) * 10 + column * 4 + i % 4 + 1) as f32;
+        let (x, y) = (
+            500_000. + 40. * column as f64,
+            6_000_000. - 40. * row as f64,
+        );
+        let path = folder.path(&format!("parts/{row}_{column}.tif"));
+        let band = (0..16).map(value).collect();
+        write_geotiff(
+            &path,
+            4,
+            4,
+            &[band],
+            [x, 10., 0., y, 0., -10.],
+            32631,
+            NODATA,
+        );
+    }
+    let zone = rect(500_005.0, 5_999_925.0, 500_075.0, 5_999_995.0);
+    folder.write("zone.json", &zone.to_string());
+    let args = [
+        "--crs",
+        "EPSG:32631",
+        "--stats",
+        "count,mean,max",
+        "--nodata",
+        "1",
+    ];
+    let run = |raster| folder.lines(&[&["zonal-stats", "zone.json", raster], &args[..]].concat());
+    let parts = run("parts/*.tif");
+    assert_eq!(parts[1].split(',').next(), Some("48.75"));
+    assert_eq!(parts, run("values.tif"));
+    let error = folder.error(&["zonal-stats", "zone.json", "parts/*.tiff"]);
+    assert!(error.contains("parts/*.tiff"), "{error}");
+}
+
+#[test]
+fn zones_are_only_moved_if_that_is_asked_for() {
+    let folder = Folder::new();
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "lonlat.tif",
+        "--stats",
+        "min,max",
+    ];
+    let error = folder.error(&args);
+    let text = "the zones are in EPSG:32631, but the raster is in EPSG:4326; pass --reproject";
+    assert!(error.contains(text), "{error}");
+    let moved = folder.lines(&[&args[..], &["--reproject"]].concat());
+    assert_eq!(moved, ["min,max", "2,2", "2,2"]);
+    // A file that says its CRS is right.
+    let error = folder.error(&[&args[..], &["--crs", "EPSG:4326"]].concat());
+    assert!(
+        error.contains("the zones are in EPSG:32631, and not in EPSG:4326"),
+        "{error}"
+    );
+    let same = folder.lines(&[&args[..], &["--reproject", "--crs", "EPSG:32631"]].concat());
+    assert_eq!(same, moved);
+    // Else it has longitudes and latitudes, unless the caller knows better.
+    folder.write("zones.geojson", &collection(None).to_string());
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "values.tif",
+        "--stats",
+        "max",
+    ];
+    let error = folder.error(&args);
+    assert!(error.contains("the zones are in EPSG:4326"), "{error}");
+    let known = folder.lines(&[&args[..], &["--crs", "EPSG:32631"]].concat());
+    assert_eq!(known, ["max", "34", "\"\""]);
+}
+
+#[test]
+fn warnings_do_not_mix_with_the_result() {
+    let folder = Folder::new();
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "values.tif",
+        "--stats",
+        "max",
+    ];
+    let (result, warnings) = folder.run(&[&args[..], &["--weights", "area"]].concat());
+    assert_eq!(result, "max\n34\n\"\"\n");
+    let expected = "Warning: no statistic uses the weights, as weighted_mean does\n";
+    assert_eq!(warnings, expected);
+}
+
+#[test]
+fn mistakes_are_found_before_the_work() {
+    let folder = Folder::new();
+    let run = |args: &[&str]| {
+        folder.error(&[&["zonal-stats", "zones.geojson", "values.tif"], args].concat())
+    };
+    for (args, text) in [
+        (&["--stats", "meen"][..], "unknown statistic \"meen\""),
+        (
+            &["--band", "1"],
+            "there is no option --band; there are --stats, --bands",
+        ),
+        (&["--stats"], "--stats needs a value"),
+        (&["--reproject=yes"], "--reproject has no value"),
+        (&["--crs", "a", "--crs=b"], "--crs is there twice"),
+        (&["--bands", "one"], "--bands cannot be \"one\""),
+        (
+            &["--bands", "2"],
+            "there is no band 2; the raster has 1 band",
+        ),
+        (&["--nodata", "1,x"], "--nodata cannot be \"x\""),
+        (
+            &["--include", "nam"],
+            "the zones have no column nam; there are name, tag",
+        ),
+        (&["--layer", "zones"], "GeoJSON has no layers"),
+        (
+            &["--weights-band", "1"],
+            "--weights-band is for weights from another raster",
+        ),
+        (
+            &["--weights", "none.tif"],
+            "the weights raster: cannot open none.tif",
+        ),
+        (
+            &["--format", "xml"],
+            "--format can be csv, json, jsonl, ndjson, geojson",
+        ),
+        (
+            &["-o", "result.xlsx"],
+            "results cannot be written as \"xlsx\"",
+        ),
+        (&["-o", "none/result.csv"], "there is no folder none"),
+        (&["--invalid", "maybe"], "unknown variant `maybe`"),
+        (&["@none.json"], "cannot read none.json"),
+    ] {
+        let error = run(args);
+        assert!(
+            error.starts_with("Error: ") && error.contains(text),
+            "{args:?}: {error}"
+        );
+    }
+    assert!(
+        folder
+            .error(&["zonal-stats"])
+            .contains("zonal-stats --help")
+    );
+    assert!(
+        folder
+            .error(&["zonal-stats", "zones.geojson"])
+            .contains("there is no raster")
+    );
+    let (help, _) = folder.run(&["zonal-stats", "--help"]);
+    assert!(help.contains("--weights-band"));
+    assert_eq!(fs::read_dir(folder.0.path()).unwrap().count(), 5);
+}
+
+#[test]
+fn a_specification_can_say_more_about_a_raster() {
+    let folder = Folder::new();
+    let spec = json!({"location": "weights.tif", "bands": [1]});
+    folder.write("spec.json", &spec.to_string());
+    let args = [
+        "zonal-stats",
+        "zones.geojson",
+        "@spec.json",
+        "--stats",
+        "min,max",
+    ];
+    assert_eq!(folder.lines(&args), ["min,max", "1,3", ","]);
+}
+
+/// All values of fields that GDAL has, in a GeoPackage.
+#[cfg(feature = "gdal")]
+#[test]
+fn zones_can_be_in_any_vector_format() {
+    use gdal::{
+        DriverManager,
+        spatial_ref::SpatialRef,
+        vector::{Geometry, LayerAccess, LayerOptions, OGRFieldType},
+    };
+    let folder = Folder::new();
+    let driver = DriverManager::get_driver_by_name("GPKG").unwrap();
+    let mut dataset = driver
+        .create_vector_only(folder.path("zones.gpkg"))
+        .unwrap();
+    let crs = SpatialRef::from_epsg(32631).unwrap();
+    for name in ["areas", "others"] {
+        let layer = dataset.create_layer(LayerOptions {
+            name,
+            srs: Some(&crs),
+            ty: gdal_sys::OGRwkbGeometryType::wkbUnknown,
+            options: None,
+        });
+        let layer = layer.unwrap();
+        layer
+            .create_defn_fields(&[
+                ("name", OGRFieldType::OFTString),
+                ("number", OGRFieldType::OFTInteger),
+                ("large", OGRFieldType::OFTInteger64),
+                ("real", OGRFieldType::OFTReal),
+                ("day", OGRFieldType::OFTDate),
+                ("time", OGRFieldType::OFTDateTime),
+            ])
+            .unwrap();
+        let zone = rect(500_000.0, 5_999_960.0, 500_040.0, 6_000_000.0).to_string();
+        for fill in [true, false] {
+            let mut feature = gdal::vector::Feature::new(layer.defn()).unwrap();
+            if fill {
+                feature
+                    .set_geometry(Geometry::from_geojson(&zone).unwrap())
+                    .unwrap();
+                for (i, text) in [
+                    name,
+                    "-5",
+                    "12345678901",
+                    "0.1",
+                    "2024-02-29",
+                    "2024-02-29T01:02:03Z",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    feature.set_field_string(i, text).unwrap();
+                }
+            }
+            feature.create(&layer).unwrap();
+        }
+    }
+    dataset.close().unwrap();
+    let args = [
+        "zonal-stats",
+        "zones.gpkg",
+        "values.tif",
+        "--stats",
+        "max",
+        "--include",
+        "all",
+    ];
+    let expected = |name: &str| {
+        let values = "-5,12345678901,0.1,2024-02-29,2024-02-29T01:02:03Z,34";
+        let names = "name,number,large,real,day,time,max".to_owned();
+        [names, format!("{name},{values}"), ",,,,,,".to_owned()]
+    };
+    assert_eq!(folder.lines(&args), expected("areas"));
+    let other = [&args[..], &["--layer", "others"]].concat();
+    assert_eq!(folder.lines(&other), expected("others"));
+    let error = folder.error(&[&args[..], &["--layer", "more"]].concat());
+    assert!(
+        error.contains("there is no layer more; there are areas, others"),
+        "{error}"
+    );
+    let some = [
+        "zonal-stats",
+        "zones.gpkg",
+        "values.tif",
+        "--stats",
+        "max",
+        "--include",
+    ];
+    assert_eq!(
+        folder.lines(&[&some[..], &["real,name"]].concat())[1],
+        "0.1,areas,34"
+    );
+    let error = folder.error(&[&some[..], &["reel"]].concat());
+    assert!(
+        error.contains("no column reel; there are name, number"),
+        "{error}"
+    );
+    let result = folder
+        .lines(&[&args[..5], &["--format", "geojson"]].concat())
+        .concat();
+    let result: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(result["crs"], collection(Some(32631))["crs"]);
+    assert_eq!(result["features"][0]["geometry"]["type"], "Polygon");
+    assert_eq!(result["features"][1]["geometry"], Value::Null);
 }

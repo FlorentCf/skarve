@@ -3,12 +3,16 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { prepareBulk, bulkMemoryStats } from './bulk.mjs';
-import { executeZonalStats, runZonalNative } from './zonal.mjs';
+import { engineOf, zonalStats as measureZones } from './zonal.mjs';
 export { BULK_ABI_VERSION, BULK_LIMITS, bulkMemoryStats } from './bulk.mjs';
 
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 4;
 let liveSessions = 0;
+// Those that belong to one call of `zonalStats`, and the calls that wait until there can be another.
+let ownSessions = 0;
+const waitingCalls = new Set();
+const DEFAULT_STATISTICS = ['count', 'min', 'max', 'mean'];
 const libraries = new Map();
 
 export class RasterEngineError extends Error {
@@ -132,6 +136,53 @@ export class RasterEngine {
       this.#pending = null; this.#cancelRequest = null;
     }
   }
+  _assertReady(signal) {
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
+    if (signal?.aborted) throw aborted();
+  }
+  /** Run a native function, which `start` calls with the session and a callback for its answer. */
+  async _run(start, { signal } = {}) {
+    this._assertReady(signal);
+    let repeater = null, isCancelled = false;
+    const cancel = () => {
+      isCancelled = true;
+      this.#api.cancel(this.#handle);
+      // A call that has not begun yet forgets that it was cancelled.
+      repeater ??= setInterval(() => this.#api.cancel(this.#handle), 10);
+      repeater.unref();
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    this.#cancelRequest = cancel;
+    this.#pending = new Promise((resolve, reject) => {
+      start(this.#api, this.#handle, (error, pointer) => {
+        try {
+          if (error) throw error;
+          if (!pointer) throw new RasterEngineError('Native request returned a null pointer');
+          const answer = JSON.parse(koffi.decode.string(pointer));
+          if (isCancelled) throw aborted();
+          if (!answer.ok) throw new RasterEngineError(answer.error, answer.refused ? 'INVALID_REQUEST' : undefined);
+          resolve(answer.result);
+        } catch (error) { reject(error); }
+        finally { if (pointer) this.#api.freeString(pointer); }
+      });
+    });
+    try { return await this.#pending; }
+    finally {
+      signal?.removeEventListener('abort', cancel);
+      if (repeater !== null) clearInterval(repeater);
+      this.#pending = null;
+      this.#cancelRequest = null;
+    }
+  }
+  /** Close readers, some of which perhaps were never opened. */
+  async _closeReaders(ids) {
+    for (const id of ids) {
+      while (this.#pending) await this.#pending.catch(() => {});
+      if (this.#closed) return;
+      await this.closeReader(id).catch(() => {});
+    }
+  }
   request(request, options) { return this.#execute(request, options); }
   async #execute(request, { signal } = {}, binary = null) {
     if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
@@ -225,9 +276,7 @@ export class RasterEngine {
     return this.openSource(source, { id, signal });
   }
   async infuseBuffer(descriptor, { id, signal } = {}) {
-    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
-    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
-    if (signal?.aborted) throw aborted();
+    this._assertReady(signal);
     if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1 || (process.arch !== 'x64' && process.arch !== 'arm64')) {
       throw new RasterEngineError('infuseBuffer requires a 64-bit little-endian host (x64 or arm64)');
     }
@@ -309,15 +358,6 @@ export class RasterEngine {
     this.#api.registerMemory ??= this.#api.lib.func('void *re_register_memory_source(void *session, const char *id, uint64_t raster_ptr)');
     const cBlock = koffi.alloc('uint8_t', totalAlloc);
     if (!cBlock) throw new RasterEngineError('Native staging allocation failed');
-    let cancelRepeater = null, cancelRequested = false;
-    const cancel = () => {
-      cancelRequested = true;
-      this.#api.cancel(this.#handle);
-      cancelRepeater ??= setInterval(() => this.#api.cancel(this.#handle), 10);
-      cancelRepeater.unref();
-    };
-    signal?.addEventListener('abort', cancel, { once: true });
-    this.#cancelRequest = cancel;
     try {
       const base = koffi.address(cBlock);
       const mem = Buffer.from(koffi.view(cBlock, totalAlloc));
@@ -352,28 +392,11 @@ export class RasterEngine {
         ptr(bo + 88, payloadBaseOffset + sb.descOff);
       });
 
-      this.#pending = new Promise((resolve, reject) => {
-        this.#api.registerMemory.async(this.#handle, id, base, (ffiErr, pointer) => {
-          try {
-            if (ffiErr) throw ffiErr;
-            if (!pointer) throw new RasterEngineError('Native request returned a null pointer');
-            const text = koffi.decode.string(pointer);
-            const envelope = JSON.parse(text);
-            if (signal?.aborted || cancelRequested) throw aborted();
-            if (!envelope.ok) throw new RasterEngineError(envelope.error || 'Native memory registration failed');
-            resolve(envelope.result);
-          } catch (err) { reject(err); }
-          finally { if (pointer) this.#api.freeString(pointer); }
-        });
-      });
-      const metadata = await this.#pending;
+      const register = (api, handle, done) => api.registerMemory.async(handle, id, base, done);
+      const metadata = await this._run(register, { signal });
       this.#readerMetadata.set(id, structuredClone(metadata.rawMetadata));
       return new Source(this, id, metadata);
     } finally {
-      signal?.removeEventListener('abort', cancel);
-      if (cancelRepeater !== null) clearInterval(cancelRepeater);
-      this.#pending = null;
-      this.#cancelRequest = null;
       koffi.free(cBlock);
     }
   }
@@ -501,24 +524,9 @@ export class RasterEngine {
     }
     return this.batchPages(job, options);
   }
-  _runZonalNative(request, parsedZones, signal) {
-    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
-    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
-    if (signal?.aborted) throw aborted();
-    return runZonalNative(this, this.#api, this.#handle, request, parsedZones, {
-      signal,
-      setPending: p => { this.#pending = p; },
-      onCancel: c => { this.#cancelRequest = c; },
-      RasterEngineError,
-      aborted,
-    });
-  }
-  /** One-call zonal statistics across whole files, stacks, and external weights rasters. */
-  zonalStats(zones, raster, stats = ['count', 'min', 'max', 'mean'], options = {}) {
-    return executeZonalStats(this, zones, raster, stats, options, {
-      SourceCtor: Source,
-      runNative: (eng, req, parsed, sig) => eng._runZonalNative(req, parsed, sig),
-    });
+  /** Statistics of the pixels in every zone. */
+  async zonalStats(zones, raster, stats = DEFAULT_STATISTICS, options = {}) {
+    return measureZones(this, zones, raster, stats, options);
   }
   configureFileCache(bytes, options) { return this.request({ op: 'configure_file_cache', bytes }, options); }
   measureRegisteredFile(source, geometry, options = {}) {
@@ -567,7 +575,7 @@ export class Source {
   readWindow(request, options) { this.assertOpen(); return this.engine.readWindowSource(this.id, request, options); }
   measure(geometry, options) { this.assertOpen(); return this.engine.measureSource(this.id, geometry, options); }
   sumSelected(request, options) { this.assertOpen(); return this.engine.sumSelectedSource(this.id, request, options); }
-  zonalStats(zones, stats = ['count', 'min', 'max', 'mean'], options = {}) {
+  async zonalStats(zones, stats = DEFAULT_STATISTICS, options = {}) {
     this.assertOpen();
     return this.engine.zonalStats(zones, this, stats, options);
   }
@@ -608,21 +616,36 @@ export class Source {
   async [Symbol.asyncDispose]() { await this.close(); }
 }
 
-/** One-call zonal statistics across whole files, URLs, raster stacks, and external weights. */
-export async function zonalStats(zones, raster, stats = ['count', 'min', 'max', 'mean'], options = {}) {
-  const { library, ...rest } = options ?? {};
-  if (raster instanceof Source) {
-    return raster.zonalStats(zones, stats, rest);
+/** Statistics of the pixels in every zone, with a session of its own unless a raster is open already. */
+export async function zonalStats(zones, raster, stats = DEFAULT_STATISTICS, options = {}) {
+  const { library, ...others } = options ?? {}, { signal } = others;
+  const open = engineOf(raster, others.weights);
+  if (open) return open.zonalStats(zones, raster, stats, others);
+  while (liveSessions >= MAX_SESSIONS && ownSessions > 0 && !signal?.aborted) {
+    await new Promise(resolve => {
+      waitingCalls.add(resolve);
+      signal?.addEventListener('abort', resolve, { once: true });
+    });
   }
-  if (rest.weights instanceof Source) {
-    return rest.weights.engine.zonalStats(zones, raster, stats, rest);
-  }
+  if (signal?.aborted) throw aborted();
   const engine = new RasterEngine({ library });
+  ownSessions++;
   try {
-    return await engine.zonalStats(zones, raster, stats, rest);
+    return await engine.zonalStats(zones, raster, stats, others);
   } finally {
     await engine.close();
+    ownSessions--;
+    for (const wake of waitingCalls) wake();
+    waitingCalls.clear();
   }
+}
+
+/** Files that lie side by side, as one raster. Where several of them have a pixel, the first one
+ * counts in which it is not missing. `options` are other parts of a source specification. */
+export function mosaic(files, options = {}) {
+  const paths = typeof files === 'string' || files instanceof URL ? [files] : [...files];
+  const toPath = file => (!(file instanceof URL) ? file : file.protocol === 'file:' ? fileURLToPath(file) : file.href);
+  return { locations: paths.map(toPath), ...options };
 }
 
 export { RasterEngine as Skarve, RasterEngine as Engine, RasterEngineError as SkarveError };

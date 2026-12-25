@@ -9,6 +9,7 @@ use anyhow::Context;
 use anyhow::{Result, bail, ensure};
 use geo::Coord;
 use std::{
+    borrow::Cow,
     ffi::{CStr, CString, c_char, c_void},
     sync::{PoisonError, RwLock},
 };
@@ -86,13 +87,30 @@ impl Projection {
     }
 }
 
+/// Whether both names mean the same CRS. The calling program may know this better, for example that
+/// two descriptions of a polar projection only disagree on where its axes point.
+pub(crate) fn is_same(one: &str, other: &str) -> Result<bool> {
+    let found = Projection::new(one, other)?;
+    let Some(Projection { way, .. }) = found else {
+        return Ok(true);
+    };
+    let is_asked = matches!(way, Way::Caller(..));
+    let caller = caller().filter(|_| !is_asked);
+    Ok(caller.is_some_and(|caller| matches!(caller.way(one, other), Ok(None))))
+}
+
 /// What a CRS is called: its code, or the name that its description starts with.
-pub(crate) fn title(crs: &str) -> &str {
+pub(crate) fn title(crs: &str) -> Cow<'_, str> {
+    // Such as `urn:ogc:def:crs:EPSG::4326`, with a version between the last two colons.
+    let words: Vec<&str> = crs.splitn(8, ':').collect();
+    if let ["urn", "ogc", "def", "crs", authority, _, code] = words[..] {
+        return format!("{authority}:{code}").into();
+    }
     let is_json = crs.trim_start().starts_with('{');
     let rest = crs.split_once(if is_json { "\"name\":" } else { "[" });
     let name = rest.and_then(|(_, rest)| rest.split('"').nth(1));
     let name = name.unwrap_or(crs);
-    name.get(..200).unwrap_or(name)
+    name.get(..200).unwrap_or(name).into()
 }
 
 /// The CRS with the longitudes and latitudes in degrees that another CRS is based on. It has the
@@ -163,7 +181,10 @@ fn built_in(from: &str, to: &str) -> Result<Option<Way>> {
     use crate::proj_native::parse_crs;
     let (Some(source), Some(target)) = (parse_crs(from), parse_crs(to)) else {
         bail!(
-            "CRS transformation requires the 'gdal' feature for CRS outside WGS84 / WebMercator / WGS84 UTM Zones 1-60 ({from} -> {to})"
+            "cannot move points from {} to {}: without GDAL and pyproj, only WGS 84, its UTM zones \
+             and Web Mercator are known",
+            title(from),
+            title(to)
         );
     };
     Ok((source != target).then_some(Way::Native([source, target])))
@@ -551,6 +572,8 @@ mod tests {
         let json = r#"{"type": "ProjectedCRS", "name": "ETRS89 / LAEA", "base_crs": {}}"#;
         for (crs, name) in [
             ("EPSG:4326", "EPSG:4326"),
+            ("urn:ogc:def:crs:EPSG::32631", "EPSG:32631"),
+            ("urn:ogc:def:crs:OGC:1.3:CRS84", "OGC:CRS84"),
             ("+proj=utm +zone=31", "+proj=utm +zone=31"),
             (wkt, "OSGB36 / British National Grid"),
             (json, "ETRS89 / LAEA"),

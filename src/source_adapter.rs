@@ -1,6 +1,8 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
+use crate::mosaic_source::MAX_MOSAIC_SHARDS;
 use crate::parallel;
+use crate::patterns::{is_pattern, matching};
 #[cfg(feature = "gdal")]
 use crate::per_process::{Own, generation};
 #[cfg(feature = "gdal")]
@@ -8,6 +10,7 @@ use crate::source::{
     MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
 };
 use crate::source::{SharedSource, SourceFormat, SourceSpec, VerificationPolicy};
+use crate::stack_source::MAX_STACK_SOURCES;
 use crate::together::Together;
 #[cfg(feature = "gdal")]
 use gdal::Metadata;
@@ -273,20 +276,46 @@ fn is_url(location: &str) -> bool {
     location.starts_with("https://") || location.starts_with("http://")
 }
 
+/// If a raster is given as a list of files, or as a pattern for the names of files, find these
+/// files. They are a mosaic, unless the caller wants something else.
+pub(crate) fn find_files(spec: SourceSpec, cancel: &AtomicBool) -> Result<SourceSpec> {
+    let given = spec.locations.as_deref();
+    let given = given.unwrap_or(std::slice::from_ref(&spec.location));
+    let has_patterns = given.iter().any(|location| is_pattern(location));
+    let is_list = spec.locations.is_some() && spec.format == SourceFormat::Geotiff;
+    if !(has_patterns || is_list) || spec.format == SourceFormat::Netcdf {
+        return Ok(spec);
+    }
+    let mut files = Vec::with_capacity(given.len());
+    for location in given {
+        if is_pattern(location) {
+            files.extend(matching(location, MAX_MOSAIC_SHARDS, cancel)?);
+        } else {
+            files.push(location.clone());
+        }
+    }
+    let format = match spec.format {
+        SourceFormat::Stack => SourceFormat::Stack,
+        _ => SourceFormat::Mosaic,
+    };
+    Ok(SourceSpec {
+        location: String::new(),
+        locations: Some(files),
+        format,
+        ..spec
+    })
+}
+
 fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
-    ensure!(
-        !spec.allow_rotated,
-        "the files of a mosaic must be north-up"
-    );
     let (sources, names) = open_together(spec, "mosaic", cancel)?;
     let mosaic = crate::mosaic_source::MosaicSource::of_joined(sources, &names, cancel)?;
     Ok(Box::new(mosaic))
 }
 
 fn open_stack(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
-    let (sources, _names) = open_together(spec, "stack", cancel)?;
+    let (sources, names) = open_together(spec, "stack", cancel)?;
     let sources = sources.into_iter().map(std::sync::Arc::from).collect();
-    let stack = crate::stack_source::StackSource::from_shared_cancellable(sources, true, cancel)?;
+    let stack = crate::stack_source::StackSource::of_joined(sources, &names, cancel)?;
     Ok(Box::new(stack))
 }
 
@@ -303,6 +332,15 @@ fn open_together(
     );
     let files = spec.locations.as_ref();
     let files = files.with_context(|| format!("{what} source requires 'locations' array"))?;
+    let most = if what == "stack" {
+        MAX_STACK_SOURCES
+    } else {
+        MAX_MOSAIC_SHARDS
+    };
+    ensure!(
+        (1..=most).contains(&files.len()),
+        "a {what} has 1 to {most} files"
+    );
     let requests = if files.iter().any(|file| is_url(file)) {
         spec.http.max_concurrency.max(env_http_concurrency())
     } else {
@@ -371,7 +409,10 @@ fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
             _ => spec.bands.clone(),
         },
         use_summaries: spec.use_summaries,
-        allow_rotated: spec.allow_rotated && format != SourceFormat::Skv,
+        // The files of a mosaic lie side by side, which is only known of those that are north-up.
+        allow_rotated: spec.allow_rotated
+            && spec.format == SourceFormat::Stack
+            && format != SourceFormat::Skv,
         identity: None,
         http,
     }
@@ -380,6 +421,7 @@ fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
 /// Open a raster. GDAL is used for TIFF files that Skarve cannot read `itself`, or for all.
 fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
+    let spec = &find_files(spec.clone(), cancel)?;
     crate::source::validate_source_spec(spec)?;
     match spec.format {
         SourceFormat::Mosaic => return open_mosaic(spec, cancel),

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     aggregate::{Options, Recipe},
-    model::Grid,
+    model::{Grid, Sum},
     reducers::ReducerResult,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -214,7 +214,7 @@ impl Statistic {
         )
     }
 
-    fn is_weighted(self) -> bool {
+    pub fn is_weighted(self) -> bool {
         self.weighs_values()
             || matches!(
                 self,
@@ -230,7 +230,7 @@ impl Statistic {
 }
 
 /// What to add up for some statistics.
-pub(super) fn needs(statistics: &[Statistic], weighting: Weighting<'_>) -> Result<Needs> {
+pub(super) fn needs(statistics: &[Statistic], weighting: Weighting) -> Result<Needs> {
     let mut names: Vec<String> = vec!["count".into()];
     let mut quantiles = Vec::new();
     for statistic in statistics {
@@ -355,12 +355,13 @@ fn classes(counts: Vec<(f64, f64)>, areas: Values, weights: Values) -> Vec<Class
 }
 
 /// Write the value of each statistic to `out`. A value that does not exist becomes NaN: a zone
-/// without data has a count and a sum of 0, but no mean.
+/// without data has a count and a sum of 0, but no mean. Each weight was added for so many pixels.
 ///
 /// Returns what the pixels of each distinct value have together, if that was asked for.
 pub(super) fn finish(
     mut state: State,
     area: f64,
+    weight_pixels: f64,
     grid: &Grid,
     statistics: &[Statistic],
     out: &mut [f64],
@@ -370,7 +371,8 @@ pub(super) fn finish(
     let extrema = state.extrema.take();
     let (on_the_ground, acc) = (state.area.value(), state.acc);
     let (sum, valid) = (acc.sum.value(), acc.valid.value());
-    let (weighted, weights) = (state.weighted.value(), state.weights.value());
+    let of_pixel = |sum: Sum| sum.value() / weight_pixels;
+    let (weighted, weights) = (of_pixel(state.weighted), of_pixel(state.weights));
     let of_classes = lists.weights.iter().map(|(_, weight)| weight.value());
     ensure!(
         [sum, valid, weighted, weights]
@@ -406,7 +408,9 @@ pub(super) fn finish(
         Ok(found.values[index].unwrap_or(f64::NAN))
     };
     let variety = more.classes.len() as f64;
-    let classes = classes(more.classes, lists.areas, lists.weights);
+    let mut classes = classes(more.classes, lists.areas, lists.weights);
+    let weights_of_classes = classes.iter_mut().map(|class| &mut class.weight);
+    weights_of_classes.for_each(|weight| *weight /= weight_pixels);
     // The first of several equal ones, and so the lowest value. Values that nothing belongs to are
     // left out.
     let extreme = |size: fn(&Class) -> f64, larger: fn(f64, f64) -> bool| {

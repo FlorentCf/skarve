@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible within-host benchmark for Skarve v0.5.0 multi-zone & new-context workloads:
 
-1. Aligned 4-raster stack (`StackSource` single geometry pass) vs 4 sequential calls.
+1. Four rasters with the same pixels in one call vs 4 sequential calls.
 2. External weights raster (`weights=weights.tif`) vs in-raster band weights.
 3. Ellipsoidal ground-area weighting (`weights="area"`) on geographic EPSG:4326 grid.
 4. Curved edge reprojection (`reproject=True`, EPSG:4326 zones -> EPSG:32631 raster).

@@ -5,13 +5,13 @@ use crate::{
 };
 use std::sync::{Arc, atomic::AtomicUsize};
 
-static LIVE: AtomicBool = AtomicBool::new(false);
-const BYTES: usize = 64 << 20;
+pub(crate) static LIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) const BYTES: usize = 64 << 20;
 const CRS: &str = "EPSG:32631";
 
 /// How a file gives its pixels.
 #[derive(Clone, Copy, Debug)]
-enum Access {
+pub(crate) enum Access {
     /// In tiles of so many columns and rows, with the samples of all bands next to each other or
     /// not.
     Tiles([usize; 2], bool),
@@ -23,21 +23,25 @@ enum Access {
 
 /// What happened to a file.
 #[derive(Default)]
-struct Log {
+pub(crate) struct Log {
     reads: AtomicUsize,
     checks: AtomicUsize,
     is_changed: AtomicBool,
+    /// Whether it has a verified query.
+    is_verified: AtomicBool,
+    /// How many queries read many tiles at the moment.
+    scans: AtomicUsize,
 }
 
 impl Log {
     /// How often it was read and checked since the last time.
-    fn take(&self) -> [usize; 2] {
+    pub fn take(&self) -> [usize; 2] {
         [&self.reads, &self.checks].map(|count| count.swap(0, Ordering::Relaxed))
     }
 }
 
-struct Image {
-    metadata: RasterMetadata,
+pub(crate) struct Image {
+    pub metadata: RasterMetadata,
     raw: RawRasterMetadata,
     access: Access,
     /// Numbers as they are stored in each band.
@@ -49,8 +53,13 @@ struct Image {
 impl Image {
     /// A raster with one band, whose first pixel is at a column and row of a grid with pixels of
     /// one meter.
-    fn new([x, y, width, height]: [i64; 4], access: Access) -> Self {
+    pub fn new([x, y, width, height]: [i64; 4], access: Access) -> Self {
         Self::with_layers([x, y, width, height], access, &[(Layer { ..SHORT }, 1)])
+    }
+
+    /// The same with several bands.
+    pub fn with_bands(area: [i64; 4], access: Access, count: usize) -> Self {
+        Self::with_layers(area, access, &vec![(Layer { ..SHORT }, 1); count])
     }
 
     /// Bands have a layer and flags for their mask.
@@ -111,7 +120,7 @@ impl Image {
     }
 
     /// Set the numbers from the place of the pixel.
-    fn fill(mut self, number: impl Fn(usize) -> f64) -> Self {
+    pub fn fill(mut self, number: impl Fn(usize) -> f64) -> Self {
         for samples in &mut self.samples {
             for (i, sample) in samples.iter_mut().enumerate() {
                 *sample = number(i);
@@ -120,7 +129,7 @@ impl Image {
         self
     }
 
-    fn log(&self) -> Arc<Log> {
+    pub fn log(&self) -> Arc<Log> {
         Arc::clone(&self.log)
     }
 
@@ -161,6 +170,13 @@ impl Image {
         let grid = &self.metadata.grid;
         let (x, y) = (tile_x * width, tile_y * height);
         ensure!(x < grid.width && y < grid.height, "no such tile");
+        // The last strip of a TIFF file has only the rows that are left.
+        let is_strip = width >= grid.width;
+        let height = if is_strip {
+            height.min(grid.height - y)
+        } else {
+            height
+        };
         let [left, top, columns, rows] = wanted;
         let is_there = |x: usize, y: usize| {
             (left..grid.width.min(left + columns)).contains(&x)
@@ -238,6 +254,26 @@ impl WindowSource for Image {
             "it has changed"
         );
         Ok(())
+    }
+
+    fn begin_verified_query(&self, _: bool) -> Result<()> {
+        let is_verified = self.log.is_verified.swap(true, Ordering::Relaxed);
+        ensure!(!is_verified, "it already has a verified query");
+        self.verify_immutable()
+    }
+
+    fn end_verified_query(&self) -> Result<()> {
+        let is_verified = self.log.is_verified.swap(false, Ordering::Relaxed);
+        ensure!(is_verified, "it has no verified query");
+        self.verify_immutable()
+    }
+
+    fn begin_scan(&self) {
+        self.log.scans.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn end_scan(&self) {
+        assert!(self.log.scans.fetch_sub(1, Ordering::Relaxed) > 0);
     }
 
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
@@ -352,7 +388,7 @@ fn mosaic(files: impl IntoIterator<Item = Image>) -> MosaicSource {
     MosaicSource::new(boxed(files)).unwrap()
 }
 
-fn boxed(files: impl IntoIterator<Item = Image>) -> Vec<Box<SharedSource>> {
+pub(crate) fn boxed(files: impl IntoIterator<Item = Image>) -> Vec<Box<SharedSource>> {
     let files = files.into_iter();
     files
         .map(|file| Box::new(file) as Box<SharedSource>)
@@ -364,7 +400,7 @@ fn failure(files: impl IntoIterator<Item = Image>) -> String {
     mosaic.err().expect("they do not fit together").to_string()
 }
 
-type Pixels = Vec<Option<f64>>;
+pub(crate) type Pixels = Vec<Option<f64>>;
 
 /// What a window should have: the first of the files counts in which a pixel is not missing.
 fn expected(
@@ -391,6 +427,9 @@ fn expected(
 }
 
 fn pixels(view: &TypedBandView<'_>, [x, y, width, height]: [usize; 4]) -> Pixels {
+    let last = (view.width * view.height - 1) * view.pixel_stride_bytes;
+    let end = last + view.band_offset_bytes + view.scalar_type.byte_width();
+    assert!(view.samples_le.len() >= end, "some pixels are not there");
     let places = (y..y + height).flat_map(|y| (x..x + width).map(move |x| (y, x)));
     let values = places.map(|(y, x)| view.sample_normalized(y, x));
     values
@@ -413,7 +452,7 @@ fn random_layer(random: &mut Random) -> Layer {
     }
 }
 
-fn random_files(random: &mut Random) -> Vec<Image> {
+pub(crate) fn random_files(random: &mut Random) -> Vec<Image> {
     let bands = random.int(1, 3) as usize;
     let layers: Vec<Layer> = (0..bands).map(|_| random_layer(random)).collect();
     // Files are mostly alike.
@@ -492,20 +531,20 @@ fn random_files(random: &mut Random) -> Vec<Image> {
 }
 
 /// The same files again.
-fn again(files: &[Image]) -> Vec<Image> {
+pub(crate) fn again(files: &[Image]) -> Vec<Image> {
     let copy = |file: &Image| Image {
         metadata: file.metadata.clone(),
         raw: file.raw.clone(),
         access: file.access,
         samples: file.samples.clone(),
         masks: file.masks.clone(),
-        log: Arc::default(),
+        log: file.log(),
     };
     files.iter().map(copy).collect()
 }
 
 /// `[x, y, width, height]` of a part of something that has this size.
-fn random_part(random: &mut Random, size: [usize; 2]) -> [usize; 4] {
+pub(crate) fn random_part(random: &mut Random, size: [usize; 2]) -> [usize; 4] {
     let mut until = |most: usize| random.int(0, most as i64) as usize;
     let [x, y] = size.map(|size| until(size - 1));
     [x, y, until(size[0] - x - 1) + 1, until(size[1] - y - 1) + 1]
@@ -555,6 +594,195 @@ fn found(acc: &Acc) -> [f64; 5] {
     ]
 }
 
+/// Read some bands of a raster in every way, and compare that with the pixels that a window of a band
+/// should have if some more values are missing. `file_of` says in which file a band is: only one of
+/// them can be reduced with weights.
+pub(crate) fn check_every_way(
+    random: &mut Random,
+    raster: &SharedSource,
+    file_of: &dyn Fn(usize) -> usize,
+    expected: &dyn Fn([usize; 4], usize, &[f64]) -> Pixels,
+    case: &str,
+) {
+    let grid = raster.metadata().grid.clone();
+    let count = raster.metadata().bands.len();
+    // The first ones in some order, and each only once.
+    let mut bands: Vec<usize> = (0..count).collect();
+    for i in 1..count {
+        bands.swap(i, random.int(0, i as i64) as usize);
+    }
+    bands.truncate(random.int(1, count as i64) as usize);
+    let (across, down) = raster.native_tile_grid().unwrap();
+    let case = format!("{case}, bands {bands:?}, tile {across} by {down}");
+
+    for _ in 0..4 {
+        let window = random_part(random, [grid.width, grid.height]);
+        let [x, y, width, height] = window;
+        let (values, _) = raster
+            .read_selected_window_cancellable(x, y, width, height, &bands, BYTES, &LIVE)
+            .unwrap();
+        validate_window(raster.metadata(), &values, window, &bands).unwrap();
+        let (raw, _) = raster
+            .read_raw_selected_window_cancellable(x, y, width, height, &bands, BYTES, &LIVE)
+            .unwrap();
+        let raw_metadata = raster.raw_metadata().unwrap();
+        let normalized = raw
+            .normalize(raw_metadata, raster.metadata(), x, y, &bands, BYTES, &LIVE)
+            .unwrap();
+        for found in [values, normalized] {
+            for (band, &index) in found.bands.iter().zip(&bands) {
+                let pixels = band.values.iter().zip(&band.valid);
+                let pixels: Pixels = pixels.map(|(&v, &valid)| valid.then_some(v)).collect();
+                let expected = expected(window, index, &[]);
+                assert_eq!(pixels, expected, "{case}, band {index} of {window:?}");
+            }
+        }
+    }
+
+    let mut tasks = Vec::new();
+    let mut selected = vec![Vec::new(); bands.len()];
+    let weight_band = random.int(0, count as i64 - 1) as usize;
+    for tile_y in 0..grid.height.div_ceil(down) {
+        for tile_x in 0..grid.width.div_ceil(across) {
+            let (x, y) = (tile_x * across, tile_y * down);
+            let (width, height) = (across.min(grid.width - x), down.min(grid.height - y));
+            let window = [x, y, width, height];
+            let mut visit = |views: &[TypedBandView<'_>]| {
+                assert_eq!(views.len(), bands.len());
+                for (view, &band) in views.iter().zip(&bands) {
+                    let pixels = pixels(view, [0, 0, width, height]);
+                    assert_eq!(pixels, expected(window, band, &[]), "{case}, {window:?}");
+                }
+                Ok(())
+            };
+            let read = raster.visit_native_tile(tile_y, tile_x, &bands, BYTES, &LIVE, &mut visit);
+            assert!(read.unwrap().is_some());
+            for nodata in [&[][..], &[2.], &[0., 7.5]] {
+                let part = match random.int(0, 2) {
+                    0 => [0, 0, width, height],
+                    _ => random_part(random, [width, height]),
+                };
+                let window = [x + part[0], y + part[1], part[2], part[3]];
+                let mut visit = |views: &[TypedBandView<'_>]| {
+                    assert_eq!(views.len(), bands.len());
+                    for (view, &band) in views.iter().zip(&bands) {
+                        let expected = expected(window, band, nodata);
+                        let pixels = pixels(view, part);
+                        assert_eq!(pixels, expected, "{case}, {window:?} without {nodata:?}");
+                    }
+                    Ok(())
+                };
+                let (bands, live) = (&bands[..], &LIVE);
+                let wanted = Wanted { window, bands };
+                let read = raster
+                    .scan_native_tile(tile_y, tile_x, wanted, nodata, BYTES, live, &mut visit);
+                assert!(read.unwrap().is_some());
+            }
+            let (spans, cells) = random_spans(random, width, height);
+            let weights = expected(window, weight_band, &[]);
+            for (selected, &band) in selected.iter_mut().zip(&bands) {
+                let values = expected(window, band, &[]);
+                let whole = spans.iter().flat_map(|span| {
+                    (span.start..span.end).map(|col| (span.row * width + col, 1.))
+                });
+                let parts = cells.iter().map(|c| (c.row * width + c.col, c.fraction));
+                selected.extend(whole.chain(parts).map(|(i, fraction)| {
+                    (
+                        values[i],
+                        weights[i].filter(|&weight| weight > 0.),
+                        fraction,
+                    )
+                }));
+            }
+            tasks.push(NativeTileTask {
+                tile_y,
+                tile_x,
+                x,
+                y,
+                width,
+                height,
+                spans,
+                cells,
+            });
+        }
+    }
+    let options = Options {
+        weight_band: Some(weight_band),
+        ..Options::default()
+    };
+    let plain = Options::default();
+    let has_weights = (bands.iter()).all(|&band| file_of(band) == file_of(weight_band));
+    for threads in [1, 3] {
+        for (weight_band, options) in [(Some(weight_band), &options), (None, &plain)] {
+            let reduction = raster
+                .reduce_native_tiles(
+                    &tasks,
+                    &bands,
+                    weight_band,
+                    options,
+                    BYTES,
+                    0,
+                    threads,
+                    &LIVE,
+                )
+                .unwrap();
+            if weight_band.is_some() && !has_weights {
+                assert!(reduction.is_none(), "{case}");
+                continue;
+            }
+            let accumulators = reduction.unwrap().accumulators;
+            assert_eq!(accumulators.len(), bands.len());
+            for (acc, selected) in accumulators.iter().zip(&selected) {
+                let mut expected = reduced(selected);
+                if weight_band.is_none() {
+                    expected[2] = 0.;
+                }
+                assert_eq!(found(acc), expected, "{case}");
+            }
+        }
+
+        // The same as a batch with two zones, one of which has only the first tile. The results of
+        // another query come before those of this one.
+        let recipe = Recipe::new(&plain);
+        let mut zones: Vec<Vec<Acc>> = (0..2)
+            .map(|_| (0..=bands.len()).map(|_| Acc::new(&recipe)).collect())
+            .collect();
+        let tiles: Vec<NativeBatchTile<'_>> = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| NativeBatchTile {
+                phys_tile_y: task.tile_y,
+                phys_tile_x: task.tile_x,
+                local_y: 0,
+                local_x: 0,
+                width: task.width,
+                height: task.height,
+                selections: (0..if i == 0 { 2 } else { 1 })
+                    .map(|zone| NativeBatchSelection {
+                        zone,
+                        spans: &task.spans,
+                        cells: &task.cells,
+                    })
+                    .collect(),
+            })
+            .collect();
+        raster
+            .reduce_native_batch_tiles(&tiles, &bands, 1, &plain, BYTES, threads, &mut zones, &LIVE)
+            .unwrap()
+            .unwrap();
+        let first = tasks[0].spans.iter().map(|span| span.end - span.start);
+        let first = first.sum::<usize>() + tasks[0].cells.len();
+        for (zone, count) in zones.iter().zip([usize::MAX, first]) {
+            assert_eq!(found(&zone[0])[..2], [0., 0.], "{case}");
+            for (acc, selected) in zone[1..].iter().zip(&selected) {
+                let mut expected = reduced(&selected[..count.min(selected.len())]);
+                expected[2] = 0.;
+                assert_eq!(found(acc), expected, "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_way_to_read_a_mosaic_gives_the_first_pixels_that_are_there() {
     let mut random = Random(16);
@@ -562,167 +790,15 @@ fn every_way_to_read_a_mosaic_gives_the_first_pixels_that_are_there() {
         let files = random_files(&mut random);
         let mosaic = mosaic(again(&files));
         let grid = mosaic.metadata.grid.clone();
-        let count = mosaic.metadata.bands.len();
-        // The first ones in some order, and each only once.
-        let mut bands: Vec<usize> = (0..count).collect();
-        bands.rotate_left(random.int(0, count as i64 - 1) as usize);
-        bands.truncate(random.int(1, count as i64) as usize);
-        let case = format!("round {round}, bands {bands:?}, tile {:?}", mosaic.tile);
-
-        for _ in 0..4 {
-            let window = random_part(&mut random, [grid.width, grid.height]);
-            let [x, y, width, height] = window;
-            let (raster, _) = mosaic
-                .read_selected_window_cancellable(x, y, width, height, &bands, BYTES, &LIVE)
-                .unwrap();
-            validate_window(mosaic.metadata(), &raster, window, &bands).unwrap();
-            let (raw, _) = mosaic
-                .read_raw_selected_window_cancellable(x, y, width, height, &bands, BYTES, &LIVE)
-                .unwrap();
-            let raw_metadata = mosaic.raw_metadata().unwrap();
-            let normalized = raw
-                .normalize(raw_metadata, mosaic.metadata(), x, y, &bands, BYTES, &LIVE)
-                .unwrap();
-            for raster in [raster, normalized] {
-                for (band, &index) in raster.bands.iter().zip(&bands) {
-                    let pixels = band.values.iter().zip(&band.valid);
-                    let pixels: Pixels = pixels.map(|(&v, &valid)| valid.then_some(v)).collect();
-                    let expected = expected(&files, &grid, window, index, &[]);
-                    assert_eq!(pixels, expected, "{case}, band {index} of {window:?}");
-                }
-            }
-        }
-
-        let [across, down] = mosaic.tile;
-        let mut tasks = Vec::new();
-        let mut selected = vec![Vec::new(); bands.len()];
-        let weight_band = random.int(0, count as i64 - 1) as usize;
-        for tile_y in 0..grid.height.div_ceil(down) {
-            for tile_x in 0..grid.width.div_ceil(across) {
-                let (x, y) = (tile_x * across, tile_y * down);
-                let (width, height) = (across.min(grid.width - x), down.min(grid.height - y));
-                let window = [x, y, width, height];
-                for nodata in [&[][..], &[2.], &[0., 7.5]] {
-                    let part = match random.int(0, 2) {
-                        0 => [0, 0, width, height],
-                        _ => random_part(&mut random, [width, height]),
-                    };
-                    let window = [x + part[0], y + part[1], part[2], part[3]];
-                    let mut visit = |views: &[TypedBandView<'_>]| {
-                        for (view, &band) in views.iter().zip(&bands) {
-                            let expected = expected(&files, &grid, window, band, nodata);
-                            let pixels = pixels(view, part);
-                            assert_eq!(pixels, expected, "{case}, {window:?} without {nodata:?}");
-                        }
-                        Ok(())
-                    };
-                    let (bands, live) = (&bands[..], &LIVE);
-                    let wanted = Wanted { window, bands };
-                    let read = mosaic
-                        .scan_native_tile(tile_y, tile_x, wanted, nodata, BYTES, live, &mut visit);
-                    assert!(read.unwrap().is_some());
-                }
-                let (spans, cells) = random_spans(&mut random, width, height);
-                let weights = expected(&files, &grid, window, weight_band, &[]);
-                for (selected, &band) in selected.iter_mut().zip(&bands) {
-                    let values = expected(&files, &grid, window, band, &[]);
-                    let whole = spans.iter().flat_map(|span| {
-                        (span.start..span.end).map(|col| (span.row * width + col, 1.))
-                    });
-                    let parts = cells.iter().map(|c| (c.row * width + c.col, c.fraction));
-                    selected.extend(whole.chain(parts).map(|(i, fraction)| {
-                        (
-                            values[i],
-                            weights[i].filter(|&weight| weight > 0.),
-                            fraction,
-                        )
-                    }));
-                }
-                tasks.push(NativeTileTask {
-                    tile_y,
-                    tile_x,
-                    x,
-                    y,
-                    width,
-                    height,
-                    spans,
-                    cells,
-                });
-            }
-        }
-        let options = Options {
-            weight_band: Some(weight_band),
-            ..Options::default()
+        let expected = |window: [usize; 4], band, nodata: &[f64]| {
+            expected(&files, &grid, window, band, nodata)
         };
-        let plain = Options::default();
-        for threads in [1, 3] {
-            let reduction = mosaic
-                .reduce_native_tiles(
-                    &tasks,
-                    &bands,
-                    Some(weight_band),
-                    &options,
-                    BYTES,
-                    0,
-                    threads,
-                    &LIVE,
-                )
-                .unwrap()
-                .unwrap();
-            for (acc, selected) in reduction.accumulators.iter().zip(&selected) {
-                assert_eq!(found(acc), reduced(selected), "{case}");
-            }
-
-            // The same as a batch with two zones, one of which has only the first tile.
-            let recipe = Recipe::new(&plain);
-            let mut zones: Vec<Vec<Acc>> = (0..2)
-                .map(|_| bands.iter().map(|_| Acc::new(&recipe)).collect())
-                .collect();
-            let tiles: Vec<NativeBatchTile<'_>> = tasks
-                .iter()
-                .enumerate()
-                .map(|(i, task)| NativeBatchTile {
-                    phys_tile_y: task.tile_y,
-                    phys_tile_x: task.tile_x,
-                    local_y: 0,
-                    local_x: 0,
-                    width: task.width,
-                    height: task.height,
-                    selections: (0..if i == 0 { 2 } else { 1 })
-                        .map(|zone| NativeBatchSelection {
-                            zone,
-                            spans: &task.spans,
-                            cells: &task.cells,
-                        })
-                        .collect(),
-                })
-                .collect();
-            mosaic
-                .reduce_native_batch_tiles(
-                    &tiles, &bands, 0, &plain, BYTES, threads, &mut zones, &LIVE,
-                )
-                .unwrap()
-                .unwrap();
-            for (acc, selected) in zones[0].iter().zip(&selected) {
-                let [sum, valid, _, min, max] = found(acc);
-                let [e_sum, e_valid, _, e_min, e_max] = reduced(selected);
-                assert_eq!(
-                    [sum, valid, min, max],
-                    [e_sum, e_valid, e_min, e_max],
-                    "{case}"
-                );
-            }
-            let first = tasks[0].spans.iter().map(|span| span.end - span.start);
-            let first = first.sum::<usize>() + tasks[0].cells.len();
-            for (acc, selected) in zones[1].iter().zip(&selected) {
-                let [sum, valid, ..] = reduced(&selected[..first]);
-                assert_eq!(found(acc)[..2], [sum, valid], "{case}");
-            }
-        }
+        let case = format!("round {round}");
+        check_every_way(&mut random, &mosaic, &|_| 0, &expected, &case);
     }
 }
 
-const TILES: Access = Access::Tiles([8, 8], false);
+pub(crate) const TILES: Access = Access::Tiles([8, 8], false);
 
 /// Look at the tile at a column and row, and get the number of reads for it.
 fn look(mosaic: &MosaicSource, tile: [usize; 2], check: impl Fn(&TypedBandView<'_>)) -> usize {
@@ -743,7 +819,8 @@ fn files_are_only_read_where_they_are_needed() {
     let logs = [first.log(), second.log(), below.log()];
     let reads = || logs.each_ref().map(|log| log.take()[0]);
 
-    let two = mosaic([first, second]);
+    let files = [first, second, below];
+    let two = mosaic(again(&files[..2]));
     assert_eq!(two.metadata().grid.transform[0], 500_000.);
     assert_eq!(
         [two.metadata().grid.width, two.metadata().grid.height],
@@ -773,10 +850,7 @@ fn files_are_only_read_where_they_are_needed() {
     );
 
     // The gap is filled from below, and nothing else.
-    let mut files = boxed([]);
-    files.extend(two.files.into_iter().map(|file| file.source));
-    files.push(Box::new(below));
-    let three = MosaicSource::new(files).unwrap();
+    let three = mosaic(files);
     for (column, value) in [0., 8., 1016., 200.].into_iter().enumerate() {
         let read = look(&three, [column, 0], |view| {
             assert_eq!(view.sample_normalized(0, 0), (value, true));
@@ -982,11 +1056,118 @@ fn a_verified_query_has_the_files_that_were_read() {
     mosaic.end_verified_query().unwrap();
     assert_eq!(checks(), [0, 1, 0]);
 
+    // If one file has changed, the query also ends for the others.
+    logs[0].is_changed.store(false, Ordering::Relaxed);
     mosaic.begin_verified_query(true).unwrap();
-    look_at(&mosaic, 1).unwrap();
+    (0..3).for_each(|x| drop(look_at(&mosaic, x).unwrap()));
     logs[1].is_changed.store(true, Ordering::Relaxed);
     assert!(mosaic.end_verified_query().is_err());
+    let is_verified = |log: &Arc<Log>| log.is_verified.load(Ordering::Relaxed);
+    assert!(!logs.iter().any(is_verified));
     assert!(mosaic.end_verified_query().is_err());
+    logs[1].is_changed.store(false, Ordering::Relaxed);
+    mosaic.begin_verified_query(true).unwrap();
+    (0..3).for_each(|x| drop(look_at(&mosaic, x).unwrap()));
+    mosaic.end_verified_query().unwrap();
+}
+
+#[test]
+fn files_that_are_not_read_know_nothing_about_a_query() {
+    let images = [0, 8, 16].map(|x| Image::new([x, 0, 8, 8], TILES));
+    let logs = images.each_ref().map(Image::log);
+    let scans = || (logs.each_ref()).map(|log| log.scans.load(Ordering::Relaxed));
+    let mosaic = mosaic(images);
+    look_at(&mosaic, 0).unwrap();
+    mosaic.begin_scan();
+    assert_eq!(scans(), [0; 3]);
+    (0..2).for_each(|x| drop(look_at(&mosaic, x).unwrap()));
+    mosaic.begin_scan();
+    look_at(&mosaic, 0).unwrap();
+    assert_eq!(scans(), [1, 1, 0]);
+    mosaic.end_scan();
+    assert_eq!(scans(), [1, 1, 0]);
+    mosaic.end_scan();
+    look_at(&mosaic, 2).unwrap();
+    assert_eq!(scans(), [0; 3]);
+}
+
+/// A file on a server, which has to be downloaded as a whole.
+pub(crate) struct Whole {
+    pub image: Image,
+    pub bytes: usize,
+}
+
+impl WindowSource for Whole {
+    fn metadata(&self) -> &RasterMetadata {
+        self.image.metadata()
+    }
+
+    fn raw_metadata(&self) -> Option<&RawRasterMetadata> {
+        self.image.raw_metadata()
+    }
+
+    fn verify_immutable(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn read_selected_window_cancellable(
+        &self,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: usize,
+        _: &[usize],
+        _: usize,
+        _: &AtomicBool,
+    ) -> Result<(Raster, ReadMetrics)> {
+        anyhow::bail!("nothing is read here")
+    }
+
+    fn requests_at_once(&self) -> usize {
+        4
+    }
+
+    fn download(&self, wanted: &[Wanted<'_>], most: usize, _: &AtomicBool) -> Result<Ahead> {
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, bytes) = enough_for(wanted, most, size);
+        Ok(Ahead {
+            enough_for,
+            bytes,
+            held: Vec::new(),
+        })
+    }
+
+    fn bytes_to_download(&self, _: Wanted<'_>, counted: &mut Counted) -> usize {
+        if counted.add(self, [0; 3]) {
+            self.bytes
+        } else {
+            0
+        }
+    }
+}
+
+#[test]
+fn a_download_brings_no_more_than_it_is_allowed_to() {
+    const FILE: usize = 1 << 20;
+    let files = (0..40).map(|i| {
+        let image = Image::new([8 * i, 0, 8, 8], TILES);
+        Box::new(Whole { image, bytes: FILE }) as Box<SharedSource>
+    });
+    let mosaic = MosaicSource::new(files.collect()).unwrap();
+    // Two pixels of each file, so that they are small although the files are not.
+    let pixels = (0..80).map(|i| Wanted {
+        window: [4 * i, 3, 1, 1],
+        bands: &[0],
+    });
+    let pixels: Vec<Wanted<'_>> = pixels.collect();
+    let download = |first: usize, most: usize| {
+        let ahead = mosaic.download(&pixels[first..], most, &LIVE).unwrap();
+        (ahead.enough_for, ahead.bytes)
+    };
+    assert_eq!(download(0, 10 * FILE), (20, 10 * FILE));
+    assert_eq!(download(1, 10 * FILE - 1), (17, 9 * FILE));
+    assert_eq!(download(0, 1), (2, FILE));
+    assert_eq!(download(70, usize::MAX), (10, 5 * FILE));
 }
 
 #[test]
@@ -1053,4 +1234,112 @@ fn thousands_of_files_are_one_raster() {
     assert_eq!(raster.bands[0].values[..5], [0., 0., 0., 0., 1.]);
     assert_eq!(raster.bands[0].values[399], 12.);
     mosaic.verify_immutable().unwrap();
+}
+
+/// One or two places of a file on a grid.
+pub(crate) fn random_fits(random: &mut Random) -> Vec<Fit> {
+    let count = random.int(1, 2);
+    let fit = |_| Fit {
+        first: [random.int(-90, 140), random.int(-60, 100)],
+        factor: [random.int(1, 5) as usize, random.int(1, 5) as usize],
+    };
+    (0..count).map(fit).collect()
+}
+
+/// A file on another grid: the first of its places counts in which a pixel is not missing.
+pub(crate) fn expected_in_view(
+    file: &Image,
+    fits: &[Fit],
+    [x, y, width, height]: [usize; 4],
+    band: usize,
+    nodata: &[f64],
+) -> Pixels {
+    let size = [file.metadata.grid.width, file.metadata.grid.height];
+    let value = |place: [usize; 2]| {
+        fits.iter().find_map(|fit| {
+            let [x, y] = [0, 1].map(|side| {
+                let pixel =
+                    (place[side] as i64 - fit.first[side]).div_euclid(fit.factor[side] as i64);
+                usize::try_from(pixel)
+                    .ok()
+                    .filter(|&pixel| pixel < size[side])
+            });
+            file.value(band, [x?, y?], nodata)
+        })
+    };
+    let places = (y..y + height).flat_map(|y| (x..x + width).map(move |x| [x, y]));
+    places.map(value).collect()
+}
+
+fn view(source: &Arc<SharedSource>, grid: &Grid, tile: [usize; 2], fits: &[Fit]) -> MosaicSource {
+    MosaicSource::view(source, grid.clone(), tile, fits, &Arc::default()).unwrap()
+}
+
+#[test]
+fn a_view_shows_a_file_on_another_grid() {
+    let mut random = Random(17);
+    let touched = AtomicUsize::new(0);
+    for round in 0..400 {
+        let file = random_files(&mut random).swap_remove(0);
+        let grid = Grid {
+            width: random.int(1, 130) as usize,
+            height: random.int(1, 90) as usize,
+            ..file.metadata.grid.clone()
+        };
+        let fits = random_fits(&mut random);
+        let tile = [random.int(3, 70) as usize, random.int(3, 40) as usize];
+        let source: Arc<SharedSource> = Arc::new(again(std::slice::from_ref(&file)).remove(0));
+        let view = view(&source, &grid, tile, &fits);
+        assert_eq!(view.metadata().grid, grid);
+        let expected = |window: [usize; 4], band, nodata: &[f64]| {
+            let expected = expected_in_view(&file, &fits, window, band, nodata);
+            let is_there = expected.iter().any(Option::is_some);
+            touched.fetch_add(usize::from(is_there), Ordering::Relaxed);
+            expected
+        };
+        let case = format!("round {round}, {fits:?} of {:?}", file.access);
+        check_every_way(&mut random, &view, &|_| 0, &expected, &case);
+    }
+    let touched = touched.into_inner();
+    assert!(touched > 1000, "{touched}");
+}
+
+#[test]
+fn a_view_passes_the_tiles_of_the_file_on() {
+    let layers = [(SHORT, 1), (SHORT, 1)];
+    let file = Image::with_layers([0, 0, 20, 20], Access::Tiles([8, 8], true), &layers);
+    let source: Arc<SharedSource> = Arc::new(file);
+    let grid = source.metadata().grid.clone();
+    let stride = |fit: Fit, tile: [usize; 2]| {
+        let view = view(&source, &grid, tile, &[fit]);
+        let mut stride = 0;
+        look(&view, [1, 1], |_| {});
+        let wanted = Wanted {
+            window: [8, 8, 8, 8],
+            bands: &[1],
+        };
+        let visit = &mut |views: &[TypedBandView<'_>]| {
+            stride = views[0].pixel_stride_bytes;
+            Ok(())
+        };
+        view.scan_native_tile(1, 1, wanted, &[], BYTES, &LIVE, visit)
+            .unwrap();
+        stride
+    };
+    // Both bands are next to each other in the file, but not in what is put together from it.
+    let itself = Fit {
+        first: [0, 0],
+        factor: [1, 1],
+    };
+    assert_eq!(stride(itself, [8, 8]), 4);
+    let shifted = Fit {
+        first: [1, 0],
+        ..itself
+    };
+    assert_eq!(stride(shifted, [8, 8]), 2);
+    let larger = Fit {
+        factor: [2, 1],
+        ..itself
+    };
+    assert_eq!(stride(larger, [8, 8]), 2);
 }

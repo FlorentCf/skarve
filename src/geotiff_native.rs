@@ -20,10 +20,10 @@ use crate::{
     parallel,
     shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
-        Ahead, BandMetadata, Chunks, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
+        Ahead, BandMetadata, Chunks, Counted, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
         RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec, Wanted, WindowSource,
-        nodata_as_stored,
+        described_bytes, enough_for, nodata_as_stored,
     },
     together::Together,
     typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
@@ -1953,8 +1953,8 @@ pub(crate) struct NativeGeoTiff {
     tile_cache_cap: usize,
     tile_cache: Mutex<CompactTileCache>,
     shared_chunks: SharedChunks,
-    /// Whether it is one of the files of a mosaic, see `join`.
-    is_one_of_many: bool,
+    /// If it was joined with others, what it counts for the chunks that they keep together.
+    kept_with_others: Option<usize>,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
     coalesce_gap_bytes: usize,
@@ -2133,10 +2133,10 @@ fn selection_row_bounds(
     if lo >= hi { (0, 0) } else { (lo, hi.min(rows)) }
 }
 
-/// Memory for the places of all chunks, and for the description of the raster.
+/// Memory for the places of all chunks.
 fn table_bytes(layout: &TiffLayout, mask: Option<&MaskImage>) -> usize {
     let mask = mask.map_or(0, |mask| mask.layout.tile_offsets.len());
-    (layout.tile_offsets.len() + mask) * 16 + (32 << 10)
+    (layout.tile_offsets.len() + mask) * 16
 }
 
 impl NativeGeoTiff {
@@ -2382,7 +2382,7 @@ impl NativeGeoTiff {
             tile_cache_cap,
             tile_cache: Mutex::new(CompactTileCache::default()),
             shared_chunks: SharedChunks::default(),
-            is_one_of_many: false,
+            kept_with_others: None,
             fused_open: is_remote && spec.http.fused_open,
             fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
             coalesce_gap_bytes: spec.http.coalesce_gap_bytes,
@@ -2694,6 +2694,14 @@ impl NativeGeoTiff {
             _ => (&self.layout, chunk),
         };
         (layout.tile_offsets[chunk], layout.tile_byte_counts[chunk])
+    }
+
+    /// The chunks that a part needs, without those that are decoded at the moment.
+    fn chunks_to_download(&self, part: Wanted<'_>) -> Vec<usize> {
+        let mut chunks = self.chunks_in(part.window, part.bands);
+        let decoded = self.tile_cache.lock().unwrap();
+        chunks.retain(|&chunk| !decoded.has(chunk) && !self.shared_chunks.has([chunk, 0, 0]));
+        chunks
     }
 
     /// The chunks that a window needs, each once.
@@ -3177,8 +3185,11 @@ impl WindowSource for NativeGeoTiff {
             NativeBackend::Local { .. } => 0,
         };
         let table = table_bytes(&self.layout, self.mask.as_ref());
-        if self.is_one_of_many {
-            return table + downloads;
+        if let Some(chunks) = self.kept_with_others {
+            let bands = self.bands.len() * size_of::<BandInfo>();
+            // What describes the raster is there twice, in some form.
+            let known = 2 * described_bytes(&self.metadata, &self.raw_metadata) + bands;
+            return size_of::<Self>() + table + known + downloads + chunks + (8 << 10);
         }
         crate::source::NATIVE_SOURCE_RETAINED_BYTES
             .max(table)
@@ -3254,7 +3265,7 @@ impl WindowSource for NativeGeoTiff {
         // Its chunks are kept with those of the others.
         self.shared_chunks = SharedChunks::of(&others.chunks);
         self.tile_cache_cap = 0;
-        self.is_one_of_many = true;
+        self.kept_with_others = Some(others.chunks_kept);
         match &mut self.backend {
             NativeBackend::Local { file, .. } => file.join(&others.files),
             NativeBackend::Remote { source, pieces, .. } => {
@@ -3284,29 +3295,26 @@ impl WindowSource for NativeGeoTiff {
         if !matches!(self.backend, NativeBackend::Remote { .. }) {
             return Ok(Ahead::nothing_for(wanted.len()));
         }
-        let mut all = BTreeSet::new();
-        let (mut enough_for, mut bytes) = (0, 0);
-        for part in wanted {
-            let mut chunks = self.chunks_in(part.window, part.bands);
-            let decoded = self.tile_cache.lock().unwrap();
-            chunks.retain(|&chunk| {
-                let is_decoded = decoded.has(chunk) || self.shared_chunks.has([chunk, 0, 0]);
-                !is_decoded && !all.contains(&chunk)
-            });
-            drop(decoded);
-            let size: u64 = chunks.iter().map(|&chunk| self.place_of(chunk).1).sum();
-            if enough_for > 0 && bytes + size > max_bytes as u64 {
-                break;
-            }
-            enough_for += 1;
-            bytes += size;
-            all.extend(chunks);
-        }
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, bytes) = enough_for(wanted, max_bytes, size);
+        let parts = wanted[..enough_for].iter();
+        let chunks: BTreeSet<usize> = parts
+            .flat_map(|&part| self.chunks_to_download(part))
+            .collect();
         Ok(Ahead {
             enough_for,
-            bytes: bytes as usize,
-            held: self.download_chunks(all, cancel)?,
+            bytes,
+            held: self.download_chunks(chunks, cancel)?,
         })
+    }
+
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        if !matches!(self.backend, NativeBackend::Remote { .. }) {
+            return 0;
+        }
+        let chunks = self.chunks_to_download(part).into_iter();
+        let new = chunks.filter(|&chunk| counted.add(self, [chunk, 0, 0]));
+        new.map(|chunk| self.place_of(chunk).1 as usize).sum()
     }
 
     fn read_raw_selected_window_cancellable(

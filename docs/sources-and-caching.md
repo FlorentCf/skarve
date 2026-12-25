@@ -87,6 +87,29 @@ For a remote store, only the ETag of its metadata is checked around each query.
 Rewriting chunks at the same URLs without changing the metadata goes unnoticed, so
 publish a new store instead of updating one in place.
 
+## Files side by side
+
+Many files with parts of one grid are one raster. `locations` names them:
+
+```python
+sk.infuse({"locations": ["north.tif", "south.tif"]})
+sk.infuse("elevation/*.tif")           # all files that match, sorted by name
+sk.infuse(mosaic(paths, crs="EPSG:25832"))  # from skarve import mosaic
+```
+
+This works in all queries. [`zonal_stats`](zonal-stats.md#files-side-by-side) also takes many files at
+the same time, looks through the missing pixels of the first file, and reads each block only once.
+
+- There can be up to 65,536 GeoTIFF, Zarr and SKV files. No more than 64 are open at the same time.
+- The files need the same CRS, the same size of pixels, and corners that are whole pixels apart. A
+  thousandth of a pixel is allowed. An error names the file that does not fit.
+- Types of numbers, blocks, NoData, scale and offset may differ. The number of bands may not, and neither
+  may their units.
+- Where files overlap, the first one counts in which the pixel is not missing, separately for each band.
+  Places without a file have no data.
+- The other fields of the source specification, such as `crs`, `bands` and `http`, hold for all files.
+- `"format": "stack"` makes one raster of files that have the same pixels, with the bands of all of them.
+
 ## Rasters on a server
 
 GeoTIFF, SKV and Zarr rasters can be read from any web server that sends parts of files, such as

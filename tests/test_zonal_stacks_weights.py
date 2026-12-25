@@ -194,7 +194,7 @@ def test_external_weights_raster_matches_in_raster_band_and_supports_all_sources
     from_np = zonal_stats(z, fixtures["val_tif"], wstats, weights=fixtures["band2"], nodata=NODATA)
     pd.testing.assert_frame_equal(from_np, ref, check_exact=False, rtol=1e-12, atol=1e-12)
 
-    # 3. Open rasterio datasets for BOTH values and weights (multi-reader _MultiServer path)
+    # 3. Open rasterio datasets for both the values and the weights
     with rasterio.open(fixtures["val_tif"]) as vds, rasterio.open(fixtures["w_tif"]) as wds:
         from_rio = zonal_stats(z, vds, wstats, weights=wds, weights_band=2)
     pd.testing.assert_frame_equal(from_rio, ref, check_exact=False, rtol=1e-12, atol=1e-12)
@@ -326,7 +326,7 @@ def test_raster_stacks_aligned_named_xarray_mixed_and_over_32_rasters(fixtures, 
     r_w = zonal_stats(z, fixtures["w_tif"], stats)
     r_coarse = zonal_stats(z, fixtures["coarse_tif"], stats)
 
-    # 1. List of aligned files (uses parallel StackSource fast path)
+    # 1. List of files with the same pixels
     stacked_list = zonal_stats(z, [fixtures["val_tif"], fixtures["cls_tif"], fixtures["w_tif"]], stats)
     for col in stats:
         np.testing.assert_allclose(stacked_list[f"values_{col}"], r_val[col], rtol=1e-12, equal_nan=True)
@@ -366,13 +366,13 @@ def test_raster_stacks_aligned_named_xarray_mixed_and_over_32_rasters(fixtures, 
     with pytest.raises(TypeError, match="choose one of its variables: a"):
         zonal_stats(z, xr.Dataset({"a": ("x", [1, 2])}))
 
-    # 4. Open rasterio dataset stack (non-shared readers via _MultiServer)
+    # 4. Several rasters that rasterio reads
     with rasterio.open(fixtures["val_tif"]) as ds1, rasterio.open(fixtures["cls_tif"]) as ds2:
         rio_stack = zonal_stats(z, {"a": ds1, "b": ds2}, ["mean"])
     np.testing.assert_allclose(rio_stack["a_mean"], r_val["mean"], rtol=1e-12, equal_nan=True)
     np.testing.assert_allclose(rio_stack["b_mean"], r_cls["mean"], rtol=1e-12, equal_nan=True)
 
-    # 5. Stack > 32 rasters (36 NumPy arrays -> exercises incremental register_stack consume=True folding)
+    # 5. Many NumPy arrays
     many = {f"layer_{i}": (np.full((HEIGHT, WIDTH), float(i + 1), dtype="f4")) for i in range(36)}
     res_many = zonal_stats(z, many, ["mean"], transform=TRANSFORM, raster_crs=CRS)
     assert len(res_many.columns) == 36

@@ -5,9 +5,11 @@ import contextlib
 import ctypes
 import json
 import math
+import os
 import queue
 import sys
 import threading
+import time
 
 from skarve.engine import EngineError, Source
 
@@ -69,28 +71,25 @@ class Reader:
     an array of the values, and one that is true where they exist, or None if that is everywhere.
     """
 
-    def __init__(self, shape, transform, crs, bands, fetch, *, block=(1, 1, 1), missing=()):
+    def __init__(self, shape, transform, crs, bands, fetch=None, *, block=(1, 1, 1), missing=()):
         self.height, self.width = shape
         self.transform, self.crs, self.bands = transform, crs, bands
+        # Only for the thread that asks for the statistics, unless `is_shared`.
         self.fetch = fetch
         # Columns, rows and bands of the blocks in which the raster is stored.
         self.block = block
         # More values that mark missing pixels.
         self.missing = missing
-        # Whether every thread may read. Otherwise only the one that asks for the statistics.
+        # Whether the threads of the engine may read themselves.
         self.is_shared = False
-        # Whether to read all blocks at once that threads of the engine wait for.
-        self.reads_many = False
-        # Gives a context manager for another `fetch`, with which one more thread can read.
+        # Opens the raster once more: gives the dataset, and another `fetch` for one more thread.
         self.open_again = None
-        self.helpers = 0
-        # Why the raster cannot be read.
-        self.error = None
-        self._requests = queue.SimpleQueue()
-        self._inbox = None
-        self._open = set()
-        self._threads = []
-        self._is_over = False
+        # Whether it is faster if several threads read.
+        self.has_helpers = False
+        # Instead of `fetch`, gives a dask array for a block. Several are computed together.
+        self.delay = None
+        # Calls the functions above when the engine asks for blocks.
+        self.server = None
 
     def register(self, engine):
         """Make this a source of the engine."""
@@ -103,7 +102,8 @@ class Reader:
             "block": self.block,
         }
         function = _READ(self._read)
-        name = f"reader{id(self)}"
+        engine._source_sequence += 1
+        name = f"__skarve_reader_{engine._source_sequence}"
         if not engine._guard.acquire(blocking=False):
             raise EngineError("session busy; use separate bounded sessions")
         try:
@@ -136,24 +136,88 @@ class Reader:
         try:
             request = _Request(self, block.contents)
             if self.is_shared:
-                self._answer([request], self.fetch)
-                return request.answer
-            self._open.add(request)
-            if self._is_over:
-                request.fail("the query is over")
-            inbox = self._inbox
-            if inbox is not None:
-                inbox.put((self, request))
+                self.server.answer([request], self.fetch)
             else:
-                self._requests.put(request)
-            request.is_done.wait()
-            self._open.discard(request)
+                self.server.ask(request)
             return request.answer
         except Exception as error:
-            self.error = self.error or error
+            self.server.error = self.server.error or error
             return FAILED
 
-    def _answer(self, requests, fetch):
+
+class Server:
+    """Runs calls of the engine, and reads the blocks of rasters that it asks for meanwhile.
+
+    This is done in the thread of the caller, and by helpers where that is possible.
+    """
+
+    def __init__(self, threads=None):
+        self.most_helpers = (threads or os.cpu_count() or 1) - 1
+        # Why a raster cannot be read.
+        self.error = None
+        # The datasets that the thread of the caller has opened itself.
+        self.datasets = _Datasets()
+        self._readers = []
+        # Requests that only the thread of the caller can answer, and those for everyone. The bell
+        # tells it that there is a new one.
+        self._for_caller, self._for_all, self._bell = queue.SimpleQueue(), queue.SimpleQueue(), queue.SimpleQueue()
+        self._waiting = set()
+        self._helpers = []
+        self._is_over = False
+
+    def register(self, reader, engine):
+        """Make a raster a source of the engine, and read it for that."""
+        reader.server = self
+        if not reader.is_shared:
+            self._readers.append(reader)
+        return reader.register(engine)
+
+    def run(self, engine, work):
+        """The result of `work`, which calls the engine. Ctrl-C stops it."""
+        if not self._readers and threading.current_thread() is not threading.main_thread():
+            # Only the main thread hears of Ctrl-C.
+            return work()
+        results, self._is_over = [], False
+
+        def run():
+            # What the engine uses belongs to this thread, which may outlive an interrupted call.
+            try:
+                results.append((work(), None))
+            except BaseException as error:
+                results.append((None, error))
+            self._finish()
+
+        threading.Thread(target=run, name="skarve", daemon=True).start()
+        try:
+            # Not Thread.join(): up to Python 3.12, an interrupt makes it take the thread for finished.
+            while not results:
+                self._serve()
+            self._wait_for_helpers()
+        except BaseException:
+            while not results:
+                with contextlib.suppress(KeyboardInterrupt):
+                    engine.cancel()
+                    self._stop()
+                    time.sleep(0.02)
+            self._wait_for_helpers()
+            raise
+        result, error = results[0]
+        if error is not None:
+            raise error
+        return result
+
+    def ask(self, request):
+        """Wait until a block is read. Called in threads of the engine."""
+        self._waiting.add(request)
+        if self._is_over:
+            request.fail("the query is over")
+        (self._for_all if request.reader.has_helpers else self._for_caller).put(request)
+        self._bell.put(None)
+        request.is_done.wait()
+        self._waiting.discard(request)
+
+    def answer(self, requests, fetch):
+        """Fill blocks. After an error, nothing is read any more."""
         try:
             if self.error is None:
                 places = [request.place for request in requests]
@@ -165,115 +229,155 @@ class Reader:
             # This does nothing if it is filled.
             request.fail(f"{type(self.error).__name__}: {self.error}")
 
-    def serve(self, is_done):
-        """Read what the engine asks for, in this thread, until `is_done` returns true."""
-        while not is_done():
-            # Not longer, because on Windows nothing can interrupt this.
-            with contextlib.suppress(queue.Empty):
-                requests = [self._requests.get(timeout=0.1)]
-                if self.reads_many:
-                    with contextlib.suppress(queue.Empty):
-                        while True:
-                            requests.append(self._requests.get_nowait())
-                elif len(self._threads) < self.helpers and not self._requests.empty():
-                    helper = _Helper(self)
-                    self._threads.append(helper)
-                    helper.start()
-                self._answer([request for request in requests if request is not None], self.fetch)
+    def close(self):
+        self.datasets.close()
 
-    def finish(self):
+    def _serve(self):
+        """Read what the engine asks for now, or wait for it a moment."""
+        with contextlib.suppress(queue.Empty):
+            # Not longer, because on Windows nothing can interrupt this.
+            self._bell.get(timeout=0.1)
+        # Nobody else can answer these.
+        requests = _all_of(self._for_caller)
+        if not requests:
+            with contextlib.suppress(queue.Empty):
+                requests = [self._for_all.get_nowait()]
+        self._call_helpers()
+        delayed = [request for request in requests if request.reader.delay]
+        if delayed:
+            self.answer(delayed, lambda _: _compute(delayed))
+        for request in requests:
+            if request.reader.delay is None:
+                self.answer([request], request.reader.fetch or self._fetch_again(request.reader))
+
+    def _fetch_again(self, reader):
+        return lambda places: self.datasets.fetch_of(reader)(places)
+
+    def _call_helpers(self):
+        """Start one for each request that still waits, because all others are busy then."""
+        for _ in range(min(self._for_all.qsize(), self.most_helpers - len(self._helpers))):
+            helper = _Helper(self, _settings_of_rasterio())
+            self._helpers.append(helper)
+            helper.start()
+
+    def give_back(self, request):
+        """Leave a request to the thread of the caller."""
+        self._for_caller.put(request)
+        self._bell.put(None)
+
+    def next_for_helpers(self):
+        """A request, or `None` at the end."""
+        request = self._for_all.get()
+        return None if self._is_over else request
+
+    def _finish(self):
         """Say to all threads that read that the engine is done."""
         self._is_over = True
-        inbox = self._inbox
-        if inbox is not None:
-            inbox.put(None)
-        for _ in range(1 + len(self._threads)):
-            self._requests.put(None)
+        for _ in self._helpers:
+            self._for_all.put(None)
+        self._bell.put(None)
 
-    def stop(self):
+    def _stop(self):
         """Do not read any more. The engine gets no blocks from now on."""
-        self.finish()
-        for request in list(self._open):
+        self._finish()
+        for request in list(self._waiting):
             request.fail("the query is over")
 
-    def wait(self):
-        """Wait for the other threads that read, which is after [`finish`]."""
-        for helper in self._threads:
-            helper.is_finished.wait()
+    def _wait_for_helpers(self):
+        for helper in self._helpers:
+            while not helper.is_finished.wait(0.1):
+                pass
 
 
-class _MultiServer:
-    """Serve multiple non-shared Python readers on the calling thread without deadlock."""
+def _all_of(requests):
+    """All requests that wait in a queue."""
+    found = []
+    with contextlib.suppress(queue.Empty):
+        while True:
+            found.append(requests.get_nowait())
+    return found
 
-    def __init__(self, readers):
-        self.readers = list(readers)
-        self.inbox = queue.SimpleQueue()
-        for r in self.readers:
-            r._is_over = False
-            r._inbox = self.inbox
 
-    def serve(self, is_done):
-        while not is_done():
-            with contextlib.suppress(queue.Empty):
-                item = self.inbox.get(timeout=0.1)
-                if item is None:
-                    continue
-                target, req = item
-                grouped = {target: [req]}
-                with contextlib.suppress(queue.Empty):
-                    while True:
-                        nxt = self.inbox.get_nowait()
-                        if nxt is not None:
-                            t, r = nxt
-                            grouped.setdefault(t, []).append(r)
-                for rdr, reqs in grouped.items():
-                    if rdr.reads_many:
-                        rdr._answer(reqs, rdr.fetch)
-                    else:
-                        for single in reqs:
-                            rdr._answer([single], rdr.fetch)
+def _compute(requests):
+    """Blocks of dask arrays, for which dask uses its own threads."""
+    import dask
+    import numpy as np
 
-    def finish(self):
-        for r in self.readers:
-            r.finish()
+    for values in dask.compute(*(request.reader.delay(request.place) for request in requests)):
+        yield values if isinstance(values, np.ndarray) else np.asarray(values), None
 
-    def stop(self):
-        for r in self.readers:
-            r.stop()
 
-    def wait(self):
-        for r in self.readers:
-            r.wait()
-            r._inbox = None
+class _Datasets:
+    """Datasets that one thread has open. The one that was used the longest ago is closed first."""
 
-    def first_error(self):
-        for r in self.readers:
-            if r.error is not None:
-                return r.error
-        return None
+    MOST = 16
+
+    def __init__(self):
+        self._open = {}
+
+    def add(self, reader, dataset, fetch):
+        self._open[reader] = dataset, fetch
+        while len(self._open) > self.MOST:
+            oldest = next(iter(self._open))
+            self._open.pop(oldest)[0].close()
+
+    def fetch_of(self, reader):
+        """A function that reads a raster in this thread."""
+        dataset, fetch = self._open.pop(reader, None) or reader.open_again()
+        self.add(reader, dataset, fetch)
+        return fetch
+
+    def close(self):
+        while self._open:
+            self._open.popitem()[1][0].close()
+
+
+def _settings_of_rasterio():
+    """Gives a context manager for another thread, in which rasterio has the settings of this one."""
+    if "rasterio" not in sys.modules:
+        return contextlib.nullcontext
+    from rasterio import Env, env
+
+    # These belong to the thread.
+    options = env.getenv() if env.hasenv() else {}
+
+    @contextlib.contextmanager
+    def settings():
+        with Env():
+            env.setenv(**options)
+            yield
+
+    return settings
 
 
 class _Helper(threading.Thread):
-    """Another thread that reads blocks, with its own access to the raster."""
+    """Another thread that reads blocks, with its own access to the rasters."""
 
-    def __init__(self, reader):
+    def __init__(self, server, settings):
         super().__init__(name="skarve reader", daemon=True)
-        self.reader = reader
+        self.server, self.settings = server, settings
         self.is_finished = threading.Event()
 
     def run(self):
-        reader = self.reader
         try:
-            with reader.open_again() as fetch:
-                while not reader._is_over:
-                    request = reader._requests.get()
-                    if request is not None:
-                        reader._answer([request], fetch)
+            with self.settings(), contextlib.closing(_Datasets()) as datasets:
+                while request := self.server.next_for_helpers():
+                    self._answer(request, datasets)
         except Exception:
-            # The other threads manage without this one.
+            # The thread of the caller manages without this one.
             pass
         finally:
             self.is_finished.set()
+
+    def _answer(self, request, datasets):
+        reader = request.reader
+        try:
+            fetch = datasets.fetch_of(reader)
+        except Exception:
+            reader.has_helpers = False
+            self.server.give_back(request)
+        else:
+            self.server.answer([request], fetch)
 
 
 class _Request:
@@ -369,8 +473,9 @@ def _bands(values, nodata, scales, offsets):
     return [Band(values.dtype, nodata, scale, offset) for scale, offset in zip(scales, offsets, strict=True)]
 
 
-def from_dataset(dataset, transform, crs, missing=(), indexes=None):
-    """An open dataset of rasterio, or some of its bands, which are counted from 0."""
+def from_dataset(dataset, transform, crs, missing=(), indexes=None, server=None):
+    """An open dataset of rasterio, or some of its bands, which are counted from 0. With a server
+    the dataset belongs to that, which closes it."""
     import numpy as np
 
     indexes = list(range(dataset.count)) if indexes is None else indexes
@@ -395,17 +500,20 @@ def from_dataset(dataset, transform, crs, missing=(), indexes=None):
 
         return fetch
 
-    reader = Reader(
-        dataset.shape, transform, crs, bands, fetch_from(dataset), block=(columns, rows, together), missing=missing
-    )
-    # The driver for JPEG 2000 uses all cores by itself.
-    if type(dataset).__name__ == "DatasetReader" and not dataset.driver.startswith("JP2"):
+    reader = Reader(dataset.shape, transform, crs, bands, block=(columns, rows, together), missing=missing)
+    if server is None:
+        reader.fetch = fetch_from(dataset)
+    else:
+        server.datasets.add(reader, dataset, fetch_from(dataset))
+    if type(dataset).__name__ == "DatasetReader":
         reader.open_again = _open_again(dataset, fetch_from)
+        # The driver for JPEG 2000 uses all cores by itself.
+        reader.has_helpers = not dataset.driver.startswith("JP2")
     return reader
 
 
 def _open_again(dataset, fetch_from):
-    from rasterio import Env, env, open
+    from rasterio import open
 
     def describe(dataset):
         # As text, in which NaN is equal to NaN.
@@ -413,27 +521,21 @@ def _open_again(dataset, fetch_from):
             dataset.shape, dataset.dtypes, dataset.nodatavals, dataset.transform, dataset.crs, dataset.block_shapes,
         ])
 
-    # These belong to the thread.
-    options = env.getenv() if env.hasenv() else {}
+    name, driver, options = dataset.name, dataset.driver, getattr(dataset, "options", {})
     description = describe(dataset)
 
-    @contextlib.contextmanager
     def again():
-        with Env():
-            env.setenv(**options)
-            options_when_opened = getattr(dataset, "options", {})
-            with open(dataset.name, driver=dataset.driver, sharing=False, **options_when_opened) as other:
-                if describe(other) != description:
-                    raise EngineError("the raster has changed")
-                yield fetch_from(other)
+        other = open(name, driver=driver, sharing=False, **options)
+        if describe(other) != description:
+            other.close()
+            raise EngineError(f"the raster has changed: {name}")
+        return other, fetch_from(other)
 
     return again
 
 
 def from_variable(variable, transform, crs, nodata=None, scales=None, offsets=None, missing=()):
-    """The same as an xarray variable whose values are not in memory."""
-    import numpy as np
-
+    """The same as an xarray variable whose values are not in memory, or as an array of dask."""
     has_bands = variable.ndim == 3
     chunks = variable.chunks
     if chunks is not None:
@@ -443,21 +545,23 @@ def from_variable(variable, transform, crs, nodata=None, scales=None, offsets=No
         block = [stored.get(dim, 1) for dim in variable.dims]
     block = block if has_bands else [1, *block]
 
-    def fetch(places):
-        parts = [variable[place if has_bands else place[1:]].data if chunks else None for place in places]
-        if chunks:
-            import dask
+    def part_of(place):
+        return variable[place if has_bands else place[1:]]
 
-            found = dask.compute(*parts)
-        else:
-            found = (variable[place if has_bands else place[1:]].values for place in places)
-        for values in found:
-            values = values if isinstance(values, np.ndarray) else np.asarray(values)
+    def fetch(places):
+        for place in places:
+            values = part_of(place).values
             yield values if has_bands else values[None], None
+
+    def delay(place):
+        # An array of dask itself has no `data`.
+        values = getattr(part_of(place), "data", part_of(place))
+        return values if has_bands else values[None]
 
     bands = _bands(variable, nodata, scales, offsets)
     reader = Reader(
         variable.shape[-2:], transform, crs, bands, fetch, block=[*map(int, reversed(block))], missing=missing
     )
-    reader.reads_many = chunks is not None
+    if chunks is not None:
+        reader.delay = delay
     return reader

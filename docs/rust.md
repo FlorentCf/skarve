@@ -81,6 +81,33 @@ TIFF/SKV result equality and complete batch consumption. Its use of GDAL to
 create demonstration data is separate from ordinary consumers, which only pass
 source references and polygons to Skarve.
 
+## Statistics of many zones
+
+`ZonalStats` measures the pixels in every zone of a file with one call, as
+[`zonal_stats` in Python](zonal-stats.md) does:
+
+```rust,no_run
+use raster_engine::{Include, TableFormat, Weights, ZonalStats};
+use std::{fs::File, sync::atomic::AtomicBool};
+
+# fn main() -> anyhow::Result<()> {
+let table = ZonalStats {
+    statistics: vec!["weighted_mean".into(), "weights".into()],
+    weights: Some(Weights::Raster("population.tif".into(), None)),
+    include: Include::These(vec!["name".into()]),
+    ..ZonalStats::new("counties.geojson", ["temperature.tif"])
+}
+.run(&AtomicBool::new(false))?;
+table.write(TableFormat::Csv, &mut File::create("result.csv")?)?;
+# Ok(())
+# }
+```
+
+A raster is a path, a URL, a pattern such as `tiles/*.tif` for
+[files side by side](zonal-stats.md#files-side-by-side), or a
+[source specification](sources-and-caching.md) as JSON. The table also has the columns
+themselves, and warnings that your program should show.
+
 ## Genuine bounded batch execution
 
 `cleave` returns an iterator of native result pages and borrows the session until

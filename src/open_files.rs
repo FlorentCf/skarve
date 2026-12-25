@@ -21,7 +21,7 @@ pub(crate) struct OpenFile {
 }
 
 enum State {
-    StaysOpen(File),
+    StaysOpen(Arc<File>),
     /// It has a number among these files, and is opened again if it was closed.
     OneOf(Arc<OpenFiles>, usize),
 }
@@ -38,7 +38,7 @@ impl OpenFile {
     pub fn new(path: &Path, file: File) -> Self {
         Self {
             path: path.to_owned(),
-            state: State::StaysOpen(file),
+            state: State::StaysOpen(Arc::new(file)),
         }
     }
 
@@ -47,23 +47,28 @@ impl OpenFile {
         let number = others.count.fetch_add(1, Ordering::Relaxed);
         let state = State::OneOf(Arc::clone(others), number);
         if let State::StaysOpen(file) = std::mem::replace(&mut self.state, state) {
-            others.keep(number, &Arc::new(file));
+            others.keep(number, &file);
         }
     }
 
     pub fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        read_exact_at(&*self.get()?, offset, bytes)
+    }
+
+    /// The file itself, which stays open as long as somebody has the result.
+    pub fn get(&self) -> Result<Arc<File>> {
         let (others, number) = match &self.state {
-            State::StaysOpen(file) => return read_exact_at(file, offset, bytes),
+            State::StaysOpen(file) => return Ok(Arc::clone(file)),
             State::OneOf(others, number) => (others, *number),
         };
         if let Some(file) = others.find(number) {
-            return read_exact_at(&file, offset, bytes);
+            return Ok(file);
         }
         let file = File::open(&self.path);
         let file = file.with_context(|| format!("cannot open {}", self.path.display()))?;
         let file = Arc::new(file);
         others.keep(number, &file);
-        read_exact_at(&file, offset, bytes)
+        Ok(file)
     }
 }
 

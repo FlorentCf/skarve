@@ -66,12 +66,18 @@ impl Remote {
         }
     }
 
-    /// These parts must be here, and somebody has to hold them.
+    /// These pixels must be in a part that is here, and somebody has to hold it.
     fn check(&self, window: [usize; 4], bands: &[usize]) {
         let here = lock(&self.here);
-        for &band in bands {
-            let part = here.get(&(window, band)).and_then(Weak::upgrade);
-            assert!(part.is_some(), "band {band} of {window:?} is not here");
+        let [x, y, width, height] = window;
+        let contains = |[left, top, columns, rows]: [usize; 4]| {
+            left <= x && x + width <= left + columns && top <= y && y + height <= top + rows
+        };
+        for &wanted in bands {
+            let is_here = here.iter().any(|(&(part, band), held)| {
+                band == wanted && contains(part) && held.strong_count() > 0
+            });
+            assert!(is_here, "band {wanted} of {window:?} is not here");
         }
     }
 }

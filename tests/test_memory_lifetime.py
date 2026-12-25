@@ -74,7 +74,7 @@ def test_closing_the_engine_releases_the_array():
 
 def test_rejected_duplicate_id_keeps_the_first_array(engine):
     _, first = register(engine, id="dem")
-    with pytest.raises(EngineError, match="already exists"):
+    with pytest.raises(EngineError, match="there is already a raster"):
         register(engine, id="dem")
     assert is_alive(first)
     assert total(engine, "dem") == TOTAL

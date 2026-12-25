@@ -22,6 +22,10 @@ query reads each block of pixels once, uses all cores, and keeps only the curren
 blocks in memory. Neither the number of threads nor the other zones change a digit
 of a result.
 
+The same call exists [on the command line](cli.md#statistics-of-zones), in
+[Node.js](node.md#statistics-of-many-zones) and in [Rust](rust.md#statistics-of-many-zones), with the
+same names, results and messages.
+
 ## Zones
 
 `zones` can be
@@ -55,12 +59,8 @@ resolve the crossings. A missing geometry gives a row with a count of 0.
 - an xarray DataArray with coordinates, for example from `rioxarray`,
 - a NumPy array together with `transform`, an `Affine` or a GDAL geotransform, and
   `raster_crs` if the zones are in another CRS,
-- a **stack of several rasters**: a list or tuple of rasters, a named dictionary
-  (`{"elevation": "dem.tif", "slope": "slope.tif"}`), or an `xarray.Dataset` with 2D/3D
-  spatial variables. Aligned rasters share one geometry pass and parallel native tile scan
-  (`StackSource`); rasters on different grids or projections are grouped by grid and merged
-  into one result table. Column names are prefixed by raster name or file stem (for example
-  `elevation_mean`, `slope_mean`).
+- [many files that together are one raster](#files-side-by-side), as in `"tiles/*.tif"`,
+- [several rasters](#several-rasters) in a list or a dictionary, or an `xarray.Dataset`.
 
 Skarve reads GeoTIFF, Zarr and SKV files itself, also if rasterio or rioxarray opened the
 file. It asks rasterio, xarray or dask for the blocks of other rasters that touch a zone, one
@@ -73,12 +73,58 @@ proxies, and says what happens if a connection breaks.
 
 The rows of a raster may go north or south, and the grid may be rotated. A raster can
 have up to 65,535 bands. By default all of them are measured, and the columns are named
-like `band_2_mean`. Choose some with `bands`, counted from 1 (or a dictionary mapping stack
-keys to band numbers).
+like `band_2_mean`. Choose some with `bands`, counted from 1.
 
 Pixels with the NoData value of the raster, masked pixels, NaN and infinity count as
 missing. Name more missing values with `nodata`. They are compared with the values as
 stored in the file, before any scale and offset.
+
+### Files side by side
+
+Large rasters often come as many files, each with a part of the area. A pattern names all of them:
+
+```python
+zonal_stats("counties.gpkg", "elevation/*.tif", "mean")
+```
+
+`*` stands for any part of a name, `?` for one character, and `**` for any folders. `mosaic` takes a
+list of files, which can also be on a server:
+
+```python
+from skarve import mosaic
+
+zonal_stats("counties.gpkg", mosaic(["north.tif", "south.tif"]), "mean")
+```
+
+The result is the same as for one file with all the pixels, and a query is about as fast. Skarve needs
+no VRT for this. It looks at the header of each file, 4,096 of them in 0.1 seconds, and then only
+reads those that zones touch. There can be up to 65,536 files.
+
+- The pixels of all files have to lie on one grid. An error names the file that does not fit.
+- Where files overlap, the first of them counts in which a pixel is not missing. Files that match a
+  pattern are sorted by name.
+- The files may have different NoData values, types of numbers, scales and blocks, but need the same
+  CRS and as many bands.
+
+### Several rasters
+
+Several rasters give one table. Their names begin the columns:
+
+```python
+zonal_stats("counties.gpkg", {"height": "dem.tif", "rain": "rain_2024.tif"}, ["mean", "max"])
+```
+
+```text
+   height_mean  height_max  rain_mean  rain_max
+0   412.306817       694.0  871.20144     913.0
+```
+
+In a list, a raster has the name of its file, as in `rain_2024_mean`. A list in the list, or a
+pattern, stands for files side by side. `bands` can be a dictionary, such as `{"rain": [1, 2]}`.
+
+The rasters may have pixels of different sizes and even different coordinate systems, if `reproject`
+is allowed. Skarve reads those with the same pixels together, and finds only once which part of a
+pixel a zone covers.
 
 ## Coordinate systems
 
@@ -131,24 +177,38 @@ default statistics are `count`, `min`, `max` and `mean`.
 
 ### Weights
 
-`weights` is the number of a band that holds a weight for each pixel, `"area"` for the area
-of each pixel [on the ground](#areas-on-the-ground), or **another aligned raster** (file path,
-URL, `Source`, rasterio dataset, `xarray.DataArray`, or NumPy array sharing the value raster's
-CRS and pixel resolution/orientation, with optional integer pixel origin shift; select its band
-with `weights_band`, counted from 1). It adds these statistics:
+`weights` says how much each pixel counts: the number of a band of the raster, `"area"` for the area
+of each pixel [on the ground](#areas-on-the-ground), or another raster in any of the forms above. For
+example, this is the temperature that people live with, and not that of the land:
+
+```python
+zonal_stats("counties.gpkg", "temperature.tif", ["weighted_mean", "weights"], weights="population.tif")
+```
+
+It adds these statistics:
 
 | Name | Meaning |
 |---|---|
-| `weights` | Sum of the weights, each times the covered part of its pixel |
+| `weights` | Sum of the weights, each times the covered part of its pixel. With numbers of people as weights, those in the zone. |
 | `weighted_sum`, `weighted_mean` | Sum of the values, each times its weight, and that sum divided by `weights` |
 | `weighted_median`, `weighted_p0` to `weighted_p100` | As `median` and `p0` to `p100`, by weight |
 | `weighted_std`, `weighted_var` | Standard deviation and variance, by weight |
 | `weighted_cv`, `weighted_coefficient_of_variation` | `weighted_std` divided by `weighted_mean` |
 | `weighted_majority`, `weighted_minority` | The value whose pixels weigh the most together, and the one whose pixels weigh the least |
 | `weighted_frac` | Share of the weight that each distinct value has, in one column for each value |
-| `class_weight` | Sum of `fraction * weight` for each distinct class value, in one column per class |
+| `class_weight` | Sum of the weights of each distinct value, in one column for each, such as the people on each kind of land cover |
 
 They leave out pixels that miss a value or a weight, and those with a weight of 0 or less.
+
+The pixels of a raster with weights may be larger or smaller than those of the values, or begin
+elsewhere. Both only have to consist of whole cells of a common finer grid. That is the case for 10 m and
+100 m, for 10 m and 15 m with cells of 5 m, and for pixels of the same size that are half a pixel apart.
+Where the pixels of one raster lie across those of the other, each part counts with the values of
+both. No raster is ever resampled: if there is no such grid, or the coordinate systems differ, an error
+says so. Where the raster with the weights ends, pixels have no weight.
+
+`weights_band` chooses the band with the weights, if the other raster has several. `nodata` only holds
+for the values.
 
 ### Areas on the ground
 
@@ -194,11 +254,25 @@ NumPy array needs `raster_crs`.
 | `"arrow"` | `pyarrow.Table` | null |
 | `"numpy"` | Dictionary of arrays | NaN |
 | `"records"` | List of dictionaries. Needs no other package. | `None` |
-| `"geojson"` | GeoJSON `FeatureCollection` dictionary with geometries and properties | `None` |
-| `Path` / filename | Writes directly to `.csv`, `.parquet`, `.geoparquet`, `.geojson`, `.gpkg`, `.fgb`, or `.shp` and returns the path | format native |
+| `"geojson"` | Dictionary with a GeoJSON FeatureCollection, with the zones as geometry | `None` |
+| a path | Writes a file and returns its path | empty |
+
+The end of the path says what is written:
+
+| Ending | File |
+|---|---|
+| `.csv` | Text with a line for each zone |
+| `.json` | A list of objects |
+| `.jsonl`, `.ndjson` | An object in each line |
+| `.parquet` | Parquet, which needs `pyarrow` |
+| `.geojson` | GeoJSON with the zones |
+| `.geoparquet`, `.gpkg`, `.fgb`, `.shp` | GeoParquet, GeoPackage, FlatGeobuf or Shapefile with the zones, which need `geopandas` |
 
 `include` puts columns of the zones before the statistics: one name, several names, or
 `True` for all.
+
+Skarve warns if something is probably not meant that way, for example if no zone touches the raster, or
+if a raster does not say its CRS.
 
 ## Several queries on one raster
 

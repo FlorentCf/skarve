@@ -181,24 +181,36 @@ char *re_cleave_arrow_wkb(
 );
 
 /* Statistics of many zones at once. request_json is an object with
- *   source      id of a registered raster
- *   crs         CRS of the zones
- *   statistics  names, such as "mean", "p90", "majority", "weighted_mean", "weighted_cv",
- *               "class_weight", or "min_center_x"/"max_center_y"
- *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
- *   bands       numbers of the bands, from 1 (default: all)
+ *   rasters     [{"source": "id", "name": "dem"}, ...], ids of rasters that are open. The names begin
+ *               the columns of the result, and only a single raster can go without one.
+ *   bands       numbers of the bands, from 1 (default: all), or an object with those of each name
+ *   crs         CRS of the zones (default: that of the raster)
+ *   raster_crs  CRS that all rasters are expected to have, if any
+ *   statistics  names, such as "mean", "p90", "majority", "weighted_mean" or "class_weight"
  *   weights     number of the band that holds the weights, from 1, "area" for the area of each
- *               pixel on the ground, or {"source": "id", "band": 1} for another aligned raster
- *   nodata      values that mark missing pixels, besides those that the raster itself names
- *   reproject   whether the zones may be moved to the CRS of the raster (default: false)
+ *               pixel on the ground, or {"source": "id", "band": 1} for another raster
+ *   nodata      values that mark missing pixels, besides those that the rasters themselves name
+ *   reproject   whether the zones may be moved to the CRS of the rasters (default: false)
  *   invalid     "error" (default), "null" or "repair", for zones whose outline is not clear
  *   threads     most threads to use
+ *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
+ *   include     names of columns that the caller puts before the statistics, which then have others
  * zones_array holds the zones as WKB, in an Arrow array of type binary or large_binary. It is only
  * read, and stays the property of the caller. Pass NULL for it and for zones_schema if the
  * request holds the zones.
  *
- * The result is a struct array with a row for each zone and a column of float64 for each band and
- * statistic. Missing values are null. The caller releases both structures. */
+ * The result is a struct array with a row for each zone and a column of float64 for each raster,
+ * band and statistic. Missing values are null. The caller releases both structures. The text is
+ * {"ok": true, "result": {"rows", "touching", "invalid", "faults", "warnings"}}, with the number of
+ * zones that touch a raster, that of zones without values because they are not valid, and what is
+ * wrong with the first of them, or {"ok": false, "error", "refused"}. "refused" is true if the
+ * request itself is wrong.
+ *
+ * re_call opens many rasters at once with
+ *   {"op": "open_rasters", "rasters": [{"id": "a", "spec": "dem.tif"}, ...], "crs", "raster_crs",
+ *    "weights": {"id": "w", "spec": "population.tif"}}
+ * where spec is a path, a URL, a pattern such as "dem_*.tif" for files that together are one raster,
+ * or a source specification. */
 char *re_zonal_stats(
     struct Handle *handle,
     const char *request_json,

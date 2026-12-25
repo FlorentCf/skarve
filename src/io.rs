@@ -46,6 +46,7 @@ mod source_adapter;
 #[cfg(feature = "gdal")]
 #[path = "source_vsi.rs"]
 mod source_vsi;
+pub(crate) use source_adapter::find_files;
 #[cfg(feature = "gdal")]
 #[doc(hidden)]
 pub use source_adapter::open_source_with_gdal;

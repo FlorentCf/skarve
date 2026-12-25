@@ -1,32 +1,66 @@
 # Node and TypeScript
 
-## Whole-file zonal statistics (`zonalStats`)
+## Statistics of many zones
 
-`zonalStats` measures any number of zones across a raster (or a stack of rasters) in one async call,
-using the same multi-core bounded-memory engine as Python:
+`zonalStats` measures the pixels in every zone with one call:
 
 ```js
 import { zonalStats } from '@skarve/engine';
 
-const rows = await zonalStats(
-  'counties.geojson',
-  ['elevation.tif', 'population.tif'],
-  ['count', 'mean', 'p90', 'weighted_mean'],
-  { weights: 'population.tif', include: ['name'], reproject: true },
-);
+const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max'], { include: 'name' });
+// [{ name: 'Ardenne', mean: 412.306817, max: 694 }, …]
 ```
 
-- **Zones**: GeoJSON `.geojson`/`.json` or `.geojsonl`/`.ndjson` file paths, a GeoJSON
-  `FeatureCollection` / `Feature` / geometry, or an array of GeoJSON objects or WKB `Uint8Array`s
-  (staged zero-copy over the Apache Arrow C Data Interface).
-- **Rasters**: local or HTTP GeoTIFF/COG/Zarr/SKV paths, a `SourceSpec`, an open `Source`,
-  an in-memory `MemoryRasterDescriptor` (`TypedArray`), or an aligned/mixed array or named object
-  stack of rasters.
-- **Weights**: a 1-based band index, `'area'` (geodesic/ellipsoidal pixel area), or another
-  aligned raster (with optional `weightsBand`).
-- **Outputs**: `'records'` (default), `'columns'` (`Float64Array` map), `'geojson'`
-  (`FeatureCollection`), or a `.csv`/`.geojson` destination path.
-- Persistent sessions also expose `engine.zonalStats(...)` and `source.zonalStats(...)`.
+It does the same as [`zonal_stats` in Python](zonal-stats.md), with the same statistics, checks and
+messages. The work is done by native threads, and does not block the event loop.
+
+- **Zones** are the path of a GeoJSON file, or of one with a feature in each line (`.geojsonl`, `.ndjson`,
+  `.jsonl`), GeoJSON objects, WKB in a `Uint8Array`, or a list of these.
+- **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files,
+  [source specifications](sources-and-caching.md), a `Source` that is open, or
+  [typed arrays](#rasters-in-typed-arrays). As in Python, a pattern such as `'tiles/*.tif'` or
+  `mosaic(files)` is one raster in [many files](zonal-stats.md#files-side-by-side), and a list or an
+  object with names holds [several rasters](zonal-stats.md#several-rasters).
+
+| Option | Meaning |
+|---|---|
+| `bands` | One or more numbers of bands, counted from 1, or an object with those of each raster |
+| `weights`, `weightsBand` | What each pixel [counts](zonal-stats.md#weights): the number of a band, `'area'`, or another raster and its band |
+| `nodata` | One or more values that mark missing pixels, besides those that the raster names |
+| `crs`, `rasterCrs` | CRS of the zones and of the rasters, if they do not say it |
+| `reproject` | Allow to move the zones to the CRS of the raster |
+| `invalid` | For zones whose area is not clear: `'error'`, `'null'` or `'repair'` |
+| `include` | Properties of the zones to put before the statistics, or `true` for all |
+| `output` | `'records'`, `'columns'` with a `Float64Array` for each statistic, `'geojson'`, or the path of a file that ends in `.csv`, `.json`, `.jsonl`, `.ndjson` or `.geojson` |
+| `threads` | All cores by default |
+| `signal` | An `AbortSignal` that cancels the query |
+
+Missing values are `null`, and `NaN` in the arrays of `'columns'`. Warnings are emitted by the process
+as a `SkarveWarning`.
+
+Each call opens the raster anew. To ask the same raster often, keep it open:
+
+```js
+import Skarve from '@skarve/engine';
+
+const sk = new Skarve();
+try {
+  const source = await sk.infuse('elevation.tif');
+  for (const zones of files) console.log(await source.zonalStats(zones, 'mean'));
+} finally { await sk.close(); }
+```
+
+### Rasters in typed arrays
+
+```js
+const raster = {
+  width: 100, height: 50, crs: 'EPSG:32631',
+  // West edge, pixel width, 0, north edge, 0, negative pixel height
+  transform: [500000, 10, 0, 6000000, 0, -10],
+  bands: [{ values: new Float32Array(5000), nodata: -9999 }],
+};
+await zonalStats(zones, raster, 'mean');
+```
 
 ## Persistent sessions (`Skarve` / `Source`)
 

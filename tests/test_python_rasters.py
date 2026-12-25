@@ -126,12 +126,19 @@ def test_compressions_that_only_rasterio_has(tmp_path, values, monkeypatch):
     expected = of_array(values)
     path = write(tmp_path / "plain.tif", "GTiff", values)
 
-    def infuse(engine, source):
-        raise EngineError("cannot open supported GeoTIFF source: GDAL method 'GDALOpenEx' returned a NULL pointer. "
-                          "Error msg: 'plain.tif: Cannot open TIFF file due to missing codec LERC.'")
+    call, failed = Engine.call, []
 
-    monkeypatch.setattr(Engine, "infuse", infuse)
+    def fail(engine, request, **options):
+        if request["op"] != "open_rasters":
+            return call(engine, request, **options)
+        failed.append(request["rasters"][0]["spec"]["location"])
+        error = ("cannot open supported GeoTIFF source: GDAL method 'GDALOpenEx' returned a NULL pointer. "
+                 "Error msg: 'plain.tif: Cannot open TIFF file due to missing codec LERC.'")
+        return {"rasters": [{"name": "plain", "error": error}], "weights": None, "warnings": []}
+
+    monkeypatch.setattr(Engine, "call", fail)
     assert np.array_equal(statistics(path), expected)
+    assert failed == [str(path)]
 
 
 @pytest.mark.parametrize("kind", ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64"])
@@ -267,14 +274,14 @@ def test_other_threads_help_to_read(tmp_path, values, monkeypatch):
         opened.append(threading.get_ident())
         return open_file(*args, **options)
 
-    answer = reader.Reader._answer
+    answer = reader.Server.answer
 
     def answer_slowly(self, requests, fetch):
         # Meanwhile the threads of the engine ask for more.
         time.sleep(0.02)
         answer(self, requests, fetch)
 
-    monkeypatch.setattr(reader.Reader, "_answer", answer_slowly)
+    monkeypatch.setattr(reader.Server, "answer", answer_slowly)
     monkeypatch.setattr(rasterio, "open", notice)
     with open_file(path) as dataset:
         assert np.array_equal(statistics(dataset, threads=4), expected)

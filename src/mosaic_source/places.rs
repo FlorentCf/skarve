@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{collections::HashMap, ops::Range};
 
 /// The pixels `x0..x1` and `y0..y1` of a mosaic, which one of its files has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ShardPlacement {
     pub shard_index: usize,
     pub x0: usize,

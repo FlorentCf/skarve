@@ -13,10 +13,12 @@ use crate::{
     downloads::{Bytes, Downloads},
     io::{RangeSource, RegistrationPrefix, RemoteLimits, read_exact_at},
     model::{Grid, Raster, Sum, check_cancel},
+    open_files::OpenFile,
     persistent::TileSummary,
     source::{
-        Ahead, BandMetadata, Held, RasterMetadata, RawBandWindow, RawRasterMetadata, RawWindow,
-        ReadMetrics, SourceSpec, VerificationPolicy, Wanted, WindowSource, nodata_as_stored,
+        Ahead, BandMetadata, Counted, Held, RasterMetadata, RawBandWindow, RawRasterMetadata,
+        RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted, WindowSource,
+        nodata_as_stored,
     },
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
@@ -817,7 +819,7 @@ fn decode_header(bytes: &[u8], length: u64, cancel: &AtomicBool) -> Result<Heade
 
 enum Store {
     Local {
-        file: File,
+        file: OpenFile,
         path: PathBuf,
         signature: String,
         length: u64,
@@ -906,7 +908,7 @@ impl Store {
             "SKV object length exceeds limit"
         );
         let store = Self::Local {
-            file,
+            file: OpenFile::new(&path, file),
             path,
             signature,
             length,
@@ -928,7 +930,7 @@ impl Store {
             length,
         } = self
         {
-            let opened = file.metadata()?;
+            let opened = file.get()?.metadata()?;
             ensure!(
                 local_signature(path)? == *signature
                     && local_signature_for(path, &opened)? == *signature
@@ -957,10 +959,10 @@ impl Store {
         self.verify_local()?;
         let bytes = match self {
             Self::Local { file, .. } => {
-                let mut v = vec![0; length];
+                let (mut v, file) = (vec![0; length], file.get()?);
                 for (i, chunk) in v.chunks_mut(65_536).enumerate() {
                     check_cancel(cancel)?;
-                    read_exact_at(file, offset + 65_536 * i as u64, chunk)?;
+                    read_exact_at(&file, offset + 65_536 * i as u64, chunk)?;
                 }
                 v
             }
@@ -2325,9 +2327,11 @@ impl WindowSource for SkvSource {
     }
     fn join(&mut self, others: &crate::together::Together) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if let Store::Remote(remote) = &mut state.store
-            && let Some(remote) = Arc::get_mut(remote)
-        {
+        let remote = match &mut state.store {
+            Store::Local { file, .. } => return file.join(&others.files),
+            Store::Remote(remote) => Arc::get_mut(remote),
+        };
+        if let Some(remote) = remote {
             let mut source = remote.source();
             source.share_requests(&others.requests);
             let before = source.cache_byte_capacity();
@@ -2350,6 +2354,26 @@ impl WindowSource for SkvSource {
             Some(remote) => self.guarded(|| self.download_from(&remote, wanted, max_bytes, cancel)),
             None => Ok(Ahead::nothing_for(wanted.len())),
         }
+    }
+    /// The directory, which says how small they are, is not here yet.
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        if self.remote().is_none() {
+            return 0;
+        }
+        let edge = self.header.chunk_edge;
+        let [x, y, width, height] = part.window;
+        let mut bytes = 0;
+        for tile_y in y / edge..(y + height).div_ceil(edge) {
+            for tile_x in x / edge..(x + width).div_ceil(edge) {
+                for &band in part.bands {
+                    if counted.add(self, [tile_y, tile_x, band]) {
+                        let sample = self.raw_metadata.bands[band].scalar_type.byte_width();
+                        bytes += edge * edge * (sample + 1);
+                    }
+                }
+            }
+        }
+        bytes
     }
     fn begin_scan(&self) {
         self.state().scans += 1;
@@ -2532,7 +2556,7 @@ impl WindowSource for SkvSource {
                             let Store::Local { file, .. } = &mut state.store else {
                                 unreachable!()
                             };
-                            read_exact_at(file, off, encoded)?;
+                            file.read_exact_at(off, encoded)?;
                         }
                         let hash = payload_hash(&self.header, id, &rec, encoded)?;
                         ensure!(
@@ -2648,7 +2672,7 @@ impl WindowSource for SkvSource {
             Store::Local { file, .. }
                 if !self.header.grouped() && weight_band.is_none() && max_bytes >= (8 << 20) =>
             {
-                Some(file.try_clone()?)
+                Some(file.get()?)
             }
             _ => None,
         };
@@ -3023,7 +3047,7 @@ impl WindowSource for SkvSource {
         // libdeflate/zlib-rs decode + SIMD byte_delta + AVX2 SIMD!
         let local_file = match &self.state().store {
             Store::Local { file, .. } if !self.header.grouped() && max_bytes >= (8 << 20) => {
-                Some(file.try_clone()?)
+                Some(file.get()?)
             }
             _ => None,
         };
@@ -3729,7 +3753,7 @@ fn verify_complete_inner(
         Store::Local { file, .. }
             if !header.grouped() && header.leaves() * header.bands() >= 16 =>
         {
-            Some(file.try_clone()?)
+            Some(file.get()?)
         }
         _ => None,
     };

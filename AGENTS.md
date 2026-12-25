@@ -46,7 +46,7 @@ Input Geometry (GeoJSON / WKB / GeoArrow WKB; reproject.rs if in another CRS)
         ├──► stored_summary.rs ──► skv.rs / skv_prefetch.rs          │ (SKV summary + order-stat pruning)
         ├──► streaming.rs      ──► geotiff_native / zarr / memory    │ (Pure-Rust SIMD + quantile_select.rs)
         ├──► partial.rs        ──► mosaic_source.rs                  │ (Distributed Map-Reduce & virtual mosaics)
-        ├──► zonal.rs          ──► survey / tiling / measure         │ (Any number of zones in one call)
+        ├──► zonal.rs          ──► rasters / survey / tiling / measure (Any number of zones in one call)
         └──► batch.rs          ──► shared_rows / arrow_abi / parallel│ (Shared batch + Arrow RecordBatch ABI)
                                        │
                                        ▼
@@ -60,7 +60,9 @@ Key files by task:
 - **Pure-Rust SIMD GeoTIFF/BigTIFF/COG reader, overviews, SIMD Predictor 2/3, tile cache & remote waves**: `src/geotiff_native.rs`
 - **Pure-Rust Zarr v2/v3 reader (consolidated `.zmetadata`, `sharding_indexed`, Blosc v1, HTTP/S3/R2)**: `src/zarr_native.rs`
 - **Zero-copy (`PinnedExternal` + BLAKE3 guard) & `Owned` in-memory rasters**: `src/memory_source.rs`
-- **Virtual multi-file native-grid mosaics, aligned raster stacks & distributed partial Map-Reduce**: `src/mosaic_source.rs`, `src/stack_source.rs`, `src/partial.rs`
+- **Many files that together are one raster**: `src/mosaic_source.rs`, `src/mosaic_source/`, `src/patterns.rs` (`tiles/*.tif`), `src/open_files.rs` (which stay open), `src/together.rs` (limits and caches that they share)
+- **Several rasters as the bands of one, & how pixels of different sizes lie on each other**: `src/stack_source.rs`, `src/alignment.rs`
+- **Distributed partial Map-Reduce**: `src/partial.rs`
 - **Zero-dependency Apache Arrow C Data Interface (`RecordBatch` export & GeoArrow WKB import)**: `src/arrow_abi.rs`
 - **Pure-Rust Krüger 6th-order WGS84 ↔ UTM 1–60 N/S & WebMercator reprojection (`--no-default-features`)**: `src/proj_native.rs`
 - **Direct typed AVX2/SSE2 span & boundary reducers (exact `i128` + 4-lane Knuth TwoSum)**: `src/typed_reduce.rs`
@@ -68,7 +70,9 @@ Key files by task:
 - **Threads, connections and GDAL files in forked processes**: `src/per_process.rs`
 - **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
 - **Exact quantiles of large zones, for native tiles, batch `cleave`, and SKV**: `src/quantile_select.rs`
-- **Statistics of any number of zones (`zonal_stats` / `zonalStats` / CLI `zonal-stats`)**: `src/zonal.rs`, `src/zonal/`, `src/zonal_cli.rs`, `bindings/python/skarve/zonal.py`, `bindings/node/zonal.mjs`
+- **Statistics of any number of zones**: `src/zonal.rs`, `src/zonal/`. `request.rs` reads the request of the bindings, `opening.rs` opens and names the rasters, `rasters.rs` brings those with the same pixels together
+- **The same as a call for users**: Python `bindings/python/skarve/zonal.py` with `zones.py`, `rasters.py`, `data_arrays.py` and `outputs.py`, Node `bindings/node/zonal.mjs`, Rust `src/zonal/files.rs`, command line `src/zonal_cli.rs`. All four must have the same names, checks and messages
+- **Zones in files (GeoJSON, WKB, with GDAL all vector formats) & tables as CSV, JSON and GeoJSON**: `src/features.rs`, `src/features/`, `src/zonal/table.rs`
 - **CRS of a GeoTIFF, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
 - **What GDAL keeps about a TIFF file in tags or files next to it**: `src/gdal_metadata.rs`, `src/xml.rs`
 - **TIFF samples of 1 to 15 bits, 16-bit floats and 64-bit integers**: `src/packed_samples.rs`

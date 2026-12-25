@@ -224,7 +224,7 @@ def test_zones_and_raster_must_have_the_same_crs(folder, tmp_path, values):
     expected = digits(zonal_stats(frame, raster, STATS))
     # `to_crs` moves only the corners, so there must be enough of them.
     degrees = frame.set_geometry(frame.segmentize(5)).to_crs(4326)
-    with pytest.raises(ValueError, match=r"in EPSG:4326, but the raster is in EPSG:32631; pass reproject=True"):
+    with pytest.raises(ValueError, match="in EPSG:4326, but the raster is in EPSG:32631; pass `reproject`"):
         zonal_stats(degrees, raster)
     moved = digits(zonal_stats(degrees, raster, STATS, reproject=True))
     np.testing.assert_allclose(moved, expected, rtol=1e-5)
@@ -235,7 +235,7 @@ def test_zones_and_raster_must_have_the_same_crs(folder, tmp_path, values):
         zonal_stats(frame, raster, crs=4326)
     plain = list(frame.geometry)
     assert np.array_equal(digits(zonal_stats(plain, raster, STATS)), expected)
-    with pytest.raises(ValueError, match="pass reproject=True"):
+    with pytest.raises(ValueError, match="pass `reproject`"):
         zonal_stats(plain, raster, STATS, crs=4326)
 
     # A CRS without a code, which only pyproj may know.
@@ -350,7 +350,7 @@ def test_mistakes_are_explained(folder):
     for call, error, message in [
         (lambda: zonal_stats(raster, zones()), TypeError, "zones come first"),
         (lambda: zonal_stats(zones(), raster, "maen"), EngineError, 'unknown statistic "maen"'),
-        (lambda: zonal_stats(zones(), raster, bands=4), EngineError, "no band 4; the raster has bands 1 to 3"),
+        (lambda: zonal_stats(zones(), raster, bands=4), EngineError, "no band 4; the raster has 3 bands"),
         (lambda: zonal_stats(zones(), raster, bands=0), EngineError, "no band 0"),
         (lambda: zonal_stats(zones(), folder / "none.tif"), EngineError, r"cannot open .*none\.tif"),
         (lambda: zonal_stats(zones(), np.zeros((3, 3))), TypeError, "needs a transform"),

@@ -278,7 +278,9 @@ impl Zone {
         // coordinate. That must not change the area by more than a hundred millionth.
         let extent = hi.x.max(hi.y).max(-lo.x).max(-lo.y).max(1.);
         let rounding = 2. * f64::EPSILON * extent + place.moved;
-        self.exact = self.area < 1e8 * rounding * length;
+        // A strip that is hardly wider than what its coordinates can tell apart would lose the
+        // pixels whose part could be a rounding error.
+        self.exact = self.area < (1e8 * rounding).max(1e4 * self.blur) * length;
         let wider = i64::from(self.exact);
         let clip = |v: f64, origin: i64, more: i64, size: usize| {
             (v as i64 + origin + more).clamp(0, size as i64) as usize
@@ -516,7 +518,12 @@ impl Zone {
                 }
                 let fraction = sum.value();
                 // The area that rounding the corners can have moved into this pixel, or out of it.
-                let doubt = self.blur * (through.len() + 2) as f64;
+                let mut doubt = self.blur * (through.len() + 2) as f64;
+                if fraction <= doubt || fraction >= 1. - doubt {
+                    // Short edges move less. Otherwise a tiny zone would have no pixel at all.
+                    let length: f64 = through.iter().map(|piece| piece.length(x)).sum();
+                    doubt = doubt.min(3. * self.blur * length);
+                }
                 if fraction > doubt {
                     ensure!(
                         fraction <= 1. + self.slack,
@@ -623,6 +630,13 @@ struct Piece {
 }
 
 impl Piece {
+    /// Width and height together of its part in the pixel at column `x`, which it touches.
+    fn length(&self, x: f64) -> f64 {
+        let width = self.right.min(x + 1.) - self.left.max(x);
+        let share = width / (self.right - self.left);
+        width + self.height.abs() * if share.is_finite() { share } else { 1. }
+    }
+
     /// The part of the pixel at column `x`, which this piece touches, that lies to its left.
     #[inline]
     fn left_part(&self, x: f64) -> f64 {

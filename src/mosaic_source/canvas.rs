@@ -90,6 +90,8 @@ pub(super) struct Canvas {
     bands: Vec<Band>,
     /// Values of the pixels in a row that are there, and of the new ones.
     rows: [Vec<f64>; 2],
+    /// Samples and mask of a row with repeated pixels, for each band.
+    repeated: Vec<[Vec<u8>; 2]>,
 }
 
 struct Band {
@@ -249,6 +251,80 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+impl Canvas {
+    /// Like [`paint`](Self::paint), but each pixel of `views` has so many columns and rows on the
+    /// canvas. Some of those of the first pixel come before the area.
+    pub fn paint_enlarged(
+        &mut self,
+        views: &[TypedBandView<'_>],
+        [from_x, from_y]: [usize; 2],
+        [factor, before]: [[usize; 2]; 2],
+        [to_x, to_y, width, height]: [usize; 4],
+        is_new: bool,
+    ) {
+        if factor == [1; 2] {
+            return self.paint(views, [from_x, from_y], [to_x, to_y, width, height], is_new);
+        }
+        let mut memory = std::mem::take(&mut self.repeated);
+        memory.resize_with(views.len(), Default::default);
+        let mut done = 0;
+        while done < height {
+            let row = (before[1] + done) / factor[1];
+            let next = ((row + 1) * factor[1] - before[1]).min(height);
+            let views: Vec<_> = (views.iter().zip(&mut memory))
+                .map(|(view, memory)| {
+                    let first = (from_y + row) * view.width + from_x;
+                    repeat_pixels(view, first, [factor[0], before[0]], width, memory)
+                })
+                .collect();
+            for y in done..next {
+                self.paint(&views, [0, 0], [to_x, to_y + y, width, 1], is_new);
+            }
+            done = next;
+        }
+        self.repeated = memory;
+    }
+}
+
+/// A row of `width` columns in which each pixel has so many of them, from the pixel `first` on. It
+/// begins after some of those of the first pixel.
+fn repeat_pixels<'a>(
+    view: &TypedBandView<'_>,
+    first: usize,
+    [factor, before]: [usize; 2],
+    width: usize,
+    [samples, mask]: &'a mut [Vec<u8>; 2],
+) -> TypedBandView<'a> {
+    let bytes = view.scalar_type.byte_width();
+    samples.resize(width * bytes, 0);
+    mask.resize(width, 0);
+    let (mut pixel, mut begin) = (first, 0);
+    while begin < width {
+        let end = ((pixel - first + 1) * factor - before).min(width);
+        let place = pixel * view.pixel_stride_bytes + view.band_offset_bytes;
+        let sample = &view.samples_le[place..][..bytes];
+        for to in samples[begin * bytes..end * bytes].chunks_exact_mut(bytes) {
+            to.copy_from_slice(sample);
+        }
+        if let Some(from) = view.mask {
+            mask[begin..end].fill(from[pixel]);
+        }
+        (pixel, begin) = (pixel + 1, end);
+    }
+    TypedBandView {
+        samples_le: samples,
+        mask: view.mask.map(|_| &mask[..]),
+        width,
+        height: 1,
+        scalar_type: view.scalar_type,
+        pixel_stride_bytes: bytes,
+        band_offset_bytes: 0,
+        nodata: view.nodata,
+        scale: view.scale,
+        offset: view.offset,
     }
 }
 

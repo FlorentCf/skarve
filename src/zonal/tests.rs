@@ -1,5 +1,6 @@
 mod layouts;
 mod servers;
+mod several;
 
 use super::*;
 use crate::{
@@ -227,6 +228,10 @@ const GROUND: &[&str] = &[
     "p90",
 ];
 
+fn run(query: &Query<'_>) -> Result<Table> {
+    run_with(query, LIMITS)
+}
+
 fn parse(names: &[&str]) -> Vec<Statistic> {
     names.iter().map(|n| Statistic::parse(n).unwrap()).collect()
 }
@@ -280,7 +285,7 @@ struct Pixel {
 fn values(
     source: &Source,
     band: usize,
-    weights: Weighting<'_>,
+    weights: Weighting,
     ground: Option<&[f64]>,
     pixels: &[(usize, usize, f64)],
 ) -> Vec<Pixel> {
@@ -291,12 +296,11 @@ fn values(
         let ground = ground.map_or(f64::NAN, |ground| ground[index].max(0.));
         let weight = match weights {
             Weighting::None => 0.,
-            Weighting::Band(band) => match source.value(band, col, row) {
-                (weight, true) => weight,
+            Weighting::Band { band, pixels } => match source.value(band, col, row) {
+                (weight, true) => weight / pixels as f64,
                 _ => 0.,
             },
             Weighting::Area => ground,
-            Weighting::Source { .. } => 0.,
         };
         valid.then_some(Pixel {
             value,
@@ -489,7 +493,11 @@ fn results_are_right_and_do_not_depend_on_how_the_work_is_divided() {
         });
         let source = Arc::new(source);
 
-        let stored = Weighting::Band(4);
+        let stored = Weighting::Band {
+            band: 4,
+            // So that no digit is lost.
+            pixels: 1 << r.int(0, 2),
+        };
         let all_bands = [0, 1, 2, 3];
         let mut queries = vec![
             (STATISTICS, &all_bands[..], stored),
@@ -609,9 +617,14 @@ fn query<'a>(source: &'a SharedSource, zones: &'a dyn Zones, cancel: &'a AtomicB
     }
 }
 
+/// Weights that are stored in a band.
+fn stored_in(band: usize) -> Weighting {
+    Weighting::Band { band, pixels: 1 }
+}
+
 fn rows(table: &Table) -> Vec<Vec<f64>> {
     let row = |i| table.columns.iter().map(|c| c.values[i]).collect();
-    (0..table.zones).map(row).collect()
+    (0..table.columns[0].values.len()).map(row).collect()
 }
 
 #[test]
@@ -628,7 +641,7 @@ fn a_query_can_name_more_missing_values() {
         let run = |nodata: &[f64], weights: Option<usize>| {
             let query = Query {
                 nodata: nodata.to_vec(),
-                weights: weights.map_or(Weighting::None, Weighting::Band),
+                weights: weights.map_or(Weighting::None, stored_in),
                 statistics: parse(&["count", "sum", "min", "max", "median"]),
                 ..query(&source, &zones, &cancel)
             };
@@ -671,7 +684,7 @@ fn an_invalid_zone_is_named_and_can_be_skipped_or_repaired() {
 
     query.invalid = Invalid::Null;
     let table = run(&query).unwrap();
-    assert_eq!((table.zones, table.invalid), (6, 2));
+    assert_eq!((table.columns[0].values.len(), table.invalid), (6, 2));
     assert_eq!(table.faults[0].0, 1);
     let found = format!("{:?}", rows(&table));
     let expected = "[[4.0, 1.0, 52.5], [NaN, NaN, NaN], [0.0, NaN, NaN], [0.0, 0.0, NaN], \
@@ -804,139 +817,6 @@ fn shares_of_classes_have_a_column_for_each_class() {
     let expected = "[[1.0, 0.0, 1.0, 7.0, 7.0], [2.0, 0.5, 0.5, 2.5, 2.5], \
                     [0.0, NaN, NaN, NaN, NaN]]";
     assert_eq!(found, expected);
-}
-
-#[test]
-fn external_weights_raster_matches_same_raster_band_and_supports_shifted_extents() {
-    let cancel = AtomicBool::new(false);
-    let grid = Grid {
-        width: 8,
-        height: 8,
-        transform: [10., 2., 0., 26., 0., -2.],
-        crs: "EPSG:3857".into(),
-    };
-    let mut combined = Source::new(
-        grid.clone(),
-        &[RawScalarType::Float64, RawScalarType::Float64],
-        Some((4, 4)),
-    );
-    for b in &mut combined.metadata.bands {
-        b.scale = 1.;
-        b.offset = 0.;
-    }
-    let combined = combined.fill(|band, i| {
-        if band == 0 {
-            [10., 20., 10., 40.][i % 4]
-        } else {
-            ((i % 5) + 1) as f64
-        }
-    });
-    let mut vals = Source::new(grid.clone(), &[RawScalarType::Float64], Some((4, 4)));
-    vals.metadata.bands[0].scale = 1.;
-    vals.metadata.bands[0].offset = 0.;
-    let vals = Arc::new(vals.fill(|_, i| [10., 20., 10., 40.][i % 4]));
-
-    let mut w_same = Source::new(grid.clone(), &[RawScalarType::Float64], Some((4, 4)));
-    w_same.metadata.bands[0].scale = 1.;
-    w_same.metadata.bands[0].offset = 0.;
-    let w_same = Arc::new(w_same.fill(|_, i| ((i % 5) + 1) as f64));
-
-    // Shifted origin (offset by +2 cols, +1 row inside a larger grid) + arbitrary window reads.
-    let larger_grid = Grid {
-        width: 12,
-        height: 12,
-        transform: [6., 2., 0., 28., 0., -2.],
-        crs: "EPSG:3857".into(),
-    };
-    let mut w_shifted = Source::new(larger_grid, &[RawScalarType::Float64], None);
-    w_shifted.metadata.bands[0].scale = 1.;
-    w_shifted.metadata.bands[0].offset = 0.;
-    let w_shifted = w_shifted.fill(|_, i| {
-        let (x, y) = (i % 12, i / 12);
-        if (2..10).contains(&x) && (1..9).contains(&y) {
-            let vi = (y - 1) * 8 + (x - 2);
-            ((vi % 5) + 1) as f64
-        } else {
-            999.0
-        }
-    });
-
-    let zones = vec![square(11., 11., 10.), square(16., 18., 6.)];
-    let stats = parse(&[
-        "weighted_sum",
-        "weights",
-        "weighted_mean",
-        "weighted_std",
-        "weighted_cv",
-        "weighted_median",
-        "weighted_frac",
-        "class_weight",
-    ]);
-
-    let ref_q = Query {
-        source: &combined,
-        zones: &zones,
-        crs: "EPSG:3857",
-        reproject: false,
-        bands: vec![0],
-        weights: Weighting::Band(1),
-        nodata: Vec::new(),
-        statistics: stats.clone(),
-        invalid: Invalid::Error,
-        threads: Some(2),
-        cancel: &cancel,
-    };
-    let expected = run(&ref_q).unwrap();
-
-    for w_src in [&*w_same as &SharedSource, &w_shifted as &SharedSource] {
-        let q = Query {
-            source: &*vals,
-            zones: &zones,
-            crs: "EPSG:3857",
-            reproject: false,
-            bands: vec![0],
-            weights: Weighting::Source {
-                source: w_src,
-                band: 0,
-            },
-            nodata: Vec::new(),
-            statistics: stats.clone(),
-            invalid: Invalid::Error,
-            threads: Some(4),
-            cancel: &cancel,
-        };
-        let actual = run(&q).unwrap();
-        assert_eq!(bits(&actual), bits(&expected));
-    }
-
-    // Remote external weights raster must match bit-for-bit as well.
-    let remote_v = Remote::new(&vals, 4, 2);
-    let remote_w = Remote::new(&w_same, 4, 2);
-    let remote_q = Query {
-        source: &remote_v,
-        zones: &zones,
-        crs: "EPSG:3857",
-        reproject: false,
-        bands: vec![0],
-        weights: Weighting::Source {
-            source: &remote_w,
-            band: 0,
-        },
-        nodata: Vec::new(),
-        statistics: stats,
-        invalid: Invalid::Error,
-        threads: Some(2),
-        cancel: &cancel,
-    };
-    assert_eq!(bits(&run(&remote_q).unwrap()), bits(&expected));
-
-    // Check weighted_cv == weighted_std / weighted_mean and class_weight sums to weights.
-    let r0 = &rows(&expected)[0];
-    let (w_sum, w_mean, w_std, w_cv) = (r0[1], r0[2], r0[3], r0[4]);
-    assert!((w_cv - w_std / w_mean).abs() < 1e-12);
-    // Last 3 columns are class_weight for classes 10, 20, 40.
-    let class_weight_total: f64 = r0[r0.len() - 3..].iter().sum();
-    assert!((class_weight_total - w_sum).abs() < 1e-12);
 }
 
 #[test]

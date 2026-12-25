@@ -168,20 +168,30 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - An SKV file on a server accepts the same `http` options as other rasters. Before, it had smaller limits for the cache and for a request, and could not be read any more after 65,536 reads.
 - Two remote Zarr arrays with the same metadata file had the same identity, so a saved index of one was accepted for the other.
 
-### 16. Raster stacks, external weights, Node & CLI `zonal-stats`, and performance polish
-- **Aligned & mixed raster stacks (`src/stack_source.rs`, `format: "stack"`, `register_stack`)**: `zonal_stats` (Python, Node.js, and CLI) accepts lists, tuples, named dictionaries, and 2D/3D `xarray.Dataset`s of rasters (up to 4,096 members). Aligned rasters share a single geometry pass and parallel native tile scan (`StackSource`) with zero-copy band views; mixed grids and projections are grouped automatically and merged into one table.
-- **External weights raster**: `weights` accepts another aligned raster (GeoTIFF/COG/Zarr/SKV file, URL, `Source`, rasterio dataset, `xarray.DataArray`, or NumPy array, with `weights_band` / `weightsBand` / `--weights-band`), including shifted/cropped extents with masked out-of-bounds padding and concurrent remote HTTP downloads. Multiple non-shared Python readers (`rasterio`, `dask`, `xarray`) dispatch concurrently on the main thread without deadlocking (`_MultiServer`).
-- **Additional statistics & direct outputs**:
-  - Added `weighted_cv` (`weighted_coefficient_of_variation`), `class_weight` (per-class sum of `fraction * weight`), and `min_center_x`, `min_center_y`, `max_center_x`, `max_center_y` (deterministic smallest `(row, col)` tie-breaking, including on rotated grids).
-  - Added `output="geojson"` (`FeatureCollection`) and direct file writing in Python (`.csv`, `.parquet`, `.geoparquet`, `.geojson`, `.gpkg`, `.fgb`, `.shp`), Node (`.csv`, `.geojson`), and CLI (`csv`, `json`, `jsonl`, `geojson`).
-- **Whole-file Node.js & CLI zonal statistics**:
-  - Node.js / TypeScript (`bindings/node/zonal.mjs`): `zonalStats()`, `engine.zonalStats()`, and `source.zonalStats()` with async koffi FFI, zero-copy Arrow C Data Interface WKB staging, stacks, external weights, and `AbortSignal`.
-  - CLI (`src/zonal_cli.rs`): `skarve zonal-stats ZONES RASTER [RASTER2 ...]` (alias `skarve zonal`) reading GeoJSON, GeoJSONSeq, and WKB in every build (including standalone zero-GDAL binaries) plus GeoPackage/Shapefile/FlatGeobuf/GeoParquet when built with GDAL.
-- **Performance polish**:
-  - Eliminated double native execution in Python `cleave_dataframe()` when `pyarrow` is not installed.
-  - Parallelized BLAKE3 immutability hashing in `MemoryRasterSource` (`>= 4 MiB` buffers) and eliminated redundant hashing during zero-copy `PinnedExternal` C registration (~`4.1 GB/s` on 2 cores for 16 MiB Float32 arrays).
-  - Wired `quantile_select` Pass 2 into batch `cleave` for large unweighted zones (`> 262,144` pixels), delivering exact bit-identical medians and quantiles in bounded memory (`323 ms` for 4.11M Float32 pixels on 2 cores).
-  - Added reproducible new-context benchmark script (`benchmarks/sota/run_v05_contexts.py`) and hardened local test HTTP server backlog (`request_queue_size = 128`) for 16-worker concurrency on macOS.
+### 16. Many files, several rasters, and weights from another raster
+
+- **Files side by side are one raster**: `"tiles/*.tif"` or `mosaic([...])`. A query is about as fast as on one file: means and largest values of 100 zones that cover 120 million pixels in 36 files take 0.23 s on 4 cores, and took 1.2 s. 4,096 files open in 0.1 s, and only those that zones touch are read. Where files overlap, a missing pixel of the first file is looked up in the others. Files may have different NoData values, types and scales. See [Files side by side](docs/zonal-stats.md#files-side-by-side).
+- **Several rasters in one call**, in a list, a dictionary with names or an `xarray.Dataset`, give one table. They may have pixels of different sizes and different coordinate systems. Those with the same pixels are read together. See [Several rasters](docs/zonal-stats.md#several-rasters).
+- **Weights from another raster**, such as numbers of people, also if its pixels are larger, smaller or begin elsewhere, as long as both consist of whole cells of a common finer grid. No raster is resampled. See [Weights](docs/zonal-stats.md#weights).
+- **More statistics**: `weighted_cv`, `class_weight` for the weight of each class, and the place of the smallest and the largest value, `min_center_x` to `max_center_y`.
+- **Results as files**: CSV, JSON, Parquet, GeoJSON, GeoPackage, FlatGeobuf and Shapefile in Python, the first two and GeoJSON everywhere else, and `output="geojson"`.
+- **Warnings** if something is probably not meant that way, such as zones that do not touch the raster.
+- A zone that covers less than a millionth of a pixel had no pixel at all in some places, and now has it everywhere.
+
+### 17. The same call everywhere
+
+- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. 200,000 zones in a GeoJSON file of 122 MB take 0.6 s in total on 4 cores, and GeoPandas needs 3.2 s only to read that file. Builds with GDAL also read zones from GeoPackage, Shapefile and other vector formats. See [CLI](docs/cli.md#statistics-of-zones).
+- **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
+- **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
+- All of them have the same statistics, checks, warnings and names of columns.
+- Errors of the command line are one line that says what is wrong, for all commands.
+
+### 18. Other improvements
+
+- `cleave` finds medians and quantiles of zones above 262,144 pixels in bounded memory, too, with exactly the same results.
+- `cleave_dataframe()` no longer runs the whole query twice if `pyarrow` is not installed.
+- The hash that protects rasters in memory from changes is computed on all cores, and only once.
+- `EngineError` for a wrong request is also a `ValueError` in Python (`RequestError`).
 
 ## 0.4.0
 

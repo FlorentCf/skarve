@@ -2,21 +2,23 @@
 //!
 //! Where several files have a pixel, the first one counts in which it is not missing. Pixels are
 //! never resampled, and files are only read where a query needs them.
+//!
+//! A mosaic of one file also shows it on another grid, see [`MosaicSource::view`].
 use crate::{
     aggregate::{Acc, Options, Recipe},
+    alignment::Fit,
     coverage::Bounds,
-    downloads::{at_once, in_waves},
+    downloads::{all_of, at_once, in_waves},
     memory_source::scalar_type_gdal_name,
     model::{Band, Grid, Raster, check_cancel},
     parallel::{self, Permits},
-    shared_chunks::KEPT_CHUNKS_BYTES,
     source::{
-        Ahead, BandMetadata, Chunks, Held, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
+        Ahead, BandMetadata, Chunks, Counted, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawWindow, ReadMetrics, SharedSource, Wanted, WindowSource,
+        RawRasterMetadata, RawWindow, ReadMetrics, SharedSource, Wanted, WindowSource, enough_for,
         source_window_overhead,
     },
-    together::Together,
+    together::{Together, traffic},
     typed_reduce::{
         TypedBandView, hiding, raster_views, reduce_typed_tile_into, reduce_typed_tile_into_offset,
     },
@@ -26,11 +28,10 @@ use canvas::{Canvas, Layer, VALUES, is_missing_some};
 use places::Places;
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::BTreeMap,
     ops::Range,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
@@ -39,7 +40,7 @@ use std::{
 mod canvas;
 mod places;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use places::ShardPlacement;
 
@@ -47,7 +48,7 @@ pub use places::ShardPlacement;
 pub const MAX_MOSAIC_SHARDS: usize = 65_536;
 
 /// Width and height of the tiles of a mosaic, unless those of all files lie on a common grid.
-const TILE_EDGE: usize = 512;
+pub(crate) const TILE_EDGE: usize = 512;
 /// How far the corners of a file can be from those of the common pixels, in pixels.
 const ALIGNMENT_TOLERANCE: f64 = 1e-3;
 /// Most pixels along a side, as for other rasters.
@@ -56,31 +57,93 @@ const MAX_SIDE: f64 = 10_000_000.;
 const DOWNLOADED_BYTES: usize = 64 << 20;
 /// Most tiles whose results wait until they are put together.
 const MOST_RESULTS: usize = 256;
-/// Most memory that a thread keeps to put the next tile together.
-const KEPT_CANVAS_BYTES: usize = 16 << 20;
+/// Most memory for each thread that is kept to put the next tiles together.
+const KEPT_CANVAS_BYTES: usize = 32 << 20;
 
 type Visitor<'a> = &'a mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>;
 
-thread_local! {
-    /// Memory for the tiles that a thread puts together, one after the other.
-    static CANVAS: RefCell<Canvas> = RefCell::default();
+/// Memory to put tiles together. Queries that read many tiles use it again and again, also for
+/// several mosaics that they read together.
+#[derive(Default)]
+pub(crate) struct Canvases(Mutex<Kept>);
+
+#[derive(Default)]
+struct Kept {
+    scans: usize,
+    bytes: usize,
+    canvases: Vec<Canvas>,
+}
+
+impl Canvases {
+    fn take(&self) -> Canvas {
+        let mut kept = lock(&self.0);
+        let canvas = kept.canvases.pop().unwrap_or_default();
+        kept.bytes -= canvas.bytes();
+        canvas
+    }
+
+    fn put(&self, canvas: Canvas) {
+        let most = KEPT_CANVAS_BYTES * parallel::effective_threads(None);
+        let mut kept = lock(&self.0);
+        if kept.scans > 0 && kept.bytes + canvas.bytes() <= most {
+            kept.bytes += canvas.bytes();
+            kept.canvases.push(canvas);
+        }
+    }
+
+    fn begin_scan(&self) {
+        lock(&self.0).scans += 1;
+    }
+
+    fn end_scan(&self) {
+        let mut kept = lock(&self.0);
+        kept.scans = kept.scans.saturating_sub(1);
+        if kept.scans == 0 {
+            *kept = Kept::default();
+        }
+    }
+}
+
+/// A query that checks the files when it ends.
+struct Verified {
+    /// Whether it renews the budget of requests.
+    renew: bool,
+    /// The files that were read in it.
+    files: Vec<usize>,
+}
+
+/// Queries that read many tiles.
+#[derive(Default)]
+struct Scans {
+    count: usize,
+    /// The files that were read in them.
+    files: Vec<usize>,
 }
 
 /// One of the files.
 struct File {
-    source: Box<SharedSource>,
+    source: Arc<SharedSource>,
+    /// Columns and rows of the mosaic that each of its pixels has.
+    factor: [usize; 2],
+    /// How many of its columns and rows, in pixels of the mosaic, come before the mosaic begins.
+    before: [usize; 2],
     /// Whether it was read since it was checked last.
     is_read: AtomicBool,
     /// Whether it was read in the verified query of the mosaic, which has not ended yet.
     is_verified: Mutex<bool>,
+    /// Whether it knows that there is a query that reads many tiles.
+    is_scanned: AtomicBool,
 }
 
 impl File {
-    fn new(source: Box<SharedSource>) -> Self {
+    fn new(source: Arc<SharedSource>) -> Self {
         Self {
             source,
+            factor: [1; 2],
+            before: [0; 2],
             is_read: AtomicBool::new(false),
             is_verified: Mutex::default(),
+            is_scanned: AtomicBool::new(false),
         }
     }
 
@@ -107,14 +170,33 @@ struct Part {
     file: usize,
     /// `[x, y, width, height]` in the file.
     window: [usize; 4],
-    /// Where that begins in the window of the mosaic.
+    /// Where that begins in the window of the mosaic, and its columns and rows there.
     at: [usize; 2],
+    size: [usize; 2],
+    /// Columns and rows of the mosaic that each pixel of the file has, and how many of those of the
+    /// first one come before this part.
+    factor: [usize; 2],
+    before: [usize; 2],
 }
 
 impl Part {
     /// `[x, y, width, height]` in the window of the mosaic.
     fn area(&self) -> [usize; 4] {
-        [self.at[0], self.at[1], self.window[2], self.window[3]]
+        [self.at[0], self.at[1], self.size[0], self.size[1]]
+    }
+
+    /// Some pixels of the file, which it has in this part: `[x, y, width, height]` in the window of
+    /// the mosaic, and how many columns and rows of the first one come before that.
+    fn area_of(&self, pixels: [usize; 4]) -> ([usize; 4], [usize; 2]) {
+        let [(x, width, left), (y, height, above)] = [0, 1].map(|side| {
+            let (factor, before) = (self.factor[side], self.before[side]);
+            // From where the first pixel of the part begins.
+            let begin = (pixels[side] - self.window[side]) * factor;
+            let end = begin + pixels[side + 2] * factor;
+            let (from, to) = (begin.max(before), end.min(before + self.size[side]));
+            (self.at[side] + from - before, to - from, from - begin)
+        });
+        ([x, y, width, height], [left, above])
     }
 
     fn touches(&self, [x, y, width, height]: [usize; 4]) -> bool {
@@ -135,18 +217,21 @@ pub struct MosaicSource {
     metadata: RasterMetadata,
     raw_metadata: RawRasterMetadata,
     files: Vec<File>,
+    /// Those that cannot be read in tiles.
+    without_tiles: Vec<usize>,
     places: Places,
     /// Columns and rows of a tile.
     tile: [usize; 2],
     chunks: Chunks,
     max_bands: [usize; 2],
-    retained_bytes: usize,
     /// How many requests all files together send at the same time.
     requests: usize,
     /// For threads that wait for the servers of several files.
     waiting: Permits,
-    /// During a verified query, whether it renews the budget of requests.
-    verified: Mutex<Option<bool>>,
+    /// There can be thousands of files, and only those that a query reads take part in it.
+    verified: Mutex<Option<Verified>>,
+    scans: Mutex<Scans>,
+    canvases: Arc<Canvases>,
 }
 
 /// Tells the files of a mosaic when a query begins and ends that reads many tiles.
@@ -192,6 +277,7 @@ impl MosaicSource {
             (1..=MAX_MOSAIC_SHARDS).contains(&sources.len()),
             "a mosaic has 1 to {MAX_MOSAIC_SHARDS} files"
         );
+        let sources: Vec<Arc<SharedSource>> = sources.into_iter().map(Arc::from).collect();
         let name = |i: usize| match names.get(i) {
             Some(name) => format!("file {} of the mosaic ({name})", i + 1),
             None => format!("file {} of the mosaic", i + 1),
@@ -236,8 +322,6 @@ impl MosaicSource {
             }
         }
         let (grid, places) = common_grid(&sources, name)?;
-
-        let layers = common_layers(&sources, count);
         let grids = sources.iter().zip(&places);
         let mut grids = grids.map(|(source, place)| (source.scan_tile_grid(), place));
         let tile = sources[0].scan_tile_grid();
@@ -247,7 +331,63 @@ impl MosaicSource {
             width > 0 && height > 0 && grids.all(|(tile, place)| is_same(tile) && fits(place))
         });
         let tile = tile.map_or([TILE_EDGE; 2], |(width, height)| [width, height]);
+        let files = sources.iter().cloned().map(File::new).collect();
+        Self::assemble(grid, files, places, tile, Arc::default())
+    }
 
+    /// A raster on another grid, where it has one place or more. Pixels of the grid that lie nowhere
+    /// in it are missing.
+    pub(crate) fn view(
+        source: &Arc<SharedSource>,
+        grid: Grid,
+        tile: [usize; 2],
+        fits: &[Fit],
+        canvases: &Arc<Canvases>,
+    ) -> Result<Self> {
+        grid.validate_planar()?;
+        let own = &source.metadata().grid;
+        let (own, all) = ([own.width, own.height], [grid.width, grid.height]);
+        let (mut files, mut places) = (Vec::new(), Vec::new());
+        for fit in fits {
+            let [(x0, x1, left), (y0, y1, above)] = [0, 1].map(|side| {
+                let begin = fit.first[side];
+                let end = begin.saturating_add_unsigned((own[side] * fit.factor[side]) as u64);
+                let [from, to] = [begin, end].map(|at| at.clamp(0, all[side] as i64));
+                (from as usize, to as usize, from.abs_diff(begin) as usize)
+            });
+            if x0 < x1 && y0 < y1 {
+                places.push(ShardPlacement {
+                    shard_index: files.len(),
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                });
+                files.push(File {
+                    factor: fit.factor,
+                    before: [left, above],
+                    ..File::new(Arc::clone(source))
+                });
+            }
+        }
+        if files.is_empty() {
+            files.push(File::new(Arc::clone(source)));
+            places.push(ShardPlacement::default());
+        }
+        Self::assemble(grid, files, places, tile, Arc::clone(canvases))
+    }
+
+    /// Put files together that have their places on a grid.
+    fn assemble(
+        grid: Grid,
+        files: Vec<File>,
+        places: Vec<ShardPlacement>,
+        tile: [usize; 2],
+        canvases: Arc<Canvases>,
+    ) -> Result<Self> {
+        let sources = || files.iter().map(|file| file.source.as_ref());
+        let first = files[0].source.metadata();
+        let layers = common_layers(sources(), first.bands.len());
         let bands: Vec<BandMetadata> = (layers.iter().zip(&first.bands))
             .map(|(layer, band)| BandMetadata {
                 data_type: scalar_type_gdal_name(layer.scalar_type).to_owned(),
@@ -258,7 +398,7 @@ impl MosaicSource {
                 block_size: (tile[0], tile[1]),
             })
             .collect();
-        let raw = sources[0].raw_metadata();
+        let raw = files[0].source.raw_metadata();
         let raw_bands = layers.iter().zip(&bands).enumerate();
         let raw_metadata = RawRasterMetadata {
             bands: raw_bands
@@ -274,7 +414,7 @@ impl MosaicSource {
                 })
                 .collect(),
             pixel_convention: raw.map_or("Area".into(), |raw| raw.pixel_convention.clone()),
-            source_band_count: count,
+            source_band_count: bands.len(),
             source_overview: None,
         };
 
@@ -283,11 +423,12 @@ impl MosaicSource {
         identity.update(b"skarve-mosaic-source-v2\0");
         identity.update(&serde_json::to_vec(&grid)?);
         identity.update(&serde_json::to_vec(&bands)?);
-        for (place, source) in places.iter().zip(&sources) {
-            for side in [place.x0, place.y0, place.x1, place.y1] {
+        for (place, file) in places.iter().zip(&files) {
+            let sides = [place.x0, place.y0, place.x1, place.y1];
+            for side in sides.into_iter().chain(file.factor).chain(file.before) {
                 identity.update(&(side as u64).to_le_bytes());
             }
-            identity.update(source.metadata().source_id.as_bytes());
+            identity.update(file.source.metadata().source_id.as_bytes());
             identity.update(&[0]);
         }
 
@@ -295,23 +436,26 @@ impl MosaicSource {
             bands: a.bands.max(b.bands),
             bytes: a.bytes.max(b.bytes),
         };
-        let chunks = sources.iter().map(|source| source.scan_chunks());
+        let chunks = sources().map(|source| source.scan_chunks());
         let chunks = chunks.reduce(most).expect("there is a file");
         let widest = layers.iter().map(|layer| layer.scalar_type.byte_width());
-        let own_bytes = tile[0] * tile[1] * (widest.max().unwrap_or(8) + 1) * chunks.bands;
+        let own_bytes = [
+            tile[0],
+            tile[1],
+            widest.max().unwrap_or(8) + 1,
+            chunks.bands,
+        ];
+        let own_bytes = own_bytes.into_iter().fold(1, usize::saturating_mul);
         let least = |most: fn(&SharedSource) -> usize| {
-            let bands = sources.iter().map(|source| most(source.as_ref()));
+            let bands = sources().map(most);
             bands.min().unwrap_or(0).clamp(20, 64)
         };
-        let retained = sources.iter().map(|source| source.retained_memory_bound());
         let places = Places::new(places);
-        let requests = sources.iter().map(|source| source.requests_at_once());
+        let requests = sources().map(|source| source.requests_at_once());
         let requests = requests.max().unwrap_or(0);
+        let has_no_tiles = |&file: &usize| files[file].source.scan_tile_grid().is_none();
         Ok(Self {
-            retained_bytes: retained.sum::<usize>()
-                + places.bytes()
-                + sources.len() * size_of::<File>()
-                + KEPT_CHUNKS_BYTES,
+            without_tiles: (0..files.len()).filter(has_no_tiles).collect(),
             max_bands: [
                 least(|source| source.max_read_bands()),
                 least(|source| source.max_raw_read_bands()),
@@ -326,12 +470,14 @@ impl MosaicSource {
                 bands,
             },
             raw_metadata,
-            files: sources.into_iter().map(File::new).collect(),
+            files,
             places,
             tile,
             requests,
             waiting: Permits::new(requests),
             verified: Mutex::default(),
+            scans: Mutex::default(),
+            canvases,
         })
     }
 
@@ -345,23 +491,36 @@ impl MosaicSource {
 
     /// Read something from a file. Before the first time in a query, it is checked whether the file
     /// is still the same.
-    fn read<T>(&self, file: usize, work: impl FnOnce(&SharedSource) -> Result<T>) -> Result<T> {
+    fn read<T>(&self, number: usize, work: impl FnOnce(&SharedSource) -> Result<T>) -> Result<T> {
         let File {
             source,
             is_read,
             is_verified,
-        } = &self.files[file];
+            is_scanned,
+            ..
+        } = &self.files[number];
         if !is_read.load(Ordering::Acquire) {
             let mut is_verified = lock(is_verified);
             if !is_read.load(Ordering::Acquire) {
-                match *lock(&self.verified) {
-                    Some(renew) if !*is_verified => {
+                let renew = lock(&self.verified).as_ref().map(|query| query.renew);
+                match renew.filter(|_| !*is_verified) {
+                    Some(renew) => {
                         source.begin_verified_query(renew)?;
                         *is_verified = true;
+                        let mut query = lock(&self.verified);
+                        query.iter_mut().for_each(|query| query.files.push(number));
                     }
-                    _ => source.verify_before_query()?,
+                    None => source.verify_before_query()?,
                 }
                 is_read.store(true, Ordering::Release);
+            }
+        }
+        if !is_scanned.load(Ordering::Acquire) {
+            let mut scans = lock(&self.scans);
+            if scans.count > 0 && !is_scanned.load(Ordering::Acquire) {
+                source.begin_scan();
+                is_scanned.store(true, Ordering::Release);
+                scans.files.push(number);
             }
         }
         let result = work(source.as_ref());
@@ -431,10 +590,19 @@ impl MosaicSource {
             let Some([x, y, width, height]) = place.part_of(window) else {
                 continue;
             };
+            let File { factor, before, .. } = self.files[file];
+            // From where the file begins, in pixels of the mosaic.
+            let first = [x - place.x0 + before[0], y - place.y0 + before[1]];
+            let [columns, rows] = [(0, width), (1, height)].map(|(side, count)| {
+                first[side] / factor[side]..(first[side] + count).div_ceil(factor[side])
+            });
             parts.push(Part {
                 file,
-                window: [x - place.x0, y - place.y0, width, height],
+                window: [columns.start, rows.start, columns.len(), rows.len()],
                 at: [x - window[0], y - window[1]],
+                size: [width, height],
+                factor,
+                before: [first[0] % factor[0], first[1] % factor[1]],
             });
             let is_whole = [width, height] == window[2..];
             if is_whole && nodata.is_empty() && self.files[file].is_complete(bands) {
@@ -444,27 +612,17 @@ impl MosaicSource {
         parts
     }
 
-    /// What is certainly read of some windows, for each file. That ends with the first file that
-    /// has the whole window, because pixels are often not missing.
-    fn by_file<'a>(
-        &self,
-        wanted: impl Iterator<Item = Wanted<'a>>,
-    ) -> BTreeMap<usize, Vec<Wanted<'a>>> {
-        let mut files: BTreeMap<usize, Vec<Wanted<'a>>> = BTreeMap::new();
-        for wanted in wanted {
-            for part in self.parts_of(wanted, &[]) {
-                let of_file = files.entry(part.file).or_default();
-                let is_whole = part.window[2..] == wanted.window[2..];
-                of_file.push(Wanted {
-                    window: part.window,
-                    ..wanted
-                });
-                if is_whole {
-                    break;
-                }
-            }
-        }
-        files
+    /// What is certainly read of a window, with the files. That ends with the first one that has the
+    /// whole window, because pixels are often not missing.
+    fn certain_parts<'a>(&self, wanted: Wanted<'a>) -> impl Iterator<Item = (usize, Wanted<'a>)> {
+        let mut parts = self.parts_of(wanted, &[]);
+        let whole = (parts.iter()).position(|part| part.size == wanted.window[2..]);
+        parts.truncate(whole.map_or(parts.len(), |last| last + 1));
+        let of_file = move |part: Part| {
+            let window = part.window;
+            (part.file, Wanted { window, ..wanted })
+        };
+        parts.into_iter().map(of_file)
     }
 
     /// Pass a window to a visitor. Only the pixels in the wanted part of it have to be right, and
@@ -487,7 +645,7 @@ impl MosaicSource {
             part.at = [part.at[0] + at[0], part.at[1] + at[1]];
         }
 
-        let mut canvas = CANVAS.take();
+        let mut canvas = self.canvases.take();
         let (mut painted, mut is_done) = (0, false);
         // Mostly it is a tile of one file.
         if let Some(part) = parts.first()
@@ -534,9 +692,7 @@ impl MosaicSource {
             }
             visitor(&canvas.views(area))?;
         }
-        if canvas.bytes() <= KEPT_CANVAS_BYTES {
-            CANVAS.set(canvas);
-        }
+        self.canvases.put(canvas);
         Ok(metrics)
     }
 
@@ -556,7 +712,7 @@ impl MosaicSource {
         bands: &[usize],
     ) -> Option<([usize; 2], Range<usize>)> {
         let source = &self.files[part.file].source;
-        let raw = source.raw_metadata()?;
+        let raw = source.raw_metadata().filter(|_| part.factor == [1; 2])?;
         let (width, height) = source.scan_tile_grid()?;
         let [x, y, columns, rows] = part.window;
         let (column, row) = (x / width, y / height);
@@ -586,24 +742,25 @@ impl MosaicSource {
         let [x, y, width, height] = part.window;
         if let Some((tile_width, tile_height)) = source.scan_tile_grid() {
             let mut are_tiles = true;
-            for row in y / tile_height..(y + height).div_ceil(tile_height) {
+            'rows: for row in y / tile_height..(y + height).div_ceil(tile_height) {
                 for column in x / tile_width..(x + width).div_ceil(tile_width) {
                     let (tile_x, tile_y) = (column * tile_width, row * tile_height);
                     let (x0, y0) = (x.max(tile_x), y.max(tile_y));
                     let (x1, y1) = (tile_x + tile_width, tile_y + tile_height);
                     let (x1, y1) = (x1.min(x + width), y1.min(y + height));
-                    let at = [part.at[0] + (x0 - x), part.at[1] + (y0 - y)];
-                    let area = [at[0], at[1], x1 - x0, y1 - y0];
+                    let pixels = [x0, y0, x1 - x0, y1 - y0];
+                    let (area, before) = part.area_of(pixels);
                     let is_new = is_new(area);
-                    if !are_tiles || !is_new && !canvas.is_missing_some(area) {
+                    if !is_new && !canvas.is_missing_some(area) {
                         continue;
                     }
                     let mut visit = |views: &[TypedBandView<'_>]| {
-                        canvas.paint(views, [x0 - tile_x, y0 - tile_y], area, is_new);
+                        let from = [x0 - tile_x, y0 - tile_y];
+                        canvas.paint_enlarged(views, from, [part.factor, before], area, is_new);
                         Ok(())
                     };
                     let wanted = Wanted {
-                        window: [x0, y0, x1 - x0, y1 - y0],
+                        window: pixels,
                         bands,
                     };
                     let read = self.read(part.file, |source| {
@@ -613,6 +770,9 @@ impl MosaicSource {
                     })?;
                     are_tiles = read.is_some();
                     metrics.add(read.unwrap_or_default());
+                    if !are_tiles {
+                        break 'rows;
+                    }
                 }
             }
             if are_tiles {
@@ -626,7 +786,8 @@ impl MosaicSource {
             return Ok(());
         }
         let mut paint = |views: &[TypedBandView<'_>]| {
-            canvas.paint(views, [0, 0], part.area(), is_new);
+            let enlarged = [part.factor, part.before];
+            canvas.paint_enlarged(views, [0, 0], enlarged, part.area(), is_new);
             Ok(())
         };
         if let Some(raw) = source.raw_metadata() {
@@ -670,11 +831,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Some rows of a tile. The last one can end with its last pixel, before the stride does.
+/// Some rows of a tile, which can have fewer of them if it is at the edge of its file. The last one
+/// can end with its last pixel, before the stride does.
 fn rows_of<'a>(view: &TypedBandView<'a>, rows: Range<usize>) -> TypedBandView<'a> {
     fn part(of: &[u8], rows: Range<usize>, row_bytes: usize) -> &[u8] {
         &of[rows.start * row_bytes..of.len().min(rows.end * row_bytes)]
     }
+    let rows = rows.start.min(view.height)..rows.end.min(view.height);
     let row_bytes = view.width * view.pixel_stride_bytes;
     TypedBandView {
         samples_le: part(view.samples_le, rows.clone(), row_bytes),
@@ -705,12 +868,9 @@ fn raw_view<'a>(
 }
 
 /// How the bands of a mosaic are stored: like in its files if these agree, and else as values.
-fn common_layers(sources: &[Box<SharedSource>], count: usize) -> Vec<Layer> {
-    let Some(raw) = sources
-        .iter()
-        .map(|s| s.raw_metadata())
-        .collect::<Option<Vec<_>>>()
-    else {
+fn common_layers<'a>(sources: impl Iterator<Item = &'a SharedSource>, count: usize) -> Vec<Layer> {
+    let raw = sources.map(|source| source.raw_metadata());
+    let Some(raw) = raw.collect::<Option<Vec<_>>>() else {
         return vec![VALUES; count];
     };
     let layer = |band: usize| {
@@ -734,7 +894,7 @@ fn common_layers(sources: &[Box<SharedSource>], count: usize) -> Vec<Layer> {
 
 /// The smallest grid that has all pixels of some files, and their places on it.
 fn common_grid(
-    sources: &[Box<SharedSource>],
+    sources: &[Arc<SharedSource>],
     name: impl Fn(usize) -> String,
 ) -> Result<(Grid, Vec<ShardPlacement>)> {
     let grids = || sources.iter().map(|source| &source.metadata().grid);
@@ -816,13 +976,15 @@ impl MosaicSource {
             .and_then(|bytes| bytes.checked_add(source_window_overhead(bands.len())))
             .context("source window allocation overflow")?;
         bytes = bytes.saturating_add(self.chunks.bytes);
-        for (file, place) in self.files.iter().zip(self.places.files()) {
-            // Most are read in tiles, one after the other, and these at once.
-            if file.source.scan_tile_grid().is_none() {
-                let (width, height) = (width.min(place.width()), height.min(place.height()));
-                let file = file.source.read_buffer_bound(width, height, bands)?;
-                bytes = bytes.max(file.saturating_add(per_pixel * width * height));
-            }
+        // Most are read in tiles, one after the other, and these at once.
+        for &i in &self.without_tiles {
+            let (file, place) = (&self.files[i], &self.places.files()[i]);
+            let (width, height) = (width.min(place.width()), height.min(place.height()));
+            let [columns, rows] = [(0, width), (1, height)]
+                .map(|(side, count)| count.div_ceil(file.factor[side]) + 1);
+            let (columns, rows) = (columns.min(width), rows.min(height));
+            let file = file.source.read_buffer_bound(columns, rows, bands)?;
+            bytes = bytes.max(file.saturating_add(per_pixel * width * height));
         }
         Ok(bytes)
     }
@@ -928,20 +1090,35 @@ impl WindowSource for MosaicSource {
         self.verify_immutable()?;
         let mut verified = lock(&self.verified);
         ensure!(verified.is_none(), "source already has a verified query");
-        *verified = Some(renew);
+        let files = Vec::new();
+        *verified = Some(Verified { renew, files });
         Ok(())
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        let verified = lock(&self.verified).take();
-        ensure!(verified.is_some(), "source has no verified query");
-        self.for_each(self.files.iter(), |file| {
+        let query = lock(&self.verified).take();
+        let query = query.context("source has no verified query")?;
+        // The query ends for all files, also if one of them has changed.
+        let failure = Mutex::new(None);
+        self.for_each(query.files.iter().map(|&i| &self.files[i]), |file| {
             file.is_read.store(false, Ordering::Release);
-            if std::mem::take(&mut *lock(&file.is_verified)) {
-                file.source.end_verified_query()?;
+            *lock(&file.is_verified) = false;
+            if let Err(error) = file.source.end_verified_query() {
+                lock(&failure).get_or_insert(error);
             }
             Ok(())
-        })
+        })?;
+        let failure = failure.into_inner().unwrap_or_else(PoisonError::into_inner);
+        failure.map_or(Ok(()), Err)
+    }
+
+    fn join(&mut self, others: &Together) {
+        for file in &mut self.files {
+            // This is before anybody else can have the file.
+            if let Some(source) = Arc::get_mut(&mut file.source) {
+                source.join(others);
+            }
+        }
     }
 
     fn requests_at_once(&self) -> usize {
@@ -957,41 +1134,33 @@ impl WindowSource for MosaicSource {
         if self.requests == 0 {
             return Ok(Ahead::nothing_for(wanted.len()));
         }
-        let (mut all, mut enough_for) = (0usize, 0);
-        for part in wanted {
-            // Nobody knows yet how small they are.
-            let widths = self
-                .layers(part.bands)
-                .map(|layer| layer.scalar_type.byte_width());
-            let bytes = part.window[2] * part.window[3] * widths.sum::<usize>();
-            all = all.saturating_add(bytes);
-            if enough_for > 0 && all > max_bytes {
-                break;
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, _) = enough_for(wanted, max_bytes, size);
+        let mut files: BTreeMap<usize, Vec<Wanted<'_>>> = BTreeMap::new();
+        for &part in &wanted[..enough_for] {
+            for (file, part) in self.certain_parts(part) {
+                if self.files[file].source.requests_at_once() > 0 {
+                    files.entry(file).or_default().push(part);
+                }
             }
-            enough_for += 1;
         }
-        let files = self.by_file(wanted[..enough_for].iter().copied());
-        let files: Vec<(usize, Vec<Wanted<'_>>)> = files
-            .into_iter()
-            .filter(|(file, _)| self.files[*file].source.requests_at_once() > 0)
-            .collect();
+        let files: Vec<(usize, Vec<Wanted<'_>>)> = files.into_iter().collect();
         let downloads = at_once(&self.waiting, files.len(), cancel, |i, _| {
             let (file, wanted) = &files[i];
-            let (mut wanted, mut bytes, mut held) = (&wanted[..], 0, Held::new());
-            while !wanted.is_empty() {
-                let ahead =
-                    self.read(*file, |source| source.download(wanted, max_bytes, cancel))?;
-                bytes += ahead.bytes;
-                held.extend(ahead.held);
-                wanted = &wanted[ahead.enough_for.clamp(1, wanted.len())..];
-            }
-            Ok((bytes, held))
+            all_of(wanted, |wanted| {
+                self.read(*file, |source| source.download(wanted, max_bytes, cancel))
+            })
         })?;
-        Ok(Ahead {
-            enough_for,
-            bytes: downloads.iter().map(|(bytes, _)| bytes).sum(),
-            held: downloads.into_iter().flat_map(|(_, held)| held).collect(),
-        })
+        Ok(Ahead::of_all(enough_for, downloads))
+    }
+
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        let parts = self.certain_parts(part);
+        let sizes = parts.map(|(file, part)| {
+            let source = &self.files[file].source;
+            source.bytes_to_download(part, counted)
+        });
+        sizes.fold(0, usize::saturating_add)
     }
 
     fn access_layout(&self) -> Value {
@@ -1005,43 +1174,20 @@ impl WindowSource for MosaicSource {
     }
 
     fn diagnostics(&self) -> Value {
-        const COUNTED: [&str; 7] = [
-            "requests",
-            "head_requests",
-            "get_requests",
-            "failed_requests",
-            "retries",
-            "received_bytes",
-            "accepted_bytes",
-        ];
-        let mut remote = Value::Null;
-        if self.requests > 0 {
-            let mut counts = [0; COUNTED.len()];
-            for file in &self.files {
-                let of_file = &file.source.diagnostics()["remote"];
-                for (count, name) in counts.iter_mut().zip(COUNTED) {
-                    *count += of_file[name].as_u64().unwrap_or(0);
-                }
-            }
-            remote = COUNTED
-                .into_iter()
-                .zip(counts)
-                .map(|(name, count)| (name.to_owned(), json!(count)))
-                .collect();
-        }
         json!({
             "kind": "virtual_mosaic",
             "reader": "skarve_mosaic_source",
             "shard_count": self.files.len(),
-            "remote": remote,
-            "adapter_retained_capacity_bytes": self.retained_bytes,
+            "remote": traffic(self.files.iter().map(|file| file.source.as_ref())),
+            "adapter_retained_capacity_bytes": self.retained_memory_bound(),
             "decoder_cache_flushes": 0,
             "decoder_cache_reused_chunks": 0,
         })
     }
 
     fn retained_memory_bound(&self) -> usize {
-        self.retained_bytes
+        let of = |file: &File| file.source.retained_memory_bound() + size_of::<File>();
+        self.files.iter().map(of).sum::<usize>() + self.places.bytes()
     }
 
     fn read_buffer_bound(&self, width: usize, height: usize, bands: &[usize]) -> Result<usize> {
@@ -1070,10 +1216,14 @@ impl WindowSource for MosaicSource {
         if self.requests == 0 || bands.is_empty() {
             return Ok(());
         }
-        let wanted = windows.iter().map(|&window| Wanted { window, bands });
-        for (file, wanted) in self.by_file(wanted) {
+        let mut files: BTreeMap<usize, Vec<[usize; 4]>> = BTreeMap::new();
+        for &window in windows {
+            for (file, part) in self.certain_parts(Wanted { window, bands }) {
+                files.entry(file).or_default().push(part.window);
+            }
+        }
+        for (file, windows) in files {
             check_cancel(cancel)?;
-            let windows: Vec<[usize; 4]> = wanted.iter().map(|part| part.window).collect();
             self.read(file, |source| {
                 source.prepare_windows(&windows, bands, max_bytes, cancel)
             })?;
@@ -1186,11 +1336,21 @@ impl WindowSource for MosaicSource {
     }
 
     fn begin_scan(&self) {
-        self.files.iter().for_each(|file| file.source.begin_scan());
+        self.canvases.begin_scan();
+        lock(&self.scans).count += 1;
     }
 
     fn end_scan(&self) {
-        self.files.iter().for_each(|file| file.source.end_scan());
+        self.canvases.end_scan();
+        let mut scans = lock(&self.scans);
+        scans.count = scans.count.saturating_sub(1);
+        if scans.count == 0 {
+            for i in std::mem::take(&mut scans.files) {
+                let file = &self.files[i];
+                file.is_scanned.store(false, Ordering::Release);
+                file.source.end_scan();
+            }
+        }
     }
 
     fn scan_native_tile(

@@ -162,6 +162,80 @@ fn scan(zone: &Zone, grid: &Grid, window: [usize; 4], scratch: &mut Scratch) -> 
     pixels(&out)
 }
 
+/// Rounding the corners matters less for short edges than for long ones.
+#[test]
+fn a_tiny_zone_has_its_pixel_and_no_others() {
+    let grid = Grid {
+        width: 10,
+        height: 10,
+        transform: [500_000., 0.5, 0., 6_000_000., 0., -0.5],
+        crs: "EPSG:32632".into(),
+    };
+    let cancel = AtomicBool::new(false);
+    let zone_of = |[x0, y0, x1, y1]: [f64; 4]| {
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+        let points = corners.map(|(x, y)| {
+            let (x, y) = grid.pixel_to_world(x, y);
+            Coord { x, y }
+        });
+        let mut zone = Zone::default();
+        zone.world.push_ring(points.into_iter(), 0, false);
+        zone.place(&grid, usize::MAX, &cancel).unwrap();
+        zone
+    };
+    for size in [0.1, 1e-3, 1e-4, 2e-5] {
+        let zone = zone_of([3.3, 4.4, 3.3 + size, 4.4 + size]);
+        let found = scan(&zone, &grid, zone.window, &mut Scratch::default());
+        assert_eq!(found.keys().collect::<Vec<_>>(), [&(4, 3)], "{size}");
+        // Coordinates in the millions have so many digits.
+        let fraction = found[&(4, 3)];
+        assert!(
+            (fraction / (size * size) - 1.).abs() < 1e-8 / size,
+            "{size}: {fraction}"
+        );
+    }
+    // Edges that rounding has moved beyond the edge of a pixel do not touch the next one.
+    let zone = zone_of([3. - 1e-9, 4., 5., 5. + 1e-9]);
+    let found = scan(&zone, &grid, zone.window, &mut Scratch::default());
+    assert_eq!(found, Pixels::from([((4, 3), 1.), ((4, 4), 1.)]));
+}
+
+#[test]
+fn a_strip_as_thin_as_its_coordinates_allow_loses_nothing() {
+    let cancel = AtomicBool::new(false);
+    // Pixels of a centimeter, as in images from drones.
+    let lean = [500_000., 0.01, 0.002, 6_000_000., 0.003, -0.01];
+    for transform in [[500_000., 0.01, 0., 6_000_000., 0., -0.01], lean] {
+        let grid = Grid {
+            width: 10,
+            height: 10,
+            transform,
+            crs: "EPSG:32632".into(),
+        };
+        // The corners are rounded to 1e-7 pixels.
+        for width in [5e-7, 1e-6, 2e-6, 3e-6, 5e-6, 1e-5, 1e-4, 1e-3, 1e-2] {
+            let corners = [
+                (1.2, 2.1),
+                (7.7, 8.3),
+                (7.7, 8.3 + width),
+                (1.2, 2.1 + width),
+            ];
+            let mut zone = Zone::default();
+            let points = closed(&corners).into_iter().map(|p| {
+                let (x, y) = grid.pixel_to_world(p.x, p.y);
+                Coord { x, y }
+            });
+            zone.world.push_ring(points, 0, false);
+            zone.place(&grid, usize::MAX, &cancel).unwrap();
+            let found = scan(&zone, &grid, zone.window, &mut Scratch::default());
+            assert!(found.len() >= 12, "{width}: {found:?}");
+            let total: f64 = found.values().sum();
+            let lost = 1. - total / zone.area;
+            assert!(lost.abs() < 1e-3, "{width}: {total} of {}", zone.area);
+        }
+    }
+}
+
 /// The fast method, the exact one and clipping each pixel must agree, however a window is split.
 #[test]
 fn fast_coverage_agrees_with_exact_coverage() {

@@ -29,11 +29,12 @@ use crate::{
     proj_native::{canonical_crs, crs_equivalent},
     shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
-        Ahead, BandMetadata, Chunks, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
+        Ahead, BandMetadata, Chunks, Counted, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
         NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
         NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
         RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted,
-        WindowSource, are_distinct, nodata_as_stored, source_window_overhead,
+        WindowSource, are_distinct, described_bytes, enough_for, nodata_as_stored,
+        source_window_overhead,
     },
     together::Together,
     typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
@@ -2696,8 +2697,11 @@ pub struct ZarrSource {
     verified_bytes: u64,
     verification_ms: f64,
     chunk_cache: Mutex<ChunkLruCache>,
-    /// Most bytes for this cache, or 0 for one of the rasters of a mosaic.
+    /// Most bytes for this cache, or 0 if it was joined with others.
     chunk_cache_cap: usize,
+    /// If it was joined with others, most bytes for its indexes of shards, and what it counts for
+    /// the chunks that they keep together.
+    kept_with_others: Option<[usize; 2]>,
     shared_chunks: SharedChunks,
     shard_index_cache: Mutex<ShardIndexLruCache>,
 }
@@ -3004,6 +3008,7 @@ impl ZarrSource {
             verification_ms,
             chunk_cache: Mutex::new(ChunkLruCache::new()),
             chunk_cache_cap: MAX_DECODED_CACHE_BYTES,
+            kept_with_others: None,
             shared_chunks: SharedChunks::default(),
             shard_index_cache: Mutex::new(ShardIndexLruCache::new(shard_index_bytes)),
         };
@@ -3203,6 +3208,25 @@ impl ZarrSource {
             return make();
         }
         Arc::clone(self.fill_chunk.get_or_init(make))
+    }
+
+    /// The files of the array, if they are on a server and [`download`](WindowSource::download) can
+    /// get chunks from them.
+    fn store_for_downloads(&self) -> Option<&RemoteZarrStore> {
+        let sharding = self.sharding.as_ref();
+        let has_packed_shards = sharding.is_some_and(|s| !s.outer_bytes_codecs.is_empty());
+        match &self.backend {
+            ZarrBackend::Remote(store) if !has_packed_shards => Some(store),
+            _ => None,
+        }
+    }
+
+    /// The chunks that a part needs, without those that are decoded at the moment.
+    fn chunks_to_download(&self, part: Wanted<'_>) -> BTreeSet<ChunkKey> {
+        let mut chunks = self.chunks_in(part.window, part.bands);
+        let decoded = self.chunk_cache.lock().unwrap();
+        chunks.retain(|&chunk| !decoded.has(chunk) && !self.shared_chunks.has(chunk.into()));
+        chunks
     }
 
     /// The chunks that a window needs, each once.
@@ -4270,8 +4294,9 @@ impl WindowSource for ZarrSource {
             ZarrBackend::Remote(r) => r.cache_capacity,
             ZarrBackend::Local(_) => 0,
         };
-        if self.chunk_cache_cap == 0 {
-            return MAX_SHARD_INDEX_CACHE_BYTES + downloads;
+        if let Some([indexes, chunks]) = self.kept_with_others {
+            let known = 2 * described_bytes(&self.metadata, &self.raw_metadata);
+            return size_of::<Self>() + known + indexes + downloads + chunks + (8 << 10);
         }
         NATIVE_SOURCE_RETAINED_BYTES.saturating_add(downloads.saturating_sub(8 << 20))
     }
@@ -4459,6 +4484,11 @@ impl WindowSource for ZarrSource {
         // Its chunks are kept with those of the others.
         self.shared_chunks = SharedChunks::of(&others.chunks);
         self.chunk_cache_cap = 0;
+        let is_local = matches!(self.backend, ZarrBackend::Local(_));
+        let most = MAX_SHARD_INDEX_CACHE_BYTES / if is_local { 2 } else { 1 };
+        let indexes = most.min(others.downloads_kept).max(64 << 10);
+        *self.shard_index_cache.get_mut().unwrap() = ShardIndexLruCache::new(indexes);
+        self.kept_with_others = Some([indexes, others.chunks_kept]);
         if let ZarrBackend::Remote(store) = &mut self.backend {
             store.permits = Arc::clone(&others.requests);
             store.chunks.share(&others.requests);
@@ -4480,29 +4510,15 @@ impl WindowSource for ZarrSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<Ahead> {
-        let has_packed_shards =
-            (self.sharding.as_ref()).is_some_and(|s| !s.outer_bytes_codecs.is_empty());
-        let store = match &self.backend {
-            ZarrBackend::Remote(store) if !has_packed_shards => store,
-            _ => return Ok(Ahead::nothing_for(wanted.len())),
+        let Some(store) = self.store_for_downloads() else {
+            return Ok(Ahead::nothing_for(wanted.len()));
         };
-        let (mut all, mut enough_for) = (BTreeSet::new(), 0);
-        for part in wanted {
-            let mut chunks = self.chunks_in(part.window, part.bands);
-            let decoded = self.chunk_cache.lock().unwrap();
-            chunks.retain(|&chunk| {
-                let is_decoded = decoded.has(chunk) || self.shared_chunks.has(chunk.into());
-                !is_decoded && !all.contains(&chunk)
-            });
-            drop(decoded);
-            // Nobody knows yet how small they are.
-            let bytes = (all.len() + chunks.len()).saturating_mul(self.decoded_chunk_bytes());
-            if enough_for > 0 && bytes > max_bytes {
-                break;
-            }
-            enough_for += 1;
-            all.extend(chunks);
-        }
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, _) = enough_for(wanted, max_bytes, size);
+        let parts = wanted[..enough_for].iter();
+        let all: BTreeSet<ChunkKey> = parts
+            .flat_map(|&part| self.chunks_to_download(part))
+            .collect();
         let (held, _) = self.download_chunks(store, all.iter().copied().collect(), cancel)?;
         let bytes = |chunk: &ChunkKey| {
             let (answer, place) = store.chunks.find(chunk)?;
@@ -4513,6 +4529,16 @@ impl WindowSource for ZarrSource {
             bytes: all.iter().filter_map(bytes).sum(),
             held,
         })
+    }
+
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        if self.store_for_downloads().is_none() {
+            return 0;
+        }
+        let chunks = self.chunks_to_download(part).into_iter();
+        // Nobody knows yet how small they are.
+        let new = chunks.filter(|&chunk| counted.add(self, chunk.into()));
+        new.count().saturating_mul(self.decoded_chunk_bytes())
     }
 
     fn native_tile_grid(&self) -> Option<(usize, usize)> {

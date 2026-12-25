@@ -6,7 +6,7 @@
 use crate::{
     model::check_cancel,
     parallel::{Permit, Permits},
-    source::{Ahead, Held},
+    source::{Ahead, Held, Wanted},
 };
 use anyhow::{Error, Result};
 use std::{
@@ -264,6 +264,21 @@ pub(crate) fn at_once<T: Send + Sync>(
             Ok(results.map(|r| r.expect("nothing failed")).collect())
         }
     }
+}
+
+/// Download all of some parts, with as many calls as that takes.
+pub(crate) fn all_of(
+    mut wanted: &[Wanted<'_>],
+    download: impl Fn(&[Wanted<'_>]) -> Result<Ahead>,
+) -> Result<Ahead> {
+    let mut all = Ahead::nothing_for(wanted.len());
+    while !wanted.is_empty() {
+        let ahead = download(wanted)?;
+        all.bytes += ahead.bytes;
+        all.held.extend(ahead.held);
+        wanted = &wanted[ahead.enough_for.clamp(1, wanted.len())..];
+    }
+    Ok(all)
 }
 
 /// Work on `count` parts in waves. While `work` has one, the next is downloaded: `download` gets the

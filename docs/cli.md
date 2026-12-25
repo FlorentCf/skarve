@@ -3,34 +3,55 @@
 The installed `skarve` command uses the same native session/source contracts as
 Python and Node. `raster-engine` is the native executable compatibility name.
 
-## Whole-file zonal statistics (`zonal-stats` / `zonal`)
+## Statistics of zones
 
-Compute statistics of any number of zones across one or more rasters in one command:
+`zonal-stats` measures the pixels in every zone of a file, and writes a table:
 
 ```sh
-skarve zonal-stats counties.geojson elevation.tif \
-  --stats count,min,max,mean,p90 --include name --reproject
-
-# Stack aligned or mixed-grid rasters, weight by an external raster, write GeoJSON
-skarve zonal zones.gpkg temp.tif precip.tif \
-  --weights pop.tif --weights-band 1 \
-  --stats weighted_mean,weighted_cv --include all \
-  --output results.geojson
+skarve zonal-stats counties.geojson elevation.tif --stats mean,max --include name
 ```
 
-- **Zones**: `.geojson`/`.json`, `.geojsonl`/`.ndjson`, and `.wkb` in every build (including
-  standalone zero-GDAL CLI archives), plus `.gpkg`, `.shp`, `.fgb`, and `.parquet` via GDAL/OGR
-  when built with `--features gdal` (use `--layer` to select a layer).
-- **Rasters**: one or more local/HTTPS GeoTIFF/COG/Zarr/SKV paths or `@SPEC.json` files. Multiple
-  aligned rasters automatically run in one parallel `StackSource` pass; mixed grids fall back to
-  grouped passes and merge columns prefixed by file stem. Band indices in `zonal-stats` are 1-based.
-- **Weights**: `--weights <band>`, `--weights area` (ellipsoidal ground area), or
-  `--weights <raster>` (with optional `--weights-band` and `--weights-crs`).
-- **Output**: CSV to stdout by default, or `--format csv|json|jsonl|geojson` and `-o/--output FILE`
-  (extension auto-detected for `.csv`, `.json`, `.jsonl`, `.geojson`).
-- **CRS contract**: fails closed on CRS mismatch unless `--reproject` is explicitly passed.
+```text
+name,mean,max
+Ardenne,412.306817,694
+Condroz,248.119402,352
+```
 
-## Session, single-polygon & SKV commands
+It does the same as [`zonal_stats` in Python](zonal-stats.md), with the same statistics, checks and
+warnings. `skarve zonal-stats --help` lists all options. Some examples:
+
+```sh
+# Files side by side are one raster. The quotes keep the shell from replacing the pattern.
+skarve zonal-stats counties.geojson 'elevation/*.tif' --output heights.csv
+
+# Several rasters in one table, with columns such as height_mean and rain_mean
+skarve zonal-stats counties.geojson dem.tif rain_2024.tif --names height,rain
+
+# The temperature that people live with, and the number of people
+skarve zonal-stats counties.geojson temperature.tif --weights population.tif --stats weighted_mean,weights
+
+# Zones from another program, as GeoJSON with longitudes and latitudes
+jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
+```
+
+- **Zones** are GeoJSON, with one feature in each line in files that end in `.geojsonl`, `.ndjson` or
+  `.jsonl`, or WKB in a file that ends in `.wkb`. Builds with GDAL also read GeoPackage, Shapefile,
+  FlatGeobuf and all other vector formats of GDAL. Without it, `ogr2ogr zones.geojson counties.gpkg`
+  converts them.
+- **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files, or
+  [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
+  command, and from 0 in the others.
+- **The table** goes to the standard output as CSV, or as `--format` says: `csv`, `json`, `jsonl` or
+  `geojson`. `--output` writes a file, whose name also decides the format. Missing values are empty in
+  CSV and `null` in the other formats.
+- **Coordinate systems** have to match, unless `--reproject` allows to move the zones. GeoJSON has
+  longitudes and latitudes, but many files hold other coordinates: `--crs` says which, if the file
+  itself does not.
+
+Warnings and errors go to the standard error. If there is an error, the command ends with a status other
+than 0.
+
+## Other commands
 
 ```sh
 skarve --version

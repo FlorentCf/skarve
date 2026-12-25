@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { RasterEngine, zonalStats } from './index.mjs';
+import { pathToFileURL } from 'node:url';
+import { RasterEngine, mosaic, zonalStats } from './index.mjs';
 
 /**
  * Minimal pure-JS uncompressed Float32 GeoTIFF writer (little-endian, single strip,
@@ -195,7 +197,7 @@ function makeFixtureDir() {
   return { dir, valTif, wtTif, combinedTif, coarseTif, zonesFc, zonesGeoJson, zonesNdJson, vals, wts, transform };
 }
 
-test('Node zonalStats: whole-file GeoJSON, GeoJSONSeq, WKB zero-copy Arrow, and outputs', async () => {
+test('Node zonalStats: whole-file GeoJSON, GeoJSONSeq, WKB, and outputs', async () => {
   const fx = makeFixtureDir();
   try {
     const records = await zonalStats(fx.zonesGeoJson, fx.valTif, ['count', 'sum', 'mean', 'min', 'max', 'median'], {
@@ -217,7 +219,7 @@ test('Node zonalStats: whole-file GeoJSON, GeoJSONSeq, WKB zero-copy Arrow, and 
     });
     assert.deepEqual(fromNd, records);
 
-    // WKB Uint8Array zones (zero-copy Arrow large_binary staging)
+    // WKB Uint8Array zones
     const wkbZones = [
       rectWkb(500000, 5999960, 500040, 6000000),
       rectWkb(500050, 5999900, 500090, 5999940),
@@ -304,7 +306,7 @@ test('Node zonalStats: external weights, aligned & mixed stacks, new stats, Memo
     assert.ok(Math.abs((cw[1].class_weight_1 + cw[1].class_weight_2) - cw[1].area) < 1e-9);
     assert.ok(Math.abs(cw[1].area - (1600 / (0.9996 * 0.9996))) < 0.05);
 
-    // Aligned file stack (parallel StackSource) + mixed-grid named stack
+    // Rasters with the same pixels, and with others
     const stacked = await zonalStats(fx.zonesFc, [fx.valTif, fx.wtTif], ['mean'], { crs: 'EPSG:32631' });
     assert.ok('values_mean' in stacked[0]);
     assert.ok('weights_band_1_mean' in stacked[0]);
@@ -351,4 +353,201 @@ test('Node zonalStats: external weights, aligned & mixed stacks, new stats, Memo
   } finally {
     fs.rmSync(fx.dir, { recursive: true, force: true });
   }
+});
+
+const CRS = 'EPSG:32631';
+
+/** Run a test with the files of `makeFixtureDir`, and expect that there is no warning. */
+function withFixture(name, run) {
+  test(name, async t => {
+    const fx = makeFixtureDir(), warnings = [];
+    const listen = warning => { if (warning.name === 'SkarveWarning') warnings.push(warning.message); };
+    process.on('warning', listen);
+    try {
+      await run({ ...fx, at: name => path.join(fx.dir, name), warnings }, t);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(warnings, []);
+    } finally {
+      process.off('warning', listen);
+      fs.rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+withFixture('a mosaic is one raster, however it is given', async fx => {
+  const stats = 'count sum median max_center_x';
+  const whole = await zonalStats(fx.zonesFc, fx.valTif, stats, { crs: CRS });
+  fs.mkdirSync(fx.at('parts'));
+  const parts = [];
+  for (const [row, column] of [[0, 0], [0, 5], [5, 0], [5, 5]]) {
+    const band = Float32Array.from({ length: 25 }, (_, i) => fx.vals[(row + Math.floor(i / 5)) * 10 + column + i % 5]);
+    const transform = [500000 + column * 10, 10, 0, 6000000 - row * 10, 0, -10];
+    parts.push(writeGeoTiff(fx.at(`parts/${row}_${column}.tif`), { width: 5, height: 5, bands: [band], transform }));
+  }
+  const pattern = fx.at('parts/*.tif');
+  for (const raster of [mosaic(parts), mosaic(parts.map(pathToFileURL)), mosaic(pattern), pattern, { locations: parts }]) {
+    assert.deepEqual(await zonalStats(fx.zonesFc, raster, stats, { crs: CRS }), whole);
+  }
+  const both = await zonalStats(fx.zonesFc, { parts, whole: fx.valTif }, 'sum', { crs: CRS });
+  assert.deepEqual(both.map(row => row.parts_sum), whole.map(row => row.sum));
+  assert.deepEqual(both.map(row => row.whole_sum), whole.map(row => row.sum));
+  await assert.rejects(zonalStats(fx.zonesFc, fx.at('none/*.tif')), /no file matches/);
+});
+
+withFixture('zones can have many forms', async fx => {
+  const options = { crs: CRS, output: 'columns' }, { features } = fx.zonesFc;
+  const sums = async (zones, more) => [...(await zonalStats(zones, fx.valTif, 'sum', { ...options, ...more })).columns.sum];
+  const expected = await sums(fx.zonesFc);
+  const outlines = features.map(feature => feature.geometry);
+  assert.deepEqual(await sums(outlines), expected);
+  assert.deepEqual(await sums(new Set(outlines)), expected);
+  assert.deepEqual(await sums(pathToFileURL(fx.zonesGeoJson)), expected);
+  assert.deepEqual(await sums(outlines[0]), expected.slice(0, 1));
+  assert.deepEqual(await sums(features[1]), expected.slice(1, 2));
+  assert.deepEqual(await sums({ type: 'MultiPolygon', coordinates: outlines.slice(0, 2).map(zone => zone.coordinates) }),
+    [expected[0] + expected[1]]);
+  assert.deepEqual(await sums([null, { type: 'Feature', geometry: null }, outlines[0]]), [0, 0, expected[0]]);
+  const wkb = rectWkb(500000, 5999960, 500040, 6000000);
+  assert.deepEqual(await sums(wkb), expected.slice(0, 1));
+  assert.deepEqual(await sums([{ type: 'WKB', base64: Buffer.from(wkb).toString('base64') }, outlines[1]]), expected.slice(0, 2));
+  fs.writeFileSync(fx.at('zone.wkb'), wkb);
+  assert.deepEqual(await sums(fx.at('zone.wkb')), expected.slice(0, 1));
+  assert.deepEqual(await sums([]), []);
+  // Old files have a code, and all of them know better than the caller.
+  for (const named of [{ type: 'EPSG', properties: { code: 32631 } }, { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::32631' } }]) {
+    assert.deepEqual(await sums({ ...fx.zonesFc, crs: named }, { crs: undefined }), expected);
+    await assert.rejects(sums({ ...fx.zonesFc, crs: named }, { crs: 'EPSG:4326' }), /and not in EPSG:4326/);
+  }
+  // The engine explains what is wrong.
+  await assert.rejects(sums([{ type: 'Point', coordinates: [1, 2] }]), /a Point has no area/);
+  await assert.rejects(sums([{ type: 'Polygon', coordinates: [[[0, 0], [1, 'x'], [1, 1], [0, 0]]] }]), /nonfinite coordinate/);
+  await assert.rejects(sums(fx.at('zones.gpkg')), /cannot read zones/);
+});
+
+withFixture('zones are only moved to another CRS if that is asked for', async fx => {
+  const zone = { type: 'Polygon', coordinates: [[[3, 54.1], [3.001, 54.1], [3.001, 54.2], [3, 54.2], [3, 54.1]]] };
+  await assert.rejects(zonalStats(zone, fx.valTif, 'mean', { crs: 'EPSG:4326' }), /pass `reproject`/);
+  const [row] = await zonalStats(zone, fx.valTif, 'count mean', { crs: 'EPSG:4326', reproject: true });
+  assert.ok(row.count > 0 && row.mean > 0);
+});
+
+withFixture('results are written to files in all formats', async fx => {
+  const zones = structuredClone(fx.zonesFc);
+  Object.assign(zones.features[0].properties, { name: 'a "b", c\nd', code: { deep: [1, null] } });
+  Object.assign(zones.features[1].properties, { name: null, code: false });
+  const options = { crs: CRS, include: true };
+  const expected = await zonalStats(zones, fx.valTif, 'count mean', options);
+  const read = async (name, more) => {
+    assert.equal(await zonalStats(zones, fx.valTif, 'count mean', { ...options, ...more, output: fx.at(name) }), fx.at(name));
+    return fs.readFileSync(fx.at(name), 'utf8');
+  };
+  const csv = await read('out.csv');
+  assert.equal(csv, 'name,code,count,mean\n'
+    + `"a ""b"", c\nd","{""deep"":[1,null]}",15,${expected[0].mean}\n,false,16,${expected[1].mean}\noutside,30,0,\n`);
+  assert.deepEqual(JSON.parse(await read('out.json')), expected);
+  for (const name of ['out.jsonl', 'out.ndjson']) {
+    assert.deepEqual((await read(name)).trimEnd().split('\n').map(line => JSON.parse(line)), expected);
+  }
+  const collection = JSON.parse(await read('out.geojson'));
+  assert.deepEqual(collection, await zonalStats(zones, fx.valTif, 'count mean', { ...options, output: 'geojson' }));
+  assert.deepEqual(collection.features.map(feature => feature.properties), expected);
+  assert.deepEqual(collection.features.map(feature => feature.geometry), zones.features.map(feature => feature.geometry));
+  assert.equal(collection.crs.properties.name, 'urn:ogc:def:crs:EPSG::32631');
+  const url = pathToFileURL(fx.at('url.csv'));
+  assert.equal(await zonalStats(zones, fx.valTif, 'max', { crs: CRS, output: url }), fx.at('url.csv'));
+  // A line for each zone, even if nothing is in it.
+  assert.equal(fs.readFileSync(url, 'utf8'), 'max\n34\n99\n""\n');
+  assert.equal(await zonalStats([], fx.valTif, 'max', { output: fx.at('none.csv') }), fx.at('none.csv'));
+  assert.equal(fs.readFileSync(fx.at('none.csv'), 'utf8'), 'max\n');
+  await assert.rejects(zonalStats(zones, fx.valTif, 'max', { output: 'out.xlsx' }), /unknown output "out.xlsx"/);
+  await assert.rejects(zonalStats(zones, fx.valTif, 'max', { output: fx.at('none/out.csv') }), /there is no folder/);
+  const wkb = rectWkb(500000, 5999960, 500040, 6000000);
+  await assert.rejects(zonalStats([wkb], fx.valTif, 'max', { output: 'geojson' }), /have to be GeoJSON/);
+});
+
+withFixture('weights in typed arrays can leave out what the raster says', async fx => {
+  const options = { crs: CRS, weightsBand: 1 };
+  const expected = await zonalStats(fx.zonesFc, fx.combinedTif, 'weighted_mean', { crs: CRS, bands: 1, weights: 2 });
+  const heavy = { bands: [{ values: fx.wts }] };
+  assert.deepEqual(await zonalStats(fx.zonesFc, fx.valTif, 'weighted_mean', { ...options, weights: heavy }), expected);
+  // Pixels twice as large, with weights 1 to 25.
+  const coarse = { width: 5, height: 5, transform: [500000, 20, 0, 6000000, 0, -20],
+    bands: [{ values: Float64Array.from({ length: 25 }, (_, i) => i + 1) }] };
+  const [row] = await zonalStats(fx.zonesFc, fx.valTif, 'weighted_mean', { ...options, weights: coarse });
+  let sum = 0, total = 0;
+  for (let i = 1; i < 16; i++) {
+    const [x, y] = [i % 4, Math.floor(i / 4)], weight = Math.floor(y / 2) * 5 + Math.floor(x / 2) + 1;
+    sum += weight * fx.vals[y * 10 + x];
+    total += weight;
+  }
+  assert.ok(Math.abs(row.weighted_mean - sum / total) < 1e-12);
+});
+
+withFixture('mistakes are explained', async fx => {
+  const run = (options, stats = 'mean', raster = fx.valTif) => zonalStats(fx.zonesFc, raster, stats, { crs: CRS, ...options });
+  await assert.rejects(run({ band: 1 }), { name: 'TypeError', message: 'zonalStats has no option band' });
+  await assert.rejects(run({}, 'meen'), { code: 'INVALID_REQUEST', message: /unknown statistic "meen"/ });
+  await assert.rejects(run({ bands: 2 }), { code: 'INVALID_REQUEST', message: /there is no band 2; the raster has 1 band/ });
+  await assert.rejects(run({ include: 'nam' }), /no column nam; there are name, code/);
+  await assert.rejects(run({ weights: 'aera' }), /weights are the number of a band/);
+  await assert.rejects(run({ weightsBand: 1 }), /weightsBand is for weights from another raster/);
+  await assert.rejects(run({ nodata: '0' }), /nodata cannot be "0"/);
+  await assert.rejects(run({ weights: fx.at('none.tif') }), /the weights raster: cannot open/);
+  await assert.rejects(run({}, 'mean', fx.at('none.tif')), /^RasterEngineError: cannot open/);
+  await assert.rejects(run({}, 'mean', [fx.valTif, fx.at('none.tif')]), /raster none: cannot open/);
+  await assert.rejects(run({}, 'mean', []), /there are no rasters/);
+  await assert.rejects(run({}, 'mean', [5]), /a raster cannot be 5/);
+  await assert.rejects(zonalStats(fx.valTif, fx.zonesFc), /the zones come first/);
+});
+
+withFixture('the caller hears what may be wrong', async fx => {
+  assert.equal((await zonalStats(fx.zonesFc, fx.valTif, 'max', { crs: CRS, weights: 'area' }))[0].max, 34);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fx.warnings.splice(0), ['no statistic uses the weights, as weighted_mean does']);
+});
+
+withFixture('many calls can run at the same time, and be cancelled', async fx => {
+  const run = options => zonalStats(fx.zonesFc, fx.valTif, 'sum', { crs: CRS, ...options });
+  const expected = await run();
+  const all = await Promise.all(Array.from({ length: 12 }, () => run()));
+  for (const one of all) assert.deepEqual(one, expected);
+
+  // A raster of which a query takes a while.
+  const side = 3000, values = Float64Array.from({ length: side * side }, (_, i) => (i * 7919) % 100003);
+  const large = { width: side, height: side, transform: [500000, 1, 0, 6000000, 0, -1], crs: CRS, bands: [{ values }] };
+  const zones = Array.from({ length: 60 }, (_, i) => rectGeoJson(500000.5, 5997000.5, 502999.5 - i, 5999999.5));
+  const engine = new RasterEngine();
+  try {
+    const source = await engine.infuseBuffer(large);
+    for (const delay of [0, 5, 20, 60]) {
+      const signal = AbortSignal.timeout(delay);
+      await assert.rejects(source.zonalStats(zones, 'median std', { signal, threads: 1 }), { code: 'ABORTED' });
+      // The session is free again, and the raster is still open.
+      assert.deepEqual(await engine.zonalStats(fx.zonesFc, fx.valTif, 'sum', { crs: CRS }), expected);
+    }
+    assert.equal((await engine.stats()).registered_sources, 1);
+  } finally {
+    await engine.close();
+  }
+});
+
+withFixture('rasters can be on a server', async (fx, t) => {
+  const server = http.createServer((request, response) => {
+    const file = fs.readFileSync(fx.at(path.basename(request.url)));
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '') ?? [];
+    const last = Math.min(file.length - 1, to ? Number(to) : Infinity);
+    const headers = { ETag: '"1"', 'Accept-Ranges': 'bytes' };
+    if (from) headers['Content-Range'] = `bytes ${from}-${last}/${file.length}`;
+    const part = from ? file.subarray(Number(from), last + 1) : file;
+    response.writeHead(from ? 206 : 200, { ...headers, 'Content-Length': part.length });
+    response.end(request.method === 'HEAD' ? undefined : part);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const remote = name => ({ location: `${base}/${name}`, http: { allow_http: true } });
+  const options = { crs: CRS, weightsBand: 2 };
+  const expected = await zonalStats(fx.zonesFc, fx.valTif, 'sum weighted_mean', { ...options, weights: fx.wtTif });
+  const found = await zonalStats(fx.zonesFc, remote('values.tif'), 'sum weighted_mean', { ...options, weights: remote('weights.tif') });
+  assert.deepEqual(found, expected);
 });

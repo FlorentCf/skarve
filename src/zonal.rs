@@ -7,14 +7,18 @@
 //!
 //! What a zone gets depends only on that zone and the raster. The tiles of a zone are always
 //! merged in the same order, so neither the number of threads nor the other zones change a digit.
+pub(crate) mod files;
 mod input;
 mod large;
 mod measure;
+pub(crate) mod opening;
 mod pixels;
+mod rasters;
 pub(crate) mod request;
 mod statistics;
 mod supply;
 mod survey;
+pub(crate) mod table;
 mod tally;
 mod tiling;
 mod weigh;
@@ -26,7 +30,7 @@ use crate::{
     ground::PixelAreas,
     model::{Grid, check_cancel},
     parallel::{self, MAX_THREADS, Permits},
-    projection::Projection,
+    projection::{is_same, title},
     reproject::Route,
     source::{RawScalarType, SharedSource},
 };
@@ -67,60 +71,16 @@ pub(crate) enum Invalid {
 
 /// What the pixels weigh in weighted statistics.
 #[derive(Clone, Copy)]
-pub(crate) enum Weighting<'a> {
+pub(crate) enum Weighting {
     None,
-    /// What is stored in this band.
-    Band(usize),
+    /// What is stored in a band. If its pixels were larger than those of the raster, each weight is
+    /// there for so many `pixels`.
+    Band {
+        band: usize,
+        pixels: usize,
+    },
     /// Their area on the ground.
     Area,
-    /// A band from another aligned raster (same CRS and pixel resolution/orientation;
-    /// an integer pixel origin shift is permitted).
-    Source {
-        source: &'a SharedSource,
-        band: usize,
-    },
-}
-
-/// Validated external weights raster aligned to the value raster's pixel grid.
-#[derive(Clone, Copy)]
-pub(super) struct ExternalWeights<'a> {
-    pub source: &'a SharedSource,
-    pub band: usize,
-    /// Pixel offset `[ox, oy]` such that value pixel `(x, y)` maps to weights pixel `(x + ox, y + oy)`.
-    pub offset: [i64; 2],
-    /// Weights raster dimensions `[width, height]`.
-    pub size: [usize; 2],
-}
-
-impl ExternalWeights<'_> {
-    /// Clip a value-raster window `[vx, vy, vw, vh]` to the overlapping sub-window in the weights
-    /// raster, returning `Some((weights_window, local_dx, local_dy))` or `None` if disjoint.
-    pub fn overlap(&self, window: [usize; 4]) -> Option<([usize; 4], usize, usize)> {
-        let [vx, vy, vw, vh] = window;
-        let [ox, oy] = self.offset;
-        let [ww, wh] = self.size;
-        let wx0 = vx as i64 + ox;
-        let wy0 = vy as i64 + oy;
-        let wx1 = wx0 + vw as i64;
-        let wy1 = wy0 + vh as i64;
-        let ix0 = wx0.max(0);
-        let iy0 = wy0.max(0);
-        let ix1 = wx1.min(ww as i64);
-        let iy1 = wy1.min(wh as i64);
-        if ix0 >= ix1 || iy0 >= iy1 {
-            return None;
-        }
-        Some((
-            [
-                ix0 as usize,
-                iy0 as usize,
-                (ix1 - ix0) as usize,
-                (iy1 - iy0) as usize,
-            ],
-            (ix0 - wx0) as usize,
-            (iy0 - wy0) as usize,
-        ))
-    }
 }
 
 pub(crate) struct Query<'a> {
@@ -131,7 +91,7 @@ pub(crate) struct Query<'a> {
     /// Whether the zones may be moved to the CRS of the raster if they have another one.
     pub reproject: bool,
     pub bands: Vec<usize>,
-    pub weights: Weighting<'a>,
+    pub weights: Weighting,
     /// Values that mark missing pixels, besides those that the raster itself names. As stored, which
     /// is before scale and offset.
     pub nodata: Vec<f64>,
@@ -144,6 +104,8 @@ pub(crate) struct Query<'a> {
 /// The value of one statistic of one band for each zone.
 #[derive(Debug)]
 pub(crate) struct Column {
+    /// Position in [`Queries::rasters`](rasters::Queries::rasters).
+    pub raster: usize,
     /// Position in [`Query::bands`].
     pub band: usize,
     /// Position in [`Query::statistics`].
@@ -156,8 +118,6 @@ pub(crate) struct Column {
 
 #[derive(Debug)]
 pub(crate) struct Table {
-    /// Number of zones, which is the length of each column.
-    pub zones: usize,
     /// All statistics of the first band, then those of the next one.
     pub columns: Vec<Column>,
     /// Number of zones that touch the raster.
@@ -167,8 +127,17 @@ pub(crate) struct Table {
     pub faults: Vec<(usize, String)>,
 }
 
-pub(crate) fn run(query: &Query<'_>) -> Result<Table> {
-    run_with(query, LIMITS)
+/// Whether zones have to be moved to the CRS of a raster. Fails unless the caller allows that.
+fn moves(crs: &str, grid: &Grid, reproject: bool) -> Result<bool> {
+    let moves = !is_same(crs, &grid.crs)?;
+    ensure!(
+        !moves || reproject,
+        "the zones are in {}, but the raster is in {}; pass `reproject` to move the zones to the \
+         CRS of the raster",
+        title(crs),
+        title(&grid.crs)
+    );
+    Ok(moves)
 }
 
 fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
@@ -179,7 +148,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
     let (source, meta) = (query.source, query.source.metadata());
     check_cancel(query.cancel)?;
     let mut read = query.bands.clone();
-    if let Weighting::Band(band) = query.weights {
+    if let Weighting::Band { band, .. } = query.weights {
         read.push(band);
     }
     ensure!(
@@ -192,51 +161,15 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         "a query needs at least one statistic"
     );
     meta.grid.validate_planar()?;
-    let moves = query.crs != meta.grid.crs && {
-        // The names can differ although the CRS is the same.
-        Projection::new(query.crs, &meta.grid.crs)?.is_some()
-    };
-    ensure!(
-        !moves || query.reproject,
-        "the zones are in {}, but the raster is in {}; ask for reprojection to allow that",
-        query.crs,
-        meta.grid.crs
-    );
-    let route = if moves {
+    let route = if moves(query.crs, &meta.grid, query.reproject)? {
         Route::new(query.crs, &meta.grid)?.map(Arc::new)
     } else {
         None
     };
     let needs = statistics::needs(&query.statistics, query.weights)?;
-    let external_weights = match query.weights {
-        Weighting::Source {
-            source: w_source,
-            band,
-        } => {
-            let w_meta = w_source.metadata();
-            ensure!(
-                band < w_meta.bands.len(),
-                "the weights raster has {} bands, and band {} was requested",
-                w_meta.bands.len(),
-                band + 1
-            );
-            let offset = crate::stack_source::aligned_pixel_offset(
-                &meta.grid,
-                &w_meta.grid,
-                "weights raster",
-            )?;
-            needs.any_weights().then_some(ExternalWeights {
-                source: w_source,
-                band,
-                offset,
-                size: [w_meta.grid.width, w_meta.grid.height],
-            })
-        }
-        _ => None,
-    };
-    let weights = match query.weights {
-        Weighting::Band(band) if needs.any_weights() => Some(band),
-        _ => None,
+    let (weights, weight_pixels) = match query.weights {
+        Weighting::Band { band, pixels } if needs.any_weights() => (Some(band), pixels),
+        _ => (None, 1),
     };
     let needs_ground =
         needs.any_areas() || (needs.any_weights() && matches!(query.weights, Weighting::Area));
@@ -264,8 +197,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         _ => u64::MAX,
     };
     let threads = parallel::effective_threads(query.threads);
-    let ext_requests = external_weights.map_or(0, |ew| ew.source.requests_at_once());
-    let requests = source.requests_at_once().max(ext_requests);
+    let requests = source.requests_at_once();
     let workers = match requests {
         0 | 1 => threads,
         _ => requests.max(2 * threads).min(MAX_THREADS),
@@ -278,7 +210,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         keeps_values: needs.recipe.quantiles || needs.recipe.weighted_quantiles,
         distinct: query.bands.iter().map(distinct).max().unwrap_or(u64::MAX),
         weights,
-        external_weights,
+        weight_pixels: weight_pixels as f64,
         ground: ground.transpose()?,
         needs,
         threads,
@@ -292,17 +224,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         }),
     };
     source.verify_before_query()?;
-    let distinct_ext = external_weights.filter(|ew| {
-        !std::ptr::eq(
-            ew.source as *const SharedSource as *const (),
-            source as *const SharedSource as *const (),
-        )
-    });
-    if let Some(ew) = distinct_ext {
-        ew.source.verify_before_query()?;
-    }
     let scan = Scan::new(source);
-    let ext_scan = distinct_ext.map(|ew| Scan::new(ew.source));
     let (mut touching, mut invalid, mut faults) = (0, 0, Vec::new());
     for first in (0..zones).step_by(limits.zones) {
         let survey = engine.survey(first, (zones - first).min(limits.zones))?;
@@ -312,14 +234,9 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         faults.extend(survey.faults);
         faults.truncate(NAMED_FAULTS);
     }
-    drop(ext_scan);
     drop(scan);
     source.verify_immutable()?;
-    if let Some(ew) = distinct_ext {
-        ew.source.verify_immutable()?;
-    }
     Ok(Table {
-        zones,
         columns: engine.into_columns()?,
         touching,
         invalid,
@@ -354,10 +271,9 @@ struct Engine<'a> {
     /// have.
     keeps_values: bool,
     distinct: u64,
-    /// Band of the value raster that holds the weights.
+    /// The band that holds the weights, and for how many pixels each of them is there.
     weights: Option<usize>,
-    /// Another aligned raster holding pixel weights.
-    external_weights: Option<ExternalWeights<'a>>,
+    weight_pixels: f64,
     /// The area of the pixels on the ground, if a statistic needs it.
     ground: Option<PixelAreas>,
     /// Threads that compute at the same time.
@@ -411,6 +327,7 @@ impl Engine<'_> {
             let found = statistics::finish(
                 state,
                 area,
+                self.weight_pixels,
                 self.grid,
                 statistics,
                 &mut values,
@@ -496,6 +413,7 @@ impl Engine<'_> {
         for (i, bits) in self.columns.into_iter().enumerate() {
             let (band, statistic) = (i / statistics.len(), i % statistics.len());
             let column = |class, values| Column {
+                raster: 0,
                 band,
                 statistic,
                 class,

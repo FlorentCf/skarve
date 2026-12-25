@@ -9,6 +9,7 @@ Skarve is a standalone, embeddable raster query engine written in Rust with nati
 - **Zero preprocessing required — fast everywhere, including zero-copy in-memory arrays** — query local files, remote HTTP/HTTPS COGs & Zarrs (S3, Cloudflare R2, GCS) with `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB range coalescing + opt-in `coalesce_gap_bytes`, or zero-copy NumPy/xarray (`infuse_array` / `infuse_xarray`) and Node `TypedArray` (`infuseBuffer`) buffers.
 - **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
 - **Any number of zones in one call (`zonal_stats`)** — a million polygons from a GeoDataFrame, vector file, Arrow or Polars table take about 4 s on 4 cores, in bounded memory and with the same digits on any number of threads. See [Statistics of many zones](docs/zonal-stats.md).
+- **Any rasters** — thousands of files side by side as one (`"tiles/*.tif"`), several rasters in one table, and weights from another raster, such as a population-weighted temperature, also if its pixels have another size. See [Rasters](docs/zonal-stats.md#rasters).
 - **Areas on the ground** — square meters of a zone or of each class in it (`area`, `class_area`), and means that weigh each pixel by its area (`weights="area"`), on the ellipsoid and in any coordinate system. See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **Shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate many polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
 - **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`), in which long edges keep their course, and zones may contain a pole or cross the edge of a map. See [Zones in another CRS](docs/polygons.md#zones-in-another-crs).
@@ -45,6 +46,14 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 ```
 
 Zones can be a GeoDataFrame, a vector file, Shapely geometries or an Arrow table. The raster can be a file, a URL, a rasterio dataset, an xarray DataArray or a NumPy array. See [Statistics of many zones](docs/zonal-stats.md).
+
+### Command line: files to a table
+
+```sh
+skarve zonal-stats counties.geojson elevation.tif --stats mean,max,p90 --include name --output result.csv
+```
+
+The same call exists for [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`) and [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`).
 
 ### Python: one zone, with all details
 
@@ -98,7 +107,7 @@ try {
 }
 ```
 
-### CLI (direct COG or optional SKV snapshot)
+### CLI: one zone (direct COG or optional SKV snapshot)
 
 ```sh
 # Direct query on any GeoTIFF/COG (no preprocessing required)
