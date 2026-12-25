@@ -83,6 +83,22 @@ def test_the_result_can_have_the_zones_in_any_form(tmp_path):
             assert found.geom_type == geometry.geom_type and found.has_z == geometry.has_z
             assert found.equals(geometry)
 
+    # Of outlines with a fault, those that Shapely can read are part of the result.
+    ring = square(1, 1)["coordinates"][0]
+    odd = [
+        ({"type": "Polygon", "coordinates": [[[*point, 5][:2 + i % 2] for i, point in enumerate(ring)]]}, True),
+        ({"type": "Polygon", "coordinates": [ring[:4]]}, False),
+        ({"type": "LineString", "coordinates": ring}, True),
+        ({"type": "Point", "coordinates": []}, True),
+        ({"type": "Circle", "coordinates": [1, 2]}, False),
+    ]
+    with pytest.warns(UserWarning, match="4 zones are not valid"):
+        found = measure(write(tmp_path / "odd.json", [zone for zone, _ in odd]), invalid="null", output="geopandas")
+    assert [zone is not None for zone in found.geometry] == [is_there for _, is_there in odd]
+    assert found.geometry[0].equals(shapely.geometry.shape(square(1, 1)))
+    assert found.geometry.geom_type.tolist()[2:4] == ["LineString", "Point"]
+    assert found["count"][0] == 2.5**2 and found["count"][1:].isna().all()
+
     # Some of the formats have no place for heights of some of the zones only.
     content = collection()
     del content["features"][3]
@@ -145,8 +161,9 @@ def test_geojson_needs_no_other_package(tmp_path, monkeypatch):
     for output, result in expected.items():
         assert measure(path, include=True, output=output) == result
     assert measure(path, include=["n", "name"], output="pandas").equals(frame)
+    assert measure(tmp_path / "zones.gpkg", include=["n", "name"], output="pandas").equals(frame)
     with pytest.raises(ImportError, match=f"a vector file needs geopandas, {hint}"):
-        measure(tmp_path / "zones.gpkg")
+        measure(tmp_path / "zones.gml")
 
 
 def test_files_on_a_server(tmp_path, serve):

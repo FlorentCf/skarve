@@ -158,6 +158,69 @@ pub(crate) fn crs_name(crs: &gdal::spatial_ref::SpatialRef) -> Result<Option<Str
     Ok(Some(crs.authority().or_else(|_| crs.to_wkt())?))
 }
 
+/// The name of the CRS that a file with zones describes as WKT: its code if it has one, or else the
+/// description. That of a shapefile is in the style of ESRI, without a code, but most of these are
+/// known ones. `None` if it does not say where on Earth the zones are.
+pub(crate) fn described_name(text: &str, is_from_esri: bool) -> Option<String> {
+    #[cfg(feature = "gdal")]
+    {
+        use gdal::spatial_ref::SpatialRef;
+        let _quiet = crate::gdal_errors::Quiet::new();
+        let crs = match is_from_esri {
+            true => SpatialRef::from_esri(text),
+            false => SpatialRef::from_wkt(text),
+        };
+        if let Ok(crs) = crs {
+            return best_match(&crs).or_else(|| crs_name(&crs).ok().flatten());
+        }
+    }
+    #[cfg(not(feature = "gdal"))]
+    let _ = is_from_esri;
+    let start = text.split('[').next()?.trim();
+    let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
+    let name = crate::proj_native::canonical_crs(text).unwrap_or_else(|| text.to_owned());
+    Some(name).filter(|_| !is_local)
+}
+
+/// The code of the CRS in the database of PROJ that is the same as this one, if that is clear.
+#[cfg(feature = "gdal")]
+fn best_match(crs: &gdal::spatial_ref::SpatialRef) -> Option<String> {
+    use gdal::spatial_ref::SpatialRef;
+    use std::{ptr::null_mut, slice};
+    if let Some(code) = crs.authority().ok() {
+        return Some(code);
+    }
+    let (mut count, mut confidences) = (0, null_mut());
+    let mut good = Vec::new();
+    unsafe {
+        let matches =
+            gdal_sys::OSRFindMatches(crs.to_c_hsrs(), null_mut(), &mut count, &mut confidences);
+        let found = usize::try_from(count).unwrap_or(0);
+        if matches.is_null() || confidences.is_null() || found == 0 {
+            return None;
+        }
+        let all = slice::from_raw_parts(matches, found);
+        for (one, confidence) in all.iter().zip(slice::from_raw_parts(confidences, found)) {
+            // This is how sure the shapefile reader of GDAL wants to be, out of 100.
+            if *confidence >= 90
+                && let Ok(one) = SpatialRef::from_c_obj(*one)
+                && let Ok(code) = one.authority()
+            {
+                good.push(code);
+            }
+        }
+        gdal_sys::OSRFreeSRSArray(matches);
+        gdal_sys::VSIFree(confidences.cast());
+    }
+    // Of several, the only one with an EPSG code.
+    let mut with_codes = good.iter().filter(|code| code.starts_with("EPSG:"));
+    match (&good[..], with_codes.next(), with_codes.next()) {
+        ([one], _, _) if count == 1 => Some(one.clone()),
+        (_, Some(one), None) => Some(one.clone()),
+        _ => None,
+    }
+}
+
 /// The name of a CRS that a file next to a raster has as WKT or code.
 fn noted_name(text: &str) -> Option<String> {
     let start = text.split(['[', ':']).next()?;
@@ -168,6 +231,7 @@ fn noted_name(text: &str) -> Option<String> {
     }
     #[cfg(feature = "gdal")]
     {
+        let _quiet = crate::gdal_errors::Quiet::new();
         let crs = gdal::spatial_ref::SpatialRef::from_definition(text).ok()?;
         crs_name(&crs).ok()?
     }
@@ -236,6 +300,7 @@ pub(crate) fn assign_crs(found: Option<String>, explicit: &str) -> Result<String
 fn standard_name(explicit: &str) -> Result<String> {
     use anyhow::Context;
 
+    let _quiet = crate::gdal_errors::Quiet::new();
     let crs = gdal::spatial_ref::SpatialRef::from_definition(explicit);
     let crs = crs.context("invalid explicit source CRS")?;
     crs_name(&crs)?.context("raster CRS must be an explicit geographic/projected CRS")

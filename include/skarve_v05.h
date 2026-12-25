@@ -223,19 +223,22 @@ char *re_zonal_stats(
 /* Read the zones of a file for re_zonal_stats. request_json is
  *   {"path": "counties.geojson", "include": ["name"]}
  * with these options:
- *   path        file with GeoJSON or WKB, or in builds with GDAL any vector format. It can also be
- *               a URL.
+ *   path        file with GeoJSON or WKB, a GeoPackage, shapefile or FlatGeobuf file, all of
+ *               these in a ZIP file, or in builds with GDAL any vector format. It can also be a URL.
  *   layer       layer of a file that has several (default: the first)
  *   include     names of the properties to read, or true for all (default: none)
- *   geometries  whether to keep the outlines as GeoJSON with all that the file has, such as heights
- *               (default: false, which gives them the form that is measured fastest)
+ *   geometries  form of the outlines: "wkb" or "geojson" with all that the file has, such as
+ *               heights, or "short" for WKB that is measured fastest and may lack some of that
+ *               (default: "short")
  *   threads     most threads to use
  * The result is an array of type large_binary that can be passed to re_zonal_stats as it is. Each
- * outline is WKB, or GeoJSON if that was asked for or if there is something wrong with it, and a
+ * outline is WKB, or GeoJSON if that was asked for or if a GeoJSON file has one with a fault, and a
  * missing one is null. The caller releases both structures. The text is {"ok": true, "result":
- * {"rows", "crs", "implied_crs", "columns": [{"name", "values"}, ...]}}, or {"ok": false, "error",
- * "refused"} as above. "crs" is null if the file does not name one. Then "implied_crs" says what
- * such a file should be in, if there is a rule for that. */
+ * {"rows", "crs", "implied_crs", "columns": [{"name", "kind", "values"}, ...], "warnings"}}, or
+ * {"ok": false, "error", "refused", "unsupported"}. "crs" is null if the file does not name one.
+ * Then "implied_crs" says what such a file should be in, if there is a rule for that. "kind" is
+ * "date" or "datetime" for a column whose texts are that, and otherwise left out. "unsupported" is
+ * true if the library cannot read files like this one, although other programs may be able to. */
 char *re_read_zones(
     struct Handle *handle,
     const char *request_json,

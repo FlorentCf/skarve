@@ -70,7 +70,7 @@ The same new code (`src/shape.rs`, `src/shape_check.rs`, `src/coverage.rs`, `src
 
 A new engine works behind it (`src/zonal.rs`):
 
-- **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take about 4 s on 4 cores, starting from a GeoDataFrame. `cleave` stopped with an error above about 20,000 zones.
+- **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take 2.3 s on 4 cores, starting from a GeoDataFrame. See [How fast Skarve is](docs/performance.md). `cleave` stopped with an error above about 20,000 zones.
 - **Bounded memory**: the engine reads one group of blocks after the other, whatever the size of the raster. Large zones are divided between the cores.
 - **The same digits every time**: neither the number of threads nor the other zones change a result.
 - **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use. In all queries, a fraction such as `0.1` now counts as exactly a tenth and not as the nearest binary number, which could give the next higher value.
@@ -157,7 +157,7 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
 - Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
-- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for zones and rasters in all formats of GDAL. An error that a package is missing says so.
+- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for GeoParquet files, and for zones and rasters in all formats of GDAL. An error that a package is missing says so.
 - The pages of the packages on PyPI, npm and crates.io say what Skarve does and how to begin.
 
 ### 15. Rasters on any server
@@ -182,10 +182,12 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 
 ### 17. The same call everywhere
 
-- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. 200,000 zones in a GeoJSON file of 122 MB take 0.6 s in total on 4 cores, and GeoPandas needs 3.2 s only to read that file. Builds with GDAL also read zones from GeoPackage, Shapefile and other vector formats. See [CLI](docs/cli.md#statistics-of-zones).
+- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. For 200,000 zones on a raster of 100 million pixels, reading the files, measuring and writing the table take 0.9 s on 4 cores if the zones are GeoJSON, and 0.5 s if they are a GeoPackage, a shapefile or a FlatGeobuf file. See [CLI](docs/cli.md#statistics-of-zones).
 - **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
 - **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
-- **GeoJSON files are read by the engine** in all of them, also from a server. In Python, this needs no other package and takes a quarter of the time: 1.0 s instead of 4.3 s for that file, from the path to a DataFrame with all properties. In Node.js, it does not block the event loop. `NaN` in the properties, which Python writes, is a missing value.
+- **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
+- Shapefiles may have texts in any encoding that their `.cpg` or `.dbf` file names, and a GeoPackage may be open in another program that has not written everything into the file yet. `NaN` in the properties of GeoJSON, which Python writes, is a missing value.
+- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with 17,000 files that were damaged at random.
 - All of them have the same statistics, checks, warnings and names of columns.
 - Errors of the command line are one line that says what is wrong, for all commands.
 

@@ -259,17 +259,7 @@ impl Shape {
         depth: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        #[derive(Deserialize)]
-        struct Geometry<'a> {
-            #[serde(borrow, default, rename = "type")]
-            kind: Cow<'a, str>,
-            #[serde(borrow, default)]
-            coordinates: Option<&'a RawValue>,
-            #[serde(borrow, default)]
-            geometries: Option<Vec<&'a RawValue>>,
-        }
-        ensure!(text.get().starts_with('{'), "{}", unsupported(""));
-        let geometry: Geometry<'_> = serde_json::from_str(text.get())?;
+        let geometry = GeometryText::read(text)?;
         let mut numbers = Numbers::new(geometry.coordinates.map_or("", RawValue::get));
         match &*geometry.kind {
             "Polygon" => self.add_text_polygon(&mut numbers, part, cancel),
@@ -729,14 +719,32 @@ pub(crate) fn wkb_name(kind: u32) -> &'static str {
     }
 }
 
+/// A geometry in GeoJSON whose coordinates were not parsed yet.
+#[derive(Deserialize)]
+pub(crate) struct GeometryText<'a> {
+    #[serde(borrow, default, rename = "type")]
+    pub kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    pub coordinates: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    pub geometries: Option<Vec<&'a RawValue>>,
+}
+
+impl<'a> GeometryText<'a> {
+    pub fn read(text: &'a RawValue) -> Result<Self> {
+        ensure!(text.get().starts_with('{'), "{}", unsupported(""));
+        Ok(serde_json::from_str(text.get())?)
+    }
+}
+
 /// Reads the numbers in lists of lists. Their text has to be valid JSON.
-struct Numbers<'a> {
+pub(crate) struct Numbers<'a> {
     text: &'a str,
     at: usize,
 }
 
 impl<'a> Numbers<'a> {
-    fn new(text: &'a str) -> Self {
+    pub fn new(text: &'a str) -> Self {
         Self { text, at: 0 }
     }
 
@@ -749,14 +757,14 @@ impl<'a> Numbers<'a> {
     }
 
     /// Go into a list. Fails with `problem` if there is something else.
-    fn begin(&mut self, problem: &'static str) -> Result<()> {
+    pub fn begin(&mut self, problem: &'static str) -> Result<()> {
         ensure!(self.peek() == b'[', problem);
         self.at += 1;
         Ok(())
     }
 
     /// Go to the next item of a list, or behind the list if there are no more.
-    fn has_more(&mut self) -> bool {
+    pub fn has_more(&mut self) -> bool {
         let next = self.peek();
         if matches!(next, b',' | b']') {
             self.at += 1;
@@ -775,14 +783,14 @@ impl<'a> Numbers<'a> {
         word
     }
 
-    fn next(&mut self) -> Result<f64> {
+    pub fn next(&mut self) -> Result<f64> {
         let number = self.word().parse::<f64>().ok();
         let number = number.filter(|number| number.is_finite());
         number.context("nonfinite coordinate")
     }
 
     /// Leave a number out, or `null` in its place.
-    fn skip(&mut self) -> Result<()> {
+    pub fn skip(&mut self) -> Result<()> {
         let is_null = self.word().is_empty() && self.text[self.at..].starts_with("null");
         if is_null {
             self.at += 4;

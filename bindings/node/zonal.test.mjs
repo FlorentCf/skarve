@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 import { RasterEngine, mosaic, zonalStats } from './index.mjs';
 
 /**
@@ -422,6 +423,78 @@ withFixture('zones can have many forms', async fx => {
   await assert.rejects(sums([{ type: 'Point', coordinates: [1, 2] }]), /a Point has no area/);
   await assert.rejects(sums([{ type: 'Polygon', coordinates: [[[0, 0], [1, 'x'], [1, 1], [0, 0]]] }]), /nonfinite coordinate/);
   await assert.rejects(sums(fx.at('zones.gpkg')), /cannot read zones/);
+});
+
+/** A shapefile with one ring for each zone. */
+function toShapefile(rings) {
+  const records = rings.map((ring, i) => {
+    const record = Buffer.alloc(56 + 16 * ring.length);
+    record.writeInt32BE(i + 1, 0);
+    record.writeInt32BE((record.length - 8) / 2, 4);
+    record.writeInt32LE(5, 8);
+    // Between them is a box around the zone, which nobody needs.
+    record.writeInt32LE(1, 44);
+    record.writeInt32LE(ring.length, 48);
+    ring.flat().forEach((value, k) => record.writeDoubleLE(value, 56 + 8 * k));
+    return record;
+  });
+  const header = Buffer.alloc(100);
+  header.writeInt32BE(9994, 0);
+  header.writeInt32LE(1000, 28);
+  header.writeInt32LE(5, 32);
+  return Buffer.concat([header, ...records]);
+}
+
+/** A ZIP file with these files. */
+function toZip(files) {
+  let size = 0;
+  const members = Object.entries(files).map(([name, content]) => {
+    const packed = deflateRawSync(content), common = Buffer.alloc(26), end = Buffer.alloc(14);
+    common.writeUInt16LE(20, 0);
+    common.writeUInt16LE(8, 4);
+    // The same checksum is at the end of a gzip file.
+    gzipSync(content).subarray(-8, -4).copy(common, 10);
+    common.writeUInt32LE(packed.length, 14);
+    common.writeUInt32LE(content.length, 18);
+    common.writeUInt16LE(name.length, 22);
+    end.writeUInt32LE(size, 10);
+    const parts = [Buffer.from('PK\x03\x04'), common, Buffer.from(name), packed];
+    const entry = [Buffer.from('PK\x01\x02'), Buffer.from([20, 0]), common, end, Buffer.from(name)];
+    size += Buffer.concat(parts).length;
+    return { parts, entry: Buffer.concat(entry) };
+  });
+  const list = Buffer.concat(members.map(member => member.entry)), end = Buffer.alloc(18);
+  end.writeUInt16LE(members.length, 4);
+  end.writeUInt16LE(members.length, 6);
+  end.writeUInt32LE(list.length, 8);
+  end.writeUInt32LE(size, 12);
+  return Buffer.concat([...members.flatMap(member => member.parts), list, Buffer.from('PK\x05\x06'), end]);
+}
+
+withFixture('zones can be in the files of other programs', async fx => {
+  const rings = fx.zonesFc.features.map(feature => feature.geometry.coordinates[0]);
+  const options = { crs: CRS, output: 'columns' };
+  const sums = async (name, more) => [...(await zonalStats(fx.at(name), fx.valTif, 'sum', { ...options, ...more })).columns.sum];
+  const expected = [...(await zonalStats(fx.zonesFc, fx.valTif, 'sum', options)).columns.sum];
+  fs.writeFileSync(fx.at('zones.shp'), toShapefile(rings));
+  assert.deepEqual(await sums('zones.shp'), expected);
+  const { features } = await zonalStats(fx.at('zones.shp'), fx.valTif, 'sum', { ...options, output: 'geojson' });
+  assert.deepEqual(features.map(feature => feature.properties.sum), expected);
+  assert.deepEqual(new Set(features[0].geometry.coordinates[0].map(String)), new Set(rings[0].map(String)));
+
+  const files = { 'data/zones.shp': toShapefile(rings), 'data/one.shp': toShapefile(rings.slice(1, 2)), 'notes.txt': Buffer.from('a') };
+  fs.writeFileSync(fx.at('zones.zip'), toZip(files));
+  assert.deepEqual(await sums('zones.zip', { layer: 'zones' }), expected);
+  assert.deepEqual(await sums('zones.zip', { layer: 'one' }), expected.slice(1, 2));
+  assert.deepEqual(fx.warnings, []);
+  assert.deepEqual(await sums('zones.zip'), expected);
+  await new Promise(setImmediate);
+  assert.deepEqual(fx.warnings.splice(0), ['the zones are those of the first layer, zones. `layer` can choose another one: one']);
+  await assert.rejects(sums('zones.zip', { layer: 'two' }), /there is no layer two; there are zones, one/);
+  await assert.rejects(zonalStats(fx.zonesFc, fx.valTif, 'sum', { layer: 'one' }), /layer needs the path of a file with zones/);
+
+  fs.writeFileSync(fx.at('zones.geojson.gz'), gzipSync(JSON.stringify(fx.zonesFc)));
+  assert.deepEqual(await sums('zones.geojson.gz'), expected);
 });
 
 withFixture('zones are only moved to another CRS if that is asked for', async fx => {

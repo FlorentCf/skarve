@@ -1,11 +1,20 @@
 //! Zones in files: their outlines, their properties, and which CRS the files name.
+mod dbf;
+mod encodings;
+mod flatgeobuf;
 mod geojson;
+mod geopackage;
+mod input;
 #[cfg(feature = "gdal")]
 mod ogr;
 pub(crate) mod request;
+mod rings;
+mod shapefile;
+mod sqlite;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod wkb;
+mod zip;
 
 use crate::{
     http::{Server, Task, Whole},
@@ -21,11 +30,14 @@ use crate::{
     },
 };
 use anyhow::{Context, Error, Result, bail, ensure};
+use flate2::read::MultiGzDecoder;
+use input::{Input, Place};
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{
     collections::HashSet,
-    fs::File,
-    io::{self, Read},
+    fmt,
+    io::{self, Read, Write},
     path::Path,
     sync::{Mutex, atomic::AtomicBool},
 };
@@ -61,9 +73,6 @@ impl Include {
     }
 }
 
-/// Values of a property, in JSON. `None` if a zone does not have it.
-pub(crate) type Values = Vec<Option<Box<RawValue>>>;
-
 /// `None` for `null`.
 pub(crate) fn unless_null(text: &RawValue) -> Option<&RawValue> {
     (text.get() != "null").then_some(text)
@@ -77,82 +86,122 @@ pub(crate) struct Features {
     pub crs: Option<String>,
     /// CRS that is meant if the file names none.
     pub implied_crs: Option<&'static str>,
-    pub columns: Vec<(String, Values)>,
+    pub columns: Vec<(String, JsonColumn)>,
+    /// The names of columns with dates or times, which look like any text in JSON.
+    pub times: Vec<(String, Time)>,
+    /// What the caller should know.
+    pub warnings: Vec<String>,
 }
 
-/// Outlines of zones as WKB or GeoJSON. One with a fault stays as it is in the file, so that
-/// whoever measures it can say what is wrong.
+/// What a column has, if these are not numbers or texts.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Time {
+    /// Such as `2024-02-03`.
+    Date,
+    /// Such as `2024-02-03T04:05:06.789Z`.
+    DateTime,
+}
+
+impl Features {
+    /// Put together what several threads have read. Every part has these columns.
+    fn from_parts(names: Vec<String>, parts: Vec<Part>) -> Self {
+        let mut columns: Vec<Vec<Piece>> = names.iter().map(|_| Vec::new()).collect();
+        let mut outlines = Vec::with_capacity(parts.len());
+        for part in parts {
+            outlines.push(part.outlines);
+            for (column, piece) in columns.iter_mut().zip(part.columns) {
+                column.push(piece);
+            }
+        }
+        let columns = columns
+            .into_iter()
+            .map(|pieces| JsonColumn(Items::new(pieces)));
+        Self {
+            outlines: Outlines(Items::new(outlines)),
+            columns: names.into_iter().zip(columns).collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Some zones that follow each other.
+struct Part {
+    outlines: Piece,
+    /// The properties as JSON.
+    columns: Vec<Piece>,
+}
+
+impl Part {
+    fn new(columns: usize) -> Self {
+        Self {
+            outlines: Piece::default(),
+            columns: (0..columns).map(|_| Piece::default()).collect(),
+        }
+    }
+}
+
+/// Some bytes for each zone. If there are none, something is missing.
 #[derive(Debug, Default)]
-pub(crate) struct Outlines {
-    /// Each has the same number of zones, but the last can have fewer.
+struct Items {
     pieces: Vec<Piece>,
+    /// Number of the first item of each piece.
+    firsts: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
 struct Piece {
     bytes: Vec<u8>,
-    /// Where each outline ends. One without bytes is missing.
+    /// Where each item ends.
     ends: Vec<usize>,
 }
 
-impl Outlines {
-    /// Take GeoJSON geometries, either as they are or as WKB, which is shorter.
-    pub fn from_texts(
-        texts: &[Option<&RawValue>],
-        are_kept: bool,
-        threads: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Self> {
-        let read = |i: usize| {
-            let mut piece = Piece::default();
-            let mut shape = Shape::default();
-            for text in &texts[i * PIECE..texts.len().min((i + 1) * PIECE)] {
-                match text {
-                    Some(text) if are_kept || shape.read_text(text, cancel).is_err() => {
-                        piece.bytes.extend(text.get().as_bytes());
-                    }
-                    Some(_) => shape.write_wkb(&mut piece.bytes),
-                    None => {}
-                }
-                check_cancel(cancel)?;
-                piece.ends.push(piece.bytes.len());
-            }
-            Ok(piece)
-        };
-        let count = texts.len().div_ceil(PIECE);
-        let pieces = parallel::map_indexed(threads, count, cancel, read)?;
-        Ok(Self { pieces })
-    }
-
-    /// Add an outline, given a function that writes it. It is missing if that writes nothing.
-    pub fn push(&mut self, write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<()> {
-        if self
-            .pieces
-            .last()
-            .is_none_or(|last| last.ends.len() == PIECE)
-        {
-            self.pieces.push(Piece::default());
-        }
-        let last = self.pieces.last_mut().context("there is a piece")?;
-        write(&mut last.bytes)?;
-        last.ends.push(last.bytes.len());
+impl Piece {
+    /// Add an item, given a function that writes it. It is missing if that writes nothing.
+    fn push(&mut self, write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<()> {
+        write(&mut self.bytes)?;
+        self.ends.push(self.bytes.len());
         Ok(())
     }
 
-    fn bytes(&self, index: usize) -> &[u8] {
-        let (piece, at) = (&self.pieces[index / PIECE], index % PIECE);
+    fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        let mut start = 0;
+        self.ends.iter().map(move |end| {
+            let item = &self.bytes[start..*end];
+            start = *end;
+            item
+        })
+    }
+}
+
+impl Items {
+    fn new(mut pieces: Vec<Piece>) -> Self {
+        pieces.retain(|piece| !piece.ends.is_empty());
+        let mut count = 0;
+        let mut first = |piece: &Piece| {
+            count += piece.ends.len();
+            count - piece.ends.len()
+        };
+        Self {
+            firsts: pieces.iter().map(&mut first).collect(),
+            pieces,
+        }
+    }
+
+    fn len(&self) -> usize {
+        let last = self.pieces.last().zip(self.firsts.last());
+        last.map_or(0, |(piece, first)| first + piece.ends.len())
+    }
+
+    fn get(&self, index: usize) -> &[u8] {
+        let piece = self.firsts.partition_point(|first| *first <= index) - 1;
+        let (piece, at) = (&self.pieces[piece], index - self.firsts[piece]);
         let start = at.checked_sub(1).map_or(0, |before| piece.ends[before]);
         &piece.bytes[start..piece.ends[at]]
     }
 
-    /// An outline as GeoJSON, if they are kept as that and it is not missing.
-    pub fn text(&self, index: usize) -> Option<&str> {
-        let text = std::str::from_utf8(self.bytes(index)).ok()?;
-        text.starts_with('{').then_some(text)
-    }
-
-    /// The bytes of all outlines, and where the first begins and each of them ends.
-    pub fn joined(mut self) -> (Vec<u8>, Vec<i64>) {
+    /// The bytes of all items, and where the first begins and each of them ends.
+    fn joined(mut self) -> (Vec<u8>, Vec<i64>) {
         let mut ends = Vec::with_capacity(self.len() + 1);
         ends.push(0);
         let mut before = 0;
@@ -171,15 +220,110 @@ impl Outlines {
     }
 }
 
+/// A property of all zones, as JSON.
+#[derive(Debug, Default)]
+pub struct JsonColumn(Items);
+
+impl JsonColumn {
+    /// Number of zones.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no zones.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The value of a zone as JSON, or `None` if it is missing. Panics if there is no such zone.
+    pub fn get(&self, zone: usize) -> Option<&str> {
+        as_text(self.0.get(zone))
+    }
+
+    /// The values of all zones.
+    pub fn iter(&self) -> impl Iterator<Item = Option<&str>> {
+        self.0.pieces.iter().flat_map(Piece::iter).map(as_text)
+    }
+}
+
+/// `None` if there is nothing in it.
+fn as_text(bytes: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(bytes).expect("JSON is text");
+    (!text.is_empty()).then_some(text)
+}
+
+/// Write a value as JSON.
+fn write_json(value: impl Serialize, out: &mut Vec<u8>) -> Result<()> {
+    Ok(serde_json::to_writer(out, &value)?)
+}
+
+/// Write a value that should be JSON already. It becomes a text if it is not.
+fn copy_json(value: &str, out: &mut Vec<u8>) -> Result<()> {
+    let Ok(value) = serde_json::from_str::<&RawValue>(value) else {
+        return write_json(value, out);
+    };
+    out.extend(unless_null(value).map_or("", RawValue::get).as_bytes());
+    Ok(())
+}
+
+/// Write bytes as a text with two characters for each of them.
+fn write_hex(bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    out.push(b'"');
+    for byte in bytes {
+        write!(out, "{byte:02X}")?;
+    }
+    out.push(b'"');
+    Ok(())
+}
+
+/// Outlines of zones as WKB or GeoJSON. One with a fault stays as it is in the file, so that
+/// whoever measures it can say what is wrong.
+#[derive(Debug, Default)]
+pub(crate) struct Outlines(Items);
+
+impl Outlines {
+    /// Take GeoJSON geometries, and give them the form that is measured fastest.
+    pub fn from_texts(
+        texts: &[Option<&RawValue>],
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        let read = |i: usize| {
+            let mut piece = Piece::default();
+            let mut shape = Shape::default();
+            for text in &texts[i * PIECE..texts.len().min((i + 1) * PIECE)] {
+                piece.push(|out| match text {
+                    Some(text) => Form::Short.convert(text, &mut shape, out, cancel),
+                    None => Ok(()),
+                })?;
+            }
+            Ok(piece)
+        };
+        let count = texts.len().div_ceil(PIECE);
+        let pieces = parallel::map_indexed(threads, count, cancel, read)?;
+        Ok(Self(Items::new(pieces)))
+    }
+
+    /// An outline as GeoJSON, if they are kept as that and it is not missing.
+    pub fn text(&self, index: usize) -> Option<&str> {
+        let text = std::str::from_utf8(self.0.get(index)).ok()?;
+        text.starts_with('{').then_some(text)
+    }
+
+    /// The bytes of all outlines, and where the first begins and each of them ends.
+    pub fn joined(self) -> (Vec<u8>, Vec<i64>) {
+        self.0.joined()
+    }
+}
+
 impl Zones for Outlines {
     fn len(&self) -> usize {
-        let last = self.pieces.last().map_or(0, |piece| piece.ends.len());
-        self.pieces.len().saturating_sub(1) * PIECE + last
+        self.0.len()
     }
 
     fn read(&self, index: usize, shape: &mut Shape, cancel: &AtomicBool) -> Result<bool> {
         shape.clear();
-        let bytes = self.bytes(index);
+        let bytes = self.0.get(index);
         if bytes.is_empty() {
             return Ok(false);
         }
@@ -189,14 +333,72 @@ impl Zones for Outlines {
 }
 
 /// What to read from a file.
+#[derive(Clone, Copy)]
 pub(crate) struct Wanted<'a> {
     pub path: &'a str,
     /// Layer of the file, for the formats that have several.
     pub layer: Option<&'a str>,
     pub include: &'a Include,
-    /// Whether to keep the outlines as GeoJSON with everything that the file has, and not in the
-    /// form that is measured fastest.
-    pub geometries: bool,
+    pub form: Form,
+}
+
+/// What becomes of the outlines.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Form {
+    /// WKB, which may lack what does not change the area, such as heights. It is measured fastest.
+    #[default]
+    Short,
+    /// WKB with everything that the file has.
+    Wkb,
+    /// GeoJSON with everything that the file has.
+    GeoJson,
+}
+
+impl Form {
+    /// Write an outline in this form, given a function that writes WKB and is told whether to write
+    /// the heights, too.
+    fn write(
+        self,
+        out: &mut Vec<u8>,
+        write: impl FnOnce(bool, &mut Vec<u8>) -> Result<()>,
+    ) -> Result<()> {
+        if self != Self::GeoJson {
+            return write(self == Self::Wkb, out);
+        }
+        let mut bytes = Vec::new();
+        write(true, &mut bytes)?;
+        match bytes.is_empty() {
+            true => Ok(()),
+            false => wkb::to_geojson(&bytes, out),
+        }
+    }
+
+    /// Write a GeoJSON geometry in this form. One with a fault stays as it is. The `shape` is only
+    /// here so that its memory can be used again.
+    fn convert(
+        self,
+        text: &RawValue,
+        shape: &mut Shape,
+        out: &mut Vec<u8>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let start = out.len();
+        let is_done = match self {
+            Self::Short => shape
+                .read_text(text, cancel)
+                .map(|()| shape.write_wkb(out))
+                .is_ok(),
+            Self::Wkb => wkb::from_geojson(text, out).is_ok(),
+            Self::GeoJson => false,
+        };
+        check_cancel(cancel)?;
+        if !is_done {
+            out.truncate(start);
+            out.extend(text.get().as_bytes());
+        }
+        Ok(())
+    }
 }
 
 /// Read a file with zones, which can also be on a server. The path `-` stands for GeoJSON from the
@@ -217,71 +419,147 @@ pub(crate) fn read(wanted: &Wanted<'_>, threads: usize, cancel: &AtomicBool) -> 
         .with_context(|| format!("cannot read zones from {shown}"))
 }
 
+/// Read a file in the format that belongs to a suffix.
 fn read_as(
     suffix: &str,
     wanted: &Wanted<'_>,
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Features> {
-    let is_geojson = matches!(
-        suffix,
-        "geojson" | "json" | "geojsonl" | "geojsons" | "ndjson" | "jsonl"
-    );
-    if is_geojson || wanted.path == "-" {
-        ensure!(
-            wanted.layer.is_none(),
-            refusal("GeoJSON has no layers, so `layer` cannot choose one")
-        );
-        let text = String::from_utf8(read_bytes(wanted.path, cancel)?);
-        let text = text.ok().context("it is not text in UTF-8")?;
-        return geojson::read(&text, wanted, threads, cancel);
+    if wanted.path == "-" {
+        let bytes = read_whole(&mut io::stdin().lock())?;
+        return read_input("geojson", Input::Bytes(bytes), wanted, threads, cancel);
     }
-    if suffix == "wkb" {
-        check_columns(
-            &wanted.include.names(|| Ok(Vec::new()))?,
-            |_| false,
-            Vec::new,
-        )?;
-        let bytes = read_bytes(wanted.path, cancel)?;
-        let mut outlines = Outlines::default();
-        outlines.push(|out| match wanted.geometries {
-            true => wkb::to_geojson(&bytes, out),
-            false => Ok(out.extend(&bytes)),
-        })?;
-        return Ok(Features {
-            outlines,
-            ..Features::default()
-        });
-    }
+    let path = path_of(wanted.path);
+    let found = if path.starts_with("/vsi") {
+        Err(unsupported("only GDAL can read paths that begin with /vsi"))
+    } else {
+        let place = match is_url(wanted.path) {
+            true => Place::Server(wanted.path),
+            false => Place::Folder(path.into()),
+        };
+        read_place(suffix, &place, wanted, threads, cancel)
+    };
     #[cfg(feature = "gdal")]
-    return ogr::read(wanted, cancel);
-    #[cfg(not(feature = "gdal"))]
-    bail!(
-        "without GDAL, only GeoJSON (.geojson, .json, .geojsonl) and WKB (.wkb) can be read. Others \
-         can be converted, for example with `ogr2ogr zones.geojson zones.{suffix}`"
-    )
+    if (found.as_ref()).is_err_and(|error| error.is::<Unsupported>()) {
+        return ogr::read(suffix, wanted, cancel);
+    }
+    found
 }
 
-fn read_bytes(path: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    if is_url(path) {
-        return download(path, cancel);
+fn read_place(
+    suffix: &str,
+    place: &Place<'_>,
+    wanted: &Wanted<'_>,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Features> {
+    match suffix {
+        "geojson" | "json" | "geojsonl" | "geojsons" | "ndjson" | "jsonl" | "wkb" | "fgb"
+        | "zip" | "shz" | "gz" => {
+            let inner = place.stem();
+            let inner = Path::new(&inner).extension().unwrap_or_default();
+            let input = place.open(cancel)?;
+            let suffix = match suffix {
+                "gz" => &inner.to_string_lossy().to_ascii_lowercase(),
+                _ => return read_input(suffix, input, wanted, threads, cancel),
+            };
+            let packed = input.into_bytes()?;
+            let most = zip::FREE_BYTES.max(zip::MOST_GROWTH * packed.len() as u64);
+            let mut bytes = Vec::new();
+            let mut unpacked = MultiGzDecoder::new(&packed[..]).take(most + 1);
+            unpacked.read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() as u64 <= most,
+                "it has more than {most} bytes, which is too many for the {} that they are packed in",
+                packed.len()
+            );
+            read_input(suffix, Input::Bytes(bytes), wanted, threads, cancel)
+        }
+        "shp" => shapefile::read(place, wanted, threads, cancel),
+        "gpkg" => geopackage::read(place, wanted, threads, cancel),
+        other => bail!(unknown(other)),
     }
-    let mut bytes = Vec::new();
-    let mut read = |input: &mut dyn Read| input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes);
-    match path {
-        "-" => read(&mut io::stdin().lock())?,
-        _ => read(&mut File::open(path)?)?,
-    };
+}
+
+/// Read a file that has everything in it.
+fn read_input(
+    suffix: &str,
+    input: Input,
+    wanted: &Wanted<'_>,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Features> {
+    match suffix {
+        "fgb" => return flatgeobuf::read(&input, wanted, threads, cancel),
+        "zip" | "shz" => return zip::read(input, wanted, threads, cancel),
+        "wkb" => {
+            check_layer(wanted.layer, &[])?;
+            let names = wanted.include.names(|| Ok(Vec::new()))?;
+            check_columns(&names, |_| false, Vec::new)?;
+            let bytes = input.into_bytes()?;
+            let mut part = Part::new(0);
+            let copy = |_, out: &mut Vec<u8>| Ok(out.extend(&bytes));
+            part.outlines.push(|out| wanted.form.write(out, copy))?;
+            return Ok(Features::from_parts(Vec::new(), vec![part]));
+        }
+        "geojson" | "json" | "geojsonl" | "geojsons" | "ndjson" | "jsonl" => {}
+        other => bail!(unknown(other)),
+    }
     ensure!(
-        bytes.len() as u64 <= MAX_FILE_BYTES,
+        wanted.layer.is_none(),
+        refusal("GeoJSON has no layers, so `layer` cannot choose one")
+    );
+    check_size(input.len())?;
+    let text = String::from_utf8(input.into_bytes()?);
+    let text = text.ok().context("it is not text in UTF-8")?;
+    geojson::read(&text, wanted, threads, cancel)
+}
+
+fn unknown(suffix: &str) -> Error {
+    let example = if suffix.is_empty() { "tab" } else { suffix };
+    unsupported(format!(
+        "without GDAL, only GeoJSON (.geojson, .json, .geojsonl), GeoPackage (.gpkg), shapefiles \
+         (.shp), FlatGeobuf (.fgb) and WKB (.wkb) can be read, also in a ZIP file. Others can be \
+         converted, for example with `ogr2ogr zones.gpkg zones.{example}`"
+    ))
+}
+
+fn check_size(bytes: u64) -> Result<()> {
+    ensure!(
+        bytes <= MAX_FILE_BYTES,
         "it is larger than {} GiB; split it",
         MAX_FILE_BYTES >> 30
     );
+    Ok(())
+}
+
+fn read_whole(input: &mut dyn Read) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    check_size(bytes.len() as u64)?;
     Ok(bytes)
 }
 
 /// Get a whole file from a server.
 fn download(address: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    match ask(address, cancel)? {
+        Whole::File(bytes, _) => Ok(bytes),
+        Whole::Missing => bail!("the server has no such file"),
+        Whole::Hidden(status) => bail!("the server does not allow this (HTTP {status})"),
+    }
+}
+
+/// The same, or `None` if the server does not have the file. Some do not allow to read files that
+/// do not exist.
+fn unless_missing(address: &str, cancel: &AtomicBool) -> Result<Option<Vec<u8>>> {
+    Ok(match ask(address, cancel)? {
+        Whole::File(bytes, _) => Some(bytes),
+        Whole::Missing | Whole::Hidden(_) => None,
+    })
+}
+
+fn ask(address: &str, cancel: &AtomicBool) -> Result<Whole> {
     let options = HttpOptions {
         // Whoever writes such an address wants a connection that is not encrypted.
         allow_http: address.starts_with("http://"),
@@ -297,16 +575,60 @@ fn download(address: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
         stops: &[cancel],
     };
     let most = usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX);
-    match server.whole(&server.address(address)?, most, &task)? {
-        Whole::File(bytes, _) => Ok(bytes),
-        Whole::Missing => bail!("the server has no such file"),
-        Whole::Hidden(status) => bail!("the server does not allow this (HTTP {status})"),
-    }
+    server.whole(&server.address(address)?, most, &task)
 }
 
 /// The error of a call that asks for something that the file does not have.
 fn refusal(why: impl Into<String>) -> Error {
     Refused(Error::msg(why.into())).into()
+}
+
+/// Why a file cannot be read here, although other programs such as GDAL may be able to.
+#[derive(Debug)]
+pub(crate) struct Unsupported(String);
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
+fn unsupported(why: impl Into<String>) -> Error {
+    Unsupported(why.into()).into()
+}
+
+/// The number of a layer, whose name can also be in other small or capital letters.
+fn find_layer(name: &str, layers: &[String]) -> Option<usize> {
+    let exactly = layers.iter().position(|layer| layer == name);
+    exactly.or_else(|| {
+        layers
+            .iter()
+            .position(|layer| layer.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Fails if a layer was asked for that a file does not have.
+fn check_layer(wanted: Option<&str>, layers: &[String]) -> Result<usize> {
+    let Some(name) = wanted else {
+        return Ok(0);
+    };
+    find_layer(name, layers).ok_or_else(|| {
+        refusal(match layers {
+            [] => "files of this format have no layers, so `layer` cannot choose one".into(),
+            _ => format!("there is no layer {name}; there are {}", layers.join(", ")),
+        })
+    })
+}
+
+/// A warning for whoever did not choose one of several layers.
+fn other_layers(layers: &[String]) -> String {
+    format!(
+        "the zones are those of the first layer, {}. `layer` can choose another one: {}",
+        layers[0],
+        layers[1..].join(", ")
+    )
 }
 
 /// Fails if no zone has a property that was asked for.

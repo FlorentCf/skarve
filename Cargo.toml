@@ -56,6 +56,7 @@ libc = "=0.2.189"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots", "socks"] }
 sha2 = "0.10"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+encoding_rs = "0.8.44"
 rayon = "=1.12.0"
 weezl = "=0.2.1"
 ruzstd = "=0.9.1"

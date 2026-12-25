@@ -82,6 +82,12 @@ impl Survey {
         let found = self.found.iter();
         found.filter(|zone| zone.state == Placed::Ready).count()
     }
+
+    /// Number of zones that are missing, or have no corners.
+    pub fn empty(&self) -> usize {
+        let found = self.found.iter();
+        found.filter(|zone| zone.state == Placed::Empty).count()
+    }
 }
 
 /// Many shapes in one.

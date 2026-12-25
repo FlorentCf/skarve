@@ -609,6 +609,9 @@ fn zones_can_be_in_any_vector_format() {
     let mut dataset = driver
         .create_vector_only(folder.path("zones.gpkg"))
         .unwrap();
+    // GDAL reads this one, and the engine itself the other.
+    let driver = DriverManager::get_driver_by_name("MapInfo File").unwrap();
+    let mut other = driver.create_vector_only(folder.path("zones.tab")).unwrap();
     let crs = SpatialRef::from_epsg(32631).unwrap();
     for name in ["areas", "others"] {
         let layer = dataset.create_layer(LayerOptions {
@@ -652,6 +655,30 @@ fn zones_can_be_in_any_vector_format() {
             feature.create(&layer).unwrap();
         }
     }
+    {
+        let layer = other.create_layer(LayerOptions {
+            name: "zones",
+            srs: Some(&crs),
+            ty: gdal_sys::OGRwkbGeometryType::wkbUnknown,
+            options: Some(&["BOUNDS=0,0,1000000,10000000"]),
+        });
+        let layer = layer.unwrap();
+        layer
+            .create_defn_fields(&[
+                ("name", OGRFieldType::OFTString),
+                ("day", OGRFieldType::OFTDate),
+            ])
+            .unwrap();
+        let mut feature = gdal::vector::Feature::new(layer.defn()).unwrap();
+        let zone = rect(500_000.0, 5_999_960.0, 500_040.0, 6_000_000.0).to_string();
+        feature
+            .set_geometry(Geometry::from_geojson(&zone).unwrap())
+            .unwrap();
+        feature.set_field_string(0, "a").unwrap();
+        feature.set_field_string(1, "2024-02-29").unwrap();
+        feature.create(&layer).unwrap();
+    }
+    other.close().unwrap();
     dataset.close().unwrap();
     let args = [
         "zonal-stats",
@@ -667,9 +694,15 @@ fn zones_can_be_in_any_vector_format() {
         let names = "name,number,large,real,day,time,max".to_owned();
         [names, format!("{name},{values}"), ",,,,,,".to_owned()]
     };
-    assert_eq!(folder.lines(&args), expected("areas"));
+    let (result, warning) = folder.run(&args);
+    assert_eq!(result.lines().collect::<Vec<_>>(), expected("areas"));
+    let first =
+        "the zones are those of the first layer, areas. `layer` can choose another one: others";
+    assert_eq!(warning, format!("Warning: {first}\n"));
     let other = [&args[..], &["--layer", "others"]].concat();
     assert_eq!(folder.lines(&other), expected("others"));
+    let other = [&["zonal-stats", "zones.tab"], &args[2..]].concat();
+    assert_eq!(folder.lines(&other), ["name,day,max", "a,2024-02-29,34"]);
     let error = folder.error(&[&args[..], &["--layer", "more"]].concat());
     assert!(
         error.contains("there is no layer more; there are areas, others"),
@@ -679,8 +712,8 @@ fn zones_can_be_in_any_vector_format() {
         "zonal-stats",
         "zones.gpkg",
         "values.tif",
-        "--stats",
-        "max",
+        "--stats=max",
+        "--layer=areas",
         "--include",
     ];
     assert_eq!(
@@ -693,7 +726,7 @@ fn zones_can_be_in_any_vector_format() {
         "{error}"
     );
     let result = folder
-        .lines(&[&args[..5], &["--format", "geojson"]].concat())
+        .lines(&[&some[..5], &["--format", "geojson"]].concat())
         .concat();
     let result: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["crs"], collection(Some(32631))["crs"]);

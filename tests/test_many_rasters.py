@@ -247,7 +247,7 @@ def test_results_can_be_written_to_files(pixels, zones, tmp_path):
     assert "\r" not in text
     rows = list(csv.reader(text.splitlines(keepends=True)))
     assert rows[0] == ["name", "number", "time", "count", "mean"]
-    assert rows[1][:3] == ["", "0", "2024-02-29T01:02:03+00:00"]
+    assert rows[1][:3] == ["", "0", "2024-02-29T01:02:03Z"]
     assert rows[2][0] == 'a "b", c' and rows[3][0] == "é\nü"
     assert rows[-1][3:] == ["0.0", ""]
     means = [float(row[4] or "nan") for row in rows[1:]]

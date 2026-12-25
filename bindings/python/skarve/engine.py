@@ -510,7 +510,10 @@ class Engine:
         finally:
             self._guard.release()
         if not response["ok"]:
-            raise (RequestError if response["refused"] else EngineError)(response["error"])
+            error = (RequestError if response["refused"] else EngineError)(response["error"])
+            # Whether other programs may be able to read a file that the engine cannot.
+            error.is_unsupported = response["unsupported"]
+            raise error
         return response["result"]
 
     async def call_async(self, request, *, _binary=None):

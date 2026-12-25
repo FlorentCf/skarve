@@ -201,7 +201,7 @@ mod gdal_way {
     //! they are deleted. If that thread has ended, the memory belongs to something else by then.
     //! This is so in PROJ 9.4 and 9.9.
     use super::Result;
-    use crate::per_process::PerProcess;
+    use crate::{gdal_errors::Quiet, per_process::PerProcess};
     use anyhow::{Context, anyhow, bail};
     use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
     use std::{
@@ -284,7 +284,7 @@ mod gdal_way {
 
         fn work(&self, orders: Receiver<Order>) {
             // What is wrong with a CRS is part of the answer. GDAL would print it, too.
-            unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+            let _quiet = Quiet::new();
             // Making one can take 100 ms, and a copy takes 1 ms at most.
             let mut made: Vec<(Names, Option<Handle>)> = Vec::new();
             for order in orders {
@@ -379,17 +379,16 @@ mod gdal_way {
             let count = c_int::try_from(x.len()).expect("one chunk");
             let _shared = self.maker.share();
             // GDAL would print a line for each point that it cannot move.
+            let _quiet = Quiet::new();
             unsafe {
-                gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler));
                 gdal_sys::OCTTransform(
                     self.handle.0,
                     count,
                     x.as_mut_ptr(),
                     y.as_mut_ptr(),
                     null_mut(),
-                );
-                gdal_sys::CPLPopErrorHandler();
-            }
+                )
+            };
         }
     }
 

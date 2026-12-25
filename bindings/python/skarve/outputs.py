@@ -6,6 +6,7 @@ import ctypes
 import importlib
 import json
 import os
+from datetime import date, datetime
 from pathlib import Path
 
 from skarve import projection
@@ -89,6 +90,10 @@ class Output:
 
 
 def _plain(value):
+    if isinstance(value, datetime) and not value.microsecond % 1000 and not getattr(value, "nanosecond", 0):
+        # The same text as from the engine.
+        text = value.isoformat(timespec="milliseconds" if value.microsecond else "seconds")
+        return text.replace("+00:00", "Z")
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return value.item() if hasattr(value, "item") else str(value)
@@ -183,10 +188,20 @@ def _geojson(result, zones):
     return collection
 
 
+def _with_dates(values):
+    """The same values, but dates as in NumPy, because pandas does not take them for dates otherwise."""
+    if type(values) is not list or type(next((v for v in values if v is not None), None)) is not date:
+        return values
+    import numpy as np
+
+    has_others = any(type(value) is not date for value in values if value is not None)
+    return values if has_others else np.array(values, dtype="datetime64[ms]")
+
+
 def _numpy(result, zones):
     import numpy as np
 
-    columns = {name: np.asarray(values) for name, values in zones.columns.items()}
+    columns = {name: np.asarray(_with_dates(values)) for name, values in zones.columns.items()}
     return {**columns, **{name: np.array(values) for name, values in _statistics(result)}}
 
 
@@ -219,7 +234,7 @@ def _pandas(result, zones, module="pandas"):
 
     columns = {name: c.to_pandas() if hasattr(c, "to_pandas") else c for name, c in zones.columns.items()}
     # Without their own index, so that rows are not looked up in another order.
-    columns = {name: getattr(c, "array", c) for name, c in columns.items()}
+    columns = {name: _with_dates(getattr(c, "array", c)) for name, c in columns.items()}
     columns.update((name, np.array(values)) for name, values in _statistics(result))
     module = importlib.import_module(module)
     frame = getattr(module, "GeoDataFrame", None) or module.DataFrame
@@ -227,5 +242,9 @@ def _pandas(result, zones, module="pandas"):
 
 
 def _geopandas(result, zones):
+    import numpy as np
+
     crs = None if zones.crs is None else projection.known(zones.crs)
-    return _pandas(result, zones, "geopandas").set_geometry(list(zones.to_shapely()), crs=crs)
+    # Without their own index, as above.
+    geometries = np.asarray(zones.to_shapely(), dtype=object)
+    return _pandas(result, zones, "geopandas").set_geometry(geometries, crs=crs)

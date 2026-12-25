@@ -1,9 +1,9 @@
 //! Zones of a file for the bindings, which ask for them in JSON.
-use super::{Include, Outlines, Values, Wanted, read};
+use super::{Features, Form, Include, Outlines, Wanted, read, write_json};
 use crate::{parallel, zonal::Zones};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
-use std::sync::atomic::AtomicBool;
+use serde::Deserialize;
+use std::{io::Write, sync::atomic::AtomicBool};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +14,7 @@ struct Request {
     #[serde(default)]
     include: Option<Requested>,
     #[serde(default)]
-    geometries: bool,
+    geometries: Form,
     #[serde(default)]
     threads: Option<usize>,
 }
@@ -37,21 +37,37 @@ impl From<Option<Requested>> for Include {
     }
 }
 
-/// What is known about the zones besides their outlines.
-#[derive(Serialize)]
-struct Answer<'a> {
-    rows: usize,
-    /// CRS that the file names.
-    crs: Option<&'a str>,
-    /// CRS that is meant if it names none.
-    implied_crs: Option<&'a str>,
-    columns: Vec<Column<'a>>,
-}
-
-#[derive(Serialize)]
-struct Column<'a> {
-    name: &'a str,
-    values: &'a Values,
+/// What is known about the zones besides their outlines, as JSON.
+fn describe(zones: &Features) -> Result<String> {
+    let mut out = Vec::new();
+    write!(out, "{{\"rows\":{},\"crs\":", zones.outlines.len())?;
+    write_json(&zones.crs, &mut out)?;
+    out.extend(b",\"implied_crs\":");
+    write_json(zones.implied_crs, &mut out)?;
+    out.extend(b",\"warnings\":");
+    write_json(&zones.warnings, &mut out)?;
+    out.extend(b",\"columns\":[");
+    for (i, (name, values)) in zones.columns.iter().enumerate() {
+        out.extend(if i > 0 {
+            &b",{\"name\":"[..]
+        } else {
+            b"{\"name\":"
+        });
+        write_json(name, &mut out)?;
+        if let Some((_, kind)) = zones.times.iter().find(|(other, _)| other == name) {
+            out.extend(b",\"kind\":");
+            write_json(kind, &mut out)?;
+        }
+        out.extend(b",\"values\":[");
+        for (i, value) in values.iter().enumerate() {
+            out.extend(if i > 0 { &b","[..] } else { b"" });
+            // They are JSON already.
+            out.extend(value.unwrap_or("null").as_bytes());
+        }
+        out.extend(b"]}");
+    }
+    out.extend(b"]}");
+    Ok(String::from_utf8(out)?)
 }
 
 /// Read the zones of a file. Returns the answer as JSON, and the outlines.
@@ -65,18 +81,9 @@ pub(crate) fn run(request: &str, cancel: &AtomicBool) -> Result<(String, Outline
         path: &request.path,
         layer: request.layer.as_deref(),
         include: &request.include.into(),
-        geometries: request.geometries,
+        form: request.geometries,
     };
     let threads = parallel::effective_threads(request.threads);
     let found = read(&wanted, threads, cancel)?;
-    let columns = found.columns.iter();
-    let answer = Answer {
-        rows: found.outlines.len(),
-        crs: found.crs.as_deref(),
-        implied_crs: found.implied_crs,
-        columns: columns
-            .map(|(name, values)| Column { name, values })
-            .collect(),
-    };
-    Ok((serde_json::to_string(&answer)?, found.outlines))
+    Ok((describe(&found)?, found.outlines))
 }

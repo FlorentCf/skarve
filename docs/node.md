@@ -14,9 +14,10 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
 It does the same as [`zonal_stats` in Python](zonal-stats.md), with the same statistics, checks and
 messages. The work is done by native threads, and does not block the event loop.
 
-- **Zones** are the path or URL of a GeoJSON file, or of one with a feature in each line (`.geojsonl`,
-  `.ndjson`, `.jsonl`), GeoJSON objects, WKB in a `Uint8Array`, or a list of these. Files are read by the
-  engine, so they can be large.
+- **Zones** are the path or URL of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, also
+  [in a ZIP file](zonal-stats.md#files-with-zones), GeoJSON objects, WKB in a `Uint8Array`, or a list of
+  these. Files are read by the engine, so they can be large. Builds with GDAL also read all other vector
+  formats of GDAL.
 - **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files,
   [source specifications](sources-and-caching.md), a `Source` that is open, or
   [typed arrays](#rasters-in-typed-arrays). As in Python, a pattern such as `'tiles/*.tif'` or
@@ -32,6 +33,7 @@ messages. The work is done by native threads, and does not block the event loop.
 | `reproject` | Allow to move the zones to the CRS of the raster |
 | `invalid` | For zones whose area is not clear: `'error'`, `'null'` or `'repair'` |
 | `include` | Properties of the zones to put before the statistics, or `true` for all |
+| `layer` | Layer of a file that has several, by default the first |
 | `output` | `'records'`, `'columns'` with a `Float64Array` for each statistic, `'geojson'`, or the path of a file that ends in `.csv`, `.json`, `.jsonl`, `.ndjson` or `.geojson` |
 | `threads` | All cores by default |
 | `signal` | An `AbortSignal` that cancels the query |

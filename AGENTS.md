@@ -72,8 +72,10 @@ Key files by task:
 - **Exact quantiles of large zones, for native tiles, batch `cleave`, and SKV**: `src/quantile_select.rs`
 - **Statistics of any number of zones**: `src/zonal.rs`, `src/zonal/`. `request.rs` reads the request of the bindings, `opening.rs` opens and names the rasters, `rasters.rs` brings those with the same pixels together
 - **The same as a call for users**: Python `bindings/python/skarve/zonal.py` with `zones.py`, `rasters.py`, `data_arrays.py` and `outputs.py`, Node `bindings/node/zonal.mjs`, Rust `src/zonal/files.rs`, command line `src/zonal_cli.rs`. All four must have the same names, checks and messages
-- **Zones in files (GeoJSON, WKB, with GDAL all vector formats) & tables as CSV, JSON and GeoJSON**: `src/features.rs`, `src/features/`, `src/zonal/table.rs`. `src/features/request.rs` reads them for the bindings, `bindings/python/skarve/zones.py` asks GeoPandas for the other formats
-- **CRS of a GeoTIFF, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
+- **Zones in files & tables as CSV, JSON and GeoJSON**: `src/features.rs` chooses the reader and puts together what its threads read. `src/features/request.rs` answers the bindings, `bindings/python/skarve/zones.py` asks GeoPandas for formats that only GDAL reads, `src/zonal/table.rs` writes tables
+- **One reader for each format**: in `src/features/`, `geojson.rs`, `geopackage.rs` on `sqlite.rs`, `shapefile.rs` with `dbf.rs`, `encodings.rs` and `rings.rs`, `flatgeobuf.rs`, and `ogr.rs` for what GDAL reads. `input.rs` and `zip.rs` find the files. A damaged file must be an error, and must never take much memory or time
+- **CRS of a GeoTIFF or a vector file, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
+- **No lines of GDAL on the standard error**: `src/gdal_errors.rs`
 - **What GDAL keeps about a TIFF file in tags or files next to it**: `src/gdal_metadata.rs`, `src/xml.rs`
 - **TIFF samples of 1 to 15 bits, 16-bit floats and 64-bit integers**: `src/packed_samples.rs`
 - **Decoded chunks that several tiles share**: `src/shared_chunks.rs`

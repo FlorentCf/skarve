@@ -1,7 +1,7 @@
 //! The whole way from files to statistics, for Rust and for the command line.
 use super::{Zones, request, table::ZonalTable};
 use crate::{
-    features::{Include, Wanted, read},
+    features::{Form, Include, Wanted, read},
     parallel,
     projection::{is_same, title},
     session::Session,
@@ -43,7 +43,8 @@ pub enum Weights {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ZonalStats {
-    /// File with the zones: GeoJSON, WKB, or with GDAL another vector format.
+    /// Path or URL of a file with the zones: GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB, also
+    /// in a ZIP file, or with GDAL another vector format.
     pub zones: String,
     /// Layer of this file. By default the first.
     pub layer: Option<String>,
@@ -112,7 +113,10 @@ impl ZonalStats {
             path: &self.zones,
             layer: self.layer.as_deref(),
             include: &self.include,
-            geometries: self.geometries,
+            form: match self.geometries {
+                true => Form::GeoJson,
+                false => Form::Short,
+            },
         };
         let zones = read(&wanted, parallel::effective_threads(self.threads), cancel)?;
         if let (Some(own), Some(named)) = (&self.crs, &zones.crs) {
@@ -187,8 +191,9 @@ impl ZonalStats {
         let of_raster = opened["rasters"][0]["grid"]["crs"]
             .as_str()
             .map(str::to_owned);
-        let warnings = opened["warnings"].as_array().into_iter().flatten();
-        let warnings = warnings.filter_map(|warning| warning.as_str().map(str::to_owned));
+        let of_rasters = opened["warnings"].as_array().into_iter().flatten();
+        let of_rasters = of_rasters.filter_map(|warning| warning.as_str().map(str::to_owned));
+        let warnings = zones.warnings.into_iter().chain(of_rasters);
         Ok(ZonalTable {
             rows: answer.zones,
             properties: zones.columns,

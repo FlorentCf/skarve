@@ -1,32 +1,39 @@
 use super::*;
 use crate::coverage::tests::Random;
 use serde_json::{Value, json};
-use std::io::Write;
+use std::{fs::File, io::Write};
 
 const CANCEL: AtomicBool = AtomicBool::new(false);
 
-fn features(text: &str, include: &Include) -> Result<Features> {
-    let read = |geometries| {
-        let wanted = Wanted {
-            path: "test",
-            layer: None,
-            include,
-            geometries,
-        };
-        geojson::read(text, &wanted, 2, &CANCEL)
+/// The zones in a text with GeoJSON.
+pub(crate) fn read_geojson(text: &str, include: &Include, form: Form) -> Result<Features> {
+    let wanted = Wanted {
+        path: "test",
+        layer: None,
+        include,
+        form,
     };
-    let found = read(false)?;
-    // The same outlines, as they are in the text.
-    let kept = read(true)?.outlines;
+    geojson::read(text, &wanted, 2, &CANCEL)
+}
+
+fn features(text: &str, include: &Include) -> Result<Features> {
+    let found = read_geojson(text, include, Form::Short)?;
+    // The same outlines, as they are in the text, and with everything that they have.
+    let kept = read_geojson(text, include, Form::GeoJson)?.outlines;
+    let whole = read_geojson(text, include, Form::Wkb)?.outlines;
     assert_eq!(kept.len(), found.outlines.len());
-    let [mut one, mut other] = [Shape::default(), Shape::default()];
+    assert_eq!(whole.len(), found.outlines.len());
+    let read = |outlines: &Outlines, i| {
+        let mut shape = Shape::default();
+        let is_there = outlines.read(i, &mut shape, &CANCEL);
+        (is_there.map_err(|e| e.to_string()), shape)
+    };
     for i in 0..kept.len() {
         let in_text = kept.text(i).is_none_or(|outline| text.contains(outline));
         assert!(in_text, "outline {i} has changed");
-        let as_text = kept.read(i, &mut one, &CANCEL).map_err(|e| e.to_string());
-        let as_wkb = found.outlines.read(i, &mut other, &CANCEL);
-        assert_eq!(as_text, as_wkb.map_err(|e| e.to_string()));
-        assert_eq!(one, other);
+        let shape = read(&found.outlines, i);
+        assert_eq!(read(&kept, i), shape);
+        assert_eq!(read(&whole, i), shape);
     }
     Ok(found)
 }
@@ -261,7 +268,7 @@ fn zones_keep_their_places_in_large_files() {
     let mut shape = Shape::default();
     for i in 0..count {
         let read = found.outlines.read(i, &mut shape, &CANCEL);
-        let value = found.columns[0].1[i].as_deref().map(RawValue::get);
+        let value = found.columns[0].1.get(i);
         assert_eq!(value, (i % 5 != 1).then(|| i.to_string()).as_deref());
         match i % 5 {
             0 => assert!(!read.unwrap()),
@@ -284,11 +291,8 @@ fn properties_stay_as_they_are() {
     ]"#;
     let read = |include: Include| {
         let found = features(text, &include).unwrap();
-        let texts = |values: &Values| -> Vec<Option<String>> {
-            values
-                .iter()
-                .map(|v| v.as_ref().map(|v| v.get().to_owned()))
-                .collect()
+        let texts = |values: &JsonColumn| -> Vec<Option<String>> {
+            values.iter().map(|v| v.map(str::to_owned)).collect()
         };
         let columns = found
             .columns
@@ -320,19 +324,10 @@ fn nan_in_geojson_is_a_missing_value() {
         {"type": "Feature", "geometry": null, "properties": {"NaN": NaN, "b": "NaN, -Infinity \\", "c": [1, -Infinity]}},
         {"type": "Feature", "geometry": null, "properties": {"NaN": -1, "b": "\"NaN", "c": Infinity}}
     ]"#;
-    let wanted = Wanted {
-        path: "test",
-        layer: None,
-        include: &Include::Everything,
-        geometries: false,
-    };
-    let found = geojson::read(text, &wanted, 1, &CANCEL).unwrap();
-    let values = found.columns.iter().map(|(name, values)| {
-        let values = values
-            .iter()
-            .map(|value| value.as_deref().map(RawValue::get));
-        (&name[..], values.collect::<Vec<_>>())
-    });
+    let read = |text: &str| read_geojson(text, &Include::Everything, Form::Short);
+    let found = read(text).unwrap();
+    let values = found.columns.iter();
+    let values = values.map(|(name, values)| (&name[..], values.iter().collect::<Vec<_>>()));
     let expected = [
         ("NaN", vec![None, Some("-1")]),
         (
@@ -344,12 +339,10 @@ fn nan_in_geojson_is_a_missing_value() {
     assert_eq!(values.collect::<Vec<_>>(), expected);
     // Other mistakes stay mistakes, and each cut of the text ends in an error.
     for end in 1..text.len() {
-        assert!(geojson::read(&text[..end], &wanted, 1, &CANCEL).is_err());
+        assert!(read(&text[..end]).is_err());
     }
     let nowhere = r#"{"type": "Polygon", "coordinates": [[[0, 0], [NaN, 0], [1, 1], [0, 0]]]}"#;
-    let zones = geojson::read(nowhere, &wanted, 1, &CANCEL)
-        .unwrap()
-        .outlines;
+    let zones = read(nowhere).unwrap().outlines;
     assert!(zones.read(0, &mut Shape::default(), &CANCEL).is_err());
 }
 
@@ -383,7 +376,7 @@ fn files_are_known_by_their_names() {
             path: path.to_str().unwrap(),
             layer: None,
             include,
-            geometries: false,
+            form: Form::Short,
         };
         super::read(&wanted, 1, &CANCEL)
     };
@@ -415,10 +408,21 @@ fn files_are_known_by_their_names() {
     let one = Include::These(vec!["x".into()]);
     assert!(error("b.wkb", &wkb, &one).ends_with("the zones have no column x, and no others"));
     assert!(error("b.geojson", b"\xff\xfe", &Include::Nothing).contains("not text in UTF-8"));
-    let other = error("b.gpkg", b"nothing", &Include::Nothing);
+    for (name, message) in [
+        ("b.gpkg", "it is not an SQLite file"),
+        ("b.shp", "the file ends too early"),
+        ("b.fgb", "it is not a FlatGeobuf file of version 3"),
+        ("b.zip", "it is not a ZIP file, or it ends too early"),
+        ("b.geojson.gz", "unexpected end of file"),
+    ] {
+        let other = error(name, b"nothing", &Include::Nothing);
+        assert!(other.contains("cannot read zones from"), "{other}");
+        assert!(other.ends_with(message), "{other}");
+    }
+    let other = error("b.gml", b"nothing", &Include::Nothing);
     assert!(other.contains("cannot read zones from"), "{other}");
     #[cfg(not(feature = "gdal"))]
-    assert!(other.contains("ogr2ogr zones.geojson"), "{other}");
+    assert!(other.contains("ogr2ogr zones.gpkg zones.gml"), "{other}");
 }
 
 #[test]
@@ -436,6 +440,7 @@ fn bindings_ask_for_zones_in_json() {
         request::run(&request.to_string(), &CANCEL).map(|(answer, outlines)| {
             let answer: Value = serde_json::from_str(&answer).unwrap();
             assert_eq!(answer["rows"], json!(outlines.len()));
+            assert_eq!(answer["warnings"], json!([]));
             assert_eq!(
                 [&answer["crs"], &answer["implied_crs"]],
                 [&Value::Null, &json!("EPSG:4326")]
@@ -453,25 +458,25 @@ fn bindings_ask_for_zones_in_json() {
         ),
         (json!({"include": ["n"]}), json!([n])),
         (
-            json!({"include": true, "geometries": true}),
+            json!({"include": true, "geometries": "geojson"}),
             json!([n, name]),
         ),
+        (json!({"geometries": "wkb"}), json!([])),
     ] {
-        let are_kept = request["geometries"] == json!(true);
+        let are_kept = request["geometries"] == json!("geojson");
+        let is_whole = request["geometries"] == json!("wkb");
         let (found, outlines) = ask(request).unwrap();
         assert_eq!(found, columns);
         assert_eq!(outlines.text(0).is_some(), are_kept);
         // This one has a fault that is only found when the zones are measured.
-        assert_eq!(
-            outlines.text(2),
-            Some(r#"{"coordinates":[1,2],"type":"Point"}"#)
-        );
+        let point = Some(r#"{"coordinates":[1,2],"type":"Point"}"#).filter(|_| !is_whole);
+        assert_eq!(outlines.text(2), point);
         let mut shape = Shape::default();
         let is_there = [0, 1].map(|i| outlines.read(i, &mut shape, &CANCEL).unwrap());
         assert_eq!(is_there, [true, false]);
         assert!(outlines.read(2, &mut shape, &CANCEL).is_err());
         // In the form in which they are given away, nothing is lost.
-        let texts = [0, 1, 2].map(|i| outlines.bytes(i).to_vec());
+        let texts = [0, 1, 2].map(|i| outlines.0.get(i).to_vec());
         let (bytes, offsets) = outlines.joined();
         let pieces = offsets
             .windows(2)
@@ -486,6 +491,10 @@ fn bindings_ask_for_zones_in_json() {
         (
             json!({"include": 3}),
             "`include` is true, false, or a list of names",
+        ),
+        (
+            json!({"geometries": "wkt"}),
+            "unknown variant `wkt`, expected one of `short`, `wkb`, `geojson`",
         ),
         (json!({"layer": "a"}), "GeoJSON has no layers"),
         (json!({"properties": true}), "unknown field `properties`"),
@@ -613,5 +622,316 @@ fn wkb_becomes_geojson_with_exactly_the_same_numbers() {
         let shape = read_text(&text).unwrap();
         let again = to_geojson(&shape.to_wkb()).unwrap();
         assert_eq!(read_text(&again).unwrap().points, shape.points);
+    }
+}
+
+#[test]
+fn geojson_becomes_wkb_with_all_its_numbers() {
+    let to_wkb = |text: &str| {
+        let mut out = Vec::new();
+        wkb::from_geojson(serde_json::from_str(text)?, &mut out).map(|()| out)
+    };
+    /// Lists in lists, with points in the innermost ones.
+    fn lists(depth: usize, dimensions: i64, random: &mut Random) -> Value {
+        match depth {
+            0 => (0..dimensions).map(|_| random.float(-180., 180.)).collect(),
+            _ => (0..random.int(1, 4))
+                .map(|_| lists(depth - 1, dimensions, random))
+                .collect(),
+        }
+    }
+    let types = [
+        ("Point", 0),
+        ("MultiPoint", 1),
+        ("LineString", 1),
+        ("MultiLineString", 2),
+        ("Polygon", 2),
+        ("MultiPolygon", 3),
+    ];
+    let mut random = Random(5);
+    for round in 0..400 {
+        // Each part of a collection has its own number of dimensions.
+        let part = |random: &mut Random| {
+            let (name, depth) = types[random.int(0, 5) as usize];
+            let dimensions = random.int(2, 3);
+            json!({"type": name, "coordinates": lists(depth, dimensions, random)})
+        };
+        let one = part(&mut random);
+        let zone = match round % 4 {
+            0 => json!({"type": "GeometryCollection", "geometries": [
+                one, part(&mut random), {"type": "GeometryCollection", "geometries": []},
+            ]}),
+            _ => one,
+        };
+        let mut text = String::new();
+        write_loosely(&zone, &mut random, &mut text);
+        let mut again = Vec::new();
+        wkb::to_geojson(&to_wkb(&text).unwrap(), &mut again).unwrap();
+        let again: Value = serde_json::from_slice(&again).unwrap();
+        assert_eq!(again, zone, "{text}");
+    }
+    for (name, depth) in &types[1..] {
+        for inner in 0..*depth {
+            let list = format!("{}{}", "[".repeat(inner + 1), "]".repeat(inner + 1));
+            let text = format!(r#"{{"type":"{name}","coordinates":{list}}}"#);
+            let mut again = Vec::new();
+            wkb::to_geojson(&to_wkb(&text).unwrap(), &mut again).unwrap();
+            assert_eq!(String::from_utf8(again).unwrap(), text);
+        }
+    }
+    // There is no name for what follows the height.
+    let bytes = to_wkb(r#"{"type": "Point", "coordinates": [1, 2, 3, 4]}"#).unwrap();
+    assert_eq!(bytes[1..5], 1001_u32.to_le_bytes());
+    assert_eq!(bytes.len(), 5 + 3 * 8);
+
+    // What WKB has no place for, and what has a fault, stays as it is in the file.
+    let deep = (0..40).fold(square(0.).to_string(), |inner, _| {
+        format!(r#"{{"type": "GeometryCollection", "geometries": [{inner}]}}"#)
+    });
+    for text in [
+        r#"{"type": "Point", "coordinates": []}"#,
+        r#"{"type": "Point", "coordinates": [1]}"#,
+        r#"{"type": "Point", "coordinates": [1, null]}"#,
+        r#"{"type": "Point", "coordinates": [1, 2, null]}"#,
+        r#"{"type": "Point"}"#,
+        r#"{"type": "Circle", "coordinates": [1, 2]}"#,
+        r#"{"coordinates": [1, 2]}"#,
+        r#"{"type": "GeometryCollection"}"#,
+        r#"{"type": "LineString", "coordinates": [[1, 2], [3, 4, 5]]}"#,
+        r#"{"type": "LineString", "coordinates": [[1, 2, 3], [3, 4]]}"#,
+        r#"{"type": "LineString", "coordinates": [[1, 2], 3]}"#,
+        r#"{"type": "Polygon", "coordinates": [[1, 2], [3, 4]]}"#,
+        &deep,
+        "7",
+    ] {
+        assert!(to_wkb(text).is_err(), "{text}");
+        let collection = format!("[{text}, {}]", square(2.));
+        let read = |form| read_geojson(&collection, &Include::Nothing, form).unwrap();
+        let outlines = read(Form::Wkb).outlines;
+        assert_eq!(outlines.0.get(0), text.as_bytes());
+        assert_eq!(outlines.0.get(1)[0], 1);
+        if serde_json::from_str::<Value>(text).unwrap()["type"] != "GeometryCollection" {
+            assert_eq!(read(Form::Short).outlines.0.get(0), text.as_bytes());
+        }
+    }
+}
+
+/// Files that GDAL writes, which are read here and by GDAL.
+#[cfg(feature = "gdal")]
+mod with_gdal {
+    use super::*;
+    use gdal::{
+        DriverManager,
+        spatial_ref::SpatialRef,
+        vector::{Feature, Geometry, LayerAccess, LayerOptions, OGRFieldType},
+    };
+    use gdal_sys::OGRwkbGeometryType;
+    use std::path::Path;
+
+    const FORMATS: [(&str, &str); 3] = [
+        ("gpkg", "GPKG"),
+        ("fgb", "FlatGeobuf"),
+        ("shp", "ESRI Shapefile"),
+    ];
+
+    /// A ring around a square, of which the first corner is a random one.
+    fn ring(x: f64, y: f64, size: f64, is_hole: bool, random: &mut Random) -> Value {
+        let mut corners = [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
+        if is_hole {
+            corners.reverse();
+        }
+        corners.rotate_left(random.int(0, 3) as usize);
+        json!([corners[0], corners[1], corners[2], corners[3], corners[0]])
+    }
+
+    /// Squares next to each other, some with a hole, and some of these with an island in it.
+    fn outline(random: &mut Random) -> Value {
+        let mut parts = Vec::new();
+        for i in 0..random.int(1, 4) {
+            let x = 10. * i as f64 + random.float(0., 1.);
+            let y = random.float(0., 80.);
+            let mut rings = vec![ring(x, y, 9., false, random)];
+            for hole in 0..random.int(0, 2) {
+                let at = 0.5 + 4. * hole as f64;
+                rings.push(ring(x + at, y + at, 3.75, true, random));
+                if random.int(0, 1) == 1 {
+                    parts.push(json!([ring(x + at + 1., y + at + 1., 1.5, false, random)]));
+                }
+            }
+            parts.push(json!(rings));
+        }
+        match parts.len() {
+            1 => json!({"type": "Polygon", "coordinates": parts[0]}),
+            _ => json!({"type": "MultiPolygon", "coordinates": parts}),
+        }
+    }
+
+    /// A value for a field of each of the types below, some with every digit that there can be.
+    fn values(random: &mut Random) -> [String; 6] {
+        let whole = random.int(-1_000_000, 1_000_000);
+        let [month, day, hour] = [12, 28, 23].map(|most| random.int(1, most));
+        [
+            ["a", "", "é, \"b\"\n", "日本語", " c ", "null"][random.int(0, 5) as usize].into(),
+            whole.to_string(),
+            (whole * 987_654_321).to_string(),
+            (whole as f64 / 1024.).to_string(),
+            format!("{:04}-{month:02}-{day:02}", random.int(1000, 3000)),
+            format!("2024-{month:02}-{day:02}T{hour:02}:59:{:02}Z", day + 1),
+        ]
+    }
+
+    /// Write random zones, of which some lack an outline or some of the properties.
+    fn write(path: &Path, driver: &str, code: u32, count: usize, seed: u64) {
+        let mut random = Random(seed);
+        // Without zones and index, some versions of GDAL write nothing at all.
+        let has_index = seed.is_multiple_of(2) || count == 0;
+        let driver = DriverManager::get_driver_by_name(driver).unwrap();
+        let mut dataset = driver.create_vector_only(path).unwrap();
+        let options = match has_index {
+            false if path.extension().unwrap() != "shp" => &["SPATIAL_INDEX=NO"][..],
+            _ => &[],
+        };
+        let layer = dataset.create_layer(LayerOptions {
+            name: "zones",
+            srs: Some(&SpatialRef::from_epsg(code).unwrap()),
+            ty: match path.extension().unwrap() == "shp" {
+                true => OGRwkbGeometryType::wkbPolygon,
+                false => OGRwkbGeometryType::wkbUnknown,
+            },
+            options: Some(options),
+        });
+        let layer = layer.unwrap();
+        let mut fields = vec![
+            ("name", OGRFieldType::OFTString),
+            ("whole", OGRFieldType::OFTInteger),
+            ("large", OGRFieldType::OFTInteger64),
+            ("real", OGRFieldType::OFTReal),
+            ("day", OGRFieldType::OFTDate),
+        ];
+        if path.extension().unwrap() != "shp" {
+            fields.push(("time", OGRFieldType::OFTDateTime));
+        }
+        layer.create_defn_fields(&fields).unwrap();
+        for _ in 0..count {
+            let mut feature = Feature::new(layer.defn()).unwrap();
+            // The index of FlatGeobuf has no place for one that is missing.
+            if has_index || random.int(0, 9) > 0 {
+                let outline = outline(&mut random).to_string();
+                let outline = Geometry::from_geojson(&outline).unwrap();
+                feature.set_geometry(outline).unwrap();
+            }
+            for (i, value) in values(&mut random)[..fields.len()].iter().enumerate() {
+                if random.int(0, 9) > 0 {
+                    feature.set_field_string(i, value).unwrap();
+                }
+            }
+            feature.create(&layer).unwrap();
+        }
+        dataset.close().unwrap();
+    }
+
+    fn wanted<'a>(path: &'a Path, include: &'a Include, form: Form) -> Wanted<'a> {
+        Wanted {
+            path: path.to_str().unwrap(),
+            layer: None,
+            include,
+            form,
+        }
+    }
+
+    #[test]
+    fn zones_are_the_same_as_with_gdal() {
+        let folder = tempfile::tempdir().unwrap();
+        // The last codes are of a CRS with other axes, with a name that ESRI writes differently,
+        // and with parameters that are only in its description.
+        let codes = [4326, 3857, 32631, 2056, 27700, 5070];
+        for (i, code) in codes.into_iter().enumerate() {
+            for (suffix, driver) in FORMATS {
+                let path = folder.path().join(format!("zones{i}.{suffix}"));
+                write(&path, driver, code, [700, 1, 0][i % 3], i as u64 + 1);
+                for include in [
+                    Include::Everything,
+                    Include::Nothing,
+                    Include::These(vec!["real".into(), "name".into()]),
+                ] {
+                    for form in [Form::Short, Form::Wkb, Form::GeoJson] {
+                        let wanted = wanted(&path, &include, form);
+                        let own =
+                            read_place(suffix, &Place::Folder(path.clone()), &wanted, 3, &CANCEL);
+                        let own = own.unwrap();
+                        let gdal = ogr::read(suffix, &wanted, &CANCEL).unwrap();
+                        let name = format!("{} {include:?}", path.display());
+                        assert_eq!(own.crs, Some(format!("EPSG:{code}")), "{name}");
+                        assert_eq!(own.crs, gdal.crs, "{name}");
+                        assert_eq!(own.times, gdal.times, "{name}");
+                        assert_eq!(own.warnings, gdal.warnings, "{name}");
+                        assert_eq!(own.columns.len(), gdal.columns.len(), "{name}");
+                        assert_eq!(own.outlines.len(), gdal.outlines.len(), "{name}");
+                        for zone in 0..own.outlines.len() {
+                            let [one, other] =
+                                [&own, &gdal].map(|found| found.outlines.0.get(zone));
+                            assert!(one == other, "{name}: outline {zone}");
+                            for (one, other) in own.columns.iter().zip(&gdal.columns) {
+                                assert_eq!(one.0, other.0, "{name}");
+                                let [one, other] = [one, other].map(|column| column.1.get(zone));
+                                assert_eq!(one, other, "{name}: zone {zone}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A damaged file is an error, or has other zones. In no case may it be the end of the program,
+    /// or take all memory.
+    #[test]
+    fn damaged_files_do_no_harm() {
+        let folder = tempfile::tempdir().unwrap();
+        for (seed, (suffix, driver)) in FORMATS.into_iter().enumerate() {
+            let path = folder.path().join(format!("zones.{suffix}"));
+            write(&path, driver, 4326, 60, seed as u64 + 1);
+            let mut parts = vec![path.clone()];
+            if suffix == "shp" {
+                parts.extend(["shx", "dbf", "prj"].map(|suffix| path.with_extension(suffix)));
+            }
+            let contents: Vec<_> = parts
+                .iter()
+                .map(|part| std::fs::read(part).unwrap())
+                .collect();
+            let mut random = Random(seed as u64 + 1);
+            for _ in 0..400 {
+                let part = random.int(0, parts.len() as i64 - 1) as usize;
+                let mut damaged = contents[part].clone();
+                for _ in 0..[1, 1, 3, 20][random.int(0, 3) as usize] {
+                    // Most often near the beginning, where the headers are.
+                    let most = damaged
+                        .len()
+                        .min([80, 600, usize::MAX][random.int(0, 2) as usize]);
+                    let at = random.int(0, most as i64 - 1) as usize;
+                    match random.int(0, 3) {
+                        0 => damaged[at] ^= 1 << random.int(0, 7),
+                        1 => damaged[at] = [0, 1, 0x7f, 0x80, 0xff][random.int(0, 4) as usize],
+                        2 => {
+                            let end = (at + 4).min(damaged.len());
+                            damaged[at..end].fill([0, 0x7f, 0xff][random.int(0, 2) as usize]);
+                        }
+                        _ if random.int(0, 9) == 0 => damaged.truncate(at + 1),
+                        _ => {}
+                    }
+                }
+                std::fs::write(&parts[part], damaged).unwrap();
+                let form = [Form::Short, Form::Wkb, Form::GeoJson][random.int(0, 2) as usize];
+                let wanted = wanted(&path, &Include::Everything, form);
+                let place = Place::Folder(path.clone());
+                if let Ok(found) = read_place(suffix, &place, &wanted, 2, &CANCEL) {
+                    let mut shape = Shape::default();
+                    for zone in 0..found.outlines.len() {
+                        let _ = found.outlines.read(zone, &mut shape, &CANCEL);
+                    }
+                }
+                std::fs::write(&parts[part], &contents[part]).unwrap();
+            }
+        }
     }
 }

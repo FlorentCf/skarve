@@ -1,42 +1,45 @@
-# Performance evidence
+# How fast Skarve is
 
-The current entry point is the [final native Skarve + SKV report](../benchmarks/native-skv/REPORT.md). It identifies the exact d15 runtime, full latency, numerical policies, limits, individual losses and preparation costs. The newer launch API/documentation does not acquire those timings by renaming the version.
+## Many zones in one call
 
-# Performance and benchmark evidence
+The mean, the smallest and the largest pixel of every zone, on a raster of 10,000 × 10,000 pixels (Float32, DEFLATE, 239 MB). Seconds on 4 cores:
 
-The current [Skarve Benchmark Report](../benchmarks/beta2/report/index.html)
-compares installed native and optional exactextract execution with natural
-upstream controls. Its [raw evidence](../benchmarks/beta2/report/data/programme.json.gz)
-retains the aggregate failure: 156 current/natural-control tasks passed their
-numerical gates, while 12 historical isolated-adapter controls failed with
-72,000 field mismatches and have no valid speed ratios. The current embedded
-backend passed its separate matching-upstream checks.
+| | 10,000 zones of about 10 pixels | 10,000 zones of about 1,300 | 500 zones of about 130,000 | 1,000,000 zones of about 10 |
+|---|---:|---:|---:|---:|
+| **From a GeoDataFrame to a DataFrame** | | | | |
+| `skarve.zonal_stats` | **0.25** | **0.31** | **0.30** | **2.3** |
+| `skarve.zonal_stats`, 1 thread | 0.83 | 1.05 | 0.88 | 5.7 |
+| `exactextract.exact_extract` | 2.83 | 4.47 | 4.14 | 108 |
+| **From a GeoPackage to a CSV file** | | | | |
+| `skarve zonal-stats` | **0.25** | **0.30** | **0.29** | **2.2** |
+| `skarve zonal-stats`, 1 thread | 0.84 | 1.03 | 0.87 | 5.8 |
+| `gdal raster zonal-stats` | 0.74 | 2.12 | 2.59 | 15.8 |
 
-The unchanged [beta1 report](../benchmarks/report/index.html) and its
-[results](../benchmarks/results/) remain separate historical source/query,
-shared-batch and typed-buffer evidence. [Reproduction tools](../benchmarks/README.md)
-use generated fixtures requiring no private dataset or application. Consult each
-result's engine hash, runtime versions, policy, workload and timing boundary
-before comparing numbers.
+All of them count a pixel at the edge of a zone with the part that lies inside, and the results of any two agree to 9 digits. In the first three columns, `skarve.zonal_stats` needs up to 75 MiB of memory for the call, and exactextract 458 MiB or more. For a million zones, it is 343 MiB and 1,995 MiB.
 
-Keep native strict, delegated exactextract, direct upstream controls and caller
-interface costs distinct. A matching-policy reference checks bridge fidelity;
-a native-versus-upstream numerical difference is not automatically a bridge
-defect. Natural source adapters may interpret scaled Float32 values differently.
+These are exactextract 0.3.0 and GDAL 3.12.4 with `--pixels fractional`. Both can go from zone to zone or from block to block, and the table shows the faster way. (For a million zones, only the second was tried, which is faster for small zones.) GDAL may use all cores, and does so to decompress. exactextract has no such option in Python. All numbers are the fastest of 4 runs, except for a million zones with exactextract and GDAL, which ran once. The raster was in the memory of the system.
 
-Retained decoded caches and summary indexes can win on suitable repeated jobs.
-Cold sources, one-off requests and overflowing caches can lose. Whole lifecycle
-timings include registration, preparation, useful result transfer and cleanup;
-warm query timings do not stand in for those costs. The report preserves losses
-and uncertainty without requiring universal superiority.
+Other computers, rasters and zones give other ratios. [`benchmarks/many-zones/compare.py`](../benchmarks/many-zones/compare.py) makes this raster and these zones, and runs all of it on your computer:
 
-Run the harness's smoke mode first, then its documented frozen programme. Use
-one timing lane and explicit memory/cache/thread budgets. Do not treat timings
-from a different seed, source representation, output schema or old package as
-measurements of the current candidate. Automatic backend eligibility is limited
-to accepted [numerical and execution contracts](backends.md); the candidate's
-measured disposition is stated with its benchmark results. Optional exactextract
-is supported for explicit eligible upstream-policy requests. Native strict stays
-the default; no performance-driven cross-policy auto promotion follows from this
-finite evaluation. A first or empty decoded cache does not imply cold storage:
-the operating-system page cache was not flushed.
+```sh
+pip install skarve-engine geopandas rasterio exactextract
+python benchmarks/many-zones/compare.py work
+```
+
+## What makes a query fast
+
+- **Ask for all zones in one call.** A block of pixels is read and decompressed once then, however many zones touch it. In a loop, each zone reads its blocks again.
+- **Use files in blocks.** Most tools write them if you ask for tiles, such as `gdal_translate -of COG`, with 256 or 512 pixels on each side. A file in strips, each as wide as the raster, has to be decompressed from edge to edge for one small zone.
+- **Ask for all statistics at once.** Another `mean`, `max` or `std` costs almost nothing. Medians and other percentiles are slower, because Skarve has to compare the pixels with each other.
+- **Keep a raster open for many queries.** `Skarve().infuse(raster)` keeps what it knows about the file, and its latest blocks. See [Several queries on one raster](zonal-stats.md#several-queries-on-one-raster).
+- **Let it use all cores.** This is the default. `threads=` in a call or `SKARVE_THREADS` sets another number, and the results are the same.
+- **For single large zones on a very large raster**, again and again, compile it into an [SKV file](skv.md). `carve` then needs only its summaries of blocks for the inside of a zone, also for medians.
+- **For files on a server**, see [Rasters on a server](sources-and-caching.md#rasters-on-a-server).
+
+## Earlier reports
+
+Every report is about one version, one computer and its own set of tasks. Speeds of different reports can't be compared or multiplied.
+
+- [Many programs on public rasters](../benchmarks/sota/results/REPORT.md), one zone or one batch at a time, with its [protocol](../benchmarks/sota/PROTOCOL.md) and [how to repeat it](../benchmarks/sota/README.md).
+- [Native Skarve with SKV](../benchmarks/native-skv/REPORT.md), with all losses and the costs of preparation.
+- [Skarve 0.1 with the optional exactextract backend](../benchmarks/beta2/report/REPORT.md), and [the first report](../benchmarks/report/REPORT.md). In the first of them, 12 tasks with a historical version as control failed their numerical checks, and have no valid speeds.

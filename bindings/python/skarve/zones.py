@@ -7,15 +7,17 @@ import errno
 import itertools
 import json
 import os
+from datetime import date, datetime
 from pathlib import Path
 
 from skarve import projection
-from skarve.common import is_installed, need
+from skarve.common import is_installed, need, warn
 from skarve.engine import ArrowCResult, Engine, EngineError, _ArrowArray, _ArrowSchema
 from skarve.reader import Server
 
 # Files that the engine reads itself.
-OWN_SUFFIXES = {".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson", ".jsonl", ".wkb"}
+OWN_SUFFIXES = {".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson", ".jsonl", ".wkb",
+                ".gpkg", ".shp", ".fgb", ".zip", ".shz", ".gz"}
 PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
 LONGITUDE_LATITUDE = "EPSG:4326"
@@ -27,9 +29,9 @@ class Outlines(ArrowCResult):
     def to_pylist(self):
         """Each of them as WKB or GeoJSON. `None` if it is missing."""
         _, offsets, data = (ctypes.c_void_p * 3).from_address(self._array.buffers)
-        offsets = (ctypes.c_int64 * (self.rows + 1)).from_address(offsets)
-        places = itertools.pairwise(offsets)
-        return [ctypes.string_at(data + start, end - start) if end > start else None for start, end in places]
+        ends = (ctypes.c_int64 * (self.rows + 1)).from_address(offsets)[:]
+        whole = (ctypes.c_char * ends[-1]).from_address(data)
+        return [whole[start:end] or None for start, end in itertools.pairwise(ends)]
 
 
 class Zones:
@@ -57,9 +59,15 @@ class Zones:
         if self.wkb is None:
             return [None if zone is None else shapely.geometry.shape(zone) for zone in self.geojson]
         items = self.wkb.to_pylist() if hasattr(self.wkb, "to_pylist") else list(self.wkb)
-        if isinstance(self.wkb, Outlines):
-            return shapely.from_geojson(items, on_invalid="ignore")
-        return shapely.from_wkb(items)
+        if not isinstance(self.wkb, Outlines):
+            return shapely.from_wkb(items)
+        # Those with a fault are GeoJSON, as in their file.
+        texts = {i: item for i, item in enumerate(items) if item is not None and item.startswith(b"{")}
+        geometries = shapely.from_wkb([None if i in texts else item for i, item in enumerate(items)],
+                                      on_invalid="ignore")
+        for i, text in texts.items():
+            geometries[i] = shapely.from_geojson(text, on_invalid="ignore")
+        return geometries
 
     def to_geojson(self):
         """The zones as GeoJSON geometries."""
@@ -72,13 +80,14 @@ class Zones:
         return [None if text is None else json.loads(text) for text in texts]
 
 
-def read_zones(zones, layer, include, *, with_geometry=False, threads=None):
+def read_zones(zones, layer, include, *, form="short", threads=None):
     """The zones, with the columns of them that are in `include`, or all if that is `True`.
 
-    `with_geometry` says whether the result will have the outlines, too.
+    `form` says in which form the engine should keep the outlines: "short", or with everything that
+    the file has as "wkb" or "geojson".
     """
     if isinstance(zones, (str, os.PathLike)):
-        zones = _read_file(os.fspath(zones), layer, include, with_geometry, threads)
+        zones = _read_file(os.fspath(zones), layer, include, form, threads)
     elif layer is not None:
         raise TypeError("layer needs the path of a file with zones")
     if isinstance(zones, Zones):
@@ -210,7 +219,7 @@ def _plain_wkb(column):
     return pa.concat_arrays([chunk.cast(pa.large_binary()) for chunk in chunks])
 
 
-def _read_file(path, layer, include, with_geometry, threads):
+def _read_file(path, layer, include, form, threads):
     is_url = path.startswith(("https://", "http://"))
     suffix = Path(path.split("?")[0] if is_url else path).suffix.lower()
     # Others are for GDAL, such as /vsizip/zones.zip/zones.geojson.
@@ -218,13 +227,11 @@ def _read_file(path, layer, include, with_geometry, threads):
         if not is_url and not os.path.exists(path):
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
         try:
-            return _read_own_file(path, layer, include, with_geometry, threads)
-        except EngineError:
-            # Some files with this suffix have something else than GeoJSON, which GDAL perhaps knows.
-            if suffix == ".json":
-                with contextlib.suppress(Exception):
-                    return _read_vector_file(path, layer, include)
-            raise
+            return _read_own_file(path, layer, include, form, threads)
+        except EngineError as error:
+            if not getattr(error, "is_unsupported", False) or not is_installed("geopandas"):
+                raise
+        # GeoPandas knows more formats, such as TopoJSON.
     if suffix in PARQUET_SUFFIXES and layer is None:
         pq = need("pyarrow.parquet", "a Parquet file")
         # Next to a GDAL with its own copy of Arrow, pyarrow may be unable to open files by name.
@@ -242,9 +249,9 @@ def _read_file(path, layer, include, with_geometry, threads):
     return _read_vector_file(path, layer, include)
 
 
-def _read_own_file(path, layer, include, with_geometry, threads):
+def _read_own_file(path, layer, include, form, threads):
     names = include if include is True else list(map(str, include))
-    request = {"path": path, "layer": layer, "include": names, "geometries": with_geometry, "threads": threads}
+    request = {"path": path, "layer": layer, "include": names, "geometries": form, "threads": threads}
     outlines = _ArrowArray(), _ArrowSchema()
     with contextlib.closing(Engine()) as engine:
         ask = lambda: engine._ask("re_read_zones", request, *map(ctypes.addressof, outlines))
@@ -252,10 +259,26 @@ def _read_own_file(path, layer, include, with_geometry, threads):
     zones = Zones(
         wkb=Outlines(*outlines, found),
         crs=found["crs"] or found["implied_crs"],
-        columns={column["name"]: column["values"] for column in found["columns"]},
+        columns={column["name"]: _typed(column) for column in found["columns"]},
     )
     zones.is_crs_implied = found["crs"] is None
+    for warning in found["warnings"]:
+        warn(warning)
     return zones
+
+
+def _typed(column):
+    """The values of a column. Dates and times are texts in JSON, and stay that if Python does not know one."""
+    values, kind = column["values"], column.get("kind")
+    if kind is None:
+        return values
+    # Up to Python 3.10, Z is not known.
+    read = date.fromisoformat if kind == "date" else lambda text: datetime.fromisoformat(text.replace("Z", "+00:00"))
+    try:
+        return [None if value is None else read(value) for value in values]
+    except (AttributeError, TypeError, ValueError):
+        # SQLite also stores numbers and any text in such columns.
+        return values
 
 
 def _read_vector_file(path, layer, include):

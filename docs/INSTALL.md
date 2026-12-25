@@ -26,16 +26,16 @@ other package:
 On other systems, `pip` builds Skarve [from source](#builds-from-source).
 
 Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
-NumPy or a list. Zones can be GeoJSON files, and be moved between WGS 84, its UTM zones and Web
-Mercator. For everything else that GDAL knows, there is
+NumPy or a list. Zones can be GeoPackage, Shapefile, FlatGeobuf and GeoJSON files, and be moved
+between WGS 84, its UTM zones and Web Mercator. For everything else that GDAL knows, there is
 
 ```sh
 pip install "skarve-engine[geo]==0.5.0"
 ```
 
 which also installs [GeoPandas](https://geopandas.org/), PyArrow and
-[rasterio](https://rasterio.readthedocs.io/). With them, Skarve reads all vector files, such as
-GeoPackage and Shapefile, all rasters, and moves zones between any coordinate systems.
+[rasterio](https://rasterio.readthedocs.io/). With them, Skarve reads all vector files and all
+rasters, and moves zones between any coordinate systems.
 
 ## What GDAL adds
 
@@ -45,6 +45,8 @@ reads
 - NetCDF files;
 - [some TIFF files](sources-and-caching.md#tiff-files), such as those with JPEG or LERC compression.
   Without GDAL, `zonal_stats` in Python reads them through `rasterio` if that is installed;
+- zones in all vector formats of GDAL. Without it, Node, Rust and the command line read GeoPackage,
+  Shapefile, FlatGeobuf, GeoJSON and WKB files;
 - the EPSG dataset, so that Node, Rust and the command line can also move zones between any
   coordinate systems.
 

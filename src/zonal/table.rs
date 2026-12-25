@@ -1,8 +1,14 @@
 //! The result of a call on files, and how it is written.
-use crate::{features::Outlines, projection::is_same};
+use crate::{
+    features::{JsonColumn, Outlines},
+    projection::is_same,
+};
 use anyhow::{Result, ensure};
-use serde_json::{Value, json, value::RawValue};
-use std::io::{BufWriter, Write};
+use serde_json::{Value, json};
+use std::{
+    borrow::Cow,
+    io::{BufWriter, Write},
+};
 
 /// How a table is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,8 +28,8 @@ pub enum TableFormat {
 pub struct ZonalTable {
     /// Number of zones.
     pub rows: usize,
-    /// Properties of the zones as JSON. `None` marks a missing value.
-    pub properties: Vec<(String, Vec<Option<Box<RawValue>>>)>,
+    /// Properties of the zones.
+    pub properties: Vec<(String, JsonColumn)>,
     /// The statistics. NaN marks a missing value.
     pub columns: Vec<(String, Vec<f64>)>,
     /// The outlines of the zones as GeoJSON, if they were asked for.
@@ -45,11 +51,11 @@ pub(crate) fn number(value: f64) -> String {
 }
 
 /// The text of a value in a CSV file.
-fn plain(value: &RawValue) -> String {
-    match serde_json::from_str(value.get()) {
-        Ok(Value::String(text)) => text,
-        // Everything else stays as it is.
-        _ => value.get().to_owned(),
+fn plain(value: &str) -> Cow<'_, str> {
+    match value.starts_with('"').then(|| serde_json::from_str(value)) {
+        Some(Ok(text)) => Cow::Owned(text),
+        // Everything but texts stays as it is.
+        _ => Cow::Borrowed(value),
     }
 }
 
@@ -153,11 +159,7 @@ impl ZonalTable {
         };
         for row in 0..self.rows {
             for (i, (_, values)) in self.properties.iter().enumerate() {
-                write(
-                    i,
-                    &values[row].as_deref().map(plain).unwrap_or_default(),
-                    out,
-                )?;
+                write(i, &values.get(row).map(plain).unwrap_or_default(), out)?;
             }
             for (i, (_, values)) in (self.properties.len()..).zip(&self.columns) {
                 let value = Some(values[row]).filter(|value| value.is_finite());
@@ -178,7 +180,7 @@ impl ZonalTable {
             Ok(write!(out, ":{value}")?)
         };
         for (name, values) in &self.properties {
-            write(name, values[row].as_deref().map_or("null", RawValue::get))?;
+            write(name, values.get(row).unwrap_or("null"))?;
         }
         for (name, values) in &self.columns {
             let value = values[row];
@@ -196,20 +198,21 @@ impl ZonalTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::{Form, Include, tests::read_geojson};
 
     fn table() -> ZonalTable {
-        let value = |text: &str| Some(RawValue::from_string(text.into()).unwrap());
-        let names = vec![value(r#""a, \"b\"""#), None, value("1.50")];
-        let mut outlines = Outlines::default();
-        for outline in [r#"{"type":"Point","coordinates":[1,2]}"#, "", ""] {
-            let write = |out: &mut Vec<u8>| Ok(out.extend(outline.as_bytes()));
-            outlines.push(write).unwrap();
-        }
+        let zones = r#"[
+            {"type": "Feature", "geometry": {"type":"Point","coordinates":[1,2]},
+             "properties": {"na,me": "a, \"b\""}},
+            {"type": "Feature", "geometry": null, "properties": null},
+            {"type": "Feature", "geometry": null, "properties": {"na,me": 1.50}}
+        ]"#;
+        let zones = read_geojson(zones, &Include::Everything, Form::GeoJson).unwrap();
         ZonalTable {
             rows: 3,
-            properties: vec![("na,me".into(), names)],
+            properties: zones.columns,
             columns: vec![("mean".into(), vec![1.5, f64::NAN, -0.])],
-            outlines: Some(outlines),
+            outlines: Some(zones.outlines),
             crs: Some("EPSG:32631".into()),
             warnings: Vec::new(),
         }

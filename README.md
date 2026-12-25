@@ -1,22 +1,36 @@
 <p align="left"><img src="assets/brand/SKARVE%20primary%20logo.svg" alt="Skarve" width="370"></p>
 
-**Fast, exact, cross-platform raster zonal statistics — direct GeoTIFF/COG or optional lossless SKV snapshots.**
+**What the pixels of a raster are like in each of your polygons: exact at the edges, for any number of zones, and fast.**
 
-Skarve is a standalone, embeddable raster query engine written in Rust with native bindings for **Python**, **Node.js / TypeScript**, **Rust**, **CLI**, and a **C ABI**. It runs on **Linux, macOS, and Windows** — on its own or with optional GDAL 3.8+ fallback — across GeoTIFF/BigTIFF/COG (including opt-in rotated/south-up affine grids), **Zarr v2 & v3**, **in-memory NumPy/xarray/TypedArray buffers**, **multi-file virtual mosaics**, supported CF NetCDF grids, or self-contained **SKV** snapshots.
+```python
+from skarve import zonal_stats
 
-- **Pure-Rust SIMD GeoTIFF/COG & Zarr v2/v3 engine + exact fractional coverage** — reads local and remote GeoTIFF/BigTIFF/COGs and Zarr v2/v3 arrays directly in pure Rust with AVX2/SSE2 vectorized reductions, SIMD TIFF Predictor 2/3 & Blosc v1, opt-in exact $2\times 2$ analytical pullback for rotated/sheared/south-up rasters (`allow_rotated=True`), exact integer/Knuth-TwoSum binary64 accumulation, bounded rational central moments, and exact quantiles/medians for zones of any size in [bounded memory](docs/NUMERICS.md#quantiles). Never silently approximates with pixel-center rasterization.
-- **Deterministic multi-core (`SKARVE_THREADS`) & distributed Map-Reduce (`carve_partial` / `merge_partials`)** — scales across local CPU cores and distributed workers/shards (plus seamless virtual mosaics `format="mosaic"`) with [checksummed partial results](docs/batch.md#one-zone-several-workers) that merge to the same result in any order.
-- **Zero preprocessing required — fast everywhere, including zero-copy in-memory arrays** — query local files, remote HTTP/HTTPS COGs & Zarrs (S3, Cloudflare R2, GCS) with `fused_open`, bounded concurrent multi-wave prefetch, 8 MiB range coalescing + opt-in `coalesce_gap_bytes`, or zero-copy NumPy/xarray (`infuse_array` / `infuse_xarray`) and Node `TypedArray` (`infuseBuffer`) buffers.
-- **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
-- **Any number of zones in one call (`zonal_stats`)** — a million polygons from a GeoDataFrame, vector file, Arrow or Polars table take about 4 s on 4 cores, in bounded memory and with the same digits on any number of threads. See [Statistics of many zones](docs/zonal-stats.md).
-- **Any rasters** — thousands of files side by side as one (`"tiles/*.tif"`), several rasters in one table, and weights from another raster, such as a population-weighted temperature, also if its pixels have another size. See [Rasters](docs/zonal-stats.md#rasters).
-- **Areas on the ground** — square meters of a zone or of each class in it (`area`, `class_area`), and means that weigh each pixel by its area (`weights="area"`), on the ellipsoid and in any coordinate system. See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
-- **Shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate many polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
-- **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`), in which long edges keep their course, and zones may contain a pole or cross the edge of a map. See [Zones in another CRS](docs/polygons.md#zones-in-another-crs).
+table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
+```
 
----
+```text
+      name        mean    max    p90
+0  Ardenne  412.306817  694.0  563.0
+1  Condroz  248.119402  352.0  301.0
+```
 
-## Install (`v0.5.0`)
+Skarve is an engine for zonal statistics, written in Rust, for Linux, macOS and Windows. The same call exists in [Python](docs/zonal-stats.md), in [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`), in [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`) and on the [command line](docs/cli.md#statistics-of-zones):
+
+```sh
+skarve zonal-stats counties.gpkg elevation.tif --stats mean,max,p90 --include name --output result.csv
+```
+
+- **Exact.** A pixel that lies partly in a zone counts with exactly the part that does. Neither the number of threads nor the other zones change a digit of a result. See [Numerical contracts](docs/NUMERICS.md).
+- **Fast.** 10,000 zones on a raster of 100 million pixels take 0.3 seconds on 4 cores, and a million zones 2.3 seconds. See [How fast](#how-fast).
+- **Any size.** Skarve reads one group of blocks after the other, so a raster can be much larger than the memory, and a zone can cover all of it.
+- **Takes what you have.** [Zones](docs/zonal-stats.md#zones) from GeoPackage, Shapefile, FlatGeobuf and GeoJSON files, GeoPandas, Shapely, WKB, Arrow or Polars. [Rasters](docs/zonal-stats.md#rasters) from GeoTIFF, COG and Zarr files, NumPy, xarray, dask, rasterio or typed arrays, also thousands of files as one (`"tiles/*.tif"`). Tables come as pandas, GeoPandas, Polars, Arrow or files.
+- **From any server.** Files can stay on S3, Cloudflare R2 or any other web server. Skarve only downloads the parts that it needs, many at the same time. See [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
+- **More than means.** [Medians and other percentiles](docs/zonal-stats.md#statistics), the most common class, the share or area of each class, [areas on the ground](docs/zonal-stats.md#areas-on-the-ground) in m², and [weights](docs/zonal-stats.md#weights) from another raster, such as numbers of people.
+- **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the zones, and so are zones whose area isn't clear. Moved zones keep their course, also around a pole or [across the edge of a map](docs/polygons.md#zones-in-another-crs).
+
+For programs that ask one raster again and again, there are open sources, many slices in one scan (`cleave`), results that several computers add up, and files with summaries (SKV) that skip most of the pixels. See [For servers and large systems](#for-servers-and-large-systems).
+
+## Install
 
 ```sh
 # Python 3.10+: `import skarve` and the command `skarve`
@@ -29,33 +43,37 @@ npm install @skarve/engine@0.5.0
 cargo install skarve --version 0.5.0 --locked
 ```
 
-For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF, rare TIFF compressions and coordinate systems, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF, rare formats and coordinate systems, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
-If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
+If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
 
----
+## How fast
 
-## Quick Start
+Seconds for the mean, the smallest and the largest pixel of every zone, on a raster of 100 million pixels and 4 cores:
 
-### Python: many zones, one call
+| | 10,000 small zones | 10,000 medium | 500 large | 1,000,000 small |
+|---|---:|---:|---:|---:|
+| **Skarve** in Python | **0.25** | **0.31** | **0.30** | **2.3** |
+| Skarve in Python, 1 thread | 0.83 | 1.05 | 0.88 | 5.7 |
+| exactextract 0.3.0 in Python | 2.83 | 4.47 | 4.14 | 108 |
+| **`skarve zonal-stats`** | **0.25** | **0.30** | **0.29** | **2.2** |
+| `gdal raster zonal-stats` 3.12 | 0.74 | 2.12 | 2.59 | 15.8 |
 
-```python
-from skarve import zonal_stats
+All of them count the covered part of each pixel, and agree to 9 digits. [How fast Skarve is](docs/performance.md) says how this was measured, how to repeat it, and what makes a query fast.
 
-table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
-```
+The [benchmark suite](#reproducible-sota-benchmark-results-v050) below compares more programs on public rasters, with one zone or one batch at a time.
 
-Zones can be a GeoDataFrame, a vector file, Shapely geometries or an Arrow table. The raster can be a file, a URL, a rasterio dataset, an xarray DataArray or a NumPy array. See [Statistics of many zones](docs/zonal-stats.md).
+## For servers and large systems
 
-### Command line: files to a table
+- **One raster, many questions.** A `Source` stays open between queries, keeps decoded tiles, and answers a single zone with all details (`carve`).
+- **Many zones and many slices in one scan** (`cleave`), such as all months of 20 years, with [results in pages](docs/batch.md) as JSON or Arrow without copies (`cleave_arrow`, `cleave_dataframe`, `re_cleave_arrow` in C).
+- **Several computers.** `carve_partial` measures a part of a raster, and `merge_partials` adds up [checksummed partial results](docs/batch.md#one-zone-several-workers) in any order.
+- **SKV snapshots.** [`compile`](docs/skv.md) writes a raster into one lossless file with summaries of its tiles. Tiles inside a zone are not read at all then, also for medians, which saves time and downloads for repeated queries.
+- **Bounded and careful.** Requests, downloads and memory have limits, queries can be cancelled, and a file that changes during a query is an error. See [Sources and caching](docs/sources-and-caching.md) and [Limitations](docs/limitations.md).
 
-```sh
-skarve zonal-stats counties.geojson elevation.tif --stats mean,max,p90 --include name --output result.csv
-```
+## One zone, with all details
 
-The same call exists for [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`) and [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`).
-
-### Python: one zone, with all details
+### Python
 
 ```python
 from skarve import Skarve
@@ -66,12 +84,12 @@ zone = {
 }
 
 with Skarve() as engine:
-    # Works directly on any local GeoTIFF/COG, remote HTTPS COG URL, or .skv snapshot
+    # A file, an address on a server, or an SKV snapshot
     with engine.infuse("elevation_cog.tif") as source:
         result = source.carve(
             zone=zone,           # GeoJSON dict, Shapely geometry, or raw WKB bytes
             crs="EPSG:4326",
-            reproject=True,      # Opt-in polygon reprojection into the raster's native CRS
+            reproject=True,      # Move the zone to the CRS of the raster
             bands=[0],
             metrics=["sum", "support", "mean", "min", "max", "median"],
         )
@@ -107,21 +125,22 @@ try {
 }
 ```
 
-### CLI: one zone (direct COG or optional SKV snapshot)
+### Command line
 
 ```sh
-# Direct query on any GeoTIFF/COG (no preprocessing required)
+# Any raster, as it is
 skarve carve elevation_cog.tif polygon.geojson --crs EPSG:4326 --reproject \
   --bands 0 --metrics sum,support,mean,min,max
 
-# Optional: compile once into a self-contained lossless SKV snapshot for repeated queries
+# For many queries on one raster: compile it once into an SKV snapshot, which is lossless
 skarve compile elevation_cog.tif --output elevation.skv \
   --chunk-edge 64 --band-group 4 --codec deflate --predictor byte_delta_v1
 skarve carve elevation.skv polygon.geojson --crs EPSG:4326 --reproject \
   --bands 0 --metrics sum,support,mean,min,max
 ```
 
-Try the self-contained mathematical fixture without any external downloads:
+Without a raster at hand, make a small one:
+
 ```sh
 python examples/generate_fixtures.py example-data
 skarve carve example-data/original.tif example-data/polygon.json \
@@ -182,7 +201,7 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 | **AI Coding Agents & Contributors** | [**`AGENTS.md`**](AGENTS.md) — module map, non-negotiable invariants, exact build/test/audit commands, release checklist |
 | **Getting Started & Installation** | [Getting Started](docs/getting-started.md) · [Installation Guide (Linux/macOS/Windows)](docs/INSTALL.md) · [Registry Packages](docs/REGISTRY_PACKAGES.md) |
 | **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`skarve_v05.h`)](include/skarve_v05.h) |
-| **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
+| **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [How Fast Skarve Is](docs/performance.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
 | **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
 | **Runnable Examples** | [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 

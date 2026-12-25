@@ -10,15 +10,15 @@ table = zonal_stats("counties.geojson", "elevation.tif", ["mean", "max", "p90"],
 ```
 
 ```text
-        name         mean     max          p90
-0    Ardenne   412.306817   694.0   563.000000
-1  Condroz     248.119402   352.0   301.000000
+      name        mean    max    p90
+0  Ardenne  412.306817  694.0  563.0
+1  Condroz  248.119402  352.0  301.0
 ```
 
 - **Exact.** A pixel that lies partly in a zone counts with exactly the part that does, and the number of
   threads doesn't change a digit.
 - **Fast.** 10,000 zones on a raster of 100 million pixels take 0.3 seconds on 4 cores, and a million zones
-  about 4 seconds.
+  2.3 seconds.
 - **Any size.** Skarve reads one group of blocks after the other, so a raster can be much larger than the
   memory. A zone can cover all of it.
 - **Takes what you have.** Zones from a GeoDataFrame, a vector file, Shapely, WKB, Arrow or Polars. Rasters
@@ -35,14 +35,15 @@ table = zonal_stats("counties.geojson", "elevation.tif", ["mean", "max", "p90"],
 pip install skarve-engine
 ```
 
-This needs no GDAL, no compiler and no other package on Linux, macOS and Windows, with Python 3.10 or later.
+This needs no GDAL, no compiler and no other package on Linux, macOS and Windows, with Python 3.10 or later. It
+reads GeoTIFF, COG and Zarr rasters, and zones from GeoPackage, Shapefile, FlatGeobuf and GeoJSON files.
 
 ```sh
 pip install "skarve-engine[geo]"
 ```
 
 also installs GeoPandas, PyArrow and rasterio. With them, Skarve reads every format of rasters and vector files
-that GDAL knows, and moves zones between any coordinate systems.
+that GDAL knows, and GeoParquet, and moves zones between any coordinate systems.
 
 ## On the command line
 

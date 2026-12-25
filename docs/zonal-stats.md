@@ -9,9 +9,9 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 ```
 
 ```text
-        name         mean     max          p90
-0    Ardenne   412.306817   694.0   563.000000
-1  Condroz     248.119402   352.0   301.000000
+      name        mean    max    p90
+0  Ardenne  412.306817  694.0  563.0
+1  Condroz  248.119402  352.0  301.0
 ```
 
 The result has one row for each zone, in the order of the zones. A pixel that lies
@@ -31,21 +31,35 @@ same names, results and messages.
 `zones` can be
 
 - a GeoDataFrame or GeoSeries,
-- the path of a vector file, such as a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or
-  GeoParquet file, with `layer` if the file has several layers,
+- the path or URL of a [vector file](#files-with-zones), such as a GeoPackage, Shapefile,
+  FlatGeobuf, GeoJSON or GeoParquet file, with `layer` if the file has several layers,
 - a list of Shapely geometries, GeoJSON geometries, WKB or WKT, or a single one,
 - a GeoJSON FeatureCollection, or a list of features,
 - an Arrow table or array with WKB, or anything that becomes one, such as a frame of
   Polars, DuckDB or pandas with WKB.
 
-GeoJSON files, also from a server, and lists of WKB or GeoJSON need no other package. A file that
-ends in `.geojsonl`, `.ndjson` or `.jsonl` has one feature in each line. Files in other formats need
-`geopandas`, and GeoParquet files `pyarrow`. `pip install "skarve-engine[geo]"` installs both.
-
 See [Polygons](polygons.md) for the outlines that Skarve accepts. A zone whose area is
 not clear, for example because its outline crosses itself, is an error. Pass
 `invalid="null"` to leave the values of such zones empty, or `invalid="repair"` to
 resolve the crossings. A missing geometry gives a row with a count of 0.
+
+### Files with zones
+
+Skarve reads these files itself, on all cores and without any other package:
+
+| Format | Names | Notes |
+|---|---|---|
+| GeoPackage | `.gpkg` | Also if another program has it open |
+| Shapefile | `.shp` | With the `.dbf`, `.prj`, `.cpg` and `.shx` files next to it. If the `.cpg` file is wrong, the variable `SHAPE_ENCODING` can name the encoding of the texts |
+| FlatGeobuf | `.fgb` | |
+| GeoJSON | `.geojson`, `.json` | One feature in each line if it ends in `.geojsonl`, `.ndjson` or `.jsonl` |
+| WKB | `.wkb` | A single zone |
+
+All of them can be in a ZIP file, and GeoJSON and FlatGeobuf files can be compressed with gzip, as in
+`zones.geojson.gz`. A URL works as well, and the whole file is downloaded then.
+
+GeoParquet files need `pyarrow`. Other formats, such as KML, and outlines with curves need
+`geopandas`. `pip install "skarve-engine[geo]"` installs both.
 
 ## Rasters
 

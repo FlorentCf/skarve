@@ -126,7 +126,8 @@ def zonal_stats(
     if weights_band is not None and not has_weights_raster:
         raise ValueError("weights_band is for weights from another raster; `weights` can itself be a number")
 
-    zones = read_zones(zones, layer, include, with_geometry=output.kind in ("geojson", "geopandas"), threads=threads)
+    form = {"geojson": "geojson", "geopandas": "wkb"}.get(output.kind, "short")
+    zones = read_zones(zones, layer, include, form=form, threads=threads)
     if crs is not None:
         zones.set_crs(crs)
     rasters = Rasters(raster_crs=raster_crs, zones_crs=zones.crs, missing=nodata, threads=threads)

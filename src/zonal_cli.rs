@@ -17,9 +17,10 @@ exactly the part that does.
 
   skarve zonal-stats ZONES RASTER... [OPTIONS]
 
-ZONES is GeoJSON (.geojson or .json, or .geojsonl with one zone in each line), WKB (.wkb), or - for
-GeoJSON from the standard input. Builds with GDAL read all its vector formats, too, such as
-GeoPackage, Shapefile and FlatGeobuf.
+ZONES is GeoJSON (.geojson or .json, or .geojsonl with one zone in each line), a GeoPackage (.gpkg),
+shapefile (.shp), FlatGeobuf (.fgb) or WKB (.wkb), such a file in a ZIP file or with .gz at its end,
+the URL of one of these, or - for GeoJSON from the standard input. Builds with GDAL also read all
+its other vector formats.
 
 RASTER is a GeoTIFF, Zarr or SKV file, its URL, a pattern such as 'tiles/*.tif' for files that
 together are one raster, or @SPEC.json for a source specification.

@@ -14,7 +14,7 @@
 
 pub mod api;
 pub use api::{Batch, Cancellation, CarveOptions, Skarve, Source};
-pub use features::Include;
+pub use features::{Include, JsonColumn};
 pub use zonal::files::{Weights, ZonalStats};
 pub use zonal::table::{TableFormat, ZonalTable};
 
@@ -35,6 +35,8 @@ pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
 mod features;
+#[cfg(feature = "gdal")]
+mod gdal_errors;
 mod gdal_metadata;
 pub mod geometry;
 mod geotiff_crs;
@@ -439,6 +441,7 @@ unsafe fn answer(
         Err(e) => serde_json::json!({
             "ok": false, "error": format!("{e:#}"),
             "refused": e.is::<zonal::request::Refused>(),
+            "unsupported": e.is::<features::Unsupported>(),
         })
         .to_string(),
     };

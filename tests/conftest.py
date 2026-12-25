@@ -5,6 +5,7 @@ import signal
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -29,7 +30,7 @@ def serve():
             disable_nagle_algorithm = True
 
             def do_GET(self):
-                path = Path(folder, self.path.lstrip("/"))
+                path = Path(folder, unquote(urlsplit(self.path).path).lstrip("/"))
                 if not path.is_file():
                     self.send_response(404)
                     self.send_header("Content-Length", "0")

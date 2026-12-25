@@ -122,6 +122,8 @@ pub(crate) struct Table {
     pub columns: Vec<Column>,
     /// Number of zones that touch the raster.
     pub touching: usize,
+    /// Number of zones that are missing, or have no corners.
+    pub empty: usize,
     /// Number of zones without values because they are not valid, and the reasons for the first.
     pub invalid: usize,
     pub faults: Vec<(usize, String)>,
@@ -225,11 +227,12 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
     };
     source.verify_before_query()?;
     let scan = Scan::new(source);
-    let (mut touching, mut invalid, mut faults) = (0, 0, Vec::new());
+    let (mut touching, mut empty, mut invalid, mut faults) = (0, 0, 0, Vec::new());
     for first in (0..zones).step_by(limits.zones) {
         let survey = engine.survey(first, (zones - first).min(limits.zones))?;
         engine.measure(&survey)?;
         touching += survey.touching();
+        empty += survey.empty();
         invalid += survey.invalid;
         faults.extend(survey.faults);
         faults.truncate(NAMED_FAULTS);
@@ -239,6 +242,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
     Ok(Table {
         columns: engine.into_columns()?,
         touching,
+        empty,
         invalid,
         faults,
     })

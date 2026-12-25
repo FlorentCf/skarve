@@ -1,7 +1,7 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "0539ea563b1d3b6f0790408c0cb2d5da58fe50dd1d78602d1a888519cb780a0b",
+  "cargo_lock_sha256": "44a305d5270687bc2a7cf1298856a85b0fcfe8f79bc902e42d76d85dcc80ef19",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
@@ -448,6 +448,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "core_detect",
+      "version": "1.0.0",
+      "license_expression": "MIT/Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/thomcc/core_detect",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/core_detect-1.0.0/LICENSE-APACHE",
+          "sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+        },
+        {
+          "path": "third_party/notices/rust/core_detect-1.0.0/LICENSE-MIT",
+          "sha256": "8569ebf6bf52937b961d9c9c934d8400a2bb6b09651a9afacbb3fc18fe5c09b1"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "cpufeatures",
       "version": "0.2.17",
       "license_expression": "MIT OR Apache-2.0",
@@ -653,6 +674,31 @@
         {
           "path": "third_party/notices/rust/either-1.19.0/LICENSE-MIT",
           "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "encoding_rs",
+      "version": "0.8.44",
+      "license_expression": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/hsivonen/encoding_rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/encoding_rs-0.8.44/LICENSE-APACHE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/encoding_rs-0.8.44/LICENSE-MIT",
+          "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+        },
+        {
+          "path": "third_party/notices/rust/encoding_rs-0.8.44/LICENSE-WHATWG",
+          "sha256": "838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50"
         }
       ]
     },
@@ -1799,6 +1845,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "multiversion_no_op",
+      "version": "1.0.0",
+      "license_expression": "Apache-2.0 OR MIT",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/hsivonen/multiversion_no_op",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/multiversion_no_op-1.0.0/LICENSE-APACHE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/multiversion_no_op-1.0.0/LICENSE-MIT",
+          "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "num-bigint",
       "version": "0.4.8",
       "license_expression": "MIT OR Apache-2.0",
@@ -2459,6 +2526,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "rustversion",
+      "version": "1.0.23",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "build"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dtolnay/rustversion",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rustversion-1.0.23/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/rustversion-1.0.23/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "ruzstd",
       "version": "0.9.1",
       "license_expression": "MIT",
@@ -2492,6 +2580,27 @@
         {
           "path": "third_party/notices/rust/ryu-1.0.23/LICENSE-BOOST",
           "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/bluss/scopeguard",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/scopeguard-1.2.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/scopeguard-1.2.0/LICENSE-MIT",
+          "sha256": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
         }
       ]
     },
@@ -2698,6 +2807,27 @@
         {
           "path": "third_party/notices/rust/simd-adler32-0.3.10/LICENSE.md",
           "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "simdutf8",
+      "version": "0.1.5",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rusticstuff/simdutf8",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/simdutf8-0.1.5/LICENSE-Apache",
+          "sha256": "0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9"
+        },
+        {
+          "path": "third_party/notices/rust/simdutf8-0.1.5/LICENSE-MIT",
+          "sha256": "1847e0e0698142ed4347c1441a9fa81c8fbddd44b1d8bbcd5e3647f991759d7f"
         }
       ]
     },

@@ -82,6 +82,8 @@ pub(crate) struct Tables {
     pub columns: Vec<Column>,
     /// Number of zones that touch each raster.
     pub touching: Vec<usize>,
+    /// Number of zones that are missing, or have no corners.
+    pub empty: usize,
     /// Rasters that the weights do not touch.
     pub weightless: Vec<usize>,
     pub invalid: usize,
@@ -144,6 +146,7 @@ impl Queries<'_> {
             zones: self.zones.len(),
             columns: Vec::new(),
             touching: vec![0; self.rasters.len()],
+            empty: 0,
             weightless: plan.weightless,
             invalid: 0,
             faults: Vec::new(),
@@ -176,6 +179,7 @@ impl Queries<'_> {
             for &[raster, _] in &part.origins {
                 all.touching[raster] = table.touching;
             }
+            all.empty = table.empty;
             if table.invalid > all.invalid {
                 (all.invalid, all.faults) = (table.invalid, table.faults);
             }

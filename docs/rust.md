@@ -103,10 +103,14 @@ table.write(TableFormat::Csv, &mut File::create("result.csv")?)?;
 # }
 ```
 
-A raster is a path, a URL, a pattern such as `tiles/*.tif` for
-[files side by side](zonal-stats.md#files-side-by-side), or a
-[source specification](sources-and-caching.md) as JSON. The table also has the columns
-themselves, and warnings that your program should show.
+The zones are the path or URL of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, also
+[in a ZIP file](zonal-stats.md#files-with-zones). A raster is a path, a URL, a pattern such as
+`tiles/*.tif` for [files side by side](zonal-stats.md#files-side-by-side), or a
+[source specification](sources-and-caching.md) as JSON.
+
+The table has the columns themselves, too: `columns` holds the statistics as numbers, with NaN for
+missing ones, and `properties` the properties of the zones as JSON texts. Your program should show its
+`warnings`.
 
 ## Genuine bounded batch execution
 

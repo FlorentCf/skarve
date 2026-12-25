@@ -1,9 +1,10 @@
 //! Zones in GeoJSON: a collection, a list, a single one, or one in each line.
 use super::{
-    Features, LONGITUDE_LATITUDE, Outlines, PIECE, Values, Wanted, check_columns, unless_null,
+    Features, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, unless_null,
+    unsupported,
 };
-use crate::parallel;
-use anyhow::{Context, Result, ensure};
+use crate::{parallel, shape::Shape};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, MapAccess, Visitor},
@@ -103,6 +104,10 @@ fn split(text: &str) -> Result<(Vec<&RawValue>, Option<String>)> {
             "FeatureCollection" => {
                 found.extend(object.features.context("the collection has no features")?);
             }
+            "Topology" => bail!(unsupported("it is TopoJSON, and not GeoJSON")),
+            "" if object.features.is_some() => {
+                bail!(unsupported("it is the JSON of ArcGIS, and not GeoJSON"));
+            }
             _ => found.push(value),
         }
     }
@@ -124,9 +129,9 @@ struct Properties<F>(F);
 
 impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Properties<F> {
     /// Put values into `row`, at the places that the function gives for their names.
-    fn read(self, properties: &'de RawValue, row: &mut [Option<Box<RawValue>>]) -> Result<()> {
-        struct Row<'a, F>(F, &'a mut [Option<Box<RawValue>>]);
-        impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Visitor<'de> for Row<'_, F> {
+    fn read(self, properties: &'de RawValue, row: &mut [Option<&'de RawValue>]) -> Result<()> {
+        struct Row<'a, 'de, F>(F, &'a mut [Option<&'de RawValue>]);
+        impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Visitor<'de> for Row<'_, 'de, F> {
             type Value = ();
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -140,10 +145,7 @@ impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Properties<F> {
             fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<(), A::Error> {
                 while let Some(Name(name)) = map.next_key()? {
                     match (self.0)(name) {
-                        Some(at) => {
-                            let value = map.next_value::<&RawValue>()?;
-                            self.1[at] = unless_null(value).map(RawValue::to_owned);
-                        }
+                        Some(at) => self.1[at] = unless_null(map.next_value()?),
                         None => {
                             map.next_value::<IgnoredAny>()?;
                         }
@@ -196,6 +198,7 @@ pub(super) fn read(
     let changed;
     let (texts, crs) = match split(text) {
         Ok(found) => found,
+        Err(error) if error.is::<Unsupported>() => return Err(error),
         Err(error) => {
             changed = without_nan(text);
             split(changed.as_deref().ok_or(error)?)?
@@ -233,43 +236,41 @@ pub(super) fn read(
     let places: HashMap<&str, usize> = names.iter().map(|name| &name[..]).zip(0..).collect();
     let read = |i: usize| {
         let some = &features[i * PIECE..features.len().min((i + 1) * PIECE)];
-        let mut columns: Vec<Values> = vec![Vec::with_capacity(some.len()); names.len()];
+        let mut part = Part::new(names.len());
+        let mut shape = Shape::default();
+        let mut row = vec![None; names.len()];
         let mut was_found = vec![false; names.len()];
         for feature in some {
-            let mut row = vec![None; names.len()];
+            row.fill(None);
             let mut find = |name: Cow<'_, str>| {
                 let at = places.get(&*name).copied()?;
                 was_found[at] = true;
                 Some(at)
             };
-            if let Some(properties) = feature.properties {
+            if let Some(properties) = feature.properties.filter(|_| !names.is_empty()) {
                 Properties(&mut find).read(properties, &mut row)?;
             }
-            for (column, value) in columns.iter_mut().zip(row) {
-                column.push(value);
+            for (column, value) in part.columns.iter_mut().zip(&row) {
+                let value = value.map_or("", RawValue::get);
+                column.push(|out| Ok(out.extend(value.as_bytes())))?;
             }
+            part.outlines.push(|out| match feature.geometry {
+                Some(text) => wanted.form.convert(text, &mut shape, out, cancel),
+                None => Ok(()),
+            })?;
         }
-        Ok((columns, was_found))
+        Ok((part, was_found))
     };
-    let pieces = if names.is_empty() { 0 } else { count };
-    let pieces = parallel::map_indexed(threads, pieces, cancel, read)?;
+    let parts = parallel::map_indexed(threads, count, cancel, read)?;
+    let (parts, were_found): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
     if !features.is_empty() {
-        let has = |name: &str| pieces.iter().any(|(_, found)| found[places[name]]);
+        let has = |name: &str| were_found.iter().any(|found| found[places[name]]);
         let known = || all_names(&features, threads, cancel).unwrap_or_default();
         check_columns(&names, has, known)?;
     }
-    let mut columns: Vec<Values> = names.iter().map(|_| Vec::new()).collect();
-    for (piece, _) in pieces {
-        for (column, values) in columns.iter_mut().zip(piece) {
-            column.extend(values);
-        }
-    }
-
-    let geometries: Vec<_> = features.iter().map(|feature| feature.geometry).collect();
     Ok(Features {
-        outlines: Outlines::from_texts(&geometries, wanted.geometries, threads, cancel)?,
         crs,
         implied_crs: Some(LONGITUDE_LATITUDE),
-        columns: names.into_iter().zip(columns).collect(),
+        ..Features::from_parts(names, parts)
     })
 }

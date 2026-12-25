@@ -30,7 +30,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# For vector files other than GeoJSON, rasters that only GDAL reads, and all coordinate systems.
+# For GeoParquet, vector files and rasters that only GDAL reads, and all coordinate systems.
 geo = ["geopandas>=1.0", "pyarrow", "rasterio"]
 
 [project.urls]

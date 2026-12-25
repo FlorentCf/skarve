@@ -38,7 +38,8 @@ export interface SourceSpec { location?:string; locations?:string[]; format?:'ge
 export type ZonalRasterSingle = string | URL | SourceSpec | Source | MemoryRasterDescriptor;
 /** One raster, or several of them in a list or by name. A list in a list holds the files of a mosaic. */
 export type ZonalRasterInput = ZonalRasterSingle | (ZonalRasterSingle | (string | URL)[])[] | { [name: string]: ZonalRasterSingle | (string | URL)[] };
-/** The path of a file with GeoJSON or WKB, GeoJSON objects, WKB, or a list of these. */
+/** The path or URL of a file (GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB, also in a ZIP file), GeoJSON
+ * objects, WKB, or a list of these. */
 export type ZonalZonesInput = string | URL | Geometry | Record<string, unknown> | Iterable<Geometry | Record<string, unknown> | Uint8Array | null>;
 export type ZonalWeightsArray = Omit<MemoryRasterDescriptor, 'width' | 'height' | 'transform' | 'crs'> & Partial<MemoryRasterDescriptor>;
 export interface ZonalStatsOptions extends CallOptions {
@@ -60,6 +61,8 @@ export interface ZonalStatsOptions extends CallOptions {
   invalid?: 'error' | 'null' | 'repair';
   /** Properties of the zones to put before the statistics, or `true` for all. */
   include?: string | string[] | boolean;
+  /** The layer of a file with zones that has several. The first by default. */
+  layer?: string;
   /** The form of the result, or the path of a file to write that ends in .csv, .json, .jsonl, .ndjson or .geojson. */
   output?: 'records' | 'columns' | 'geojson' | string | URL;
   /** All cores by default. */

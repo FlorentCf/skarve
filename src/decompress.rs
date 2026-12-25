@@ -1,4 +1,4 @@
-//! Compressed blocks of a known size, as in TIFF and Zarr files.
+//! Compressed blocks of a known size, as in TIFF, Zarr and ZIP files.
 //!
 //! libdeflate and zstd do the work if they are compiled in, with the feature `fast-codecs`. They
 //! are 2 to 5 times as fast as the decoders written in Rust. Those remain for builds without the
@@ -11,6 +11,8 @@ use std::{cell::RefCell, io::Read};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Codec {
+    /// Without anything around it, as in ZIP files.
+    Deflate,
     Zlib,
     Gzip,
     Zstd,
@@ -60,8 +62,8 @@ fn stream(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<Filled> {
         static ZLIB: RefCell<Decompress> = RefCell::new(Decompress::new(true));
     }
     match codec {
-        Codec::Zlib => ZLIB.with_borrow_mut(|zlib| {
-            zlib.reset(true);
+        Codec::Deflate | Codec::Zlib => ZLIB.with_borrow_mut(|zlib| {
+            zlib.reset(codec == Codec::Zlib);
             let status = zlib.decompress(input, out, FlushDecompress::Finish)?;
             Ok(Filled {
                 bytes: zlib.total_out() as usize,
@@ -104,11 +106,11 @@ mod whole_block {
     use super::Codec;
     use anyhow::{Context, Result, anyhow};
     use libdeflate_sys::{
-        libdeflate_alloc_decompressor, libdeflate_decompressor, libdeflate_free_decompressor,
-        libdeflate_gzip_decompress, libdeflate_result_LIBDEFLATE_SUCCESS as SUCCESS,
-        libdeflate_zlib_decompress,
+        libdeflate_alloc_decompressor, libdeflate_decompressor, libdeflate_deflate_decompress,
+        libdeflate_free_decompressor, libdeflate_gzip_decompress, libdeflate_result,
+        libdeflate_result_LIBDEFLATE_SUCCESS as SUCCESS, libdeflate_zlib_decompress,
     };
-    use std::{cell::RefCell, ptr::NonNull};
+    use std::{cell::RefCell, ffi::c_void, ptr::NonNull};
     use zstd_safe::{
         DCtx, find_frame_compressed_size, get_error_name,
         zstd_sys::ZSTD_ErrorCode::ZSTD_error_dstSize_tooSmall,
@@ -118,7 +120,9 @@ mod whole_block {
     /// is damaged, which the other decoders can tell apart.
     pub(super) fn decompress(codec: Codec, input: &[u8], out: &mut [u8]) -> Result<bool> {
         match codec {
-            Codec::Zlib | Codec::Gzip => inflate(codec == Codec::Gzip, input, out),
+            Codec::Deflate => inflate(libdeflate_deflate_decompress, input, out),
+            Codec::Zlib => inflate(libdeflate_zlib_decompress, input, out),
+            Codec::Gzip => inflate(libdeflate_gzip_decompress, input, out),
             Codec::Zstd => zstd(input, out),
         }
     }
@@ -131,7 +135,17 @@ mod whole_block {
         }
     }
 
-    fn inflate(gzip: bool, input: &[u8], out: &mut [u8]) -> Result<bool> {
+    /// A function of libdeflate. They all have the same form.
+    type Inflate = unsafe extern "C" fn(
+        *mut libdeflate_decompressor,
+        *const c_void,
+        usize,
+        *mut c_void,
+        usize,
+        *mut usize,
+    ) -> libdeflate_result;
+
+    fn inflate(function: Inflate, input: &[u8], out: &mut [u8]) -> Result<bool> {
         thread_local! {
             static KEPT: RefCell<Option<Decompressor>> = const { RefCell::new(None) };
         }
@@ -143,11 +157,6 @@ mod whole_block {
                     NonNull::new(unsafe { libdeflate_alloc_decompressor() })
                         .context("no memory for a decompressor")?,
                 )),
-            };
-            let function = if gzip {
-                libdeflate_gzip_decompress
-            } else {
-                libdeflate_zlib_decompress
             };
             let mut bytes = 0;
             // SAFETY: the pointers and lengths are those of two slices that do not overlap, and
@@ -193,16 +202,21 @@ mod tests {
     use super::*;
     use flate2::{
         Compression,
-        write::{GzEncoder, ZlibEncoder},
+        write::{DeflateEncoder, GzEncoder, ZlibEncoder},
     };
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
     use std::io::Write;
 
-    const CODECS: [Codec; 3] = [Codec::Zlib, Codec::Gzip, Codec::Zstd];
+    const CODECS: [Codec; 4] = [Codec::Deflate, Codec::Zlib, Codec::Gzip, Codec::Zstd];
 
     fn compress(codec: Codec, bytes: &[u8]) -> Vec<u8> {
         let level = Compression::new(6);
         match codec {
+            Codec::Deflate => {
+                let mut deflate = DeflateEncoder::new(Vec::new(), level);
+                deflate.write_all(bytes).unwrap();
+                deflate.finish().unwrap()
+            }
             Codec::Zlib => {
                 let mut zlib = ZlibEncoder::new(Vec::new(), level);
                 zlib.write_all(bytes).unwrap();
@@ -260,7 +274,8 @@ mod tests {
     #[test]
     fn damage_never_changes_a_value() {
         let expected = sample(1_500);
-        for codec in CODECS {
+        // Deflate has no checksum of its own.
+        for codec in [Codec::Zlib, Codec::Gzip, Codec::Zstd] {
             let input = compress(codec, &expected);
             let (mut same, mut out) = (0, vec![0; expected.len()]);
             for bit in 0..input.len() * 8 {
@@ -283,7 +298,7 @@ mod tests {
     fn what_follows_a_block() {
         let expected = sample(1_500);
         let mut out = vec![0; expected.len()];
-        for codec in [Codec::Zlib, Codec::Zstd] {
+        for codec in [Codec::Deflate, Codec::Zlib, Codec::Zstd] {
             let mut input = compress(codec, &expected);
             input.extend([0; 7]);
             fill_exactly(codec, &input, &mut out).unwrap();

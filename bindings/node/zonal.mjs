@@ -58,11 +58,12 @@ function parseOutput(output) {
 
 /** The zones of a file, which the engine reads: their CRS if they have one, the properties in `include`, a
  * function that gives the outline of each as GeoJSON if that is asked for, and `given` for `measure`. */
-async function readFile(engine, path, include, { withOutlines, threads, signal }) {
+async function readFile(engine, path, include, { layer, withOutlines, threads, signal }) {
   const given = newArrow();
   try {
-    const request = JSON.stringify({ path, include, geometries: withOutlines, threads });
-    const { rows, crs, implied_crs: implied, columns } = await engine._run((api, handle, done) => {
+    const geometries = withOutlines ? 'geojson' : 'short';
+    const request = JSON.stringify({ path, layer, include, geometries, threads });
+    const { rows, crs, implied_crs: implied, columns, warnings } = await engine._run((api, handle, done) => {
       api.readZones ??= api.lib.func('void *re_read_zones(void *session, const char *request, void *array, void *schema)');
       api.readZones.async(handle, request, given.array, given.schema, done);
     }, { signal });
@@ -73,6 +74,7 @@ async function readFile(engine, path, include, { withOutlines, threads, signal }
       // Otherwise the coordinates should be longitudes and latitudes, but there are many files with others.
       saysItsCrs: crs !== null,
       columns: Object.fromEntries(columns.map(({ name, values }) => [name, values])),
+      warnings,
     };
   } catch (error) {
     given.free();
@@ -98,7 +100,7 @@ function readZones(zones, include) {
     columns[name] = features.map(feature => feature.properties?.[name] ?? null);
   }
   const outlines = features.map(feature => feature.geometry);
-  return { outlines, outlineAt: i => outlines[i], crs, saysItsCrs: crs !== null, columns };
+  return { outlines, outlineAt: i => outlines[i], crs, saysItsCrs: crs !== null, columns, warnings: [] };
 }
 
 /** The rasters of a call with their names, if they have any, and whether there can be several. */
@@ -362,7 +364,7 @@ function* toText(suffix, count, record, names, collection) {
 export async function zonalStats(engine, zones, raster, stats, options) {
   const {
     bands, weights, weightsBand, nodata = [], crs, rasterCrs, reproject = false, invalid = 'error',
-    include = [], output = 'records', threads, signal, ...others
+    include = [], layer, output = 'records', threads, signal, ...others
   } = options ?? {};
   for (const name of Object.keys(others)) throw new TypeError(`zonalStats has no option ${name}`);
   engine._assertReady(signal);
@@ -384,8 +386,11 @@ export async function zonalStats(engine, zones, raster, stats, options) {
 
   const isGeojson = target.kind === 'geojson';
   const wanted = include === true || (typeof include === 'string' ? [include] : [...(include || [])]);
+  if (!isPath(zones) && layer !== undefined && layer !== null) {
+    throw new TypeError('layer needs the path of a file with zones');
+  }
   const found = isPath(zones)
-    ? await readFile(engine, pathOf(zones), wanted, { withOutlines: isGeojson, threads, signal })
+    ? await readFile(engine, pathOf(zones), wanted, { layer, withOutlines: isGeojson, threads, signal })
     : readZones(zones, wanted);
   if (isGeojson && found.outlines?.some(zone => zone instanceof Uint8Array)) {
     throw new TypeError('for GeoJSON as output, the zones have to be GeoJSON, too, and not WKB');
@@ -422,7 +427,9 @@ export async function zonalStats(engine, zones, raster, stats, options) {
       include: Object.keys(found.columns),
       zones: found.given ? undefined : found.outlines.map(toJson),
     }, found.given, signal);
-    for (const warning of [...rasters.warnings, ...info.warnings]) process.emitWarning(warning, 'SkarveWarning');
+    for (const warning of [...found.warnings, ...rasters.warnings, ...info.warnings]) {
+      process.emitWarning(warning, 'SkarveWarning');
+    }
 
     const all = { ...found.columns, ...Object.fromEntries(columns) }, names = Object.keys(all);
     if (target.kind === 'columns') {

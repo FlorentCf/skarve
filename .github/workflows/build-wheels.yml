@@ -77,7 +77,11 @@ jobs:
           options=()
           if [ -n "$TARGET" ]; then
             python -m pip install -r scripts/wheel-requirements.txt
-            rustup target add "${TARGET%.2.17}"
+            # On some runners, the toolchain is there only in part, and rustup stops.
+            rustup target add "${TARGET%.2.17}" || {
+              rustup toolchain uninstall "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+              rustup target add "${TARGET%.2.17}"
+            }
             options=(--target "$TARGET")
           fi
           python scripts/package_wheel.py --output-dir dist "${options[@]}"

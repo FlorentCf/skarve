@@ -194,7 +194,7 @@ pub(crate) fn run(
         (None, Some(texts)) => {
             let threads = parallel::effective_threads(request.threads);
             let texts: Vec<_> = texts.iter().map(|text| unless_null(text)).collect();
-            let zones = Outlines::from_texts(&texts, false, threads, cancel)?;
+            let zones = Outlines::from_texts(&texts, threads, cancel)?;
             prepared.run(&request, &zones, cancel)
         }
         _ => bail!(Refused(anyhow!(
@@ -428,6 +428,10 @@ fn warnings(tables: &Tables, queries: &Queries<'_>, has_names: bool) -> Vec<Stri
         });
     }
     if tables.zones == tables.invalid {
+        return warnings;
+    }
+    if tables.zones == tables.empty + tables.invalid {
+        warnings.push("the zones have no outlines, so there is nothing to measure".into());
         return warnings;
     }
     let rasters = &queries.rasters;

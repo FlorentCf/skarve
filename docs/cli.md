@@ -25,19 +25,19 @@ warnings. `skarve zonal-stats --help` lists all options. Some examples:
 skarve zonal-stats counties.geojson 'elevation/*.tif' --output heights.csv
 
 # Several rasters in one table, with columns such as height_mean and rain_mean
-skarve zonal-stats counties.geojson dem.tif rain_2024.tif --names height,rain
+skarve zonal-stats counties.gpkg dem.tif rain_2024.tif --names height,rain
 
 # The temperature that people live with, and the number of people
-skarve zonal-stats counties.geojson temperature.tif --weights population.tif --stats weighted_mean,weights
+skarve zonal-stats counties.shp temperature.tif --weights population.tif --stats weighted_mean,weights
 
 # Zones from another program, as GeoJSON with longitudes and latitudes
 jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
 ```
 
-- **Zones** are the path or URL of a GeoJSON file, with one feature in each line if it ends in
-  `.geojsonl`, `.ndjson` or `.jsonl`, or WKB in a file that ends in `.wkb`. Builds with GDAL also read
-  GeoPackage, Shapefile, FlatGeobuf and all other vector formats of GDAL. Without it,
-  `ogr2ogr zones.geojson counties.gpkg` converts them.
+- **Zones** are the path or URL of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, or of a
+  ZIP file with one of these. See [Files with zones](zonal-stats.md#files-with-zones). `--layer` chooses
+  one of several layers. Builds with GDAL also read all other vector formats of GDAL. Without it,
+  `ogr2ogr zones.gpkg counties.kml` converts them.
 - **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files, or
   [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
   command, and from 0 in the others.
