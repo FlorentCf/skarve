@@ -58,13 +58,14 @@ pub(super) const LIMITS: Limits = Limits {
     worker: 64 << 20,
     workers: 1 << 30,
     bands: 1024,
-    quantiles: 1 << 22,
+    quantiles: 1 << 23,
 };
 
 /// Most entries for the pixels of one zone in one block.
 const MAX_ENTRIES: usize = 1 << 28;
-/// Memory for one value, if all values of a zone are kept.
-const VALUE_BYTES: u64 = 24;
+/// Memory for one value, if all values of a zone are kept, and if each has a weight.
+const VALUE_BYTES: u64 = 8;
+const WEIGHTED_VALUE_BYTES: u64 = 24;
 /// Work is divided into about this many tasks.
 const TASKS_PER_THREAD: usize = 16;
 /// Chunks of a tile for which the cache of a source is large enough, also with several threads.
@@ -97,13 +98,17 @@ impl Engine<'_> {
         };
         // Equal values are combined now and then.
         let values = pixels.min(self.distinct.saturating_mul(4));
-        let lists = [
-            self.keeps_values,
+        let weighted = [
+            self.keeps_values && needs.weighs_in_recipe,
             needs.areas_by_value,
             needs.weights_by_value,
         ];
-        let lists = lists.into_iter().filter(|&is_kept| is_kept).count() as u64;
-        parts * (size_of::<Option<State>>() + more) as u64 + lists * values * VALUE_BYTES
+        let weighted = weighted.into_iter().filter(|&is_kept| is_kept).count() as u64;
+        let mut bytes = weighted * WEIGHTED_VALUE_BYTES;
+        if self.keeps_values && !needs.weighs_in_recipe {
+            bytes += VALUE_BYTES;
+        }
+        parts * (size_of::<Option<State>>() + more) as u64 + values * bytes
     }
 
     /// Compute the statistics of all zones of a survey.

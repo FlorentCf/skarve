@@ -402,6 +402,7 @@ fn export_acc(
             ext.uncertain_spans.is_empty(),
             "partial accumulators cannot export pruned quantile state"
         );
+        ext.count_whole()?;
         if !has_weights {
             ext.compact_unweighted_samples();
         }

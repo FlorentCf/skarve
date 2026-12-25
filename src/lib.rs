@@ -66,6 +66,7 @@ mod quantile_select;
 mod range_schedule;
 pub mod reducers;
 mod reproject;
+mod rounding;
 pub mod serving_profile;
 pub mod session;
 mod shape;

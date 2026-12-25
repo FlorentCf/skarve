@@ -19,18 +19,38 @@ All of them count a pixel at the edge of a zone with the part that lies inside, 
 
 These are exactextract 0.3.0 and GDAL 3.12.4 with `--pixels fractional`. Both can go from zone to zone or from block to block, and the table shows the faster way. (For a million zones, only the second was tried, which is faster for small zones.) GDAL may use all cores, and does so to decompress. exactextract has no such option in Python. All numbers are the fastest of 4 runs, except for a million zones with exactextract and GDAL, which ran once. The raster was in the memory of the system.
 
+### Medians and standard deviations
+
+The same 500 zones of about 130,000 pixels, with other statistics. Again, these are seconds on 4 cores:
+
+| | `mean`, `min`, `max` | `stdev` | `median` |
+|---|---:|---:|---:|
+| **From a GeoDataFrame to a DataFrame** | | | |
+| `skarve.zonal_stats` | **0.30** | **0.32** | **0.42** |
+| `skarve.zonal_stats`, 1 thread | 0.88 | 1.07 | 1.43 |
+| `exactextract.exact_extract` | 4.14 | 4.32 | 25.2 |
+| **From a GeoPackage to a CSV file** | | | |
+| `skarve zonal-stats` | **0.29** | **0.32** | **0.46** |
+| `skarve zonal-stats`, 1 thread | 0.87 | 1.05 | 1.47 |
+| `gdal raster zonal-stats` | 2.59 | 2.70 | – |
+
+A median needs all pixels of a zone and not only their sum. `skarve.zonal_stats` takes 130 MiB of memory for these, and exactextract 479 MiB. If it goes from block to block, it takes 4,280 MiB and 30 s. Its medians agree with those of Skarve to 5 digits, because it interpolates between two pixels, and Skarve returns the value of one. GDAL has no medians here. All numbers are the fastest of 3 runs, or of 4 in the first column.
+
+### Try it
+
 Other computers, rasters and zones give other ratios. [`benchmarks/many-zones/compare.py`](../benchmarks/many-zones/compare.py) makes this raster and these zones, and runs all of it on your computer:
 
 ```sh
 pip install skarve-engine geopandas rasterio exactextract
 python benchmarks/many-zones/compare.py work
+python benchmarks/many-zones/compare.py work --sets large --statistics median
 ```
 
 ## What makes a query fast
 
 - **Ask for all zones in one call.** A block of pixels is read and decompressed once then, however many zones touch it. In a loop, each zone reads its blocks again.
 - **Use files in blocks.** Most tools write them if you ask for tiles, such as `gdal_translate -of COG`, with 256 or 512 pixels on each side. A file in strips, each as wide as the raster, has to be decompressed from edge to edge for one small zone.
-- **Ask for all statistics at once.** Another `mean`, `max` or `std` costs almost nothing. Medians and other percentiles are slower, because Skarve has to compare the pixels with each other.
+- **Ask for all statistics at once.** The pixels are read once for all of them. For the zones of the second table, `mean`, `min`, `max`, `std`, `median` and `p90` together take 0.50 s, and the mean alone 0.26 s.
 - **Keep a raster open for many queries.** `Skarve().infuse(raster)` keeps what it knows about the file, and its latest blocks. See [Several queries on one raster](zonal-stats.md#several-queries-on-one-raster).
 - **Let it use all cores.** This is the default. `threads=` in a call or `SKARVE_THREADS` sets another number, and the results are the same.
 - **For single large zones on a very large raster**, again and again, compile it into an [SKV file](skv.md). `carve` then needs only its summaries of blocks for the inside of a zone, also for medians.

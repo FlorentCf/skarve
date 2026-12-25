@@ -1410,71 +1410,12 @@ pub(crate) fn measure_order_stats(
         hierarchy::{GeometryPredicate, Relation},
         model::check_cancel,
         quantile_select::{self, Extent, Selection, Share, Survey, key_of},
+        rounding::{add_hi, add_lo, mul_hi, mul_lo},
         source::NativeTileTask,
     };
     use serde_json::json;
     use std::time::Instant;
 
-    #[inline]
-    fn two_sum_f64(a: f64, b: f64) -> (f64, f64) {
-        let s = a + b;
-        let bb = s - a;
-        (s, (a - (s - bb)) + (b - bb))
-    }
-    #[inline]
-    fn next_up_nonneg(x: f64) -> f64 {
-        if x == 0.0 {
-            f64::from_bits(1)
-        } else {
-            f64::from_bits(x.to_bits() + 1)
-        }
-    }
-    #[inline]
-    fn next_down_nonneg(x: f64) -> f64 {
-        if x == 0.0 {
-            0.0
-        } else {
-            f64::from_bits(x.to_bits() - 1)
-        }
-    }
-    #[inline]
-    fn add_lo(a: f64, b: f64) -> f64 {
-        let (s, err) = two_sum_f64(a, b);
-        if err < 0.0 { next_down_nonneg(s) } else { s }
-    }
-    #[inline]
-    fn add_hi(a: f64, b: f64) -> f64 {
-        let (s, err) = two_sum_f64(a, b);
-        if err > 0.0 { next_up_nonneg(s) } else { s }
-    }
-    #[inline]
-    fn mul_lo(a: f64, b: f64) -> f64 {
-        let p = a * b;
-        if !p.is_finite() {
-            return p;
-        }
-        if p < 1e-290 {
-            return next_down_nonneg(p);
-        }
-        let err = a.mul_add(b, -p);
-        if err < 0.0 { next_down_nonneg(p) } else { p }
-    }
-    #[inline]
-    fn mul_hi(a: f64, b: f64) -> f64 {
-        let p = a * b;
-        if !p.is_finite() {
-            return p;
-        }
-        if p < 1e-290 {
-            return if p == 0.0 && (a == 0.0 || b == 0.0) {
-                0.0
-            } else {
-                next_up_nonneg(p)
-            };
-        }
-        let err = a.mul_add(b, -p);
-        if err > 0.0 { next_up_nonneg(p) } else { p }
-    }
     #[inline]
     fn canon_zero(x: f64) -> f64 {
         if x == 0.0 { 0.0 } else { x }
@@ -1622,7 +1563,7 @@ pub(crate) fn measure_order_stats(
     let probs = options.target_unweighted_probabilities();
     let interior_probs: Vec<f64> = probs.into_iter().filter(|&p| p > 0.0 && p < 1.0).collect();
     let share = Share::new(source, interior_probs.len(), bands.len());
-    let survey_boundary = boundary_pixels > share.values.min(KEPT_BOUNDARY_PIXELS)
+    let survey_boundary = boundary_pixels > share.distinct.min(KEPT_BOUNDARY_PIXELS)
         && native_edge == Some((layout.tile_edge, layout.tile_edge));
     let mut boundary_tasks: Vec<NativeTileTask> = Vec::new();
     let mut surveys: Vec<Survey> = bands.iter().map(|_| Survey::default()).collect();
@@ -1784,11 +1725,12 @@ pub(crate) fn measure_order_stats(
 
         // Masses known exactly, sorted once. Later ones are few and join each sweep separately.
         let mut fixed: Vec<(f64, f64)> = match &accumulators[bi].extensions {
-            Some(ext) => ext
-                .samples
-                .iter()
-                .map(|s| (canon_zero(s.value), s.coverage))
-                .collect(),
+            Some(ext) => {
+                let areas = ext.areas();
+                areas
+                    .map(|(value, area)| (canon_zero(value), area))
+                    .collect()
+            }
             None => Vec::new(),
         };
         fixed.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));

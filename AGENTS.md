@@ -27,6 +27,7 @@ Core capabilities:
 | `examples/` | Self-contained Rust, Python, Node, and fixture-generation examples (zero private data) |
 | `scripts/` | Build (`build.py`), wheels without GDAL (`package_wheel.py`) and their check (`check_installed_wheel.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
 | `benchmarks/sota/` | Reproducible SOTA zonal-statistics benchmark suite (GitHub Actions `benchmark-sota.yml` + local; Categories A–I) |
+| `benchmarks/many-zones/` | Skarve, exactextract and GDAL on many zones in one call, for [How fast Skarve is](docs/performance.md) |
 | `benchmarks/native-skv/` | Earlier native SKV benchmark archive (retained immutable for history) |
 | `native/exactextract/` | Opt-in pinned upstream `exactextract` 0.3.0 C++ bridge (never required for native builds) |
 | `docs/` | User guides, API specs, numerical contracts (`NUMERICS.md`), SKV format spec (`skv-format-v0.md`), and limitations |
@@ -96,6 +97,8 @@ Key files by task:
 - **Loops that are compiled for any processor and for AVX2, with the same digits**: `src/vectors.rs`
 - **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
+- **Mean and spread of many pixels at once, & the few of many values that can be a quantile**: `src/reducers/blocks.rs`, `src/reducers/whole.rs`
+- **Sums and products that are certainly not too large or too small**: `src/rounding.rs`
 - **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`
 - **Optional `exactextract` backend**: `src/backend.rs`, `src/exactextract.rs`, `src/exactextract_job.rs`
 

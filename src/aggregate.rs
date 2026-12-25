@@ -650,6 +650,16 @@ impl Acc {
             }
         }
     }
+    /// Add partly covered pixels without weights. There must be no histogram.
+    pub(crate) fn add_cells(&mut self, values: &[f64], fractions: &[f64]) {
+        if let Some(reducers) = &mut self.extensions {
+            reducers.add_cells(values, fractions);
+        }
+        for (&value, &fraction) in values.iter().zip(fractions) {
+            self.add_plain(value, fraction);
+        }
+    }
+
     /// Accumulate an already-validated finite scalar sample directly from a typed tile
     /// without allocating a normalized `Band` buffer.
     #[inline]
@@ -657,17 +667,7 @@ impl Acc {
         if let Some(reducers) = &mut self.extensions {
             reducers.cell(v, f, weight);
         }
-        if self.recipe.sum {
-            self.sum.add(v * f);
-        }
-        self.valid.add(f);
-        self.count += 1;
-        if self.recipe.min {
-            self.min = self.min.min(v);
-        }
-        if self.recipe.max {
-            self.max = self.max.max(v);
-        }
+        self.add_plain(v, f);
         if let Some(weight) = weight {
             if self.recipe.weighted_sum {
                 self.weighted.add(v * weight * f);
@@ -689,6 +689,22 @@ impl Acc {
                     .min(e.len() - 2);
                 self.hist[b].add(f);
             }
+        }
+    }
+
+    /// Add a pixel to the statistics that need neither its weight nor the values of others.
+    #[inline]
+    fn add_plain(&mut self, v: f64, f: f64) {
+        if self.recipe.sum {
+            self.sum.add(v * f);
+        }
+        self.valid.add(f);
+        self.count += 1;
+        if self.recipe.min {
+            self.min = self.min.min(v);
+        }
+        if self.recipe.max {
+            self.max = self.max.max(v);
         }
     }
     fn block(&mut self, b: &Block) {

@@ -59,7 +59,7 @@ Seconds for the mean, the smallest and the largest pixel of every zone, on a ras
 | **`skarve zonal-stats`** | **0.25** | **0.30** | **0.29** | **2.2** |
 | `gdal raster zonal-stats` 3.12 | 0.74 | 2.12 | 2.59 | 15.8 |
 
-All of them count the covered part of each pixel, and agree to 9 digits. [How fast Skarve is](docs/performance.md) says how this was measured, how to repeat it, and what makes a query fast.
+All of them count the covered part of each pixel, and agree to 9 digits. The medians of the 500 large zones take 0.42 s, and 25 s with exactextract. [How fast Skarve is](docs/performance.md) says how this was measured, how to repeat it, and what makes a query fast.
 
 The [benchmark suite](#reproducible-sota-benchmark-results-v050) below compares more programs on public rasters, with one zone or one batch at a time.
 

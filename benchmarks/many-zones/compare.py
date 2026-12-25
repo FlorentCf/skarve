@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Time programs that measure many zones, with the same raster, zones and computer.
 
-    python benchmarks/many-zones/compare.py WORK [--rounds 4] [--skarve COMMAND] [--gdal COMMAND]
+    python benchmarks/many-zones/compare.py WORK [--rounds 4] [--statistics median] [--skarve COMMAND] [--gdal COMMAND]
 
 This makes a raster of 10,000 x 10,000 pixels and several sets of zones in the folder WORK, if they are not there yet.
-Then every program finds the mean, the smallest and the largest pixel of each zone. Each run is a process of its own,
-which opens the raster itself. The programs take turns, so that a computer that becomes slower does so for all of
-them, and the fastest run of each counts. A program that is not installed is left out.
+Then every program finds the mean, the smallest and the largest pixel of each zone, or other statistics. Each run is a
+process of its own, which opens the raster itself. The programs take turns, so that a computer that becomes slower does
+so for all of them, and the fastest run of each counts. A program is left out if it is not installed, or if it has no
+such statistic.
 
 There are two tables, because these are two different things:
 
@@ -34,7 +35,6 @@ from pathlib import Path
 import numpy as np
 
 EDGE = 10_000
-STATISTICS = ["mean", "min", "max"]
 # How many zones there are, and the radius of the largest in pixels.
 ZONES = {"small": (10_000, 3.5), "medium": (10_000, 36), "large": (500, 350), "million": (1_000_000, 3.5)}
 # exactextract and GDAL can go from zone to zone, or from block to block.
@@ -95,7 +95,7 @@ def peak():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**20 if sys.platform == "darwin" else 2**10)
 
 
-def call(name, raster, zones, output):
+def call(statistics, name, raster, zones, output):
     """Call a function in this process, which only does this."""
     import geopandas as gpd
     import pandas  # noqa: F401
@@ -104,36 +104,39 @@ def call(name, raster, zones, output):
     if name.startswith("skarve"):
         from skarve import zonal_stats
 
-        function = lambda: zonal_stats(frame, raster, STATISTICS, **FUNCTIONS[name])  # noqa: E731
+        function = lambda: zonal_stats(frame, raster, statistics, **FUNCTIONS[name])  # noqa: E731
     else:
         from exactextract import exact_extract
 
-        function = lambda: exact_extract(raster, frame, STATISTICS, output="pandas", **FUNCTIONS[name])  # noqa: E731
+        function = lambda: exact_extract(raster, frame, statistics, output="pandas", **FUNCTIONS[name])  # noqa: E731
     before, start = peak(), time.perf_counter()
     table = function()
     seconds, memory = time.perf_counter() - start, peak() - before
-    np.save(output, table[STATISTICS].to_numpy(float))
+    np.save(output, table[statistics].to_numpy(float))
     print(json.dumps({"seconds": seconds, "memory": memory}))
 
 
 def run_function(name, options, raster, zones, output):
-    command = [sys.executable, __file__, options.work, "--call", name, raster, zones, output]
+    command = [sys.executable, __file__, options.work, "--statistics", options.statistics]
+    command += ["--call", name, raster, zones, output]
     found = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout)
     return found, np.load(output)
 
 
 def run_command(name, options, raster, zones, output):
-    table = output.with_suffix(".csv")
+    import pandas as pd
+
+    statistics, table = options.statistics.split(","), output.with_suffix(".csv")
     table.unlink(missing_ok=True)
     if name.startswith("skarve"):
-        command = [options.skarve, "zonal-stats", zones, raster, "--stats", ",".join(STATISTICS), "--output", table]
+        command = [options.skarve, "zonal-stats", zones, raster, "--stats", options.statistics, "--output", table]
     else:
         command = [options.gdal, "raster", "zonal-stats", "-q", "--zones", zones, "--pixels", "fractional"]
-        command += [raster, table, *(word for statistic in STATISTICS for word in ("--stat", statistic))]
+        command += [raster, table, *(word for statistic in statistics for word in ("--stat", statistic))]
     start = time.perf_counter()
     subprocess.run(command + COMMANDS[name], check=True, env={"GDAL_NUM_THREADS": "ALL_CPUS", **os.environ})
     seconds = time.perf_counter() - start
-    return {"seconds": seconds}, np.array(np.genfromtxt(table, delimiter=",", names=True)[STATISTICS].tolist())
+    return {"seconds": seconds}, pd.read_csv(table)[statistics].to_numpy(float)
 
 
 def difference(one, other):
@@ -156,6 +159,7 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--sets", default="small,medium,large", help=f"any of {','.join(ZONES)}")
+    parser.add_argument("--statistics", default="mean,min,max", help="names that all programs know, such as stdev")
     parser.add_argument("--only", default="", help="only programs whose names begin with this")
     parser.add_argument("--skarve", default=shutil.which("skarve"), help="the command of Skarve")
     parser.add_argument("--gdal", default=shutil.which("gdal"), help="the command of GDAL, version 3.12 or later")
@@ -163,7 +167,7 @@ def main():
     options = parser.parse_args()
     warnings.simplefilter("ignore")
     if options.call:
-        return call(*options.call)
+        return call(options.statistics.split(","), *options.call)
 
     options.work.mkdir(parents=True, exist_ok=True)
     raster, output = options.work / "raster.tif", options.work / "result.npy"
@@ -171,6 +175,8 @@ def main():
         make_raster(raster)
     functions = [name for name in FUNCTIONS if importlib.util.find_spec(name.split(",")[0])]
     commands = [name for name in COMMANDS if getattr(options, name.split()[0])]
+    if "median" in options.statistics:
+        commands = [name for name in commands if not name.startswith("gdal")]
     kinds = [([name for name in names if name.startswith(options.only)], run)
              for names, run in ((functions, run_function), (commands, run_command))]
     sets, runs = options.sets.split(","), {}

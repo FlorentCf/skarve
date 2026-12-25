@@ -4,6 +4,7 @@
 use crate::{
     aggregate::{Options, Recipe},
     model::{Sum, check_cancel},
+    rounding::{add_hi, add_lo, mul_hi, mul_lo, two_sum},
 };
 use anyhow::{Result, ensure};
 use num_bigint::{BigInt, BigUint};
@@ -12,6 +13,12 @@ use num_traits::{ToPrimitive, Zero};
 use serde::Serialize;
 use std::sync::{Arc, atomic::AtomicBool};
 
+mod blocks;
+#[cfg(test)]
+mod tests;
+mod whole;
+pub(crate) use whole::Whole;
+
 pub const DEFAULT_QUANTILE_SAMPLES: usize = 65_536;
 pub const MAX_QUANTILE_SAMPLES: usize = 1_000_000;
 
@@ -19,11 +26,6 @@ pub const MAX_QUANTILE_SAMPLES: usize = 1_000_000;
 struct Mean {
     hi: f64,
     lo: f64,
-}
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
-    let s = a + b;
-    let bb = s - a;
-    (s, (a - (s - bb)) + (b - bb))
 }
 impl Mean {
     fn add(self, rhs: Self) -> Self {
@@ -263,6 +265,11 @@ fn scaled_sum(s: Sum, factor: f64) -> Result<Sum> {
     Ok(scaled)
 }
 impl Moments {
+    #[cfg(test)]
+    fn floats(&self) -> [f64; 3] {
+        let exact = self.as_exact().unwrap();
+        [exact.weight, exact.mean, exact.m2].map(|part| part.to_f64().unwrap())
+    }
     fn as_exact(&self) -> Result<ExactMoments> {
         if let Some(state) = &self.exact {
             return Ok(state.clone());
@@ -327,81 +334,30 @@ impl Moments {
         self.merge(&state)
     }
 
-    /// Vectorizable 2-pass compensated block accumulation for unit-weight (`fraction == 1.0`)
-    /// interior spans, eliminating per-pixel `fdiv` and `fsqrt` in `merge_float` while falling
-    /// back to exact per-sample accumulation near subnormal/overflow boundaries.
-    pub(crate) fn add_unit_slice(&mut self, values: &[f64]) -> Result<()> {
-        if values.is_empty() {
-            return Ok(());
-        }
-        if values.len() < 8 || self.exact.is_some() {
-            for &v in values {
-                self.sample(v, 1.0)?;
-            }
-            return Ok(());
-        }
-        let mut vmin = f64::INFINITY;
-        let mut vmax = f64::NEG_INFINITY;
-        let mut s = Sum::default();
-        for &v in values {
-            if !v.is_finite() {
-                anyhow::bail!("invalid moment input");
-            }
-            vmin = vmin.min(v);
-            vmax = vmax.max(v);
-            s.add(v);
-        }
-        if vmin == vmax {
-            return self.add_constant_unit_run(vmin, values.len() as u64);
-        }
-        let spread = vmax - vmin;
-        // Guard against extreme exponents where (v - mean)^2 could underflow to subnormal
-        // (< 1e-145^2) or overflow (> 1e145^2); delegate those rare cases to sample().
-        if !spread.is_finite() || spread < 1e-140 || vmax.abs() > 1e140 || vmin.abs() > 1e140 {
-            for &v in values {
-                self.sample(v, 1.0)?;
-            }
-            return Ok(());
-        }
-        let n = values.len() as f64;
-        let sp = s.parts();
-        let mean_hi = sp[0] / n;
-        let rem = sp[0].mul_add(-1.0, mean_hi * n); // -(sp[0] - mean_hi * n) -> careful sign:
-        let _ = rem;
-        let residual = (sp[0] - mean_hi * n) + sp[1];
-        let mean_lo = residual / n;
-        let (m_hi, m_lo) = two_sum(mean_hi, mean_lo);
-        let block_mean = Mean { hi: m_hi, lo: m_lo };
-        let mut m2 = Sum::default();
-        let mut c_err = Sum::default();
-        for &v in values {
-            let d = (v - m_hi) - m_lo;
-            c_err.add(d);
-            m2.add(d * d);
-        }
-        // Two-pass correction: sum((x_i - mu_hat)^2) - (sum(x_i - mu_hat))^2 / n
-        let corr = (c_err.value() * c_err.value()) / n;
-        if corr > 0.0 && corr < m2.value() {
-            m2.add(-corr);
-        }
-        if !m2.value().is_finite() || m2.value() <= 0.0 || m2.value().is_subnormal() {
-            for &v in values {
-                self.sample(v, 1.0)?;
-            }
-            return Ok(());
-        }
-        let scale = power_scale(n);
-        let mut w_sum = Sum::default();
-        w_sum.add(n / scale);
-        let m2_scaled = scaled_sum(m2, 1.0 / scale)?;
-        let block = Self {
-            scale,
-            weight: w_sum,
-            mean: block_mean,
-            m2: m2_scaled,
-            exact: None,
+    /// Add the values of whole pixels.
+    fn add_whole(&mut self, values: &[f64]) -> Result<()> {
+        const ONES: [f64; 1024] = [1.; 1024];
+        let mut blocks = values.chunks(ONES.len());
+        blocks.try_for_each(|values| self.add_block(values, &ONES[..values.len()]))
+    }
+
+    /// Add the values of pixels of which these fractions are covered.
+    fn add_block(&mut self, values: &[f64], fractions: &[f64]) -> Result<()> {
+        let are_usual = self.exact.is_none() && fractions.iter().all(|&part| part >= 1e-100);
+        let block = are_usual.then(|| blocks::add_up(values, fractions));
+        let Some(block) = block.flatten() else {
+            let mut pixels = values.iter().zip(fractions);
+            return pixels.try_for_each(|(&value, &fraction)| self.sample(value, fraction));
         };
-        self.merge(&block)
+        let scale = power_scale(block.area[0]);
+        let [hi, lo] = block.mean;
+        self.merge(&Self {
+            scale,
+            weight: Sum::from_parts(block.area.map(|part| part / scale))?,
+            mean: Mean { hi, lo },
+            m2: Sum::from_parts(block.squares.map(|part| part / scale))?,
+            exact: None,
+        })
     }
 
     fn sample(&mut self, value: f64, weight: f64) -> Result<()> {
@@ -760,6 +716,7 @@ pub(crate) struct UncertainSpan {
 }
 
 /// Auto-compaction threshold & hard physical cap when `quantile_max_samples` is omitted (`None`).
+/// Whole pixels and other samples have a threshold each, and share the cap.
 const AUTO_COMPACT_SAMPLES: usize = 131_072;
 const AUTO_MAX_DISTINCT_SAMPLES: usize = 8_388_608;
 
@@ -768,6 +725,11 @@ pub(crate) struct Reducers {
     moments: Option<Moments>,
     weighted_moments: Option<Moments>,
     pub(crate) categories: Option<Categories>,
+    /// The values of whole pixels without weights.
+    whole: Whole,
+    /// Look for equal values once there are so many of these.
+    combine_at: usize,
+    /// All other pixels, and values that several whole pixels have.
     pub(crate) samples: Vec<Sample>,
     /// Compact again once this many samples are held, so that sorting stays amortized.
     compact_at: usize,
@@ -824,6 +786,8 @@ impl Reducers {
                     .collect(),
                 support: vec![CoverageMass::default(); values.len()],
             }),
+            whole: Whole::default(),
+            combine_at: AUTO_COMPACT_SAMPLES,
             samples: vec![],
             compact_at: AUTO_COMPACT_SAMPLES,
             uncertain_spans: vec![],
@@ -925,8 +889,8 @@ impl Reducers {
         if self.samples.len() < 2 {
             return;
         }
-        self.samples
-            .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
+        // This is fast if most samples are sorted already.
+        self.samples.sort_by(|a, b| a.value.total_cmp(&b.value));
         let max_exact_int = (1u64 << 53) as f64;
         let mut write = 0usize;
         for read in 1..self.samples.len() {
@@ -980,10 +944,10 @@ impl Reducers {
             if self.samples.len() >= self.compact_at {
                 self.compact_unweighted_samples();
             }
-            ensure!(
-                self.samples.len() < AUTO_MAX_DISTINCT_SAMPLES,
-                "exact quantile sample budget exceeded ({AUTO_MAX_DISTINCT_SAMPLES})"
-            );
+            if !self.has_room(1) {
+                self.combine_whole(1)?;
+            }
+            self.check_room(1)?;
             if self.samples.len() == self.samples.capacity() {
                 let grow = self.samples.len().clamp(64, 65_536);
                 self.samples.try_reserve(grow)?;
@@ -995,6 +959,60 @@ impl Reducers {
             weight: weight.unwrap_or(-1.),
         });
         Ok(())
+    }
+
+    fn has_room(&self, more: usize) -> bool {
+        let held = self.samples.len() + self.whole.len();
+        held.saturating_add(more) <= AUTO_MAX_DISTINCT_SAMPLES
+    }
+
+    fn check_room(&self, more: usize) -> Result<()> {
+        const MOST: usize = AUTO_MAX_DISTINCT_SAMPLES;
+        ensure!(
+            self.has_room(more) || !self.recipe.classes,
+            "a zone has more than {MOST} different values, which is too many for a statistic like \
+             the majority or the variety"
+        );
+        ensure!(
+            self.has_room(more),
+            "exact quantile sample budget exceeded ({MOST})"
+        );
+        Ok(())
+    }
+
+    /// Prepare for so many more values of whole pixels.
+    fn make_room(&mut self, more: usize) -> Result<()> {
+        if self.recipe.options.quantile_max_samples.is_none() {
+            if self.whole.len() + more > self.combine_at {
+                self.combine_whole(more)?;
+            }
+            self.check_room(more)?;
+        }
+        Ok(())
+    }
+
+    /// Put equal values together if there are any, or if there is no room for so many more.
+    fn combine_whole(&mut self, more: usize) -> Result<()> {
+        if !self.has_room(more) || whole::has_equal_values(&self.whole) {
+            self.count_whole()?;
+            self.compact_unweighted_samples();
+        }
+        self.combine_at = AUTO_COMPACT_SAMPLES
+            .max(2 * self.whole.len())
+            .max(2 * self.samples.len())
+            .min(AUTO_MAX_DISTINCT_SAMPLES.saturating_sub(self.samples.len()));
+        Ok(())
+    }
+
+    /// Turn the values of whole pixels into samples.
+    pub(crate) fn count_whole(&mut self) -> Result<()> {
+        whole::add_counts(&mut self.whole, &mut self.samples)
+    }
+
+    /// The value and the area of each pixel, or of several pixels together.
+    pub(crate) fn areas(&self) -> impl Iterator<Item = (f64, f64)> {
+        let samples = self.samples.iter().map(|s| (s.value, s.coverage));
+        samples.chain(self.whole.iter().map(|value| (value, 1.)))
     }
 
     /// Fast bulk accumulation for `count` unweighted interior (`fraction == 1.0`) pixels
@@ -1026,6 +1044,14 @@ impl Reducers {
         Ok(())
     }
 
+    /// Prepare for up to so many whole pixels without weights.
+    pub(crate) fn reserve_whole(&mut self, count: usize) -> Result<()> {
+        if self.recipe.quantiles {
+            self.whole.reserve(count.min(whole::MOST_ROOM))?;
+        }
+        Ok(())
+    }
+
     /// Fast bulk accumulation for a contiguous slice of finite unit-weight (`fraction == 1.0`)
     /// unweighted samples (used by `typed_reduce.rs` for interior spans).
     pub(crate) fn add_unweighted_unit_slice(&mut self, values: &[f64]) {
@@ -1039,7 +1065,7 @@ impl Reducers {
 
     fn try_add_unweighted_unit_slice(&mut self, values: &[f64]) -> Result<()> {
         if let Some(m) = &mut self.moments {
-            m.add_unit_slice(values)?;
+            m.add_whole(values)?;
         }
         if let Some(c) = &mut self.categories {
             for &v in values {
@@ -1047,11 +1073,22 @@ impl Reducers {
             }
         }
         if self.recipe.quantiles {
-            for &v in values {
-                self.push_quantile_sample(v, 1.0, None)?;
-            }
+            self.push_whole(values)?;
         }
         Ok(())
+    }
+
+    /// Keep the values of whole pixels for the quantiles.
+    pub(crate) fn push_whole(&mut self, values: &[f64]) -> Result<()> {
+        if let Some(limit) = self.recipe.options.quantile_max_samples {
+            self.explicit_sample_count += values.len();
+            ensure!(
+                self.explicit_sample_count <= limit,
+                "exact quantile sample budget exceeded ({limit})"
+            );
+        }
+        self.make_room(values.len())?;
+        self.whole.push(values)
     }
 
     /// Record an exact integer count of pruned interior pixels known strictly to lie
@@ -1072,6 +1109,17 @@ impl Reducers {
         self.push_quantile_sample(representative_value, count as f64, None)
     }
 
+    /// Add whole pixels that only count for the quantiles, without a limit of their number.
+    pub(crate) fn push_quantile_values(&mut self, values: Whole) -> Result<()> {
+        self.whole.append(values)
+    }
+
+    /// Fail if a quantile is above `above` and not above `through`, where some pixels were only
+    /// counted.
+    pub(crate) fn mark_uncertain(&mut self, above: f64, through: f64) {
+        self.uncertain_spans.push(UncertainSpan { above, through });
+    }
+
     /// Record `count` pruned pixels known only by their exact minimum and maximum.
     pub(crate) fn push_pruned_quantile_block(
         &mut self,
@@ -1084,10 +1132,7 @@ impl Reducers {
         }
         self.push_pruned_quantile_mass(min, 1)?;
         self.push_pruned_quantile_mass(max, count - 1)?;
-        self.uncertain_spans.push(UncertainSpan {
-            above: min,
-            through: max,
-        });
+        self.mark_uncertain(min, max);
         Ok(())
     }
 
@@ -1110,6 +1155,35 @@ impl Reducers {
                     .any(|s| s.above < v && v <= s.through),
                 "exact quantile certification failed: probability {p} selected a pruned value"
             );
+        }
+        Ok(())
+    }
+
+    /// Add partly covered pixels without weights.
+    pub(crate) fn add_cells(&mut self, values: &[f64], fractions: &[f64]) {
+        if self.error.is_none() {
+            if let Err(error) = self.try_add_cells(values, fractions) {
+                self.error = Some(error.to_string());
+            }
+        }
+    }
+
+    fn try_add_cells(&mut self, values: &[f64], fractions: &[f64]) -> Result<()> {
+        ensure!(
+            values.iter().all(|value| value.is_finite())
+                && fractions.iter().all(|&part| part > 0. && part <= 1.),
+            "invalid reducer contribution"
+        );
+        if let Some(moments) = &mut self.moments {
+            moments.add_block(values, fractions)?;
+        }
+        for (&value, &fraction) in values.iter().zip(fractions) {
+            if let Some(categories) = &mut self.categories {
+                categories.add(value, fraction)?;
+            }
+            if self.recipe.quantiles {
+                self.push_quantile_sample(value, fraction, None)?;
+            }
         }
         Ok(())
     }
@@ -1160,7 +1234,7 @@ impl Reducers {
             a.merge(&b)?;
         }
         self.uncertain_spans.append(&mut rhs.uncertain_spans);
-        if !rhs.samples.is_empty() {
+        if !rhs.samples.is_empty() || rhs.whole.len() > 0 {
             if let Some(limit) = self.recipe.options.quantile_max_samples {
                 let total = self
                     .explicit_sample_count
@@ -1171,26 +1245,21 @@ impl Reducers {
                     "exact quantile sample budget exceeded on merge"
                 );
                 self.explicit_sample_count = total;
-                self.samples.try_reserve_exact(rhs.samples.len())?;
-                self.samples.extend(rhs.samples);
             } else {
                 let combined = self.samples.len().saturating_add(rhs.samples.len());
                 if combined >= self.compact_at.min(AUTO_MAX_DISTINCT_SAMPLES) {
                     self.compact_unweighted_samples();
                     rhs.compact_unweighted_samples();
                 }
-                let total = self
-                    .samples
-                    .len()
-                    .checked_add(rhs.samples.len())
-                    .ok_or_else(|| anyhow::anyhow!("quantile sample count overflow"))?;
-                ensure!(
-                    total <= AUTO_MAX_DISTINCT_SAMPLES,
-                    "exact quantile sample budget exceeded on merge"
-                );
-                self.samples.try_reserve(rhs.samples.len())?;
-                self.samples.extend(rhs.samples);
+                if !self.has_room(rhs.samples.len()) {
+                    self.combine_whole(rhs.samples.len())?;
+                }
+                self.check_room(rhs.samples.len())?;
             }
+            self.samples.try_reserve(rhs.samples.len())?;
+            self.samples.append(&mut rhs.samples);
+            self.make_room(rhs.whole.len())?;
+            self.whole.append(rhs.whole)?;
         }
         Ok(())
     }
@@ -1252,60 +1321,6 @@ impl Reducers {
         weighted: bool,
         cancel: &AtomicBool,
     ) -> Result<Vec<Option<f64>>> {
-        #[inline]
-        fn next_up_nonneg(x: f64) -> f64 {
-            if x == 0. {
-                f64::from_bits(1)
-            } else {
-                f64::from_bits(x.to_bits() + 1)
-            }
-        }
-        #[inline]
-        fn next_down_nonneg(x: f64) -> f64 {
-            if x == 0. {
-                0.
-            } else {
-                f64::from_bits(x.to_bits() - 1)
-            }
-        }
-        #[inline]
-        fn add_lo(a: f64, b: f64) -> f64 {
-            let (s, err) = two_sum(a, b);
-            if err < 0. { next_down_nonneg(s) } else { s }
-        }
-        #[inline]
-        fn add_hi(a: f64, b: f64) -> f64 {
-            let (s, err) = two_sum(a, b);
-            if err > 0. { next_up_nonneg(s) } else { s }
-        }
-        #[inline]
-        fn mul_lo(a: f64, b: f64) -> f64 {
-            let p = a * b;
-            if !p.is_finite() {
-                return p;
-            }
-            if p < 1e-290 {
-                return next_down_nonneg(p);
-            }
-            let err = a.mul_add(b, -p);
-            if err < 0. { next_down_nonneg(p) } else { p }
-        }
-        #[inline]
-        fn mul_hi(a: f64, b: f64) -> f64 {
-            let p = a * b;
-            if !p.is_finite() {
-                return p;
-            }
-            if p < 1e-290 {
-                return if p == 0. && (a == 0. || b == 0.) {
-                    0.
-                } else {
-                    next_up_nonneg(p)
-                };
-            }
-            let err = a.mul_add(b, -p);
-            if err > 0. { next_up_nonneg(p) } else { p }
-        }
         #[inline]
         fn sample_bounds(s: &Sample, weighted: bool) -> Option<(f64, f64)> {
             if weighted {
@@ -1486,8 +1501,20 @@ impl Reducers {
             }
         }
         if self.recipe.quantiles || self.recipe.weighted_quantiles {
-            self.samples
-                .sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
+            if self.recipe.classes {
+                self.count_whole()?;
+            } else {
+                let mut asked = Vec::new();
+                if self.recipe.options.wants_new("median") {
+                    asked.push(Probability::HALF);
+                }
+                if self.recipe.options.wants_new("quantiles") {
+                    asked.extend_from_slice(&self.recipe.probabilities);
+                }
+                whole::add_candidates(&mut self.whole, &asked, &mut self.samples)?;
+            }
+            // Most of them can be in order already, which this kind of sorting makes use of.
+            self.samples.sort_by(|a, b| a.value.total_cmp(&b.value));
             check_cancel(cancel)?;
             if self.recipe.classes {
                 let same = |a: &Sample, b: &Sample| a.value == b.value;

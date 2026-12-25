@@ -73,6 +73,7 @@ A new engine works behind it (`src/zonal.rs`):
 - **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take 2.3 s on 4 cores, starting from a GeoDataFrame. See [How fast Skarve is](docs/performance.md). `cleave` stopped with an error above about 20,000 zones.
 - **Bounded memory**: the engine reads one group of blocks after the other, whatever the size of the raster. Large zones are divided between the cores.
 - **The same digits every time**: neither the number of threads nor the other zones change a result.
+- **Fast medians**: those of 500 zones with about 130,000 pixels each take 0.42 s on 4 cores, and 25 s with exactextract. Skarve does not sort the pixels, but looks closer at the few that can be a percentile. It also keeps them in a third of the memory, and `carve` and `cleave` read very large zones two times instead of three for this.
 - **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use. In all queries, a fraction such as `0.1` now counts as exactly a tenth and not as the nearest binary number, which could give the next higher value.
 - **Many bands**: up to 65,535 instead of 64, in files with any order of the bands.
 - **Any layout**: TIFF files with compressed strips or blocks up to 1 GiB instead of 64 MB.

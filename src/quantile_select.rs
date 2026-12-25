@@ -2,20 +2,24 @@
 //!
 //! Every requested probability keeps an interval that certainly contains its quantile. A pass over
 //! the tiles counts pixels in ordered buckets of that interval, then each end of the interval moves
-//! to the bucket that holds it. Once the distinct values left inside the intervals fit in memory,
-//! they are kept exactly. Pixels outside every interval are kept as counts with their extrema, so
-//! the final selection in [`Reducers`] still sees exact ranks.
+//! to the bucket that holds it. Once the values left inside the intervals fit in memory, or the
+//! distinct ones with their numbers, they are kept exactly. Pixels outside every interval are only
+//! counted, so the final selection in [`Reducers`] still sees exact ranks.
 use crate::{
     aggregate::Acc,
     coverage::{Cell, Span},
     downloads::in_waves,
     model::check_cancel,
-    reducers::Reducers,
+    reducers::{Reducers, Whole},
     source::{Ahead, NativeTileTask, ReadMetrics, WindowSource},
-    typed_reduce::{TypedBandView, reduce_typed_tile_into},
+    typed_reduce::{self, BLOCK, TypedBandView, reduce_typed_tile_into},
+    vectors::wide_vectors,
 };
 use anyhow::{Result, ensure};
-use std::{borrow::Borrow, sync::atomic::AtomicBool};
+use std::{
+    borrow::Borrow,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 const EPS: f64 = f64::EPSILON;
 
@@ -37,6 +41,33 @@ pub(crate) fn value_of(key: u64) -> f64 {
     } else {
         !key
     })
+}
+
+wide_vectors! {
+    /// Write the keys of some values to `keys`.
+    fn find_keys(values: &[f64], keys: &mut [u64]) {
+        for (key, &value) in keys.iter_mut().zip(values) {
+            *key = key_of(value);
+        }
+    }
+}
+
+wide_vectors! {
+    /// Extend `extrema` so that all these values are between them.
+    fn extend(extrema: &mut [f64; 2], values: &[f64]) {
+        const LANES: usize = 16;
+        let [mut min, mut max] = extrema.map(|value| [value; LANES]);
+        let (groups, rest) = values.as_chunks::<LANES>();
+        for group in groups {
+            for i in 0..LANES {
+                min[i] = if group[i] < min[i] { group[i] } else { min[i] };
+                max[i] = if group[i] > max[i] { group[i] } else { max[i] };
+            }
+        }
+        let min = min.iter().chain(rest).copied().fold(f64::INFINITY, f64::min);
+        let max = max.iter().chain(rest).copied().fold(f64::NEG_INFINITY, f64::max);
+        *extrema = [min, max];
+    }
 }
 
 /// How many pixels a set holds, and its smallest and largest key.
@@ -71,7 +102,6 @@ impl Extent {
         (self.count > 0).then(|| (value_of(self.min), value_of(self.max), self.count))
     }
 
-    #[inline]
     fn add(&mut self, key: u64, count: u64) {
         self.count += count;
         self.min = self.min.min(key);
@@ -83,19 +113,37 @@ impl Extent {
         self.min = self.min.min(other.min);
         self.max = self.max.max(other.max);
     }
+
+    /// The whole pixels of a tile.
+    fn of(band: &TileBand<'_>, spans: &[Span]) -> Result<Self> {
+        let (mut count, mut extrema) = (0, [f64::INFINITY, f64::NEG_INFINITY]);
+        band.each_block(spans, |values| {
+            count += values.len() as u64;
+            extend(&mut extrema, values);
+            Ok(())
+        })?;
+        Ok(if count == 0 {
+            Self::default()
+        } else {
+            Self::new(count, extrema[0], extrema[1])
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
 struct Limits {
     /// Buckets per interval, as a power of two.
     bucket_bits: u32,
-    /// Distinct values kept exactly. More than this and the intervals are narrowed first.
+    /// Distinct values that are kept with their numbers.
     distinct: usize,
+    /// Values that are kept one by one. If the intervals hold more, they are narrowed first.
+    values: usize,
 }
 
 const LIMITS: Limits = Limits {
     bucket_bits: 16,
     distinct: 262_144,
+    values: 262_144,
 };
 
 /// Most memory used by all selections that run together.
@@ -107,7 +155,7 @@ pub(crate) struct Share {
     /// Bands selected together.
     pub(crate) bands: usize,
     /// Distinct values kept for each of them.
-    pub(crate) values: usize,
+    pub(crate) distinct: usize,
     /// Whether reading a tile again means downloading it again.
     remote: bool,
 }
@@ -125,21 +173,24 @@ impl Share {
         let least = histograms + LIMITS.distinct * value_bytes;
         let bands = (STATE_BYTES / least).clamp(1, bands.max(1));
         // Another pass is cheap on local files. Elsewhere it is worth all of the memory.
-        let values = if remote {
+        let distinct = if remote {
             (STATE_BYTES / bands).saturating_sub(histograms) / value_bytes
         } else {
             0
         };
         Self {
             bands,
-            values: values.max(LIMITS.distinct),
+            distinct: distinct.max(LIMITS.distinct),
             remote,
         }
     }
 
     fn limits(self) -> Limits {
+        // They are needed twice for a moment, when those of all threads are put together.
+        let values = STATE_BYTES / self.bands / (2 * std::mem::size_of::<f64>());
         Limits {
-            distinct: self.values,
+            distinct: self.distinct,
+            values: values.max(LIMITS.values),
             ..LIMITS
         }
     }
@@ -236,6 +287,19 @@ impl Distinct {
     }
 }
 
+/// What a pass over the tiles does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Nothing is known yet: get the extent of every tile, its partly covered pixels, and count all
+    /// others in coarse buckets.
+    Survey,
+    /// Too many pixels are in the ranges: count them in buckets, and keep the distinct values as
+    /// long as these fit.
+    Count,
+    /// Keep all values in the ranges.
+    Collect,
+}
+
 /// Exact quantile selection for one band.
 pub(crate) struct Selection {
     /// Ascending probabilities, so ranks are ascending too.
@@ -245,17 +309,42 @@ pub(crate) struct Selection {
     fixed_sorted: bool,
     /// Whether the first pass found `fixed`, or the caller already owns it.
     surveyed: bool,
-    surveying: bool,
+    pass: Pass,
     tiles: Vec<Extent>,
     unread: Vec<bool>,
     /// Sorted, disjoint, and covering every target interval.
     ranges: Vec<Range>,
-    /// Pixels before, between and after the ranges.
-    gaps: Vec<Extent>,
+    /// Pixels before the first range, in it, between it and the second one, and so on.
+    pixels: Vec<u64>,
+    /// Where keys with the same first 16 bits belong in `pixels`, or [`UNCLEAR`].
+    places: Arc<[u16]>,
     found: Distinct,
-    counting: bool,
+    /// The other values in the ranges, if they are collected.
+    values: Whole,
     passes: u32,
     limits: Limits,
+}
+
+const UNCLEAR: u16 = u16::MAX;
+
+/// Compute [`Selection::places`].
+fn places_of(ranges: &[Range]) -> Arc<[u16]> {
+    const REST: u64 = u64::MAX >> 16;
+    let mut places = vec![2 * ranges.len() as u16; 1 << 16];
+    let mut done = 0;
+    for (i, range) in ranges.iter().enumerate() {
+        let (first, last) = ((range.lo >> 48) as usize, (range.hi >> 48) as usize);
+        places[done.min(first)..first].fill(2 * i as u16);
+        places[first..=last].fill(2 * i as u16 + 1);
+        if range.lo & REST != 0 {
+            places[first] = UNCLEAR;
+        }
+        if range.hi & REST != REST {
+            places[last] = UNCLEAR;
+        }
+        done = last + 1;
+    }
+    places.into()
 }
 
 impl Selection {
@@ -273,12 +362,10 @@ impl Selection {
         let mut everything = Range::new(0, u64::MAX, limits.bucket_bits);
         everything.counts = vec![0; everything.buckets()];
         selection.ranges = vec![everything];
-        selection.gaps = vec![Extent::default(); 2];
+        selection.pixels = vec![0; 3];
         selection.unread.fill(true);
         selection.found.full = true;
-        selection.counting = true;
         selection.surveyed = true;
-        selection.surveying = true;
         selection
     }
 
@@ -305,7 +392,7 @@ impl Selection {
             .into_iter()
             .map(|(lo, hi)| Range::new(lo, hi, limits.bucket_bits))
             .collect();
-        selection.begin_pass();
+        selection.begin_pass(u64::MAX);
         selection
     }
 
@@ -330,12 +417,13 @@ impl Selection {
             fixed,
             fixed_sorted: false,
             surveyed: false,
-            surveying: false,
+            pass: Pass::Survey,
             tiles,
             ranges: vec![],
-            gaps: vec![],
+            pixels: vec![],
+            places: Arc::default(),
             found: Distinct::new(distinct),
-            counting: false,
+            values: Whole::default(),
             passes: 0,
             limits: Limits { distinct, ..limits },
         }
@@ -354,26 +442,28 @@ impl Selection {
         cells: &[Cell],
         band: &TileBand<'_>,
     ) -> Result<()> {
-        let mut extent = Extent::default();
-        if self.surveying {
-            let everything = &mut self.ranges[0];
-            band.each_pixel(spans, |value| {
-                let key = key_of(value);
-                extent.add(key, 1);
-                everything.counts[(key >> everything.shift) as usize] += 1;
-                self.found.add(key, 1);
-            });
+        if self.pass == Pass::Survey {
+            let (mut count, mut extrema) = (0, [f64::INFINITY, f64::NEG_INFINITY]);
+            band.each_block(spans, |values| {
+                count += values.len() as u64;
+                extend(&mut extrema, values);
+                self.survey_block(values);
+                Ok(())
+            })?;
             band.each_cell(cells, |value, fraction| {
                 self.fixed.push((key_of(value), fraction))
             });
-            self.tiles[tile] = extent;
+            if count > 0 {
+                self.tiles[tile] = Extent::new(count, extrema[0], extrema[1]);
+            }
         } else {
-            band.each_pixel(spans, |value| {
-                extent.count += 1;
-                self.add(key_of(value), 1);
-            });
+            let mut count = 0;
+            band.each_block(spans, |values| {
+                count += values.len() as u64;
+                self.add_block(values)
+            })?;
             ensure!(
-                extent.count == self.tiles[tile].count,
+                count == self.tiles[tile].count,
                 "tile pixel count changed during exact quantile selection"
             );
         }
@@ -381,19 +471,65 @@ impl Selection {
         Ok(())
     }
 
-    #[inline]
-    fn add(&mut self, key: u64, count: u64) {
-        let i = self.ranges.partition_point(|r| r.hi < key);
-        match self.ranges.get_mut(i) {
-            Some(range) if range.lo <= key => {
-                if self.counting {
-                    let bucket = range.bucket(key);
-                    range.counts[bucket] += count;
-                }
-                self.found.add(key, count);
-            }
-            _ => self.gaps[i].add(key, count),
+    /// Count some pixels in the first pass.
+    fn survey_block(&mut self, values: &[f64]) {
+        let mut keys = [0; BLOCK];
+        let keys = &mut keys[..values.len()];
+        find_keys(values, keys);
+        self.pixels[1] += values.len() as u64;
+        let everything = &mut self.ranges[0];
+        for key in &*keys {
+            everything.counts[(key >> everything.shift) as usize] += 1;
         }
+        if !self.found.full {
+            keys.iter().for_each(|&key| self.found.add(key, 1));
+        }
+    }
+
+    /// Count some pixels, and look closer at those in the ranges.
+    fn add_block(&mut self, values: &[f64]) -> Result<()> {
+        let mut keys = [0; BLOCK];
+        let keys = &mut keys[..values.len()];
+        find_keys(values, keys);
+        let (mut inside, mut found) = ([0.; BLOCK], 0);
+        for (&key, &value) in keys.iter().zip(values) {
+            let place = self.place(key);
+            self.pixels[place] += 1;
+            inside[found] = value;
+            // Ranges have odd places.
+            found += place % 2;
+        }
+        let inside = &inside[..found];
+        if self.pass == Pass::Collect {
+            return self.values.push(inside);
+        }
+        inside
+            .iter()
+            .for_each(|&value| self.count(key_of(value), 1));
+        Ok(())
+    }
+
+    /// Where a key belongs in `pixels`.
+    #[inline]
+    fn place(&self, key: u64) -> usize {
+        let place = self.places[(key >> 48) as usize];
+        if place != UNCLEAR {
+            return place.into();
+        }
+        let i = self.ranges.partition_point(|r| r.hi < key);
+        2 * i + usize::from(self.ranges.get(i).is_some_and(|r| r.lo <= key))
+    }
+
+    /// Count some pixels with the same value, which is in a range.
+    #[inline]
+    fn count(&mut self, key: u64, count: u64) {
+        let place = self.place(key);
+        if self.pass == Pass::Count {
+            let range = &mut self.ranges[place / 2];
+            let bucket = range.bucket(key);
+            range.counts[bucket] += count;
+        }
+        self.found.add(key, count);
     }
 
     /// A selection that takes some tiles of the current pass off this one. `workers` of them share
@@ -409,18 +545,20 @@ impl Selection {
             tiles: self.tiles.clone(),
             unread: self.unread.clone(),
             ranges: self.ranges.iter().map(empty).collect(),
-            gaps: vec![Extent::default(); self.gaps.len()],
+            pixels: vec![0; self.pixels.len()],
+            places: Arc::clone(&self.places),
             found: Distinct {
                 entries: Vec::new(),
                 limit: (self.found.limit / workers).max(LIMITS.distinct),
                 full: self.found.full,
             },
+            values: Whole::default(),
             ..*self
         }
     }
 
     /// Take over what a fork has found.
-    fn absorb(&mut self, fork: Self) {
+    fn absorb(&mut self, fork: Self) -> Result<()> {
         for (tile, unread) in self.unread.iter_mut().enumerate() {
             if *unread && !fork.unread[tile] {
                 *unread = false;
@@ -433,8 +571,8 @@ impl Selection {
                 *count += more;
             }
         }
-        for (gap, more) in self.gaps.iter_mut().zip(&fork.gaps) {
-            gap.merge(more);
+        for (count, more) in self.pixels.iter_mut().zip(fork.pixels) {
+            *count += more;
         }
         if fork.found.full {
             self.found.full = true;
@@ -443,14 +581,16 @@ impl Selection {
         for (key, count) in fork.found.entries {
             self.found.add(key, count);
         }
+        self.values.append(fork.values)
     }
 
-    /// Settle the tiles whose extrema are enough, and mark the others for reading.
-    fn begin_pass(&mut self) {
-        self.gaps = vec![Extent::default(); self.ranges.len() + 1];
-        self.found = Distinct::new(self.limits.distinct);
+    /// Settle the tiles whose extrema are enough, and mark the others for reading. At most `inside`
+    /// pixels are in the ranges.
+    fn begin_pass(&mut self, inside: u64) {
+        self.pixels = vec![0; 2 * self.ranges.len() + 1];
+        self.places = places_of(&self.ranges);
         let mut constant = Vec::new();
-        let mut inside = 0u64;
+        let mut read = 0u64;
         for (tile, unread) in self.tiles.iter().zip(&mut self.unread) {
             *unread = false;
             if tile.count == 0 {
@@ -458,23 +598,28 @@ impl Selection {
             }
             let i = self.ranges.partition_point(|r| r.hi < tile.min);
             if self.ranges.get(i).is_none_or(|r| r.lo > tile.max) {
-                self.gaps[i].merge(tile);
+                self.pixels[2 * i] += tile.count;
             } else if tile.min == tile.max {
+                self.pixels[2 * i + 1] += tile.count;
                 constant.push((tile.min, tile.count));
-                inside += 1;
             } else {
                 *unread = true;
-                inside += tile.count;
+                read += tile.count;
             }
         }
-        // Buckets are only needed if the values inside the ranges might not fit.
-        self.counting = inside > self.limits.distinct as u64;
+        let mut distinct = self.limits.distinct;
+        self.pass = Pass::Count;
+        if read.min(inside) <= self.limits.values as u64 {
+            self.pass = Pass::Collect;
+            distinct = distinct.max(constant.len());
+        }
+        self.found = Distinct::new(distinct);
         for range in &mut self.ranges {
-            let buckets = if self.counting { range.buckets() } else { 0 };
-            range.counts = vec![0; buckets];
+            let is_counted = self.pass == Pass::Count;
+            range.counts = vec![0; if is_counted { range.buckets() } else { 0 }];
         }
         for (key, count) in constant {
-            self.add(key, count);
+            self.count(key, count);
         }
     }
 
@@ -485,8 +630,7 @@ impl Selection {
             self.unread.iter().all(|u| !u),
             "exact quantile selection skipped a tile"
         );
-        self.surveying = false;
-        if !self.found.full {
+        if self.pass == Pass::Collect || !self.found.full {
             return Ok(true);
         }
         // Each pass removes `bucket_bits` bits from the width of an interval.
@@ -495,23 +639,24 @@ impl Selection {
             self.passes <= 64 / self.limits.bucket_bits + 3,
             "exact quantile selection did not converge"
         );
-        self.narrow()?;
-        self.begin_pass();
+        let inside = self.narrow()?;
+        self.begin_pass(inside);
         Ok(false)
     }
 
-    /// Move both ends of every interval to the bucket that certainly holds them.
-    fn narrow(&mut self) -> Result<()> {
+    /// Move both ends of every interval to the bucket that certainly holds them. Returns how many
+    /// pixels are in the new ranges.
+    fn narrow(&mut self) -> Result<u64> {
         self.sort_fixed();
-        let pixels = self.pixels();
+        let pixels = self.pixels.iter().sum();
         let mut sweep = Sweep::new(&mut self.targets, &self.fixed, pixels);
-        for (gap, range) in self.gaps.iter().zip(&self.ranges) {
-            sweep.before(range.lo, gap.count);
+        for (i, range) in self.ranges.iter().enumerate() {
+            sweep.before(range.lo, self.pixels[2 * i]);
             for (bucket, &count) in range.counts.iter().enumerate() {
                 sweep.through(range.bucket_keys(bucket).1, count);
             }
         }
-        sweep.through(u64::MAX, self.gaps[self.ranges.len()].count);
+        sweep.through(u64::MAX, self.pixels[2 * self.ranges.len()]);
 
         // Refine only the two end buckets. Nothing between them holds a whole pixel, unless
         // rounding was too coarse to tell; then the interval stays in one piece.
@@ -530,7 +675,9 @@ impl Selection {
         }
         let mut fine = merged(fine).into_iter().peekable();
         let mut ranges = Vec::new();
+        let mut inside = 0;
         for (lo, hi) in merged(covers) {
+            inside += self.locate(hi).through - self.locate(lo).before;
             let mut next = lo;
             while let Some((a, b)) = fine.next_if(|f| f.1 <= hi) {
                 if next < a {
@@ -541,7 +688,7 @@ impl Selection {
             }
         }
         self.ranges = ranges;
-        Ok(())
+        Ok(inside)
     }
 
     /// The bucket holding `key`, which lies in a range, with the pixels before and through it.
@@ -549,9 +696,8 @@ impl Selection {
         let i = self.ranges.partition_point(|r| r.hi < key);
         let range = &self.ranges[i];
         let bucket = range.bucket(key);
-        let before = self.gaps[..=i].iter().map(|g| g.count).sum::<u64>()
-            + self.ranges[..i].iter().flat_map(|r| &r.counts).sum::<u64>()
-            + range.counts[..bucket].iter().sum::<u64>();
+        let before =
+            self.pixels[..=2 * i].iter().sum::<u64>() + range.counts[..bucket].iter().sum::<u64>();
         Located {
             keys: range.bucket_keys(bucket),
             before,
@@ -566,12 +712,6 @@ impl Selection {
         }
     }
 
-    /// Whole pixels counted in this pass.
-    fn pixels(&self) -> u64 {
-        self.gaps.iter().map(|g| g.count).sum::<u64>()
-            + self.ranges.iter().flat_map(|r| &r.counts).sum::<u64>()
-    }
-
     /// Hand the selected masses to `out`, which computes and certifies the quantiles.
     pub(crate) fn finish(mut self, out: &mut Reducers) -> Result<()> {
         if self.surveyed {
@@ -579,22 +719,39 @@ impl Selection {
                 out.push_quantile_sample(value_of(key), fraction, None)?;
             }
         }
+        let mut all = Extent::default();
+        self.tiles.iter().for_each(|tile| all.merge(tile));
+        let mut next = 0;
+        for (i, count) in self.pixels.iter().step_by(2).enumerate() {
+            let range = self.ranges.get(i);
+            let last = range.map_or(u64::MAX, |r| r.lo.saturating_sub(1));
+            if *count > 0 {
+                push_gap(out, next.max(all.min), last.min(all.max), *count, all.min)?;
+            }
+            next = range.map_or(u64::MAX, |r| r.hi.saturating_add(1));
+        }
+        self.found.compact();
+        if self.pass == Pass::Collect {
+            for &(key, count) in &self.found.entries {
+                out.push_pruned_quantile_mass(value_of(key), count)?;
+            }
+            return out.push_quantile_values(self.values);
+        }
+
         // Every value inside the ranges is known, so few of them can still be a quantile.
         self.sort_fixed();
-        self.found.compact();
-        let pixels = self.gaps.iter().map(|g| g.count).sum::<u64>()
-            + self.found.entries.iter().map(|f| f.1).sum::<u64>();
+        let pixels = self.pixels.iter().sum();
         let mut sweep = Sweep::new(&mut self.targets, &self.fixed, pixels);
         let mut found = self.found.entries.iter().copied().peekable();
-        for (gap, range) in self.gaps.iter().zip(&self.ranges) {
-            sweep.before(range.lo, gap.count);
+        for (i, range) in self.ranges.iter().enumerate() {
+            sweep.before(range.lo, self.pixels[2 * i]);
             while let Some((key, count)) = found.next_if(|f| f.0 <= range.hi) {
                 sweep.before(key, 0);
                 sweep.through(key, count);
             }
             sweep.through(range.hi, 0);
         }
-        sweep.through(u64::MAX, self.gaps[self.ranges.len()].count);
+        sweep.through(u64::MAX, self.pixels[2 * self.ranges.len()]);
 
         let kept = merged(self.targets.iter().map(|t| (t.lo, t.hi)).collect());
         let mut blocks = vec![Extent::default(); kept.len() + 1];
@@ -606,13 +763,28 @@ impl Selection {
                 blocks[i].add(key, count);
             }
         }
-        for block in blocks.iter().chain(&self.gaps) {
-            if let Some((min, max, count)) = block.bounds() {
-                out.push_pruned_quantile_block(min, max, count)?;
-            }
+        for (min, max, count) in blocks.iter().filter_map(Extent::bounds) {
+            out.push_pruned_quantile_block(min, max, count)?;
         }
         Ok(())
     }
+}
+
+/// Tell `out` about pixels with a key in `first..=last`. A quantile is only among them if it is the
+/// smallest or the largest of all values.
+fn push_gap(out: &mut Reducers, first: u64, last: u64, count: u64, smallest: u64) -> Result<()> {
+    // This would be the key of -0, which has that of 0 instead.
+    const NOTHING: u64 = (1 << 63) - 1;
+    let first = if first == NOTHING { first + 1 } else { first };
+    let last = if last == NOTHING { last - 1 } else { last };
+    ensure!(first <= last, "there is no value for some pixels");
+    let max = value_of(last);
+    if first == smallest {
+        return out.push_pruned_quantile_block(value_of(first), max, count);
+    }
+    out.push_pruned_quantile_mass(max, count)?;
+    out.mark_uncertain(value_of(first).next_down(), max);
+    Ok(())
 }
 
 struct Located {
@@ -763,32 +935,33 @@ impl TileBand<'_> {
         }
     }
 
-    /// Visit the valid ones of some whole pixels.
-    fn each_pixel(&self, spans: &[Span], each: impl FnMut(f64)) {
-        fn visit(
-            spans: &[Span],
-            sample: impl Fn(usize, usize) -> (f64, bool),
-            mut each: impl FnMut(f64),
-        ) {
-            for span in spans {
-                for col in span.start..span.end {
-                    let (value, valid) = sample(span.row, col);
-                    if valid {
-                        each(value);
-                    }
+    /// Write the values of some pixels in a row to `out`. A pixel without data becomes NaN.
+    fn read_row(&self, row: usize, start: usize, out: &mut [f64]) -> Result<()> {
+        match *self {
+            Self::Native(view) => typed_reduce::read_row(view, row, start, out),
+            Self::NativeOffset { view, dy, dx } => {
+                typed_reduce::read_row(view, row + dy, start + dx, out);
+            }
+            Self::Window {
+                values,
+                valid,
+                width,
+            } => {
+                let first = row * width + start;
+                let pixels = values[first..].iter().zip(&valid[first..]);
+                for (out, (&value, &valid)) in out.iter_mut().zip(pixels) {
+                    ensure!(!valid || value.is_finite(), "invalid reducer contribution");
+                    *out = if valid { value } else { f64::NAN };
                 }
             }
         }
-        // One loop per kind, so the choice is not repeated for every pixel.
-        match *self {
-            Self::Native(view) => visit(spans, |row, col| view.sample_normalized(row, col), each),
-            Self::NativeOffset { view, dy, dx } => visit(
-                spans,
-                |row, col| view.sample_normalized(row + dy, col + dx),
-                each,
-            ),
-            Self::Window { .. } => visit(spans, |row, col| self.sample(row, col), each),
-        }
+        Ok(())
+    }
+
+    /// Visit the values of some whole pixels, up to [`BLOCK`] at a time.
+    fn each_block(&self, spans: &[Span], each: impl FnMut(&[f64]) -> Result<()>) -> Result<()> {
+        let read = |row: usize, start: usize, out: &mut [f64]| self.read_row(row, start, out);
+        typed_reduce::each_block(spans, read, each)
     }
 
     /// Visit the value and covered fraction of the valid ones of some partly covered pixels.
@@ -819,7 +992,8 @@ pub(crate) struct BatchQuantileTile<'a> {
 /// Multi-zone shared-tile radix quantile selection for `batch.rs`.
 ///
 /// `selections` has length `num_large * bands.len()`, indexed by `slot * bands.len() + bi`.
-/// On pass 0, any co-resident small zones also push their exact samples into `small_sink`.
+/// On pass 0, any co-resident small zones also push their values into `small_sink`, with the covered
+/// fraction of these pixels.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_batch(
     source: &dyn WindowSource,
@@ -829,7 +1003,7 @@ pub(crate) fn run_batch(
     selections: &mut [Selection],
     max_bytes: usize,
     cancel: &AtomicBool,
-    mut small_sink: impl FnMut(usize, usize, f64, f64) -> Result<()>,
+    mut small_sink: impl FnMut(usize, usize, &[f64], f64) -> Result<()>,
 ) -> Result<Reads> {
     let mut reads = Reads::default();
     let nb = bands.len();
@@ -859,20 +1033,11 @@ pub(crate) fn run_batch(
             let mut visit = |bi: usize, band: TileBand<'_>| -> Result<()> {
                 if has_small {
                     for &(zone_idx, spans, cells) in &tile.small_entries {
+                        band.each_block(spans, |values| small_sink(zone_idx, bi, values, 1.0))?;
                         let mut err: Option<anyhow::Error> = None;
-                        band.each_pixel(spans, |v| {
-                            if err.is_none()
-                                && let Err(e) = small_sink(zone_idx, bi, v, 1.0)
-                            {
-                                err = Some(e);
-                            }
-                        });
-                        if let Some(e) = err {
-                            return Err(e);
-                        }
                         band.each_cell(cells, |v, frac| {
                             if err.is_none()
-                                && let Err(e) = small_sink(zone_idx, bi, v, frac)
+                                && let Err(e) = small_sink(zone_idx, bi, &[v], frac)
                             {
                                 err = Some(e);
                             }
@@ -1087,7 +1252,7 @@ pub(crate) fn run_parallel(
                 },
             )?;
             for (position, fork) in forks.into_iter().flat_map(|f| f.into_iter().enumerate()) {
-                selections[open[position]].absorb(fork);
+                selections[open[position]].absorb(fork)?;
             }
             if kept_bytes + bytes <= KEPT_BYTES {
                 kept_bytes += bytes;
@@ -1141,9 +1306,7 @@ pub(crate) fn survey(
                 None,
                 cancel,
             )?;
-            let mut extent = Extent::default();
-            band.each_pixel(&task.spans, |value| extent.add(key_of(value), 1));
-            surveys[i].tiles.push(extent);
+            surveys[i].tiles.push(Extent::of(&band, &task.spans)?);
             band.each_cell(&task.cells, |value, fraction| {
                 surveys[i].cells.push((value, fraction))
             });
@@ -1326,6 +1489,7 @@ mod tests {
                 limits: Limits {
                     bucket_bits: 2 + random.below(3) as u32,
                     distinct: 1 + random.below(8) as usize,
+                    values: random.below(3) as usize * random.below(50) as usize,
                 },
             }
         }
@@ -1420,7 +1584,7 @@ mod tests {
                 ..Default::default()
             };
             let mut reducers = Reducers::new(&Recipe::new(&options));
-            if !selection.surveying {
+            if !selection.surveyed {
                 for &(v, fraction) in &self.cells {
                     reducers.push_quantile_sample(v, fraction, None)?;
                 }
@@ -1443,7 +1607,9 @@ mod tests {
                         worker.observe(i, &task.spans, &task.cells, &band)?;
                     }
                 }
-                forks.into_iter().for_each(|fork| selection.absorb(fork));
+                for fork in forks {
+                    selection.absorb(fork)?;
+                }
                 if selection.end_pass()? {
                     break;
                 }

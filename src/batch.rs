@@ -2229,10 +2229,14 @@ impl Job {
                         &mut selections,
                         self.spec.budget.tile_bytes,
                         cancel,
-                        |zone_idx, bi, value, frac| {
-                            accumulators[zone_idx][band_base + bi]
-                                .add_unweighted_quantiles(&full_recipe)
-                                .push_quantile_sample(value, frac, None)
+                        |zone_idx, bi, values, frac| {
+                            let reducers = accumulators[zone_idx][band_base + bi]
+                                .add_unweighted_quantiles(&full_recipe);
+                            if frac == 1. {
+                                return reducers.push_whole(values);
+                            }
+                            let mut values = values.iter();
+                            values.try_for_each(|&v| reducers.push_quantile_sample(v, frac, None))
                         },
                     )?;
                     self.metrics.raster_io_calls += reads.metrics.raster_io_calls;

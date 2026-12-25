@@ -55,15 +55,16 @@ sum, support and mean.
 The requested fraction counts as the decimal number you write. `0.1` is a tenth,
 so it selects the first of 10 equal pixels, like NumPy's `inverted_cdf` method.
 
-`carve` takes unweighted medians and quantiles of any number of pixels. It counts
-the values that are certainly too low or too high, and reads undecided tiles again
-until the remaining values fit in memory. This needs about 12 MiB for the median
-of a band in a local raster, and at most 256 MiB for all bands and quantiles
-together. Remote rasters use that memory to download less.
+`zonal_stats`, `carve` and `cleave` take unweighted medians and quantiles of any
+number of pixels. If there are many, Skarve counts the values that are certainly too
+low or too high, and reads the undecided tiles again until the remaining values fit
+in memory. This needs at most 256 MiB for all bands and quantiles of a zone, and
+usually much less. Remote rasters use that memory to download less.
 
-Other quantile requests keep all distinct values of a zone, and fail if a band
-has more than 8,388,608 of them. These are requests with a weight band,
-`cleave`, `carve_partial`, and rasters that only GDAL can read.
+Some requests have to keep all distinct values of a zone, and fail if a band has
+more than 8,388,608 of them: weighted quantiles, statistics such as `majority` and
+`variety`, `carve_partial`, `cleave` with an expression or a mask, and `carve` on
+rasters that only GDAL can read.
 
 `quantile_max_samples` sets a limit on the pixels of a zone instead, up to
 1,000,000. A larger zone then fails.
