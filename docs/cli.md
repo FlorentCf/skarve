@@ -3,6 +3,35 @@
 The installed `skarve` command uses the same native session/source contracts as
 Python and Node. `raster-engine` is the native executable compatibility name.
 
+## Whole-file zonal statistics (`zonal-stats` / `zonal`)
+
+Compute statistics of any number of zones across one or more rasters in one command:
+
+```sh
+skarve zonal-stats counties.geojson elevation.tif \
+  --stats count,min,max,mean,p90 --include name --reproject
+
+# Stack aligned or mixed-grid rasters, weight by an external raster, write GeoJSON
+skarve zonal zones.gpkg temp.tif precip.tif \
+  --weights pop.tif --weights-band 1 \
+  --stats weighted_mean,weighted_cv --include all \
+  --output results.geojson
+```
+
+- **Zones**: `.geojson`/`.json`, `.geojsonl`/`.ndjson`, and `.wkb` in every build (including
+  standalone zero-GDAL CLI archives), plus `.gpkg`, `.shp`, `.fgb`, and `.parquet` via GDAL/OGR
+  when built with `--features gdal` (use `--layer` to select a layer).
+- **Rasters**: one or more local/HTTPS GeoTIFF/COG/Zarr/SKV paths or `@SPEC.json` files. Multiple
+  aligned rasters automatically run in one parallel `StackSource` pass; mixed grids fall back to
+  grouped passes and merge columns prefixed by file stem. Band indices in `zonal-stats` are 1-based.
+- **Weights**: `--weights <band>`, `--weights area` (ellipsoidal ground area), or
+  `--weights <raster>` (with optional `--weights-band` and `--weights-crs`).
+- **Output**: CSV to stdout by default, or `--format csv|json|jsonl|geojson` and `-o/--output FILE`
+  (extension auto-detected for `.csv`, `.json`, `.jsonl`, `.geojson`).
+- **CRS contract**: fails closed on CRS mismatch unless `--reproject` is explicitly passed.
+
+## Session, single-polygon & SKV commands
+
 ```sh
 skarve --version
 skarve carve example-data/original.tif example-data/polygon.json \

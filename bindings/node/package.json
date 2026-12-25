@@ -8,6 +8,7 @@
   "files": [
     "index.mjs",
     "bulk.mjs",
+    "zonal.mjs",
     "index.d.ts",
     "README.md",
     "native",

@@ -36,12 +36,22 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(
     untagged,
-    expecting = "weights are the number of a band, or \"area\" for the area of the pixels on the ground"
+    expecting = "weights are the number of a band, or \"area\", or another raster"
 )]
 enum Weights {
     /// The band that holds them, counted from 1.
     Band(usize),
     OfPixels(WeightsOfPixels),
+    /// A band from another registered raster.
+    Raster {
+        source: String,
+        #[serde(default = "default_weight_band")]
+        band: usize,
+    },
+}
+
+fn default_weight_band() -> usize {
+    1
 }
 
 #[derive(Deserialize)]
@@ -86,6 +96,26 @@ pub(crate) fn run(
         (None, Some(zones)) => zones,
         _ => anyhow::bail!("a query needs zones, either as an Arrow array or in the request"),
     };
+    let weights = match request.weights {
+        None => Weighting::None,
+        Some(Weights::Band(band)) => Weighting::Band(from_one(band)?),
+        Some(Weights::OfPixels(WeightsOfPixels::Area)) => Weighting::Area,
+        Some(Weights::Raster {
+            source: weights_id,
+            band,
+        }) => {
+            let weights_source = session.reader(&weights_id)?;
+            let w_count = weights_source.metadata().bands.len();
+            ensure!(
+                (1..=w_count).contains(&band),
+                "there is no band {band}; the weights raster has bands 1 to {w_count}"
+            );
+            Weighting::Source {
+                source: weights_source,
+                band: band - 1,
+            }
+        }
+    };
     let statistics = request.statistics.iter().map(|name| Statistic::parse(name));
     let table = super::run(&Query {
         source,
@@ -93,11 +123,7 @@ pub(crate) fn run(
         crs: &request.crs,
         reproject: request.reproject,
         bands: bands.clone(),
-        weights: match request.weights {
-            None => Weighting::None,
-            Some(Weights::Band(band)) => Weighting::Band(from_one(band)?),
-            Some(Weights::OfPixels(WeightsOfPixels::Area)) => Weighting::Area,
-        },
+        weights,
         nodata: request.nodata,
         statistics: statistics.collect::<Result<_>>()?,
         invalid: request.invalid,

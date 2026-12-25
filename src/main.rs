@@ -1,3 +1,5 @@
+mod zonal_cli;
+
 use anyhow::{Result, bail, ensure};
 use raster_engine::session::{Session, request};
 use serde_json::{Value, json};
@@ -13,6 +15,7 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 // Bound that additional staging separately; serve/run retain the raw protocol cap.
 const COMMAND_LIMIT: u64 = 4 * 1024 * 1024;
 const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n\n\
+  skarve zonal-stats ZONES RASTER [RASTER2 ...] [--stats count,min,max,mean] [--bands 1,2] [--weights BAND|area|RASTER] [--weights-band 1] [--nodata V1,V2] [--crs CRS] [--raster-crs CRS] [--reproject] [--invalid error|null|repair] [--include col1,col2|all] [--layer LAYER] [--threads N] [--format csv|json|jsonl|geojson] [--output FILE]\n\
   skarve inspect SOURCE [--allow-rotated]\n\
   skarve carve SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--bands 0,1] [--metrics sum,mean,min,max] [--backend native|exactextract|auto]\n\
   skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--dataset-id NAME] [--bands 0,1] [--metrics sum,mean,min,max]\n\
@@ -26,14 +29,10 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
   skarve --version | smoke | serve | run REQUEST.json\n\n\
-SOURCE is a local/HTTPS GeoTIFF/COG/SKV/Zarr path or @SPEC.json. Band indices are zero based\n\
-within the registered reader. GEOMETRY may be a GeoJSON geometry/Feature or a .wkb file.\n\
-Commands inspect/measure/prepare own and close their source within one process.\n\
-Session keeps readers open for JSON-line register/open, inspect, measure, prepare,\n\
-batch and close operations. measure/prepare/batch remain compatibility aliases.\n\
-Native batches stream with checkpoints; optional exactextract stages a bounded\n\
-complete typed job before pages and does not support resume checkpoints. No implicit\n\
-reprojection (pass --reproject to explicitly reproject from --crs to the source CRS).";
+SOURCE is a local/HTTPS GeoTIFF/COG/SKV/Zarr path or @SPEC.json. Band indices are 1-based in\n\
+zonal-stats (alias: zonal) and 0-based in carve/cleave/compile. ZONES may be GeoJSON, GeoJSONSeq,\n\
+WKB, or (with GDAL) GeoPackage/Shapefile/FlatGeobuf/GeoParquet. No implicit reprojection (pass\n\
+--reproject to explicitly reproject zones to the raster CRS).";
 
 fn read_json(path: &str) -> Result<Value> {
     let mut bytes = Vec::new();
@@ -243,6 +242,9 @@ fn main() -> Result<()> {
     let mut session = Session::default();
     let cancel = AtomicBool::new(false);
     match command {
+        "zonal-stats" | "zonal" => {
+            zonal_cli::run(&mut session, &args[1..], &cancel)?;
+        }
         "backends" => {
             ensure!(args.len() == 1, "backends accepts no arguments");
             emit(native_call(

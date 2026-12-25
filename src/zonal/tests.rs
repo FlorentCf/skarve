@@ -274,7 +274,7 @@ struct Pixel {
 fn values(
     source: &Source,
     band: usize,
-    weights: Weighting,
+    weights: Weighting<'_>,
     ground: Option<&[f64]>,
     pixels: &[(usize, usize, f64)],
 ) -> Vec<Pixel> {
@@ -290,6 +290,7 @@ fn values(
                 _ => 0.,
             },
             Weighting::Area => ground,
+            Weighting::Source { .. } => 0.,
         };
         valid.then_some(Pixel {
             value,
@@ -797,4 +798,202 @@ fn shares_of_classes_have_a_column_for_each_class() {
     let expected = "[[1.0, 0.0, 1.0, 7.0, 7.0], [2.0, 0.5, 0.5, 2.5, 2.5], \
                     [0.0, NaN, NaN, NaN, NaN]]";
     assert_eq!(found, expected);
+}
+
+#[test]
+fn external_weights_raster_matches_same_raster_band_and_supports_shifted_extents() {
+    let cancel = AtomicBool::new(false);
+    let grid = Grid {
+        width: 8,
+        height: 8,
+        transform: [10., 2., 0., 26., 0., -2.],
+        crs: "EPSG:3857".into(),
+    };
+    let mut combined = Source::new(
+        grid.clone(),
+        &[RawScalarType::Float64, RawScalarType::Float64],
+        Some((4, 4)),
+    );
+    for b in &mut combined.metadata.bands {
+        b.scale = 1.;
+        b.offset = 0.;
+    }
+    let combined = combined.fill(|band, i| {
+        if band == 0 {
+            [10., 20., 10., 40.][i % 4]
+        } else {
+            ((i % 5) + 1) as f64
+        }
+    });
+    let mut vals = Source::new(grid.clone(), &[RawScalarType::Float64], Some((4, 4)));
+    vals.metadata.bands[0].scale = 1.;
+    vals.metadata.bands[0].offset = 0.;
+    let vals = Arc::new(vals.fill(|_, i| [10., 20., 10., 40.][i % 4]));
+
+    let mut w_same = Source::new(grid.clone(), &[RawScalarType::Float64], Some((4, 4)));
+    w_same.metadata.bands[0].scale = 1.;
+    w_same.metadata.bands[0].offset = 0.;
+    let w_same = Arc::new(w_same.fill(|_, i| ((i % 5) + 1) as f64));
+
+    // Shifted origin (offset by +2 cols, +1 row inside a larger grid) + arbitrary window reads.
+    let larger_grid = Grid {
+        width: 12,
+        height: 12,
+        transform: [6., 2., 0., 28., 0., -2.],
+        crs: "EPSG:3857".into(),
+    };
+    let mut w_shifted = Source::new(larger_grid, &[RawScalarType::Float64], None);
+    w_shifted.metadata.bands[0].scale = 1.;
+    w_shifted.metadata.bands[0].offset = 0.;
+    let w_shifted = w_shifted.fill(|_, i| {
+        let (x, y) = (i % 12, i / 12);
+        if (2..10).contains(&x) && (1..9).contains(&y) {
+            let vi = (y - 1) * 8 + (x - 2);
+            ((vi % 5) + 1) as f64
+        } else {
+            999.0
+        }
+    });
+
+    let zones = vec![square(11., 11., 10.), square(16., 18., 6.)];
+    let stats = parse(&[
+        "weighted_sum",
+        "weights",
+        "weighted_mean",
+        "weighted_std",
+        "weighted_cv",
+        "weighted_median",
+        "weighted_frac",
+        "class_weight",
+    ]);
+
+    let ref_q = Query {
+        source: &combined,
+        zones: &zones,
+        crs: "EPSG:3857",
+        reproject: false,
+        bands: vec![0],
+        weights: Weighting::Band(1),
+        nodata: Vec::new(),
+        statistics: stats.clone(),
+        invalid: Invalid::Error,
+        threads: Some(2),
+        cancel: &cancel,
+    };
+    let expected = run(&ref_q).unwrap();
+
+    for w_src in [&*w_same as &SharedSource, &w_shifted as &SharedSource] {
+        let q = Query {
+            source: &*vals,
+            zones: &zones,
+            crs: "EPSG:3857",
+            reproject: false,
+            bands: vec![0],
+            weights: Weighting::Source {
+                source: w_src,
+                band: 0,
+            },
+            nodata: Vec::new(),
+            statistics: stats.clone(),
+            invalid: Invalid::Error,
+            threads: Some(4),
+            cancel: &cancel,
+        };
+        let actual = run(&q).unwrap();
+        assert_eq!(bits(&actual), bits(&expected));
+    }
+
+    // Remote external weights raster must match bit-for-bit as well.
+    let remote_v = Remote::new(&vals, 4, 2);
+    let remote_w = Remote::new(&w_same, 4, 2);
+    let remote_q = Query {
+        source: &remote_v,
+        zones: &zones,
+        crs: "EPSG:3857",
+        reproject: false,
+        bands: vec![0],
+        weights: Weighting::Source {
+            source: &remote_w,
+            band: 0,
+        },
+        nodata: Vec::new(),
+        statistics: stats,
+        invalid: Invalid::Error,
+        threads: Some(2),
+        cancel: &cancel,
+    };
+    assert_eq!(bits(&run(&remote_q).unwrap()), bits(&expected));
+
+    // Check weighted_cv == weighted_std / weighted_mean and class_weight sums to weights.
+    let r0 = &rows(&expected)[0];
+    let (w_sum, w_mean, w_std, w_cv) = (r0[1], r0[2], r0[3], r0[4]);
+    assert!((w_cv - w_std / w_mean).abs() < 1e-12);
+    // Last 3 columns are class_weight for classes 10, 20, 40.
+    let class_weight_total: f64 = r0[r0.len() - 3..].iter().sum();
+    assert!((class_weight_total - w_sum).abs() < 1e-12);
+}
+
+#[test]
+fn extrema_center_coords_work_on_rotated_grids_and_break_ties_deterministically() {
+    let cancel = AtomicBool::new(false);
+    // Rotated 4x4 grid: x = 100 + 2*col + 1*row, y = 200 + 1*col - 2*row
+    let grid = Grid {
+        width: 4,
+        height: 4,
+        transform: [100., 2., 1., 200., 1., -2.],
+        crs: "EPSG:3857".into(),
+    };
+    let mut src = Source::new(grid.clone(), &[RawScalarType::Float64], Some((2, 2)));
+    src.metadata.bands[0].scale = 1.;
+    src.metadata.bands[0].offset = 0.;
+    // Tie for min (2.0) at (row=1, col=2) and (row=2, col=1) -> smallest (row, col) is (1, 2).
+    // Tie for max (99.0) at (row=0, col=3) and (row=3, col=0) -> smallest (row, col) is (0, 3).
+    let src = src.fill(|_, i| match (i / 4, i % 4) {
+        (1, 2) | (2, 1) => 2.0,
+        (0, 3) | (3, 0) => 99.0,
+        _ => 10.0,
+    });
+    // Polygon covering the entire rotated grid.
+    let c0 = grid.pixel_to_world(0., 0.);
+    let c1 = grid.pixel_to_world(4., 0.);
+    let c2 = grid.pixel_to_world(4., 4.);
+    let c3 = grid.pixel_to_world(0., 4.);
+    let poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[c0.0, c0.1], [c1.0, c1.1], [c2.0, c2.1], [c3.0, c3.1], [c0.0, c0.1]]]
+    });
+    let zones = vec![poly];
+    let mut q = Query {
+        source: &src,
+        zones: &zones,
+        crs: "EPSG:3857",
+        reproject: false,
+        bands: vec![0],
+        weights: Weighting::None,
+        nodata: Vec::new(),
+        statistics: parse(&[
+            "min",
+            "max",
+            "min_center_x",
+            "min_center_y",
+            "max_center_x",
+            "max_center_y",
+        ]),
+        invalid: Invalid::Error,
+        threads: Some(1),
+        cancel: &cancel,
+    };
+    let single = run_with(&q, LIMITS).unwrap();
+    q.threads = Some(4);
+    let multi = run_with(&q, TIGHT).unwrap();
+    assert_eq!(bits(&single), bits(&multi));
+    let row = &rows(&multi)[0];
+    let (exp_min_x, exp_min_y) = grid.pixel_to_world(2.5, 1.5);
+    let (exp_max_x, exp_max_y) = grid.pixel_to_world(3.5, 0.5);
+    assert_eq!(row[0], 2.0);
+    assert_eq!(row[1], 99.0);
+    assert_eq!(row[2], exp_min_x);
+    assert_eq!(row[3], exp_min_y);
+    assert_eq!(row[4], exp_max_x);
+    assert_eq!(row[5], exp_max_y);
 }

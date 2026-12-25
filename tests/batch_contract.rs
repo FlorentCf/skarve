@@ -399,3 +399,167 @@ fn sample_budget_failure_publishes_no_partial_slice() {
     assert_eq!(job.metrics.output_rows, 0);
     assert_eq!(job.checkpoint().next_row, 0);
 }
+
+#[test]
+fn large_zone_cleave_unweighted_quantiles_match_zonal_stats_exact() {
+    use raster_engine::{
+        memory_source::{MemoryBandInput, MemoryRasterSource, MemoryStorage},
+        model::Grid,
+        session::Session,
+        source::RawScalarType,
+    };
+
+    // 600 x 600 = 360,000 pixels (> 262,144 threshold -> activates quantile_select Pass 2!).
+    let (w, h) = (600usize, 600usize);
+    let mut b0 = Vec::with_capacity(w * h * 4);
+    let mut b1 = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) as u64;
+            let v0 = if idx % 17 == 0 {
+                -9999.0f32
+            } else {
+                (((idx.wrapping_mul(6364136223846793005).wrapping_add(1)) >> 33) % 10_000) as f32
+                    * 0.1
+            };
+            let v1 = ((x as f32) * 0.5 - (y as f32) * 0.25).round();
+            b0.extend_from_slice(&v0.to_le_bytes());
+            b1.extend_from_slice(&v1.to_le_bytes());
+        }
+    }
+
+    // Large zone (~340k cells, fractional edges!) + small zone (25 cells) in the SAME batch slice.
+    let large_zone = json!({
+        "type": "Polygon",
+        "coordinates": [[[10.25, 10.25], [595.75, 10.25], [595.75, 595.75], [10.25, 595.75], [10.25, 10.25]]]
+    });
+    let small_zone = json!({
+        "type": "Polygon",
+        "coordinates": [[[5.5, 5.5], [10.5, 5.5], [10.5, 10.5], [5.5, 10.5], [5.5, 5.5]]]
+    });
+    let empty_zone = json!({
+        "type": "Polygon",
+        "coordinates": [[[700.0, 700.0], [710.0, 700.0], [710.0, 710.0], [700.0, 710.0], [700.0, 700.0]]]
+    });
+
+    let mut session = Session::default();
+    let cancel = AtomicBool::new(false);
+    let mem_src = MemoryRasterSource::new_cancellable(
+        Grid {
+            width: w,
+            height: h,
+            transform: [0.0, 1.0, 0.0, h as f64, 0.0, -1.0],
+            crs: "EPSG:32631".into(),
+        },
+        vec![
+            MemoryBandInput::new(
+                RawScalarType::Float32,
+                MemoryStorage::copy_from_slice(&b0).unwrap(),
+            )
+            .with_nodata(-9999.0),
+            MemoryBandInput::new(
+                RawScalarType::Float32,
+                MemoryStorage::copy_from_slice(&b1).unwrap(),
+            ),
+        ],
+        false,
+        &cancel,
+    )
+    .unwrap();
+    session.register_memory_source("r".into(), mem_src).unwrap();
+
+    // Reference from zonal::run (exact quantile_select + exact fractional coverage)
+    let ref_tbl = session
+        .zonal_stats(
+            json!({
+                "source": "r",
+                "crs": "EPSG:32631",
+                "statistics": ["sum", "mean", "median", "p10", "p25", "p75", "p90"],
+                "zones": [large_zone, small_zone, empty_zone],
+            }),
+            None,
+            &cancel,
+        )
+        .unwrap();
+    let ref_col = |name: &str, row: usize| -> f64 {
+        ref_tbl.columns.iter().find(|(n, _)| n == name).unwrap().1[row]
+    };
+
+    // Execute via Session::call start_job / next_job (runs batch::Job with quantile_select Pass 2)
+    let cleave_job = json!({
+        "crs": "EPSG:32631",
+        "zones": [
+            {"id": "large", "version": "v1", "geometry": large_zone},
+            {"id": "small", "version": "v1", "geometry": small_zone},
+            {"id": "empty", "version": "v1", "geometry": empty_zone}
+        ],
+        "slices": [{"id": "s0", "source": "r"}],
+        "options": {
+            "bands": [0, 1],
+            "statistics": ["sum", "mean", "median", "quantiles"],
+            "quantiles": [0.1, 0.25, 0.5, 0.75, 0.9]
+        }
+    });
+    session
+        .call(
+            json!({"op": "start_job", "id": "j", "job": cleave_job}),
+            &cancel,
+        )
+        .unwrap();
+    let page = session
+        .call(
+            json!({"op": "next_job", "id": "j", "max_rows": 16}),
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(page["complete"], true);
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+
+    for (row_idx, z_row) in rows.iter().enumerate() {
+        let bands_out = z_row["bands"].as_array().unwrap();
+        assert_eq!(bands_out.len(), 2);
+        for b in 0..2 {
+            let prefix = format!("band_{}", b + 1);
+            if row_idx == 2 {
+                assert!(bands_out[b]["median"].is_null());
+                let qv = bands_out[b]["quantiles"]["values"].as_array().unwrap();
+                assert_eq!(qv.len(), 5);
+                assert!(qv.iter().all(Value::is_null));
+                continue;
+            }
+            let got_med = bands_out[b]["median"].as_f64().unwrap();
+            let exp_med = ref_col(&format!("{prefix}_median"), row_idx);
+            assert_eq!(
+                got_med.to_bits(),
+                exp_med.to_bits(),
+                "row {row_idx} band {b} median mismatch: {got_med} vs {exp_med}"
+            );
+            let got_qs = bands_out[b]["quantiles"]["values"].as_array().unwrap();
+            let exp_qs = [
+                ref_col(&format!("{prefix}_p10"), row_idx),
+                ref_col(&format!("{prefix}_p25"), row_idx),
+                exp_med,
+                ref_col(&format!("{prefix}_p75"), row_idx),
+                ref_col(&format!("{prefix}_p90"), row_idx),
+            ];
+            for (qi, (&exp_q, got_q_val)) in exp_qs.iter().zip(got_qs.iter()).enumerate() {
+                let got_q = got_q_val.as_f64().unwrap();
+                assert_eq!(
+                    got_q.to_bits(),
+                    exp_q.to_bits(),
+                    "row {row_idx} band {b} q[{qi}] mismatch: {got_q} vs {exp_q}"
+                );
+            }
+            let got_sum = bands_out[b]["fractional_sum"].as_f64().unwrap();
+            let exp_sum = ref_col(&format!("{prefix}_sum"), row_idx);
+            assert!(
+                (got_sum - exp_sum).abs() <= exp_sum.abs() * 1e-12 + 1e-9,
+                "row {row_idx} band {b} sum mismatch: {got_sum} vs {exp_sum}"
+            );
+        }
+    }
+    session
+        .call(json!({"op": "close_job", "id": "j"}), &cancel)
+        .unwrap();
+}

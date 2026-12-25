@@ -277,7 +277,7 @@ def main():
         copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native',True)
         run([sys.executable,'-m','build','--wheel','--no-isolation','--outdir',out,python],env=os.environ|{'SOURCE_DATE_EPOCH':'1789171200'})
         node=stage/'node';node.mkdir()
-        for name in ['index.mjs','bulk.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
+        for name in ['index.mjs','bulk.mjs','zonal.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,node/name,source_hashes)
         node_pkg=json.loads((node/'package.json').read_text())
         koffi_version=node_pkg['dependencies']['koffi']

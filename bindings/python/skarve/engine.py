@@ -1017,20 +1017,25 @@ class Engine:
         """Execute a shared-scan batch job and return a ``pandas.DataFrame`` or ``polars.DataFrame``."""
         if backend not in ("auto", "pandas", "polars"):
             raise ValueError("backend must be 'auto', 'pandas', or 'polars'")
-        batch = self.cleave_arrow(job)
-        if not isinstance(batch, ArrowCResult):
-            if backend == "polars":
-                import polars as pl
-                return pl.from_arrow(batch)
-            if backend == "pandas":
-                return batch.to_pandas()
-            try:
-                return batch.to_pandas()
-            except ImportError:
-                import polars as pl
-                return pl.from_arrow(batch)
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            pyarrow = None
+        if pyarrow is not None:
+            batch = self.cleave_arrow(job)
+            if not isinstance(batch, ArrowCResult):
+                if backend == "polars":
+                    import polars as pl
+                    return pl.from_arrow(batch)
+                if backend == "pandas":
+                    return batch.to_pandas()
+                try:
+                    return batch.to_pandas()
+                except ImportError:
+                    import polars as pl
+                    return pl.from_arrow(batch)
+            batch.close()
         # Fallback when pyarrow is not installed: construct DataFrame from cleave_columns
-        batch.close()
         cols = self.cleave_columns(job)["columns"]
         if backend == "polars":
             import polars as pl

@@ -111,7 +111,7 @@ def main() -> None:
 
         node = work / "node"
         node.mkdir()
-        for name in ("index.mjs", "bulk.mjs", "index.d.ts", "README.md", "install.mjs"):
+        for name in ("index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "README.md", "install.mjs"):
             copy(ROOT / "bindings/node" / name, node / name)
         for name in ("LICENSE", "NOTICE"):
             copy(ROOT / name, node / name)
@@ -119,7 +119,7 @@ def main() -> None:
         node_package["private"] = False
         node_package.pop("bundledDependencies", None)
         node_package["scripts"] = {"install": "node install.mjs"}
-        node_package["files"] = ["index.mjs", "bulk.mjs", "index.d.ts", "install.mjs", "native_source", "README.md", "LICENSE", "NOTICE"]
+        node_package["files"] = ["index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "install.mjs", "native_source", "README.md", "LICENSE", "NOTICE"]
         (node / "package.json").write_text(json.dumps(node_package, indent=2) + "\n")
         run(["npm", "pack", "--ignore-scripts", "--pack-destination", str(output)], cwd=node)
 

@@ -33,7 +33,35 @@ export interface MemoryBandDescriptor { values:RawScalarValues; mask?:Uint8Array
 export interface MemoryRasterDescriptor { width:number; height:number; transform:[number,number,number,number,number,number]; crs:string; bands:MemoryBandDescriptor[]; allowRotated?:boolean }
 /** One entry per zone, slice and band. `variance`, `stddev` and `median` are null unless requested; other statistics have no column and are refused. */
 export interface CleaveColumnsResult { rows:number; info:Record<string,unknown>; columns:{ zone_id:string[]; slice_id:string[]; band:number[]; status:string[]; fractional_sum:number[]; covered_cell_equivalents:number[]; selected_cell_equivalents:number[]; valid_cell_count:number[]; coverage_weighted_mean:(number|null)[]; min:(number|null)[]; max:(number|null)[]; variance:(number|null)[]; stddev:(number|null)[]; median:(number|null)[] } }
-export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean;retries?:number;redirects?:number;require_strong_etag?:boolean} }
+export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'|'stack'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean;retries?:number;redirects?:number;require_strong_etag?:boolean} }
+export type ZonalRasterSingle = string | URL | SourceSpec | Source | MemoryRasterDescriptor;
+export type ZonalRasterInput = ZonalRasterSingle | ZonalRasterSingle[] | Record<string, ZonalRasterSingle>;
+export type ZonalZonesInput = string | URL | Geometry | Record<string, unknown> | Array<Geometry | Record<string, unknown> | Uint8Array | null>;
+export interface ZonalStatsOptions extends CallOptions {
+  bands?: number | number[] | Record<string, number | number[]>;
+  weights?: number | 'area' | ZonalRasterSingle;
+  weightsBand?: number;
+  nodata?: number | number[];
+  crs?: string;
+  rasterCrs?: string;
+  reproject?: boolean;
+  invalid?: 'error' | 'null' | 'repair';
+  include?: string | string[] | boolean;
+  output?: 'records' | 'columns' | 'geojson' | string;
+  threads?: number;
+  library?: string;
+}
+export interface ZonalColumnsResult {
+  rows: number;
+  columns: Record<string, Float64Array | unknown[]>;
+  touching: number;
+  invalid: number;
+  faults: [number, string][];
+}
+export interface ZonalFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{ type: 'Feature'; geometry: Record<string, unknown> | null; properties: Record<string, unknown> }>;
+}
 /** Experimental SKV v0 compilation. Bounds are validated by the native engine. */
 export interface CompileOptions extends CallOptions { chunk_edge?:64|128|256;band_group?:number;codec?:'deflate'|'none';predictor?:'none'|'byte_delta_v1';payload_layout?:'band'|'row_group_v1';compression_level?:number;summaries?:boolean;working_bytes?:number;max_output_bytes?:number }
 /** Exactly ordered center-mask selections; run ends are exclusive. No geometry or overview inference. */
@@ -106,6 +134,10 @@ export class RasterEngine {
   /** `complete` is false if part of the zone was not measured, and null if part of it lies outside all of the rasters. */
   mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult & {complete:boolean|null;shards_merged:number}>;
   cleaveColumns(job:CleaveJob,options?:CallOptions):Promise<CleaveColumnsResult>;
+  zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
+  zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
+  zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
+  zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
   readWindowSource(source:string,request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelectedSource(source:string,request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
   sumSelected(profile:ServingProfile,request:OrderedSourceRequest,options:OrderedProfileOptions):Promise<OrderedProfileResult>;
@@ -139,6 +171,10 @@ export class Source {
   measure(geometry:Geometry,options:MeasureOptions & {crs:string;index?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<MeasureResult>;
   readWindow(request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelected(request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
+  zonalStats(zones:ZonalZonesInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
+  zonalStats(zones:ZonalZonesInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
+  zonalStats(zones:ZonalZonesInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
+  zonalStats(zones:ZonalZonesInput,stats?:string|string[],options?:ZonalStatsOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
   carve(options:CarveOptions & {index?:string;index_handle?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<MeasureResult>;
   carvePartial(options:CarvePartialOptions):Promise<Record<string,unknown>>;
   openIndex(index:string,options?:CallOptions & {id?:string;expected_build_id?:string;read_memory_bytes?:number}):Promise<Index>;
@@ -147,6 +183,10 @@ export class Source {
   compile(output:string,options?:CompileOptions):Promise<Record<string,unknown>>;
   close():Promise<void>;
 }
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
+export function zonalStats(zones:ZonalZonesInput,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
 export { RasterEngine as Skarve, RasterEngine as Engine, RasterEngineError as SkarveError };
 export default RasterEngine;
 

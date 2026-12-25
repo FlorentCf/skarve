@@ -1289,7 +1289,31 @@ impl Job {
         );
         self.metrics.accumulator_reserved_bytes = acc_bytes;
         self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked);
-        let recipe = Recipe::new(&options);
+        let select_batch_quantiles = options.quantile_max_samples.is_none()
+            && options.needs_unweighted_quantiles()
+            && !options.wants_new("weighted_median")
+            && !options.wants_new("weighted_quantiles")
+            && options.weight_band.is_none()
+            && self.spec.expression.is_none()
+            && self.spec.mask.is_none()
+            && output_bands.iter().any(|&bi| {
+                matches!(
+                    meta.bands[bi].data_type.as_str(),
+                    "Float32" | "Float64" | "UInt32" | "Int32"
+                )
+            })
+            && geometry.zones.iter().any(|z| z.intersecting > 262_144);
+        let exec_options = if select_batch_quantiles {
+            options.without_unweighted_quantiles()
+        } else {
+            options.clone()
+        };
+        let full_recipe = Recipe::new(&options);
+        let recipe = if select_batch_quantiles {
+            Recipe::new(&exec_options)
+        } else {
+            Arc::clone(&full_recipe)
+        };
         self.metrics.reducer_identity_builds += 1;
         self.metrics.accumulator_states += self.spec.zones.len() * output_bands.len();
         let mut accumulators: Vec<Vec<Acc>> = (0..self.spec.zones.len())
@@ -1298,7 +1322,7 @@ impl Job {
         let mut slice_windows = 0usize;
         let mut slice_decoded = 0u64;
         let mut contributions = 0usize;
-        let eligible = options.summaries_eligible()
+        let eligible = exec_options.summaries_eligible()
             && self.spec.expression.is_none()
             && self.spec.mask.is_none();
         // Direct zero-copy physical-tile grouped multi-core batch fast path.
@@ -1500,7 +1524,7 @@ impl Job {
                             &native_tiles,
                             output_group,
                             group_start,
-                            &options,
+                            &exec_options,
                             self.spec.budget.tile_bytes,
                             threads,
                             &mut accumulators,
@@ -1880,7 +1904,7 @@ impl Job {
                                     band,
                                     row,
                                     width,
-                                    &options,
+                                    &exec_options,
                                     &mut visits,
                                 );
                                 self.metrics.raw_band_cell_visits += visits;
@@ -2109,6 +2133,124 @@ impl Job {
                     group_start = group_end;
                 }
             }
+        }
+        if select_batch_quantiles {
+            use crate::quantile_select::{BatchQuantileTile, Selection, Share, run_batch};
+            let q_start = Instant::now();
+            let probabilities = options.target_unweighted_probabilities();
+            let large_zones: Vec<usize> = geometry
+                .zones
+                .iter()
+                .enumerate()
+                .filter_map(|(zi, z)| (z.intersecting > 262_144).then_some(zi))
+                .collect();
+            let is_large: Vec<bool> = geometry
+                .zones
+                .iter()
+                .map(|z| z.intersecting > 262_144)
+                .collect();
+            // Ensure every small zone (even outside/empty ones) has its quantile reducer ready.
+            for (zi, &large) in is_large.iter().enumerate() {
+                if !large {
+                    for acc in &mut accumulators[zi] {
+                        acc.add_unweighted_quantiles(&full_recipe);
+                    }
+                }
+            }
+            let phys_grid = source.native_tile_grid();
+            let share = Share::new(
+                source,
+                probabilities.len(),
+                large_zones.len().saturating_mul(output_bands.len()).max(1),
+            );
+            let max_selections = share.bands.max(1);
+            let bands_per_chunk = output_bands.len().min(max_selections).max(1);
+            let zones_per_chunk = (max_selections / bands_per_chunk).max(1);
+            for (band_chunk_idx, band_chunk) in output_bands.chunks(bands_per_chunk).enumerate() {
+                let band_base = band_chunk_idx * bands_per_chunk;
+                for (zone_chunk_idx, zone_chunk) in large_zones.chunks(zones_per_chunk).enumerate()
+                {
+                    let include_small = zone_chunk_idx == 0;
+                    let mut zone_slot: Vec<Option<usize>> = vec![None; self.spec.zones.len()];
+                    for (slot, &zi) in zone_chunk.iter().enumerate() {
+                        zone_slot[zi] = Some(slot);
+                    }
+                    let mut q_tiles: Vec<BatchQuantileTile<'_>> = Vec::new();
+                    for (&(ty, tx), tile) in &geometry.tiles {
+                        let mut large_entries = Vec::new();
+                        let mut small_entries = Vec::new();
+                        for sel in &tile.selections {
+                            if let Some(slot) = zone_slot[sel.zone] {
+                                large_entries.push((slot, &sel.spans[..], &sel.cells[..]));
+                            } else if include_small && !is_large[sel.zone] {
+                                small_entries.push((sel.zone, &sel.spans[..], &sel.cells[..]));
+                            }
+                        }
+                        if large_entries.is_empty() && small_entries.is_empty() {
+                            continue;
+                        }
+                        let (x, y) = (tx * geometry.edge, ty * geometry.edge);
+                        let (width, height) = (
+                            geometry.edge.min(geometry.grid.width - x),
+                            geometry.edge.min(geometry.grid.height - y),
+                        );
+                        let phys_tile = phys_grid.and_then(|(ptw, pth)| {
+                            let (ptx, pty) = (x / ptw, y / pth);
+                            ((x + width - 1) / ptw == ptx && (y + height - 1) / pth == pty)
+                                .then_some((pty, ptx, y - pty * pth, x - ptx * ptw))
+                        });
+                        q_tiles.push(BatchQuantileTile {
+                            x,
+                            y,
+                            width,
+                            height,
+                            phys_tile,
+                            large_entries,
+                            small_entries,
+                        });
+                    }
+                    if q_tiles.is_empty() {
+                        for &zi in zone_chunk {
+                            for bi in 0..band_chunk.len() {
+                                accumulators[zi][band_base + bi]
+                                    .add_unweighted_quantiles(&full_recipe);
+                            }
+                        }
+                        continue;
+                    }
+                    let mut selections: Vec<Selection> = (0..zone_chunk.len() * band_chunk.len())
+                        .map(|_| Selection::survey(&probabilities, q_tiles.len(), share))
+                        .collect();
+                    let reads = run_batch(
+                        source,
+                        &q_tiles,
+                        band_chunk,
+                        zone_chunk.len(),
+                        &mut selections,
+                        self.spec.budget.tile_bytes,
+                        cancel,
+                        |zone_idx, bi, value, frac| {
+                            accumulators[zone_idx][band_base + bi]
+                                .add_unweighted_quantiles(&full_recipe)
+                                .push_quantile_sample(value, frac, None)
+                        },
+                    )?;
+                    self.metrics.raster_io_calls += reads.metrics.raster_io_calls;
+                    self.metrics.read_decode_ms += reads.metrics.read_decode_ms;
+                    self.metrics.io_ms += reads.metrics.read_decode_ms;
+                    let mut iter = selections.into_iter();
+                    for &zi in zone_chunk {
+                        for bi in 0..band_chunk.len() {
+                            let sel = iter.next().expect("matching selection count");
+                            sel.finish(
+                                accumulators[zi][band_base + bi]
+                                    .add_unweighted_quantiles(&full_recipe),
+                            )?;
+                        }
+                    }
+                }
+            }
+            self.metrics.reduction_ms += q_start.elapsed().as_secs_f64() * 1000.;
         }
         let verification_start = Instant::now();
         source.verify_immutable()?;

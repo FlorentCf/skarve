@@ -183,11 +183,12 @@ char *re_cleave_arrow_wkb(
 /* Statistics of many zones at once. request_json is an object with
  *   source      id of a registered raster
  *   crs         CRS of the zones
- *   statistics  names, such as "mean", "p90", "majority" or "weighted_mean"
+ *   statistics  names, such as "mean", "p90", "majority", "weighted_mean", "weighted_cv",
+ *               "class_weight", or "min_center_x"/"max_center_y"
  *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
  *   bands       numbers of the bands, from 1 (default: all)
- *   weights     number of the band that holds the weights, from 1, or "area" for the area of each
- *               pixel on the ground
+ *   weights     number of the band that holds the weights, from 1, "area" for the area of each
+ *               pixel on the ground, or {"source": "id", "band": 1} for another aligned raster
  *   nodata      values that mark missing pixels, besides those that the raster itself names
  *   reproject   whether the zones may be moved to the CRS of the raster (default: false)
  *   invalid     "error" (default), "null" or "repair", for zones whose outline is not clear

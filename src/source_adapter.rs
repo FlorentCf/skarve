@@ -270,20 +270,22 @@ pub fn open_source_with_gdal(
 fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
-    if spec.format == SourceFormat::Mosaic {
+    if matches!(spec.format, SourceFormat::Mosaic | SourceFormat::Stack) {
+        let is_stack = spec.format == SourceFormat::Stack;
+        let label = if is_stack { "stack" } else { "mosaic" };
         ensure!(
             spec.identity.is_none(),
-            "mosaic source does not accept a single-file content identity"
+            "{label} source does not accept a single-file content identity"
         );
         ensure!(
-            !spec.allow_rotated,
+            is_stack || !spec.allow_rotated,
             "mosaic source currently requires north-up phase-aligned shards"
         );
         let locs = spec
             .locations
             .as_ref()
-            .context("mosaic source requires 'locations' array")?;
-        let open_shard = |loc: &String| {
+            .with_context(|| format!("{label} source requires 'locations' array"))?;
+        let open_child = |loc: &String| {
             let is_child_remote = loc.starts_with("https://") || loc.starts_with("http://");
             let child_path = if is_child_remote {
                 reqwest::Url::parse(loc).ok().map(|u| u.path().to_owned())
@@ -292,6 +294,7 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
             };
             let ext = child_path
                 .as_deref()
+                .map(|p| p.trim_end_matches('/'))
                 .and_then(|p| Path::new(p).extension())
                 .and_then(|e| e.to_str())
                 .unwrap_or("");
@@ -327,9 +330,9 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
                 overview: None,
                 crs: spec.crs.clone(),
                 longitude_shift: 0,
-                bands: spec.bands.clone(),
+                bands: if is_stack { None } else { spec.bands.clone() },
                 use_summaries: spec.use_summaries,
-                allow_rotated: false,
+                allow_rotated: is_stack && spec.allow_rotated && child_format != SourceFormat::Skv,
                 identity: None,
                 http: child_http,
             };
@@ -342,9 +345,15 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
         } else {
             parallel::effective_threads(None)
         };
-        let shards = parallel::map_indexed(threads, locs.len(), cancel, |i| open_shard(&locs[i]))?;
+        let children =
+            parallel::map_indexed(threads, locs.len(), cancel, |i| open_child(&locs[i]))?;
+        if is_stack {
+            return Ok(Box::new(crate::stack_source::StackSource::new_cancellable(
+                children, cancel,
+            )?));
+        }
         return Ok(Box::new(
-            crate::mosaic_source::MosaicSource::new_cancellable(shards, cancel)?,
+            crate::mosaic_source::MosaicSource::new_cancellable(children, cancel)?,
         ));
     }
     let is_remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");

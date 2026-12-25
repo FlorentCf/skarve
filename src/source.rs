@@ -871,6 +871,7 @@ pub enum SourceFormat {
     Skv,
     Zarr,
     Mosaic,
+    Stack,
 }
 
 /// The chunks in which a raster is stored.
@@ -905,14 +906,19 @@ pub(crate) fn are_distinct(bands: &[usize]) -> bool {
 /// Shared source admission, including callers that open SKV directly for full
 /// verification instead of registering an ordinary source handle first.
 pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
-    let remote = if spec.format == SourceFormat::Mosaic {
+    let remote = if matches!(spec.format, SourceFormat::Mosaic | SourceFormat::Stack) {
+        let label = if spec.format == SourceFormat::Mosaic {
+            "mosaic"
+        } else {
+            "stack"
+        };
         let locs = spec
             .locations
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("mosaic source requires 'locations' array"))?;
+            .ok_or_else(|| anyhow::anyhow!("{label} source requires 'locations' array"))?;
         ensure!(
             (1..=4096).contains(&locs.len()) && spec.location.is_empty(),
-            "mosaic requires 1..=4096 entries in 'locations' and empty 'location'"
+            "{label} requires 1..=4096 entries in 'locations' and empty 'location'"
         );
         let mut any_remote = false;
         for loc in locs {
@@ -932,7 +938,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     } else {
         ensure!(
             spec.locations.is_none(),
-            "locations list requires format 'mosaic'"
+            "locations list requires format 'mosaic' or 'stack'"
         );
         ensure!(
             !spec.location.is_empty() && spec.location.len() <= 16384,
@@ -983,14 +989,18 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     ensure!(
         spec.http.metadata_prefetch_bytes <= 512 * 1024
             && (spec.http.metadata_prefetch_bytes == 0
-                || (remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Mosaic))),
+                || (remote
+                    && matches!(
+                        spec.format,
+                        SourceFormat::Geotiff | SourceFormat::Mosaic | SourceFormat::Stack
+                    ))),
         "metadata prefetch requires an HTTP original TIFF source and at most512KiB"
     );
     ensure!(
         spec.http.coalesce_gap_bytes <= 256 * 1024
             && (spec.http.coalesce_gap_bytes == 0
                 || (is_remote && spec.format != SourceFormat::Skv)),
-        "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic and at most 256KiB (strictly 0 on SKV)"
+        "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic/Stack and at most 256KiB (strictly 0 on SKV)"
     );
     ensure!(
         spec.http.small_read_page_bytes == 0

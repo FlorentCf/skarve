@@ -239,29 +239,131 @@ impl Engine<'_> {
         ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut Visit<'_>,
     ) -> Result<()> {
-        let Some(ground) = &self.ground else {
-            return self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
-                let weights = Weights {
-                    chosen: weights,
-                    areas: None,
-                };
-                visit(band, view, weights)
-            });
-        };
+        if groups.is_empty() {
+            return Ok(());
+        }
+        // Trigger download/read-ahead for the first group (and any external weights for this tile)
+        // before reading the external weights raster or value bands.
+        ready()?;
         let window = tiling.window(tile_at(tile));
+        let mut run_with_weights =
+            |areas: Option<&TypedBandView<'_>>, ext_weights: Option<&TypedBandView<'_>>| {
+                self.read_bands(
+                    tiling,
+                    tile,
+                    groups,
+                    ready,
+                    &mut |band, view, band_weights| {
+                        let chosen = match self.query.weights {
+                            Weighting::Area => areas,
+                            Weighting::Source { .. } => ext_weights,
+                            Weighting::Band(_) => band_weights,
+                            Weighting::None => None,
+                        };
+                        visit(band, view, Weights { chosen, areas })
+                    },
+                )
+            };
+        let mut with_ext = |areas: Option<&TypedBandView<'_>>| {
+            self.with_external_weights(window, |ext_w| run_with_weights(areas, ext_w))
+        };
+        let Some(ground) = &self.ground else {
+            return with_ext(None);
+        };
         ground.with(window, wanted(), self.query.cancel, |areas| {
             let areas = TypedBandView::of(areas, None, window[2], window[3]);
-            self.read_bands(tiling, tile, groups, ready, &mut |band, view, weights| {
-                let weights = Weights {
-                    chosen: match self.query.weights {
-                        Weighting::Area => Some(&areas),
-                        _ => weights,
-                    },
-                    areas: Some(&areas),
-                };
-                visit(band, view, weights)
-            })
+            with_ext(Some(&areas))
         })
+    }
+
+    /// Borrow a [`TypedBandView`] of the external weights raster aligned to `window`.
+    fn with_external_weights(
+        &self,
+        window: [usize; 4],
+        mut visit: impl FnMut(Option<&TypedBandView<'_>>) -> Result<()>,
+    ) -> Result<()> {
+        let Some(ew) = self.external_weights else {
+            return visit(None);
+        };
+        let [_, _, vw, vh] = window;
+        let cancel = self.query.cancel;
+        let Some(([wx, wy, rw, rh], dx, dy)) = ew.overlap(window) else {
+            let zeros = vec![0u8; vw * vh];
+            let empty = TypedBandView {
+                samples_le: &zeros,
+                mask: Some(&zeros),
+                width: vw,
+                height: vh,
+                scalar_type: crate::source::RawScalarType::Byte,
+                pixel_stride_bytes: 1,
+                band_offset_bytes: 0,
+                nodata: None,
+                scale: 1.0,
+                offset: 0.0,
+            };
+            return visit(Some(&empty));
+        };
+        // Fast zero-copy path when the weights tile matches the value window exactly.
+        if dx == 0 && dy == 0 && rw == vw && rh == vh {
+            if let Some((wtw, wth)) = ew.source.scan_tile_grid()
+                && wtw > 0
+                && wth > 0
+                && wx % wtw == 0
+                && wy % wth == 0
+                && rw == wtw.min(ew.size[0] - wx)
+                && rh == wth.min(ew.size[1] - wy)
+            {
+                let (wtx, wty) = (wx / wtw, wy / wth);
+                let mut inner = |views: &[TypedBandView<'_>]| {
+                    ensure!(
+                        views.len() == 1,
+                        "weights source returned unexpected band count"
+                    );
+                    visit(Some(&views[0]))
+                };
+                if ew
+                    .source
+                    .scan_native_tile(wty, wtx, &[ew.band], TILE_BYTES, cancel, &mut inner)?
+                    .is_some()
+                {
+                    return Ok(());
+                }
+            }
+            let (raster, _) = ew.source.read_selected_window_cancellable(
+                wx,
+                wy,
+                rw,
+                rh,
+                &[ew.band],
+                TILE_BYTES,
+                cancel,
+            )?;
+            let band = &raster.bands[0];
+            let mask = band.valid.contains(&false).then_some(&band.valid[..]);
+            let view = TypedBandView::of(&band.values, mask, vw, vh);
+            return visit(Some(&view));
+        }
+        // Partial overlap: read the clipped sub-window and pad outside cells as invalid.
+        let (raster, _) = ew.source.read_selected_window_cancellable(
+            wx,
+            wy,
+            rw,
+            rh,
+            &[ew.band],
+            TILE_BYTES,
+            cancel,
+        )?;
+        let src = &raster.bands[0];
+        let mut values = vec![0.0f64; vw * vh];
+        let mut valid = vec![false; vw * vh];
+        for row in 0..rh {
+            let s0 = row * rw;
+            let d0 = (dy + row) * vw + dx;
+            values[d0..d0 + rw].copy_from_slice(&src.values[s0..s0 + rw]);
+            valid[d0..d0 + rw].copy_from_slice(&src.valid[s0..s0 + rw]);
+        }
+        let view = TypedBandView::of(&values, Some(&valid), vw, vh);
+        visit(Some(&view))
     }
 
     /// Read some bands of a tile, and the band with the weights if there is one.
@@ -274,8 +376,10 @@ impl Engine<'_> {
         visit: &mut dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()>,
     ) -> Result<()> {
         let query = self.query;
-        for group in groups {
-            ready()?;
+        for (gi, group) in groups.iter().enumerate() {
+            if gi > 0 {
+                ready()?;
+            }
             let mut each = |views: &[TypedBandView<'_>]| {
                 ensure!(
                     views.len() == group.bands.len(),
@@ -739,16 +843,28 @@ impl<'a> Worker<'a> {
         for &pieces in &tiles {
             let (these, others) = states.split_at_mut(pieces.len() * bands);
             states = others;
+            let tile = pieces[0].tile;
+            let tile_window = batch.tiling.window(tile_at(tile));
+            let tile_origin = [tile_window[0], tile_window[1]];
             let mut each = |band: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
                 for (piece, states) in pieces.iter().zip(these.chunks_mut(bands)) {
                     let state = states[band].as_mut().context("a state was used twice")?;
                     let (spans, cells) = self.pixels.of(piece);
                     let cancel = engine.query.cancel;
-                    state.add(needs, view, weights, spans, cells, memory, cancel)?;
+                    state.add(
+                        needs,
+                        view,
+                        weights,
+                        tile_origin,
+                        spans,
+                        cells,
+                        memory,
+                        cancel,
+                    )?;
                 }
                 Ok(())
             };
-            let (tile, wanted) = (pieces[0].tile, || self.pixels.bounds(pieces));
+            let wanted = || self.pixels.bounds(pieces);
             engine.read_tile(&batch.tiling, tile, wanted, &groups, &mut ready, &mut each)?;
         }
 

@@ -737,6 +737,11 @@ pub(crate) struct Reads {
 /// One band of a decoded tile.
 enum TileBand<'a> {
     Native(&'a TypedBandView<'a>),
+    NativeOffset {
+        view: &'a TypedBandView<'a>,
+        dy: usize,
+        dx: usize,
+    },
     Window {
         values: &'a [f64],
         valid: &'a [bool],
@@ -749,6 +754,7 @@ impl TileBand<'_> {
     fn sample(&self, row: usize, col: usize) -> (f64, bool) {
         match *self {
             Self::Native(view) => view.sample_normalized(row, col),
+            Self::NativeOffset { view, dy, dx } => view.sample_normalized(row + dy, col + dx),
             Self::Window {
                 values,
                 valid,
@@ -776,6 +782,11 @@ impl TileBand<'_> {
         // One loop per kind, so the choice is not repeated for every pixel.
         match *self {
             Self::Native(view) => visit(spans, |row, col| view.sample_normalized(row, col), each),
+            Self::NativeOffset { view, dy, dx } => visit(
+                spans,
+                |row, col| view.sample_normalized(row + dy, col + dx),
+                each,
+            ),
             Self::Window { .. } => visit(spans, |row, col| self.sample(row, col), each),
         }
     }
@@ -789,6 +800,182 @@ impl TileBand<'_> {
             }
         }
     }
+}
+
+/// One tile shared across multiple zones for multi-zone radix quantile selection in `batch.rs`.
+pub(crate) struct BatchQuantileTile<'a> {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+    /// `(phys_ty, phys_tx, local_y, local_x)` when contained inside one physical native tile.
+    pub phys_tile: Option<(usize, usize, usize, usize)>,
+    /// `(slot, spans, cells)` for large zones handled by `Selection` (slot in `0..num_large`).
+    pub large_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
+    /// `(zone_index, spans, cells)` for co-resident small zones collected directly on pass 0.
+    pub small_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
+}
+
+/// Multi-zone shared-tile radix quantile selection for `batch.rs`.
+///
+/// `selections` has length `num_large * bands.len()`, indexed by `slot * bands.len() + bi`.
+/// On pass 0, any co-resident small zones also push their exact samples into `small_sink`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_batch(
+    source: &dyn WindowSource,
+    tiles: &[BatchQuantileTile<'_>],
+    bands: &[usize],
+    num_large: usize,
+    selections: &mut [Selection],
+    max_bytes: usize,
+    cancel: &AtomicBool,
+    mut small_sink: impl FnMut(usize, usize, f64, f64) -> Result<()>,
+) -> Result<Reads> {
+    let mut reads = Reads::default();
+    let nb = bands.len();
+    debug_assert_eq!(selections.len(), num_large * nb);
+    let mut open: Vec<usize> = (0..selections.len()).collect();
+    let mut pass = 0usize;
+    while !open.is_empty() || pass == 0 {
+        for (ti, tile) in tiles.iter().enumerate() {
+            let mut band_needed = vec![false; nb];
+            let has_small = pass == 0 && !tile.small_entries.is_empty();
+            if has_small {
+                band_needed.fill(true);
+            } else {
+                for &(slot, _, _) in &tile.large_entries {
+                    let base = slot * nb;
+                    for bi in 0..nb {
+                        if !band_needed[bi] && selections[base + bi].needs(ti) {
+                            band_needed[bi] = true;
+                        }
+                    }
+                }
+            }
+            let wanted: Vec<usize> = (0..nb).filter(|&bi| band_needed[bi]).collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            let mut visit = |bi: usize, band: TileBand<'_>| -> Result<()> {
+                if has_small {
+                    for &(zone_idx, spans, cells) in &tile.small_entries {
+                        let mut err: Option<anyhow::Error> = None;
+                        band.each_pixel(spans, |v| {
+                            if err.is_none()
+                                && let Err(e) = small_sink(zone_idx, bi, v, 1.0)
+                            {
+                                err = Some(e);
+                            }
+                        });
+                        if let Some(e) = err {
+                            return Err(e);
+                        }
+                        band.each_cell(cells, |v, frac| {
+                            if err.is_none()
+                                && let Err(e) = small_sink(zone_idx, bi, v, frac)
+                            {
+                                err = Some(e);
+                            }
+                        });
+                        if let Some(e) = err {
+                            return Err(e);
+                        }
+                    }
+                }
+                for &(slot, spans, cells) in &tile.large_entries {
+                    let sel = &mut selections[slot * nb + bi];
+                    if sel.needs(ti) {
+                        sel.observe(ti, spans, cells, &band)?;
+                    }
+                }
+                Ok(())
+            };
+            read_batch_tile(
+                source, tile, bands, &wanted, max_bytes, cancel, &mut reads, &mut visit,
+            )?;
+        }
+        let mut undecided = Vec::with_capacity(open.len());
+        for i in open {
+            if !selections[i].end_pass()? {
+                undecided.push(i);
+            }
+        }
+        open = undecided;
+        pass += 1;
+    }
+    Ok(reads)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_batch_tile(
+    source: &dyn WindowSource,
+    tile: &BatchQuantileTile<'_>,
+    bands: &[usize],
+    wanted: &[usize],
+    max_bytes: usize,
+    cancel: &AtomicBool,
+    reads: &mut Reads,
+    visit: &mut impl FnMut(usize, TileBand<'_>) -> Result<()>,
+) -> Result<()> {
+    check_cancel(cancel)?;
+    for wanted in wanted.chunks(source.max_read_bands().max(1)) {
+        let group: Vec<usize> = wanted.iter().map(|&i| bands[i]).collect();
+        let native = if let Some((pty, ptx, ly, lx)) = tile.phys_tile {
+            source.visit_native_tile(pty, ptx, &group, max_bytes, cancel, &mut |views| {
+                ensure!(
+                    views.len() == wanted.len(),
+                    "source returned incompatible tile band count"
+                );
+                for (&i, view) in wanted.iter().zip(views) {
+                    let tb = if ly == 0 && lx == 0 {
+                        TileBand::Native(view)
+                    } else {
+                        TileBand::NativeOffset {
+                            view,
+                            dy: ly,
+                            dx: lx,
+                        }
+                    };
+                    visit(i, tb)?;
+                }
+                Ok(())
+            })?
+        } else {
+            None
+        };
+        let metrics = match native {
+            Some(metrics) => metrics,
+            None => {
+                let (raster, metrics) = source.read_selected_window_cancellable(
+                    tile.x,
+                    tile.y,
+                    tile.width,
+                    tile.height,
+                    &group,
+                    max_bytes,
+                    cancel,
+                )?;
+                ensure!(
+                    raster.bands.len() == wanted.len(),
+                    "source returned incompatible tile band count"
+                );
+                for (&i, band) in wanted.iter().zip(&raster.bands) {
+                    let tb = TileBand::Window {
+                        values: &band.values,
+                        valid: &band.valid,
+                        width: tile.width,
+                    };
+                    visit(i, tb)?;
+                }
+                metrics
+            }
+        };
+        reads.tiles += 1;
+        reads.pixels += (tile.width * tile.height * wanted.len()) as u64;
+        reads.metrics.raster_io_calls += metrics.raster_io_calls;
+        reads.metrics.read_decode_ms += metrics.read_decode_ms;
+    }
+    Ok(())
 }
 
 /// Read tiles until every selection is exact. `bands[i]` belongs to `selections[i]`, and one read

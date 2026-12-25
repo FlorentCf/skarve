@@ -4,8 +4,8 @@ use super::weigh::{ByValue, weigh};
 use crate::{
     aggregate::{Acc, Recipe},
     coverage::{Cell, Span},
-    model::Sum,
-    typed_reduce::{TypedBandView, reduce_typed_tile_into},
+    model::{Sum, check_cancel},
+    typed_reduce::{TypedBandView, read_row, reduce_typed_tile_into},
 };
 use anyhow::{Result, ensure};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -24,6 +24,8 @@ pub(super) struct Needs {
     /// The area and the weight of each distinct value.
     pub areas_by_value: bool,
     pub weights_by_value: bool,
+    /// Pixel-grid coordinates `(row, col)` of the minimum and maximum valid pixel.
+    pub extrema_coords: bool,
     /// Most distinct values of a zone for the last two.
     pub most_values: usize,
 }
@@ -68,6 +70,91 @@ pub(super) struct Memory {
     by_value: ByValue,
 }
 
+/// Global `(row, col)` grid coordinates of the minimum and maximum valid covered pixels.
+/// Ties break deterministically by smallest `(row, col)`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Extrema {
+    pub min_val: f64,
+    pub min_pos: (usize, usize),
+    pub max_val: f64,
+    pub max_pos: (usize, usize),
+}
+
+impl Default for Extrema {
+    fn default() -> Self {
+        Self {
+            min_val: f64::INFINITY,
+            min_pos: (usize::MAX, usize::MAX),
+            max_val: f64::NEG_INFINITY,
+            max_pos: (usize::MAX, usize::MAX),
+        }
+    }
+}
+
+impl Extrema {
+    #[inline]
+    fn observe(&mut self, value: f64, pos: (usize, usize)) {
+        if value < self.min_val || (value == self.min_val && pos < self.min_pos) {
+            self.min_val = value;
+            self.min_pos = pos;
+        }
+        if value > self.max_val || (value == self.max_val && pos < self.max_pos) {
+            self.max_val = value;
+            self.max_pos = pos;
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        if other.min_pos.0 != usize::MAX {
+            self.observe(other.min_val, other.min_pos);
+        }
+        if other.max_pos.0 != usize::MAX {
+            self.observe(other.max_val, other.max_pos);
+        }
+    }
+
+    fn add(
+        &mut self,
+        view: &TypedBandView<'_>,
+        tile_origin: [usize; 2],
+        spans: &[Span],
+        cells: &[Cell],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let [ox, oy] = tile_origin;
+        let mut buf = [0.0f64; 256];
+        for chunk in spans.chunks(64) {
+            check_cancel(cancel)?;
+            for span in chunk {
+                let global_row = oy + span.row;
+                for start in (span.start..span.end).step_by(buf.len()) {
+                    let count = buf.len().min(span.end - start);
+                    let slice = &mut buf[..count];
+                    read_row(view, span.row, start, slice);
+                    for (offset, &value) in slice.iter().enumerate() {
+                        if !value.is_nan() {
+                            self.observe(value, (global_row, ox + start + offset));
+                        }
+                    }
+                }
+            }
+        }
+        for chunk in cells.chunks(4096) {
+            check_cancel(cancel)?;
+            for cell in chunk {
+                if cell.fraction <= 0.0 {
+                    continue;
+                }
+                let (value, valid) = view.sample_normalized(cell.row, cell.col);
+                if valid {
+                    self.observe(value, (oy + cell.row, ox + cell.col));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What is known about a zone in some of its tiles, for one band.
 pub(super) struct State {
     pub acc: Acc,
@@ -77,6 +164,7 @@ pub(super) struct State {
     pub weights: Sum,
     pub weighted: Sum,
     by_value: Option<Box<Lists>>,
+    pub extrema: Option<Box<Extrema>>,
 }
 
 /// What only few queries need.
@@ -95,6 +183,7 @@ impl State {
             weights: Sum::default(),
             weighted: Sum::default(),
             by_value: has_lists.then(Box::default),
+            extrema: needs.extrema_coords.then(Box::default),
         }
     }
 
@@ -105,6 +194,7 @@ impl State {
         needs: &Needs,
         view: &TypedBandView<'_>,
         weights: Weights<'_>,
+        tile_origin: [usize; 2],
         spans: &[Span],
         cells: &[Cell],
         memory: &mut Memory,
@@ -112,6 +202,9 @@ impl State {
     ) -> Result<()> {
         let in_recipe = weights.chosen.filter(|_| needs.weighs_in_recipe);
         reduce_typed_tile_into(&mut self.acc, view, spans, cells, in_recipe, cancel)?;
+        if let Some(extrema) = &mut self.extrema {
+            extrema.add(view, tile_origin, spans, cells, cancel)?;
+        }
         if let Some(chosen) = weights.chosen.filter(|_| needs.weights) {
             let sums = weigh(view, chosen, spans, cells, needs.weighted, cancel)?;
             self.weights.merge(sums.weights);
@@ -151,6 +244,9 @@ impl State {
         self.area.merge(other.area);
         self.weights.merge(other.weights);
         self.weighted.merge(other.weighted);
+        if let (Some(extrema), Some(other_extrema)) = (&mut self.extrema, other.extrema) {
+            extrema.merge(*other_extrema);
+        }
         if let (Some(lists), Some(mut other)) = (&mut self.by_value, other.by_value) {
             for (all, other) in [
                 (&mut lists.areas, &mut other.areas),
