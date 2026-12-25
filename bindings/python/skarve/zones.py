@@ -47,7 +47,7 @@ class Zones:
 
     def set_crs(self, crs):
         """Set the CRS that the caller names."""
-        if self.crs is not None and not self.is_crs_implied and not projection.is_same(self.crs, crs):
+        if self.crs is not None and not self.is_crs_implied and not _is_same(self.crs, crs):
             raise ValueError(f"the zones are in {projection.name(self.crs)}, and not in {projection.name(crs)}")
         self.crs = crs
 
@@ -124,17 +124,71 @@ def _from_geopandas(frame, include):
     )
 
 
+def _is_same(one, other):
+    """Whether two names mean the same CRS."""
+    if projection.is_same(one, other):
+        return True
+    if is_installed("pyproj"):
+        return False
+    with contextlib.closing(Engine()) as engine:
+        try:
+            return engine.call({"op": "compare_crs", "from": str(one), "to": str(other)})["same"]
+        except EngineError:
+            # It does not know them.
+            return False
+
+
+def _name_of(crs):
+    """The CRS in the member that GeoJSON had for it until 2016, and that programs still write.
+
+    `None` if it is not known."""
+    about = crs if isinstance(crs, dict) else {}
+    properties = about.get("properties")
+    if not isinstance(properties, dict):
+        properties = {}
+    for name in (crs, properties.get("name"), properties.get("urn")):
+        if isinstance(name, str) and name:
+            return name
+    is_epsg = str(about.get("type")).upper() == "EPSG" and "code" in properties
+    return f"EPSG:{properties['code']}" if is_epsg else None
+
+
+def _find_crs(features, of_all):
+    """The CRS that GeoJSON names for all zones, or for each of them, as PostGIS writes it."""
+    # What is said about it, and the first zone for which that is so.
+    found, places = [], []
+    for i, feature in enumerate(features):
+        geometry = feature["geometry"]
+        if isinstance(geometry, dict):
+            crs = geometry.get("crs") or feature.get("crs") or of_all
+            if crs not in found:
+                found.append(crs)
+                places.append(i)
+    names = [_name_of(crs) or json.dumps(crs)[:100] if crs else LONGITUDE_LATITUDE for crs in found]
+    for i, name in enumerate(names):
+        if not _is_same(names[0], name):
+            says = [f"zone {places[k]} " + (f"is in {projection.name(names[k])}" if found[k] else "names no CRS")
+                    for k in (0, i)]
+            raise ValueError(", but ".join(says))
+    crs = found[0] if found else of_all
+    if crs and _name_of(crs) is None:
+        warn(f"the zones name a CRS that is not known: {json.dumps(crs)[:100]}")
+    return _name_of(crs)
+
+
 def _from_geometries(zones, include):
     """Zones from GeoJSON, or from geometries in any kind of list."""
     crs = getattr(zones, "crs", None)
+    of_all = None
     if isinstance(getattr(zones, "geom_type", None), str) or isinstance(zones, (bytes, bytearray)):
         zones = [zones]
     elif isinstance(zones, dict):
-        named = (zones.get("crs") or {}).get("properties") or {}
-        crs = named.get("name") or ("code" in named and f"EPSG:{named['code']}" or None)
+        of_all = zones.get("crs")
         zones = zones["features"] if zones.get("type") == "FeatureCollection" else [zones]
     zones = [_plain_zone(zone) for zone in zones]
     features = [zone if isinstance(zone, dict) and "geometry" in zone else {"geometry": zone} for zone in zones]
+    if crs is None:
+        crs = _find_crs(features, of_all)
     properties = [feature.get("properties") or {} for feature in features]
     names = list(dict.fromkeys(itertools.chain.from_iterable(properties))) if include else []
     if include is True:

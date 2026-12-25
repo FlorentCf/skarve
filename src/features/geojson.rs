@@ -1,9 +1,14 @@
 //! Zones in GeoJSON: a collection, a list, a single one, or one in each line.
 use super::{
-    Features, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, unless_null,
-    unsupported,
+    Features, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, refusal,
+    unless_null, unsupported,
 };
-use crate::{parallel, shape::Shape};
+use crate::{
+    model::check_cancel,
+    parallel,
+    projection::{is_same, title},
+    shape::Shape,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{
     Deserialize, Deserializer,
@@ -18,7 +23,7 @@ use std::{
 };
 
 /// Any GeoJSON object.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Object<'a> {
     #[serde(borrow, default, rename = "type")]
     kind: Cow<'a, str>,
@@ -46,19 +51,24 @@ fn next_object(text: &str) -> &str {
 
 /// The text with `null` for NaN and infinity, if it has them outside of names and texts. JSON does
 /// not know them, but for example Python writes them.
-fn without_nan(text: &str) -> Option<String> {
+fn without_nan(text: &str, cancel: &AtomicBool) -> Result<Option<String>> {
     let mut found = String::new();
     // How much of the text is in `found`.
     let mut done = 0;
     let mut at = 0;
     let mut is_in_text = false;
+    let mut next_check = 0;
     while let Some(byte) = text.as_bytes().get(at) {
+        if at >= next_check {
+            check_cancel(cancel)?;
+            next_check = at + (1 << 20);
+        }
         let word = match byte {
             b'"' => {
                 is_in_text = !is_in_text;
                 None
             }
-            b'\\' => {
+            b'\\' if is_in_text => {
                 // What follows cannot end the text.
                 at += 1;
                 None
@@ -77,50 +87,138 @@ fn without_nan(text: &str) -> Option<String> {
         }
         at += word.map_or(1, str::len);
     }
-    (done > 0).then(|| found + &text[done..])
+    Ok((done > 0).then(|| found + &text[done..]))
 }
 
-/// The features and geometries in a text, and the CRS that it names.
-fn split(text: &str) -> Result<(Vec<&RawValue>, Option<String>)> {
-    let mut found = Vec::new();
-    let mut crs = None;
+/// The first value in a text, and what follows it.
+fn first<'a, T: Deserialize<'a>>(text: &'a str) -> Result<(T, &'a str)> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter();
+    let value = values.next().context("there is no GeoJSON")??;
+    Ok((value, &text[values.byte_offset()..]))
+}
+
+/// The features and geometries in a text.
+struct Items<'a> {
+    /// The text of each, and what its collection says about its CRS.
+    all: Vec<(&'a str, Option<&'a RawValue>)>,
+    /// What the first collection says about that, which can be empty.
+    crs: Option<&'a RawValue>,
+}
+
+fn split<'a>(text: &'a str, cancel: &AtomicBool) -> Result<Items<'a>> {
+    let (mut all, mut crs) = (Vec::new(), None);
     let mut rest = next_object(text);
     ensure!(!rest.is_empty(), "there is nothing in it");
     while !rest.is_empty() {
-        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<&RawValue>();
-        let value = values.next().context("there is no GeoJSON")??;
-        rest = next_object(&rest[values.byte_offset()..]);
-        if value.get().starts_with('[') {
-            found.extend(serde_json::from_str::<Vec<&RawValue>>(value.get())?);
-            continue;
-        }
-        if !value.get().starts_with('{') {
-            found.push(value);
-            continue;
-        }
-        let object: Object<'_> = serde_json::from_str(value.get())?;
-        crs = crs.or(object.crs.and_then(name_of));
-        match &*object.kind {
-            "FeatureCollection" => {
-                found.extend(object.features.context("the collection has no features")?);
+        check_cancel(cancel)?;
+        let (features, named, others) = match rest.as_bytes()[0] {
+            b'{' => {
+                let (object, others) = first::<Object<'_>>(rest)?;
+                let named = object.crs;
+                (features_of(object)?, named, others)
             }
-            "Topology" => bail!(unsupported("it is TopoJSON, and not GeoJSON")),
-            "" if object.features.is_some() => {
-                bail!(unsupported("it is the JSON of ArcGIS, and not GeoJSON"));
+            b'[' => {
+                let (items, others) = first(rest)?;
+                (Some(items), None, others)
             }
-            _ => found.push(value),
+            _ => (None, None, first::<IgnoredAny>(rest)?.1),
+        };
+        match features {
+            Some(features) => {
+                all.extend(features.into_iter().map(|feature| (feature.get(), named)));
+                crs = crs.or(named);
+            }
+            None => all.push((&rest[..rest.len() - others.len()], None)),
         }
+        rest = next_object(others);
     }
-    Ok((found, crs))
+    Ok(Items { all, crs })
 }
 
-/// The CRS in the member that GeoJSON had for it until 2016, and that programs still use.
-fn name_of(crs: &RawValue) -> Option<String> {
-    let crs: Value = serde_json::from_str(crs.get()).ok()?;
-    let properties = &crs["properties"];
-    match &properties["code"] {
-        Value::Number(code) => Some(format!("EPSG:{code}")),
-        _ => properties["name"].as_str().map(str::to_owned),
+/// The features of a collection. `None` for another object, which is a zone itself.
+fn features_of(object: Object<'_>) -> Result<Option<Vec<&RawValue>>> {
+    match &*object.kind {
+        "FeatureCollection" => {
+            let features = object.features.context("the collection has no features")?;
+            Ok(Some(features))
+        }
+        "Topology" => bail!(unsupported("it is TopoJSON, and not GeoJSON")),
+        "" if object.features.is_some() => {
+            bail!(unsupported("it is the JSON of ArcGIS, and not GeoJSON"));
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The CRS in the member that GeoJSON had for it until 2016, and that programs still write. If it is
+/// not known, the error is what the member says.
+fn name_of(crs: &RawValue) -> Result<String, String> {
+    let read: Value = serde_json::from_str(crs.get()).unwrap_or_default();
+    let about = &read["properties"];
+    let name = [&read, &about["name"], &about["urn"]].map(Value::as_str);
+    if let Some(name) = name.into_iter().flatten().find(|name| !name.is_empty()) {
+        return Ok(name.to_owned());
+    }
+    let kind = read["type"].as_str().unwrap_or_default();
+    match &about["code"] {
+        Value::Number(code) if kind.eq_ignore_ascii_case("EPSG") => Ok(format!("EPSG:{code}")),
+        Value::String(code) if kind.eq_ignore_ascii_case("EPSG") => Ok(format!("EPSG:{code}")),
+        _ => Err(crs.get().chars().take(100).collect()),
+    }
+}
+
+/// What a geometry says about its CRS. PostGIS writes it there.
+fn crs_of(geometry: &RawValue) -> Option<&RawValue> {
+    // Most say nothing, and need not be parsed to know that.
+    let says_it = geometry.get().contains("\"crs\"");
+    let read = || serde_json::from_str::<Object<'_>>(geometry.get()).ok()?.crs;
+    says_it.then(read).flatten()
+}
+
+/// Zones, and what is said about their CRS. Of those that follow each other and say the same, only
+/// the first.
+#[derive(Default)]
+struct NamedCrs<'a>(Vec<(usize, Option<&'a RawValue>)>);
+
+impl<'a> NamedCrs<'a> {
+    fn add(&mut self, zone: usize, crs: Option<&'a RawValue>) {
+        let text = |crs: Option<&'a RawValue>| crs.map(RawValue::get);
+        let is_known = self.0.last().is_some_and(|last| text(last.1) == text(crs));
+        if !is_known {
+            self.0.push((zone, crs));
+        }
+    }
+
+    /// What is said about all zones, which others have looked at in parts. Fails if that is not the
+    /// same CRS.
+    fn common(parts: Vec<Self>) -> Result<Option<Option<&'a RawValue>>> {
+        let mut all = Self::default();
+        for (zone, crs) in parts.into_iter().flat_map(|part| part.0) {
+            all.add(zone, crs);
+        }
+        let name = |crs: Option<&RawValue>| match crs.map(name_of) {
+            None => LONGITUDE_LATITUDE.to_owned(),
+            Some(name) => name.unwrap_or_else(|text| text),
+        };
+        let mut all = all.0.into_iter();
+        let Some((first, crs)) = all.next() else {
+            return Ok(None);
+        };
+        for (zone, other) in all {
+            let says = |crs: Option<&RawValue>| match crs {
+                None => "names no CRS".to_owned(),
+                Some(_) => format!("is in {}", title(&name(crs))),
+            };
+            ensure!(
+                is_same(&name(crs), &name(other)).unwrap_or(false),
+                refusal(format!(
+                    "zone {first} {}, but zone {zone} {}",
+                    says(crs),
+                    says(other)
+                ))
+            );
+        }
+        Ok(Some(crs))
     }
 }
 
@@ -196,41 +294,52 @@ pub(super) fn read(
     cancel: &AtomicBool,
 ) -> Result<Features> {
     let changed;
-    let (texts, crs) = match split(text) {
+    let items = match split(text, cancel) {
         Ok(found) => found,
         Err(error) if error.is::<Unsupported>() => return Err(error),
         Err(error) => {
-            changed = without_nan(text);
-            split(changed.as_deref().ok_or(error)?)?
+            check_cancel(cancel)?;
+            changed = without_nan(text, cancel)?;
+            split(changed.as_deref().ok_or(error)?, cancel)?
         }
     };
     let parse = |i: usize| {
-        let some = texts.iter().skip(i * PIECE).take(PIECE);
-        let some = some.map(|text| {
-            if !text.get().starts_with('{') {
-                let geometry = unless_null(text);
-                return Ok(Feature {
-                    geometry,
-                    properties: None,
-                });
-            }
-            let object: Object<'_> = serde_json::from_str(text.get())?;
+        let mut crs = NamedCrs::default();
+        let some = items.all.iter().enumerate().skip(i * PIECE).take(PIECE);
+        let some = some.map(|(zone, &(text, of_collection))| {
+            let object = match text.starts_with('{') {
+                true => serde_json::from_str::<Object<'_>>(text)?,
+                false => Object::default(),
+            };
             let is_feature = object.kind == "Feature" || object.geometry.is_some();
-            Ok(match is_feature {
-                true => Feature {
-                    geometry: object.geometry,
-                    properties: object.properties,
-                },
-                false => Feature {
-                    geometry: Some(text),
-                    properties: None,
-                },
+            let geometry = match is_feature {
+                true => object.geometry,
+                false => unless_null(serde_json::from_str(text)?),
+            };
+            if let Some(geometry) = geometry {
+                let own = crs_of(geometry).or(object.crs);
+                crs.add(zone, own.or(of_collection));
+            }
+            Ok(Feature {
+                geometry,
+                properties: object.properties.filter(|_| is_feature),
             })
         });
-        some.collect::<Result<Vec<_>>>()
+        let some = some.collect::<Result<Vec<_>>>()?;
+        Ok((some, crs))
     };
-    let count = texts.len().div_ceil(PIECE);
-    let features = parallel::map_indexed(threads, count, cancel, parse)?.concat();
+    let count = items.all.len().div_ceil(PIECE);
+    let parts = parallel::map_indexed(threads, count, cancel, parse)?;
+    let (features, crs): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+    let features = features.concat();
+    let crs = NamedCrs::common(crs)?.unwrap_or(items.crs);
+    let (crs, warning) = match crs.map(name_of).transpose() {
+        Ok(crs) => (crs, None),
+        Err(text) => {
+            let warning = format!("the zones name a CRS that is not known: {text}");
+            (None, Some(warning))
+        }
+    };
 
     let names = (wanted.include).names(|| all_names(&features, threads, cancel))?;
     let places: HashMap<&str, usize> = names.iter().map(|name| &name[..]).zip(0..).collect();
@@ -270,7 +379,8 @@ pub(super) fn read(
     }
     Ok(Features {
         crs,
-        implied_crs: Some(LONGITUDE_LATITUDE),
+        implied_crs: warning.is_none().then_some(LONGITUDE_LATITUDE),
+        warnings: warning.into_iter().collect(),
         ..Features::from_parts(names, parts)
     })
 }

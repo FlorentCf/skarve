@@ -72,7 +72,7 @@ pub(super) struct Survey {
     pub found: Vec<Found>,
     /// For every group of [`ZONES_PER_CHECK`] zones those that were changed.
     changed: Vec<Shapes>,
-    pub invalid: usize,
+    /// What is wrong with the first zones that are not valid.
     pub faults: Vec<(usize, String)>,
 }
 
@@ -87,6 +87,13 @@ impl Survey {
     pub fn empty(&self) -> usize {
         let found = self.found.iter();
         found.filter(|zone| zone.state == Placed::Empty).count()
+    }
+
+    /// The zones that are not valid.
+    pub fn invalid(&self) -> impl Iterator<Item = usize> {
+        let found = (self.first..).zip(&self.found);
+        let found = found.filter(|(_, zone)| zone.state == Placed::Invalid);
+        found.map(|(index, _)| index)
     }
 }
 
@@ -313,24 +320,22 @@ impl Engine<'_> {
             first,
             found: Vec::with_capacity(count),
             changed: Vec::with_capacity(groups.len()),
-            invalid: 0,
             faults: Vec::new(),
         };
         for (found, changed, faults) in groups {
             survey.found.extend(found);
             survey.changed.push(changed);
-            survey.invalid += faults.len();
             survey.faults.extend(faults);
             survey.faults.truncate(NAMED_FAULTS);
         }
-        if survey.invalid > 0 && self.query.invalid != Invalid::Null {
+        if !survey.faults.is_empty() && self.query.invalid != Invalid::Null {
             bail!("{}", self.explain(&survey));
         }
         Ok(survey)
     }
 
     fn explain(&self, survey: &Survey) -> String {
-        let count = survey.invalid;
+        let count = survey.invalid().count();
         let mut text = match count {
             1 => "1 zone is not valid".to_owned(),
             _ => format!("{count} zones are not valid"),

@@ -158,6 +158,10 @@ Zones without a CRS, such as a list of WKB, are taken to be in the CRS of the ra
 unless you pass `crs`. A raster without a CRS is taken to be in the CRS of the zones,
 with a warning, unless you pass `raster_crs`.
 
+A GeoJSON file has longitudes and latitudes (EPSG:4326), as the standard says, or it names another CRS
+in a member `crs`: GDAL writes that once for all zones, and PostGIS into each geometry. Pass `crs` for a
+file that has other coordinates and does not say so.
+
 ## Statistics
 
 A pixel that lies partly in a zone counts with its covered part, from 0 to 1.

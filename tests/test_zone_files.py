@@ -2,6 +2,7 @@
 
 import json
 import sys
+import warnings
 
 import geopandas as gpd
 import numpy as np
@@ -138,6 +139,60 @@ def test_the_crs_of_a_file(tmp_path):
     path = write(path, collection())
     assert "crs" not in measure(path, output="geojson")
     assert measure(path, crs="EPSG:3035", output="geojson")["crs"]["properties"]["name"] == "urn:ogc:def:crs:EPSG::3035"
+
+
+@pytest.mark.parametrize("has_pyproj", [True, False])
+def test_zones_can_name_their_crs(tmp_path, monkeypatch, has_pyproj):
+    if not has_pyproj:
+        hide(monkeypatch, "pyproj")
+
+    def named(name):
+        return {"type": "name", "properties": {"name": name}}
+
+    def zones(*all_crs, **more):
+        # As PostGIS writes them.
+        features = [{"type": "Feature", "geometry": {**square(1, 1), "crs": crs}} for crs in all_crs]
+        return {"type": "FeatureCollection", "features": features, **more}
+
+    def crs_of(content, **options):
+        """What both a file and its content lead to."""
+        found = []
+        for given in (write(tmp_path / "zones.geojson", content), content):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                crs = measure(given, output="geojson", raster_crs="EPSG:32631", **options)["crs"]
+            found.append((crs["properties"]["name"], [str(warning.message) for warning in caught]))
+        assert found[0] == found[1]
+        return found[0]
+
+    code, urn = named("EPSG:32631"), named("urn:ogc:def:crs:EPSG::32631")
+    utm = "urn:ogc:def:crs:EPSG::32631", []
+    assert crs_of(zones(code, urn, code)) == utm
+    assert crs_of(zones(None, urn, crs=code)) == utm
+    assert crs_of(zones(crs={"type": "EPSG", "properties": {"code": "32631"}})) == utm
+    assert crs_of(zones(crs={"type": "OGC", "properties": {"urn": "urn:ogc:def:crs:EPSG::32631"}})) == utm
+    # Geometries know more about themselves than their collection does.
+    assert crs_of(zones(urn, code, crs=named("EPSG:4326"))) == utm
+    # Zones without a CRS have that of the raster.
+    link = {"type": "link", "properties": {"href": "there"}}
+    warning = "the zones name a CRS that is not known: " + json.dumps(link)
+    assert crs_of(zones(None, crs=link)) == (utm[0], [warning])
+    assert crs_of(zones(None, crs=link), crs="EPSG:32631") == (utm[0], [warning])
+
+    for content, message in [
+        (zones(code, code, named("EPSG:32632")), "zone 0 is in EPSG:32631, but zone 2 is in EPSG:32632"),
+        (zones(code, None), "zone 0 is in EPSG:32631, but zone 1 names no CRS"),
+        (zones(None, code), "zone 0 names no CRS, but zone 1 is in EPSG:32631"),
+    ]:
+        for given in (write(tmp_path / "zones.geojson", content), content):
+            with pytest.raises(ValueError, match=f"{message}$"):
+                measure(given)
+    # GDAL writes this for longitudes and latitudes.
+    crs84 = zones(None, crs=named("urn:ogc:def:crs:OGC:1.3:CRS84"))
+    for given in (write(tmp_path / "zones.geojson", crs84), crs84):
+        assert measure(given, crs="EPSG:4326") == measure(zones(None))
+        with pytest.raises(ValueError, match="and not in EPSG:32631"):
+            measure(given, crs="EPSG:32631")
 
 
 def test_geojson_needs_no_other_package(tmp_path, monkeypatch):

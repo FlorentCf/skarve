@@ -38,6 +38,10 @@ fn features(text: &str, include: &Include) -> Result<Features> {
     Ok(found)
 }
 
+fn features_of(text: &str) -> Result<Features> {
+    features(text, &Include::Nothing)
+}
+
 fn square(x: f64) -> Value {
     json!({"type": "Polygon", "coordinates": [[[x, 0], [x + 1., 0], [x + 1., 1], [x, 1], [x, 0]]]})
 }
@@ -349,21 +353,110 @@ fn nan_in_geojson_is_a_missing_value() {
 #[test]
 fn geojson_can_name_its_crs() {
     let read = |crs: Value| {
-        let text = json!({"type": "FeatureCollection", "crs": crs, "features": []});
-        let found = features(&text.to_string(), &Include::Nothing).unwrap();
-        assert_eq!(found.implied_crs, Some(LONGITUDE_LATITUDE));
-        found.crs
+        let mut both = [json!([]), json!([square(0.), null])].map(|features| {
+            let text = json!({"type": "FeatureCollection", "crs": crs, "features": features});
+            let found = features_of(&text.to_string()).unwrap();
+            let is_known = found.crs.is_some() || crs.is_null();
+            let implied = is_known.then_some(LONGITUDE_LATITUDE);
+            assert_eq!(found.implied_crs, implied);
+            assert_eq!(found.warnings.is_empty(), is_known);
+            found.crs
+        });
+        assert_eq!(both[0], both[1]);
+        both[0].take()
     };
     let named = |name: &str| json!({"type": "name", "properties": {"name": name}});
     let name = "urn:ogc:def:crs:EPSG::32631";
     assert_eq!(read(named(name)).as_deref(), Some(name));
-    let coded = json!({"type": "EPSG", "properties": {"code": 32631}});
-    assert_eq!(read(coded).as_deref(), Some("EPSG:32631"));
+    assert_eq!(read(json!("EPSG:32631")).as_deref(), Some("EPSG:32631"));
+    let old = json!({"type": "OGC", "properties": {"urn": name}});
+    assert_eq!(read(old).as_deref(), Some(name));
+    for (kind, code, expected) in [
+        ("EPSG", json!(32631), "EPSG:32631"),
+        ("epsg", json!("32631"), "EPSG:32631"),
+    ] {
+        let coded = json!({"type": kind, "properties": {"code": code}});
+        assert_eq!(read(coded).as_deref(), Some(expected));
+    }
     assert_eq!(read(Value::Null), None);
-    assert_eq!(
-        read(json!({"type": "link", "properties": {"href": "there"}})),
-        None
+    for unknown in [
+        json!({"type": "link", "properties": {"href": "there"}}),
+        json!({"type": "ESRI", "properties": {"code": 54009}}),
+        named(""),
+        json!({}),
+    ] {
+        assert_eq!(read(unknown), None);
+    }
+}
+
+#[test]
+fn all_zones_of_a_file_need_the_same_crs() {
+    let named = |code: u32| {
+        let name = format!("EPSG:{code}");
+        json!({"type": "name", "properties": {"name": name}})
+    };
+    // As PostGIS writes it, unless it is EPSG:4326.
+    let geometry = |x: f64, code: Option<u32>| {
+        let mut zone = square(x);
+        if let Some(code) = code {
+            zone["crs"] = named(code);
+        }
+        zone
+    };
+    let feature = |geometry: Value| json!({"type": "Feature", "geometry": geometry});
+    let collection = |code: Option<u32>, zones: Vec<Value>| {
+        let mut all = json!({"type": "FeatureCollection", "features": zones});
+        if let Some(code) = code {
+            all["crs"] = named(code);
+        }
+        all
+    };
+    let read = |all: &[Value]| {
+        let lines: Vec<String> = all.iter().map(Value::to_string).collect();
+        features_of(&lines.join("\n")).map(|found| found.crs)
+    };
+    let zones = |codes: &[Option<u32>]| -> Vec<Value> {
+        let zones = codes.iter().enumerate();
+        zones.map(|(i, code)| geometry(i as f64, *code)).collect()
+    };
+    let utm = Some("EPSG:32631".to_owned());
+    let same = zones(&[Some(32631); 3]);
+    assert_eq!(read(&same).unwrap(), utm);
+    let features: Vec<Value> = same.iter().cloned().map(feature).collect();
+    assert_eq!(read(&features).unwrap(), utm);
+    assert_eq!(read(&[collection(None, features.clone())]).unwrap(), utm);
+    assert_eq!(read(&[Value::from(same)]).unwrap(), utm);
+    // Zones without outlines are nowhere.
+    let missing = vec![Value::Null, feature(Value::Null), features[0].clone()];
+    assert_eq!(read(&missing).unwrap(), utm);
+    // What a geometry says about itself counts more than what others say about it.
+    let whole = collection(Some(4326), features.clone());
+    assert_eq!(read(&[whole]).unwrap(), utm);
+    let mut own = feature(geometry(0., None));
+    own["crs"] = named(32631);
+    assert_eq!(read(&[collection(Some(32632), vec![own])]).unwrap(), utm);
+    // Those that say nothing have the CRS of their collection.
+    let some = collection(Some(32631), zones(&[None, Some(32631)]));
+    assert_eq!(read(&[some.clone()]).unwrap(), utm);
+
+    let error = |all: &[Value]| read(all).unwrap_err().to_string();
+    let expected = "zone 0 is in EPSG:32631, but zone 1 is in EPSG:32632";
+    assert_eq!(error(&zones(&[Some(32631), Some(32632)])), expected);
+    let other = collection(Some(32632), zones(&[None]));
+    let expected = "zone 0 is in EPSG:32631, but zone 2 is in EPSG:32632";
+    assert_eq!(error(&[some, other]), expected);
+    // The standard says which one is meant without a name.
+    let expected = "zone 0 is in EPSG:32631, but zone 2 names no CRS";
+    assert_eq!(error(&zones(&[Some(32631), Some(32631), None])), expected);
+    assert_eq!(read(&zones(&[None, Some(4326)])).unwrap(), None);
+    // They can be far from each other.
+    let mut many = vec![Some(32631); 3 * PIECE];
+    many[2 * PIECE + 5] = Some(4326);
+    let expected = format!(
+        "zone 0 is in EPSG:32631, but zone {} is in EPSG:4326",
+        2 * PIECE + 5
     );
+    assert_eq!(error(&zones(&many)), expected);
 }
 
 #[test]
@@ -418,6 +511,10 @@ fn files_are_known_by_their_names() {
         let other = error(name, b"nothing", &Include::Nothing);
         assert!(other.contains("cannot read zones from"), "{other}");
         assert!(other.ends_with(message), "{other}");
+    }
+    for name in ["c.wkb", "c.geojson"] {
+        let other = error(name, b"", &Include::Nothing);
+        assert!(other.ends_with("there is nothing in it"), "{other}");
     }
     let other = error("b.gml", b"nothing", &Include::Nothing);
     assert!(other.contains("cannot read zones from"), "{other}");
@@ -584,6 +681,26 @@ fn wkb_becomes_geojson_with_exactly_the_same_numbers() {
         );
         assert_eq!(to_geojson(&all).unwrap(), expected);
         assert!(serde_json::from_str::<Value>(&expected).is_ok());
+
+        // In a list, GeoJSON has no form for points without a place.
+        let nowhere = wkb(1, is_little, &|out| points(out, &[f64::NAN; 2]));
+        let place = wkb(1, is_little, &|out| points(out, &[1., 2.]));
+        let expected = r#"{"type":"Point","coordinates":[]}"#;
+        assert_eq!(to_geojson(&nowhere).unwrap(), expected);
+        for (members, expected) in [
+            (vec![&nowhere], "[]"),
+            (
+                vec![&nowhere, &place, &nowhere, &place, &nowhere],
+                "[[1,2],[1,2]]",
+            ),
+        ] {
+            let some = wkb(4, is_little, &|out| {
+                number(out, members.len() as u32);
+                members.iter().for_each(|bytes| member(out, bytes));
+            });
+            let expected = format!(r#"{{"type":"MultiPoint","coordinates":{expected}}}"#);
+            assert_eq!(to_geojson(&some).unwrap(), expected);
+        }
 
         // Damage never leads to a crash or to other shapes.
         for end in 0..all.len() {

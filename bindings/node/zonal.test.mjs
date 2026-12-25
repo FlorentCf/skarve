@@ -419,6 +419,28 @@ withFixture('zones can have many forms', async fx => {
     assert.deepEqual(await sums({ ...fx.zonesFc, crs: named }, { crs: undefined }), expected);
     await assert.rejects(sums({ ...fx.zonesFc, crs: named }, { crs: 'EPSG:4326' }), /and not in EPSG:4326/);
   }
+  // PostGIS writes it into each geometry.
+  const named = name => ({ type: 'name', properties: { name } });
+  const zones = (...all) => ({
+    type: 'FeatureCollection',
+    features: all.map((crs, i) => ({ type: 'Feature', geometry: { ...outlines[i], ...(crs && { crs: named(crs) }) } })),
+  });
+  const [utm, other] = ['urn:ogc:def:crs:EPSG::32631', 'EPSG:32632'];
+  const file = content => {
+    fs.writeFileSync(fx.at('named.geojson'), JSON.stringify(content));
+    return fx.at('named.geojson');
+  };
+  for (const kind of [content => content, file]) {
+    assert.deepEqual(await sums(kind(zones(utm, CRS)), { crs: undefined }), expected.slice(0, 2));
+    assert.deepEqual(await sums(kind({ ...zones(utm, CRS), crs: named(other) })), expected.slice(0, 2));
+    assert.deepEqual(await sums(kind({ ...zones(null, CRS), crs: CRS })), expected.slice(0, 2));
+    await assert.rejects(sums(kind(zones(CRS, null))), /zone 0 is in EPSG:32631, but zone 1 names no CRS$/);
+    await assert.rejects(sums(kind(zones(CRS, other))), /zone 0 is in EPSG:32631, but zone 1 is in EPSG:32632$/);
+    await assert.rejects(sums(kind(zones(utm)), { crs: 'EPSG:4326' }), /and not in EPSG:4326/);
+    const link = { type: 'link', properties: { href: 'there' } };
+    assert.deepEqual(await sums(kind({ ...zones(null), crs: link }), { crs: undefined }), expected.slice(0, 1));
+    assert.deepEqual(fx.warnings.splice(0), [`the zones name a CRS that is not known: ${JSON.stringify(link)}`]);
+  }
   // The engine explains what is wrong.
   await assert.rejects(sums([{ type: 'Point', coordinates: [1, 2] }]), /a Point has no area/);
   await assert.rejects(sums([{ type: 'Polygon', coordinates: [[[0, 0], [1, 'x'], [1, 1], [0, 0]]] }]), /nonfinite coordinate/);

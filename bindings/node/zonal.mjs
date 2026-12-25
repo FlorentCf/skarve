@@ -25,8 +25,13 @@ const isSpecification = value => isObject(value) && ('location' in value || 'loc
 const isInMemory = value => isObject(value) && Array.isArray(value.bands) && isObject(value.bands[0]);
 const isList = value => isObject(value) && typeof value[Symbol.iterator] === 'function';
 const textOf = value => JSON.stringify(value) ?? String(value);
-/** The CRS that a GeoJSON object names, by a code in old files. */
-const namedCrs = ({ crs }) => crs?.properties?.name ?? (crs?.properties?.code ? `EPSG:${crs.properties.code}` : null);
+/** The CRS in the member that GeoJSON had for it until 2016, and that programs still write. `null` if it is not
+ * known. */
+function nameOfCrs(crs) {
+  const { type, properties } = crs ?? {};
+  const name = [crs, properties?.name, properties?.urn].find(value => value && typeof value === 'string');
+  return name ?? (/^epsg$/i.test(type) && properties?.code ? `EPSG:${properties.code}` : null);
+}
 
 /** Whether something can only be a raster, and not zones. */
 function isRaster(value) {
@@ -82,10 +87,36 @@ async function readFile(engine, path, include, { layer, withOutlines, threads, s
   }
 }
 
+/** The CRS that GeoJSON names for all zones, or for each of them, as PostGIS writes it. */
+async function findCrs(engine, features, ofAll, signal) {
+  // What is said about it, and the first zone for which that is so.
+  const found = new Map();
+  for (const [i, { geometry, crs }] of features.entries()) {
+    if (!isObject(geometry) || geometry instanceof Uint8Array) continue;
+    const text = JSON.stringify(geometry.crs ?? crs ?? ofAll ?? null);
+    if (!found.has(text)) found.set(text, i);
+  }
+  const said = Array.from(found, ([text, zone]) => {
+    const crs = JSON.parse(text);
+    return { zone, crs, name: crs ? nameOfCrs(crs) ?? text.slice(0, 100) : LONGITUDE_LATITUDE };
+  });
+  const [first, ...others] = said;
+  for (const other of others) {
+    const compare = { op: 'compare_crs', from: first.name, to: other.name };
+    const { same } = await engine.request(compare, { signal }).catch(() => ({ same: false }));
+    const says = ({ zone, crs, name }) => `zone ${zone} ${crs ? `is in ${name}` : 'names no CRS'}`;
+    if (!same) throw new RangeError(`${says(first)}, but ${says(other)}`);
+  }
+  const crs = first ? first.crs : ofAll;
+  const name = nameOfCrs(crs);
+  const warnings = crs && !name ? [`the zones name a CRS that is not known: ${JSON.stringify(crs).slice(0, 100)}`] : [];
+  return { crs: name, saysItsCrs: name !== null, warnings };
+}
+
 /** The same for zones in memory. */
-function readZones(zones, include) {
+async function readZones(engine, zones, include, signal) {
   if (!isObject(zones)) throw new TypeError('zones are the path of a file, GeoJSON, WKB, or a list of zones');
-  const crs = namedCrs(zones);
+  const { crs: ofAll } = zones;
   if (zones.type === 'FeatureCollection') zones = zones.features;
   else if (zones instanceof Uint8Array || !isList(zones)) zones = [zones];
   const features = Array.from(zones, zone => (isObject(zone) && 'geometry' in zone ? zone : { geometry: zone ?? null }));
@@ -100,7 +131,7 @@ function readZones(zones, include) {
     columns[name] = features.map(feature => feature.properties?.[name] ?? null);
   }
   const outlines = features.map(feature => feature.geometry);
-  return { outlines, outlineAt: i => outlines[i], crs, saysItsCrs: crs !== null, columns, warnings: [] };
+  return { outlines, outlineAt: i => outlines[i], columns, ...await findCrs(engine, features, ofAll, signal) };
 }
 
 /** The rasters of a call with their names, if they have any, and whether there can be several. */
@@ -391,7 +422,7 @@ export async function zonalStats(engine, zones, raster, stats, options) {
   }
   const found = isPath(zones)
     ? await readFile(engine, pathOf(zones), wanted, { layer, withOutlines: isGeojson, threads, signal })
-    : readZones(zones, wanted);
+    : await readZones(engine, zones, wanted, signal);
   if (isGeojson && found.outlines?.some(zone => zone instanceof Uint8Array)) {
     throw new TypeError('for GeoJSON as output, the zones have to be GeoJSON, too, and not WKB');
   }

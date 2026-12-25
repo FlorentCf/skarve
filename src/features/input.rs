@@ -1,6 +1,6 @@
 //! Files with zones: on this computer, from a server, or packed in a ZIP file.
-use super::{download, unless_missing, zip::Archive};
-use crate::io::read_exact_at;
+use super::{READ_AT_ONCE, check_size, download, unless_missing, zip::Archive};
+use crate::{io::read_exact_at, model::check_cancel};
 use anyhow::{Context, Result, ensure};
 use std::{
     borrow::Cow,
@@ -57,11 +57,20 @@ impl Input {
         })
     }
 
-    pub fn into_bytes(self) -> Result<Vec<u8>> {
-        match self {
-            Self::File { bytes, .. } => Ok(self.read(0, usize::try_from(bytes)?)?.into_owned()),
-            Self::Bytes(bytes) => Ok(bytes),
+    pub fn into_bytes(self, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        let (file, count) = match self {
+            Self::File { file, bytes, .. } => (file, bytes),
+            Self::Bytes(bytes) => return Ok(bytes),
+        };
+        check_size(count)?;
+        let mut bytes = vec![0; usize::try_from(count)?];
+        let mut from = 0;
+        for part in bytes.chunks_mut(READ_AT_ONCE as usize) {
+            check_cancel(cancel)?;
+            read_exact_at(&file, from, part)?;
+            from += READ_AT_ONCE;
         }
+        Ok(bytes)
     }
 
     /// Fails if another program has changed the file since it was opened.

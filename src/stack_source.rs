@@ -23,7 +23,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ops::RangeInclusive,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(test)]
@@ -105,6 +108,11 @@ impl StackSource {
     ) -> Result<Self> {
         let grid = rasters.first().context("a stack needs a raster")?;
         let grid = grid.metadata().grid.clone();
+        let bands = rasters.iter().map(|raster| raster.metadata().bands.len());
+        ensure!(
+            (1..=MAX_BANDS).contains(&bands.sum()),
+            "a stack has 1 to {MAX_BANDS} bands"
+        );
         for (i, raster) in rasters.iter().enumerate() {
             check_cancel(cancel)?;
             ensure!(
@@ -153,10 +161,6 @@ impl StackSource {
                 takes_nodata: placed.takes_nodata,
             });
         }
-        ensure!(
-            (1..=MAX_BANDS).contains(&bands.len()),
-            "a stack has 1 to {MAX_BANDS} bands"
-        );
         for (i, band) in raw_bands.iter_mut().enumerate() {
             band.original_band_index = i;
         }
@@ -228,15 +232,19 @@ impl StackSource {
         &self.members[share.member].raster
     }
 
-    /// Do something with each raster. If they are on servers, do it with several at the same time.
+    /// Do something with each raster until it fails. If they are on servers, do it with several at
+    /// the same time.
     fn for_each(&self, work: impl Fn(&MosaicSource) -> Result<()> + Sync) -> Result<()> {
+        self.for_numbers(|i| work(&self.members[i].raster))
+    }
+
+    fn for_numbers(&self, work: impl Fn(usize) -> Result<()> + Sync) -> Result<()> {
+        let count = self.members.len();
         if self.requests < 2 {
-            return (self.members.iter()).try_for_each(|member| work(&member.raster));
+            return (0..count).try_for_each(work);
         }
         let never = AtomicBool::new(false);
-        at_once(&self.waiting, self.members.len(), &never, |i, _| {
-            work(&self.members[i].raster)
-        })?;
+        at_once(&self.waiting, count, &never, |i, _| work(i))?;
         Ok(())
     }
 
@@ -372,11 +380,34 @@ impl WindowSource for StackSource {
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        self.for_each(|raster| raster.begin_verified_query(renew))
+        let members = self.members.iter();
+        let have_begun: Vec<AtomicBool> = members.map(|_| AtomicBool::new(false)).collect();
+        let result = self.for_numbers(|i| {
+            self.members[i].raster.begin_verified_query(renew)?;
+            have_begun[i].store(true, Ordering::Release);
+            Ok(())
+        });
+        if result.is_err() {
+            // Otherwise no other query could begin when what went wrong has passed.
+            for (member, has_begun) in self.members.iter().zip(&have_begun) {
+                if has_begun.load(Ordering::Acquire) {
+                    let _ = member.raster.end_verified_query();
+                }
+            }
+        }
+        result
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        self.for_each(WindowSource::end_verified_query)
+        // The query ends for all rasters, also if one of them has changed.
+        let failure = OnceLock::new();
+        self.for_each(|raster| {
+            if let Err(error) = raster.end_verified_query() {
+                let _ = failure.set(error);
+            }
+            Ok(())
+        })?;
+        failure.into_inner().map_or(Ok(()), Err)
     }
 
     fn verify_window(

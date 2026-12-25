@@ -38,6 +38,15 @@ impl Log {
     pub fn take(&self) -> [usize; 2] {
         [&self.reads, &self.checks].map(|count| count.swap(0, Ordering::Relaxed))
     }
+
+    /// Whether checks of the file fail from now on.
+    pub fn change(&self, is_changed: bool) {
+        self.is_changed.store(is_changed, Ordering::Relaxed);
+    }
+
+    pub fn is_verified(&self) -> bool {
+        self.is_verified.load(Ordering::Relaxed)
+    }
 }
 
 pub(crate) struct Image {
@@ -1052,20 +1061,19 @@ fn a_verified_query_has_the_files_that_were_read() {
         mosaic.verify_immutable().unwrap();
         assert_eq!(checks(), [0, 2, 0]);
     }
-    logs[0].is_changed.store(true, Ordering::Relaxed);
+    logs[0].change(true);
     mosaic.end_verified_query().unwrap();
     assert_eq!(checks(), [0, 1, 0]);
 
     // If one file has changed, the query also ends for the others.
-    logs[0].is_changed.store(false, Ordering::Relaxed);
+    logs[0].change(false);
     mosaic.begin_verified_query(true).unwrap();
     (0..3).for_each(|x| drop(look_at(&mosaic, x).unwrap()));
-    logs[1].is_changed.store(true, Ordering::Relaxed);
+    logs[1].change(true);
     assert!(mosaic.end_verified_query().is_err());
-    let is_verified = |log: &Arc<Log>| log.is_verified.load(Ordering::Relaxed);
-    assert!(!logs.iter().any(is_verified));
+    assert!(!logs.iter().any(|log| log.is_verified()));
     assert!(mosaic.end_verified_query().is_err());
-    logs[1].is_changed.store(false, Ordering::Relaxed);
+    logs[1].change(false);
     mosaic.begin_verified_query(true).unwrap();
     (0..3).for_each(|x| drop(look_at(&mosaic, x).unwrap()));
     mosaic.end_verified_query().unwrap();

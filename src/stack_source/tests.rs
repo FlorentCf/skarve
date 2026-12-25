@@ -175,6 +175,50 @@ fn turned_rasters_can_be_stacked() {
 }
 
 #[test]
+fn a_verified_query_begins_and_ends_for_all_rasters() {
+    let images = [0; 3].map(|_| Image::new([0, 0, 8, 8], TILES));
+    let logs = images.each_ref().map(Image::log);
+    let stack = StackSource::new(boxed(images)).unwrap();
+    let are_verified = || logs.each_ref().map(|log| log.is_verified());
+    let read = || {
+        stack
+            .visit_native_tile(0, 0, &[0, 1, 2], BYTES, &LIVE, &mut |_: &[_]| Ok(()))
+            .unwrap()
+            .unwrap()
+    };
+    for changed in 0..3 {
+        // It ends for all, also if one of them has changed.
+        stack.begin_verified_query(true).unwrap();
+        read();
+        assert_eq!(are_verified(), [true; 3]);
+        logs[changed].change(true);
+        assert_eq!(
+            stack.end_verified_query().unwrap_err().to_string(),
+            "it has changed"
+        );
+        assert_eq!(are_verified(), [false; 3]);
+        logs[changed].change(false);
+        assert!(stack.end_verified_query().is_err());
+
+        // It begins for all or for none.
+        read();
+        logs[changed].change(true);
+        assert_eq!(
+            stack.begin_verified_query(true).unwrap_err().to_string(),
+            "it has changed"
+        );
+        logs[changed].change(false);
+        stack.begin_verified_query(true).unwrap();
+        // A second one does not end the first one.
+        assert!(stack.begin_verified_query(true).is_err());
+        read();
+        assert_eq!(are_verified(), [true; 3]);
+        stack.end_verified_query().unwrap();
+        assert_eq!(are_verified(), [false; 3]);
+    }
+}
+
+#[test]
 fn only_the_rasters_with_the_wanted_bands_are_read() {
     let images = [0; 3].map(|_| Image::with_bands([0, 0, 16, 8], TILES, 2));
     let logs = images.each_ref().map(Image::log);

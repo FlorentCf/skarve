@@ -10,11 +10,14 @@ use super::{Column, Invalid, Limits, NAMED_FAULTS, Query, Statistic, Weighting, 
 use crate::{
     alignment::{Fit, common_grid},
     projection::{is_same, title},
-    source::SharedSource,
+    source::{MAX_BANDS, SharedSource},
     stack_source::{Placed, StackSource},
 };
 use anyhow::{Context, Result, ensure};
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Most rasters that are measured together.
 const MOST_TOGETHER: usize = 1024;
@@ -86,8 +89,72 @@ pub(crate) struct Tables {
     pub empty: usize,
     /// Rasters that the weights do not touch.
     pub weightless: Vec<usize>,
+    /// Number of zones that are not valid for some of the rasters, and the reasons for the first.
     pub invalid: usize,
-    pub faults: Vec<(usize, String)>,
+    pub faults: Vec<Fault>,
+    /// The same number for the raster with the fewest of them.
+    pub least_invalid: usize,
+}
+
+/// Why a zone has no values.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Fault {
+    pub zone: usize,
+    /// The rasters for which it has none, or nothing if that is so for all of them.
+    pub rasters: Vec<usize>,
+    pub what: String,
+}
+
+/// The zones that are not valid for some rasters. In another CRS, this can be other ones.
+#[derive(Default)]
+pub(super) struct Refused {
+    zones: BTreeSet<usize>,
+    least: Option<usize>,
+    /// The rasters for which something is wrong with a zone.
+    faults: BTreeMap<(usize, String), BTreeSet<usize>>,
+}
+
+impl Refused {
+    /// Add those of some rasters, and what is wrong with the first of them.
+    pub fn add(
+        &mut self,
+        rasters: impl IntoIterator<Item = usize>,
+        zones: &[usize],
+        faults: Vec<(usize, String)>,
+    ) {
+        let rasters: BTreeSet<usize> = rasters.into_iter().collect();
+        self.zones.extend(zones);
+        let least = self.least.unwrap_or(zones.len());
+        self.least = Some(least.min(zones.len()));
+        for fault in faults {
+            self.faults.entry(fault).or_default().extend(&rasters);
+        }
+    }
+
+    /// Number of zones that are not valid for one of the rasters.
+    pub fn len(&self) -> usize {
+        self.zones.len()
+    }
+
+    /// Number of zones that are not valid for the raster with the fewest of them.
+    pub fn least(&self) -> usize {
+        self.least.unwrap_or(0)
+    }
+
+    /// What is wrong with the first zones, given the number of rasters.
+    pub fn faults(self, rasters: usize) -> Vec<Fault> {
+        // No raster can miss one of these, because all have named as many of their first ones.
+        let first = self.faults.into_iter().take(NAMED_FAULTS);
+        let fault = |((zone, what), names): (_, BTreeSet<usize>)| Fault {
+            zone,
+            rasters: match names.len() == rasters {
+                true => Vec::new(),
+                false => names.into_iter().collect(),
+            },
+            what,
+        };
+        first.map(fault).collect()
+    }
 }
 
 /// What there is to do for [`Queries`].
@@ -150,7 +217,9 @@ impl Queries<'_> {
             weightless: plan.weightless,
             invalid: 0,
             faults: Vec::new(),
+            least_invalid: 0,
         };
+        let mut refused = Refused::default();
         for part in &plan.parts {
             let statistics = part.statistics.iter().map(|&i| self.statistics[i]);
             let query = Query {
@@ -180,11 +249,11 @@ impl Queries<'_> {
                 all.touching[raster] = table.touching;
             }
             all.empty = table.empty;
-            if table.invalid > all.invalid {
-                (all.invalid, all.faults) = (table.invalid, table.faults);
-            }
+            let rasters = part.origins.iter().map(|&[raster, _]| raster);
+            refused.add(rasters, &table.invalid, table.faults);
         }
-        debug_assert!(all.faults.len() <= NAMED_FAULTS);
+        (all.invalid, all.least_invalid) = (refused.len(), refused.least());
+        all.faults = refused.faults(self.rasters.len());
         // The columns of classes keep their order.
         (all.columns).sort_by_key(|column| [column.raster, column.band, column.statistic]);
         Ok(all)
@@ -207,21 +276,26 @@ impl Queries<'_> {
     /// Divide the rasters into those that are measured together. They have exactly the same grid, so
     /// that the results for a raster do not depend on the others.
     fn groups(&self) -> Vec<Vec<usize>> {
-        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut groups: Vec<(Vec<usize>, usize)> = Vec::new();
         for (i, own) in self.rasters.iter().enumerate() {
-            let grid = &own.raster.metadata().grid;
-            let has_same = |group: &&mut Vec<usize>| {
-                group.len() < MOST_TOGETHER
-                    && self.rasters[group[0]].raster.metadata().grid == *grid
-            };
+            let own = own.raster.metadata();
             // A query has the same weights for all of its bands.
             let can_join = !matches!(self.weights, Weights::Own(_));
-            match groups.iter_mut().find(|group| can_join && has_same(group)) {
-                Some(group) => group.push(i),
-                None => groups.push(vec![i]),
+            let group = groups.iter_mut().find(|(group, bands)| {
+                can_join
+                    && group.len() < MOST_TOGETHER
+                    && bands + own.bands.len() <= MAX_BANDS
+                    && self.rasters[group[0]].raster.metadata().grid == own.grid
+            });
+            match group {
+                Some((group, bands)) => {
+                    group.push(i);
+                    *bands += own.bands.len();
+                }
+                None => groups.push((vec![i], own.bands.len())),
             }
         }
-        groups
+        groups.into_iter().map(|(group, _)| group).collect()
     }
 
     /// The queries for some rasters with the same grid.

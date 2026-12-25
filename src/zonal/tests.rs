@@ -684,7 +684,8 @@ fn an_invalid_zone_is_named_and_can_be_skipped_or_repaired() {
 
     query.invalid = Invalid::Null;
     let table = run(&query).unwrap();
-    assert_eq!((table.columns[0].values.len(), table.invalid), (6, 2));
+    assert_eq!(table.columns[0].values.len(), 6);
+    assert_eq!(table.invalid, [1, 5]);
     assert_eq!(table.faults[0].0, 1);
     let found = format!("{:?}", rows(&table));
     let expected = "[[4.0, 1.0, 52.5], [NaN, NaN, NaN], [0.0, NaN, NaN], [0.0, 0.0, NaN], \
@@ -701,7 +702,8 @@ fn an_invalid_zone_is_named_and_can_be_skipped_or_repaired() {
     let zones = zones[..5].to_vec();
     query.zones = &zones;
     let table = run(&query).unwrap();
-    assert_eq!((rows(&table)[1][0], table.invalid), (8., 0));
+    assert_eq!(rows(&table)[1][0], 8.);
+    assert!(table.invalid.is_empty());
 }
 
 #[test]

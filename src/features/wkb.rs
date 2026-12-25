@@ -33,7 +33,11 @@ fn write_geometry(reader: &mut WkbReader<'_>, depth: usize, out: &mut Vec<u8>) -
         write_list(count, out, |out| write_geometry(reader, depth + 1, out))?;
     } else {
         out.extend(b"\"coordinates\":");
+        let start = out.len();
         write_coordinates(reader, &header, out)?;
+        if out.len() == start {
+            out.extend(b"[]");
+        }
     }
     out.push(b'}');
     Ok(())
@@ -71,6 +75,7 @@ fn write_coordinates(
     }
 }
 
+/// Writes nothing for a point without a place, for which GeoJSON has no form in a list.
 fn write_position(reader: &mut WkbReader<'_>, header: &WkbHeader, out: &mut Vec<u8>) -> Result<()> {
     let mut point = [0.; 4];
     for value in &mut point[..header.dimensions] {
@@ -78,8 +83,7 @@ fn write_position(reader: &mut WkbReader<'_>, header: &WkbHeader, out: &mut Vec<
     }
     let [x, y, height, _] = point;
     if header.kind == 1 && x.is_nan() && y.is_nan() {
-        // This is how a point without a place is stored.
-        out.extend(b"[]");
+        // This is how it is stored.
         return Ok(());
     }
     ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
@@ -195,11 +199,17 @@ fn write_list(
     mut write: impl FnMut(&mut Vec<u8>) -> Result<()>,
 ) -> Result<()> {
     out.push(b'[');
-    for i in 0..count {
-        if i > 0 {
+    let start = out.len();
+    for _ in 0..count {
+        let end = out.len();
+        if end > start {
             out.push(b',');
         }
+        let item = out.len();
         write(out)?;
+        if out.len() == item {
+            out.truncate(end);
+        }
     }
     out.push(b']');
     Ok(())

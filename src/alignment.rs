@@ -16,8 +16,11 @@ const TOLERANCE: f64 = 1e-2;
 /// How far the corners of rasters can be apart that are measured as if they had the same grid, in
 /// pixels. The results stay the same.
 const NOISE: f64 = 1e-6;
-/// Most parts along a side of a pixel, if the pixels of both rasters have to be divided.
+/// Most parts along a side of a pixel, if the pixels of both rasters have to be divided. Those of
+/// one raster can have more.
 const MOST_PARTS: usize = 64;
+/// A raster cannot begin farther away than this, in pixels.
+const FARTHEST: f64 = 1e15;
 
 /// Where the pixels of a raster lie on a grid with pixels of the same size or smaller ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,10 +100,12 @@ pub(crate) fn common_grid(raster: &Grid, weights: &Grid) -> Result<Common> {
     let turn = TURN / raster.transform[1];
     let touches = |axis: usize, begin: f64| {
         let end = begin + count[axis] * ratio[axis];
-        begin.max(0.) + TOLERANCE < end.min(size[axis])
+        let tolerance = TOLERANCE * ratio[axis].min(1.);
+        begin.max(0.) + tolerance < end.min(size[axis])
     };
-    let is_turned = (row_end.1 - begin.1).abs() > TOLERANCE
-        || (column_end.0 - begin.0).abs() > TOLERANCE
+    // How far the rows end above or below where they begin, and the columns to the left or right.
+    let skew = [column_end.0 - begin.0, row_end.1 - begin.1].map(f64::abs);
+    let is_turned = skew.iter().any(|&skew| skew > TOLERANCE)
         || ratio.iter().any(|&ratio| ratio.is_nan() || ratio <= 0.);
     let columns = turns.iter().map(|&count| begin.0 + count * turn);
     let columns: Vec<f64> = columns.filter(|&begin| touches(0, begin)).collect();
@@ -113,6 +118,10 @@ pub(crate) fn common_grid(raster: &Grid, weights: &Grid) -> Result<Common> {
     let across = || divide(size[0], &columns, count[0], ratio[0]);
     let down = || divide(size[1], &[begin.1], count[1], ratio[1]);
     let found = (!is_turned).then(|| across().zip(down())).flatten();
+    let found = found.filter(|(across, down)| {
+        let parts = [across.parts, down.parts];
+        (0..2).all(|axis| skew[axis] * parts[axis] as f64 <= TOLERANCE)
+    });
     let Some((across, down)) = found else {
         let describe = |grid: &Grid| {
             let [x, across, a, y, b, down] = grid.transform;
@@ -154,9 +163,10 @@ struct Division {
 /// consist of whole parts. That has `count` pixels, which are `ratio` times as large, and begins at
 /// some places.
 fn divide(size: f64, begins: &[f64], count: f64, ratio: f64) -> Option<Division> {
-    let small = (1. / ratio).round();
+    // Pixels of one of the rasters have so many parts.
     let several = (1..=MOST_PARTS).map(|n| n as f64);
-    let mut candidates: Vec<f64> = several.clone().chain(several.map(|n| n * small)).collect();
+    let of_other = several.clone().map(|n| (n / ratio).round());
+    let mut candidates: Vec<f64> = several.chain(of_other).collect();
     candidates.retain(|&parts| parts >= 1. && parts * size <= 1e7);
     candidates.sort_by(f64::total_cmp);
     candidates.dedup();
@@ -170,10 +180,8 @@ fn divide(size: f64, begins: &[f64], count: f64, ratio: f64) -> Option<Division>
             let edges = edges.map(|edge| edge.clamp(0., count));
             let first = (parts * begin + edges[0] * drift).round();
             let off = |edge: f64| (parts * begin + edge * drift - first).abs();
-            edges
-                .into_iter()
-                .all(|edge| off(edge) <= TOLERANCE)
-                .then_some(first as i64)
+            let fits = first.abs() <= FARTHEST && edges.into_iter().all(|e| off(e) <= TOLERANCE);
+            fits.then_some(first as i64)
         };
         let firsts = begins.iter().map(first).collect::<Option<_>>()?;
         (factor >= 1.).then_some(Division {
@@ -257,6 +265,17 @@ mod tests {
         assert_eq!(
             found(&raster, &other),
             ([300, 100], vec![fit([1, 0], [3, 1])])
+        );
+        // Three times 30 of them are nine of the other ones, and the other way round.
+        let coarse = square([10, 10], 1000., 9000., 1000.);
+        let fine = square([500, 500], 1000., 9000., 30.);
+        assert_eq!(
+            found(&coarse, &fine),
+            ([100, 100], vec![fit([0, 0], [3, 3])])
+        );
+        assert_eq!(
+            found(&fine, &coarse),
+            ([3, 3], vec![fit([0, 0], [100, 100])])
         );
         // Larger in one direction and smaller in the other.
         let mut other = square([50, 5000], 1000., 9000., 20.);
@@ -371,5 +390,34 @@ mod tests {
             let other = square([100, 80], x, 9000., 10.);
             assert_eq!(found(&raster, &other), ([1, 1], Vec::new()));
         }
+        // It is turned by half a degree, which moves its last corners by most of a pixel.
+        let raster = square([100, 80], 0., 1e5, 1000.);
+        let (sin, cos) = 0.5f64.to_radians().sin_cos();
+        let transform = [5000., 10. * cos, 10. * sin, 9e4, 10. * sin, -10. * cos];
+        for size in [[100, 100], [100, 1], [1, 100]] {
+            let other = grid(size, transform, "EPSG:32632");
+            assert!(common_grid(&raster, &other).is_err());
+        }
+    }
+
+    #[test]
+    fn a_few_small_pixels_are_enough_to_touch() {
+        // A thousand of them are as wide as one pixel of the raster.
+        let raster = square([100, 80], 0., 8e4, 1000.);
+        for overlap in [1, 5, 12] {
+            let x = 1e5 - f64::from(overlap);
+            let weights = square([2000, 2000], x, 8e4, 1.);
+            let first = 100_000 - i64::from(overlap);
+            let expected = ([1000, 1000], vec![fit([first, 0], [1, 1])]);
+            assert_eq!(found(&raster, &weights), expected);
+            // The other way round.
+            let expected = ([1, 1], vec![fit([-first, 0], [1000, 1000])]);
+            assert_eq!(found(&weights, &raster), expected);
+        }
+        // It is smaller than a hundredth of a pixel.
+        let weights = square([3, 2], 5000., 7e4, 1.);
+        assert_eq!(found(&raster, &weights).1, [fit([5000, 10_000], [1, 1])]);
+        let weights = square([2000, 2000], 1e5, 8e4, 1.);
+        assert_eq!(found(&raster, &weights), ([1, 1], Vec::new()));
     }
 }

@@ -3,7 +3,7 @@
 //! GDAL does the calculations with PROJ, and `proj_native` does in builds without GDAL. What they
 //! do not know, the calling program may: the Python package asks pyproj. The coordinates always
 //! have x first, or longitude.
-use crate::longitudes::are_degrees;
+use crate::{longitudes::are_degrees, proj_native::authority_and_code};
 #[cfg(feature = "gdal")]
 use anyhow::Context;
 use anyhow::{Result, bail, ensure};
@@ -37,7 +37,11 @@ enum Way {
 impl Projection {
     /// `None` if both names mean the same CRS.
     pub fn new(from: &str, to: &str) -> Result<Option<Self>> {
-        if from == to {
+        let code = |crs| {
+            let (authority, code) = authority_and_code(crs)?;
+            Some((authority.to_ascii_uppercase(), code.to_ascii_uppercase()))
+        };
+        if from == to || code(from).is_some_and(|known| code(to) == Some(known)) {
             return Ok(None);
         }
         ensure!(
@@ -580,6 +584,20 @@ mod tests {
         ] {
             assert_eq!(title(crs), name);
         }
+    }
+
+    #[test]
+    fn names_with_the_same_code_mean_the_same_crs() {
+        for other in [
+            "epsg:3035",
+            "urn:ogc:def:crs:EPSG::3035",
+            "urn:ogc:def:crs:EPSG:9.9:3035",
+            "http://www.opengis.net/def/crs/EPSG/0/3035",
+        ] {
+            assert!(is_same("EPSG:3035", other).unwrap(), "{other}");
+        }
+        assert!(is_same("EPSG:4326", "urn:ogc:def:crs:OGC:1.3:CRS84").unwrap());
+        assert!(!is_same("EPSG:4326", "urn:ogc:def:crs:EPSG::32631").unwrap());
     }
 
     /// PROJ has a context for each thread, and forgets that the parts of some projections use it.

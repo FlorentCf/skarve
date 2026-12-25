@@ -136,7 +136,8 @@ pub(crate) struct Answer {
     pub columns: Vec<(String, Vec<f64>)>,
     /// Number of zones that touch the raster. If there are several, the one that most of them touch.
     pub touching: usize,
-    /// Number of zones without values because they are not valid, and the reasons for the first.
+    /// Number of zones that have no values, or none for some of the rasters, because they are not
+    /// valid, and the reasons for the first.
     pub invalid: usize,
     pub faults: Vec<(usize, String)>,
     /// What the caller should know about the result.
@@ -345,6 +346,19 @@ impl Prepared {
         }
     }
 
+    /// Some of the rasters in a message.
+    fn named(&self, some: &[usize]) -> String {
+        if !self.has_names {
+            return "the raster".into();
+        }
+        let names: Vec<String> = some.iter().map(|&i| self.rasters[i].name.clone()).collect();
+        let kind = match some {
+            [_] => "raster",
+            _ => "the rasters",
+        };
+        format!("{kind} {}", some_of(&names))
+    }
+
     fn run(self, request: &Request<'_>, zones: &dyn Zones, cancel: &AtomicBool) -> Result<Answer> {
         let queries = Queries {
             rasters: self.rasters.iter().map(Chosen::copy).collect(),
@@ -360,7 +374,13 @@ impl Prepared {
         };
         let plan = queries.plan().map_err(Refused)?;
         let tables = queries.measure(plan, LIMITS)?;
-        let warnings = warnings(&tables, &queries, self.has_names);
+        let named = |some: &[usize]| self.named(some);
+        let faults = tables.faults.iter().map(|fault| match &fault.rasters[..] {
+            [] => (fault.zone, fault.what.clone()),
+            some => (fault.zone, format!("{}: {}", named(some), fault.what)),
+        });
+        let faults: Vec<(usize, String)> = faults.collect();
+        let warnings = warnings(&tables, &faults, &queries, named);
         let names = tables
             .columns
             .iter()
@@ -373,7 +393,7 @@ impl Prepared {
             columns: names.into_iter().zip(values).collect(),
             touching: tables.touching.into_iter().max().unwrap_or(0),
             invalid: tables.invalid,
-            faults: tables.faults,
+            faults,
             warnings,
         })
     }
@@ -404,49 +424,42 @@ fn check_names(columns: &[String], included: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// What the caller should know about a result.
-fn warnings(tables: &Tables, queries: &Queries<'_>, has_names: bool) -> Vec<String> {
+/// What the caller should know about a result, given what is wrong with the first zones and a
+/// function for the names of rasters.
+fn warnings(
+    tables: &Tables,
+    faults: &[(usize, String)],
+    queries: &Queries<'_>,
+    named: impl Fn(&[usize]) -> String,
+) -> Vec<String> {
     let mut warnings = Vec::new();
     if tables.invalid > 0 {
-        let faults = tables
-            .faults
-            .iter()
-            .map(|(zone, fault)| format!("zone {zone}: {fault}"));
-        let mut faults: Vec<String> = faults.collect();
-        if tables.invalid > faults.len() {
-            faults.push(format!("and {} more", tables.invalid - faults.len()));
+        let what = match tables.invalid {
+            1 => "1 zone is not valid and has no values".into(),
+            n => format!("{n} zones are not valid and have no values"),
+        };
+        let rasters = match tables.least_invalid < tables.invalid {
+            true => " for some of the rasters",
+            false => "",
+        };
+        let texts = faults.iter();
+        let mut texts: Vec<String> = texts
+            .map(|(zone, fault)| format!("zone {zone}: {fault}"))
+            .collect();
+        let known: HashSet<usize> = faults.iter().map(|(zone, _)| *zone).collect();
+        if tables.invalid > known.len() {
+            texts.push(format!("and {} more", tables.invalid - known.len()));
         }
-        warnings.push(match tables.invalid {
-            1 => format!(
-                "1 zone is not valid and has no values; {}",
-                faults.join("; ")
-            ),
-            n => format!(
-                "{n} zones are not valid and have no values; {}",
-                faults.join("; ")
-            ),
-        });
+        warnings.push(format!("{what}{rasters}; {}", texts.join("; ")));
     }
-    if tables.zones == tables.invalid {
+    if tables.zones == tables.least_invalid {
         return warnings;
     }
-    if tables.zones == tables.empty + tables.invalid {
+    if tables.zones == tables.empty + tables.least_invalid {
         warnings.push("the zones have no outlines, so there is nothing to measure".into());
         return warnings;
     }
     let rasters = &queries.rasters;
-    let named = |some: &[usize]| {
-        if !has_names {
-            return "the raster".to_owned();
-        }
-        let names: Vec<String> = some.iter().map(|&i| rasters[i].name.clone()).collect();
-        let kind = if some.len() == 1 {
-            "raster"
-        } else {
-            "the rasters"
-        };
-        format!("{kind} {}", some_of(&names))
-    };
     let untouched = tables
         .touching
         .iter()

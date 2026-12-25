@@ -48,6 +48,8 @@ pub(crate) const LONGITUDE_LATITUDE: &str = "EPSG:4326";
 const PIECE: usize = 256;
 /// Bytes of a file that is read as a whole.
 const MAX_FILE_BYTES: u64 = 8 << 30;
+/// How many of them to read before looking whether to stop.
+const READ_AT_ONCE: u64 = 1 << 26;
 
 /// Which properties of the zones to put next to their statistics.
 #[derive(Clone, Debug, Default)]
@@ -427,7 +429,8 @@ fn read_as(
     cancel: &AtomicBool,
 ) -> Result<Features> {
     if wanted.path == "-" {
-        let bytes = read_whole(&mut io::stdin().lock())?;
+        let bytes = read_whole(io::stdin().lock(), MAX_FILE_BYTES, cancel)?;
+        check_size(bytes.len() as u64)?;
         return read_input("geojson", Input::Bytes(bytes), wanted, threads, cancel);
     }
     let path = path_of(wanted.path);
@@ -464,11 +467,9 @@ fn read_place(
                 "gz" => &inner.to_string_lossy().to_ascii_lowercase(),
                 _ => return read_input(suffix, input, wanted, threads, cancel),
             };
-            let packed = input.into_bytes()?;
+            let packed = input.into_bytes(cancel)?;
             let most = zip::FREE_BYTES.max(zip::MOST_GROWTH * packed.len() as u64);
-            let mut bytes = Vec::new();
-            let mut unpacked = MultiGzDecoder::new(&packed[..]).take(most + 1);
-            unpacked.read_to_end(&mut bytes)?;
+            let bytes = read_whole(MultiGzDecoder::new(&packed[..]), most, cancel)?;
             ensure!(
                 bytes.len() as u64 <= most,
                 "it has more than {most} bytes, which is too many for the {} that they are packed in",
@@ -497,7 +498,8 @@ fn read_input(
             check_layer(wanted.layer, &[])?;
             let names = wanted.include.names(|| Ok(Vec::new()))?;
             check_columns(&names, |_| false, Vec::new)?;
-            let bytes = input.into_bytes()?;
+            let bytes = input.into_bytes(cancel)?;
+            ensure!(!bytes.is_empty(), "there is nothing in it");
             let mut part = Part::new(0);
             let copy = |_, out: &mut Vec<u8>| Ok(out.extend(&bytes));
             part.outlines.push(|out| wanted.form.write(out, copy))?;
@@ -510,8 +512,7 @@ fn read_input(
         wanted.layer.is_none(),
         refusal("GeoJSON has no layers, so `layer` cannot choose one")
     );
-    check_size(input.len())?;
-    let text = String::from_utf8(input.into_bytes()?);
+    let text = String::from_utf8(input.into_bytes(cancel)?);
     let text = text.ok().context("it is not text in UTF-8")?;
     geojson::read(&text, wanted, threads, cancel)
 }
@@ -534,10 +535,16 @@ fn check_size(bytes: u64) -> Result<()> {
     Ok(())
 }
 
-fn read_whole(input: &mut dyn Read) -> Result<Vec<u8>> {
+/// Read everything there is. If that is more than `most` bytes, only some more than those.
+fn read_whole(mut input: impl Read, most: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    check_size(bytes.len() as u64)?;
+    while bytes.len() as u64 <= most {
+        check_cancel(cancel)?;
+        let mut part = (&mut input).take(READ_AT_ONCE);
+        if part.read_to_end(&mut bytes)? == 0 {
+            break;
+        }
+    }
     Ok(bytes)
 }
 

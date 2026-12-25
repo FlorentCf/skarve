@@ -2,7 +2,8 @@
 use super::*;
 use crate::{
     alignment::{Common, common_grid},
-    zonal::rasters::{Chosen, Queries, Tables, Weights},
+    source::MAX_BANDS,
+    zonal::rasters::{Chosen, Fault, Queries, Refused, Tables, Weights},
 };
 
 const UNWEIGHTED: &[&str] = &[
@@ -489,6 +490,112 @@ fn weights_in_the_rasters_themselves_and_areas_are_as_for_one_raster() {
             assert_eq!(places.len(), 9);
         }
     }
+}
+
+#[test]
+fn rasters_with_very_many_bands_can_have_the_same_grid() {
+    let cancel = AtomicBool::new(false);
+    let zones = vec![square(0., 0., 1.)];
+    let grid = plain([1, 1], [0., 1.], 1., |_| 1.).metadata.grid.clone();
+    let with_bands = |count: usize, value: f64| {
+        let source = Source::new(grid.clone(), &vec![RawScalarType::Float32; count], None);
+        // With their scale and offset, this is `value` in band 0, and one more in each other.
+        Arc::new(source.fill(|band, _| 2. * (value + band as f64 - 1.)))
+    };
+    let measure = |rasters: &[Arc<Source>], weights: Weights, statistics: &[&str]| {
+        let rasters = rasters.iter().map(|raster| chosen(raster, &[2])).collect();
+        let queries = queries(rasters, weights, &zones, statistics, &cancel);
+        let tables = queries.run().unwrap();
+        let first = numbers(&tables).into_iter().map(|values| values[0]);
+        first.collect::<Vec<f64>>()
+    };
+    // Together they have more than one stack can have.
+    let half = MAX_BANDS / 2 + 1;
+    let rasters = [1., 2., 3.].map(|value| with_bands(half, value));
+    assert_eq!(measure(&rasters, Weights::None, &["mean"]), [3., 4., 5.]);
+    // The weights are one more band.
+    let weights = || Weights::Other(with_bands(1, 7.), 0);
+    let both = ["mean", "weights"];
+    let found = measure(&rasters, weights(), &both);
+    assert_eq!(found, [3., 7., 4., 7., 5., 7.]);
+    let found = measure(&[with_bands(MAX_BANDS, 1.)], weights(), &both);
+    assert_eq!(found, [3., 7.]);
+}
+
+#[test]
+fn zones_can_be_valid_for_only_some_of_the_rasters() {
+    let fault = |zone, rasters: &[usize], what: &str| Fault {
+        zone,
+        rasters: rasters.into(),
+        what: what.into(),
+    };
+    let mut refused = Refused::default();
+    refused.add([0, 1], &[2, 7], vec![(2, "a".into()), (7, "b".into())]);
+    refused.add([2], &[5, 7], vec![(5, "a".into()), (7, "b".into())]);
+    // The same rasters, but other statistics.
+    refused.add([2], &[5, 7], vec![(5, "a".into()), (7, "b".into())]);
+    refused.add([3], &[7], vec![(7, "c".into())]);
+    assert_eq!(refused.len(), 3);
+    assert_eq!(refused.least(), 1);
+    let faults = refused.faults(4);
+    let expected = [
+        fault(2, &[0, 1], "a"),
+        fault(5, &[2], "a"),
+        fault(7, &[0, 1, 2], "b"),
+        fault(7, &[3], "c"),
+    ];
+    assert_eq!(faults, expected);
+    // All of them, and only the first faults.
+    let mut refused = Refused::default();
+    for raster in [0, 1] {
+        let zones: Vec<usize> = (raster..9).collect();
+        let faults = zones.iter().map(|&zone| (zone, "a".into())).take(5);
+        refused.add([raster], &zones, faults.collect());
+    }
+    assert_eq!((refused.len(), refused.least()), (9, 8));
+    let expected = [
+        fault(0, &[0], "a"),
+        fault(1, &[], "a"),
+        fault(2, &[], "a"),
+        fault(3, &[], "a"),
+        fault(4, &[], "a"),
+    ];
+    assert_eq!(refused.faults(2), expected);
+    assert_eq!(Refused::default().least(), 0);
+
+    // This one is beyond the globe, which only matters if it is moved to another CRS.
+    let cancel = AtomicBool::new(false);
+    let zones = vec![square(0., 0., 1.), square(2e7, 0., 1.)];
+    let mut rasters = [0; 3].map(|_| plain([4, 4], [0., 4.], 1., |_| 1.));
+    for (raster, crs) in rasters.iter_mut().zip([32631, 4326, 32631]) {
+        let raster = Arc::get_mut(raster).unwrap();
+        raster.metadata.grid.crs = format!("EPSG:{crs}");
+    }
+    let rasters = rasters.iter().map(|raster| chosen(raster, &[0]));
+    let mut queries = queries(
+        rasters.collect(),
+        Weights::None,
+        &zones,
+        &["count"],
+        &cancel,
+    );
+    queries.crs = Some("EPSG:32631");
+    queries.reproject = true;
+    queries.invalid = Invalid::Null;
+    let tables = queries.run().unwrap();
+    assert_eq!(
+        (tables.invalid, tables.least_invalid),
+        (1, 0),
+        "{:?}",
+        tables.faults
+    );
+    assert_eq!(
+        (tables.faults[0].zone, &tables.faults[0].rasters[..]),
+        (1, &[1][..])
+    );
+    assert_eq!(tables.columns[0].values, [1., 0.]);
+    assert!(tables.columns[1].values[1].is_nan());
+    assert_eq!(tables.columns[2].values, [1., 0.]);
 }
 
 #[test]
