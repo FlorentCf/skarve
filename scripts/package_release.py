@@ -271,7 +271,7 @@ def main():
             (destination/'SYSTEM_RUNTIME.json').write_text(json.dumps(system_inventory,indent=2)+'\n')
             copy_verified_tree('third_party/notices/system',destination/'notices/system',source_hashes)
         python=stage/'python';python.mkdir()
-        for name in ['pyproject.toml','setup.py']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
+        for name in ['pyproject.toml','setup.py','README.md']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,python/name,source_hashes)
         (python/'MANIFEST.in').write_text('recursive-include skarve/_native *\n')
         copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native',True)

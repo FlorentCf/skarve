@@ -487,6 +487,32 @@ class Engine:
                 self._active_async_request = None
             self._guard.release()
 
+    def _ask(self, function, request, *pointers):
+        """What a function answers that takes a request as JSON, and addresses of Arrow structures."""
+        function = getattr(self._lib, function)
+        function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * len(pointers)]
+        function.restype = ctypes.c_void_p
+        encoded = json.dumps(request).encode()
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            pointer = function(handle, encoded, *pointers)
+            if not pointer:
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+        finally:
+            self._guard.release()
+        if not response["ok"]:
+            raise (RequestError if response["refused"] else EngineError)(response["error"])
+        return response["result"]
+
     async def call_async(self, request, *, _binary=None):
         # Shield preserves the worker task so native work finishes before callers
         # can safely destroy its handle after a cancellation.

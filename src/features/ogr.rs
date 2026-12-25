@@ -1,5 +1,5 @@
 //! Zones in all formats that GDAL reads, such as GeoPackage, Shapefile and FlatGeobuf.
-use super::{Features, Outlines, PIECE, Piece, Values, Wanted, check_columns};
+use super::{Features, Outlines, PIECE, Values, Wanted, check_columns, is_url, refusal, wkb};
 use crate::{geotiff_crs::crs_name, model::check_cancel};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gdal::{
@@ -146,8 +146,15 @@ fn read_list<T: Serialize>(find: impl FnOnce(*mut c_int) -> *const T) -> Result<
     Ok(to_raw_value(list)?)
 }
 
-/// Append an outline to `out` as WKB.
+/// Append an outline to `out` as WKB. Curves become many short lines.
 fn write_wkb(outline: OGRGeometryH, out: &mut Vec<u8>) -> Result<()> {
+    if unsafe { gdal_sys::OGR_G_HasCurveGeometry(outline, 1) } != 0 {
+        let lines = unsafe { gdal_sys::OGR_G_GetLinearGeometry(outline, 0., null_mut()) };
+        ensure!(!lines.is_null(), "cannot read the curves of a zone");
+        let result = write_wkb(lines, out);
+        unsafe { gdal_sys::OGR_G_DestroyGeometry(lines) };
+        return result;
+    }
     let size = unsafe { gdal_sys::OGR_G_WkbSizeEx(outline) };
     let start = out.len();
     out.resize(start + size, 0);
@@ -159,14 +166,6 @@ fn write_wkb(outline: OGRGeometryH, out: &mut Vec<u8>) -> Result<()> {
         "cannot read the outline of a zone"
     );
     Ok(())
-}
-
-fn to_geojson(outline: OGRGeometryH) -> Result<Box<RawValue>> {
-    let written = unsafe { gdal_sys::OGR_G_ExportToJson(outline) };
-    let copy = text(written);
-    unsafe { gdal_sys::VSIFree(written.cast()) };
-    ensure!(!copy.is_empty(), "GeoJSON has no such outlines");
-    Ok(RawValue::from_string(copy)?)
 }
 
 /// Tell GDAL which columns nobody needs.
@@ -218,25 +217,25 @@ fn read_layer(
         .collect();
     ignore_fields(layer, &others)?;
 
-    let mut pieces: Vec<Piece> = Vec::new();
+    let mut outlines = Outlines::default();
     let mut columns: Vec<Values> = vec![Vec::new(); names.len()];
-    let mut geometries = wanted.geometries.then(Vec::new);
     let mut add = |i: usize, feature: Feature<'_>| -> Result<()> {
         if i % PIECE == 0 {
             check_cancel(cancel)?;
-            pieces.push(Piece::default());
         }
         let feature = unsafe { feature.c_feature() };
         let outline = unsafe { gdal_sys::OGR_F_GetGeometryRef(feature) };
-        let outline = (!outline.is_null()).then_some(outline);
-        let piece = pieces.last_mut().context("a piece was added")?;
-        if let Some(outline) = outline {
-            write_wkb(outline, &mut piece.wkb)?;
-        }
-        piece.ends.push(piece.wkb.len());
-        if let Some(geometries) = &mut geometries {
-            geometries.push(outline.map(to_geojson).transpose()?);
-        }
+        outlines.push(|out| {
+            if outline.is_null() {
+                return Ok(());
+            }
+            if !wanted.geometries {
+                return write_wkb(outline, out);
+            }
+            let mut bytes = Vec::new();
+            write_wkb(outline, &mut bytes)?;
+            wkb::to_geojson(&bytes, out)
+        })?;
         for (column, field) in columns.iter_mut().zip(&fields) {
             column.push(field.read(feature)?);
         }
@@ -249,11 +248,10 @@ fn read_layer(
     quiet.check()?;
     let crs = layer.spatial_ref().map(|crs| crs_name(&crs)).transpose()?;
     Ok(Features {
-        outlines: Outlines { pieces },
+        outlines,
         crs: crs.flatten(),
         implied_crs: None,
         columns: names.into_iter().zip(columns).collect(),
-        geometries,
     })
 }
 
@@ -265,7 +263,11 @@ pub(super) fn read(wanted: &Wanted<'_>, cancel: &AtomicBool) -> Result<Features>
             | GdalOpenFlags::GDAL_OF_VERBOSE_ERROR,
         ..Default::default()
     };
-    let dataset = Dataset::open_ex(wanted.path, options).map_err(|error| match error {
+    let path = match is_url(wanted.path) {
+        true => format!("/vsicurl/{}", wanted.path),
+        false => wanted.path.to_owned(),
+    };
+    let dataset = Dataset::open_ex(path, options).map_err(|error| match error {
         GdalError::NullPointer { msg, .. } if !msg.is_empty() => anyhow!(msg),
         error => error.into(),
     })?;
@@ -280,9 +282,9 @@ pub(super) fn read(wanted: &Wanted<'_>, cancel: &AtomicBool) -> Result<Features>
         Some(name) => dataset.layer_by_name(name),
         None => dataset.layer(0),
     };
-    let mut layer = layer.ok().with_context(|| match wanted.layer {
-        Some(name) => format!("there is no layer {name}; there are {}", names()),
-        None => "it has no layers".to_owned(),
+    let mut layer = layer.ok().ok_or_else(|| match wanted.layer {
+        Some(name) => refusal(format!("there is no layer {name}; there are {}", names())),
+        None => anyhow!("it has no layers"),
     })?;
     unsafe { gdal_sys::CPLErrorReset() };
     read_layer(&mut layer, wanted, &quiet, cancel)

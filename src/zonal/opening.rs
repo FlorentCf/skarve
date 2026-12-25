@@ -47,12 +47,12 @@ pub(crate) struct Known<'a> {
     pub open_crs: Option<&'a str>,
 }
 
-fn is_url(location: &str) -> bool {
+pub(crate) fn is_url(location: &str) -> bool {
     location.starts_with("https://") || location.starts_with("http://")
 }
 
 /// The path of a file, without what follows a `?` in a URL, which can be secret.
-fn path_of(location: &str) -> String {
+pub(crate) fn path_of(location: &str) -> String {
     let url = reqwest::Url::parse(location).ok();
     let url = url.filter(|_| is_url(location));
     url.map_or_else(|| location.to_owned(), |url| url.path().to_owned())

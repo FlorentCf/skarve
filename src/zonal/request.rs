@@ -24,7 +24,7 @@ const NAMED_RASTERS: usize = 5;
 
 /// A request that cannot be fulfilled, whatever the values in the rasters are.
 #[derive(Debug)]
-pub(crate) struct Refused(anyhow::Error);
+pub(crate) struct Refused(pub anyhow::Error);
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -194,7 +194,7 @@ pub(crate) fn run(
         (None, Some(texts)) => {
             let threads = parallel::effective_threads(request.threads);
             let texts: Vec<_> = texts.iter().map(|text| unless_null(text)).collect();
-            let zones = Outlines::from_texts(&texts, threads, cancel)?;
+            let zones = Outlines::from_texts(&texts, false, threads, cancel)?;
             prepared.run(&request, &zones, cancel)
         }
         _ => bail!(Refused(anyhow!(

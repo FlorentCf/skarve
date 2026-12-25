@@ -2,18 +2,32 @@
 mod geojson;
 #[cfg(feature = "gdal")]
 mod ogr;
+pub(crate) mod request;
 #[cfg(test)]
 mod tests;
+mod wkb;
 
-use crate::{model::check_cancel, parallel, shape::Shape, zonal::Zones};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{
+    http::{Server, Task, Whole},
+    io::{RemoteLimits, RemoteMetrics},
+    model::check_cancel,
+    parallel,
+    shape::Shape,
+    source::HttpOptions,
+    zonal::{
+        Zones,
+        opening::{is_url, path_of},
+        request::Refused,
+    },
+};
+use anyhow::{Context, Error, Result, bail, ensure};
 use serde_json::value::RawValue;
 use std::{
     collections::HashSet,
     fs::File,
     io::{self, Read},
     path::Path,
-    sync::atomic::AtomicBool,
+    sync::{Mutex, atomic::AtomicBool},
 };
 
 /// What the coordinates in GeoJSON are, unless a file says something else.
@@ -64,11 +78,10 @@ pub(crate) struct Features {
     /// CRS that is meant if the file names none.
     pub implied_crs: Option<&'static str>,
     pub columns: Vec<(String, Values)>,
-    /// The outlines as GeoJSON, if that was asked for.
-    pub geometries: Option<Values>,
 }
 
-/// Many outlines as WKB.
+/// Outlines of zones as WKB or GeoJSON. One with a fault stays as it is in the file, so that
+/// whoever measures it can say what is wrong.
 #[derive(Debug, Default)]
 pub(crate) struct Outlines {
     /// Each has the same number of zones, but the last can have fewer.
@@ -77,29 +90,16 @@ pub(crate) struct Outlines {
 
 #[derive(Debug, Default)]
 struct Piece {
-    wkb: Vec<u8>,
+    bytes: Vec<u8>,
     /// Where each outline ends. One without bytes is missing.
     ends: Vec<usize>,
-    /// Why some of them cannot be used.
-    faults: Vec<(usize, String)>,
-}
-
-impl Piece {
-    /// Add an outline, or why it cannot be used.
-    fn push(&mut self, outline: Result<Option<&Shape>>) {
-        match outline {
-            Ok(Some(shape)) => shape.write_wkb(&mut self.wkb),
-            Ok(None) => {}
-            Err(fault) => self.faults.push((self.ends.len(), format!("{fault:#}"))),
-        }
-        self.ends.push(self.wkb.len());
-    }
 }
 
 impl Outlines {
-    /// Read GeoJSON geometries on several threads.
+    /// Take GeoJSON geometries, either as they are or as WKB, which is shorter.
     pub fn from_texts(
         texts: &[Option<&RawValue>],
+        are_kept: bool,
         threads: usize,
         cancel: &AtomicBool,
     ) -> Result<Self> {
@@ -107,10 +107,15 @@ impl Outlines {
             let mut piece = Piece::default();
             let mut shape = Shape::default();
             for text in &texts[i * PIECE..texts.len().min((i + 1) * PIECE)] {
-                let read = |text: &&RawValue| shape.read_text(text, cancel);
-                let is_read = text.as_ref().map(read).transpose();
+                match text {
+                    Some(text) if are_kept || shape.read_text(text, cancel).is_err() => {
+                        piece.bytes.extend(text.get().as_bytes());
+                    }
+                    Some(_) => shape.write_wkb(&mut piece.bytes),
+                    None => {}
+                }
                 check_cancel(cancel)?;
-                piece.push(is_read.map(|read| read.map(|()| &shape)));
+                piece.ends.push(piece.bytes.len());
             }
             Ok(piece)
         };
@@ -119,13 +124,50 @@ impl Outlines {
         Ok(Self { pieces })
     }
 
-    /// One outline as WKB.
-    fn from_wkb(wkb: Vec<u8>) -> Self {
-        let ends = vec![wkb.len()];
-        let faults = Vec::new();
-        Self {
-            pieces: vec![Piece { wkb, ends, faults }],
+    /// Add an outline, given a function that writes it. It is missing if that writes nothing.
+    pub fn push(&mut self, write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<()> {
+        if self
+            .pieces
+            .last()
+            .is_none_or(|last| last.ends.len() == PIECE)
+        {
+            self.pieces.push(Piece::default());
         }
+        let last = self.pieces.last_mut().context("there is a piece")?;
+        write(&mut last.bytes)?;
+        last.ends.push(last.bytes.len());
+        Ok(())
+    }
+
+    fn bytes(&self, index: usize) -> &[u8] {
+        let (piece, at) = (&self.pieces[index / PIECE], index % PIECE);
+        let start = at.checked_sub(1).map_or(0, |before| piece.ends[before]);
+        &piece.bytes[start..piece.ends[at]]
+    }
+
+    /// An outline as GeoJSON, if they are kept as that and it is not missing.
+    pub fn text(&self, index: usize) -> Option<&str> {
+        let text = std::str::from_utf8(self.bytes(index)).ok()?;
+        text.starts_with('{').then_some(text)
+    }
+
+    /// The bytes of all outlines, and where the first begins and each of them ends.
+    pub fn joined(mut self) -> (Vec<u8>, Vec<i64>) {
+        let mut ends = Vec::with_capacity(self.len() + 1);
+        ends.push(0);
+        let mut before = 0;
+        for piece in &self.pieces {
+            ends.extend(piece.ends.iter().map(|end| (before + end) as i64));
+            before += piece.bytes.len();
+        }
+        if self.pieces.len() == 1 {
+            return (self.pieces.remove(0).bytes, ends);
+        }
+        let mut bytes = Vec::with_capacity(before);
+        for piece in self.pieces {
+            bytes.extend(piece.bytes);
+        }
+        (bytes, ends)
     }
 }
 
@@ -136,17 +178,12 @@ impl Zones for Outlines {
     }
 
     fn read(&self, index: usize, shape: &mut Shape, cancel: &AtomicBool) -> Result<bool> {
-        let (piece, at) = (&self.pieces[index / PIECE], index % PIECE);
         shape.clear();
-        if let Ok(i) = piece.faults.binary_search_by_key(&at, |(zone, _)| *zone) {
-            bail!("{}", piece.faults[i].1);
-        }
-        let start = at.checked_sub(1).map_or(0, |before| piece.ends[before]);
-        let wkb = &piece.wkb[start..piece.ends[at]];
-        if wkb.is_empty() {
+        let bytes = self.bytes(index);
+        if bytes.is_empty() {
             return Ok(false);
         }
-        shape.read_wkb(wkb, cancel)?;
+        shape.read_bytes(bytes, cancel)?;
         Ok(true)
     }
 }
@@ -157,71 +194,119 @@ pub(crate) struct Wanted<'a> {
     /// Layer of the file, for the formats that have several.
     pub layer: Option<&'a str>,
     pub include: &'a Include,
-    /// Whether to keep the outlines as GeoJSON, too.
+    /// Whether to keep the outlines as GeoJSON with everything that the file has, and not in the
+    /// form that is measured fastest.
     pub geometries: bool,
 }
 
-/// Read a file with zones. The path `-` stands for GeoJSON from the standard input.
+/// Read a file with zones, which can also be on a server. The path `-` stands for GeoJSON from the
+/// standard input.
 pub(crate) fn read(wanted: &Wanted<'_>, threads: usize, cancel: &AtomicBool) -> Result<Features> {
-    let path = wanted.path;
-    let suffix = Path::new(path)
-        .extension()
-        .and_then(|suffix| suffix.to_str());
+    let path = path_of(wanted.path);
+    let file = Path::new(&path);
+    // Of an address, only this is no secret.
+    let name = file.file_name().and_then(|name| name.to_str());
+    let shown = match name.filter(|_| is_url(wanted.path)) {
+        Some(name) => name,
+        None if is_url(wanted.path) => "a server",
+        None => &path,
+    };
+    let suffix = file.extension().and_then(|suffix| suffix.to_str());
     let suffix = suffix.unwrap_or_default().to_ascii_lowercase();
+    read_as(&suffix, wanted, threads, cancel)
+        .with_context(|| format!("cannot read zones from {shown}"))
+}
+
+fn read_as(
+    suffix: &str,
+    wanted: &Wanted<'_>,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Features> {
     let is_geojson = matches!(
-        &suffix[..],
+        suffix,
         "geojson" | "json" | "geojsonl" | "geojsons" | "ndjson" | "jsonl"
     );
-    if is_geojson || path == "-" {
+    if is_geojson || wanted.path == "-" {
         ensure!(
             wanted.layer.is_none(),
-            "GeoJSON has no layers, so `layer` cannot choose one"
+            refusal("GeoJSON has no layers, so `layer` cannot choose one")
         );
-        let text = String::from_utf8(read_bytes(path)?);
-        let text = text
-            .ok()
-            .with_context(|| format!("{path} is not text in UTF-8"))?;
-        return geojson::read(&text, wanted, threads, cancel)
-            .with_context(|| format!("cannot read zones from {path}"));
+        let text = String::from_utf8(read_bytes(wanted.path, cancel)?);
+        let text = text.ok().context("it is not text in UTF-8")?;
+        return geojson::read(&text, wanted, threads, cancel);
     }
     if suffix == "wkb" {
-        ensure!(
-            matches!(wanted.include, Include::Nothing),
-            "{path} has no properties to include, because it is WKB"
-        );
-        ensure!(
-            !wanted.geometries,
-            "for GeoJSON as output, the zones have to be GeoJSON, too, and not WKB"
-        );
+        check_columns(
+            &wanted.include.names(|| Ok(Vec::new()))?,
+            |_| false,
+            Vec::new,
+        )?;
+        let bytes = read_bytes(wanted.path, cancel)?;
+        let mut outlines = Outlines::default();
+        outlines.push(|out| match wanted.geometries {
+            true => wkb::to_geojson(&bytes, out),
+            false => Ok(out.extend(&bytes)),
+        })?;
         return Ok(Features {
-            outlines: Outlines::from_wkb(read_bytes(path)?),
+            outlines,
             ..Features::default()
         });
     }
     #[cfg(feature = "gdal")]
-    return ogr::read(wanted, cancel).with_context(|| format!("cannot read zones from {path}"));
+    return ogr::read(wanted, cancel);
     #[cfg(not(feature = "gdal"))]
     bail!(
-        "cannot read zones from {path}: without GDAL, only GeoJSON (.geojson, .json, .geojsonl) and \
-         WKB (.wkb) can be read. Others can be converted, for example with `ogr2ogr zones.geojson \
-         {path}`"
+        "without GDAL, only GeoJSON (.geojson, .json, .geojsonl) and WKB (.wkb) can be read. Others \
+         can be converted, for example with `ogr2ogr zones.geojson zones.{suffix}`"
     )
 }
 
-fn read_bytes(path: &str) -> Result<Vec<u8>> {
+fn read_bytes(path: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    if is_url(path) {
+        return download(path, cancel);
+    }
     let mut bytes = Vec::new();
     let mut read = |input: &mut dyn Read| input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes);
-    let read = match path {
-        "-" => read(&mut io::stdin().lock()),
-        _ => File::open(path).and_then(|mut file| read(&mut file)),
+    match path {
+        "-" => read(&mut io::stdin().lock())?,
+        _ => read(&mut File::open(path)?)?,
     };
-    read.with_context(|| format!("cannot read zones from {path}"))?;
     ensure!(
         bytes.len() as u64 <= MAX_FILE_BYTES,
-        "{path} is larger than {} GiB; split it",
+        "it is larger than {} GiB; split it",
         MAX_FILE_BYTES >> 30
     );
     Ok(bytes)
+}
+
+/// Get a whole file from a server.
+fn download(address: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    let options = HttpOptions {
+        // Whoever writes such an address wants a connection that is not encrypted.
+        allow_http: address.starts_with("http://"),
+        redirects: 5,
+        // Also if some of it has to be sent again.
+        max_download_bytes: 2 * MAX_FILE_BYTES,
+        ..HttpOptions::default()
+    };
+    let server = Server::new(RemoteLimits::from(&options), Some(&options))?;
+    let mut metrics = RemoteMetrics::default();
+    let task = Task {
+        account: &Mutex::new(&mut metrics),
+        stops: &[cancel],
+    };
+    let most = usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX);
+    match server.whole(&server.address(address)?, most, &task)? {
+        Whole::File(bytes, _) => Ok(bytes),
+        Whole::Missing => bail!("the server has no such file"),
+        Whole::Hidden(status) => bail!("the server does not allow this (HTTP {status})"),
+    }
+}
+
+/// The error of a call that asks for something that the file does not have.
+fn refusal(why: impl Into<String>) -> Error {
+    Refused(Error::msg(why.into())).into()
 }
 
 /// Fails if no zone has a property that was asked for.
@@ -231,13 +316,13 @@ fn check_columns(
     known: impl FnOnce() -> Vec<String>,
 ) -> Result<()> {
     if let Some(missing) = wanted.iter().find(|name| !has(name)) {
-        match &known()[..] {
-            [] => bail!("the zones have no column {missing}, and no others"),
-            known => bail!(
-                "the zones have no column {missing}; there are {}",
-                known.join(", ")
-            ),
-        }
+        let others = match &known()[..] {
+            [] => ", and no others".into(),
+            known => format!("; there are {}", known.join(", ")),
+        };
+        bail!(refusal(format!(
+            "the zones have no column {missing}{others}"
+        )));
     }
     Ok(())
 }

@@ -404,14 +404,14 @@ def main() -> None:
         # 1. Build Python universal-ABI platform wheel (`py3-none-<platform>`)
         py_stage = work / "python"
         py_stage.mkdir()
-        for fname in ("pyproject.toml", "setup.py"):
+        for fname in ("pyproject.toml", "setup.py", "README.md"):
             shutil.copy2(ROOT / "bindings/python" / fname, py_stage / fname)
         shutil.copytree(
             ROOT / "bindings/python/skarve",
             py_stage / "skarve",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "_native"),
         )
-        for fname in ("LICENSE", "NOTICE", "README.md", "THIRD_PARTY.md"):
+        for fname in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
             shutil.copy2(ROOT / fname, py_stage / fname)
 
         native_dir = py_stage / "skarve" / "_native"

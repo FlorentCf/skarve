@@ -7,6 +7,8 @@ import functools
 import os
 import threading
 
+from skarve.common import need
+
 
 class _Points(ctypes.Structure):
     """SkarvePoints in skarve_v05.h."""
@@ -92,10 +94,7 @@ def help_engine(library):
 @functools.lru_cache(maxsize=64)
 def _way(from_crs, to_crs):
     """A pyproj transformer, or `None` if both are the same CRS."""
-    try:
-        import pyproj
-    except ImportError as error:
-        raise ImportError("this needs pyproj, which is not installed") from error
+    pyproj = need("pyproj", "this")
     if is_same(from_crs, to_crs):
         return None
     return pyproj.Transformer.from_crs(from_crs, to_crs, always_xy=True)
@@ -103,11 +102,7 @@ def _way(from_crs, to_crs):
 
 def _base(crs):
     """The CRS with longitudes and latitudes that another one is based on."""
-    try:
-        import pyproj
-    except ImportError as error:
-        raise ImportError("this needs pyproj, which is not installed") from error
-    crs = pyproj.CRS.from_user_input(crs)
+    crs = need("pyproj", "this").CRS.from_user_input(crs)
     while crs.is_compound or crs.is_bound or crs.is_derived:
         crs = crs.sub_crs_list[0] if crs.is_compound else crs.source_crs
     return crs.geodetic_crs.to_wkt()

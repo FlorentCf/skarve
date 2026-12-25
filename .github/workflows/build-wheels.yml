@@ -15,6 +15,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - build.rs
+      - bindings/python/README.md
       - bindings/python/pyproject.toml
       - bindings/python/setup.py
       - scripts/check_installed_wheel.py

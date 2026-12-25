@@ -18,3 +18,4 @@ tests/test_v05_capabilities.py
 tests/test_zarr_sources.py
 tests/test_zonal_stacks_weights.py
 tests/test_zonal_stats.py
+tests/test_zone_files.py

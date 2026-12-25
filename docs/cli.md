@@ -34,10 +34,10 @@ skarve zonal-stats counties.geojson temperature.tif --weights population.tif --s
 jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
 ```
 
-- **Zones** are GeoJSON, with one feature in each line in files that end in `.geojsonl`, `.ndjson` or
-  `.jsonl`, or WKB in a file that ends in `.wkb`. Builds with GDAL also read GeoPackage, Shapefile,
-  FlatGeobuf and all other vector formats of GDAL. Without it, `ogr2ogr zones.geojson counties.gpkg`
-  converts them.
+- **Zones** are the path or URL of a GeoJSON file, with one feature in each line if it ends in
+  `.geojsonl`, `.ndjson` or `.jsonl`, or WKB in a file that ends in `.wkb`. Builds with GDAL also read
+  GeoPackage, Shapefile, FlatGeobuf and all other vector formats of GDAL. Without it,
+  `ogr2ogr zones.geojson counties.gpkg` converts them.
 - **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files, or
   [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
   command, and from 0 in the others.

@@ -24,7 +24,19 @@
   "dependencies": {
     "koffi": "3.2.1"
   },
-  "description": "Skarve cross-platform raster query engine",
+  "description": "Fast and exact zonal statistics of GeoTIFF, COG and Zarr rasters, for any number of polygons",
+  "keywords": [
+    "zonal-statistics",
+    "raster",
+    "geospatial",
+    "gis",
+    "geotiff",
+    "cog",
+    "zarr",
+    "geojson"
+  ],
+  "homepage": "https://github.com/FlorentCf/skarve#readme",
+  "bugs": "https://github.com/FlorentCf/skarve/issues",
   "os": [
     "linux",
     "darwin",

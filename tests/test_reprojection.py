@@ -179,7 +179,7 @@ def test_only_a_build_without_gdal_needs_pyproj(tmp_path, monkeypatch):
         if has_gdal:
             count = zonal_stats([zones.to_wkb()[0]], raster, **options)["count"][0]
         else:
-            with pytest.raises(ImportError, match="moving zones from EPSG:27572 to EPSG:3035 needs pyproj"):
+            with pytest.raises(ImportError, match="from EPSG:27572 to EPSG:3035: .* needs pyproj, which is not installed"):
                 zonal_stats([zones.to_wkb()[0]], raster, **options)
             with Skarve() as sk, pytest.raises(RuntimeError, match="needs pyproj, which is not installed"):
                 sk.infuse(raster).carve(zones[0], crs="EPSG:27572", reproject=True)

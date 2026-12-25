@@ -38,8 +38,9 @@ same names, results and messages.
 - an Arrow table or array with WKB, or anything that becomes one, such as a frame of
   Polars, DuckDB or pandas with WKB.
 
-GeoJSON files and lists of WKB or GeoJSON need no other package. Files in other formats
-need `pyogrio` or `geopandas`, and GeoParquet files `pyarrow`.
+GeoJSON files, also from a server, and lists of WKB or GeoJSON need no other package. A file that
+ends in `.geojsonl`, `.ndjson` or `.jsonl` has one feature in each line. Files in other formats need
+`geopandas`, and GeoParquet files `pyarrow`. `pip install "skarve-engine[geo]"` installs both.
 
 See [Polygons](polygons.md) for the outlines that Skarve accepts. A zone whose area is
 not clear, for example because its outline crosses itself, is an error. Pass

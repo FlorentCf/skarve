@@ -193,7 +193,7 @@ impl ZonalStats {
             rows: answer.zones,
             properties: zones.columns,
             columns: answer.columns,
-            geometries: zones.geometries,
+            outlines: self.geometries.then_some(zones.outlines),
             crs: crs.or(of_raster).filter(|crs| crs != LOCAL_CRS),
             warnings: warnings.chain(answer.warnings).collect(),
         })

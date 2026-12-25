@@ -100,10 +100,10 @@ def main() -> None:
 
         python = work / "python"
         python.mkdir()
-        for name in ("pyproject.toml", "setup.py"):
+        for name in ("pyproject.toml", "setup.py", "README.md"):
             copy(ROOT / "bindings/python" / name, python / name)
         shutil.copytree(ROOT / "bindings/python/skarve", python / "skarve", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        for name in ("LICENSE", "NOTICE", "README.md"):
+        for name in ("LICENSE", "NOTICE"):
             copy(ROOT / name, python / name)
         shutil.copytree(source, python / "native_source" / source.name)
         (python / "MANIFEST.in").write_text("recursive-include native_source *\nrecursive-include skarve/_native *\n")

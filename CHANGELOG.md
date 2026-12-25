@@ -157,6 +157,8 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
 - Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
+- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for zones and rasters in all formats of GDAL. An error that a package is missing says so.
+- The pages of the packages on PyPI, npm and crates.io say what Skarve does and how to begin.
 
 ### 15. Rasters on any server
 - **Many parts at the same time.** `zonal_stats` downloads up to 16 parts of a raster at the same time, and computes meanwhile. 100 zones that cover a COG of 10,980 × 10,980 pixels take 0.6 seconds on a server that needs 50 ms for each answer, instead of 3.8 seconds with one request after the other. For a single zone, three requests are enough, one of them to open the file. This works for Zarr, SKV and mosaics as well, and `http.max_concurrency` allows up to 64 requests.
@@ -176,13 +178,14 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **More statistics**: `weighted_cv`, `class_weight` for the weight of each class, and the place of the smallest and the largest value, `min_center_x` to `max_center_y`.
 - **Results as files**: CSV, JSON, Parquet, GeoJSON, GeoPackage, FlatGeobuf and Shapefile in Python, the first two and GeoJSON everywhere else, and `output="geojson"`.
 - **Warnings** if something is probably not meant that way, such as zones that do not touch the raster.
-- A zone that covers less than a millionth of a pixel had no pixel at all in some places, and now has it everywhere.
+- A zone that covers less than a millionth of a pixel had no pixel at all in some places, and now has it everywhere. The same is true for parts of very thin zones.
 
 ### 17. The same call everywhere
 
 - **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. 200,000 zones in a GeoJSON file of 122 MB take 0.6 s in total on 4 cores, and GeoPandas needs 3.2 s only to read that file. Builds with GDAL also read zones from GeoPackage, Shapefile and other vector formats. See [CLI](docs/cli.md#statistics-of-zones).
 - **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
 - **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
+- **GeoJSON files are read by the engine** in all of them, also from a server. In Python, this needs no other package and takes a quarter of the time: 1.0 s instead of 4.3 s for that file, from the path to a DataFrame with all properties. In Node.js, it does not block the event loop. `NaN` in the properties, which Python writes, is a missing value.
 - All of them have the same statistics, checks, warnings and names of columns.
 - Errors of the command line are one line that says what is wrong, for all commands.
 

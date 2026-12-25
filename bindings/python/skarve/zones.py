@@ -1,58 +1,84 @@
 """Zones in all usual forms, as the engine takes them."""
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import errno
 import itertools
 import json
 import os
 from pathlib import Path
 
 from skarve import projection
-from skarve.common import need
+from skarve.common import is_installed, need
+from skarve.engine import ArrowCResult, Engine, EngineError, _ArrowArray, _ArrowSchema
+from skarve.reader import Server
 
-GEOJSON_SUFFIXES = {".geojson", ".json"}
+# Files that the engine reads itself.
+OWN_SUFFIXES = {".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson", ".jsonl", ".wkb"}
 PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
 LONGITUDE_LATITUDE = "EPSG:4326"
 
 
+class Outlines(ArrowCResult):
+    """Outlines in memory of the engine, which has read them from a file."""
+
+    def to_pylist(self):
+        """Each of them as WKB or GeoJSON. `None` if it is missing."""
+        _, offsets, data = (ctypes.c_void_p * 3).from_address(self._array.buffers)
+        offsets = (ctypes.c_int64 * (self.rows + 1)).from_address(offsets)
+        places = itertools.pairwise(offsets)
+        return [ctypes.string_at(data + start, end - start) if end > start else None for start, end in places]
+
+
 class Zones:
     def __init__(self, wkb=None, geojson=None, crs=None, index=None, columns=None, geometry=None):
-        # The outlines: an Arrow array or a list of WKB, or a list of GeoJSON geometries.
+        # The outlines: `Outlines`, an Arrow array or a list of WKB, or a list of GeoJSON geometries.
         self.wkb, self.geojson = wkb, geojson
         # A pyproj object or text, or `None` if the CRS is not known.
         self.crs = crs
+        # Whether that is only what GeoJSON should be in. There are many files in another one.
+        self.is_crs_implied = False
         # What describes the rows of the result: a pandas index, columns by name, and geometries.
         self.index, self.columns, self.geometry = index, columns or {}, geometry
-        # A GeoJSON file, which perhaps does not say its CRS.
-        self.geojson_file = None
 
     def set_crs(self, crs):
         """Set the CRS that the caller names."""
-        if self.crs is not None and not projection.is_same(self.crs, crs) and self._says_its_crs():
+        if self.crs is not None and not self.is_crs_implied and not projection.is_same(self.crs, crs):
             raise ValueError(f"the zones are in {projection.name(self.crs)}, and not in {projection.name(crs)}")
         self.crs = crs
 
-    def _says_its_crs(self):
-        if self.geojson_file is None:
-            return True
-        # Otherwise its coordinates are longitudes and latitudes, but there are many files with others.
-        content = json.loads(Path(self.geojson_file).read_text(encoding="utf-8"))
-        return bool(content.get("crs"))
-
-    def shapes(self):
+    def to_shapely(self):
         """The zones as Shapely geometries."""
         if self.geometry is not None:
             return self.geometry
         shapely = need("shapely", "a geometry")
         if self.wkb is None:
             return [None if zone is None else shapely.geometry.shape(zone) for zone in self.geojson]
-        return shapely.from_wkb(self.wkb.to_pylist() if hasattr(self.wkb, "to_pylist") else list(self.wkb))
+        items = self.wkb.to_pylist() if hasattr(self.wkb, "to_pylist") else list(self.wkb)
+        if isinstance(self.wkb, Outlines):
+            return shapely.from_geojson(items, on_invalid="ignore")
+        return shapely.from_wkb(items)
+
+    def to_geojson(self):
+        """The zones as GeoJSON geometries."""
+        if self.geojson is not None:
+            return self.geojson
+        if isinstance(self.wkb, Outlines):
+            texts = self.wkb.to_pylist()
+        else:
+            texts = need("shapely", "output='geojson'").to_geojson(self.to_shapely())
+        return [None if text is None else json.loads(text) for text in texts]
 
 
-def read_zones(zones, layer, include):
-    """The zones, with the columns of them that are in `include`, or all if that is `True`."""
+def read_zones(zones, layer, include, *, with_geometry=False, threads=None):
+    """The zones, with the columns of them that are in `include`, or all if that is `True`.
+
+    `with_geometry` says whether the result will have the outlines, too.
+    """
     if isinstance(zones, (str, os.PathLike)):
-        zones = _read_file(os.fspath(zones), layer, include)
+        zones = _read_file(os.fspath(zones), layer, include, with_geometry, threads)
     elif layer is not None:
         raise TypeError("layer needs the path of a file with zones")
     if isinstance(zones, Zones):
@@ -184,8 +210,21 @@ def _plain_wkb(column):
     return pa.concat_arrays([chunk.cast(pa.large_binary()) for chunk in chunks])
 
 
-def _read_file(path, layer, include):
-    suffix = Path(path).suffix.lower()
+def _read_file(path, layer, include, with_geometry, threads):
+    is_url = path.startswith(("https://", "http://"))
+    suffix = Path(path.split("?")[0] if is_url else path).suffix.lower()
+    # Others are for GDAL, such as /vsizip/zones.zip/zones.geojson.
+    if suffix in OWN_SUFFIXES and (is_url or "://" not in path and not path.startswith("/vsi")):
+        if not is_url and not os.path.exists(path):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+        try:
+            return _read_own_file(path, layer, include, with_geometry, threads)
+        except EngineError:
+            # Some files with this suffix have something else than GeoJSON, which GDAL perhaps knows.
+            if suffix == ".json":
+                with contextlib.suppress(Exception):
+                    return _read_vector_file(path, layer, include)
+            raise
     if suffix in PARQUET_SUFFIXES and layer is None:
         pq = need("pyarrow.parquet", "a Parquet file")
         # Next to a GDAL with its own copy of Arrow, pyarrow may be unable to open files by name.
@@ -200,23 +239,33 @@ def _read_file(path, layer, include):
                 _check_columns(include, [n for n in schema.names if n != name])
                 columns = [name, *include]
             return _from_arrow(pq.read_table(file, columns=columns), include)
-    zones = _read_vector_file(path, suffix, layer, include)
-    if suffix in GEOJSON_SUFFIXES and isinstance(zones, Zones) and os.path.isfile(path):
-        zones.geojson_file = path
+    return _read_vector_file(path, layer, include)
+
+
+def _read_own_file(path, layer, include, with_geometry, threads):
+    names = include if include is True else list(map(str, include))
+    request = {"path": path, "layer": layer, "include": names, "geometries": with_geometry, "threads": threads}
+    outlines = _ArrowArray(), _ArrowSchema()
+    with contextlib.closing(Engine()) as engine:
+        ask = lambda: engine._ask("re_read_zones", request, *map(ctypes.addressof, outlines))
+        found = Server().run(engine, ask)
+    zones = Zones(
+        wkb=Outlines(*outlines, found),
+        crs=found["crs"] or found["implied_crs"],
+        columns={column["name"]: column["values"] for column in found["columns"]},
+    )
+    zones.is_crs_implied = found["crs"] is None
     return zones
 
 
-def _read_vector_file(path, suffix, layer, include):
-    try:
+def _read_vector_file(path, layer, include):
+    # GeoPandas comes with pyogrio, but not with pyarrow.
+    if is_installed("pyogrio") and is_installed("pyarrow"):
         import pyogrio
-    except ImportError:
-        if suffix in GEOJSON_SUFFIXES:
-            zones = _from_geometries(json.loads(Path(path).read_text(encoding="utf-8")), include)
-            zones.crs = zones.crs or LONGITUDE_LATITUDE
-            return zones
-        return need("geopandas", "a vector file").read_file(path, layer=layer)
-    if include and include is not True:
-        # Those that do not exist are left out without a word.
-        _check_columns(include, pyogrio.read_info(path, layer=layer)["fields"])
-    meta, table = pyogrio.read_arrow(path, layer=layer, columns=None if include is True else include)
-    return _from_table(table, meta["geometry_name"] or "wkb_geometry", meta["crs"], include)
+
+        if include and include is not True:
+            # Those that do not exist are left out without a word.
+            _check_columns(include, pyogrio.read_info(path, layer=layer)["fields"])
+        meta, table = pyogrio.read_arrow(path, layer=layer, columns=None if include is True else include)
+        return _from_table(table, meta["geometry_name"] or "wkb_geometry", meta["crs"], include)
+    return need("geopandas", "a vector file").read_file(path, layer=layer)

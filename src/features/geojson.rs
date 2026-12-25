@@ -43,6 +43,42 @@ fn next_object(text: &str) -> &str {
     text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\u{1e}' | '\u{feff}'))
 }
 
+/// The text with `null` for NaN and infinity, if it has them outside of names and texts. JSON does
+/// not know them, but for example Python writes them.
+fn without_nan(text: &str) -> Option<String> {
+    let mut found = String::new();
+    // How much of the text is in `found`.
+    let mut done = 0;
+    let mut at = 0;
+    let mut is_in_text = false;
+    while let Some(byte) = text.as_bytes().get(at) {
+        let word = match byte {
+            b'"' => {
+                is_in_text = !is_in_text;
+                None
+            }
+            b'\\' => {
+                // What follows cannot end the text.
+                at += 1;
+                None
+            }
+            b'N' | b'I' | b'-' if !is_in_text => {
+                let words = ["NaN", "Infinity", "-Infinity"];
+                let is_here = |word: &&str| text.as_bytes()[at..].starts_with(word.as_bytes());
+                words.into_iter().find(is_here)
+            }
+            _ => None,
+        };
+        if let Some(word) = word {
+            found.push_str(&text[done..at]);
+            found.push_str("null");
+            done = at + word.len();
+        }
+        at += word.map_or(1, str::len);
+    }
+    (done > 0).then(|| found + &text[done..])
+}
+
 /// The features and geometries in a text, and the CRS that it names.
 fn split(text: &str) -> Result<(Vec<&RawValue>, Option<String>)> {
     let mut found = Vec::new();
@@ -157,7 +193,14 @@ pub(super) fn read(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Features> {
-    let (texts, crs) = split(text)?;
+    let changed;
+    let (texts, crs) = match split(text) {
+        Ok(found) => found,
+        Err(error) => {
+            changed = without_nan(text);
+            split(changed.as_deref().ok_or(error)?)?
+        }
+    };
     let parse = |i: usize| {
         let some = texts.iter().skip(i * PIECE).take(PIECE);
         let some = some.map(|text| {
@@ -223,12 +266,10 @@ pub(super) fn read(
     }
 
     let geometries: Vec<_> = features.iter().map(|feature| feature.geometry).collect();
-    let keep = |geometry: &Option<&RawValue>| geometry.map(RawValue::to_owned);
     Ok(Features {
-        outlines: Outlines::from_texts(&geometries, threads, cancel)?,
+        outlines: Outlines::from_texts(&geometries, wanted.geometries, threads, cancel)?,
         crs,
         implied_crs: Some(LONGITUDE_LATITUDE),
         columns: names.into_iter().zip(columns).collect(),
-        geometries: (wanted.geometries).then(|| geometries.iter().map(keep).collect()),
     })
 }

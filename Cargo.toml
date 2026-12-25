@@ -3,13 +3,13 @@ name = "skarve"
 version = "0.5.0"
 edition = "2024"
 publish = ["crates-io"]
-description = "An embeddable raster query engine with explicit numerical semantics and bounded execution"
+description = "Fast and exact zonal statistics of GeoTIFF, COG and Zarr rasters, for any number of polygons"
 license = "Apache-2.0"
 repository = "https://github.com/FlorentCf/skarve"
 rust-version = "1.98"
 readme = "README.md"
 authors = ["Florent Chif"]
-keywords = ["raster", "geospatial", "statistics", "geotiff", "skv"]
+keywords = ["raster", "geospatial", "zonal-statistics", "geotiff", "zarr"]
 categories = ["science::geo", "command-line-utilities"]
 # This source-only crate is eligible for crates.io verification and publication.
 # Explicit membership prevents private benchmark archives entering a .crate.

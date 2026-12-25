@@ -16,7 +16,7 @@ const MAX_PIXEL_COORDINATE: f64 = 1e9;
 /// computed as `origin + column * size` is at most this far from the edge of that pixel.
 const ROUNDING: f64 = 4. * f64::EPSILON;
 /// Collections inside collections, inside collections, and so on.
-const MAX_COLLECTION_DEPTH: usize = 16;
+pub(crate) const MAX_COLLECTION_DEPTH: usize = 16;
 
 /// One closed ring: `points[start..end]`, whose first and last points are equal.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -412,6 +412,17 @@ impl Shape {
         Ok(())
     }
 
+    /// Read an outline in WKB, or the text of one in GeoJSON.
+    pub fn read_bytes(&mut self, bytes: &[u8], cancel: &AtomicBool) -> Result<()> {
+        // WKB begins with a 0 or a 1, and JSON never does.
+        if bytes.first().is_some_and(|first| *first > 1)
+            && let Ok(text) = serde_json::from_slice(bytes)
+        {
+            return self.read_text(text, cancel);
+        }
+        self.read_wkb(bytes, cancel)
+    }
+
     /// Replace the contents with a WKB or EWKB geometry. Z and M values are skipped.
     pub fn read_wkb(&mut self, bytes: &[u8], cancel: &AtomicBool) -> Result<()> {
         self.clear();
@@ -697,7 +708,7 @@ fn unsupported(name: &str) -> String {
     }
 }
 
-fn wkb_name(kind: u32) -> &'static str {
+pub(crate) fn wkb_name(kind: u32) -> &'static str {
     match kind {
         1 => "Point",
         2 => "LineString",
@@ -784,14 +795,17 @@ impl<'a> Numbers<'a> {
     }
 }
 
-struct WkbHeader {
-    little: bool,
-    kind: u32,
-    dimensions: usize,
+pub(crate) struct WkbHeader {
+    pub little: bool,
+    pub kind: u32,
+    /// How many numbers a point has.
+    pub dimensions: usize,
+    /// Whether the third one is a height.
+    pub has_height: bool,
 }
 
-struct WkbReader<'a> {
-    bytes: &'a [u8],
+pub(crate) struct WkbReader<'a> {
+    pub bytes: &'a [u8],
 }
 
 impl<'a> WkbReader<'a> {
@@ -815,9 +829,18 @@ impl<'a> WkbReader<'a> {
         })
     }
 
+    pub fn double(&mut self, little: bool) -> Result<f64> {
+        let b: [u8; 8] = self.take(8)?.try_into().expect("eight bytes");
+        Ok(if little {
+            f64::from_le_bytes(b)
+        } else {
+            f64::from_be_bytes(b)
+        })
+    }
+
     /// Read how many items follow. Each needs at least `item` bytes, so a damaged count is
     /// refused before memory is taken for it.
-    fn count(&mut self, little: bool, item: usize) -> Result<usize> {
+    pub fn count(&mut self, little: bool, item: usize) -> Result<usize> {
         let count = self.number(little)? as usize;
         ensure!(
             count
@@ -828,7 +851,7 @@ impl<'a> WkbReader<'a> {
         Ok(count)
     }
 
-    fn header(&mut self) -> Result<WkbHeader> {
+    pub fn header(&mut self) -> Result<WkbHeader> {
         let little = match self.take(1)?[0] {
             0 => false,
             1 => true,
@@ -857,6 +880,7 @@ impl<'a> WkbReader<'a> {
             little,
             kind: code % 1000,
             dimensions: 2 + usize::from(z || iso_z) + usize::from(m || iso_m),
+            has_height: z || iso_z,
         })
     }
 

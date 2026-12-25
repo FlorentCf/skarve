@@ -363,45 +363,86 @@ pub unsafe extern "C" fn re_zonal_stats(
     out_array: *mut arrow_abi::ArrowArray,
     out_schema: *mut arrow_abi::ArrowSchema,
 ) -> *mut c_char {
-    let result: anyhow::Result<serde_json::Value> =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            anyhow::ensure!(
-                !handle.is_null() && !request_json.is_null(),
-                "null handle or request"
-            );
-            anyhow::ensure!(
-                zones_array.is_null() == zones_schema.is_null(),
-                "zones_array and zones_schema must both be null or both be non-null"
-            );
-            let h = unsafe { &*handle };
-            let session = h
-                .session
-                .try_lock()
-                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
-            h.cancel.store(false, Ordering::Relaxed);
-            let request = unsafe { CStr::from_ptr(request_json) }.to_str()?;
-            let zones = if zones_array.is_null() {
-                None
-            } else {
-                Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
-            };
-            let zones = zones.as_ref().map(|zones| zones as &dyn zonal::Zones);
-            let answer = zonal::request::run(&session, request, zones, &h.cancel)?;
-            arrow_abi::export_columns(answer.columns, answer.zones, out_array, out_schema)?;
-            Ok(serde_json::json!({
-                "rows": answer.zones, "touching": answer.touching, "invalid": answer.invalid,
-                "faults": answer.faults, "warnings": answer.warnings,
-            }))
-        }))
+    let work = |session: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        anyhow::ensure!(
+            zones_array.is_null() == zones_schema.is_null(),
+            "zones_array and zones_schema must both be null or both be non-null"
+        );
+        let zones = if zones_array.is_null() {
+            None
+        } else {
+            Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
+        };
+        let zones = zones.as_ref().map(|zones| zones as &dyn zonal::Zones);
+        let answer = zonal::request::run(session, request, zones, cancel)?;
+        arrow_abi::export_columns(answer.columns, answer.zones, out_array, out_schema)?;
+        Ok(serde_json::json!({
+            "rows": answer.zones, "touching": answer.touching, "invalid": answer.invalid,
+            "faults": answer.faults, "warnings": answer.warnings,
+        })
+        .to_string())
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
+/// Read the zones of a file, for `re_zonal_stats`. `request_json` says which file and what else is
+/// wanted of it. The result is an Arrow array of type large_binary with an outline for each zone.
+/// Returns a JSON envelope with their properties that must be freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `request_json` a valid NUL-terminated UTF-8
+/// string. `out_array` and `out_schema` must point to writable structures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_read_zones(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let work = |_: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        let (found, outlines) = features::request::run(request, cancel)?;
+        let (bytes, offsets) = outlines.joined();
+        arrow_abi::export_binary(bytes, offsets, out_array, out_schema)?;
+        Ok(found)
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
+/// Let a session do some work, and put the JSON that this returns, or an error, into an envelope.
+///
+/// # Safety
+/// `handle` must be null or a live `re_new` handle, and `request` null or a valid NUL-terminated
+/// string.
+unsafe fn answer(
+    handle: *mut Handle,
+    request: *const c_char,
+    work: impl FnOnce(&mut session::Session, &str, &AtomicBool) -> anyhow::Result<String>,
+) -> *mut c_char {
+    let work = || {
+        anyhow::ensure!(
+            !handle.is_null() && !request.is_null(),
+            "null handle or request"
+        );
+        let h = unsafe { &*handle };
+        let mut session = h
+            .session
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+        h.cancel.store(false, Ordering::Relaxed);
+        let request = unsafe { CStr::from_ptr(request) }.to_str()?;
+        work(&mut session, request, &h.cancel)
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
     let envelope = match result {
-        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Ok(found) => format!(r#"{{"ok":true,"result":{found}}}"#),
         Err(e) => serde_json::json!({
             "ok": false, "error": format!("{e:#}"),
             "refused": e.is::<zonal::request::Refused>(),
-        }),
+        })
+        .to_string(),
     };
-    CString::new(envelope.to_string())
+    CString::new(envelope)
         .expect("JSON contains no NUL")
         .into_raw()
 }

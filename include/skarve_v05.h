@@ -195,8 +195,8 @@ char *re_cleave_arrow_wkb(
  *   threads     most threads to use
  *   zones       GeoJSON geometries, unless the zones are passed as an Arrow array
  *   include     names of columns that the caller puts before the statistics, which then have others
- * zones_array holds the zones as WKB, in an Arrow array of type binary or large_binary. It is only
- * read, and stays the property of the caller. Pass NULL for it and for zones_schema if the
+ * zones_array holds the zones as WKB or as text in GeoJSON, in an Arrow array of type binary or
+ * large_binary. It is only read, and stays the property of the caller. Pass NULL for it and for zones_schema if the
  * request holds the zones.
  *
  * The result is a struct array with a row for each zone and a column of float64 for each raster,
@@ -216,6 +216,29 @@ char *re_zonal_stats(
     const char *request_json,
     const struct ArrowArray *zones_array,
     const struct ArrowSchema *zones_schema,
+    struct ArrowArray *out_array,
+    struct ArrowSchema *out_schema
+);
+
+/* Read the zones of a file for re_zonal_stats. request_json is
+ *   {"path": "counties.geojson", "include": ["name"]}
+ * with these options:
+ *   path        file with GeoJSON or WKB, or in builds with GDAL any vector format. It can also be
+ *               a URL.
+ *   layer       layer of a file that has several (default: the first)
+ *   include     names of the properties to read, or true for all (default: none)
+ *   geometries  whether to keep the outlines as GeoJSON with all that the file has, such as heights
+ *               (default: false, which gives them the form that is measured fastest)
+ *   threads     most threads to use
+ * The result is an array of type large_binary that can be passed to re_zonal_stats as it is. Each
+ * outline is WKB, or GeoJSON if that was asked for or if there is something wrong with it, and a
+ * missing one is null. The caller releases both structures. The text is {"ok": true, "result":
+ * {"rows", "crs", "implied_crs", "columns": [{"name", "values"}, ...]}}, or {"ok": false, "error",
+ * "refused"} as above. "crs" is null if the file does not name one. Then "implied_crs" says what
+ * such a file should be in, if there is a rule for that. */
+char *re_read_zones(
+    struct Handle *handle,
+    const char *request_json,
     struct ArrowArray *out_array,
     struct ArrowSchema *out_schema
 );

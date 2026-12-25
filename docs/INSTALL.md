@@ -26,9 +26,16 @@ other package:
 On other systems, `pip` builds Skarve [from source](#builds-from-source).
 
 Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
-NumPy or a list. Zones in another coordinate system than the raster can be moved on their own
-between WGS 84, its UTM zones and Web Mercator, and between all others if
-[`pyproj`](https://pyproj4.github.io/pyproj/) is installed, which comes with GeoPandas.
+NumPy or a list. Zones can be GeoJSON files, and be moved between WGS 84, its UTM zones and Web
+Mercator. For everything else that GDAL knows, there is
+
+```sh
+pip install "skarve-engine[geo]==0.5.0"
+```
+
+which also installs [GeoPandas](https://geopandas.org/), PyArrow and
+[rasterio](https://rasterio.readthedocs.io/). With them, Skarve reads all vector files, such as
+GeoPackage and Shapefile, all rasters, and moves zones between any coordinate systems.
 
 ## What GDAL adds
 

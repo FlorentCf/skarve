@@ -1,6 +1,6 @@
 //! The result of a call on files, and how it is written.
-use crate::{features::Values, projection::is_same};
-use anyhow::{Context, Result};
+use crate::{features::Outlines, projection::is_same};
+use anyhow::{Result, ensure};
 use serde_json::{Value, json, value::RawValue};
 use std::io::{BufWriter, Write};
 
@@ -27,7 +27,7 @@ pub struct ZonalTable {
     /// The statistics. NaN marks a missing value.
     pub columns: Vec<(String, Vec<f64>)>,
     /// The outlines of the zones as GeoJSON, if they were asked for.
-    pub geometries: Option<Values>,
+    pub(crate) outlines: Option<Outlines>,
     /// CRS of the zones, if it is known.
     pub crs: Option<String>,
     /// What the caller should know about the result.
@@ -35,7 +35,7 @@ pub struct ZonalTable {
 }
 
 /// The shortest text that means exactly this number, without a decimal point if it is whole.
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     match value.abs() {
         // -0 is written like 0.
         0. => "0".into(),
@@ -78,6 +78,11 @@ fn member(crs: &str) -> Option<Value> {
 }
 
 impl ZonalTable {
+    /// The outline of a zone as GeoJSON, if the outlines were asked for and it has one.
+    pub fn geometry(&self, row: usize) -> Option<&str> {
+        self.outlines.as_ref()?.text(row)
+    }
+
     /// Write everything to `out`.
     pub fn write(&self, format: TableFormat, out: &mut dyn Write) -> Result<()> {
         let mut out = BufWriter::with_capacity(1 << 16, out);
@@ -96,15 +101,14 @@ impl ZonalTable {
                 out.write_all(b"]\n")?;
             }
             TableFormat::GeoJson => {
-                let geometries = self.geometries.as_ref();
-                let geometries = geometries.context("the table has no outlines")?;
+                ensure!(self.outlines.is_some(), "the table has no outlines");
                 out.write_all(b"{\"type\":\"FeatureCollection\",")?;
                 if let Some(crs) = self.crs.as_deref().and_then(member) {
                     write!(out, "\"crs\":{crs},")?;
                 }
                 out.write_all(b"\"features\":[")?;
                 let write = |row: usize, out: &mut dyn Write| {
-                    let outline = geometries[row].as_deref().map_or("null", RawValue::get);
+                    let outline = self.geometry(row).unwrap_or("null");
                     write!(out, "{{\"type\":\"Feature\",\"geometry\":{outline},")?;
                     out.write_all(b"\"properties\":")?;
                     self.write_object(row, out)?;
@@ -196,12 +200,16 @@ mod tests {
     fn table() -> ZonalTable {
         let value = |text: &str| Some(RawValue::from_string(text.into()).unwrap());
         let names = vec![value(r#""a, \"b\"""#), None, value("1.50")];
-        let outline = value(r#"{"type":"Point","coordinates":[1,2]}"#);
+        let mut outlines = Outlines::default();
+        for outline in [r#"{"type":"Point","coordinates":[1,2]}"#, "", ""] {
+            let write = |out: &mut Vec<u8>| Ok(out.extend(outline.as_bytes()));
+            outlines.push(write).unwrap();
+        }
         ZonalTable {
             rows: 3,
             properties: vec![("na,me".into(), names)],
             columns: vec![("mean".into(), vec![1.5, f64::NAN, -0.])],
-            geometries: Some(vec![outline, None, None]),
+            outlines: Some(outlines),
             crs: Some("EPSG:32631".into()),
             warnings: Vec::new(),
         }
@@ -272,7 +280,7 @@ mod tests {
                 expected(name)
             );
         }
-        table.geometries = None;
+        table.outlines = None;
         assert!(table.write(TableFormat::GeoJson, &mut Vec::new()).is_err());
     }
 

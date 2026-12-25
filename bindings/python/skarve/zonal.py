@@ -5,7 +5,6 @@ import array
 import contextlib
 import ctypes
 import itertools
-import json
 import operator
 
 from skarve.common import warn
@@ -13,14 +12,12 @@ from skarve.engine import (
     _ARROW_RELEASE_CB,
     ArrowCResult,
     EngineError,
-    RequestError,
     _ArrowArray,
     _ArrowSchema,
-    _release_arrow_pair,
 )
 from skarve.outputs import Output
 from skarve.rasters import LOCAL_CRS, Rasters, is_raster, is_weights_raster
-from skarve.zones import read_zones
+from skarve.zones import Outlines, read_zones
 
 
 def zonal_stats(
@@ -129,7 +126,7 @@ def zonal_stats(
     if weights_band is not None and not has_weights_raster:
         raise ValueError("weights_band is for weights from another raster; `weights` can itself be a number")
 
-    zones = read_zones(zones, layer, include)
+    zones = read_zones(zones, layer, include, with_geometry=output.kind in ("geojson", "geopandas"), threads=threads)
     if crs is not None:
         zones.set_crs(crs)
     rasters = Rasters(raster_crs=raster_crs, zones_crs=zones.crs, missing=nodata, threads=threads)
@@ -178,7 +175,7 @@ _NOTHING = _ARROW_RELEASE_CB(lambda _: None)
 
 
 def _wkb_array(items):
-    """An Arrow array of WKB, and the objects that hold its memory."""
+    """An Arrow array of WKB."""
     missing, present = items.count(None), None
     if missing:
         present = (ctypes.c_uint8 * ((len(items) + 7) // 8))()
@@ -194,53 +191,37 @@ def _wkb_array(items):
         ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p).value,
     )
     pointers = ctypes.addressof(buffers)
-    wkb = _ArrowArray(len(items), missing, 0, 3, 0, pointers, None, None, _NOTHING, None)
-    schema = _ArrowSchema(b"Z", b"", None, 2, 0, None, None, _NOTHING, None)
-    return (wkb, schema), (data, offsets, present, buffers)
+    wkb = ArrowCResult(
+        _ArrowArray(len(items), missing, 0, 3, 0, pointers, None, None, _NOTHING, None),
+        _ArrowSchema(b"Z", b"", None, 2, 0, None, None, _NOTHING, None),
+        {},
+    )
+    # The memory to which it points.
+    wkb.held = data, offsets, present, buffers
+    return wkb
 
 
 def _ask(rasters, request, zones):
     """Returns an `ArrowCResult` with the statistics and what the engine says about them."""
-    engine, given, held = rasters.engine, (None, None), None
+    given = None
     if zones.wkb is None:
         request["zones"] = zones.geojson
+    elif isinstance(zones.wkb, Outlines):
+        given = zones.wkb
     elif hasattr(zones.wkb, "_export_to_c"):
-        given = _ArrowArray(), _ArrowSchema()
-        zones.wkb._export_to_c(*map(ctypes.addressof, given))
+        given = ArrowCResult(_ArrowArray(), _ArrowSchema(), {})
+        zones.wkb._export_to_c(given.array_address, given.schema_address)
     else:
-        given, held = _wkb_array(zones.wkb)
+        given = _wkb_array(zones.wkb)
+    pointers = (given.array_address, given.schema_address) if given else (None, None)
     table = _ArrowArray(), _ArrowSchema()
-    pointers = [None if part is None else ctypes.addressof(part) for part in (*given, *table)]
     try:
-        encoded = json.dumps(request).encode()
-        function = engine._lib.re_zonal_stats
-        function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * 4]
-        function.restype = ctypes.c_void_p
-        if not engine._guard.acquire(blocking=False):
-            raise EngineError("session busy; use separate bounded sessions")
-        try:
-            with engine._state:
-                if not engine._handle:
-                    raise EngineError("engine is closed")
-                handle = engine._handle
-            pointer = function(handle, encoded, *pointers)
-            if not pointer:
-                raise EngineError("native returned null")
-            try:
-                response = json.loads(ctypes.string_at(pointer))
-            finally:
-                engine._lib.re_free_string(pointer)
-        finally:
-            engine._guard.release()
-    finally:
-        if given[0] is not None:
-            _release_arrow_pair(*given)
-        del held
-    if response["ok"]:
-        return ArrowCResult(*table, response["result"])
-    if rasters.server.error is not None:
-        # What Python raised while it read the raster says more.
-        raise rasters.server.error
-    if "without GDAL and pyproj" in response["error"]:
-        raise ImportError(response["error"])
-    raise (RequestError if response["refused"] else EngineError)(response["error"])
+        info = rasters.engine._ask("re_zonal_stats", request, *pointers, *map(ctypes.addressof, table))
+    except EngineError as error:
+        if rasters.server.error is not None:
+            # What Python raised while it read the raster says more.
+            raise rasters.server.error from None
+        if "without GDAL and pyproj" in str(error):
+            raise ImportError(str(error)) from None
+        raise
+    return ArrowCResult(*table, info)

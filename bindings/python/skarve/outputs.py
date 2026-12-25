@@ -76,10 +76,16 @@ class Output:
             with open(path, "wb") as file:
                 need("pyarrow.parquet", "a Parquet file").write_table(found, file)
         elif suffix == ".geoparquet":
+            for name in _objects(found):
+                found[name] = _arrow_column(found[name]).to_pylist()
             with open(path, "wb") as file:
                 found.to_parquet(file)
         else:
-            found.to_file(path)
+            for name in _objects(found):
+                found[name] = _plain_column(_to_list(found[name]))
+            # FlatGeobuf has no place for a missing outline in its index.
+            has_all = suffix != ".fgb" or found.geometry.notna().all()
+            found.to_file(path, **{} if has_all else {"SPATIAL_INDEX": "NO"})
 
 
 def _plain(value):
@@ -90,6 +96,34 @@ def _plain(value):
 
 def _json(value):
     return json.dumps(value, default=_plain, ensure_ascii=False)
+
+
+def _texts(values):
+    return [value if value is None or isinstance(value, str) else _json(value) for value in values]
+
+
+def _plain_column(values):
+    """Values that vector files can store in one column. Lists and those of several types become text."""
+    kinds = {type(value) for value in values if value is not None}
+    is_plain = not kinds & {list, dict} and (len(kinds) < 2 or kinds == {int, float})
+    return values if is_plain else _texts(values)
+
+
+def _arrow_column(values):
+    """The same for Arrow, which can also store lists."""
+    import pyarrow as pa
+
+    if hasattr(values, "to_pylist"):
+        return values
+    try:
+        return pa.array(values)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        return pa.array(_texts(_to_list(values)))
+
+
+def _objects(frame):
+    """The columns of a GeoDataFrame that can have values of any type."""
+    return [name for name in frame.columns if name != frame.geometry.name and frame[name].dtype == object]
 
 
 def _field(value):
@@ -135,13 +169,9 @@ def _records(result, zones):
 
 
 def _geojson(result, zones):
-    geometries = zones.geojson
-    if geometries is None:
-        texts = need("shapely", "output='geojson'").to_geojson(zones.shapes())
-        geometries = [None if text is None else json.loads(text) for text in texts]
     features = [
         {"type": "Feature", "geometry": geometry, "properties": row}
-        for geometry, row in zip(geometries, _records(result, zones), strict=True)
+        for geometry, row in zip(zones.to_geojson(), _records(result, zones), strict=True)
     ]
     collection = {"type": "FeatureCollection", "features": features}
     crs = None if zones.crs is None else projection.text(zones.crs)
@@ -164,7 +194,7 @@ def _arrow(result, zones):
     import pyarrow as pa
 
     batch = pa.RecordBatch._import_from_c(result.array_address, result.schema_address)
-    columns = {name: c if hasattr(c, "to_pylist") else pa.array(c) for name, c in zones.columns.items()}
+    columns = {name: _arrow_column(values) for name, values in zones.columns.items()}
     return pa.table({**columns, **dict(zip(batch.schema.names, batch.columns))})
 
 
@@ -172,7 +202,14 @@ def _polars(result, zones):
     import numpy as np
     import polars as pl
 
-    columns = [pl.Series(name, _to_list(values)) for name, values in zones.columns.items()]
+    def column(name, values):
+        values = _to_list(values)
+        try:
+            return pl.Series(name, values)
+        except (TypeError, pl.exceptions.PolarsError):
+            return pl.Series(name, _texts(values))
+
+    columns = [column(name, values) for name, values in zones.columns.items()]
     columns += [pl.Series(name, np.array(values), nan_to_null=True) for name, values in _statistics(result)]
     return pl.DataFrame(columns)
 
@@ -191,4 +228,4 @@ def _pandas(result, zones, module="pandas"):
 
 def _geopandas(result, zones):
     crs = None if zones.crs is None else projection.known(zones.crs)
-    return _pandas(result, zones, "geopandas").set_geometry(list(zones.shapes()), crs=crs)
+    return _pandas(result, zones, "geopandas").set_geometry(list(zones.to_shapely()), crs=crs)

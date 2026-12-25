@@ -6,13 +6,29 @@ use std::io::Write;
 const CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn features(text: &str, include: &Include) -> Result<Features> {
-    let wanted = Wanted {
-        path: "test",
-        layer: None,
-        include,
-        geometries: true,
+    let read = |geometries| {
+        let wanted = Wanted {
+            path: "test",
+            layer: None,
+            include,
+            geometries,
+        };
+        geojson::read(text, &wanted, 2, &CANCEL)
     };
-    geojson::read(text, &wanted, 2, &CANCEL)
+    let found = read(false)?;
+    // The same outlines, as they are in the text.
+    let kept = read(true)?.outlines;
+    assert_eq!(kept.len(), found.outlines.len());
+    let [mut one, mut other] = [Shape::default(), Shape::default()];
+    for i in 0..kept.len() {
+        let in_text = kept.text(i).is_none_or(|outline| text.contains(outline));
+        assert!(in_text, "outline {i} has changed");
+        let as_text = kept.read(i, &mut one, &CANCEL).map_err(|e| e.to_string());
+        let as_wkb = found.outlines.read(i, &mut other, &CANCEL);
+        assert_eq!(as_text, as_wkb.map_err(|e| e.to_string()));
+        assert_eq!(one, other);
+    }
+    Ok(found)
 }
 
 fn square(x: f64) -> Value {
@@ -183,12 +199,7 @@ fn geojson_can_have_many_forms() {
     let read = |text: String| {
         let found = features(&text, &include).unwrap();
         assert_eq!(found.columns.len(), 1);
-        let values = &found.columns[0].1;
-        let geometries = found.geometries.unwrap();
-        assert_eq!(
-            (values.len(), geometries.len()),
-            (found.outlines.len(), found.outlines.len())
-        );
+        assert_eq!(found.columns[0].1.len(), found.outlines.len());
         places(&found.outlines)
     };
     let list = json!([feature(1.), nothing, feature(3.)]);
@@ -304,6 +315,45 @@ fn properties_stay_as_they_are() {
 }
 
 #[test]
+fn nan_in_geojson_is_a_missing_value() {
+    let text = r#"[
+        {"type": "Feature", "geometry": null, "properties": {"NaN": NaN, "b": "NaN, -Infinity \\", "c": [1, -Infinity]}},
+        {"type": "Feature", "geometry": null, "properties": {"NaN": -1, "b": "\"NaN", "c": Infinity}}
+    ]"#;
+    let wanted = Wanted {
+        path: "test",
+        layer: None,
+        include: &Include::Everything,
+        geometries: false,
+    };
+    let found = geojson::read(text, &wanted, 1, &CANCEL).unwrap();
+    let values = found.columns.iter().map(|(name, values)| {
+        let values = values
+            .iter()
+            .map(|value| value.as_deref().map(RawValue::get));
+        (&name[..], values.collect::<Vec<_>>())
+    });
+    let expected = [
+        ("NaN", vec![None, Some("-1")]),
+        (
+            "b",
+            vec![Some(r#""NaN, -Infinity \\""#), Some(r#""\"NaN""#)],
+        ),
+        ("c", vec![Some("[1, null]"), None]),
+    ];
+    assert_eq!(values.collect::<Vec<_>>(), expected);
+    // Other mistakes stay mistakes, and each cut of the text ends in an error.
+    for end in 1..text.len() {
+        assert!(geojson::read(&text[..end], &wanted, 1, &CANCEL).is_err());
+    }
+    let nowhere = r#"{"type": "Polygon", "coordinates": [[[0, 0], [NaN, 0], [1, 1], [0, 0]]]}"#;
+    let zones = geojson::read(nowhere, &wanted, 1, &CANCEL)
+        .unwrap()
+        .outlines;
+    assert!(zones.read(0, &mut Shape::default(), &CANCEL).is_err());
+}
+
+#[test]
 fn geojson_can_name_its_crs() {
     let read = |crs: Value| {
         let text = json!({"type": "FeatureCollection", "crs": crs, "features": []});
@@ -349,7 +399,6 @@ fn files_are_known_by_their_names() {
     ] {
         let found = read(name, text.as_bytes(), &Include::Nothing).unwrap();
         assert_eq!(places(&found.outlines), [Some(5.)]);
-        assert!(found.geometries.is_none());
     }
     let wkb = Shape::from_value(&zone, &CANCEL).unwrap().to_wkb();
     let found = read("a.wkb", &wkb, &Include::Nothing).unwrap();
@@ -361,10 +410,208 @@ fn files_are_known_by_their_names() {
     let error = |name: &str, contents: &[u8], include| {
         format!("{:#}", read(name, contents, include).unwrap_err())
     };
-    assert!(error("b.wkb", &wkb, &Include::Everything).contains("has no properties to include"));
+    let none = read("b.wkb", &wkb, &Include::Everything).unwrap();
+    assert!(none.columns.is_empty());
+    let one = Include::These(vec!["x".into()]);
+    assert!(error("b.wkb", &wkb, &one).ends_with("the zones have no column x, and no others"));
     assert!(error("b.geojson", b"\xff\xfe", &Include::Nothing).contains("not text in UTF-8"));
     let other = error("b.gpkg", b"nothing", &Include::Nothing);
     assert!(other.contains("cannot read zones from"), "{other}");
     #[cfg(not(feature = "gdal"))]
     assert!(other.contains("ogr2ogr zones.geojson"), "{other}");
+}
+
+#[test]
+fn bindings_ask_for_zones_in_json() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("zones.geojson");
+    let zones = json!({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": square(1.), "properties": {"name": "a", "n": 0.1}},
+        {"type": "Feature", "geometry": null, "properties": {"name": null}},
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [1, 2]}, "properties": null},
+    ]});
+    std::fs::write(&path, zones.to_string()).unwrap();
+    let ask = |mut request: Value| {
+        request["path"] = json!(path);
+        request::run(&request.to_string(), &CANCEL).map(|(answer, outlines)| {
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["rows"], json!(outlines.len()));
+            assert_eq!(
+                [&answer["crs"], &answer["implied_crs"]],
+                [&Value::Null, &json!("EPSG:4326")]
+            );
+            (answer["columns"].clone(), outlines)
+        })
+    };
+    let name = json!({"name": "name", "values": ["a", null, null]});
+    let n = json!({"name": "n", "values": [0.1, null, null]});
+    for (request, columns) in [
+        (json!({}), json!([])),
+        (
+            json!({"include": false, "threads": 1, "layer": null}),
+            json!([]),
+        ),
+        (json!({"include": ["n"]}), json!([n])),
+        (
+            json!({"include": true, "geometries": true}),
+            json!([n, name]),
+        ),
+    ] {
+        let are_kept = request["geometries"] == json!(true);
+        let (found, outlines) = ask(request).unwrap();
+        assert_eq!(found, columns);
+        assert_eq!(outlines.text(0).is_some(), are_kept);
+        // This one has a fault that is only found when the zones are measured.
+        assert_eq!(
+            outlines.text(2),
+            Some(r#"{"coordinates":[1,2],"type":"Point"}"#)
+        );
+        let mut shape = Shape::default();
+        let is_there = [0, 1].map(|i| outlines.read(i, &mut shape, &CANCEL).unwrap());
+        assert_eq!(is_there, [true, false]);
+        assert!(outlines.read(2, &mut shape, &CANCEL).is_err());
+        // In the form in which they are given away, nothing is lost.
+        let texts = [0, 1, 2].map(|i| outlines.bytes(i).to_vec());
+        let (bytes, offsets) = outlines.joined();
+        let pieces = offsets
+            .windows(2)
+            .map(|ends| &bytes[ends[0] as usize..ends[1] as usize]);
+        assert!(pieces.eq(texts.iter()));
+    }
+    for (request, message) in [
+        (
+            json!({"include": ["q"]}),
+            "the zones have no column q; there are n, name",
+        ),
+        (
+            json!({"include": 3}),
+            "`include` is true, false, or a list of names",
+        ),
+        (json!({"layer": "a"}), "GeoJSON has no layers"),
+        (json!({"properties": true}), "unknown field `properties`"),
+    ] {
+        let error = format!("{:#}", ask(request).err().unwrap());
+        assert!(error.contains(message), "{error}");
+    }
+    let error = request::run(r#"{"path": "-"}"#, &CANCEL).err().unwrap();
+    assert!(error.to_string().contains("only for the command line"));
+}
+
+/// Little-endian WKB, or big-endian. `flags` says which numbers a point has besides x and y.
+fn wkb(kind: u32, is_little: bool, body: &dyn Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut out = vec![u8::from(is_little)];
+    add_number(&mut out, kind, is_little);
+    body(&mut out);
+    out
+}
+
+fn add_number(out: &mut Vec<u8>, number: u32, is_little: bool) {
+    out.extend(match is_little {
+        true => number.to_le_bytes(),
+        false => number.to_be_bytes(),
+    });
+}
+
+fn add_points(out: &mut Vec<u8>, points: &[f64], is_little: bool) {
+    let bytes = |value: &f64| match is_little {
+        true => value.to_le_bytes(),
+        false => value.to_be_bytes(),
+    };
+    out.extend(points.iter().flat_map(bytes));
+}
+
+#[test]
+fn wkb_becomes_geojson_with_exactly_the_same_numbers() {
+    let to_geojson = |bytes: &[u8]| {
+        let mut out = Vec::new();
+        wkb::to_geojson(bytes, &mut out).map(|()| String::from_utf8(out).unwrap())
+    };
+    for is_little in [true, false] {
+        let number = |out: &mut Vec<u8>, count| add_number(out, count, is_little);
+        let points = |out: &mut Vec<u8>, points: &[f64]| add_points(out, points, is_little);
+        // Types of PostGIS and of ISO, with a height, another value, or both.
+        for (kind, point, expected) in [
+            (1, &[0.1, -2.][..], "[0.1,-2]"),
+            (1001, &[1., 2., 3.5], "[1,2,3.5]"),
+            (2001, &[1., 2., 9.], "[1,2]"),
+            (3001, &[1., 2., 3., 9.], "[1,2,3]"),
+            (0x8000_0001, &[1., 2., 1e300], "[1,2,1e300]"),
+            (0x4000_0001, &[1., 2., 9.], "[1,2]"),
+            (0xc000_0001, &[1., 2., f64::NAN, 9.], "[1,2]"),
+            (1, &[f64::NAN, f64::NAN], "[]"),
+        ] {
+            let bytes = wkb(kind, is_little, &|out| points(out, point));
+            let expected = format!(r#"{{"type":"Point","coordinates":{expected}}}"#);
+            assert_eq!(to_geojson(&bytes).unwrap(), expected);
+        }
+        // One that names its CRS, which is not needed.
+        let named = wkb(0x2000_0002, is_little, &|out| {
+            number(out, 4326);
+            number(out, 2);
+            points(out, &[1., 2., 3., 4.]);
+        });
+        let line = r#"{"type":"LineString","coordinates":[[1,2],[3,4]]}"#;
+        assert_eq!(to_geojson(&named).unwrap(), line);
+        let polygon = wkb(3, is_little, &|out| {
+            number(out, 1);
+            number(out, 4);
+            points(out, &[0., 0., 1., 0., 1., 1., 0., 0.]);
+        });
+        let member = |out: &mut Vec<u8>, bytes: &[u8]| out.extend(bytes);
+        let many = wkb(6, is_little, &|out| {
+            number(out, 2);
+            member(out, &polygon);
+            member(out, &polygon);
+        });
+        let all = wkb(7, is_little, &|out| {
+            number(out, 3);
+            member(out, &many);
+            member(out, &named);
+            member(out, &wkb(7, is_little, &|out| number(out, 0)));
+        });
+        let ring = "[[[0,0],[1,0],[1,1],[0,0]]]";
+        let expected = format!(
+            r#"{{"type":"GeometryCollection","geometries":[{{"type":"MultiPolygon","coordinates":[{ring},{ring}]}},{line},{{"type":"GeometryCollection","geometries":[]}}]}}"#
+        );
+        assert_eq!(to_geojson(&all).unwrap(), expected);
+        assert!(serde_json::from_str::<Value>(&expected).is_ok());
+
+        // Damage never leads to a crash or to other shapes.
+        for end in 0..all.len() {
+            assert!(to_geojson(&all[..end]).is_err());
+        }
+        assert!(to_geojson(&[&all[..], &[0]].concat()).is_err());
+        let error = |bytes: &[u8]| to_geojson(bytes).unwrap_err().to_string();
+        let mixed = wkb(6, is_little, &|out| {
+            number(out, 1);
+            member(out, &named);
+        });
+        let fault = "a WKB MultiPolygon cannot contain a LineString";
+        assert_eq!(error(&mixed), fault);
+        let curve = wkb(10, is_little, &|_| {});
+        assert_eq!(error(&curve), "GeoJSON has no CurvePolygon");
+        let nowhere = wkb(1, is_little, &|out| points(out, &[1., f64::INFINITY]));
+        assert_eq!(error(&nowhere), "nonfinite coordinate");
+        let huge = wkb(2, is_little, &|out| number(out, u32::MAX));
+        assert!(error(&huge).contains("unexpected end"));
+        let deep = (0..40).fold(named.clone(), |inner, _| {
+            wkb(7, is_little, &|out| {
+                number(out, 1);
+                member(out, &inner);
+            })
+        });
+        assert!(error(&deep).contains("too many nested"));
+    }
+
+    let mut random = Random(8);
+    for _ in 0..200 {
+        let exponent = random.float(-300., 300.);
+        let mut place = || random.float(-1., 1.) * 10f64.powf(exponent);
+        let ring: Vec<[f64; 2]> = (0..5).map(|_| [place(), place()]).collect();
+        let ring = [&ring[..], &ring[..1]].concat();
+        let text = json!({"type": "Polygon", "coordinates": [ring]}).to_string();
+        let shape = read_text(&text).unwrap();
+        let again = to_geojson(&shape.to_wkb()).unwrap();
+        assert_eq!(read_text(&again).unwrap().points, shape.points);
+    }
 }

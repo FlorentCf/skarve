@@ -1,53 +1,66 @@
-# Skarve for Node.js & TypeScript
+# Skarve for Node.js and TypeScript
 
-`@skarve/engine` (`0.5.0`) is a source-built Node.js / TypeScript package for
-**Linux, macOS, and Windows** (`x64` / `arm64`, Node 20+). Installing the
-package compiles the included Rust core on your machine, which needs Rust and a C
-compiler. If GDAL 3.8 or later is installed with its headers, the package uses it. See
-[Builds from source](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#builds-from-source).
+Zonal statistics: what the pixels of a raster are like in each of your polygons. Exact at the edges, for
+any number of zones, and fast.
+
+```js
+import { zonalStats } from '@skarve/engine';
+
+const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max'], { include: 'name' });
+// [{ name: 'Ardenne', mean: 412.306817, max: 694 }, …]
+```
+
+- **Exact.** A pixel that lies partly in a zone counts with exactly the part that does, and the number of
+  threads doesn't change a digit.
+- **Fast, and out of the way.** Native threads on all cores do the work, and the event loop goes on. An
+  `AbortSignal` cancels a query.
+- **Takes what you have.** Zones from GeoJSON or WKB, in memory, in a file or on a server. Rasters from
+  GeoTIFF, COG and Zarr files, a server, `'tiles/*.tif'` or typed arrays. The result comes as objects, columns
+  with a `Float64Array`, GeoJSON, or a file.
+- **More than means.** Medians and other percentiles, the most common class, the share or area of each class,
+  areas in m² on the ground, and weights from another raster, such as numbers of people.
+- **Typed.** The declarations for TypeScript are included.
+
+## Install
 
 ```sh
 npm install @skarve/engine@0.5.0
 ```
 
-> Do not pass `--ignore-scripts` when installing from npm: `install.mjs` compiles the native core library.
+This works on Linux, macOS and Windows with Node.js 20 or later. It compiles the included Rust library on your
+machine, which takes a few minutes and needs [Rust](https://rustup.rs/) and a C compiler, but no GDAL. If GDAL
+3.8 or later is installed with its headers, the package uses it. See
+[Builds from source](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#builds-from-source).
 
-## Quick example
+The script that compiles the library is `install.mjs`, so do not install with `--ignore-scripts`.
+
+## A raster that stays open
 
 ```js
 import Skarve from '@skarve/engine';
 
 const engine = new Skarve();
 try {
-  const source = await engine.infuse('example-data/original.tif');
-  try {
-    const zone = {
-      type: 'Polygon',
-      coordinates: [[[4.30, 50.80], [4.45, 50.80], [4.45, 50.90], [4.30, 50.90], [4.30, 50.80]]],
-    };
-    const result = await source.carve({
-      zone,
-      crs: 'EPSG:4326',
-      reproject: true,
-      bands: [0],
-      metrics: ['sum', 'support', 'mean', 'min', 'max'],
-    });
-    console.log(result.bands[0]);
-  } finally {
-    await source.close();
-  }
+  const source = await engine.infuse('elevation.tif');
+  for (const zones of files) console.log(await source.zonalStats(zones, 'mean'));
+
+  // One polygon, with everything that Skarve knows about the result
+  const result = await source.carve({ zone, crs: 'EPSG:4326', reproject: true, metrics: ['mean', 'max'] });
+  console.log(result.bands[0]);
 } finally {
   await engine.close();
 }
 ```
 
-- **Geometries**: GeoJSON `Polygon`/`MultiPolygon`, `{ type: 'WKB', hex }`, `{ type: 'WKB', base64 }`, or raw WKB `Uint8Array`/`Buffer`.
-- **CRS**: Strict native-grid match by default; pass `crs` + `reproject: true` to have the zone moved into the CRS of the raster.
-- **SKV snapshots**: `await source.compile('snapshot.skv')` creates a self-contained lossless snapshot with hierarchical summaries.
-- **Batching**: `for await (const page of engine.cleave(job, { maxRows: 128 }))` streams bounded multi-polygon / multi-slice pages.
-- **Typed buffers & raw windows**: `engine.bulkReduce(...)` and `source.readWindow(...)`.
-- **Compatibility aliases**: `RasterEngine`, `Engine`, `openSource`, `measure`, `prepare`, `batchPages` remain supported.
+## Documentation
 
-Full documentation: [Installation](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md) · [Node & TypeScript guide](https://github.com/FlorentCf/skarve/blob/main/docs/node.md) · [Workflows](https://github.com/FlorentCf/skarve/blob/main/docs/WORKFLOWS.md) · [Source windows & HTTP limits](https://github.com/FlorentCf/skarve/blob/main/docs/source-windows.md).
+- [Node.js and TypeScript guide](https://github.com/FlorentCf/skarve/blob/main/docs/node.md): all options, typed
+  arrays, open rasters and batches
+- [Statistics of many zones](https://github.com/FlorentCf/skarve/blob/main/docs/zonal-stats.md): statistics,
+  weights, several rasters and coordinate systems
+- [Rasters and servers](https://github.com/FlorentCf/skarve/blob/main/docs/sources-and-caching.md)
+- [Changes](https://github.com/FlorentCf/skarve/blob/main/CHANGELOG.md)
 
-Licensed under Apache-2.0; bundled dependencies retain their own licenses and notices.
+Skarve is written in Rust, and there are packages for [Python](https://pypi.org/project/skarve-engine/) and
+[Rust](https://crates.io/crates/skarve) as well. It has the Apache-2.0 license. Libraries that are part of it
+keep their own licenses and notices.

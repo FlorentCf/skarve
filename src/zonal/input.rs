@@ -106,7 +106,7 @@ impl Zones for WkbArray<'_> {
         if bytes.is_empty() {
             return Ok(false);
         }
-        shape.read_wkb(bytes, cancel)?;
+        shape.read_bytes(bytes, cancel)?;
         Ok(true)
     }
 }

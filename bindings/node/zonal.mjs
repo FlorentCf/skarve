@@ -1,7 +1,7 @@
 /** Statistics of the pixels in many zones, with one call. */
 import koffi from 'koffi';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RasterEngineError, Source } from './index.mjs';
@@ -10,9 +10,6 @@ const LONGITUDE_LATITUDE = 'EPSG:4326';
 // What the engine calls a CRS that nobody knows. It equals only itself.
 const LOCAL_CRS = 'LOCAL';
 const RASTER_SUFFIXES = ['.tif', '.tiff', '.vrt', '.nc', '.skv', '.zarr', '.img', '.jp2', '.asc'];
-const GEOJSON_SUFFIXES = ['.geojson', '.json'];
-// Files with a feature in each line.
-const LINES_SUFFIXES = ['.geojsonl', '.geojsons', '.ndjson', '.jsonl'];
 const KINDS = ['records', 'columns', 'geojson'];
 // What is written to files with these suffixes.
 const FILES = { '.csv': 'records', '.json': 'records', '.jsonl': 'records', '.ndjson': 'records', '.geojson': 'geojson' };
@@ -59,24 +56,32 @@ function parseOutput(output) {
   return { kind: FILES[suffix], path, suffix };
 }
 
-/** The outlines of the zones as GeoJSON or WKB, their CRS if they have one, and the properties in `include`. */
-async function readZones(zones, include) {
-  let implied = null;
-  if (isPath(zones)) {
-    const path = pathOf(zones), suffix = suffixOf(zones);
-    if (suffix === '.wkb') {
-      zones = [await readFile(path)];
-    } else if (GEOJSON_SUFFIXES.includes(suffix) || LINES_SUFFIXES.includes(suffix)) {
-      const text = await readFile(path, 'utf8');
-      const lines = LINES_SUFFIXES.includes(suffix) && text.split(/[\r\n\x1e]+/).filter(line => line.trim());
-      zones = lines ? lines.map(line => JSON.parse(line)) : JSON.parse(text);
-      // Otherwise the coordinates are longitudes and latitudes, but there are many files with others.
-      implied = LONGITUDE_LATITUDE;
-    } else {
-      throw new TypeError(`cannot read zones from ${path}; possible are files that end in `
-        + [...GEOJSON_SUFFIXES, ...LINES_SUFFIXES, '.wkb'].join(', '));
-    }
+/** The zones of a file, which the engine reads: their CRS if they have one, the properties in `include`, a
+ * function that gives the outline of each as GeoJSON if that is asked for, and `given` for `measure`. */
+async function readFile(engine, path, include, { withOutlines, threads, signal }) {
+  const given = newArrow();
+  try {
+    const request = JSON.stringify({ path, include, geometries: withOutlines, threads });
+    const { rows, crs, implied_crs: implied, columns } = await engine._run((api, handle, done) => {
+      api.readZones ??= api.lib.func('void *re_read_zones(void *session, const char *request, void *array, void *schema)');
+      api.readZones.async(handle, request, given.array, given.schema, done);
+    }, { signal });
+    return {
+      given: { array: koffi.address(given.array), schema: koffi.address(given.schema), free: given.free },
+      outlineAt: withOutlines && rows ? textsIn(given.array, rows) : null,
+      crs: crs ?? implied,
+      // Otherwise the coordinates should be longitudes and latitudes, but there are many files with others.
+      saysItsCrs: crs !== null,
+      columns: Object.fromEntries(columns.map(({ name, values }) => [name, values])),
+    };
+  } catch (error) {
+    given.free();
+    throw error;
   }
+}
+
+/** The same for zones in memory. */
+function readZones(zones, include) {
   if (!isObject(zones)) throw new TypeError('zones are the path of a file, GeoJSON, WKB, or a list of zones');
   const crs = namedCrs(zones);
   if (zones.type === 'FeatureCollection') zones = zones.features;
@@ -84,15 +89,16 @@ async function readZones(zones, include) {
   const features = Array.from(zones, zone => (isObject(zone) && 'geometry' in zone ? zone : { geometry: zone ?? null }));
 
   const columns = {};
-  const known = include ? [...new Set(features.flatMap(feature => Object.keys(feature.properties ?? {})))] : [];
-  const names = include === true ? known : typeof include === 'string' ? [include] : include || [];
-  for (const name of names) {
+  const isAny = include === true || include.length > 0;
+  const known = isAny ? [...new Set(features.flatMap(feature => Object.keys(feature.properties ?? {})))] : [];
+  for (const name of include === true ? known : include) {
     if (features.length > 0 && !known.includes(name)) {
       throw new RangeError(`the zones have no column ${name}; there are ${known.join(', ') || 'none'}`);
     }
     columns[name] = features.map(feature => feature.properties?.[name] ?? null);
   }
-  return { geometries: features.map(feature => feature.geometry), crs: crs ?? implied, saysItsCrs: crs !== null, columns };
+  const outlines = features.map(feature => feature.geometry);
+  return { outlines, outlineAt: i => outlines[i], crs, saysItsCrs: crs !== null, columns };
 }
 
 /** The rasters of a call with their names, if they have any, and whether there can be several. */
@@ -259,6 +265,30 @@ function toArrow(zones) {
   return { array: base + BigInt(array), schema: base + BigInt(schema), free: () => koffi.free(memory) };
 }
 
+/** Room for an array and its schema, which the engine fills. */
+function newArrow() {
+  const { release, Array: ArrowArray, Schema } = arrowTypes();
+  const array = koffi.alloc(ArrowArray, 1), schema = koffi.alloc(Schema, 1);
+  const free = () => {
+    // Nothing is there if the call failed.
+    for (const [part, type] of [[array, ArrowArray], [schema, Schema]]) {
+      const pointer = koffi.decode(part, type).release;
+      if (pointer) koffi.call(pointer, release, part);
+      koffi.free(part);
+    }
+  };
+  return { array, schema, free };
+}
+
+/** Gives the object at each place in an array of JSON texts, as long as the array is there. */
+function textsIn(array, rows) {
+  const { buffers } = koffi.decode(array, arrowTypes().Array);
+  const [, offsets, data] = koffi.decode(buffers, 'void *', 3);
+  const places = Array.from(new BigInt64Array(koffi.view(offsets, 8 * (rows + 1))), Number);
+  const bytes = Buffer.from(koffi.view(data, Math.max(places[rows], 1)));
+  return i => (places[i] < places[i + 1] ? JSON.parse(bytes.toString('utf8', places[i], places[i + 1])) : null);
+}
+
 /** Name and values of each column in the result of the engine. */
 function readColumns(array, schema) {
   const { Array: ArrowArray, Schema } = arrowTypes();
@@ -273,30 +303,18 @@ function readColumns(array, schema) {
   });
 }
 
-async function measure(engine, request, zones, signal) {
-  const { release, Array: ArrowArray, Schema } = arrowTypes();
-  const given = toArrow(zones);
-  const array = koffi.alloc(ArrowArray, 1), schema = koffi.alloc(Schema, 1);
+async function measure(engine, request, given, signal) {
+  const table = newArrow();
   try {
-    if (!given) {
-      const toJson = zone => (zone instanceof Uint8Array ? { type: 'WKB', base64: Buffer.from(zone).toString('base64') } : zone);
-      request = { ...request, zones: zones.map(toJson) };
-    }
     const text = JSON.stringify(request);
     const info = await engine._run((api, handle, done) => {
       api.zonalStats ??= api.lib.func('void *re_zonal_stats(void *session, const char *request, uint64_t zones_array, '
         + 'uint64_t zones_schema, void *array, void *schema)');
-      api.zonalStats.async(handle, text, given?.array ?? 0n, given?.schema ?? 0n, array, schema, done);
+      api.zonalStats.async(handle, text, given?.array ?? 0n, given?.schema ?? 0n, table.array, table.schema, done);
     }, { signal });
-    return { info, columns: readColumns(array, schema) };
+    return { info, columns: readColumns(table.array, table.schema) };
   } finally {
-    // Nothing is there if the call failed.
-    for (const [part, type] of [[array, ArrowArray], [schema, Schema]]) {
-      const pointer = koffi.decode(part, type).release;
-      if (pointer) koffi.call(pointer, release, part);
-      koffi.free(part);
-    }
-    given?.free();
+    table.free();
   }
 }
 
@@ -344,7 +362,7 @@ function* toText(suffix, count, record, names, collection) {
 export async function zonalStats(engine, zones, raster, stats, options) {
   const {
     bands, weights, weightsBand, nodata = [], crs, rasterCrs, reproject = false, invalid = 'error',
-    include = false, output = 'records', threads, signal, ...others
+    include = [], output = 'records', threads, signal, ...others
   } = options ?? {};
   for (const name of Object.keys(others)) throw new TypeError(`zonalStats has no option ${name}`);
   engine._assertReady(signal);
@@ -364,23 +382,29 @@ export async function zonalStats(engine, zones, raster, stats, options) {
   });
   const numbers = value => (isList(value) ? Array.from(value) : value);
 
-  const found = await readZones(zones, include);
-  if (target.kind === 'geojson' && found.geometries.some(zone => zone instanceof Uint8Array)) {
+  const isGeojson = target.kind === 'geojson';
+  const wanted = include === true || (typeof include === 'string' ? [include] : [...(include || [])]);
+  const found = isPath(zones)
+    ? await readFile(engine, pathOf(zones), wanted, { withOutlines: isGeojson, threads, signal })
+    : readZones(zones, wanted);
+  if (isGeojson && found.outlines?.some(zone => zone instanceof Uint8Array)) {
     throw new TypeError('for GeoJSON as output, the zones have to be GeoJSON, too, and not WKB');
-  }
-  if (crs !== undefined && crs !== null) {
-    if (found.saysItsCrs) {
-      const { same } = await engine.request({ op: 'compare_crs', from: found.crs, to: crs }, { signal });
-      if (!same) throw new RangeError(`the zones are in ${found.crs}, and not in ${crs}`);
-    }
-    found.crs = crs;
   }
 
   const opened = [];
   try {
+    if (crs !== undefined && crs !== null) {
+      if (found.saysItsCrs) {
+        const { same } = await engine.request({ op: 'compare_crs', from: found.crs, to: crs }, { signal });
+        if (!same) throw new RangeError(`the zones are in ${found.crs}, and not in ${crs}`);
+      }
+      found.crs = crs;
+    }
     const zonesCrs = found.crs ?? undefined;
     const own = { raster, weights: hasWeightsRaster ? weights : null, rasterCrs, zonesCrs, signal };
     const rasters = await open(engine, own, opened);
+    found.given ??= toArrow(found.outlines);
+    const toJson = zone => (zone instanceof Uint8Array ? { type: 'WKB', base64: Buffer.from(zone).toString('base64') } : zone);
     const { info, columns } = await measure(engine, {
       rasters: rasters.rasters,
       bands: isObject(bands) && !isList(bands)
@@ -396,7 +420,8 @@ export async function zonalStats(engine, zones, raster, stats, options) {
       invalid,
       threads,
       include: Object.keys(found.columns),
-    }, found.geometries, signal);
+      zones: found.given ? undefined : found.outlines.map(toJson),
+    }, found.given, signal);
     for (const warning of [...rasters.warnings, ...info.warnings]) process.emitWarning(warning, 'SkarveWarning');
 
     const all = { ...found.columns, ...Object.fromEntries(columns) }, names = Object.keys(all);
@@ -409,9 +434,8 @@ export async function zonalStats(engine, zones, raster, stats, options) {
       for (const name of names) row[name] = plain(all[name][i]);
       return row;
     };
-    const isGeojson = target.kind === 'geojson';
     const record = isGeojson
-      ? i => ({ type: 'Feature', geometry: found.geometries[i], properties: values(i) })
+      ? i => ({ type: 'Feature', geometry: found.outlineAt(i), properties: values(i) })
       : values;
     const collection = { type: 'FeatureCollection', ...(isGeojson && await crsMember(engine, found.crs ?? rasters.crs)) };
     if (target.path) {
@@ -421,6 +445,7 @@ export async function zonalStats(engine, zones, raster, stats, options) {
     const records = Array.from({ length: info.rows }, (_, i) => record(i));
     return isGeojson ? { ...collection, features: records } : records;
   } finally {
+    found.given?.free();
     await engine._closeReaders(opened);
   }
 }

@@ -8,13 +8,26 @@ import sys
 import warnings
 
 
+# What `pip install skarve-engine[geo]` installs, or what that needs.
+GEO = {"geopandas", "numpy", "pandas", "pyarrow", "pyogrio", "pyproj", "rasterio", "shapely"}
+
+
 def need(module, purpose):
     """A module of another package, without which this package does all the rest."""
     try:
         return importlib.import_module(module)
     except ImportError as error:
         package = module.split(".")[0]
-        raise ImportError(f"{purpose} needs {package}, which is not installed") from error
+        hint = '. `pip install "skarve-engine[geo]"` installs it' if package in GEO else ""
+        raise ImportError(f"{purpose} needs {package}, which is not installed{hint}") from error
+
+
+def is_installed(module):
+    try:
+        importlib.import_module(module)
+    except ImportError:
+        return False
+    return True
 
 
 def warn(message):

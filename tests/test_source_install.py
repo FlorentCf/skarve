@@ -39,9 +39,9 @@ def build(request, tmp_path):
     if request.param == "pip":
         (package / "skarve").mkdir()
         (package / "skarve" / "__init__.py").touch()
-        for name in ("setup.py", "pyproject.toml"):
+        for name in ("setup.py", "pyproject.toml", "README.md"):
             shutil.copy(ROOT / "bindings/python" / name, package)
-        for name in ("README.md", "LICENSE", "NOTICE", "THIRD_PARTY.md"):
+        for name in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
             shutil.copy(ROOT / name, package)
         command = [sys.executable, "setup.py", "build_py"]
     else:

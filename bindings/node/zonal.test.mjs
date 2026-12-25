@@ -531,7 +531,37 @@ withFixture('many calls can run at the same time, and be cancelled', async fx =>
   }
 });
 
-withFixture('rasters can be on a server', async (fx, t) => {
+withFixture('zones in files are read by the engine', async fx => {
+  const zones = structuredClone(fx.zonesFc);
+  Object.assign(zones.features[0].properties, { name: 'é', code: { deep: [1, null] }, big: 0.1 + 0.2 });
+  Object.assign(zones.features[1], { properties: null });
+  zones.features.push({ type: 'Feature', geometry: null, properties: { name: 'nowhere' } });
+  const file = fx.at('some.geojson');
+  fs.writeFileSync(file, JSON.stringify(zones));
+  const measure = (input, more) => zonalStats(input, fx.valTif, 'count mean', { crs: CRS, include: true, ...more });
+  for (const output of ['records', 'columns', 'geojson']) {
+    for (const include of [true, ['code', 'name'], 'big', undefined]) {
+      assert.deepEqual(await measure(file, { output, include }), await measure(zones, { output, include }));
+    }
+  }
+  assert.deepEqual(await measure(file, { invalid: 'null', output: 'geojson' }), await measure(zones, { output: 'geojson' }));
+  // WKB has no text for the output, so the engine writes it.
+  fs.writeFileSync(fx.at('zone.wkb'), rectWkb(500000, 5999960, 500040, 6000000));
+  const { features: [zone] } = await measure(fx.at('zone.wkb'), { output: 'geojson' });
+  assert.equal(zone.geometry.type, 'Polygon');
+  assert.deepEqual(await measure(zone.geometry), await measure(fx.at('zone.wkb')));
+  fs.writeFileSync(file, '[]');
+  assert.deepEqual(await measure(file), []);
+  assert.deepEqual((await measure(file, { output: 'geojson' })).features, []);
+
+  await assert.rejects(measure(fx.zonesGeoJson, { include: ['name', 'q'] }), { code: 'INVALID_REQUEST', message: /no column q; there are name/ });
+  await assert.rejects(measure(fx.at('none.geojson')), /cannot read zones from .*none.geojson: /);
+  fs.writeFileSync(file, '{"type": "FeatureCollection", "features": [{"type": ');
+  await assert.rejects(measure(file), /cannot read zones from .*some.geojson: EOF while parsing/);
+  await assert.rejects(measure(fx.zonesGeoJson, { signal: AbortSignal.abort() }), /cancelled/);
+});
+
+withFixture('zones and rasters can be on a server', async (fx, t) => {
   const server = http.createServer((request, response) => {
     const file = fs.readFileSync(fx.at(path.basename(request.url)));
     const [, from, to] = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '') ?? [];
@@ -548,6 +578,8 @@ withFixture('rasters can be on a server', async (fx, t) => {
   const remote = name => ({ location: `${base}/${name}`, http: { allow_http: true } });
   const options = { crs: CRS, weightsBand: 2 };
   const expected = await zonalStats(fx.zonesFc, fx.valTif, 'sum weighted_mean', { ...options, weights: fx.wtTif });
-  const found = await zonalStats(fx.zonesFc, remote('values.tif'), 'sum weighted_mean', { ...options, weights: remote('weights.tif') });
-  assert.deepEqual(found, expected);
+  for (const zones of [fx.zonesFc, `${base}/${path.basename(fx.zonesGeoJson)}`, new URL(path.basename(fx.zonesGeoJson), base)]) {
+    const found = await zonalStats(zones, remote('values.tif'), 'sum weighted_mean', { ...options, weights: remote('weights.tif') });
+    assert.deepEqual(found, expected);
+  }
 });

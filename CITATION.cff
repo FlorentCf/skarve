@@ -7,4 +7,4 @@ authors:
 version: 0.5.0
 type: software
 license: Apache-2.0
-abstract: "A raster query engine with explicit numerical policies, bounded source access and optional lossless SKV serving snapshots."
+abstract: "Fast and exact zonal statistics of GeoTIFF, COG and Zarr rasters, for any number of polygons, in Rust, Python, Node.js and on the command line."
