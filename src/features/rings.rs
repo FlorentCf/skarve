@@ -22,7 +22,7 @@ struct Ring<'a> {
 struct Bands {
     height: f64,
     /// Where the edges of each band begin in `edges`.
-    starts: Vec<u32>,
+    starts: Vec<usize>,
     edges: Vec<u32>,
 }
 
@@ -57,24 +57,47 @@ impl<'a> Ring<'a> {
 
     fn bands(&self) -> &Bands {
         self.bands.get_or_init(|| {
-            let count = (self.points.len() / 4).clamp(1, 1 << 16);
-            let height = (self.high.y - self.low.y) / count as f64;
-            let range = |edge: &[Coord<f64>]| {
+            let mut count = (self.points.len() / 4).clamp(1, 1 << 16);
+            let mut height = (self.high.y - self.low.y) / count as f64;
+            let range = |count: usize, height: f64, edge: &[Coord<f64>]| {
                 let [one, other] = [edge[0].y, edge[1].y].map(|y| self.band(count, height, y));
                 one.min(other)..=one.max(other)
             };
-            let mut starts = vec![0; count + 1];
+            // Bound total duplicated edge references so zigzag rings cannot trigger O(V^2) OOM
+            // or integer overflow; fall back to a single band when average edge span is high.
+            let max_refs = self.points.len().saturating_mul(16).max(4096);
+            let mut total_refs = 0usize;
             for edge in self.points.windows(2) {
-                range(edge).for_each(|band| starts[band + 1] += 1);
+                let r = range(count, height, edge);
+                total_refs = total_refs.saturating_add(r.end() - r.start() + 1);
+                if total_refs > max_refs {
+                    count = 1;
+                    height = self.high.y - self.low.y;
+                    break;
+                }
+            }
+            let mut starts = vec![0usize; count + 1];
+            if count == 1 {
+                let n = self.points.len().saturating_sub(1);
+                starts[1] = n;
+                let edges = (0..n as u32).collect();
+                return Bands {
+                    height,
+                    starts,
+                    edges,
+                };
+            }
+            for edge in self.points.windows(2) {
+                range(count, height, edge).for_each(|band| starts[band + 1] += 1);
             }
             for band in 0..count {
                 starts[band + 1] += starts[band];
             }
             let mut next = starts.clone();
-            let mut edges = vec![0; starts[count] as usize];
+            let mut edges = vec![0u32; starts[count]];
             for (i, edge) in self.points.windows(2).enumerate() {
-                for band in range(edge) {
-                    edges[next[band] as usize] = i as u32;
+                for band in range(count, height, edge) {
+                    edges[next[band]] = i as u32;
                     next[band] += 1;
                 }
             }
@@ -95,7 +118,7 @@ impl<'a> Ring<'a> {
         let count = bands.starts.len() - 1;
         let band = self.band(count, bands.height, p.y);
         let mut is_inside = false;
-        for edge in &bands.edges[bands.starts[band] as usize..bands.starts[band + 1] as usize] {
+        for edge in &bands.edges[bands.starts[band]..bands.starts[band + 1]] {
             let [a, b] = [0, 1].map(|i| self.points[*edge as usize + i]);
             let (low, high) = if a.y <= b.y { (a, b) } else { (b, a) };
             if p.y < low.y || p.y > high.y {
@@ -117,7 +140,7 @@ impl<'a> Ring<'a> {
 
     /// Whether another ring lies inside this one. The rings may touch. Rounding can also have moved
     /// some corners to the wrong side, so most of them decide.
-    fn contains(&self, other: &Ring<'_>) -> bool {
+    fn contains(&self, other: &Ring<'_>, cancel: &AtomicBool) -> Result<bool> {
         let sides = |low: Coord<f64>, high: Coord<f64>| [low.x, low.y, -high.x, -high.y];
         let (own, others) = (sides(self.low, self.high), sides(other.low, other.high));
         let slack = (other.high.x - other.low.x).max(other.high.y - other.low.y) / 4.;
@@ -126,7 +149,7 @@ impl<'a> Ring<'a> {
             .zip(others)
             .any(|(own, other)| other < own - slack)
         {
-            return false;
+            return Ok(false);
         }
         let middle = |edge: &[Coord<f64>]| Coord {
             x: edge[0].x / 2. + edge[1].x / 2.,
@@ -134,7 +157,10 @@ impl<'a> Ring<'a> {
         };
         let middles = other.points.windows(2).map(middle);
         let (mut inside, mut outside) = (0, 0);
-        for p in other.points.iter().copied().chain(middles) {
+        for (seen, p) in other.points.iter().copied().chain(middles).enumerate() {
+            if seen & 255 == 0 {
+                check_cancel(cancel)?;
+            }
             match self.surrounds(p) {
                 Some(true) => inside += 1,
                 Some(false) => outside += 1,
@@ -145,7 +171,7 @@ impl<'a> Ring<'a> {
             }
         }
         // If all of it lies on this ring, the two are the same.
-        inside >= outside
+        Ok(inside >= outside)
     }
 }
 
@@ -163,11 +189,18 @@ pub(super) fn sort(rings: &[&[Coord<f64>]], cancel: &AtomicBool) -> Result<Vec<V
         .collect::<Result<_>>()?;
     let outer: Vec<usize> = (0..rings.len()).filter(|i| rings[*i].turn <= 0).collect();
     if let [alone] = outer[..] {
-        let holes = (0..rings.len()).filter(|i| *i != alone);
-        let is_clear = rings[alone].turn < 0;
-        let has_all = || holes.clone().all(|i| rings[alone].contains(&rings[i]));
-        if is_clear && has_all() {
-            return Ok(vec![[alone].into_iter().chain(holes).collect()]);
+        let holes: Vec<usize> = (0..rings.len()).filter(|i| *i != alone).collect();
+        if rings[alone].turn < 0 {
+            let mut all_inside = true;
+            for &i in &holes {
+                if !rings[alone].contains(&rings[i], cancel)? {
+                    all_inside = false;
+                    break;
+                }
+            }
+            if all_inside {
+                return Ok(vec![[alone].into_iter().chain(holes).collect()]);
+            }
         }
     }
     if let Some(parts) = assign(&rings, &outer, cancel)? {
@@ -177,13 +210,15 @@ pub(super) fn sort(rings: &[&[Coord<f64>]], cancel: &AtomicBool) -> Result<Vec<V
     let mut depths = Vec::with_capacity(rings.len());
     for (i, ring) in rings.iter().enumerate() {
         check_cancel(cancel)?;
-        let is_around = |j: &usize| {
+        let mut depth = 0usize;
+        for (j, other) in rings.iter().enumerate() {
             // Of two that are the same, the first is around the other.
-            let other = &rings[*j];
-            let is_larger = other.area > ring.area || (other.area == ring.area && *j < i);
-            *j != i && is_larger && other.contains(ring)
-        };
-        depths.push((0..rings.len()).filter(is_around).count());
+            let is_larger = other.area > ring.area || (other.area == ring.area && j < i);
+            if j != i && is_larger && other.contains(ring, cancel)? {
+                depth += 1;
+            }
+        }
+        depths.push(depth);
     }
     let outer: Vec<usize> = (0..rings.len()).filter(|i| depths[*i] % 2 == 0).collect();
     let parts = assign(&rings, &outer, cancel)?;
@@ -209,10 +244,15 @@ fn assign(
         check_cancel(cancel)?;
         // Nothing larger fits into a ring, except for what rounding does to its area.
         let first = by_area.partition_point(|at| rings[outer[*at]].area < ring.area * (1. - 1e-9));
-        let around = by_area[first..].iter();
-        let mut around = around.filter(|at| rings[outer[**at]].contains(ring));
-        match around.next() {
-            Some(at) => parts[*at].push(i),
+        let mut found = None;
+        for &at in &by_area[first..] {
+            if rings[outer[at]].contains(ring, cancel)? {
+                found = Some(at);
+                break;
+            }
+        }
+        match found {
+            Some(at) => parts[at].push(i),
             None => return Ok(None),
         }
     }
@@ -323,5 +363,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn zigzag_ring_bands_never_overflow_or_oom() {
+        // 131,076-vertex zigzag alternating between y=0 and y=10 previously overflowed u32
+        // (`131,075 * 32,769 > u32::MAX`) and attempted a >16 GiB band-edge allocation.
+        let n = 131_076usize;
+        let mut outer = Vec::with_capacity(n + 1);
+        for i in 0..n {
+            outer.push(Coord {
+                x: i as f64,
+                y: if i % 2 == 0 { 0.0 } else { 10.0 },
+            });
+        }
+        outer.push(outer[0]);
+        let ring = Ring::new(&outer, &CANCEL).unwrap();
+        let bands = ring.bands();
+        assert_eq!(bands.starts.len(), 2);
+        assert_eq!(bands.edges.len(), n);
+        assert_eq!(ring.surrounds(Coord { x: -1.0, y: 5.0 }), Some(false));
     }
 }

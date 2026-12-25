@@ -186,6 +186,21 @@ impl Place<'_> {
         }
     }
 
+    /// Open a sidecar file formed by appending `tail` verbatim to the full filename (as SQLite does
+    /// for `-wal` and `-journal`, preserving any uppercase/mixed-case extension like `.GPKG-wal`).
+    pub fn open_appended(&self, tail: &str) -> Result<Option<Input>> {
+        let Self::Folder(path) = self else {
+            return Ok(None);
+        };
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(tail);
+        let sidecar = PathBuf::from(sidecar);
+        if sidecar.is_file() {
+            return Ok(Some(Input::open(&sidecar)?));
+        }
+        Ok(None)
+    }
+
     /// What the file is called, without its suffix.
     pub fn stem(&self) -> String {
         let path = match self {

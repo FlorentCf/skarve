@@ -124,6 +124,12 @@ impl Field {
 
     /// Write a value as JSON, or nothing if it is missing.
     fn write(&self, bytes: &[u8], encoding: &Encoding, out: &mut Vec<u8>) -> Result<()> {
+        if !matches!(self.kind, b'C' | b'N' | b'F' | b'L' | b'D') {
+            bail!(unsupported(format!(
+                "a type that is not known here ({:?})",
+                char::from(self.kind)
+            )));
+        }
         let text = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
         // Only spaces fill the rest of a column.
         let start = text.iter().position(|byte| *byte != b' ');

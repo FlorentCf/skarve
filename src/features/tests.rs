@@ -1052,3 +1052,117 @@ mod with_gdal {
         }
     }
 }
+
+#[test]
+fn vector_reader_dos_and_edge_case_guards() {
+    use super::{dbf, input, sqlite, zip};
+
+    // 1. Hostile ZIP claiming 1 GiB uncompressed from 1 garbage byte must fail without allocating 1 GiB.
+    let mut bad_zip = Vec::new();
+    // Local file header (30 bytes) + name "a.geojson" (9 bytes) + 1 garbage byte
+    let name = b"a.geojson";
+    bad_zip.extend(b"PK\x03\x04");
+    bad_zip.extend(20u16.to_le_bytes()); // version
+    bad_zip.extend(0u16.to_le_bytes()); // flags
+    bad_zip.extend(8u16.to_le_bytes()); // deflate
+    bad_zip.extend([0u8; 4]); // time/date
+    bad_zip.extend(0u32.to_le_bytes()); // crc
+    bad_zip.extend(1u32.to_le_bytes()); // packed = 1
+    bad_zip.extend((1u32 << 30).to_le_bytes()); // uncompressed = 1 GiB
+    bad_zip.extend((name.len() as u16).to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(name);
+    bad_zip.push(0xff); // invalid deflate stream
+    let cd_offset = bad_zip.len() as u32;
+    // Central directory header (46 bytes) + name
+    bad_zip.extend(b"PK\x01\x02");
+    bad_zip.extend(20u16.to_le_bytes());
+    bad_zip.extend(20u16.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(8u16.to_le_bytes());
+    bad_zip.extend([0u8; 4]);
+    bad_zip.extend(0u32.to_le_bytes());
+    bad_zip.extend(1u32.to_le_bytes());
+    bad_zip.extend((1u32 << 30).to_le_bytes());
+    bad_zip.extend((name.len() as u16).to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(0u32.to_le_bytes());
+    bad_zip.extend(0u32.to_le_bytes()); // local header offset
+    bad_zip.extend(name);
+    let cd_size = bad_zip.len() as u32 - cd_offset;
+    // EOCD (22 bytes)
+    bad_zip.extend(b"PK\x05\x06");
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    bad_zip.extend(1u16.to_le_bytes());
+    bad_zip.extend(1u16.to_le_bytes());
+    bad_zip.extend(cd_size.to_le_bytes());
+    bad_zip.extend(cd_offset.to_le_bytes());
+    bad_zip.extend(0u16.to_le_bytes());
+    let archive = zip::Archive::open(Input::Bytes(bad_zip), &CANCEL).unwrap();
+    assert!(archive.extract("a.geojson", &CANCEL).is_err());
+
+    // 2. Binary DBF field type 'I' (int32) starting with 0x00 must return Unsupported, not null.
+    let mut bad_dbf = vec![0u8; 32 + 32 + 1 + 5];
+    bad_dbf[0] = 0x03; // dBASE III
+    bad_dbf[4..8].copy_from_slice(&1u32.to_le_bytes()); // 1 record
+    bad_dbf[8..10].copy_from_slice(&65u16.to_le_bytes()); // header bytes
+    bad_dbf[10..12].copy_from_slice(&5u16.to_le_bytes()); // record bytes (1 flag + 4 int32)
+    bad_dbf[32..34].copy_from_slice(b"id");
+    bad_dbf[32 + 11] = b'I'; // unsupported binary int32
+    bad_dbf[32 + 16] = 4; // width 4
+    bad_dbf[64] = 0x0d; // header terminator
+    bad_dbf[65] = b' '; // active record
+    bad_dbf[66..70].copy_from_slice(&0i32.to_le_bytes()); // starts with 0x00!
+    let table = dbf::Table::open(Input::Bytes(bad_dbf), None).unwrap();
+    let rows = table.read(0, 1).unwrap();
+    let mut part = Part::new(1);
+    let err = rows
+        .read(0, &[&table.fields[0]], &mut part.columns)
+        .unwrap_err();
+    assert!(err.is::<Unsupported>(), "expected Unsupported, got {err:#}");
+
+    // 3. Uppercase `.GPKG` finds exact `zones.GPKG-journal` sidecar and refuses hot journal.
+    let dir = tempfile::tempdir().unwrap();
+    let upper_gpkg = dir.path().join("zones.GPKG");
+    std::fs::write(&upper_gpkg, b"SQLite format 3\0").unwrap();
+    let hot_journal = dir.path().join("zones.GPKG-journal");
+    std::fs::write(&hot_journal, [1u8; 16]).unwrap();
+    let place = Place::Folder(upper_gpkg.clone());
+    assert!(place.open_appended("-journal").unwrap().is_some());
+    let w = Wanted {
+        path: upper_gpkg.to_str().unwrap(),
+        layer: None,
+        include: &Include::Nothing,
+        form: Form::Short,
+    };
+    let jerr = read_place("gpkg", &place, &w, 1, &CANCEL).unwrap_err();
+    assert!(
+        jerr.is::<Unsupported>(),
+        "expected hot-journal Unsupported, got {jerr:#}"
+    );
+
+    // 4. Overlapping SQLite local B-tree cells on a single 512-byte page are rejected.
+    let mut page = vec![0u8; 512];
+    page[..16].copy_from_slice(b"SQLite format 3\0");
+    page[16..18].copy_from_slice(&512u16.to_be_bytes()); // page size 512
+    page[56..60].copy_from_slice(&1u32.to_be_bytes()); // UTF-8
+    page[100] = 13; // table leaf page
+    page[103..105].copy_from_slice(&10u16.to_be_bytes()); // 10 overlapping cells
+    for i in 0..10usize {
+        page[108 + 2 * i..110 + 2 * i].copy_from_slice(&300u16.to_be_bytes());
+    }
+    page[300] = 100; // payload length 100 bytes (10 * 100 = 1000 > 512!)
+    page[301] = 1; // rowid 1
+    page[302] = 1; // valid 1-byte SQLite record header (0 columns)
+    let db = sqlite::Database::open(Input::Bytes(page), None, &CANCEL).unwrap();
+    let oerr = db.tables(&["gpkg_contents"], &CANCEL).unwrap_err();
+    assert!(
+        oerr.to_string().contains("overlap"),
+        "expected overlap rejection, got {oerr:#}"
+    );
+    let _ = input::Bytes(&[]);
+}

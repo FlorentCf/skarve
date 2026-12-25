@@ -168,8 +168,14 @@ impl Encoding {
         Ok(match self {
             Self::Unnamed => match std::str::from_utf8(bytes) {
                 Ok(text) => text.into(),
-                // The last character of a long text may be cut off.
-                Err(error) if error.error_len().is_none() && error.valid_up_to() > 0 => {
+                // The last character of a long UTF-8 text may be cut off at the DBF column width.
+                // Require the valid prefix to already contain non-ASCII UTF-8 so Windows-1252 names
+                // ending in an accented byte (e.g. "Saint-André") are not truncated.
+                Err(error)
+                    if error.error_len().is_none()
+                        && error.valid_up_to() > 0
+                        && !bytes[..error.valid_up_to()].is_ascii() =>
+                {
                     String::from_utf8_lossy(&bytes[..error.valid_up_to()])
                 }
                 Err(_) => WINDOWS_1252.decode_without_bom_handling(bytes).0,
@@ -266,6 +272,15 @@ mod tests {
         // The end of a text that did not fit into its column.
         let cut = &"Saint-Étienne-lès-Remiremont".as_bytes()[..17];
         assert_eq!(known("", cut).as_deref(), Some("Saint-Étienne-l"));
+        // Windows-1252 names ending in accented bytes (0xC2..=0xF4) must not be truncated as UTF-8.
+        assert_eq!(known("", b"Saint-Andr\xe9").as_deref(), Some("Saint-André"));
+        assert_eq!(known("", b"Bogot\xe1").as_deref(), Some("Bogotá"));
+        assert_eq!(
+            known("", b"Franche-Comt\xe9").as_deref(),
+            Some("Franche-Comté")
+        );
+        assert_eq!(known("", b"Wei\xdf").as_deref(), Some("Weiß"));
+        assert_eq!(known("", b"Lule\xe5").as_deref(), Some("Luleå"));
         assert!(DOS.iter().all(|(_, table)| table.chars().count() == 128));
     }
 }

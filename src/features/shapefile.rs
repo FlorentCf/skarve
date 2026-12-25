@@ -29,7 +29,7 @@ struct Record {
     bytes: u64,
 }
 
-fn find_records(shapes: &Input, index: Option<&Input>) -> Result<Vec<Record>> {
+fn find_records(shapes: &Input, index: Option<&Input>, cancel: &AtomicBool) -> Result<Vec<Record>> {
     let header = shapes.read(0, HEADER as usize)?;
     ensure!(
         Bytes(&header).u32_be(0)? == 9994 && Bytes(&header).u32(28)? == 1000,
@@ -53,11 +53,17 @@ fn find_records(shapes: &Input, index: Option<&Input>) -> Result<Vec<Record>> {
     let mut records = Vec::new();
     let mut from = HEADER;
     while from < shapes.len() {
+        if records.len() & 255 == 0 {
+            crate::model::check_cancel(cancel)?;
+        }
         let entry = nearby.read(from, 8);
         let entry = entry.with_context(|| format!("zone {}", records.len()))?;
         let bytes = double(entry, 4)?;
         records.push(Record { from, bytes });
-        from += 8 + bytes;
+        from = from
+            .checked_add(8)
+            .and_then(|v| v.checked_add(bytes))
+            .context("the shapefile record length overflows")?;
     }
     Ok(records)
 }
@@ -169,6 +175,9 @@ fn write_wkb(
     let starts = record.part(first, from)?;
     let bytes = count.checked_mul(16).context("it has too many points")?;
     let from = first + from;
+    if count == 0 {
+        return Ok(());
+    }
     let points = Points {
         places: record.part(from, bytes)?,
         // The smallest and the largest height come first.
@@ -177,9 +186,6 @@ fn write_wkb(
             false => None,
         },
     };
-    if count == 0 {
-        return Ok(());
-    }
     if plain == 8 {
         points.begin(4, out);
         out.extend((count as u32).to_le_bytes());
@@ -267,7 +273,7 @@ pub(super) fn read(
             input.with_context(|| format!("the .{suffix} file"))
         }
     };
-    let mut files = parallel::map_indexed(5, 5, cancel, open)?.into_iter();
+    let mut files = parallel::map_indexed(threads.min(5).max(1), 5, cancel, open)?.into_iter();
     let mut next = || files.next().flatten();
     let shapes = next().context("there is no .shp file")?;
     let (index, table, encoding, crs) = (next(), next(), next(), next());
@@ -298,7 +304,7 @@ pub(super) fn read(
     let table = table.map(|input| Table::open(input, encoding));
     let table = table.transpose().context("the .dbf file")?;
 
-    let records = find_records(&shapes, index.as_ref())?;
+    let records = find_records(&shapes, index.as_ref(), cancel)?;
     let all = table.iter().flat_map(|table| &table.fields);
     let all: Vec<&Field> = all.collect();
     let known = || {

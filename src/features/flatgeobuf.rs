@@ -56,7 +56,10 @@ impl<'a> Table<'a> {
         let Some(at) = self.field(number)? else {
             return Ok(None);
         };
-        Ok(Some(at + self.bytes.u32(at)? as usize))
+        let target = at
+            .checked_add(self.bytes.u32(at)? as usize)
+            .context("the file is damaged")?;
+        Ok(Some(target))
     }
 
     fn byte(&self, number: usize) -> Result<u8> {
@@ -70,9 +73,10 @@ impl<'a> Table<'a> {
             return Ok(None);
         };
         let bytes = (self.bytes.u32(at)? as usize).checked_mul(size);
+        let start = at.checked_add(4).context("the file is damaged")?;
         Ok(Some(
             self.bytes
-                .part(at + 4, bytes.context("the file is damaged")?)?,
+                .part(start, bytes.context("the file is damaged")?)?,
         ))
     }
 
@@ -90,10 +94,17 @@ impl<'a> Table<'a> {
         let Some(list) = self.list(number, 4)? else {
             return Ok(Vec::new());
         };
-        let from = self.target(number)?.context("there is a list")? + 4;
+        let from = self
+            .target(number)?
+            .context("there is a list")?
+            .checked_add(4)
+            .context("the file is damaged")?;
         let table = |i: usize| {
             let at = from + 4 * i;
-            Self::new(self.bytes, at + self.bytes.u32(at)? as usize)
+            let target = at
+                .checked_add(self.bytes.u32(at)? as usize)
+                .context("the file is damaged")?;
+            Self::new(self.bytes, target)
         };
         (0..list.len() / 4).map(table).collect()
     }
@@ -115,7 +126,7 @@ struct Header {
     from: u64,
 }
 
-fn read_header(input: &Input) -> Result<Header> {
+fn read_header(input: &Input, cancel: &AtomicBool) -> Result<Header> {
     let start = input.read(0, 12.min(input.len()) as usize)?;
     ensure!(
         start.len() == 12 && start.starts_with(b"fgb\x03fgb"),
@@ -124,14 +135,27 @@ fn read_header(input: &Input) -> Result<Header> {
     let bytes = Bytes(&start).u32(8)?;
     let content = input.read(12, bytes as usize)?;
     let header = Table::root(&content)?;
-    let columns = header.tables(7)?;
-    let columns = columns.into_iter().map(|column| {
+    let raw_columns = header.tables(7)?;
+    // Bound cumulative decoded column name bytes so FlatBuffers DAG sharing cannot amplify a tiny
+    // header into tens of GiB of cloned Strings.
+    let name_budget = content.len().saturating_mul(2).max(4096);
+    let mut name_bytes = 0usize;
+    let mut columns = Vec::with_capacity(raw_columns.len());
+    for (i, column) in raw_columns.into_iter().enumerate() {
+        if i & 255 == 0 {
+            check_cancel(cancel)?;
+        }
         let name = column.text(0)?.context("a column has no name")?;
-        Ok(Column {
+        name_bytes = name_bytes.saturating_add(name.len());
+        ensure!(
+            name_bytes <= name_budget,
+            "the file is damaged: its column names overlap"
+        );
+        columns.push(Column {
             name: name.to_owned(),
             kind: column.byte(1)?,
-        })
-    });
+        });
+    }
     let count = header.field(8)?.map(|at| header.bytes.u64(at));
     let node = header.field(9)?.map(|at| header.bytes.u16(at));
     let count = count.transpose()?.unwrap_or(0);
@@ -140,18 +164,26 @@ fn read_header(input: &Input) -> Result<Header> {
     if count > 0 && node > 0 {
         // An index of where the zones lie, in levels. Each entry has 40 bytes.
         ensure!(node > 1, "its index is damaged");
+        let max_entries = input.len().saturating_sub(from) / 40;
+        ensure!(count <= max_entries, "the file ends too early");
         let (mut level, mut entries) = (count, count);
         while level > 1 || entries == count {
             level = level.div_ceil(node);
-            entries += level;
-            ensure!(entries <= input.len() / 40, "the file ends too early");
+            entries = entries
+                .checked_add(level)
+                .filter(|&n| n <= max_entries)
+                .context("the file ends too early")?;
         }
-        from += entries * 40;
+        let index_bytes = entries.checked_mul(40).context("the file ends too early")?;
+        from = from
+            .checked_add(index_bytes)
+            .filter(|&end| end <= input.len())
+            .context("the file ends too early")?;
     }
     Ok(Header {
         name: header.text(0)?.unwrap_or_default().to_owned(),
         kind: header.byte(2)?,
-        columns: columns.collect::<Result<_>>()?,
+        columns,
         crs: header.table(10)?.map(read_crs).transpose()?.flatten(),
         from,
     })
@@ -160,7 +192,10 @@ fn read_header(input: &Input) -> Result<Header> {
 fn read_crs(crs: Table<'_>) -> Result<Option<String>> {
     let authority = crs.text(0)?.filter(|name| !name.is_empty());
     let authority = authority.unwrap_or("EPSG").to_ascii_uppercase();
-    let code = crs.field(1)?.map(|at| crs.bytes.u32(at)).transpose()?;
+    let code = crs
+        .field(1)?
+        .map(|at| crs.bytes.u32(at).map(|v| v as i32))
+        .transpose()?;
     let code = code.filter(|code| *code > 0).map(|code| code.to_string());
     let code = match code {
         Some(code) => Some(code),
@@ -242,9 +277,18 @@ fn write_wkb(
     };
     match kind {
         1 => {
-            ensure!(count == 1, "a point has {count} places");
-            begin(1, out);
-            write(0..1, out);
+            if count == 0 {
+                begin(1, out);
+                out.extend(f64::NAN.to_le_bytes());
+                out.extend(f64::NAN.to_le_bytes());
+                if heights.is_some() {
+                    out.extend(f64::NAN.to_le_bytes());
+                }
+            } else {
+                ensure!(count == 1, "a point has {count} places");
+                begin(1, out);
+                write(0..1, out);
+            }
         }
         2 => {
             begin(2, out);
@@ -408,7 +452,7 @@ pub(super) fn read(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Features> {
-    let header = read_header(input)?;
+    let header = read_header(input, cancel)?;
     check_layer(wanted.layer, slice::from_ref(&header.name))?;
     let all = || {
         header
@@ -418,12 +462,24 @@ pub(super) fn read(
             .collect::<Vec<_>>()
     };
     let names = wanted.include.names(|| Ok(all()))?;
-    let has = |name: &str| header.columns.iter().any(|column| column.name == name);
-    check_columns(&names, has, all)?;
-    let place = |column: &Column| names.iter().position(|name| *name == column.name);
+    let known_cols: std::collections::HashSet<&str> = header
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    check_columns(&names, |name| known_cols.contains(name), all)?;
+    let name_index: std::collections::HashMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.as_str(), i))
+        .collect();
     let reader = Reader {
         header: &header,
-        places: header.columns.iter().map(place).collect(),
+        places: header
+            .columns
+            .iter()
+            .map(|column| name_index.get(column.name.as_str()).copied())
+            .collect(),
         form: wanted.form,
     };
     let mut parts = Vec::new();
@@ -436,14 +492,21 @@ pub(super) fn read(
         let mut zones: Vec<Range<usize>> = Vec::new();
         let mut at = 0;
         while at + 4 <= window.len() {
-            let end = at + 4 + Bytes(&window).u32(at)? as usize;
+            if zones.len() & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            let size = Bytes(&window).u32(at)? as usize;
+            let body_start = at.checked_add(4).context("the file is damaged")?;
+            let end = body_start
+                .checked_add(size)
+                .context("the file is damaged")?;
             if end > window.len() {
                 if !zones.is_empty() {
                     break;
                 }
                 window = input.read(from, end)?;
             }
-            zones.push(at + 4..end);
+            zones.push(body_start..end);
             at = end;
         }
         ensure!(!zones.is_empty(), "the file ends too early");

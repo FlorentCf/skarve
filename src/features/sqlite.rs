@@ -138,7 +138,7 @@ fn number(bytes: &[u8]) -> Result<(i64, &[u8])> {
 }
 
 /// Read which pages are in a log, as far as it was completed.
-fn read_log(input: Input, page_bytes: usize) -> Result<Option<Log>> {
+fn read_log(input: Input, page_bytes: usize, cancel: &AtomicBool) -> Result<Option<Log>> {
     if input.len() < 32 {
         return Ok(None);
     }
@@ -172,7 +172,12 @@ fn read_log(input: Input, page_bytes: usize) -> Result<Option<Log>> {
     {
         let mut nearby = Nearby::new(&input);
         let mut at = 32;
+        let mut frames = 0usize;
         while at + 24 + page_bytes as u64 <= input.len() {
+            if frames & 255 == 0 {
+                check_cancel(cancel)?;
+            }
+            frames += 1;
             let frame = Bytes(nearby.read(at, 24 + page_bytes)?);
             sums = add(add(sums, &frame.0[..8]), &frame.0[24..]);
             let is_valid = frame.0[8..16] == header.0[16..24]
@@ -193,7 +198,7 @@ fn read_log(input: Input, page_bytes: usize) -> Result<Option<Log>> {
 
 impl Database {
     /// Open a file, given another one with changes that it does not have yet.
-    pub fn open(input: Input, log: Option<Input>) -> Result<Self> {
+    pub fn open(input: Input, log: Option<Input>, cancel: &AtomicBool) -> Result<Self> {
         ensure!(input.len() >= 100, "it is not an SQLite file");
         let header = input.read(0, 100)?.into_owned();
         ensure!(
@@ -211,7 +216,9 @@ impl Database {
         );
         // Without this mark, what is left of a log means nothing.
         let log = log.filter(|_| header[19] == 2);
-        let log = log.map(|log| read_log(log, page_bytes)).transpose()?;
+        let log = log
+            .map(|log| read_log(log, page_bytes, cancel))
+            .transpose()?;
         let mut database = Self {
             input,
             log: log.flatten(),
@@ -300,6 +307,7 @@ impl Database {
         pages: &mut Pages<'_>,
         leaves: &Leaves,
         index: usize,
+        cancel: &AtomicBool,
         mut each: impl FnMut(i64, &[u8]) -> Result<()>,
     ) -> Result<()> {
         let leaf = leaves.numbers[index];
@@ -312,7 +320,11 @@ impl Database {
         );
         let usable = &page.0[..self.usable];
         let mut joined = Vec::new();
+        let mut local_bytes = 0usize;
         for i in 0..usize::from(page.u16_be(start + 3)?) {
+            if i & 255 == 0 {
+                check_cancel(cancel)?;
+            }
             let cell = usize::from(page.u16_be(start + 8 + 2 * i)?);
             let cell = usable
                 .get(cell..)
@@ -322,6 +334,12 @@ impl Database {
             let bytes = usize::try_from(bytes).context("the file is damaged: a row has no size")?;
             let most = self.usable - 35;
             if bytes <= most {
+                // Distinct local cells on a valid B-tree leaf page occupy disjoint byte ranges,
+                // so their cumulative payload cannot exceed the usable page size.
+                local_bytes = local_bytes
+                    .checked_add(bytes)
+                    .filter(|&sum| sum <= self.usable)
+                    .with_context(|| format!("the file is damaged: rows on page {leaf} overlap"))?;
                 each(row, Bytes(cell).part(0, bytes)?)?;
                 continue;
             }
@@ -335,10 +353,19 @@ impl Database {
             let least = (self.usable - 12) * 32 / 255 - 23;
             let here = least + (bytes - least) % (self.usable - 4);
             let here = if here <= most { here } else { least };
+            local_bytes = local_bytes
+                .checked_add(here)
+                .filter(|&sum| sum <= self.usable)
+                .with_context(|| format!("the file is damaged: rows on page {leaf} overlap"))?;
             joined.clear();
             joined.extend(Bytes(cell).part(0, here)?);
             let mut next = Bytes(cell).u32_be(here)?;
+            let mut hops = 0usize;
             while joined.len() < bytes {
+                if hops & 63 == 0 {
+                    check_cancel(cancel)?;
+                }
+                hops += 1;
                 let page = Bytes(pages.read(next)?);
                 let more = (bytes - joined.len()).min(self.usable - 4);
                 joined.extend(page.part(4, more)?);
@@ -376,7 +403,7 @@ impl Database {
                 1..=4 => kind as usize,
                 5 => 6,
                 6 | 7 => 8,
-                12.. => ((kind - 12) / 2) as usize,
+                12.. => usize::try_from((kind - 12) / 2).context("the file is damaged")?,
                 _ => bail!("the file is damaged: a value has no type"),
             };
             places.push((kind, from, bytes));
@@ -437,7 +464,8 @@ impl Database {
         let mut pages = self.pages();
         let leaves = self.leaves(table, cancel)?;
         for i in 0..leaves.numbers.len() {
-            self.read_rows(&mut pages, &leaves, i, |row, content| {
+            check_cancel(cancel)?;
+            self.read_rows(&mut pages, &leaves, i, cancel, |row, content| {
                 let mut values = self.values(table, &columns, row, content)?.into_iter();
                 let mut value = |place: &Option<usize>| match place {
                     Some(_) => values.next().unwrap_or(Value::Null),

@@ -45,7 +45,7 @@ impl Kind {
             "FLOAT" => Self::Single,
             "DOUBLE" | "REAL" | "NUMERIC" => Self::Double,
             "DATETIME" => Self::Time,
-            _ if json.contains(&column.name) => Self::Json,
+            _ if json.contains(&column.name.to_ascii_lowercase()) => Self::Json,
             _ => Self::Plain,
         }
     }
@@ -62,7 +62,13 @@ impl Kind {
             },
             Value::Real(value) if !value.is_finite() => Ok(()),
             Value::Real(value) => match self {
-                Self::Single => write_json(*value as f32, out),
+                Self::Single => {
+                    let single = *value as f32;
+                    if !single.is_finite() {
+                        return Ok(());
+                    }
+                    write_json(single, out)
+                }
                 _ => write_json(value, out),
             },
             Value::Text(text) => match self {
@@ -95,6 +101,9 @@ fn outline<'a>(value: &Value<'a>, cancel: &AtomicBool) -> Result<Option<&'a [u8]
         header.starts_with(b"GP"),
         "its outline is not in the format of GeoPackage"
     );
+    if header[3] & 0x20 != 0 {
+        bail!(unsupported("an outline has curves or another special form"));
+    }
     // After the header is a box around the outline, if there is one.
     let extent = match header[3] >> 1 & 7 {
         0 => 0,
@@ -107,12 +116,13 @@ fn outline<'a>(value: &Value<'a>, cancel: &AtomicBool) -> Result<Option<&'a [u8]
         .get(8 + extent..)
         .context("its outline ends too early")?;
     let kind = WkbReader { bytes: wkb }.header()?.kind;
-    if header[3] & 0x20 != 0 || (8..=17).contains(&kind) {
+    if (8..=17).contains(&kind) {
         bail!(unsupported("an outline has curves or another special form"));
     }
     if kind == 7
         && let Err(error) = Shape::default().read_bytes(wkb, cancel)
     {
+        check_cancel(cancel)?;
         // Such as a collection that has curves in it.
         bail!(unsupported(format!("{error:#}")));
     }
@@ -207,7 +217,7 @@ fn json_columns(
             && table.eq_ignore_ascii_case(of)
             && kind == "application/json"
         {
-            found.insert(column.to_string());
+            found.insert(column.to_ascii_lowercase());
         }
         Ok(())
     })?;
@@ -223,8 +233,8 @@ pub(super) fn read(
     let input = place.open(cancel)?;
     let (mut log, mut journal) = (None, None);
     if let Place::Folder(_) = place {
-        log = place.open_next("gpkg-wal", cancel)?;
-        journal = place.open_next("gpkg-journal", cancel)?;
+        log = place.open_appended("-wal")?;
+        journal = place.open_appended("-journal")?;
     }
     // With this file, SQLite undoes what a program has only half written.
     if let Some(journal) = journal.filter(|journal| journal.len() > 0) {
@@ -235,7 +245,7 @@ pub(super) fn read(
             ));
         }
     }
-    let database = Database::open(input, log)?;
+    let database = Database::open(input, log, cancel)?;
     let layers = layers(&database, cancel)?;
     let names: Vec<String> = layers.iter().map(|layer| layer.name.clone()).collect();
     ensure!(!names.is_empty(), "it has no layers");
@@ -284,7 +294,7 @@ pub(super) fn read(
         let mut pages = database.pages();
         for leaf in i * PAGES..count.min((i + 1) * PAGES) {
             check_cancel(cancel)?;
-            database.read_rows(&mut pages, &leaves, leaf, |row, content| {
+            database.read_rows(&mut pages, &leaves, leaf, cancel, |row, content| {
                 let values = database.values(&table, &places, row, content)?;
                 add(&mut part, &kinds, &values, wanted.form, cancel)
                     .with_context(|| format!("the zone with the number {row}"))
