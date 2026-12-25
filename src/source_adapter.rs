@@ -273,19 +273,36 @@ fn is_url(location: &str) -> bool {
     location.starts_with("https://") || location.starts_with("http://")
 }
 
-/// Open the files of a mosaic. They join each other at once, so that not all of them are open at
-/// the same time.
 fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
-    ensure!(
-        spec.identity.is_none(),
-        "mosaic source does not accept a single-file content identity"
-    );
     ensure!(
         !spec.allow_rotated,
         "the files of a mosaic must be north-up"
     );
+    let (sources, names) = open_together(spec, "mosaic", cancel)?;
+    let mosaic = crate::mosaic_source::MosaicSource::of_joined(sources, &names, cancel)?;
+    Ok(Box::new(mosaic))
+}
+
+fn open_stack(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    let (sources, _names) = open_together(spec, "stack", cancel)?;
+    let sources = sources.into_iter().map(std::sync::Arc::from).collect();
+    let stack = crate::stack_source::StackSource::from_shared_cancellable(sources, true, cancel)?;
+    Ok(Box::new(stack))
+}
+
+/// Open the files of a mosaic or stack. They join each other at once, so that not all of them are
+/// open at the same time. Their names are for messages.
+fn open_together(
+    spec: &SourceSpec,
+    what: &str,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Box<SharedSource>>, Vec<String>)> {
+    ensure!(
+        spec.identity.is_none(),
+        "{what} source does not accept a single-file content identity"
+    );
     let files = spec.locations.as_ref();
-    let files = files.context("mosaic source requires 'locations' array")?;
+    let files = files.with_context(|| format!("{what} source requires 'locations' array"))?;
     let requests = if files.iter().any(|file| is_url(file)) {
         spec.http.max_concurrency.max(env_http_concurrency())
     } else {
@@ -309,15 +326,14 @@ fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSourc
     let sources = parallel::map_indexed(threads, files.len(), cancel, |i| {
         let source = open_shared_source(&spec_of_file(spec, &files[i]), cancel);
         let mut source =
-            source.with_context(|| format!("file {} of the mosaic ({})", i + 1, names[i]))?;
+            source.with_context(|| format!("file {} of the {what} ({})", i + 1, names[i]))?;
         source.join(&together);
         Ok(source)
     })?;
-    let mosaic = crate::mosaic_source::MosaicSource::of_joined(sources, &names, cancel)?;
-    Ok(Box::new(mosaic))
+    Ok((sources, names))
 }
 
-/// How to open one of the files of a mosaic.
+/// How to open one of the files of a mosaic or stack.
 fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
     let url = reqwest::Url::parse(file).ok().filter(|_| is_url(file));
     let path = url.map_or_else(|| file.to_owned(), |url| url.path().to_owned());
@@ -350,9 +366,12 @@ fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
         overview: None,
         crs: spec.crs.clone(),
         longitude_shift: 0,
-        bands: spec.bands.clone(),
+        bands: match spec.format {
+            SourceFormat::Stack => None,
+            _ => spec.bands.clone(),
+        },
         use_summaries: spec.use_summaries,
-        allow_rotated: false,
+        allow_rotated: spec.allow_rotated && format != SourceFormat::Skv,
         identity: None,
         http,
     }
@@ -362,8 +381,10 @@ fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
 fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
     check_cancel(cancel)?;
     crate::source::validate_source_spec(spec)?;
-    if spec.format == SourceFormat::Mosaic {
-        return open_mosaic(spec, cancel);
+    match spec.format {
+        SourceFormat::Mosaic => return open_mosaic(spec, cancel),
+        SourceFormat::Stack => return open_stack(spec, cancel),
+        _ => (),
     }
     let is_remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");
     let suffix_path = if is_remote {

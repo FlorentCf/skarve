@@ -9,7 +9,7 @@ use super::{
     supply::MOST_PARTS,
     survey::{Reader, Survey},
     tally::{Memory, Needs, State, Weights},
-    tiling::Tiling,
+    tiling::{Tiling, tile_at},
 };
 use crate::{
     aggregate::Recipe,
@@ -82,7 +82,45 @@ impl quantile_select::Tiles for Tiles<'_> {
                 bands,
             })
             .collect();
-        query.source.download(&parts, WAVE_BYTES, query.cancel)
+        let ext = engine
+            .external_weights
+            .filter(|ew| ew.source.requests_at_once() > 0);
+        let value_remote = query.source.requests_at_once() > 0;
+        let budget = if value_remote && ext.is_some() {
+            WAVE_BYTES / 2
+        } else {
+            WAVE_BYTES
+        };
+        let mut ahead = if value_remote {
+            query.source.download(&parts, budget, query.cancel)?
+        } else {
+            Ahead::nothing_for(parts.len())
+        };
+        if let Some(ew) = ext {
+            let weight_band = [ew.band];
+            let mut mapped: Vec<(usize, [usize; 4])> = Vec::new();
+            for (i, part) in parts.iter().take(ahead.enough_for.max(1)).enumerate() {
+                if let Some((w_win, _, _)) = ew.overlap(part.window) {
+                    mapped.push((i, w_win));
+                }
+            }
+            if !mapped.is_empty() {
+                let w_parts: Vec<Wanted<'_>> = mapped
+                    .iter()
+                    .map(|(_, win)| Wanted {
+                        window: *win,
+                        bands: &weight_band,
+                    })
+                    .collect();
+                let w_ahead = ew.source.download(&w_parts, budget, query.cancel)?;
+                if w_ahead.enough_for < mapped.len() {
+                    ahead.enough_for = ahead.enough_for.min(mapped[w_ahead.enough_for].0).max(1);
+                }
+                ahead.bytes = ahead.bytes.saturating_add(w_ahead.bytes);
+                ahead.held.extend(w_ahead.held);
+            }
+        }
+        Ok(ahead)
     }
 
     fn read(
@@ -93,6 +131,8 @@ impl quantile_select::Tiles for Tiles<'_> {
     ) -> Result<()> {
         let (pixels, piece) = self.piece(tile);
         let (spans, cells) = pixels.of(piece);
+        let tile_window = self.tiling.window(tile_at(piece.tile));
+        let tile_origin = [tile_window[0], tile_window[1]];
         let bands: Vec<usize> = wanted.iter().map(|&i| self.bands[i]).collect();
         let groups = self.engine.groups(&self.tiling, &bands);
         let mut memory = Memory::default();
@@ -105,6 +145,7 @@ impl quantile_select::Tiles for Tiles<'_> {
                     &self.needs,
                     view,
                     weights,
+                    tile_origin,
                     spans,
                     cells,
                     &mut memory,

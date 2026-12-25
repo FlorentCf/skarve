@@ -168,6 +168,21 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - An SKV file on a server accepts the same `http` options as other rasters. Before, it had smaller limits for the cache and for a request, and could not be read any more after 65,536 reads.
 - Two remote Zarr arrays with the same metadata file had the same identity, so a saved index of one was accepted for the other.
 
+### 16. Raster stacks, external weights, Node & CLI `zonal-stats`, and performance polish
+- **Aligned & mixed raster stacks (`src/stack_source.rs`, `format: "stack"`, `register_stack`)**: `zonal_stats` (Python, Node.js, and CLI) accepts lists, tuples, named dictionaries, and 2D/3D `xarray.Dataset`s of rasters (up to 4,096 members). Aligned rasters share a single geometry pass and parallel native tile scan (`StackSource`) with zero-copy band views; mixed grids and projections are grouped automatically and merged into one table.
+- **External weights raster**: `weights` accepts another aligned raster (GeoTIFF/COG/Zarr/SKV file, URL, `Source`, rasterio dataset, `xarray.DataArray`, or NumPy array, with `weights_band` / `weightsBand` / `--weights-band`), including shifted/cropped extents with masked out-of-bounds padding and concurrent remote HTTP downloads. Multiple non-shared Python readers (`rasterio`, `dask`, `xarray`) dispatch concurrently on the main thread without deadlocking (`_MultiServer`).
+- **Additional statistics & direct outputs**:
+  - Added `weighted_cv` (`weighted_coefficient_of_variation`), `class_weight` (per-class sum of `fraction * weight`), and `min_center_x`, `min_center_y`, `max_center_x`, `max_center_y` (deterministic smallest `(row, col)` tie-breaking, including on rotated grids).
+  - Added `output="geojson"` (`FeatureCollection`) and direct file writing in Python (`.csv`, `.parquet`, `.geoparquet`, `.geojson`, `.gpkg`, `.fgb`, `.shp`), Node (`.csv`, `.geojson`), and CLI (`csv`, `json`, `jsonl`, `geojson`).
+- **Whole-file Node.js & CLI zonal statistics**:
+  - Node.js / TypeScript (`bindings/node/zonal.mjs`): `zonalStats()`, `engine.zonalStats()`, and `source.zonalStats()` with async koffi FFI, zero-copy Arrow C Data Interface WKB staging, stacks, external weights, and `AbortSignal`.
+  - CLI (`src/zonal_cli.rs`): `skarve zonal-stats ZONES RASTER [RASTER2 ...]` (alias `skarve zonal`) reading GeoJSON, GeoJSONSeq, and WKB in every build (including standalone zero-GDAL binaries) plus GeoPackage/Shapefile/FlatGeobuf/GeoParquet when built with GDAL.
+- **Performance polish**:
+  - Eliminated double native execution in Python `cleave_dataframe()` when `pyarrow` is not installed.
+  - Parallelized BLAKE3 immutability hashing in `MemoryRasterSource` (`>= 4 MiB` buffers) and eliminated redundant hashing during zero-copy `PinnedExternal` C registration (~`4.1 GB/s` on 2 cores for 16 MiB Float32 arrays).
+  - Wired `quantile_select` Pass 2 into batch `cleave` for large unweighted zones (`> 262,144` pixels), delivering exact bit-identical medians and quantiles in bounded memory (`323 ms` for 4.11M Float32 pixels on 2 cores).
+  - Added reproducible new-context benchmark script (`benchmarks/sota/run_v05_contexts.py`) and hardened local test HTTP server backlog (`request_queue_size = 128`) for 16-worker concurrency on macOS.
+
 ## 0.4.0
 
 **Zero-Loss Clean Sweep (40/40 Workloads) & Full-Stack SIMD / Remote SKV Release** — eliminates the last remaining Class 1 median loss across the entire 40-workload SOTA benchmark suite (**34/34** single-core plain GeoTIFF/COG wins/ties, **32/32** single-core SKV wins with **0 losses**, and **6/6** multi-core Category I wins up to **129.8×** on plain COGs and **202.0×** on SKV, with `0` errors and `0.00e+00` numerical error vs Shapely float64 oracle and across thread counts).

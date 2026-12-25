@@ -478,7 +478,7 @@ def main() -> None:
         if not args.skip_node and npm:
             node_stage = work / "node"
             node_stage.mkdir()
-            for fname in ("index.mjs", "bulk.mjs", "index.d.ts", "README.md", "install.mjs"):
+            for fname in ("index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "README.md", "install.mjs"):
                 shutil.copy2(ROOT / "bindings/node" / fname, node_stage / fname)
             for fname in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
                 shutil.copy2(ROOT / fname, node_stage / fname)
@@ -505,6 +505,7 @@ def main() -> None:
             node_pkg["files"] = [
                 "index.mjs",
                 "bulk.mjs",
+                "zonal.mjs",
                 "index.d.ts",
                 "install.mjs",
                 "native",

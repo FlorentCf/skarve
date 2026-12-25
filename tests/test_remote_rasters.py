@@ -162,8 +162,13 @@ class Server:
             def log_message(self, *_):
                 pass
 
-        server, self.http = self, ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.http.daemon_threads = True
+        class _HTTPServer(ThreadingHTTPServer):
+            # Python's default listen backlog of 5 makes macOS drop simultaneous SYNs when 16
+            # concurrent workers open connections in the same burst.
+            request_queue_size = 128
+            daemon_threads = True
+
+        server, self.http = self, _HTTPServer(("127.0.0.1", 0), Handler)
         self.http.handle_error = lambda *_: None  # of clients that leave
         if context:
             self.http.socket = context.wrap_socket(self.http.socket, server_side=True)

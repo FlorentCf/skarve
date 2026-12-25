@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     aggregate::{Options, Recipe},
+    model::Grid,
     reducers::ReducerResult,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -28,6 +29,11 @@ pub(crate) enum Statistic {
     Mean,
     Min,
     Max,
+    /// Center coordinates (in raster CRS) of the pixel attaining the minimum or maximum value.
+    MinCenterX,
+    MinCenterY,
+    MaxCenterX,
+    MaxCenterY,
     /// Largest value minus smallest value.
     Range,
     Variance,
@@ -53,12 +59,15 @@ pub(crate) enum Statistic {
     WeightedMean,
     WeightedVariance,
     WeightedStdev,
+    /// Weighted standard deviation divided by the weighted mean.
+    WeightedVariation,
     WeightedQuantile(f64),
     /// The value whose pixels have the largest weight together, and the one with the smallest.
     WeightedMajority,
     WeightedMinority,
-    /// Share of the weight that each distinct value has.
+    /// Share of the weight, and total weight, that each distinct value has.
     WeightedClassShare,
+    ClassWeight,
 }
 
 /// All fixed names, with those of other tools for the same statistic.
@@ -71,6 +80,10 @@ const NAMES: &[(&str, Statistic)] = &[
     ("mean", Statistic::Mean),
     ("min", Statistic::Min),
     ("max", Statistic::Max),
+    ("min_center_x", Statistic::MinCenterX),
+    ("min_center_y", Statistic::MinCenterY),
+    ("max_center_x", Statistic::MaxCenterX),
+    ("max_center_y", Statistic::MaxCenterY),
     ("range", Statistic::Range),
     ("median", Statistic::Quantile(0.5)),
     ("std", Statistic::Stdev),
@@ -97,10 +110,16 @@ const NAMES: &[(&str, Statistic)] = &[
     ("weighted_stddev", Statistic::WeightedStdev),
     ("weighted_var", Statistic::WeightedVariance),
     ("weighted_variance", Statistic::WeightedVariance),
+    ("weighted_cv", Statistic::WeightedVariation),
+    (
+        "weighted_coefficient_of_variation",
+        Statistic::WeightedVariation,
+    ),
     ("weighted_majority", Statistic::WeightedMajority),
     ("weighted_mode", Statistic::WeightedMajority),
     ("weighted_minority", Statistic::WeightedMinority),
     ("weighted_frac", Statistic::WeightedClassShare),
+    ("class_weight", Statistic::ClassWeight),
 ];
 
 impl Statistic {
@@ -141,10 +160,11 @@ impl Statistic {
         }
         bail!(
             "unknown statistic {name:?}. Known are count, pixels, coverage, area, sum, mean, min, \
-             max, range, median, std, var, cv, p0 to p100, majority, minority, variety, frac, \
-             class_count, class_area, weights, and weighted_sum, weighted_mean, weighted_median, \
-             weighted_std, weighted_var, weighted_p0 to weighted_p100, weighted_majority, \
-             weighted_minority and weighted_frac"
+             max, min_center_x, min_center_y, max_center_x, max_center_y, range, median, std, \
+             var, cv, p0 to p100, majority, minority, variety, frac, class_count, class_area, \
+             weights, and weighted_sum, weighted_mean, weighted_median, weighted_std, \
+             weighted_var, weighted_cv, weighted_p0 to weighted_p100, weighted_majority, \
+             weighted_minority, weighted_frac and class_weight"
         )
     }
 
@@ -152,7 +172,11 @@ impl Statistic {
     pub fn has_one_value(self) -> bool {
         !matches!(
             self,
-            Self::ClassShare | Self::ClassCount | Self::ClassArea | Self::WeightedClassShare
+            Self::ClassShare
+                | Self::ClassCount
+                | Self::ClassArea
+                | Self::WeightedClassShare
+                | Self::ClassWeight
         )
     }
 
@@ -163,11 +187,18 @@ impl Statistic {
         )
     }
 
+    fn needs_extrema_coords(self) -> bool {
+        matches!(
+            self,
+            Self::MinCenterX | Self::MinCenterY | Self::MaxCenterX | Self::MaxCenterY
+        )
+    }
+
     /// The size of a class that this statistic is about.
     pub(super) fn of_class(self, class: &Class) -> f64 {
         match self {
             Self::ClassArea => class.area,
-            Self::WeightedClassShare => class.weight,
+            Self::WeightedClassShare | Self::ClassWeight => class.weight,
             _ => class.count,
         }
     }
@@ -176,7 +207,10 @@ impl Statistic {
     fn weighs_values(self) -> bool {
         matches!(
             self,
-            Self::WeightedMajority | Self::WeightedMinority | Self::WeightedClassShare
+            Self::WeightedMajority
+                | Self::WeightedMinority
+                | Self::WeightedClassShare
+                | Self::ClassWeight
         )
     }
 
@@ -189,13 +223,14 @@ impl Statistic {
                     | Self::WeightedMean
                     | Self::WeightedVariance
                     | Self::WeightedStdev
+                    | Self::WeightedVariation
                     | Self::WeightedQuantile(_)
             )
     }
 }
 
 /// What to add up for some statistics.
-pub(super) fn needs(statistics: &[Statistic], weighting: Weighting) -> Result<Needs> {
+pub(super) fn needs(statistics: &[Statistic], weighting: Weighting<'_>) -> Result<Needs> {
     let mut names: Vec<String> = vec!["count".into()];
     let mut quantiles = Vec::new();
     for statistic in statistics {
@@ -212,7 +247,7 @@ pub(super) fn needs(statistics: &[Statistic], weighting: Weighting) -> Result<Ne
                 &["quantiles"]
             }
             Statistic::WeightedVariance => &["weighted_variance"],
-            Statistic::WeightedStdev => &["weighted_stddev"],
+            Statistic::WeightedStdev | Statistic::WeightedVariation => &["weighted_stddev"],
             Statistic::WeightedQuantile(p) => {
                 quantiles.push(*p);
                 &["weighted_quantiles"]
@@ -239,10 +274,10 @@ pub(super) fn needs(statistics: &[Statistic], weighting: Weighting) -> Result<Ne
         ..Options::default()
     };
     ensure!(
-        weighting != Weighting::None || !any(Statistic::is_weighted),
+        !matches!(weighting, Weighting::None) || !any(Statistic::is_weighted),
         "weighted statistics need weights"
     );
-    let has_mean = any(|s| s == Statistic::WeightedMean);
+    let has_mean = any(|s| matches!(s, Statistic::WeightedMean | Statistic::WeightedVariation));
     // Each value of a class becomes a column.
     let for_columns = !any(|s| s.weighs_values() && s.has_one_value());
     Ok(Needs {
@@ -253,6 +288,7 @@ pub(super) fn needs(statistics: &[Statistic], weighting: Weighting) -> Result<Ne
         weighted: has_mean || any(|s| s == Statistic::WeightedSum),
         areas_by_value: any(|s| s == Statistic::ClassArea),
         weights_by_value: any(Statistic::weighs_values),
+        extrema_coords: any(Statistic::needs_extrema_coords),
         most_values: if for_columns { MAX_CLASSES } else { MAX_VALUES },
     })
 }
@@ -325,11 +361,13 @@ fn classes(counts: Vec<(f64, f64)>, areas: Values, weights: Values) -> Vec<Class
 pub(super) fn finish(
     mut state: State,
     area: f64,
+    grid: &Grid,
     statistics: &[Statistic],
     out: &mut [f64],
     cancel: &AtomicBool,
 ) -> Result<Vec<Class>> {
     let lists = state.take_lists();
+    let extrema = state.extrema.take();
     let (on_the_ground, acc) = (state.area.value(), state.acc);
     let (sum, valid) = (acc.sum.value(), acc.valid.value());
     let (weighted, weights) = (state.weighted.value(), state.weights.value());
@@ -343,6 +381,19 @@ pub(super) fn finish(
     );
     let any = |v: f64| if acc.count > 0 { v } else { f64::NAN };
     let (min, max, count) = (any(acc.min), any(acc.max), acc.count);
+    let center = |pos: (usize, usize)| -> (f64, f64) {
+        if pos.0 == usize::MAX {
+            (f64::NAN, f64::NAN)
+        } else {
+            grid.pixel_to_world(pos.1 as f64 + 0.5, pos.0 as f64 + 0.5)
+        }
+    };
+    let (min_cx, min_cy) = extrema
+        .as_deref()
+        .map_or((f64::NAN, f64::NAN), |e| center(e.min_pos));
+    let (max_cx, max_cy) = extrema
+        .as_deref()
+        .map_or((f64::NAN, f64::NAN), |e| center(e.max_pos));
     let more = match acc.extensions {
         Some(reducers) => reducers.finish(cancel)?,
         None => ReducerResult::default(),
@@ -378,6 +429,10 @@ pub(super) fn finish(
             Statistic::Mean => sum / valid,
             Statistic::Min => min,
             Statistic::Max => max,
+            Statistic::MinCenterX => min_cx,
+            Statistic::MinCenterY => min_cy,
+            Statistic::MaxCenterX => max_cx,
+            Statistic::MaxCenterY => max_cy,
             Statistic::Range => max - min,
             Statistic::Variance => or_nan(more.variance),
             Statistic::Stdev => or_nan(more.stddev),
@@ -389,12 +444,14 @@ pub(super) fn finish(
             Statistic::ClassShare
             | Statistic::ClassCount
             | Statistic::ClassArea
-            | Statistic::WeightedClassShare => f64::NAN,
+            | Statistic::WeightedClassShare
+            | Statistic::ClassWeight => f64::NAN,
             Statistic::WeightedSum => weighted,
             Statistic::Weights => weights,
             Statistic::WeightedMean => weighted / weights,
             Statistic::WeightedVariance => or_nan(more.weighted_variance),
             Statistic::WeightedStdev => or_nan(more.weighted_stddev),
+            Statistic::WeightedVariation => or_nan(more.weighted_stddev) / (weighted / weights),
             Statistic::WeightedQuantile(p) => quantile(&more.weighted_quantiles, p)?,
             Statistic::WeightedMajority => extreme(|class| class.weight, more_than),
             Statistic::WeightedMinority => extreme(|class| class.weight, less_than),

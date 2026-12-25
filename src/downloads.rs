@@ -300,7 +300,10 @@ pub(crate) fn in_waves(
 mod tests {
     use super::*;
     use anyhow::{anyhow, ensure};
-    use std::sync::{Barrier, atomic::Ordering::SeqCst};
+    use std::{
+        sync::{Barrier, atomic::Ordering::SeqCst},
+        time::Instant,
+    };
 
     static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -369,6 +372,11 @@ mod tests {
         let send = |key: &u64, failed: &AtomicBool| {
             sent.fetch_add(1, SeqCst);
             most.fetch_max(waiting.fetch_add(1, SeqCst) + 1, SeqCst);
+            // However slow the computer is, three requests are here at the same time.
+            let begun = Instant::now();
+            while most.load(SeqCst) < 3 && begun.elapsed() < Duration::from_secs(20) {
+                thread::sleep(Duration::from_millis(1));
+            }
             thread::sleep(Duration::from_millis(5));
             waiting.fetch_sub(1, SeqCst);
             answer(key, failed)

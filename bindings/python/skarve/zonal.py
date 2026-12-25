@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import array
 import contextlib
+import csv
 import ctypes
 import importlib
 import itertools
@@ -27,7 +28,8 @@ from skarve.engine import (
     _release_arrow_pair,
 )
 
-OUTPUTS = ("pandas", "geopandas", "polars", "arrow", "numpy", "records")
+OUTPUTS = ("pandas", "geopandas", "polars", "arrow", "numpy", "records", "geojson")
+FILE_OUTPUTS = {".csv", ".parquet", ".geoparquet", ".pq", ".geojson", ".json", ".gpkg", ".fgb", ".shp"}
 RASTER_SUFFIXES = {".tif", ".tiff", ".vrt", ".nc", ".skv", ".zarr", ".img", ".jp2", ".asc"}
 PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
@@ -67,6 +69,8 @@ def zonal_stats(
     *,
     bands=None,
     weights=None,
+    weights_band=None,
+    weights_transform=None,
     nodata=None,
     crs=None,
     reproject=False,
@@ -91,22 +95,31 @@ def zonal_stats(
         geometries or of WKB, a GeoJSON FeatureCollection, or an Arrow table or array with WKB.
     raster
         The path or URL of a GeoTIFF, Zarr array or SKV file, a source specification, a
-        `skarve.Source`, an open rasterio dataset, an xarray DataArray, or a NumPy array together
-        with `transform`.
+        `skarve.Source`, an open rasterio dataset, an xarray DataArray or Dataset, a NumPy array
+        together with `transform`, or a list/dict stack of multiple rasters. Aligned rasters in a
+        stack share one polygon-coverage pass.
     stats
         Names in a list, or in one text with spaces: count, pixels, coverage, area, sum, mean, min,
-        max, range, median, std, var, cv, p0 to p100, majority, minority and variety. For rasters
-        of classes also frac, class_count and class_area, with a column for each class such as
-        `class_area_40`. Areas are square meters on the ground. With `weights` also weights and
-        weighted_sum, weighted_mean, weighted_median, weighted_std, weighted_var, weighted_p0 to
-        weighted_p100, weighted_majority, weighted_minority and weighted_frac.
+        max, min_center_x, min_center_y, max_center_x, max_center_y, range, median, std, var, cv,
+        p0 to p100, majority, minority and variety. For rasters of classes also frac, class_count
+        and class_area, with a column for each class such as `class_area_40`. Areas are square
+        meters on the ground. With `weights` also weights and weighted_sum, weighted_mean,
+        weighted_median, weighted_std, weighted_var, weighted_cv, weighted_p0 to weighted_p100,
+        weighted_majority, weighted_minority, weighted_frac and class_weight.
     bands
         One or more numbers of bands, counted from 1. All of them by default. If there are several,
-        columns are named like `band_2_mean`.
+        columns are named like `band_2_mean`. For a named stack (dict or xarray Dataset), may also
+        be a dict mapping raster name to band selection.
     weights
-        Number of the band that holds the weights of the pixels, or "area" to weigh each pixel by its
-        area on the ground. In a raster in degrees, pixels are smaller the farther they are from
-        the equator.
+        Number of the band that holds the weights of the pixels, `"area"` to weigh each pixel by
+        its area on the ground, or another aligned raster (path, URL, `skarve.Source`, rasterio
+        dataset, xarray DataArray, or NumPy array).
+    weights_band
+        1-based band number inside an external multi-band weights raster (defaults to 1 on
+        single-band weights rasters).
+    weights_transform
+        Affine or 6-element GDAL geotransform for a NumPy `weights` array (defaults to the value
+        raster's transform).
     nodata
         One or more values that mark missing pixels, besides those that the raster itself names.
         They are compared with the values as stored, before any scale and offset. NaN always counts
@@ -123,9 +136,9 @@ def zonal_stats(
         Names of columns of the zones to put before the statistics, or `True` for all.
     output
         "pandas", "geopandas" with the zones as geometry, "polars", "arrow", "numpy" for a
-        dictionary of arrays, or "records" for a list of dictionaries. A value that does not
-        exist, such as the mean of a zone without data, is NaN, or null in "polars" and "arrow"
-        and `None` in "records".
+        dictionary of arrays, "records" for a list of dictionaries, "geojson" for a GeoJSON
+        FeatureCollection dict, or a file path ending in `.csv`, `.parquet`, `.geoparquet`,
+        `.geojson`, `.gpkg`, `.fgb`, or `.shp` (writes the file and returns its `Path`).
     layer
         Layer of the file with the zones.
     transform
@@ -136,11 +149,8 @@ def zonal_stats(
     threads
         Number of threads. All cores by default.
     """
-    if output not in OUTPUTS:
-        raise ValueError(f"unknown output {output!r}; possible are {', '.join(OUTPUTS)}")
-    if output not in ("numpy", "records"):
-        # Better now than after the work is done.
-        _need({"arrow": "pyarrow"}.get(output, output), f"output={output!r}")
+    output_mode, output_path = _parse_output(output)
+    _check_output_deps(output_mode, output_path)
     if _is_raster(zones) and not _is_raster(raster):
         raise TypeError("the zones come first and then the raster: zonal_stats(zones, raster, stats)")
     stats = stats.replace(",", " ").split() if isinstance(stats, str) else list(stats)
@@ -154,61 +164,192 @@ def zonal_stats(
         if zones.crs is not None and not projection.is_same(zones.crs, crs):
             raise ValueError(f"the zones are in {projection.name(zones.crs)}, and not in {projection.name(crs)}")
         zones.crs = crs
-    if output == "geopandas":
+    geometry_crs = zones.crs
+    if output_mode == "geopandas":
         # They may be moved later.
-        zones.geometry, geometry_crs = zones.shapes(), zones.crs
+        zones.geometry = zones.shapes()
     nodata = [] if nodata is None else list(nodata) if hasattr(nodata, "__iter__") else [nodata]
-    with _open_raster(raster, raster_crs, zones.crs, transform, nodata) as source:
+
+    stack_items = _as_raster_stack(raster)
+    if stack_items is not None:
+        result = _run_stack(
+            zones=zones,
+            items=stack_items,
+            stats=stats,
+            bands=bands,
+            weights=weights,
+            weights_band=weights_band,
+            weights_transform=weights_transform,
+            nodata=nodata,
+            reproject=reproject,
+            invalid=invalid,
+            output_mode=output_mode,
+            transform=transform,
+            raster_crs=raster_crs,
+            threads=threads,
+            geometry_crs=geometry_crs,
+        )
+        return _write_output_file(result, output_path) if output_path is not None else result
+
+    with _open_raster_and_weights(
+        raster, raster_crs, zones.crs, transform, nodata, weights, weights_band, weights_transform
+    ) as (source, weights_arg, weights_source):
         found_crs = source.metadata["metadata"]["grid"]["crs"]
         if raster_crs is not None and not _is_same_crs(source.engine, raster_crs, found_crs):
             raise ValueError(
                 f"the raster is in {projection.name(found_crs)}, and not in {projection.name(raster_crs)}"
             )
-        if bands is None:
-            bands = range(1, len(source.metadata["metadata"]["bands"]) + 1)
-        elif hasattr(bands, "__index__"):
-            bands = [bands]
-        bands = [operator.index(band) for band in bands]
-        _check_names(zones.columns, stats, bands)
+        selected_bands = _normalize_bands(bands, len(source.metadata["metadata"]["bands"]))
+        _check_names(zones.columns, stats, selected_bands)
         request = {
             "source": source.id,
             "crs": _match_crs(source.engine, zones, found_crs, reproject),
             "statistics": stats,
-            "bands": bands,
-            "weights": weights if weights is None or isinstance(weights, str) else operator.index(weights),
+            "bands": selected_bands,
+            "weights": weights_arg,
             # NaN and infinity cannot be written in JSON, and always count as missing.
             "nodata": [value for value in map(float, nodata) if value - value == 0],
             "reproject": bool(reproject),
             "invalid": invalid,
             "threads": threads,
         }
-        table, info = _query(source, request, zones)
+        readers = _collect_readers(source, weights_source)
+        table, info = _query(source, request, zones, extra_readers=readers)
+    _emit_warnings(info, zones, found_crs)
+    result = _convert(table, zones, output_mode, geometry_crs=geometry_crs)
+    return _write_output_file(result, output_path) if output_path is not None else result
+
+
+def _parse_output(output):
+    if isinstance(output, os.PathLike):
+        path = Path(output)
+        suffix = path.suffix.lower()
+        if suffix not in FILE_OUTPUTS:
+            raise ValueError(
+                f"unknown output file format {suffix!r}; supported extensions are {', '.join(sorted(FILE_OUTPUTS))}"
+            )
+        return _file_output_mode(suffix), path
+    if isinstance(output, str):
+        if output in OUTPUTS:
+            return output, None
+        suffix = Path(output).suffix.lower()
+        if suffix in FILE_OUTPUTS:
+            return _file_output_mode(suffix), Path(output)
+    raise ValueError(f"unknown output {output!r}; possible are {', '.join(OUTPUTS)}")
+
+
+def _file_output_mode(suffix):
+    if suffix == ".csv":
+        return "records"
+    if suffix in (".geojson", ".json"):
+        return "geojson"
+    if suffix in (".parquet", ".pq"):
+        return "arrow"
+    return "geopandas"
+
+
+def _check_output_deps(output_mode, output_path):
+    if output_mode not in ("numpy", "records", "geojson"):
+        # Better now than after the work is done.
+        _need({"arrow": "pyarrow"}.get(output_mode, output_mode), f"output={output_mode!r}")
+    if output_path is not None and output_path.suffix.lower() in (".parquet", ".pq"):
+        _need("pyarrow.parquet", f"output={str(output_path)!r}")
+
+
+def _normalize_bands(bands, count):
+    if bands is None:
+        return list(range(1, count + 1))
+    if hasattr(bands, "__index__"):
+        return [operator.index(bands)]
+    return [operator.index(band) for band in bands]
+
+
+def _emit_warnings(info, zones, found_crs):
     if info["invalid"]:
         reasons = "; ".join(f"zone {index}: {reason}" for index, reason in info["faults"])
-        zones_are = "1 zone is not valid and has" if info["invalid"] == 1 else f"{info['invalid']} zones are not valid and have"
+        zones_are = (
+            "1 zone is not valid and has"
+            if info["invalid"] == 1
+            else f"{info['invalid']} zones are not valid and have"
+        )
         _warn(f"{zones_are} no values; {reasons}")
     if info["rows"] > info["invalid"] and not info["touching"]:
         _warn(
             f"no zone touches the raster. The zones are in {projection.name(zones.crs or found_crs)}, "
             f"and the raster is in {projection.name(found_crs)}"
         )
-    result = _convert(table, zones, output)
-    if output == "geopandas":
-        crs = None if geometry_crs is None else projection.known(geometry_crs)
-        result = result.set_geometry(list(zones.geometry), crs=crs)
-    return result
 
 
 def _is_raster(value):
     """Whether something can only be a raster, and not zones."""
     if isinstance(value, (str, os.PathLike)):
         return Path(str(value).split("?")[0]).suffix.lower() in RASTER_SUFFIXES
+    if isinstance(value, (list, tuple)) and value:
+        return _is_raster(value[0])
+    if isinstance(value, dict):
+        if "location" in value or "locations" in value:
+            return True
+        if value and "type" not in value and "coordinates" not in value:
+            first = next(iter(value.values()))
+            return _is_raster(first)
     return (
         isinstance(value, Source)
         or hasattr(value, "nodatavals")
         or type(value).__name__ in ("DataArray", "Dataset")
-        or (isinstance(value, dict) and "location" in value)
     )
+
+
+def _as_raster_stack(raster):
+    """Return a list of `(prefix, raster)` entries if `raster` is a multi-raster stack, else None."""
+    if hasattr(raster, "data_vars"):
+        spatial = [(str(name), raster[name]) for name in raster.data_vars if getattr(raster[name], "ndim", 0) >= 2]
+        if not spatial:
+            names = ", ".join(map(str, raster.data_vars))
+            raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
+        return spatial
+    if isinstance(raster, dict):
+        if "location" in raster or "locations" in raster:
+            return None
+        if not raster:
+            raise ValueError("raster stack cannot be empty")
+        return [(str(name), item) for name, item in raster.items()]
+    if isinstance(raster, (list, tuple)):
+        if not raster:
+            raise ValueError("raster stack cannot be empty")
+        names = []
+        seen = {}
+        for i, item in enumerate(raster):
+            if isinstance(item, (str, os.PathLike)):
+                raw_path = str(item).split("?")[0].rstrip("/\\")
+                base = Path(raw_path).stem or f"raster_{i + 1}"
+            elif isinstance(item, dict) and isinstance(item.get("location"), str):
+                base = Path(item["location"].split("?")[0].rstrip("/\\")).stem or f"raster_{i + 1}"
+            else:
+                base = f"raster_{i + 1}"
+            count = seen.get(base, 0) + 1
+            seen[base] = count
+            names.append(base if count == 1 else f"{base}_{count}")
+        return list(zip(names, raster))
+    return None
+
+
+def _is_weights_raster(weights):
+    if weights is None or (isinstance(weights, str) and weights == "area"):
+        return False
+    if isinstance(weights, bool):
+        raise TypeError("weights cannot be a bool")
+    if hasattr(weights, "__index__") and not hasattr(weights, "ndim"):
+        return False
+    if isinstance(weights, str):
+        return bool(
+            weights.startswith(REMOTE)
+            or os.path.exists(weights)
+            or Path(weights.split("?")[0]).suffix.lower() in RASTER_SUFFIXES
+            or "/" in weights
+            or os.sep in weights
+            or re.match(r"\w{2,}:(?!//)", weights)
+        )
+    return True
 
 
 def _need(module, purpose):
@@ -228,10 +369,13 @@ def _warn(message):
     warnings.warn(message, stacklevel=level)
 
 
-def _check_names(columns, stats, bands):
+def _check_names(columns, stats, bands, prefix=None):
     """Find columns that would be there twice before the work is done."""
-    names = [f"band_{band}_{stat}" for band in bands for stat in stats] if len(bands) > 1 else stats
-    classes = tuple(f"{name}_" for name in names if name.endswith(("frac", "class_count", "class_area")))
+    if prefix is not None:
+        names = [f"{prefix}_band_{band}_{stat}" for band in bands for stat in stats] if len(bands) > 1 else [f"{prefix}_{stat}" for stat in stats]
+    else:
+        names = [f"band_{band}_{stat}" for band in bands for stat in stats] if len(bands) > 1 else stats
+    classes = tuple(f"{name}_" for name in names if name.endswith(("frac", "class_count", "class_area", "class_weight")))
     for column in map(str, columns):
         if column in names or column.startswith(classes):
             raise ValueError(f"the zones have a column {column}, which is also the name of a statistic")
@@ -436,8 +580,7 @@ def _match_crs(engine, zones, raster_crs, reproject):
 # Rasters
 
 
-@contextlib.contextmanager
-def _open_raster(raster, raster_crs, zones_crs, transform, nodata):
+def _assumed_crs_fn(raster_crs, zones_crs):
     def assumed_crs(guess=None, fault=None):
         """The CRS of a raster that does not say it itself."""
         if raster_crs is not None:
@@ -449,36 +592,480 @@ def _open_raster(raster, raster_crs, zones_crs, transform, nodata):
         _warn(f"the raster does not say its CRS. It is taken to be that of the zones, {projection.name(zones_crs)}")
         return projection.text(zones_crs)
 
+    return assumed_crs
+
+
+def _open_in_engine(engine, opened, raster, raster_crs, zones_crs, transform, nodata, *, default_transform=None):
+    assumed_crs = _assumed_crs_fn(raster_crs, zones_crs)
     if transform is not None and (hasattr(raster, "dims") or not hasattr(raster, "__array__")):
         raise TypeError("transform is only for a NumPy array")
+    if hasattr(raster, "nodatavals") and hasattr(raster, "read"):
+        return _from_rasterio(engine, raster, assumed_crs, nodata)
+    if hasattr(raster, "data_vars"):
+        names = ", ".join(map(str, raster.data_vars))
+        raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
+    if hasattr(raster, "dims") and hasattr(raster, "coords"):
+        found = _file_of(raster)
+        if found is None:
+            return _from_xarray(engine, raster, assumed_crs, nodata)
+        return _from_rasterio(engine, found[0], assumed_crs, nodata, found[1])
+    if hasattr(raster, "__array__"):
+        used_transform = default_transform if transform is None else transform
+        if used_transform is None:
+            raise TypeError("a NumPy array needs a transform, which says where its pixels are")
+        crs = assumed_crs(zones_crs and projection.text(zones_crs))
+        values = raster if isinstance(raster, _need("numpy", "an array").ndarray) else raster.__array__()
+        return reader.from_array(values, _geotransform(used_transform), crs, missing=nodata).register(engine)
+    if isinstance(raster, (str, os.PathLike)):
+        raster = {"location": os.fspath(raster)}
+    if not isinstance(raster, dict):
+        raise TypeError(f"a raster cannot be a {type(raster).__name__}")
+    return _from_file(engine, opened, raster, assumed_crs, nodata)
+
+
+def _open_weights_in_engine(
+    engine, opened, weights, weights_band, weights_transform, value_source, raster_crs, zones_crs
+):
+    if not _is_weights_raster(weights):
+        if weights_band is not None:
+            raise ValueError("weights_band requires a weights raster")
+        if weights_transform is not None:
+            raise TypeError("weights_transform requires a NumPy weights array")
+        return (weights if weights is None or isinstance(weights, str) else operator.index(weights)), None
+    if isinstance(weights, Source):
+        weights._ensure_open()
+        if weights.engine is not engine:
+            raise ValueError("weights Source must belong to the same Engine as raster")
+        w_source = weights
+    else:
+        value_grid = value_source.metadata["metadata"]["grid"]
+        w_crs = value_grid["crs"] if raster_crs is None else raster_crs
+        w_source = _open_in_engine(
+            engine,
+            opened,
+            weights,
+            None,
+            w_crs,
+            weights_transform,
+            [],
+            default_transform=value_grid["transform"],
+        )
+    w_bands = len(w_source.metadata["metadata"]["bands"])
+    if weights_band is None:
+        if w_bands != 1:
+            raise ValueError(f"the weights raster has {w_bands} bands; pass weights_band=1..{w_bands}")
+        w_band = 1
+    else:
+        w_band = operator.index(weights_band)
+    return {"source": w_source.id, "band": w_band}, w_source
+
+
+@contextlib.contextmanager
+def _open_raster_and_weights(
+    raster, raster_crs, zones_crs, transform, nodata, weights, weights_band, weights_transform
+):
     if isinstance(raster, Source):
         raster._ensure_open()
-        yield raster
+        with contextlib.ExitStack() as opened:
+            weights_arg, weights_source = _open_weights_in_engine(
+                raster.engine, opened, weights, weights_band, weights_transform, raster, raster_crs, zones_crs
+            )
+            owned_weights = weights_source is not None and weights_source is not weights
+            try:
+                yield raster, weights_arg, weights_source
+            finally:
+                if owned_weights:
+                    with contextlib.suppress(Exception):
+                        weights_source.close()
+        return
+    if isinstance(weights, Source):
+        weights._ensure_open()
+        engine = weights.engine
+        with contextlib.ExitStack() as opened:
+            source = _open_in_engine(engine, opened, raster, raster_crs, zones_crs, transform, nodata)
+            try:
+                weights_arg, weights_source = _open_weights_in_engine(
+                    engine, opened, weights, weights_band, weights_transform, source, raster_crs, zones_crs
+                )
+                yield source, weights_arg, weights_source
+            finally:
+                with contextlib.suppress(Exception):
+                    source.close()
         return
     with Engine() as engine, contextlib.ExitStack() as opened:
-        if hasattr(raster, "nodatavals") and hasattr(raster, "read"):
-            yield _from_rasterio(engine, raster, assumed_crs, nodata)
-        elif hasattr(raster, "data_vars"):
-            names = ", ".join(map(str, raster.data_vars))
-            raise TypeError(f"a Dataset can hold several rasters; choose one of its variables: {names}")
-        elif hasattr(raster, "dims") and hasattr(raster, "coords"):
-            found = _file_of(raster)
-            if found is None:
-                yield _from_xarray(engine, raster, assumed_crs, nodata)
-            else:
-                yield _from_rasterio(engine, found[0], assumed_crs, nodata, found[1])
-        elif hasattr(raster, "__array__"):
-            if transform is None:
-                raise TypeError("a NumPy array needs a transform, which says where its pixels are")
-            crs = assumed_crs(zones_crs and projection.text(zones_crs))
-            values = raster if isinstance(raster, _need("numpy", "an array").ndarray) else raster.__array__()
-            yield reader.from_array(values, _geotransform(transform), crs, missing=nodata).register(engine)
+        source = _open_in_engine(engine, opened, raster, raster_crs, zones_crs, transform, nodata)
+        weights_arg, weights_source = _open_weights_in_engine(
+            engine, opened, weights, weights_band, weights_transform, source, raster_crs, zones_crs
+        )
+        yield source, weights_arg, weights_source
+
+
+def _grid_alignment_key(engine, grid):
+    return (
+        int(grid["width"]),
+        int(grid["height"]),
+        tuple(round(float(v), 12) for v in grid["transform"]),
+        str(grid["crs"]),
+    )
+
+
+def _same_grid(engine, a, b):
+    if a["width"] != b["width"] or a["height"] != b["height"]:
+        return False
+    ta, tb = a["transform"], b["transform"]
+    sx = math.hypot(ta[1], ta[4]) or 1e-300
+    sy = math.hypot(ta[2], ta[5]) or 1e-300
+    if (
+        abs(tb[1] - ta[1]) > 1e-12 * sx
+        or abs(tb[4] - ta[4]) > 1e-12 * sx
+        or abs(tb[2] - ta[2]) > 1e-12 * sy
+        or abs(tb[5] - ta[5]) > 1e-12 * sy
+    ):
+        return False
+    det = ta[1] * ta[5] - ta[2] * ta[4]
+    if not det:
+        return False
+    dx, dy = tb[0] - ta[0], tb[3] - ta[3]
+    px = (ta[5] * dx - ta[2] * dy) / det
+    py = (-ta[4] * dx + ta[1] * dy) / det
+    if abs(px) > 1e-7 or abs(py) > 1e-7:
+        return False
+    return bool(_is_same_crs(engine, a["crs"], b["crs"]))
+
+
+def _item_bands(bands, name, count):
+    if isinstance(bands, dict):
+        selected = bands.get(name)
+    else:
+        selected = bands
+    return _normalize_bands(selected, count)
+
+
+def _rename_stack_columns(raw_columns, group_items, global_bands):
+    """Map engine column names (`band_k_stat` or `stat`) to `<prefix>_<stat>` / `<prefix>_band_<b>_<stat>`."""
+    band_owner = {}
+    for prefix, selected_local, global_indices in group_items:
+        multi = len(selected_local) > 1
+        for local_b, global_b in zip(selected_local, global_indices):
+            band_owner[global_b] = (prefix, local_b, multi)
+    single_global = len(global_bands) == 1
+    out = []
+    for col_name, col_values in raw_columns:
+        if single_global:
+            prefix, local_b, multi = band_owner[global_bands[0]]
+            new_name = f"{prefix}_band_{local_b}_{col_name}" if multi else f"{prefix}_{col_name}"
         else:
-            if isinstance(raster, (str, os.PathLike)):
-                raster = {"location": os.fspath(raster)}
-            if not isinstance(raster, dict):
-                raise TypeError(f"a raster cannot be a {type(raster).__name__}")
-            yield _from_file(engine, opened, raster, assumed_crs, nodata)
+            match = re.match(r"^band_(\d+)_(.+)$", col_name)
+            if not match:
+                raise EngineError(f"unexpected stacked column name {col_name!r}")
+            g_band = int(match.group(1))
+            rest = match.group(2)
+            prefix, local_b, multi = band_owner[g_band]
+            new_name = f"{prefix}_band_{local_b}_{rest}" if multi else f"{prefix}_{rest}"
+        out.append((new_name, col_values))
+    return out
+
+
+def _register_stack(engine, sources, consume):
+    engine._source_sequence += 1
+    stack_id = f"__skarve_stack_{id(sources)}_{engine._source_sequence}"
+    source_ids = [s.id for s in sources]
+    meta = engine.call({"op": "register_stack", "id": stack_id, "sources": source_ids, "consume": bool(consume)})
+    if consume:
+        transferred = []
+        for sid in dict.fromkeys(source_ids):
+            transferred.extend(engine._pinned_arrays.pop(sid, []))
+        if transferred:
+            engine._pinned_arrays.setdefault(stack_id, []).extend(transferred)
+    stacked = Source(engine, stack_id, meta)
+    readers = [r for s in sources for r in _collect_readers(s)]
+    if readers:
+        stacked._stack_readers = readers
+    return stacked
+
+
+def _try_parallel_file_stack(engine, items, raster_crs, zones_crs):
+    """Fast path: open all plain local/remote files in parallel via Rust `format='stack'`."""
+    if len(items) < 2:
+        return None
+    paths = []
+    for _, item in items:
+        if not isinstance(item, (str, os.PathLike)):
+            return None
+        loc = os.fspath(item)
+        if re.match(r"\w{2,}:(?!//)", loc) or loc.startswith("/vsi"):
+            return None
+        paths.append(loc)
+    assumed_crs = _assumed_crs_fn(raster_crs, zones_crs)
+    try:
+        return _from_location(engine, {"format": "stack", "locations": paths}, assumed_crs)
+    except EngineError:
+        return None
+
+
+def _run_stack(
+    *,
+    zones,
+    items,
+    stats,
+    bands,
+    weights,
+    weights_band,
+    weights_transform,
+    nodata,
+    reproject,
+    invalid,
+    output_mode,
+    transform,
+    raster_crs,
+    threads,
+    geometry_crs,
+):
+    if isinstance(bands, dict):
+        unknown = set(bands) - {name for name, _ in items}
+        if unknown:
+            raise ValueError(f"bands names unknown rasters: {', '.join(sorted(unknown))}")
+    if _is_weights_raster(weights) and isinstance(weights, Source):
+        weights._ensure_open()
+
+    # Check if caller supplied existing Source handles (possibly on one shared Engine or multiple).
+    caller_engines = {
+        item.engine for _, item in items if isinstance(item, Source)
+    }
+    if isinstance(weights, Source):
+        caller_engines.add(weights.engine)
+    shared_engine = next(iter(caller_engines)) if len(caller_engines) == 1 else None
+
+    # Keep columns per original item index so output preserves caller's stack order.
+    item_columns = {}
+    nodata_json = [value for value in map(float, nodata) if value - value == 0]
+    total_invalid = 0
+    first_faults = []
+    any_touching = False
+    first_found_crs = None
+    rows_count = 0
+
+    with contextlib.ExitStack() as cleanup:
+        engine = shared_engine if shared_engine is not None else cleanup.enter_context(Engine())
+        opened_files = cleanup.enter_context(contextlib.ExitStack())
+        temp_sources = []
+
+        def close_temps():
+            while temp_sources:
+                src = temp_sources.pop()
+                if shared_engine is not None:
+                    with contextlib.suppress(Exception):
+                        src.close()
+
+        cleanup.callback(close_temps)
+
+        # Fast path: all plain paths/URLs on the same grid opened in parallel inside Rust StackSource.
+        parallel_stack = None
+        if not caller_engines and transform is None:
+            parallel_stack = _try_parallel_file_stack(engine, items, raster_crs, zones.crs)
+
+        if parallel_stack is not None:
+            found_crs = parallel_stack.metadata["metadata"]["grid"]["crs"]
+            first_found_crs = found_crs
+            if raster_crs is not None and not _is_same_crs(engine, raster_crs, found_crs):
+                raise ValueError(
+                    f"the raster is in {projection.name(found_crs)}, and not in {projection.name(raster_crs)}"
+                )
+            counts = parallel_stack.metadata["access_layout"]["member_band_counts"]
+            group_items = []
+            global_bands = []
+            offset = 0
+            for (prefix, _), count in zip(items, counts):
+                sel = _item_bands(bands, prefix, count)
+                _check_names(zones.columns, stats, sel, prefix=prefix)
+                g_sel = [offset + b for b in sel]
+                group_items.append((prefix, sel, g_sel))
+                global_bands.extend(g_sel)
+                offset += count
+            weights_arg, weights_source = _open_weights_in_engine(
+                engine, opened_files, weights, weights_band, weights_transform, parallel_stack, raster_crs, zones.crs
+            )
+            request = {
+                "source": parallel_stack.id,
+                "crs": _match_crs(engine, zones, found_crs, reproject),
+                "statistics": stats,
+                "bands": global_bands,
+                "weights": weights_arg,
+                "nodata": nodata_json,
+                "reproject": bool(reproject),
+                "invalid": invalid,
+                "threads": threads,
+            }
+            table, info = _query(
+                parallel_stack, request, zones, extra_readers=_collect_readers(parallel_stack, weights_source)
+            )
+            rows_count = info["rows"]
+            total_invalid = info["invalid"]
+            first_faults = info["faults"]
+            any_touching = bool(info["touching"])
+            try:
+                raw_cols = _extract_arrow_columns(table, output_mode)
+            finally:
+                _release_arrow_pair(*table)
+            renamed = _rename_stack_columns(raw_cols, group_items, global_bands)
+            _emit_warnings(
+                {"rows": rows_count, "invalid": total_invalid, "faults": first_faults, "touching": any_touching},
+                zones,
+                first_found_crs,
+            )
+            return _convert_named_columns(renamed, zones, output_mode, geometry_crs=geometry_crs)
+
+        # General path: open items, fold aligned members into Rust StackSources (so coverage runs
+        # once per distinct grid and session reader count stays bounded), and query each group.
+        groups = []  # list of dicts: engine, grid, members [(idx, prefix, src, owned, sel_local)]
+        for idx, (prefix, item) in enumerate(items):
+            if isinstance(item, Source):
+                item._ensure_open()
+                src, owned = item, False
+                item_engine = item.engine
+            else:
+                src = _open_in_engine(engine, opened_files, item, raster_crs, zones.crs, transform, nodata)
+                owned = True
+                temp_sources.append(src)
+                item_engine = engine
+            meta = src.metadata["metadata"]
+            grid = meta["grid"]
+            found_crs = grid["crs"]
+            if raster_crs is not None and not _is_same_crs(item_engine, raster_crs, found_crs):
+                raise ValueError(
+                    f"the raster is in {projection.name(found_crs)}, and not in {projection.name(raster_crs)}"
+                )
+            sel = _item_bands(bands, prefix, len(meta["bands"]))
+            _check_names(zones.columns, stats, sel, prefix=prefix)
+
+            target_group = None
+            for grp in groups:
+                if grp["engine"] is item_engine and _same_grid(item_engine, grp["grid"], grid):
+                    target_group = grp
+                    break
+            if target_group is None:
+                target_group = {"engine": item_engine, "grid": grid, "members": []}
+                groups.append(target_group)
+            target_group["members"].append((idx, prefix, src, owned, sel))
+
+            # Fold internally-owned aligned members early so >30 rasters never hit the 32-reader cap.
+            owned_in_group = [m for m in target_group["members"] if m[3]]
+            if len(owned_in_group) >= 16:
+                _fold_owned_group(target_group, temp_sources)
+
+        ordered_columns = []
+        for grp in groups:
+            grp_engine = grp["engine"]
+            members = grp["members"]
+            if len(members) == 1:
+                _, prefix, src, _, sel = members[0]
+                query_source = src
+                if hasattr(src, "_folded_items"):
+                    group_items = list(src._folded_items)
+                    global_bands = [b for _, _, g_sel in group_items for b in g_sel]
+                else:
+                    group_items = [(prefix, sel, list(sel))]
+                    global_bands = list(sel)
+            else:
+                all_owned = all(m[3] for m in members)
+                query_source = _register_stack(grp_engine, [m[2] for m in members], consume=all_owned)
+                if all_owned:
+                    consumed = {m[2] for m in members}
+                    temp_sources[:] = [s for s in temp_sources if s not in consumed]
+                temp_sources.append(query_source)
+                group_items = []
+                global_bands = []
+                offset = 0
+                for _, prefix, src, _, sel in members:
+                    if hasattr(src, "_folded_items"):
+                        for f_prefix, f_sel, f_offsets in src._folded_items:
+                            g_sel = [offset + b for b in f_offsets]
+                            group_items.append((f_prefix, f_sel, g_sel))
+                            global_bands.extend(g_sel)
+                    else:
+                        g_sel = [offset + b for b in sel]
+                        group_items.append((prefix, sel, g_sel))
+                        global_bands.extend(g_sel)
+                    offset += len(src.metadata["metadata"]["bands"])
+
+            found_crs = query_source.metadata["metadata"]["grid"]["crs"]
+            if first_found_crs is None:
+                first_found_crs = found_crs
+            weights_arg, weights_source = _open_weights_in_engine(
+                grp_engine, opened_files, weights, weights_band, weights_transform, query_source, raster_crs, zones.crs
+            )
+            if weights_source is not None and weights_source is not weights:
+                temp_sources.append(weights_source)
+            request = {
+                "source": query_source.id,
+                "crs": _match_crs(grp_engine, zones, found_crs, reproject),
+                "statistics": stats,
+                "bands": global_bands,
+                "weights": weights_arg,
+                "nodata": nodata_json,
+                "reproject": bool(reproject),
+                "invalid": invalid,
+                "threads": threads,
+            }
+            table, info = _query(
+                query_source, request, zones, extra_readers=_collect_readers(query_source, weights_source)
+            )
+            rows_count = info["rows"]
+            total_invalid = max(total_invalid, info["invalid"])
+            if not first_faults and info["faults"]:
+                first_faults = info["faults"]
+            any_touching = any_touching or bool(info["touching"])
+            try:
+                raw_cols = _extract_arrow_columns(table, output_mode)
+            finally:
+                _release_arrow_pair(*table)
+            renamed = _rename_stack_columns(raw_cols, group_items, global_bands)
+            by_prefix = {}
+            for col_name, col_vals in renamed:
+                # Match column back to its prefix (longest prefix wins if one is a prefix of another).
+                owner_prefix = max(
+                    (p for p, _, _ in group_items if col_name.startswith(f"{p}_")),
+                    key=len,
+                )
+                by_prefix.setdefault(owner_prefix, []).append((col_name, col_vals))
+            for prefix, _, _ in group_items:
+                item_columns[prefix] = by_prefix.get(prefix, [])
+
+        for prefix, _ in items:
+            ordered_columns.extend(item_columns.get(prefix, []))
+
+    _emit_warnings(
+        {"rows": rows_count, "invalid": total_invalid, "faults": first_faults, "touching": any_touching},
+        zones,
+        first_found_crs or LOCAL_CRS,
+    )
+    return _convert_named_columns(ordered_columns, zones, output_mode, geometry_crs=geometry_crs)
+
+
+def _fold_owned_group(group, temp_sources):
+    """Collapse internally-owned members of an aligned group into one StackSource."""
+    owned = [m for m in group["members"] if m[3]]
+    borrowed = [m for m in group["members"] if not m[3]]
+    if len(owned) < 2:
+        return
+    engine = group["engine"]
+    sources = [m[2] for m in owned]
+    folded = _register_stack(engine, sources, consume=True)
+    consumed = set(sources)
+    temp_sources[:] = [s for s in temp_sources if s not in consumed]
+    temp_sources.append(folded)
+    folded_items = []
+    offset = 0
+    for _, prefix, src, _, sel in owned:
+        if hasattr(src, "_folded_items"):
+            for f_prefix, f_sel, f_offsets in src._folded_items:
+                folded_items.append((f_prefix, f_sel, [offset + b for b in f_offsets]))
+        else:
+            folded_items.append((prefix, sel, [offset + b for b in sel]))
+        offset += len(src.metadata["metadata"]["bands"])
+    folded._folded_items = folded_items
+    first_idx, first_prefix = owned[0][0], owned[0][1]
+    group["members"] = [*borrowed, (first_idx, first_prefix, folded, True, list(range(1, offset + 1)))]
 
 
 def _from_file(engine, opened, spec, assumed_crs, missing):
@@ -526,7 +1113,7 @@ def _from_location(engine, raster, assumed_crs):
         http = {**HTTP, **spec.get("http", {})}
         # Whoever writes such an address wants a connection that is not encrypted.
         http.setdefault("allow_http", any(location.startswith("http://") for location in locations))
-        if kind in ("geotiff", "mosaic") and min(http["max_range_bytes"], http["cache_bytes"]) > FIRST_BYTES:
+        if kind in ("geotiff", "mosaic", "stack") and min(http["max_range_bytes"], http["cache_bytes"]) > FIRST_BYTES:
             http.setdefault("metadata_prefetch_bytes", FIRST_BYTES)
         spec["http"] = http
     if not is_skv and kind != "mosaic":
@@ -781,31 +1368,58 @@ def _wkb_array(items):
     return (wkb, schema), (data, offsets, present, buffers)
 
 
-def _query(source, request, zones):
+def _collect_readers(*sources):
+    """Return all unique Python `Reader` objects owned by `sources` (including stacked members)."""
+    found = []
+    seen = set()
+    for src in sources:
+        if src is None:
+            continue
+        candidates = []
+        if getattr(src, "reader", None) is not None:
+            candidates.append(src.reader)
+        if hasattr(src, "_stack_readers"):
+            candidates.extend(src._stack_readers)
+        for rdr in candidates:
+            if id(rdr) not in seen:
+                seen.add(id(rdr))
+                found.append(rdr)
+    return found
+
+
+def _query(source, request, zones, *, extra_readers=None):
     """Returns the table in Arrow structures, and what the engine says about it. Ctrl-C stops it."""
-    engine, blocks = source.engine, source.reader
-    is_served = blocks is not None and not blocks.is_shared
+    engine = source.engine
+    readers = extra_readers if extra_readers is not None else _collect_readers(source)
+    served = [rdr for rdr in readers if not rdr.is_shared]
+    is_served = bool(served)
     if not is_served and threading.current_thread() is not threading.main_thread():
-        return _ask(source, request, zones)
+        return _ask(source, request, zones, readers)
+    server = None
+    if len(served) == 1:
+        server = served[0]
+    elif len(served) > 1:
+        server = reader._MultiServer(served)
     answers, is_answered = [], threading.Lock()
 
     def work():
         # What the engine uses belongs to this thread, which may outlive an interrupted call.
         try:
-            answers.append(_ask(source, request, zones))
+            answers.append(_ask(source, request, zones, readers))
         except BaseException as error:
             answers.append(error)
         is_answered.release()
-        if is_served:
-            blocks.finish()
+        if server is not None:
+            server.finish()
 
     is_answered.acquire()
     threading.Thread(target=work, name="skarve", daemon=True).start()
     try:
-        if is_served:
-            blocks.helpers = (request["threads"] or os.cpu_count() or 1) - 1 if blocks.open_again else 0
-            blocks.serve(lambda: answers)
-            blocks.wait()
+        if server is not None:
+            if len(served) == 1:
+                server.helpers = (request["threads"] or os.cpu_count() or 1) - 1 if server.open_again else 0
+            server.serve(lambda: answers)
+            server.wait()
         # Not Thread.join(): up to Python 3.12, an interrupt makes it take the thread for finished.
         while not answers:
             is_answered.acquire(timeout=0.1)
@@ -813,20 +1427,20 @@ def _query(source, request, zones):
         while not answers:
             with contextlib.suppress(KeyboardInterrupt):
                 engine.cancel()
-                if is_served:
-                    blocks.stop()
+                if server is not None:
+                    server.stop()
                 is_answered.acquire(timeout=0.02)
         if isinstance(answers[0], tuple):
             _release_arrow_pair(*answers[0][0])
-        if is_served:
-            blocks.wait()
+        if server is not None:
+            server.wait()
         raise
     if isinstance(answers[0], BaseException):
         raise answers[0]
     return answers[0]
 
 
-def _ask(source, request, zones):
+def _ask(source, request, zones, readers=()):
     engine, given, held = source.engine, (None, None), None
     if zones.wkb is None:
         request["zones"] = zones.geojson
@@ -864,14 +1478,78 @@ def _ask(source, request, zones):
         del held
     if not response["ok"]:
         # What Python raised while it read the raster says more.
-        raise source.reader and source.reader.error or EngineError(response["error"])
+        reader_error = next((r.error for r in readers if r.error is not None), None)
+        raise reader_error or EngineError(response["error"])
     return table, response["result"]
 
 
 # Results
 
 
-def _convert(table, zones, output):
+def _extract_arrow_columns(table, output_mode):
+    """Copy Arrow C Data Interface columns out before releasing native buffers."""
+    if output_mode in ("records", "geojson"):
+        return [(name, [None if value != value else value for value in values]) for name, values in _columns(table)]
+    np = _need("numpy", f"output={output_mode!r}")
+    return [(name, np.array(values)) for name, values in _columns(table)]
+
+
+def _geojson_geometries(zones):
+    if zones.geojson is not None:
+        return list(zones.geojson)
+    shapely = _need("shapely", "output='geojson'")
+    return [None if shape is None else shapely.geometry.mapping(shape) for shape in zones.shapes()]
+
+
+def _convert_named_columns(named_columns, zones, output, *, geometry_crs=None):
+    if output == "arrow":
+        import pyarrow as pa
+
+        columns = {name: c if hasattr(c, "to_pylist") else pa.array(c) for name, c in zones.columns.items()}
+        for name, values in named_columns:
+            columns[name] = pa.array(values, from_pandas=True)
+        return pa.table(columns)
+    if output == "records":
+        columns = {name: _to_list(values) for name, values in zones.columns.items()}
+        for name, values in named_columns:
+            columns[name] = values if isinstance(values, list) else [None if v != v else float(v) for v in values]
+        if not columns:
+            return [{} for _ in range(len(zones.geojson or zones.wkb or []))]
+        return [dict(zip(columns, row)) for row in zip(*columns.values())]
+    if output == "geojson":
+        geometries = _geojson_geometries(zones)
+        columns = {name: _to_list(values) for name, values in zones.columns.items()}
+        for name, values in named_columns:
+            columns[name] = values if isinstance(values, list) else [None if v != v else float(v) for v in values]
+        keys = list(columns)
+        features = []
+        for idx, geom in enumerate(geometries):
+            props = {k: columns[k][idx] for k in keys}
+            features.append({"type": "Feature", "geometry": geom, "properties": props})
+        return {"type": "FeatureCollection", "features": features}
+    np = _need("numpy", f"output={output!r}")
+    stat_columns = {name: np.asarray(values, dtype="f8") for name, values in named_columns}
+    if output == "numpy":
+        return {**{name: np.asarray(_to_list(values)) for name, values in zones.columns.items()}, **stat_columns}
+    if output == "polars":
+        import polars as pl
+
+        included = [pl.Series(name, _to_list(values)) for name, values in zones.columns.items()]
+        return pl.DataFrame([*included, *(pl.Series(name, c, nan_to_null=True) for name, c in stat_columns.items())])
+
+    module = importlib.import_module(output)
+    included = {name: c.to_pandas() if hasattr(c, "to_pandas") else c for name, c in zones.columns.items()}
+    # Without their own index, so that rows are not looked up in another order.
+    included = {name: getattr(c, "array", c) for name, c in included.items()}
+    frame = module.GeoDataFrame if output == "geopandas" else module.DataFrame
+    result = frame({**included, **stat_columns}, index=zones.index)
+    if output == "geopandas":
+        crs = None if geometry_crs is None else projection.known(geometry_crs)
+        result = result.set_geometry(list(zones.geometry), crs=crs)
+    return result
+
+
+def _convert(table, zones, output, *, geometry_crs=None):
     if output == "arrow":
         import pyarrow as pa
 
@@ -879,30 +1557,38 @@ def _convert(table, zones, output):
         columns = {name: c if hasattr(c, "to_pylist") else pa.array(c) for name, c in zones.columns.items()}
         return pa.table({**columns, **dict(zip(batch.schema.names, batch.columns))})
     try:
-        if output == "records":
-            columns = {name: _to_list(values) for name, values in zones.columns.items()}
-            for name, values in _columns(table):
-                columns[name] = [None if value != value else value for value in values]
-            return [dict(zip(columns, row)) for row in zip(*columns.values())]
-        np = _need("numpy", f"output={output!r}")
-        # Copies, because the memory of the engine is given back.
-        columns = {name: np.array(values) for name, values in _columns(table)}
+        named = _extract_arrow_columns(table, output)
     finally:
         _release_arrow_pair(*table)
-    if output == "numpy":
-        return {**{name: np.asarray(_to_list(values)) for name, values in zones.columns.items()}, **columns}
-    if output == "polars":
-        import polars as pl
+    return _convert_named_columns(named, zones, output, geometry_crs=geometry_crs)
 
-        included = [pl.Series(name, _to_list(values)) for name, values in zones.columns.items()]
-        return pl.DataFrame([*included, *(pl.Series(name, c, nan_to_null=True) for name, c in columns.items())])
 
-    module = importlib.import_module(output)
-    included = {name: c.to_pandas() if hasattr(c, "to_pandas") else c for name, c in zones.columns.items()}
-    # Without their own index, so that rows are not looked up in another order.
-    included = {name: getattr(c, "array", c) for name, c in included.items()}
-    frame = module.GeoDataFrame if output == "geopandas" else module.DataFrame
-    return frame({**included, **columns}, index=zones.index)
+def _write_output_file(result, path: Path):
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        fieldnames = list(result[0].keys()) if result else []
+        with open(path, "w", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=fieldnames)
+            if fieldnames:
+                writer.writeheader()
+                for row in result:
+                    writer.writerow({k: ("" if v is None else v) for k, v in row.items()})
+        return path
+    if suffix in (".geojson", ".json"):
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return path
+    if suffix in (".parquet", ".pq"):
+        pa = _need("pyarrow", f"output={str(path)!r}")
+        pq = _need("pyarrow.parquet", f"output={str(path)!r}")
+        with pa.OSFile(str(path), "wb") as file:
+            pq.write_table(result, file)
+        return path
+    if suffix == ".geoparquet":
+        with open(path, "wb") as file:
+            result.to_parquet(file)
+        return path
+    result.to_file(path)
+    return path
 
 
 def _columns(table):

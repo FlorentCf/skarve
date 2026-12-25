@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { prepareBulk, bulkMemoryStats } from './bulk.mjs';
+import { executeZonalStats, runZonalNative } from './zonal.mjs';
 export { BULK_ABI_VERSION, BULK_LIMITS, bulkMemoryStats } from './bulk.mjs';
 
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
@@ -500,6 +501,25 @@ export class RasterEngine {
     }
     return this.batchPages(job, options);
   }
+  _runZonalNative(request, parsedZones, signal) {
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
+    if (signal?.aborted) throw aborted();
+    return runZonalNative(this, this.#api, this.#handle, request, parsedZones, {
+      signal,
+      setPending: p => { this.#pending = p; },
+      onCancel: c => { this.#cancelRequest = c; },
+      RasterEngineError,
+      aborted,
+    });
+  }
+  /** One-call zonal statistics across whole files, stacks, and external weights rasters. */
+  zonalStats(zones, raster, stats = ['count', 'min', 'max', 'mean'], options = {}) {
+    return executeZonalStats(this, zones, raster, stats, options, {
+      SourceCtor: Source,
+      runNative: (eng, req, parsed, sig) => eng._runZonalNative(req, parsed, sig),
+    });
+  }
   configureFileCache(bytes, options) { return this.request({ op: 'configure_file_cache', bytes }, options); }
   measureRegisteredFile(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -547,6 +567,10 @@ export class Source {
   readWindow(request, options) { this.assertOpen(); return this.engine.readWindowSource(this.id, request, options); }
   measure(geometry, options) { this.assertOpen(); return this.engine.measureSource(this.id, geometry, options); }
   sumSelected(request, options) { this.assertOpen(); return this.engine.sumSelectedSource(this.id, request, options); }
+  zonalStats(zones, stats = ['count', 'min', 'max', 'mean'], options = {}) {
+    this.assertOpen();
+    return this.engine.zonalStats(zones, this, stats, options);
+  }
   carve({ zone, metrics, ...options }) {
     this.assertOpen();
     if (zone === undefined) throw new TypeError('carve requires zone');
@@ -583,6 +607,24 @@ export class Source {
   async close() { if (!this.closed) { await this.engine.closeReader(this.id); this.closed = true; } }
   async [Symbol.asyncDispose]() { await this.close(); }
 }
+
+/** One-call zonal statistics across whole files, URLs, raster stacks, and external weights. */
+export async function zonalStats(zones, raster, stats = ['count', 'min', 'max', 'mean'], options = {}) {
+  const { library, ...rest } = options ?? {};
+  if (raster instanceof Source) {
+    return raster.zonalStats(zones, stats, rest);
+  }
+  if (rest.weights instanceof Source) {
+    return rest.weights.engine.zonalStats(zones, raster, stats, rest);
+  }
+  const engine = new RasterEngine({ library });
+  try {
+    return await engine.zonalStats(zones, raster, stats, rest);
+  } finally {
+    await engine.close();
+  }
+}
+
 export { RasterEngine as Skarve, RasterEngine as Engine, RasterEngineError as SkarveError };
 export default RasterEngine;
 

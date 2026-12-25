@@ -66,13 +66,61 @@ pub(crate) enum Invalid {
 }
 
 /// What the pixels weigh in weighted statistics.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Weighting {
+#[derive(Clone, Copy)]
+pub(crate) enum Weighting<'a> {
     None,
     /// What is stored in this band.
     Band(usize),
     /// Their area on the ground.
     Area,
+    /// A band from another aligned raster (same CRS and pixel resolution/orientation;
+    /// an integer pixel origin shift is permitted).
+    Source {
+        source: &'a SharedSource,
+        band: usize,
+    },
+}
+
+/// Validated external weights raster aligned to the value raster's pixel grid.
+#[derive(Clone, Copy)]
+pub(super) struct ExternalWeights<'a> {
+    pub source: &'a SharedSource,
+    pub band: usize,
+    /// Pixel offset `[ox, oy]` such that value pixel `(x, y)` maps to weights pixel `(x + ox, y + oy)`.
+    pub offset: [i64; 2],
+    /// Weights raster dimensions `[width, height]`.
+    pub size: [usize; 2],
+}
+
+impl ExternalWeights<'_> {
+    /// Clip a value-raster window `[vx, vy, vw, vh]` to the overlapping sub-window in the weights
+    /// raster, returning `Some((weights_window, local_dx, local_dy))` or `None` if disjoint.
+    pub fn overlap(&self, window: [usize; 4]) -> Option<([usize; 4], usize, usize)> {
+        let [vx, vy, vw, vh] = window;
+        let [ox, oy] = self.offset;
+        let [ww, wh] = self.size;
+        let wx0 = vx as i64 + ox;
+        let wy0 = vy as i64 + oy;
+        let wx1 = wx0 + vw as i64;
+        let wy1 = wy0 + vh as i64;
+        let ix0 = wx0.max(0);
+        let iy0 = wy0.max(0);
+        let ix1 = wx1.min(ww as i64);
+        let iy1 = wy1.min(wh as i64);
+        if ix0 >= ix1 || iy0 >= iy1 {
+            return None;
+        }
+        Some((
+            [
+                ix0 as usize,
+                iy0 as usize,
+                (ix1 - ix0) as usize,
+                (iy1 - iy0) as usize,
+            ],
+            (ix0 - wx0) as usize,
+            (iy0 - wy0) as usize,
+        ))
+    }
 }
 
 pub(crate) struct Query<'a> {
@@ -83,7 +131,7 @@ pub(crate) struct Query<'a> {
     /// Whether the zones may be moved to the CRS of the raster if they have another one.
     pub reproject: bool,
     pub bands: Vec<usize>,
-    pub weights: Weighting,
+    pub weights: Weighting<'a>,
     /// Values that mark missing pixels, besides those that the raster itself names. As stored, which
     /// is before scale and offset.
     pub nodata: Vec<f64>,
@@ -160,11 +208,38 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         None
     };
     let needs = statistics::needs(&query.statistics, query.weights)?;
+    let external_weights = match query.weights {
+        Weighting::Source {
+            source: w_source,
+            band,
+        } => {
+            let w_meta = w_source.metadata();
+            ensure!(
+                band < w_meta.bands.len(),
+                "the weights raster has {} bands, and band {} was requested",
+                w_meta.bands.len(),
+                band + 1
+            );
+            let offset = crate::stack_source::aligned_pixel_offset(
+                &meta.grid,
+                &w_meta.grid,
+                "weights raster",
+            )?;
+            needs.any_weights().then_some(ExternalWeights {
+                source: w_source,
+                band,
+                offset,
+                size: [w_meta.grid.width, w_meta.grid.height],
+            })
+        }
+        _ => None,
+    };
     let weights = match query.weights {
         Weighting::Band(band) if needs.any_weights() => Some(band),
         _ => None,
     };
-    let needs_ground = needs.any_areas() || needs.any_weights() && query.weights == Weighting::Area;
+    let needs_ground =
+        needs.any_areas() || (needs.any_weights() && matches!(query.weights, Weighting::Area));
     let ground = needs_ground.then(|| PixelAreas::new(&meta.grid));
     let zones = query.zones.len();
     let simple = (query.statistics.iter()).filter(|statistic| statistic.has_one_value());
@@ -189,7 +264,8 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         _ => u64::MAX,
     };
     let threads = parallel::effective_threads(query.threads);
-    let requests = source.requests_at_once();
+    let ext_requests = external_weights.map_or(0, |ew| ew.source.requests_at_once());
+    let requests = source.requests_at_once().max(ext_requests);
     let workers = match requests {
         0 | 1 => threads,
         _ => requests.max(2 * threads).min(MAX_THREADS),
@@ -202,6 +278,7 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         keeps_values: needs.recipe.quantiles || needs.recipe.weighted_quantiles,
         distinct: query.bands.iter().map(distinct).max().unwrap_or(u64::MAX),
         weights,
+        external_weights,
         ground: ground.transpose()?,
         needs,
         threads,
@@ -215,7 +292,17 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         }),
     };
     source.verify_before_query()?;
+    let distinct_ext = external_weights.filter(|ew| {
+        !std::ptr::eq(
+            ew.source as *const SharedSource as *const (),
+            source as *const SharedSource as *const (),
+        )
+    });
+    if let Some(ew) = distinct_ext {
+        ew.source.verify_before_query()?;
+    }
     let scan = Scan::new(source);
+    let ext_scan = distinct_ext.map(|ew| Scan::new(ew.source));
     let (mut touching, mut invalid, mut faults) = (0, 0, Vec::new());
     for first in (0..zones).step_by(limits.zones) {
         let survey = engine.survey(first, (zones - first).min(limits.zones))?;
@@ -225,8 +312,12 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         faults.extend(survey.faults);
         faults.truncate(NAMED_FAULTS);
     }
+    drop(ext_scan);
     drop(scan);
     source.verify_immutable()?;
+    if let Some(ew) = distinct_ext {
+        ew.source.verify_immutable()?;
+    }
     Ok(Table {
         zones,
         columns: engine.into_columns()?,
@@ -263,8 +354,10 @@ struct Engine<'a> {
     /// have.
     keeps_values: bool,
     distinct: u64,
-    /// Band that holds the weights.
+    /// Band of the value raster that holds the weights.
     weights: Option<usize>,
+    /// Another aligned raster holding pixel weights.
+    external_weights: Option<ExternalWeights<'a>>,
     /// The area of the pixels on the ground, if a statistic needs it.
     ground: Option<PixelAreas>,
     /// Threads that compute at the same time.
@@ -315,8 +408,15 @@ impl Engine<'_> {
         let mut values = vec![f64::NAN; statistics.len()];
         let has_classes = !statistics.iter().all(|s| s.has_one_value());
         for (band, state) in (band..).zip(states) {
-            let found = statistics::finish(state, area, statistics, &mut values, self.query.cancel)
-                .with_context(|| format!("zone {index}"))?;
+            let found = statistics::finish(
+                state,
+                area,
+                self.grid,
+                statistics,
+                &mut values,
+                self.query.cancel,
+            )
+            .with_context(|| format!("zone {index}"))?;
             let columns = &self.columns[band * statistics.len()..][..statistics.len()];
             for (column, value) in columns.iter().zip(&values) {
                 if let Some(place) = column.get(index) {

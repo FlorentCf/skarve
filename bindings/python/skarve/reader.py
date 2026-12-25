@@ -87,6 +87,7 @@ class Reader:
         # Why the raster cannot be read.
         self.error = None
         self._requests = queue.SimpleQueue()
+        self._inbox = None
         self._open = set()
         self._threads = []
         self._is_over = False
@@ -140,7 +141,11 @@ class Reader:
             self._open.add(request)
             if self._is_over:
                 request.fail("the query is over")
-            self._requests.put(request)
+            inbox = self._inbox
+            if inbox is not None:
+                inbox.put((self, request))
+            else:
+                self._requests.put(request)
             request.is_done.wait()
             self._open.discard(request)
             return request.answer
@@ -179,6 +184,9 @@ class Reader:
     def finish(self):
         """Say to all threads that read that the engine is done."""
         self._is_over = True
+        inbox = self._inbox
+        if inbox is not None:
+            inbox.put(None)
         for _ in range(1 + len(self._threads)):
             self._requests.put(None)
 
@@ -192,6 +200,57 @@ class Reader:
         """Wait for the other threads that read, which is after [`finish`]."""
         for helper in self._threads:
             helper.is_finished.wait()
+
+
+class _MultiServer:
+    """Serve multiple non-shared Python readers on the calling thread without deadlock."""
+
+    def __init__(self, readers):
+        self.readers = list(readers)
+        self.inbox = queue.SimpleQueue()
+        for r in self.readers:
+            r._is_over = False
+            r._inbox = self.inbox
+
+    def serve(self, is_done):
+        while not is_done():
+            with contextlib.suppress(queue.Empty):
+                item = self.inbox.get(timeout=0.1)
+                if item is None:
+                    continue
+                target, req = item
+                grouped = {target: [req]}
+                with contextlib.suppress(queue.Empty):
+                    while True:
+                        nxt = self.inbox.get_nowait()
+                        if nxt is not None:
+                            t, r = nxt
+                            grouped.setdefault(t, []).append(r)
+                for rdr, reqs in grouped.items():
+                    if rdr.reads_many:
+                        rdr._answer(reqs, rdr.fetch)
+                    else:
+                        for single in reqs:
+                            rdr._answer([single], rdr.fetch)
+
+    def finish(self):
+        for r in self.readers:
+            r.finish()
+
+    def stop(self):
+        for r in self.readers:
+            r.stop()
+
+    def wait(self):
+        for r in self.readers:
+            r.wait()
+            r._inbox = None
+
+    def first_error(self):
+        for r in self.readers:
+            if r.error is not None:
+                return r.error
+        return None
 
 
 class _Helper(threading.Thread):

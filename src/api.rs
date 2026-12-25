@@ -163,6 +163,17 @@ impl Skarve {
             .cleave_columnar(job, None, &self.cancellation.0)
     }
 
+    /// Execute a multi-zone `zonal_stats` query on sources registered in this engine, optionally
+    /// passing zones as a contiguous WKB byte buffer plus `i64` byte offsets (empty = missing).
+    pub fn zonal_stats(
+        &mut self,
+        request: Value,
+        wkb_zones: Option<(&[u8], &[i64])>,
+    ) -> Result<crate::session::ZonalResult> {
+        self.session
+            .zonal_stats(request, wkb_zones, &self.cancellation.0)
+    }
+
     /// Execute a shared-scan batch `cleave` job and return compact columnar JSON arrays.
     pub fn cleave_columns(&mut self, job: Value) -> Result<Value> {
         self.request(json!({"op": "cleave_columns", "job": job}))

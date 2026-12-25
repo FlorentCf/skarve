@@ -54,7 +54,13 @@ resolve the crossings. A missing geometry gives a row with a count of 0.
 - an open rasterio dataset, including a `WarpedVRT` or a `MemoryFile`,
 - an xarray DataArray with coordinates, for example from `rioxarray`,
 - a NumPy array together with `transform`, an `Affine` or a GDAL geotransform, and
-  `raster_crs` if the zones are in another CRS.
+  `raster_crs` if the zones are in another CRS,
+- a **stack of several rasters**: a list or tuple of rasters, a named dictionary
+  (`{"elevation": "dem.tif", "slope": "slope.tif"}`), or an `xarray.Dataset` with 2D/3D
+  spatial variables. Aligned rasters share one geometry pass and parallel native tile scan
+  (`StackSource`); rasters on different grids or projections are grouped by grid and merged
+  into one result table. Column names are prefixed by raster name or file stem (for example
+  `elevation_mean`, `slope_mean`).
 
 Skarve reads GeoTIFF, Zarr and SKV files itself, also if rasterio or rioxarray opened the
 file. It asks rasterio, xarray or dask for the blocks of other rasters that touch a zone, one
@@ -67,7 +73,8 @@ proxies, and says what happens if a connection breaks.
 
 The rows of a raster may go north or south, and the grid may be rotated. A raster can
 have up to 65,535 bands. By default all of them are measured, and the columns are named
-like `band_2_mean`. Choose some with `bands`, counted from 1.
+like `band_2_mean`. Choose some with `bands`, counted from 1 (or a dictionary mapping stack
+keys to band numbers).
 
 Pixels with the NoData value of the raster, masked pixels, NaN and infinity count as
 missing. Name more missing values with `nodata`. They are compared with the values as
@@ -103,6 +110,7 @@ A pixel that lies partly in a zone counts with its covered part, from 0 to 1.
 | `sum` | Sum of the values, each times the covered part of its pixel |
 | `mean` | `sum` divided by `count` |
 | `min`, `max`, `range` | Smallest value, largest value, and their difference, of all pixels that the zone touches |
+| `min_center_x`, `min_center_y`, `max_center_x`, `max_center_y` | Raster-CRS center coordinates of the touched pixel achieving `min` or `max` (ties broken deterministically by smallest `(row, col)`, including on rotated grids) |
 | `median`, `p0` to `p100` | The smallest value for which this share of the area is not above it, as `numpy.quantile(values, p, weights=covered, method="inverted_cdf")`. It is always the value of a pixel. `p99.9` works too, and so do `percentile_90` and `quantile(0.9)`. |
 | `std`, `var` | Standard deviation and variance of the population |
 | `cv` | `std` divided by `mean` |
@@ -123,9 +131,11 @@ default statistics are `count`, `min`, `max` and `mean`.
 
 ### Weights
 
-`weights` is the number of a band that holds a weight for each pixel, such as its
-population, or `"area"` for the area of each pixel [on the ground](#areas-on-the-ground).
-It adds these statistics:
+`weights` is the number of a band that holds a weight for each pixel, `"area"` for the area
+of each pixel [on the ground](#areas-on-the-ground), or **another aligned raster** (file path,
+URL, `Source`, rasterio dataset, `xarray.DataArray`, or NumPy array sharing the value raster's
+CRS and pixel resolution/orientation, with optional integer pixel origin shift; select its band
+with `weights_band`, counted from 1). It adds these statistics:
 
 | Name | Meaning |
 |---|---|
@@ -133,8 +143,10 @@ It adds these statistics:
 | `weighted_sum`, `weighted_mean` | Sum of the values, each times its weight, and that sum divided by `weights` |
 | `weighted_median`, `weighted_p0` to `weighted_p100` | As `median` and `p0` to `p100`, by weight |
 | `weighted_std`, `weighted_var` | Standard deviation and variance, by weight |
+| `weighted_cv`, `weighted_coefficient_of_variation` | `weighted_std` divided by `weighted_mean` |
 | `weighted_majority`, `weighted_minority` | The value whose pixels weigh the most together, and the one whose pixels weigh the least |
 | `weighted_frac` | Share of the weight that each distinct value has, in one column for each value |
+| `class_weight` | Sum of `fraction * weight` for each distinct class value, in one column per class |
 
 They leave out pixels that miss a value or a weight, and those with a weight of 0 or less.
 
@@ -172,7 +184,7 @@ NumPy array needs `raster_crs`.
 
 ## Results
 
-`output` chooses the form of the result:
+`output` chooses the form of the result, or a destination file path to write directly:
 
 | `output` | Result | Missing values |
 |---|---|---|
@@ -182,6 +194,8 @@ NumPy array needs `raster_crs`.
 | `"arrow"` | `pyarrow.Table` | null |
 | `"numpy"` | Dictionary of arrays | NaN |
 | `"records"` | List of dictionaries. Needs no other package. | `None` |
+| `"geojson"` | GeoJSON `FeatureCollection` dictionary with geometries and properties | `None` |
+| `Path` / filename | Writes directly to `.csv`, `.parquet`, `.geoparquet`, `.geojson`, `.gpkg`, `.fgb`, or `.shp` and returns the path | format native |
 
 `include` puts columns of the zones before the statistics: one name, several names, or
 `True` for all.

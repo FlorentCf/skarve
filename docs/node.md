@@ -1,5 +1,35 @@
 # Node and TypeScript
 
+## Whole-file zonal statistics (`zonalStats`)
+
+`zonalStats` measures any number of zones across a raster (or a stack of rasters) in one async call,
+using the same multi-core bounded-memory engine as Python:
+
+```js
+import { zonalStats } from '@skarve/engine';
+
+const rows = await zonalStats(
+  'counties.geojson',
+  ['elevation.tif', 'population.tif'],
+  ['count', 'mean', 'p90', 'weighted_mean'],
+  { weights: 'population.tif', include: ['name'], reproject: true },
+);
+```
+
+- **Zones**: GeoJSON `.geojson`/`.json` or `.geojsonl`/`.ndjson` file paths, a GeoJSON
+  `FeatureCollection` / `Feature` / geometry, or an array of GeoJSON objects or WKB `Uint8Array`s
+  (staged zero-copy over the Apache Arrow C Data Interface).
+- **Rasters**: local or HTTP GeoTIFF/COG/Zarr/SKV paths, a `SourceSpec`, an open `Source`,
+  an in-memory `MemoryRasterDescriptor` (`TypedArray`), or an aligned/mixed array or named object
+  stack of rasters.
+- **Weights**: a 1-based band index, `'area'` (geodesic/ellipsoidal pixel area), or another
+  aligned raster (with optional `weightsBand`).
+- **Outputs**: `'records'` (default), `'columns'` (`Float64Array` map), `'geojson'`
+  (`FeatureCollection`), or a `.csv`/`.geojson` destination path.
+- Persistent sessions also expose `engine.zonalStats(...)` and `source.zonalStats(...)`.
+
+## Persistent sessions (`Skarve` / `Source`)
+
 ```js
 import Skarve from '@skarve/engine';
 
