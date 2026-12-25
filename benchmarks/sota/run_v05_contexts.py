@@ -245,6 +245,95 @@ def main() -> None:
             "gb_per_sec": round((big_arr.nbytes / 1e9) / (t_pin["median_ms"] / 1000.0), 3),
         }
 
+        # 7. Mixed-resolution external weights (10 m raster + 20 m weights raster, alignment.rs)
+        coarse_n = n // 2
+        coarse_w = np.abs(rng.normal(20.0, 5.0, (coarse_n, coarse_n)).astype("f4")) + 1.0
+        coarse_w_tf = Affine(20.0, 0.0, 500_000.0, 0.0, -20.0, 6_000_000.0)
+        coarse_w_path = _write_cog(root / "weights_20m.tif", coarse_w, crs=utm_crs, transform=coarse_w_tf)
+        t_mixed_w = _time_paired(
+            lambda: zonal_stats(gdf_utm, stack_paths[0], ["weighted_mean", "weighted_sum"], weights=coarse_w_path),
+            warmups=args.warmups,
+            reps=args.reps,
+        )
+        results["workloads"]["mixed_resolution_weights"] = {"skarve": t_mixed_w}
+        try:
+            from exactextract import exact_extract  # type: ignore
+
+            t_ee_mixed = _time_paired(
+                lambda: exact_extract(
+                    str(stack_paths[0]),
+                    gdf_utm,
+                    ["weighted_mean", "weighted_sum"],
+                    weights=str(coarse_w_path),
+                    output="pandas",
+                ),
+                warmups=args.warmups,
+                reps=args.reps,
+            )
+            results["workloads"]["mixed_resolution_weights"]["exactextract"] = t_ee_mixed
+            results["workloads"]["mixed_resolution_weights"]["speedup_vs_exactextract"] = round(
+                t_ee_mixed["median_ms"] / t_mixed_w["median_ms"], 3
+            )
+        except Exception:
+            pass
+
+        # 8. 4x4 (16-shard) virtual mosaic in one call (mosaic_source.rs + Together)
+        shard_dir = root / "mosaic"
+        shard_dir.mkdir()
+        tile_px = n // 4
+        for gy in range(4):
+            for gx in range(4):
+                sub = layers[0][gy * tile_px : (gy + 1) * tile_px, gx * tile_px : (gx + 1) * tile_px]
+                sub_tf = Affine(
+                    10.0,
+                    0.0,
+                    500_000.0 + gx * tile_px * 10.0,
+                    0.0,
+                    -10.0,
+                    6_000_000.0 - gy * tile_px * 10.0,
+                )
+                _write_cog(shard_dir / f"tile_{gy}_{gx}.tif", sub, crs=utm_crs, transform=sub_tf)
+        mosaic_glob = str(shard_dir / "tile_*.tif")
+        t_mosaic = _time_paired(
+            lambda: zonal_stats(gdf_utm, mosaic_glob, ["count", "mean", "min", "max"]),
+            warmups=args.warmups,
+            reps=args.reps,
+        )
+        results["workloads"]["virtual_mosaic_16_shards"] = {"skarve": t_mosaic}
+
+        # 9. Native Rust GeoJSON file reading + zonal_stats end-to-end (features/geojson.rs)
+        geojson_path = root / "zones.geojson"
+        gdf_utm.to_file(geojson_path, driver="GeoJSON")
+        t_gj_skarve = _time_paired(
+            lambda: zonal_stats(geojson_path, stack_paths[0], ["count", "mean"], include=True),
+            warmups=args.warmups,
+            reps=args.reps,
+        )
+        results["workloads"]["geojson_file_end_to_end"] = {
+            "geojson_mb": round(geojson_path.stat().st_size / (1024 * 1024), 3),
+            "skarve": t_gj_skarve,
+        }
+        try:
+            from exactextract import exact_extract  # type: ignore
+
+            t_gj_ee = _time_paired(
+                lambda: exact_extract(
+                    str(stack_paths[0]),
+                    gpd.read_file(geojson_path),
+                    ["count", "mean"],
+                    include_cols=["id"],
+                    output="pandas",
+                ),
+                warmups=args.warmups,
+                reps=args.reps,
+            )
+            results["workloads"]["geojson_file_end_to_end"]["gpd_plus_exactextract"] = t_gj_ee
+            results["workloads"]["geojson_file_end_to_end"]["speedup_vs_gpd_exactextract"] = round(
+                t_gj_ee["median_ms"] / t_gj_skarve["median_ms"], 3
+            )
+        except Exception:
+            pass
+
     text = json.dumps(results, indent=2)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
