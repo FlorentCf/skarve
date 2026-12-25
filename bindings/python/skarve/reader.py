@@ -158,6 +158,10 @@ class Server:
         # The datasets that the thread of the caller has opened itself.
         self.datasets = _Datasets()
         self._readers = []
+        self._begin()
+
+    def _begin(self):
+        """Forget what a query before has left."""
         # Requests that only the thread of the caller can answer, and those for everyone. The bell
         # tells it that there is a new one.
         self._for_caller, self._for_all, self._bell = queue.SimpleQueue(), queue.SimpleQueue(), queue.SimpleQueue()
@@ -177,7 +181,8 @@ class Server:
         if not self._readers and threading.current_thread() is not threading.main_thread():
             # Only the main thread hears of Ctrl-C.
             return work()
-        results, self._is_over = [], False
+        results = []
+        self._begin()
 
         def run():
             # What the engine uses belongs to this thread, which may outlive an interrupted call.
@@ -241,7 +246,9 @@ class Server:
         requests = _all_of(self._for_caller)
         if not requests:
             with contextlib.suppress(queue.Empty):
-                requests = [self._for_all.get_nowait()]
+                requests = [self.next_for_all(wait=False)]
+        if self._is_over:
+            return
         self._call_helpers()
         delayed = [request for request in requests if request.reader.delay]
         if delayed:
@@ -258,23 +265,31 @@ class Server:
         for _ in range(min(self._for_all.qsize(), self.most_helpers - len(self._helpers))):
             helper = _Helper(self, _settings_of_rasterio())
             self._helpers.append(helper)
-            helper.start()
+            try:
+                helper.start()
+            except RuntimeError:
+                # The system allows no more threads. It also works with those that there are.
+                self._helpers.remove(helper)
+                break
 
     def give_back(self, request):
         """Leave a request to the thread of the caller."""
         self._for_caller.put(request)
         self._bell.put(None)
 
-    def next_for_helpers(self):
-        """A request, or `None` at the end."""
-        request = self._for_all.get()
-        return None if self._is_over else request
+    def next_for_all(self, wait=True):
+        """A request that every thread can answer, or `None` at the end."""
+        request = self._for_all.get(wait)
+        if not self._is_over:
+            return request
+        # The other threads have to see this, too, and a helper can start even now.
+        self._for_all.put(None)
+        return None
 
     def _finish(self):
         """Say to all threads that read that the engine is done."""
         self._is_over = True
-        for _ in self._helpers:
-            self._for_all.put(None)
+        self._for_all.put(None)
         self._bell.put(None)
 
     def _stop(self):
@@ -361,7 +376,7 @@ class _Helper(threading.Thread):
     def run(self):
         try:
             with self.settings(), contextlib.closing(_Datasets()) as datasets:
-                while request := self.server.next_for_helpers():
+                while request := self.server.next_for_all():
                     self._answer(request, datasets)
         except Exception:
             # The thread of the caller manages without this one.

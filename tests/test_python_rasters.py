@@ -121,6 +121,63 @@ def test_files_of_other_formats(tmp_path, values):
     assert np.array_equal(statistics(f"GTIFF_DIR:1:{tmp_path / 'plain.tif'}"), expected)
 
 
+def test_a_query_ends_however_its_threads_take_turns():
+    """A thread that helps to read can start at any time, also when the last block has just been read."""
+
+    class Raster:
+        has_helpers, is_shared, delay, fetch = True, False, None, None
+
+        def register(self, engine):
+            pass
+
+        def open_again(self):
+            return self, lambda places: [()]
+
+        def close(self):
+            pass
+
+    class Request:
+        place = None
+
+        def __init__(self):
+            self.reader, self.is_done = raster, threading.Event()
+
+        def fill(self):
+            self.is_done.set()
+
+        def fail(self, why):
+            self.is_done.set()
+
+    raster, finished = Raster(), []
+
+    def queries():
+        for round in range(500):
+            server = reader.Server(threads=4)
+            server.register(raster, None)
+
+            def work():
+                threads = [threading.Thread(target=server.ask, args=[Request()]) for _ in range(round % 4)]
+                for thread in threads:
+                    thread.start()
+                server.ask(Request())
+                for thread in threads:
+                    thread.join()
+                return round
+
+            # The second one finds what the first one has left.
+            finished.append([server.run(None, work), server.run(None, work)])
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        thread = threading.Thread(target=queries, daemon=True)
+        thread.start()
+        thread.join(60)
+    finally:
+        sys.setswitchinterval(interval)
+    assert finished == [[round, round] for round in range(500)]
+
+
 def test_compressions_that_only_rasterio_has(tmp_path, values, monkeypatch):
     """GDAL from Homebrew, for example, is built without LERC."""
     expected = of_array(values)
