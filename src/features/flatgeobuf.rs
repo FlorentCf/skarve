@@ -1,8 +1,8 @@
 //! Zones in FlatGeobuf files. See <https://flatgeobuf.org/#specification>.
 use super::{
-    Features, Form, PIECE, Part, Time, Wanted, check_columns, check_layer, copy_json,
+    Features, Form, Growth, PIECE, Part, Time, Wanted, check_columns, check_layer, copy_json,
     input::{Bytes, Input},
-    unsupported, write_hex, write_json,
+    places_of, unsupported, write_hex, write_json,
 };
 use crate::{
     geotiff_crs::described_name, model::check_cancel, parallel, shape::MAX_COLLECTION_DEPTH,
@@ -56,7 +56,7 @@ impl<'a> Table<'a> {
         let Some(at) = self.field(number)? else {
             return Ok(None);
         };
-        Ok(Some(at + self.bytes.u32(at)? as usize))
+        Ok(Some(at.saturating_add(self.bytes.u32(at)? as usize)))
     }
 
     fn byte(&self, number: usize) -> Result<u8> {
@@ -70,10 +70,10 @@ impl<'a> Table<'a> {
             return Ok(None);
         };
         let bytes = (self.bytes.u32(at)? as usize).checked_mul(size);
-        Ok(Some(
-            self.bytes
-                .part(at + 4, bytes.context("the file is damaged")?)?,
-        ))
+        Ok(Some(self.bytes.part(
+            at.saturating_add(4),
+            bytes.context("the file is damaged")?,
+        )?))
     }
 
     fn text(&self, number: usize) -> Result<Option<&'a str>> {
@@ -93,7 +93,7 @@ impl<'a> Table<'a> {
         let from = self.target(number)?.context("there is a list")? + 4;
         let table = |i: usize| {
             let at = from + 4 * i;
-            Self::new(self.bytes, at + self.bytes.u32(at)? as usize)
+            Self::new(self.bytes, at.saturating_add(self.bytes.u32(at)? as usize))
         };
         (0..list.len() / 4).map(table).collect()
     }
@@ -111,6 +111,8 @@ struct Header {
     kind: u8,
     columns: Vec<Column>,
     crs: Option<String>,
+    /// How many zones there are, or 0 if the file does not say it.
+    count: u64,
     /// Where the zones begin.
     from: u64,
 }
@@ -125,8 +127,12 @@ fn read_header(input: &Input) -> Result<Header> {
     let content = input.read(12, bytes as usize)?;
     let header = Table::root(&content)?;
     let columns = header.tables(7)?;
+    let mut left = content.len();
     let columns = columns.into_iter().map(|column| {
         let name = column.text(0)?.context("a column has no name")?;
+        // Otherwise, many names could be the same bytes, so that a small file fills the memory.
+        left =
+            (left.checked_sub(name.len())).context("the file is damaged: its columns overlap")?;
         Ok(Column {
             name: name.to_owned(),
             kind: column.byte(1)?,
@@ -140,15 +146,18 @@ fn read_header(input: &Input) -> Result<Header> {
     if count > 0 && node > 0 {
         // An index of where the zones lie, in levels. Each entry has 40 bytes.
         ensure!(node > 1, "its index is damaged");
+        let most = input.len().saturating_sub(from) / 40;
+        ensure!(count <= most, "the file ends too early");
         let (mut level, mut entries) = (count, count);
         while level > 1 || entries == count {
             level = level.div_ceil(node);
             entries += level;
-            ensure!(entries <= input.len() / 40, "the file ends too early");
+            ensure!(entries <= most, "the file ends too early");
         }
         from += entries * 40;
     }
     Ok(Header {
+        count,
         name: header.text(0)?.unwrap_or_default().to_owned(),
         kind: header.byte(2)?,
         columns: columns.collect::<Result<_>>()?,
@@ -161,7 +170,8 @@ fn read_crs(crs: Table<'_>) -> Result<Option<String>> {
     let authority = crs.text(0)?.filter(|name| !name.is_empty());
     let authority = authority.unwrap_or("EPSG").to_ascii_uppercase();
     let code = crs.field(1)?.map(|at| crs.bytes.u32(at)).transpose()?;
-    let code = code.filter(|code| *code > 0).map(|code| code.to_string());
+    let code = code.map(|code| code as i32).filter(|code| *code > 0);
+    let code = code.map(|code| code.to_string());
     let code = match code {
         Some(code) => Some(code),
         None => crs
@@ -242,9 +252,14 @@ fn write_wkb(
     };
     match kind {
         1 => {
-            ensure!(count == 1, "a point has {count} places");
+            ensure!(count < 2, "a point has {count} places");
             begin(1, out);
-            write(0..1, out);
+            write(0..count, out);
+            if count == 0 {
+                // This is how WKB says that it has none.
+                let dimensions = if heights.is_some() { 3 } else { 2 };
+                out.extend([f64::NAN.to_le_bytes(); 3][..dimensions].as_flattened());
+            }
         }
         2 => {
             begin(2, out);
@@ -418,25 +433,32 @@ pub(super) fn read(
             .collect::<Vec<_>>()
     };
     let names = wanted.include.names(|| Ok(all()))?;
-    let has = |name: &str| header.columns.iter().any(|column| column.name == name);
-    check_columns(&names, has, all)?;
-    let place = |column: &Column| names.iter().position(|name| *name == column.name);
+    let known = places_of(header.columns.iter().map(|column| &column.name[..]));
+    check_columns(&names, |name| known.contains_key(name), all)?;
+    let places = places_of(names.iter().map(|name| &name[..]));
+    let place = |column: &Column| places.get(&column.name[..]).copied();
     let reader = Reader {
         header: &header,
         places: header.columns.iter().map(place).collect(),
         form: wanted.form,
     };
+    let growth = Growth::of(input.len());
     let mut parts = Vec::new();
     let mut from = header.from;
     let mut before = 0;
-    while from < input.len() {
+    // What follows the last zone means nothing.
+    let count = match header.count {
+        0 => usize::MAX,
+        count => usize::try_from(count)?,
+    };
+    while from < input.len() && before < count {
         check_cancel(cancel)?;
         // The zones in a part of the file. Each has its length in front of it.
         let mut window = input.read(from, WINDOW.min(input.len() - from) as usize)?;
         let mut zones: Vec<Range<usize>> = Vec::new();
         let mut at = 0;
-        while at + 4 <= window.len() {
-            let end = at + 4 + Bytes(&window).u32(at)? as usize;
+        while at + 4 <= window.len() && zones.len() < count - before {
+            let end = (at + 4).saturating_add(Bytes(&window).u32(at)? as usize);
             if end > window.len() {
                 if !zones.is_empty() {
                     break;
@@ -453,14 +475,20 @@ pub(super) fn read(
             for (at, zone) in zones.iter().enumerate().skip(i * PIECE).take(PIECE) {
                 let added = reader.add(&window[zone.clone()], &mut row, &mut part);
                 added.with_context(|| format!("zone {}", before + at))?;
+                part.count(&growth)?;
             }
             Ok(part)
         };
-        let count = zones.len().div_ceil(PIECE);
-        parts.extend(parallel::map_indexed(threads, count, cancel, read)?);
+        let pieces = zones.len().div_ceil(PIECE);
+        parts.extend(parallel::map_indexed(threads, pieces, cancel, read)?);
         before += zones.len();
         from += at as u64;
     }
+    ensure!(
+        before as u64 >= header.count,
+        "the file ends too early: it has {before} of its {} zones",
+        header.count
+    );
     input.check_unchanged()?;
     let times = header.columns.iter().zip(&reader.places);
     let times = times.filter(|(column, place)| column.kind == 13 && place.is_some());
@@ -471,4 +499,60 @@ pub(super) fn read(
         crs: header.crs,
         ..Features::from_parts(names, parts)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file without zones, whose header says that there are `zones` of them, and has the same
+    /// column several times.
+    fn file(zones: u64, columns: u32, name: &str) -> Vec<u8> {
+        let mut header = Vec::new();
+        let mut add = |bytes: &[u8]| header.extend(bytes);
+        // First where the header itself is, and then where its members are: the columns (number 7)
+        // after 4 bytes, and the number of zones after 8.
+        add(&28_u32.to_le_bytes());
+        for place in [22_u16, 16, 0, 0, 0, 0, 0, 0, 0, 4, 8, 0] {
+            add(&place.to_le_bytes());
+        }
+        add(&24_i32.to_le_bytes());
+        add(&12_u32.to_le_bytes());
+        add(&zones.to_le_bytes());
+        add(&columns.to_le_bytes());
+        for i in 0..columns {
+            add(&(4 * (columns - i)).to_le_bytes());
+        }
+        // The column, where its name is, and the name.
+        add(&(-8_i32).to_le_bytes());
+        add(&12_u32.to_le_bytes());
+        for place in [6_u16, 8, 4, 0] {
+            add(&place.to_le_bytes());
+        }
+        add(&(name.len() as u32).to_le_bytes());
+        add(name.as_bytes());
+        add(&[0]);
+        let length = (header.len() as u32).to_le_bytes();
+        [b"fgb\x03fgb\x00", &length[..], &header].concat()
+    }
+
+    fn header(file: Vec<u8>) -> Result<Header> {
+        read_header(&Input::Bytes(file))
+    }
+
+    #[test]
+    fn a_damaged_header_is_an_error() {
+        let found = header(file(0, 1, "name")).unwrap();
+        assert_eq!(found.columns.len(), 1);
+        assert_eq!(found.columns[0].name, "name");
+        let error = |file| header(file).err().unwrap().to_string();
+        let long = "name".repeat(100);
+        assert!(header(file(0, 1, &long)).is_ok());
+        let overlap = "the file is damaged: its columns overlap";
+        assert_eq!(error(file(0, 1000, &long)), overlap);
+        // The index would have more entries than can be counted.
+        for zones in [1, 1000, u64::MAX / 3, u64::MAX] {
+            assert_eq!(error(file(zones, 1, "name")), "the file ends too early");
+        }
+    }
 }

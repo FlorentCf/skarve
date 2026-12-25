@@ -155,6 +155,18 @@ impl Place<'_> {
         }
     }
 
+    /// Open the file in the same folder whose name has something more at the end. `None` if there
+    /// is none.
+    pub fn open_beside(&self, end: &str) -> Result<Option<Input>> {
+        let Self::Folder(path) = self else {
+            return Ok(None);
+        };
+        let mut name = path.clone().into_os_string();
+        name.push(end);
+        let path = Path::new(&name);
+        path.is_file().then(|| Input::open(path)).transpose()
+    }
+
     /// Open the file with another suffix. `None` if there is none.
     pub fn open_next(&self, suffix: &str, cancel: &AtomicBool) -> Result<Option<Input>> {
         match self {

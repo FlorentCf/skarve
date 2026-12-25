@@ -57,8 +57,17 @@ impl<'a> Ring<'a> {
 
     fn bands(&self) -> &Bands {
         self.bands.get_or_init(|| {
-            let count = (self.points.len() / 4).clamp(1, 1 << 16);
-            let height = (self.high.y - self.low.y) / count as f64;
+            let height = self.high.y - self.low.y;
+            // An edge is in every band that it passes through. If most are as high as the ring, only
+            // few bands keep the lists short.
+            let edges = self.points.windows(2);
+            let passed: f64 = edges
+                .map(|edge| (edge[0].y - edge[1].y).abs() / height)
+                .sum();
+            let count = self.points.len() / 4;
+            let most = (4 * self.points.len()) as f64 / passed;
+            let count = count.min(most as usize).clamp(1, 1 << 16);
+            let height = height / count as f64;
             let range = |edge: &[Coord<f64>]| {
                 let [one, other] = [edge[0].y, edge[1].y].map(|y| self.band(count, height, y));
                 one.min(other)..=one.max(other)
@@ -117,7 +126,7 @@ impl<'a> Ring<'a> {
 
     /// Whether another ring lies inside this one. The rings may touch. Rounding can also have moved
     /// some corners to the wrong side, so most of them decide.
-    fn contains(&self, other: &Ring<'_>) -> bool {
+    fn contains(&self, other: &Ring<'_>, cancel: &AtomicBool) -> Result<bool> {
         let sides = |low: Coord<f64>, high: Coord<f64>| [low.x, low.y, -high.x, -high.y];
         let (own, others) = (sides(self.low, self.high), sides(other.low, other.high));
         let slack = (other.high.x - other.low.x).max(other.high.y - other.low.y) / 4.;
@@ -126,7 +135,7 @@ impl<'a> Ring<'a> {
             .zip(others)
             .any(|(own, other)| other < own - slack)
         {
-            return false;
+            return Ok(false);
         }
         let middle = |edge: &[Coord<f64>]| Coord {
             x: edge[0].x / 2. + edge[1].x / 2.,
@@ -135,6 +144,7 @@ impl<'a> Ring<'a> {
         let middles = other.points.windows(2).map(middle);
         let (mut inside, mut outside) = (0, 0);
         for p in other.points.iter().copied().chain(middles) {
+            check_cancel(cancel)?;
             match self.surrounds(p) {
                 Some(true) => inside += 1,
                 Some(false) => outside += 1,
@@ -145,7 +155,7 @@ impl<'a> Ring<'a> {
             }
         }
         // If all of it lies on this ring, the two are the same.
-        inside >= outside
+        Ok(inside >= outside)
     }
 }
 
@@ -162,12 +172,18 @@ pub(super) fn sort(rings: &[&[Coord<f64>]], cancel: &AtomicBool) -> Result<Vec<V
         .map(|points| Ring::new(points, cancel))
         .collect::<Result<_>>()?;
     let outer: Vec<usize> = (0..rings.len()).filter(|i| rings[*i].turn <= 0).collect();
-    if let [alone] = outer[..] {
-        let holes = (0..rings.len()).filter(|i| *i != alone);
-        let is_clear = rings[alone].turn < 0;
-        let has_all = || holes.clone().all(|i| rings[alone].contains(&rings[i]));
-        if is_clear && has_all() {
-            return Ok(vec![[alone].into_iter().chain(holes).collect()]);
+    if let [alone] = outer[..]
+        && rings[alone].turn < 0
+    {
+        let mut part = vec![alone];
+        for (i, ring) in rings.iter().enumerate().filter(|(i, _)| *i != alone) {
+            if !rings[alone].contains(ring, cancel)? {
+                break;
+            }
+            part.push(i);
+        }
+        if part.len() == rings.len() {
+            return Ok(vec![part]);
         }
     }
     if let Some(parts) = assign(&rings, &outer, cancel)? {
@@ -177,13 +193,13 @@ pub(super) fn sort(rings: &[&[Coord<f64>]], cancel: &AtomicBool) -> Result<Vec<V
     let mut depths = Vec::with_capacity(rings.len());
     for (i, ring) in rings.iter().enumerate() {
         check_cancel(cancel)?;
-        let is_around = |j: &usize| {
+        let mut depth = 0;
+        for (j, other) in rings.iter().enumerate().filter(|(j, _)| *j != i) {
             // Of two that are the same, the first is around the other.
-            let other = &rings[*j];
-            let is_larger = other.area > ring.area || (other.area == ring.area && *j < i);
-            *j != i && is_larger && other.contains(ring)
-        };
-        depths.push((0..rings.len()).filter(is_around).count());
+            let is_larger = other.area > ring.area || (other.area == ring.area && j < i);
+            depth += usize::from(is_larger && other.contains(ring, cancel)?);
+        }
+        depths.push(depth);
     }
     let outer: Vec<usize> = (0..rings.len()).filter(|i| depths[*i] % 2 == 0).collect();
     let parts = assign(&rings, &outer, cancel)?;
@@ -209,10 +225,15 @@ fn assign(
         check_cancel(cancel)?;
         // Nothing larger fits into a ring, except for what rounding does to its area.
         let first = by_area.partition_point(|at| rings[outer[*at]].area < ring.area * (1. - 1e-9));
-        let around = by_area[first..].iter();
-        let mut around = around.filter(|at| rings[outer[**at]].contains(ring));
-        match around.next() {
-            Some(at) => parts[*at].push(i),
+        let mut around = None;
+        for at in &by_area[first..] {
+            if rings[outer[*at]].contains(ring, cancel)? {
+                around = Some(*at);
+                break;
+            }
+        }
+        match around {
+            Some(at) => parts[at].push(i),
             None => return Ok(None),
         }
     }
@@ -283,6 +304,27 @@ mod tests {
         assert_eq!(sorted(&[square(0., 0., 10.), edge.clone()]), [[0, 1]]);
         let rings = [square(0., 0., 10.), edge, square(20., 0., 10.)];
         assert_eq!(sorted(&rings), [vec![0, 1], vec![2]]);
+    }
+
+    /// Each edge of a zigzag is as high as the ring, so it is in every band.
+    #[test]
+    fn lists_of_edges_stay_short() {
+        let count = 300_000;
+        let mut points = vec![Coord { x: 0., y: -1. }];
+        points.extend((0..count).map(|i| Coord {
+            x: i as f64,
+            y: if i % 2 == 0 { 0. } else { 1000. },
+        }));
+        let x = f64::from(count);
+        points.extend([Coord { x, y: -1. }, points[0]]);
+        let ring = Ring::new(&points, &CANCEL).unwrap();
+        assert!(ring.bands().edges.len() < 8 * points.len());
+        // Between its teeth, and in one of them.
+        assert_eq!(ring.surrounds(Coord { x: 100., y: 1. }), Some(false));
+        assert_eq!(ring.surrounds(Coord { x: 101., y: 1. }), Some(true));
+        let near = |x| square(x, 1., 0.1);
+        let rings = [points, near(101.), near(100.), hole(101., 1., 0.05)];
+        assert_eq!(sorted(&rings), [vec![0], vec![1, 3], vec![2]]);
     }
 
     #[test]

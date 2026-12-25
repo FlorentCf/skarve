@@ -27,7 +27,7 @@ fn next_down(x: f64) -> f64 {
     }
 }
 
-/// At most the exact sum.
+/// At most the exact sum, or infinity if that is too large for a number.
 #[inline]
 pub(crate) fn add_lo(a: f64, b: f64) -> f64 {
     let (s, err) = two_sum(a, b);
@@ -41,7 +41,7 @@ pub(crate) fn add_hi(a: f64, b: f64) -> f64 {
     if err > 0. { next_up(s) } else { s }
 }
 
-/// At most the exact product.
+/// At most the exact product, or infinity if that is too large for a number.
 #[inline]
 pub(crate) fn mul_lo(a: f64, b: f64) -> f64 {
     let p = a * b;

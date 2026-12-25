@@ -240,7 +240,11 @@ impl Shape {
                 Ok(())
             }
             // Points and lines in a collection do not add to its area.
-            "Point" | "MultiPoint" | "LineString" | "MultiLineString" if depth > 0 => Ok(()),
+            "Point" | "MultiPoint" | "LineString" | "MultiLineString"
+                if depth > 0 || is_empty(&input["coordinates"]) =>
+            {
+                Ok(())
+            }
             _ => bail!("{}", unsupported(name)),
         }
     }
@@ -260,7 +264,8 @@ impl Shape {
         cancel: &AtomicBool,
     ) -> Result<()> {
         let geometry = GeometryText::read(text)?;
-        let mut numbers = Numbers::new(geometry.coordinates.map_or("", RawValue::get));
+        let coordinates = geometry.coordinates.map_or("", RawValue::get);
+        let mut numbers = Numbers::new(coordinates);
         match &*geometry.kind {
             "Polygon" => self.add_text_polygon(&mut numbers, part, cancel),
             "MultiPolygon" => {
@@ -284,7 +289,11 @@ impl Shape {
                 Ok(())
             }
             // Points and lines in a collection do not add to its area.
-            "Point" | "MultiPoint" | "LineString" | "MultiLineString" if depth > 0 => Ok(()),
+            "Point" | "MultiPoint" | "LineString" | "MultiLineString"
+                if depth > 0 || is_empty_text(coordinates) =>
+            {
+                Ok(())
+            }
             // WKB in an object.
             "WKB" if depth == 0 => {
                 *self = Self::from_value(&serde_json::from_str(text.get())?, cancel)?;
@@ -463,18 +472,10 @@ impl Shape {
                     self.add_wkb(reader, part, depth + 1, cancel)?;
                 }
             }
-            // Points and lines in a collection do not add to its area.
-            1 if depth > 0 => reader.skip(header.dimensions * 8)?,
-            2 if depth > 0 => reader.skip_points(&header)?,
-            4 | 5 if depth > 0 => {
-                for _ in 0..reader.count(header.little, 5)? {
-                    let member = reader.header()?;
-                    match member.kind {
-                        1 => reader.skip(member.dimensions * 8)?,
-                        2 => reader.skip_points(&member)?,
-                        kind => bail!("{}", unsupported(wkb_name(kind))),
-                    }
-                }
+            kind @ (1 | 2 | 4 | 5) => {
+                let is_empty = reader.skip_places(&header)?;
+                // Points and lines in a collection do not add to its area.
+                ensure!(depth > 0 || is_empty, "{}", unsupported(wkb_name(kind)));
             }
             kind => bail!("{}", unsupported(wkb_name(kind))),
         }
@@ -688,6 +689,18 @@ impl Axis {
     }
 }
 
+/// Whether a list has nothing in it, except for other lists that have nothing in them.
+fn is_empty(coordinates: &Value) -> bool {
+    let items = coordinates.as_array();
+    items.is_some_and(|items| items.iter().all(is_empty))
+}
+
+/// The same for a text with valid JSON.
+fn is_empty_text(coordinates: &str) -> bool {
+    let is_part = |c: u8| matches!(c, b'[' | b']' | b',') || c.is_ascii_whitespace();
+    coordinates.starts_with('[') && coordinates.bytes().all(is_part)
+}
+
 fn unsupported(name: &str) -> String {
     match name {
         "Point" | "MultiPoint" | "LineString" | "MultiLineString" => {
@@ -892,10 +905,35 @@ impl<'a> WkbReader<'a> {
         })
     }
 
-    fn skip_points(&mut self, header: &WkbHeader) -> Result<()> {
+    /// Go behind points or lines, and see whether there are none in fact.
+    fn skip_places(&mut self, header: &WkbHeader) -> Result<bool> {
         let stride = header.dimensions * 8;
-        let count = self.count(header.little, stride)?;
-        self.skip(count * stride)
+        match header.kind {
+            1 => {
+                let place = [self.double(header.little)?, self.double(header.little)?];
+                self.skip(stride - 16)?;
+                // This is how WKB says that a point has no place.
+                Ok(place.iter().all(|number| number.is_nan()))
+            }
+            2 => {
+                let count = self.count(header.little, stride)?;
+                self.skip(count * stride)?;
+                Ok(count == 0)
+            }
+            _ => {
+                let mut is_empty = true;
+                for _ in 0..self.count(header.little, 5)? {
+                    let member = self.header()?;
+                    ensure!(
+                        matches!(member.kind, 1 | 2),
+                        "{}",
+                        unsupported(wkb_name(member.kind))
+                    );
+                    is_empty &= self.skip_places(&member)?;
+                }
+                Ok(is_empty)
+            }
+        }
     }
 }
 
@@ -942,6 +980,64 @@ mod tests {
             nested = json!({"type": "GeometryCollection", "geometries": [nested]});
         }
         assert!(shape(nested).unwrap_err().to_string().contains("nested"));
+    }
+
+    /// Such outlines are what is left where two others only touch.
+    #[test]
+    fn an_outline_without_any_place_is_empty() {
+        for kind in ["Point", "MultiPoint", "LineString", "MultiLineString"] {
+            for (coordinates, is_empty) in [
+                (json!([]), true),
+                (json!([[], [[], []]]), true),
+                (json!([1, 2]), false),
+                (json!([[], [1, 2]]), false),
+                (json!([null]), false),
+                (json!(null), false),
+                (json!("[]"), false),
+            ] {
+                let outline = json!({"type": kind, "coordinates": coordinates});
+                let text = serde_json::to_string_pretty(&outline).unwrap();
+                let mut read = Shape::default();
+                let from_text = read.read_text(serde_json::from_str(&text).unwrap(), &idle());
+                let from_value = shape(outline).map(|shape| shape.points.len());
+                assert_eq!(from_value.ok(), is_empty.then_some(0), "{text}");
+                assert_eq!(from_text.is_ok(), is_empty, "{text}");
+                assert!(read.points.is_empty() && read.rings.is_empty());
+            }
+        }
+        let header = |kind: u32| [&[1][..], &kind.to_le_bytes()].concat();
+        let count = |count: u32| count.to_le_bytes().to_vec();
+        let place = |numbers: &[f64]| -> Vec<u8> {
+            numbers
+                .iter()
+                .flat_map(|number| number.to_le_bytes())
+                .collect()
+        };
+        let none = [header(1), place(&[f64::NAN; 2])].concat();
+        let one = [header(1), place(&[1., 2.])].concat();
+        for (wkb, is_empty) in [
+            (none.clone(), true),
+            ([header(1001), place(&[f64::NAN; 3])].concat(), true),
+            ([header(2), count(0)].concat(), true),
+            ([header(4), count(0)].concat(), true),
+            (
+                [header(4), count(2), none.clone(), none.clone()].concat(),
+                true,
+            ),
+            ([header(5), count(1), header(2), count(0)].concat(), true),
+            (one.clone(), false),
+            ([header(1), place(&[1., f64::NAN])].concat(), false),
+            ([header(2), count(1), place(&[1., 2.])].concat(), false),
+            ([header(4), count(2), none.clone(), one].concat(), false),
+            ([header(4), count(1), header(4), count(0)].concat(), false),
+            ([header(4), count(2), none.clone()].concat(), false),
+            (none[..20].to_vec(), false),
+        ] {
+            let mut read = Shape::default();
+            let result = read.read_wkb(&wkb, &idle());
+            assert_eq!(result.is_ok(), is_empty, "{wkb:?}: {result:?}");
+            assert!(read.points.is_empty() && read.rings.is_empty());
+        }
     }
 
     /// Every WKB dialect must give the same rings: both byte orders, the ISO and the PostGIS way

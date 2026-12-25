@@ -302,10 +302,13 @@ fn common_tile(grid: &Grid, rasters: &[Placed]) -> [usize; 2] {
             None => found.push((tile, bands)),
         }
     }
-    if let (true, [(tile, _)]) = (all_have, &found[..]) {
+    let pixels = |[width, height]: [usize; 2]| width.min(grid.width) * height.min(grid.height);
+    let is_divided = |placed: &Placed| placed.fits.iter().any(|fit| fit.factor != [1; 2]);
+    if let (true, [(tile, _)]) = (all_have, &found[..])
+        && (pixels(*tile) <= *TILE_PIXELS.end() || !rasters.iter().any(is_divided))
+    {
         return *tile;
     }
-    let pixels = |[width, height]: [usize; 2]| width.min(grid.width) * height.min(grid.height);
     found.retain(|(tile, _)| TILE_PIXELS.contains(&pixels(*tile)));
     // The first one, if several have the same number of bands.
     let best = found

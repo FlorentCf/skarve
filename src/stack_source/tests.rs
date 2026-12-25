@@ -132,6 +132,8 @@ fn a_stack_has_the_tiles_of_most_of_its_bands() {
     assert_eq!(fit(-256, 2), [256, 512]);
     assert_eq!(fit(-128, 2), [TILE_EDGE; 2]);
     assert_eq!(fit(128, 1), [128, 256]);
+    // Whole rasters with large pixels would be read into very many small ones at once.
+    assert_eq!(fit(0, 16), [TILE_EDGE; 2]);
 }
 
 #[test]

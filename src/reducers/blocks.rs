@@ -144,10 +144,13 @@ fn add_groups<const LANES: usize>(values: &[f64], areas: &[f64]) -> Option<Block
     // `near` is not exactly the mean.
     let shift = distances.sum.all()[0] / area[0];
     let [squares, short] = distances.squares.all();
-    Some(Block {
+    let excess = shift * shift * area[0];
+    // Otherwise, most of what was added up is not a distance to the mean, and what rounding has done
+    // to it could be larger than the rest.
+    (excess < squares / 2.).then(|| Block {
         area,
         mean: two_sum(near, shift).into(),
-        squares: two_sum(squares, short - shift * shift * area[0]).into(),
+        squares: two_sum(squares, short - excess).into(),
     })
 }
 

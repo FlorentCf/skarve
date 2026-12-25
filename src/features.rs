@@ -4,6 +4,7 @@ mod encodings;
 mod flatgeobuf;
 mod geojson;
 mod geopackage;
+mod growth;
 mod input;
 #[cfg(feature = "gdal")]
 mod ogr;
@@ -31,11 +32,12 @@ use crate::{
 };
 use anyhow::{Context, Error, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
+use growth::Growth;
 use input::{Input, Place};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt,
     io::{self, Read, Write},
     path::Path,
@@ -132,6 +134,8 @@ struct Part {
     outlines: Piece,
     /// The properties as JSON.
     columns: Vec<Piece>,
+    /// Bytes that were counted.
+    counted: u64,
 }
 
 impl Part {
@@ -139,7 +143,22 @@ impl Part {
         Self {
             outlines: Piece::default(),
             columns: (0..columns).map(|_| Piece::default()).collect(),
+            counted: 0,
         }
+    }
+
+    /// Count what has become more, as soon as it is worth it. This has to happen after each zone.
+    fn count(&mut self, growth: &Growth) -> Result<()> {
+        let pieces = self.columns.iter().chain([&self.outlines]);
+        let bytes = |piece: &Piece| piece.bytes.len() + size_of_val(&piece.ends[..]);
+        let bytes = pieces.map(|piece| size_of::<Piece>() + bytes(piece));
+        let bytes = bytes.sum::<usize>() as u64;
+        // All threads change the same number, for which they would have to wait very often.
+        if bytes - self.counted >= 1 << 16 {
+            growth.add(bytes - self.counted)?;
+            self.counted = bytes;
+        }
+        Ok(())
     }
 }
 
@@ -468,13 +487,9 @@ fn read_place(
                 _ => return read_input(suffix, input, wanted, threads, cancel),
             };
             let packed = input.into_bytes(cancel)?;
-            let most = zip::FREE_BYTES.max(zip::MOST_GROWTH * packed.len() as u64);
-            let bytes = read_whole(MultiGzDecoder::new(&packed[..]), most, cancel)?;
-            ensure!(
-                bytes.len() as u64 <= most,
-                "it has more than {most} bytes, which is too many for the {} that they are packed in",
-                packed.len()
-            );
+            let growth = Growth::of(packed.len() as u64);
+            let bytes = read_whole(MultiGzDecoder::new(&packed[..]), growth.most(), cancel)?;
+            growth.add(bytes.len() as u64)?;
             read_input(suffix, Input::Bytes(bytes), wanted, threads, cancel)
         }
         "shp" => shapefile::read(place, wanted, threads, cancel),
@@ -636,6 +651,15 @@ fn other_layers(layers: &[String]) -> String {
         layers[0],
         layers[1..].join(", ")
     )
+}
+
+/// The place of each column. If several have the same name, that of the first.
+fn places_of<'a>(names: impl Iterator<Item = &'a str>) -> HashMap<&'a str, usize> {
+    let mut places = HashMap::new();
+    names.enumerate().for_each(|(at, name)| {
+        places.entry(name).or_insert(at);
+    });
+    places
 }
 
 /// Fails if no zone has a property that was asked for.

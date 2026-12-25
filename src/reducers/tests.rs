@@ -256,6 +256,85 @@ fn a_limit_of_samples_still_counts_whole_pixels() {
     assert!(error.contains("exact quantile sample budget exceeded (10)"));
 }
 
+/// Zones that may only have so many different values.
+fn limited(statistics: &[&str], most: usize) -> Reducers {
+    let mut reducers = Reducers::new(&recipe(statistics));
+    reducers.most = most;
+    reducers
+}
+
+/// The limit is one of different values, so neither the order of the pixels nor the number of
+/// threads matters, and there can be any number of pixels.
+#[test]
+fn too_many_different_values_fail_in_any_order_and_any_parts() {
+    const MOST: usize = 10_000;
+    let r = &mut Random(42);
+    for case in 0..60 {
+        let is_too_many = case % 2 == 1;
+        // Partly covered pixels are not put together, so each of them counts.
+        let partial = r.pick(&[0., 1., 3000.]) as usize;
+        let distinct = MOST - partial + usize::from(is_too_many);
+        let count = distinct * r.int(1, 3) as usize + r.int(0, 2000) as usize;
+        let mut whole: Vec<f64> = (0..count).map(|i| (i % distinct) as f64 / 8.).collect();
+        if case % 4 < 2 {
+            for i in (1..count).rev() {
+                whole.swap(i, r.int(0, i as i64) as usize);
+            }
+        }
+        let parts = r.pick(&[1., 2., 3., 8.]) as usize;
+        let mut all: Vec<Reducers> = (0..parts).map(|_| limited(&["quantiles"], MOST)).collect();
+        for (i, values) in whole.chunks(1024).enumerate() {
+            all[i % parts].add_unweighted_unit_slice(values);
+        }
+        for i in 0..partial {
+            all[i % parts].cell(i as f64 / 8., 0.5, None);
+        }
+        let mut merged = all.remove(0);
+        let result = (all.into_iter().try_for_each(|part| merged.merge(part)))
+            .and_then(|()| merged.finish(&NOT_CANCELLED));
+        let what = format!("case {case}: {count} pixels, {distinct} different, {parts} parts");
+        if is_too_many {
+            let error = result.err().expect(&what).to_string();
+            assert_eq!(
+                error, "exact quantile sample budget exceeded (10000)",
+                "{what}"
+            );
+            continue;
+        }
+        let mut samples: Vec<Sample> = whole.iter().map(|&value| sample(value, 1.)).collect();
+        samples.extend((0..partial).map(|i| sample(i as f64 / 8., 0.5)));
+        let found = result.expect(&what).quantiles.unwrap();
+        let asked: Vec<_> = found
+            .probabilities
+            .iter()
+            .copied()
+            .map(Probability::new)
+            .collect();
+        assert_eq!(found.values, exact_quantiles(samples, &asked), "{what}");
+    }
+}
+
+/// Many pixels without data next to others do not take memory.
+#[test]
+fn values_take_little_more_memory_than_they_need() {
+    let room = |whole: &Whole| whole.capacity();
+    let mut whole = Whole::default();
+    for _ in 0..200 {
+        whole.reserve(1 << 20).unwrap();
+        whole.push(&[1.; 5000]).unwrap();
+    }
+    assert_eq!(whole.len(), 1_000_000);
+    assert!(room(&whole) <= 1_000_000 + (4 << 20), "{}", room(&whole));
+    let mut all = Whole::default();
+    for _ in 0..200 {
+        let mut part = Whole::default();
+        part.reserve(1 << 20).unwrap();
+        part.push(&[1.; 5000]).unwrap();
+        all.append(part).unwrap();
+    }
+    assert!(room(&all) <= 1_000_000 + (4 << 20), "{}", room(&all));
+}
+
 /// Mean and variance as fractions of integers.
 fn exact_moments(values: &[f64], areas: &[f64]) -> [f64; 3] {
     let pixels = || values.iter().zip(areas);
@@ -317,6 +396,47 @@ fn blocks_have_the_mean_and_spread_of_their_pixels() {
             assert_near(m2, squares, squares * 1e-14 + distance * 100., &what);
         }
     }
+}
+
+/// The spread comes only from pixels of which almost nothing is covered, or it is much smaller than
+/// what rounding does to the mean.
+#[test]
+fn tiny_spreads_are_right_or_left_to_others() {
+    let r = &mut Random(41);
+    let (mut in_blocks, mut one_by_one) = (0, 0);
+    for case in 0..400 {
+        let count = r.pick(&[3., 4., 10., 47., 48., 100.]) as usize;
+        let near = r.pick(&[0.1, 0.3, -7.7, 1e9]);
+        let part = r.pick(&[0.3, 0.7, 1.]);
+        let odd = [near + 1., near.next_up(), near * (1. + 1e-12)][r.int(0, 2) as usize];
+        let odd_area = 10_f64.powi(-r.int(1, 99) as i32);
+        let (mut values, mut areas) = (vec![near; count], vec![part; count]);
+        for _ in 0..r.int(1, 2) {
+            let at = r.int(0, count as i64 - 1) as usize;
+            (values[at], areas[at]) = (odd, odd_area);
+        }
+        let [area, _, squares] = exact_moments(&values, &areas);
+        let what = format!("case {case}: {count} of {near} and {odd:e} with {odd_area:e}");
+        match blocks::add_up(&values, &areas) {
+            Some(block) => {
+                assert_near(block.squares[0], squares, squares * 4e-15, &what);
+                in_blocks += 1;
+            }
+            None => one_by_one += 1,
+        }
+        // Whatever comes first and last, this never fails.
+        let mut moments = Moments::default();
+        for _ in 0..2 {
+            moments.add_block(&values, &areas).unwrap();
+        }
+        let expected = (squares / area).sqrt();
+        let found = moments.stddev().unwrap().unwrap();
+        assert_near(found, expected, expected * 1e-14, &what);
+    }
+    assert!(
+        in_blocks > 50 && one_by_one > 50,
+        "{in_blocks} {one_by_one}"
+    );
 }
 
 #[test]

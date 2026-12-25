@@ -400,6 +400,8 @@ impl Moments {
             return Ok(());
         }
         if self.scale == 0. {
+            let m2 = rhs.m2.value();
+            ensure!(m2.is_finite() && m2 >= 0., "invalid central moment state");
             *self = rhs.clone();
             return Ok(());
         }
@@ -469,7 +471,7 @@ impl Moments {
             return Ok(Some(0.));
         }
         let variance = self.m2.value() / self.weight.value();
-        if variance.is_normal() {
+        if variance > 0. && variance.is_normal() {
             return Ok(Some(variance.sqrt()));
         }
         self.as_exact()?.stddev()
@@ -658,6 +660,26 @@ pub(crate) struct Sample {
     pub(crate) coverage: f64,
     pub(crate) weight: f64,
 }
+impl Sample {
+    /// By value, and those with the same value so that whole pixels come first.
+    fn order(&self, other: &Self) -> std::cmp::Ordering {
+        let is_partial = |sample: &Self| sample.coverage.fract() != 0.;
+        (self.value.total_cmp(&other.value)).then_with(|| is_partial(self).cmp(&is_partial(other)))
+    }
+
+    /// Add another one to this if both are whole pixels with the same value.
+    fn join(&mut self, other: &Self) -> bool {
+        let sum = self.coverage + other.coverage;
+        let can_join = self.value.to_bits() == other.value.to_bits()
+            && self.coverage.fract() == 0.
+            && other.coverage.fract() == 0.
+            && sum <= (1_u64 << 53) as f64;
+        if can_join {
+            self.coverage = sum;
+        }
+        can_join
+    }
+}
 #[derive(Serialize)]
 pub struct QuantileResult {
     pub probabilities: Vec<f64>,
@@ -715,9 +737,11 @@ pub(crate) struct UncertainSpan {
     through: f64,
 }
 
-/// Auto-compaction threshold & hard physical cap when `quantile_max_samples` is omitted (`None`).
-/// Whole pixels and other samples have a threshold each, and share the cap.
+/// So many samples or values of whole pixels are held before equal ones are put together. Whole
+/// pixels and other samples are counted on their own.
 const AUTO_COMPACT_SAMPLES: usize = 131_072;
+/// Most samples of a zone after equal ones were put together, if the caller sets no other limit.
+/// Up to an eighth more are held until that is done again.
 const AUTO_MAX_DISTINCT_SAMPLES: usize = 8_388_608;
 
 pub(crate) struct Reducers {
@@ -733,6 +757,8 @@ pub(crate) struct Reducers {
     pub(crate) samples: Vec<Sample>,
     /// Compact again once this many samples are held, so that sorting stays amortized.
     compact_at: usize,
+    /// How many different values there may be if the caller sets no limit.
+    most: usize,
     pub(crate) uncertain_spans: Vec<UncertainSpan>,
     pub(crate) explicit_sample_count: usize,
     pub(crate) error: Option<String>,
@@ -790,6 +816,7 @@ impl Reducers {
             combine_at: AUTO_COMPACT_SAMPLES,
             samples: vec![],
             compact_at: AUTO_COMPACT_SAMPLES,
+            most: AUTO_MAX_DISTINCT_SAMPLES,
             uncertain_spans: vec![],
             explicit_sample_count: 0,
             error: None,
@@ -890,19 +917,11 @@ impl Reducers {
             return;
         }
         // This is fast if most samples are sorted already.
-        self.samples.sort_by(|a, b| a.value.total_cmp(&b.value));
-        let max_exact_int = (1u64 << 53) as f64;
+        self.samples.sort_by(Sample::order);
         let mut write = 0usize;
         for read in 1..self.samples.len() {
             let cur = self.samples[read];
-            let prev = &mut self.samples[write];
-            if prev.value.to_bits() == cur.value.to_bits()
-                && prev.coverage.fract() == 0.0
-                && cur.coverage.fract() == 0.0
-                && prev.coverage + cur.coverage <= max_exact_int
-            {
-                prev.coverage += cur.coverage;
-            } else {
+            if !self.samples[write].join(&cur) {
                 write += 1;
                 if write != read {
                     self.samples[write] = cur;
@@ -910,8 +929,7 @@ impl Reducers {
             }
         }
         self.samples.truncate(write + 1);
-        self.compact_at =
-            (2 * self.samples.len()).clamp(AUTO_COMPACT_SAMPLES, AUTO_MAX_DISTINCT_SAMPLES);
+        self.compact_at = (2 * self.samples.len()).max(AUTO_COMPACT_SAMPLES);
     }
 
     #[inline]
@@ -945,9 +963,8 @@ impl Reducers {
                 self.compact_unweighted_samples();
             }
             if !self.has_room(1) {
-                self.combine_whole(1)?;
+                self.settle()?;
             }
-            self.check_room(1)?;
             if self.samples.len() == self.samples.capacity() {
                 let grow = self.samples.len().clamp(64, 65_536);
                 self.samples.try_reserve(grow)?;
@@ -961,46 +978,54 @@ impl Reducers {
         Ok(())
     }
 
-    fn has_room(&self, more: usize) -> bool {
-        let held = self.samples.len() + self.whole.len();
-        held.saturating_add(more) <= AUTO_MAX_DISTINCT_SAMPLES
+    /// How many samples and whole pixels are held.
+    fn held(&self) -> usize {
+        self.samples.len() + self.whole.len()
     }
 
-    fn check_room(&self, more: usize) -> Result<()> {
-        const MOST: usize = AUTO_MAX_DISTINCT_SAMPLES;
+    fn has_room(&self, more: usize) -> bool {
+        self.held().saturating_add(more) <= self.most.saturating_add(self.most / 8)
+    }
+
+    /// Fails if a zone has too many different values, given how many it has.
+    fn check_count(&self, count: usize) -> Result<()> {
+        let most = self.most;
         ensure!(
-            self.has_room(more) || !self.recipe.classes,
-            "a zone has more than {MOST} different values, which is too many for a statistic like \
+            count <= most || !self.recipe.classes,
+            "a zone has more than {most} different values, which is too many for a statistic like \
              the majority or the variety"
         );
         ensure!(
-            self.has_room(more),
-            "exact quantile sample budget exceeded ({MOST})"
+            count <= most,
+            "exact quantile sample budget exceeded ({most})"
         );
         Ok(())
+    }
+
+    /// Put all equal values together. Fails if there are too many different ones, which does not
+    /// depend on the order in which they were added.
+    fn settle(&mut self) -> Result<()> {
+        self.count_whole()?;
+        self.compact_unweighted_samples();
+        self.check_count(self.samples.len())
     }
 
     /// Prepare for so many more values of whole pixels.
     fn make_room(&mut self, more: usize) -> Result<()> {
-        if self.recipe.options.quantile_max_samples.is_none() {
-            if self.whole.len() + more > self.combine_at {
-                self.combine_whole(more)?;
+        if self.recipe.options.quantile_max_samples.is_some() {
+            return Ok(());
+        }
+        if !self.has_room(more) {
+            self.settle()?;
+        } else if self.whole.len() + more > self.combine_at {
+            if whole::has_equal_values(&self.whole) {
+                self.count_whole()?;
+                self.compact_unweighted_samples();
             }
-            self.check_room(more)?;
+            self.combine_at = AUTO_COMPACT_SAMPLES
+                .max(2 * self.whole.len())
+                .max(2 * self.samples.len());
         }
-        Ok(())
-    }
-
-    /// Put equal values together if there are any, or if there is no room for so many more.
-    fn combine_whole(&mut self, more: usize) -> Result<()> {
-        if !self.has_room(more) || whole::has_equal_values(&self.whole) {
-            self.count_whole()?;
-            self.compact_unweighted_samples();
-        }
-        self.combine_at = AUTO_COMPACT_SAMPLES
-            .max(2 * self.whole.len())
-            .max(2 * self.samples.len())
-            .min(AUTO_MAX_DISTINCT_SAMPLES.saturating_sub(self.samples.len()));
         Ok(())
     }
 
@@ -1047,7 +1072,9 @@ impl Reducers {
     /// Prepare for up to so many whole pixels without weights.
     pub(crate) fn reserve_whole(&mut self, count: usize) -> Result<()> {
         if self.recipe.quantiles {
-            self.whole.reserve(count.min(whole::MOST_ROOM))?;
+            let limit = self.recipe.options.quantile_max_samples;
+            let most = limit.unwrap_or(usize::MAX).min(whole::MOST_ROOM);
+            self.whole.reserve(count.min(most))?;
         }
         Ok(())
     }
@@ -1109,8 +1136,10 @@ impl Reducers {
         self.push_quantile_sample(representative_value, count as f64, None)
     }
 
-    /// Add whole pixels that only count for the quantiles, without a limit of their number.
+    /// Add whole pixels that only count for the quantiles, without a limit of their number. They
+    /// have to be the last ones.
     pub(crate) fn push_quantile_values(&mut self, values: Whole) -> Result<()> {
+        self.most = usize::MAX;
         self.whole.append(values)
     }
 
@@ -1245,16 +1274,14 @@ impl Reducers {
                     "exact quantile sample budget exceeded on merge"
                 );
                 self.explicit_sample_count = total;
-            } else {
-                let combined = self.samples.len().saturating_add(rhs.samples.len());
-                if combined >= self.compact_at.min(AUTO_MAX_DISTINCT_SAMPLES) {
-                    self.compact_unweighted_samples();
-                    rhs.compact_unweighted_samples();
-                }
-                if !self.has_room(rhs.samples.len()) {
-                    self.combine_whole(rhs.samples.len())?;
-                }
-                self.check_room(rhs.samples.len())?;
+            } else if !self.has_room(rhs.held()) {
+                self.settle()?;
+                rhs.settle()?;
+                self.join_equal(&mut rhs.samples);
+                self.check_count(self.samples.len() + rhs.samples.len())?;
+            } else if self.samples.len() + rhs.samples.len() >= self.compact_at {
+                self.compact_unweighted_samples();
+                rhs.compact_unweighted_samples();
             }
             self.samples.try_reserve(rhs.samples.len())?;
             self.samples.append(&mut rhs.samples);
@@ -1263,6 +1290,20 @@ impl Reducers {
         }
         Ok(())
     }
+
+    /// Add samples to those that are held with the same values, and leave the others. Both have to
+    /// be in order.
+    fn join_equal(&mut self, others: &mut Vec<Sample>) {
+        if self.recipe.weighted_quantiles {
+            return;
+        }
+        let mut own = self.samples.iter_mut().peekable();
+        others.retain(|other| {
+            while own.next_if(|own| own.order(other).is_lt()).is_some() {}
+            !own.peek_mut().is_some_and(|own| own.join(other))
+        });
+    }
+
     fn quantiles_exact(
         &self,
         probabilities: &[Probability],
@@ -1501,6 +1542,10 @@ impl Reducers {
             }
         }
         if self.recipe.quantiles || self.recipe.weighted_quantiles {
+            let has_limit = self.recipe.options.quantile_max_samples.is_some();
+            if !has_limit && self.held() > self.most {
+                self.settle()?;
+            }
             if self.recipe.classes {
                 self.count_whole()?;
             } else {
@@ -1514,7 +1559,7 @@ impl Reducers {
                 whole::add_candidates(&mut self.whole, &asked, &mut self.samples)?;
             }
             // Most of them can be in order already, which this kind of sorting makes use of.
-            self.samples.sort_by(|a, b| a.value.total_cmp(&b.value));
+            self.samples.sort_by(Sample::order);
             check_cancel(cancel)?;
             if self.recipe.classes {
                 let same = |a: &Sample, b: &Sample| a.value == b.value;

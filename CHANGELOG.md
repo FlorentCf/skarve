@@ -188,7 +188,7 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
 - **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
 - Shapefiles may have texts in any encoding that their `.cpg` or `.dbf` file names, and a GeoPackage may be open in another program that has not written everything into the file yet. `NaN` in the properties of GeoJSON, which Python writes, is a missing value. GeoJSON may name its CRS once, as GDAL writes it, or in each geometry, as PostGIS does.
-- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with 17,000 files that were damaged at random.
+- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with more than 90,000 files that were damaged at random.
 - All of them have the same statistics, checks, warnings and names of columns.
 - Errors of the command line are one line that says what is wrong, for all commands.
 

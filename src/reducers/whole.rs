@@ -26,6 +26,12 @@ impl Whole {
         self.count
     }
 
+    #[cfg(test)]
+    pub fn capacity(&self) -> usize {
+        let parts = self.parts.iter().chain([&self.last]);
+        parts.map(Vec::capacity).sum()
+    }
+
     fn parts(&self) -> impl Iterator<Item = &[f64]> {
         let parts = self.parts.iter().chain([&self.last]);
         parts.map(|part| &part[..])
@@ -50,8 +56,18 @@ impl Whole {
         }
         let mut next = Vec::new();
         next.try_reserve_exact(more.max(self.count.min(MOST_ROOM)))?;
-        self.parts.push(replace(&mut self.last, next));
+        self.begin(next);
         Ok(())
+    }
+
+    /// Continue with another part.
+    fn begin(&mut self, next: Vec<f64>) {
+        let mut done = replace(&mut self.last, next);
+        // There are fewer values than were expected if most pixels have none.
+        if done.len() < done.capacity() / 2 {
+            done.shrink_to_fit();
+        }
+        self.parts.push(done);
     }
 
     pub fn push(&mut self, values: &[f64]) -> Result<()> {
@@ -68,7 +84,7 @@ impl Whole {
                 self.push(&part)?;
             } else {
                 self.count += part.len();
-                self.parts.push(replace(&mut self.last, part));
+                self.begin(part);
             }
         }
         Ok(())

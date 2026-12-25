@@ -2,6 +2,7 @@
 
 import datetime as dt
 import gzip
+import json
 import shutil
 import sqlite3
 import warnings
@@ -128,6 +129,22 @@ def test_the_same_as_geopandas(tmp_path, suffix):
     assert shapely.equals_exact(shapely.normalize(ours.geometry.values), shapely.normalize(expected.geometry.values)).all()
 
 
+@pytest.mark.parametrize("suffix", ["gpkg", "fgb", "geojson"])
+def test_outlines_without_any_place(tmp_path, suffix):
+    """Nothing is left of a zone, for example where two of them only touch."""
+    empty = [shapely.from_wkt(f"{name} EMPTY") for name in (
+        "POINT", "LINESTRING", "POLYGON", "MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION")]
+    frame = gpd.GeoDataFrame(geometry=[box(1, 1, 2, 2), *empty], crs="EPSG:4326")
+    expected = [1] + [0] * len(empty)
+    assert [row["count"] for row in measure(frame)] == expected
+    path = tmp_path / f"zones.{suffix}"
+    frame.to_file(path, **({"SPATIAL_INDEX": "NO"} if suffix == "fgb" else {}))
+    assert [row["count"] for row in measure(path)] == expected
+    found = measure(path, output="geopandas").geometry
+    assert found.iloc[0].equals(box(1, 1, 2, 2))
+    assert all(outline is None or outline.is_empty for outline in found[1:])
+
+
 def test_heights(tmp_path):
     """They do not change the statistics, and are there again when the outlines are part of the result."""
     flat = [box(1, 1, 3.5, 3.5), MultiPolygon([box(0, 0, 1, 1), box(4, 4, 6, 6)])]
@@ -166,6 +183,26 @@ def test_files_in_zip_files_and_on_servers(tmp_path, serve, suffix):
         for query in ("", "?key=1&x=a.b"):
             found = measure(f"{server}/{name}{query}", include=True, crs="EPSG:4326")
             assert found == expected
+
+
+def test_layers_in_zip_files(tmp_path):
+    """The name of a file in a ZIP file can also be that of a layer in it."""
+    for name in ("first", "zones"):
+        rows = table().slice(0, 2) if name == "first" else table()
+        write(rows, tmp_path / "zones.gpkg", layer=name, append=name != "first")
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as file:
+        file.write(tmp_path / "zones.gpkg", "zones.gpkg")
+        file.write(tmp_path / "zones.gpkg", "other.gpkg")
+    with zipfile.ZipFile(tmp_path / "b.zip", "w") as file:
+        file.write(tmp_path / "zones.gpkg", "other.gpkg")
+    assert len(measure(tmp_path / "a.zip", layer="zones")) == 5
+    assert len(measure(tmp_path / "b.zip", layer="zones")) == 5
+    assert len(measure(tmp_path / "b.zip", layer="first")) == 2
+    # No layer has this name, so it is that of the file.
+    with pytest.warns(UserWarning, match="the zones are those of the first layer, first"):
+        assert len(measure(tmp_path / "b.zip", layer="other")) == 2
+    with pytest.raises(RequestError, match="there is no layer third; there are first, zones"):
+        measure(tmp_path / "b.zip", layer="third")
 
 
 def test_layers(tmp_path):
@@ -270,6 +307,35 @@ def test_encodings_of_shapefiles(tmp_path, codec, name, language):
     assert measure(tmp_path / "zones.shp", include=True)[0]["text"] == text
 
 
+@pytest.mark.parametrize("text", ["Bogotá", "Saint-André", "Weiß", "LULEÅ"])
+def test_letters_at_the_end_of_names(tmp_path, text):
+    """A name in Windows-1252 can end as if a letter in UTF-8 had been cut in two."""
+    frame = gpd.GeoDataFrame({"text": ["ascii"]}, geometry=[box(1, 1, 2, 2)], crs="EPSG:3857")
+    frame.to_file(tmp_path / "zones.shp")
+    dbf = bytearray((tmp_path / "zones.dbf").read_bytes())
+    start = int.from_bytes(dbf[8:10], "little")
+    dbf[start + 1:start + 31] = text.encode("cp1252").ljust(30)
+    dbf[29] = 0
+    (tmp_path / "zones.dbf").write_bytes(dbf)
+    (tmp_path / "zones.cpg").unlink(missing_ok=True)
+    assert measure(tmp_path / "zones.shp", include=True)[0]["text"] == text
+
+
+def test_shapefiles_with_values_that_are_not_text(tmp_path):
+    """Without an error, a 0 among the bytes of a number would end its text, so that it is missing."""
+    frame = gpd.GeoDataFrame({"text": ["1234"], "n": [7]}, geometry=[box(1, 1, 2, 2)], crs="EPSG:3857")
+    frame.to_file(tmp_path / "zones.shp")
+    dbf = bytearray((tmp_path / "zones.dbf").read_bytes())
+    start = int.from_bytes(dbf[8:10], "little")
+    dbf[start + 1:start + 5] = (256).to_bytes(4, "little")
+    for kind in "IOBYT@+M":
+        dbf[32 + 11] = ord(kind)
+        (tmp_path / "zones.dbf").write_bytes(dbf)
+        with pytest.raises(EngineError, match=f"the column text has values of type [{kind}], which cannot be read"):
+            measure(tmp_path / "zones.shp", include=True)
+        assert measure(tmp_path / "zones.shp", include="n") == [{"n": 7, "count": 1, "sum": 81, "mean": 81}]
+
+
 def rebuild(source, path, *pragmas, change=()):
     """Copy a GeoPackage table by table into a new file with other settings."""
     old, new = sqlite3.connect(source), sqlite3.connect(path)
@@ -314,12 +380,26 @@ def test_geopackages_of_all_programs(tmp_path):
 
     # Changes that SQLite keeps in another file until everybody has closed this one.
     log = ["journal_mode = WAL", "wal_autocheckpoint = 0"]
-    writer = rebuild(source, path, *log, change=["UPDATE zones SET name = 'changed'", "DELETE FROM zones WHERE fid = 5"])
-    writer.execute("UPDATE zones SET name = 'not yet'")
-    assert (tmp_path / "other.gpkg-wal").stat().st_size > 0
-    found = measure(path, include="name")
-    assert [row["name"] for row in found] == ["changed"] * 4
-    writer.close()
+    for name in ("other.gpkg", "CAPITAL.GPKG"):
+        writer = rebuild(source, tmp_path / name, *log)
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        writer.execute("UPDATE zones SET name = 'changed'")
+        writer.execute("DELETE FROM zones WHERE fid = 5")
+        writer.commit()
+        writer.execute("UPDATE zones SET name = 'not yet'")
+        assert (tmp_path / f"{name}-wal").stat().st_size > 0
+        found = measure(tmp_path / name, include="name")
+        assert [row["name"] for row in found] == ["changed"] * 4
+        writer.close()
+
+
+def test_numbers_that_do_not_fit_into_their_column(tmp_path):
+    path = write(table(), tmp_path / "zones.gpkg", SPATIAL_INDEX="NO")
+    db = sqlite3.connect(path)
+    db.execute("UPDATE zones SET single = 1e300 WHERE fid = 1")
+    db.commit()
+    db.close()
+    assert measure(path, include="single")[0]["single"] == 1e300
 
 
 def test_what_only_other_programs_read(tmp_path):
@@ -344,6 +424,66 @@ def test_compressed_geojson(tmp_path):
             shutil.copyfileobj(file, packed)
         found = measure(tmp_path / f"zones.{suffix}.gz", include=True, crs="EPSG:4326")
         assert found == measure(tmp_path / f"zones.{suffix}", include=True, crs="EPSG:4326")
+
+
+def test_rows_that_share_their_bytes(tmp_path):
+    """In a GeoPackage, a small page could otherwise stand for any number of rows with long texts."""
+    many = pa.concat_tables([table().slice(0, 1)] * 200)
+    path = write(many, tmp_path / "zones.gpkg")
+    assert len(measure(path)) == 200
+    db = sqlite3.connect(path)
+    page, root = (db.execute(sql).fetchone()[0] for sql in (
+        "PRAGMA page_size", "SELECT rootpage FROM sqlite_schema WHERE name = 'zones'"))
+    db.close()
+    content = bytearray(path.read_bytes())
+    # The root says where the page with the last rows is.
+    at = (root - 1) * page
+    assert content[at] == 5
+    at = (int.from_bytes(content[at + 8:at + 12], "big") - 1) * page
+    assert content[at] == 13
+    count = int.from_bytes(content[at + 3:at + 5], "big")
+    content[at + 8:at + 8 + 2 * count] = content[at + 8:at + 10] * count
+    path.write_bytes(content)
+    if count > 1:
+        assert measure(path)
+    count = 500
+    content[at + 3:at + 5] = count.to_bytes(2, "big")
+    content[at + 8:at + 8 + 2 * count] = content[at + 8:at + 10] * count
+    path.write_bytes(content)
+    with pytest.raises(EngineError, match="the file is damaged: rows overlap on page"):
+        measure(path)
+
+
+def test_flatgeobuf_files_with_too_few_or_too_many_zones(tmp_path):
+    path = write(table(), tmp_path / "zones.fgb")
+    expected = measure(path, include=True)
+    content = path.read_bytes()
+    ends = [12 + int.from_bytes(content[8:12], "little")]
+    while ends[-1] < len(content):
+        ends.append(ends[-1] + 4 + int.from_bytes(content[ends[-1]:ends[-1] + 4], "little"))
+    assert len(ends) == 6
+    # GDAL does not look at what follows the last zone, either.
+    for more in (b"\0", b"something else", content[ends[4]:]):
+        path.write_bytes(content + more)
+        assert measure(path, include=True) == expected
+    path.write_bytes(content[:ends[4]])
+    with pytest.raises(EngineError, match="the file ends too early: it has 4 of its 5 zones"):
+        measure(path)
+
+
+def test_zip_files_that_promise_too_much(tmp_path):
+    """Whoever trusts their sizes takes that much memory, before anything is unpacked."""
+    path = tmp_path / "zones.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as file:
+        file.writestr("zones.geojson", json.dumps(shapely.geometry.mapping(box(1, 1, 2, 2))))
+    assert len(measure(path, crs="EPSG:4326")) == 1
+    content = bytearray(path.read_bytes())
+    at = content.index(b"PK\x01\x02") + 24
+    for size, message in ((1 << 20, "the ZIP file is damaged"), (0xf0000000, "it would take more than 1024 MiB")):
+        content[at:at + 4] = size.to_bytes(4, "little")
+        path.write_bytes(content)
+        with pytest.raises(EngineError, match=message):
+            measure(path)
 
 
 def test_damaged_files(tmp_path):

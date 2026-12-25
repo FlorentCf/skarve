@@ -827,7 +827,10 @@ fn geojson_becomes_wkb_with_all_its_numbers() {
         let outlines = read(Form::Wkb).outlines;
         assert_eq!(outlines.0.get(0), text.as_bytes());
         assert_eq!(outlines.0.get(1)[0], 1);
-        if serde_json::from_str::<Value>(text).unwrap()["type"] != "GeometryCollection" {
+        if Shape::default()
+            .read_bytes(text.as_bytes(), &CANCEL)
+            .is_err()
+        {
             assert_eq!(read(Form::Short).outlines.0.get(0), text.as_bytes());
         }
     }

@@ -2,7 +2,7 @@
 use super::unsupported;
 use anyhow::{Result, bail};
 use encoding_rs::{UTF_8, WINDOWS_1252};
-use std::borrow::Cow;
+use std::{borrow::Cow, str::Utf8Error};
 
 /// How a file stores its texts.
 #[derive(Clone, Debug, PartialEq)]
@@ -161,20 +161,29 @@ impl Encoding {
         Self::page(page).unwrap_or(Self::Unnamed)
     }
 
-    pub fn decode<'a>(&self, bytes: &'a [u8]) -> Result<Cow<'a, str>> {
+    /// The text in some bytes. If there was no room for more of them, `is_full`, the end can be
+    /// missing.
+    pub fn decode<'a>(&self, bytes: &'a [u8], is_full: bool) -> Result<Cow<'a, str>> {
         if bytes.is_ascii() {
             return Ok(String::from_utf8_lossy(bytes));
         }
         Ok(match self {
             Self::Unnamed => match std::str::from_utf8(bytes) {
                 Ok(text) => text.into(),
-                // The last character of a long text may be cut off.
-                Err(error) if error.error_len().is_none() && error.valid_up_to() > 0 => {
+                Err(error) if is_cut(bytes, error, is_full) => {
                     String::from_utf8_lossy(&bytes[..error.valid_up_to()])
                 }
                 Err(_) => WINDOWS_1252.decode_without_bom_handling(bytes).0,
             },
-            Self::Common(encoding) => encoding.decode_without_bom_handling(bytes).0,
+            Self::Common(encoding) => {
+                let bytes = match std::str::from_utf8(bytes) {
+                    Err(error) if *encoding == UTF_8 && error.error_len().is_none() => {
+                        &bytes[..error.valid_up_to()]
+                    }
+                    _ => bytes,
+                };
+                encoding.decode_without_bom_handling(bytes).0
+            }
             Self::Dos(page) => {
                 let table = DOS.iter().find(|(known, _)| known == page);
                 let table: Vec<char> = table.map_or("", |(_, table)| table).chars().collect();
@@ -191,15 +200,51 @@ impl Encoding {
     }
 }
 
+/// Whether a text is in UTF-8, and only its last character was cut in two. In Windows-1252, the
+/// same bytes can end with a letter such as é.
+fn is_cut(bytes: &[u8], error: Utf8Error, is_full: bool) -> bool {
+    let (before, last) = bytes.split_at(error.valid_up_to());
+    if error.error_len().is_some() || before.is_empty() {
+        return false;
+    }
+    // Capital letters such as Ã do not follow small ones.
+    let is_odd = matches!(last, [0xc2..=0xde]) && before.last().is_some_and(u8::is_ascii_lowercase);
+    !before.is_ascii() || is_full && (last.len() > 1 || is_odd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn letters_at_the_end_of_a_text_stay() {
+        for text in [
+            "Bogotá",
+            "Saint-André",
+            "Weiß",
+            "Luleå",
+            "LULEÅ",
+            "À",
+            "Ã",
+            "Curaçao",
+            "PARANÁ",
+            "Córdobá",
+        ] {
+            let bytes = WINDOWS_1252.encode(text).0;
+            for is_full in [false, true] {
+                let found = Encoding::Unnamed.decode(&bytes, is_full).unwrap();
+                assert_eq!(found, text, "{is_full}");
+                let found = Encoding::Unnamed.decode(text.as_bytes(), is_full).unwrap();
+                assert_eq!(found, text, "{is_full}");
+            }
+        }
+    }
+
+    #[test]
     fn encodings_have_many_names() {
         let known = |name: &str, bytes: &[u8]| match Encoding::named(name) {
             Encoding::Unknown(_) => None,
-            encoding => Some(encoding.decode(bytes).unwrap().into_owned()),
+            encoding => Some(encoding.decode(bytes, true).unwrap().into_owned()),
         };
         for name in ["UTF-8", "utf8", "65001", " UTF-8\r\n", ""] {
             assert_eq!(
@@ -260,12 +305,19 @@ mod tests {
             Encoding::named("no such"),
             Encoding::Unknown("no such".into())
         );
-        assert!(Encoding::named("no such").decode(b"plain").is_ok());
-        let error = Encoding::named("no such").decode(b"\xff").unwrap_err();
+        assert!(Encoding::named("no such").decode(b"plain", true).is_ok());
+        let error = Encoding::named("no such")
+            .decode(b"\xff", true)
+            .unwrap_err();
         assert!(error.is::<crate::features::Unsupported>());
         // The end of a text that did not fit into its column.
         let cut = &"Saint-Étienne-lès-Remiremont".as_bytes()[..17];
         assert_eq!(known("", cut).as_deref(), Some("Saint-Étienne-l"));
+        assert_eq!(known("UTF-8", cut).as_deref(), Some("Saint-Étienne-l"));
+        assert_eq!(
+            known("", &"Bogotá".as_bytes()[..6]).as_deref(),
+            Some("Bogot")
+        );
         assert!(DOS.iter().all(|(_, table)| table.chars().count() == 128));
     }
 }

@@ -1,13 +1,13 @@
 //! Zones in shapefiles. A shapefile consists of several files: the outlines (.shp), where each of
 //! them begins (.shx), their properties (.dbf), the encoding of these (.cpg), and the CRS (.prj).
 use super::{
-    Features, PIECE, Part, Time, Wanted, check_columns, check_layer,
+    Features, Growth, PIECE, Part, Time, Wanted, check_columns, check_layer,
     dbf::{Field, Table},
     encodings::Encoding,
     input::{Bytes, Input, Nearby, Place},
-    rings, unsupported,
+    places_of, rings, unsupported,
 };
-use crate::{geotiff_crs::described_name, parallel};
+use crate::{geotiff_crs::described_name, model::check_cancel, parallel};
 use anyhow::{Context, Error, Result, bail, ensure};
 use geo::Coord;
 use std::{
@@ -29,7 +29,7 @@ struct Record {
     bytes: u64,
 }
 
-fn find_records(shapes: &Input, index: Option<&Input>) -> Result<Vec<Record>> {
+fn find_records(shapes: &Input, index: Option<&Input>, cancel: &AtomicBool) -> Result<Vec<Record>> {
     let header = shapes.read(0, HEADER as usize)?;
     ensure!(
         Bytes(&header).u32_be(0)? == 9994 && Bytes(&header).u32(28)? == 1000,
@@ -53,6 +53,9 @@ fn find_records(shapes: &Input, index: Option<&Input>) -> Result<Vec<Record>> {
     let mut records = Vec::new();
     let mut from = HEADER;
     while from < shapes.len() {
+        if records.len() % 1024 == 0 {
+            check_cancel(cancel)?;
+        }
         let entry = nearby.read(from, 8);
         let entry = entry.with_context(|| format!("zone {}", records.len()))?;
         let bytes = double(entry, 4)?;
@@ -167,6 +170,9 @@ fn write_wkb(
     let (lists, count) = (usize::try_from(lists)?, usize::try_from(count)?);
     let from = lists.checked_mul(4).context("it has too many parts")?;
     let starts = record.part(first, from)?;
+    if count == 0 {
+        return Ok(());
+    }
     let bytes = count.checked_mul(16).context("it has too many points")?;
     let from = first + from;
     let points = Points {
@@ -177,9 +183,6 @@ fn write_wkb(
             false => None,
         },
     };
-    if count == 0 {
-        return Ok(());
-    }
     if plain == 8 {
         points.begin(4, out);
         out.extend((count as u32).to_le_bytes());
@@ -274,7 +277,7 @@ pub(super) fn read(
     let text = |input: Input| -> Result<String> {
         let bytes = input.read(0, input.len().min(1 << 20) as usize)?;
         Ok(Encoding::Unnamed
-            .decode(&bytes)?
+            .decode(&bytes, false)?
             .trim_matches('\u{feff}')
             .trim()
             .into())
@@ -298,7 +301,7 @@ pub(super) fn read(
     let table = table.map(|input| Table::open(input, encoding));
     let table = table.transpose().context("the .dbf file")?;
 
-    let records = find_records(&shapes, index.as_ref())?;
+    let records = find_records(&shapes, index.as_ref(), cancel)?;
     let all = table.iter().flat_map(|table| &table.fields);
     let all: Vec<&Field> = all.collect();
     let known = || {
@@ -307,9 +310,11 @@ pub(super) fn read(
             .collect::<Vec<_>>()
     };
     let names = wanted.include.names(|| Ok(known()))?;
-    let find = |name: &str| all.iter().copied().find(|field| field.name == name);
-    check_columns(&names, |name| find(name).is_some(), known)?;
-    let fields: Vec<&Field> = names.iter().filter_map(|name| find(name)).collect();
+    let places = places_of(all.iter().map(|field| &field.name[..]));
+    check_columns(&names, |name| places.contains_key(name), known)?;
+    let fields = names.iter().filter_map(|name| places.get(&name[..]));
+    let fields: Vec<&Field> = fields.map(|at| all[*at]).collect();
+    fields.iter().try_for_each(|field| field.check())?;
     let rows = table.as_ref().map_or(0, |table| table.rows);
     ensure!(
         fields.is_empty() || rows == records.len() as u64,
@@ -318,6 +323,8 @@ pub(super) fn read(
     );
     let groups = groups(&records);
     let all_bytes = AtomicU64::new(0);
+    let table_bytes = table.as_ref().map_or(0, Table::bytes);
+    let growth = Growth::of(shapes.len() + table_bytes);
     let read = |group: usize| {
         let group = groups[group].clone();
         let mut part = Part::new(fields.len());
@@ -352,6 +359,7 @@ pub(super) fn read(
                 wanted.form.write(out, write)
             };
             (part.outlines.push(&mut write)).with_context(|| format!("zone {i}"))?;
+            part.count(&growth)?;
         }
         Ok(part)
     };

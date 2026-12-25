@@ -1,18 +1,16 @@
 //! Zones in ZIP files, which is how most shapefiles are published.
 use super::{
-    Features, Wanted,
+    Features, Wanted, check_size,
+    growth::Growth,
     input::{Bytes, Input, Place},
     read_place, refusal, unsupported,
 };
-use crate::decompress::{Codec, fill_exactly};
+use crate::{
+    decompress::{Codec, fill_exactly},
+    model::check_cancel,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, path::Path, sync::atomic::AtomicBool};
-
-/// Bytes of a file that may be unpacked from however few.
-pub(super) const FREE_BYTES: u64 = 1 << 30;
-/// How many times larger a file may be than its packed form, if it has more bytes than that. More
-/// than this is made to fill the memory.
-pub(super) const MOST_GROWTH: u64 = 100;
 
 #[derive(Debug)]
 struct Member {
@@ -31,10 +29,12 @@ struct Member {
 pub(super) struct Archive {
     input: Input,
     members: Vec<Member>,
+    /// What was unpacked. Several members can have the same bytes in the file.
+    growth: Growth,
 }
 
 impl Archive {
-    pub fn open(input: Input) -> Result<Self> {
+    pub fn open(input: Input, cancel: &AtomicBool) -> Result<Self> {
         // At the end is where the list of members is, and before that a comment of any length.
         let tail = input.len().min(22 + 0xffff);
         let before = input.len() - tail;
@@ -64,9 +64,14 @@ impl Archive {
             .checked_sub(size)
             .context("the ZIP file is damaged")?;
         let shift = (list_from.checked_sub(from)).context("the ZIP file is damaged")?;
+        check_size(size)?;
         let list = input.read(list_from, usize::try_from(size)?)?;
-        let members = read_list(&list, shift).context("the ZIP file is damaged")?;
-        Ok(Self { input, members })
+        let members = read_list(&list, shift, cancel);
+        Ok(Self {
+            members: members.context("the ZIP file is damaged")?,
+            growth: Growth::of(input.len()),
+            input,
+        })
     }
 
     /// The name of a member as it is, for one in small or capital letters.
@@ -78,7 +83,7 @@ impl Archive {
     }
 
     pub fn extract(&self, name: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
-        crate::model::check_cancel(cancel)?;
+        check_cancel(cancel)?;
         let member = self.members.iter().find(|member| member.name == name);
         let member = member.with_context(|| format!("there is no {name} in the ZIP file"))?;
         self.unpack(member)
@@ -87,11 +92,12 @@ impl Archive {
 
     fn unpack(&self, member: &Member) -> Result<Vec<u8>> {
         ensure!(!member.is_locked, "it is encrypted");
+        check_size(member.bytes)?;
+        self.growth.add(member.bytes)?;
+        // No packed byte can stand for more than this.
         ensure!(
-            member.bytes <= FREE_BYTES || member.bytes / MOST_GROWTH <= member.packed,
-            "it has {} bytes, which is too many for the {} that they are packed in",
-            member.bytes,
-            member.packed
+            member.method != 8 || member.bytes / 1032 <= member.packed,
+            "the ZIP file is damaged"
         );
         let header = self.input.read(member.from, 30)?;
         ensure!(header.starts_with(b"PK\x03\x04"), "the ZIP file is damaged");
@@ -115,10 +121,13 @@ impl Archive {
     }
 }
 
-fn read_list(list: &[u8], shift: u64) -> Result<Vec<Member>> {
+fn read_list(list: &[u8], shift: u64, cancel: &AtomicBool) -> Result<Vec<Member>> {
     let mut members = Vec::new();
     let mut at = 0;
     while list[at..].starts_with(b"PK\x01\x02") {
+        if members.len() % 1024 == 0 {
+            check_cancel(cancel)?;
+        }
         let entry = Bytes(&list[at..]);
         let length = |at| entry.u16(at).map(usize::from);
         let flags = entry.u16(8)?;
@@ -140,7 +149,7 @@ fn read_list(list: &[u8], shift: u64) -> Result<Vec<Member>> {
         let name = entry.part(46, name)?;
         let name = match std::str::from_utf8(name) {
             Ok(name) => Cow::Borrowed(name),
-            Err(_) => super::encodings::Encoding::Dos(437).decode(name)?,
+            Err(_) => super::encodings::Encoding::Dos(437).decode(name, false)?,
         };
         let [bytes, packed, from] = sizes;
         members.push(Member {
@@ -171,7 +180,7 @@ pub(super) fn read(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Features> {
-    let archive = Archive::open(input)?;
+    let archive = Archive::open(input, cancel)?;
     let is_hidden = |name: &str| {
         let file = name.rsplit('/').next().unwrap_or_default();
         file.is_empty() || file.starts_with('.') || name.starts_with("__MACOSX/")
@@ -204,19 +213,19 @@ pub(super) fn read(
         }
         return Ok(found);
     };
-    if let Some(at) = super::find_layer(layer, &stems) {
-        let wanted = Wanted {
-            layer: None,
-            ..*wanted
-        };
-        return read_place(&kind_of(&places[at]), &places[at], &wanted, threads, cancel);
-    }
-    match &places[..] {
-        // The layers of a GeoPackage have names of their own.
-        [place] if kind_of(place) == "gpkg" => read_place("gpkg", place, wanted, threads, cancel),
-        _ => bail!(refusal(format!(
+    let place = match super::find_layer(layer, &stems) {
+        Some(at) => &places[at],
+        None if places.len() == 1 && kind_of(first) == "gpkg" => first,
+        None => bail!(refusal(format!(
             "there is no layer {layer}; there are {}",
             stems.join(", ")
         ))),
-    }
+    };
+    // The layers of a GeoPackage have names of their own.
+    let is_file = kind_of(place) != "gpkg";
+    let wanted = Wanted {
+        layer: wanted.layer.filter(|_| !is_file),
+        ..*wanted
+    };
+    read_place(&kind_of(place), place, &wanted, threads, cancel)
 }

@@ -1,8 +1,8 @@
 //! Zones in GeoPackages, which are SQLite files. See <https://www.geopackage.org/spec/>.
 use super::{
-    Features, Form, Part, Time, Wanted, check_columns, check_layer, copy_json,
+    Features, Form, Growth, Part, Time, Wanted, check_columns, check_layer, copy_json, find_layer,
     input::{Bytes, Place},
-    other_layers,
+    other_layers, places_of,
     sqlite::{Column, Database, Table, Value},
     unsupported, write_hex, write_json,
 };
@@ -45,7 +45,7 @@ impl Kind {
             "FLOAT" => Self::Single,
             "DOUBLE" | "REAL" | "NUMERIC" => Self::Double,
             "DATETIME" => Self::Time,
-            _ if json.contains(&column.name) => Self::Json,
+            _ if json.contains(&column.name.to_ascii_lowercase()) => Self::Json,
             _ => Self::Plain,
         }
     }
@@ -62,7 +62,7 @@ impl Kind {
             },
             Value::Real(value) if !value.is_finite() => Ok(()),
             Value::Real(value) => match self {
-                Self::Single => write_json(*value as f32, out),
+                Self::Single if (*value as f32).is_finite() => write_json(*value as f32, out),
                 _ => write_json(value, out),
             },
             Value::Text(text) => match self {
@@ -106,13 +106,15 @@ fn outline<'a>(value: &Value<'a>, cancel: &AtomicBool) -> Result<Option<&'a [u8]
     let wkb = blob
         .get(8 + extent..)
         .context("its outline ends too early")?;
+    let special = || unsupported("an outline has curves or another special form");
+    // Then it is not in WKB.
+    ensure!(header[3] & 0x20 == 0, special());
     let kind = WkbReader { bytes: wkb }.header()?.kind;
-    if header[3] & 0x20 != 0 || (8..=17).contains(&kind) {
-        bail!(unsupported("an outline has curves or another special form"));
-    }
+    ensure!(!(8..=17).contains(&kind), special());
     if kind == 7
         && let Err(error) = Shape::default().read_bytes(wkb, cancel)
     {
+        check_cancel(cancel)?;
         // Such as a collection that has curves in it.
         bail!(unsupported(format!("{error:#}")));
     }
@@ -193,7 +195,7 @@ fn find_crs(
     Ok(found)
 }
 
-/// The columns of a table that have JSON in them.
+/// The columns of a table that have JSON in them, in small letters.
 fn json_columns(
     database: &Database,
     table: &Table,
@@ -207,7 +209,7 @@ fn json_columns(
             && table.eq_ignore_ascii_case(of)
             && kind == "application/json"
         {
-            found.insert(column.to_string());
+            found.insert(column.to_ascii_lowercase());
         }
         Ok(())
     })?;
@@ -223,8 +225,8 @@ pub(super) fn read(
     let input = place.open(cancel)?;
     let (mut log, mut journal) = (None, None);
     if let Place::Folder(_) = place {
-        log = place.open_next("gpkg-wal", cancel)?;
-        journal = place.open_next("gpkg-journal", cancel)?;
+        log = place.open_beside("-wal")?;
+        journal = place.open_beside("-journal")?;
     }
     // With this file, SQLite undoes what a program has only half written.
     if let Some(journal) = journal.filter(|journal| journal.len() > 0) {
@@ -235,11 +237,18 @@ pub(super) fn read(
             ));
         }
     }
-    let database = Database::open(input, log)?;
+    let database = Database::open(input, log, cancel)?;
     let layers = layers(&database, cancel)?;
     let names: Vec<String> = layers.iter().map(|layer| layer.name.clone()).collect();
     ensure!(!names.is_empty(), "it has no layers");
-    let layer = &layers[check_layer(wanted.layer, &names)?];
+    // A file in a ZIP file is a layer of that, which stands for the first one in the file.
+    let is_file = |name: &&str| {
+        matches!(place, Place::Packed(..))
+            && find_layer(name, &names).is_none()
+            && place.stem().eq_ignore_ascii_case(name)
+    };
+    let wanted_layer = wanted.layer.filter(|name| !is_file(name));
+    let layer = &layers[check_layer(wanted_layer, &names)?];
 
     let tables = [&layer.name, "gpkg_spatial_ref_sys", "gpkg_data_columns"];
     let mut tables = database.tables(&tables, cancel)?.into_iter();
@@ -268,15 +277,17 @@ pub(super) fn read(
             .collect::<Vec<_>>()
     };
     let names = wanted.include.names(|| Ok(known()))?;
-    let find = |name: &str| all.iter().find(|(_, column)| column.name == name);
-    check_columns(&names, |name| find(name).is_some(), known)?;
-    let columns: Vec<_> = names.iter().filter_map(|name| find(name)).collect();
+    let known_places = places_of(all.iter().map(|(_, column)| &column.name[..]));
+    check_columns(&names, |name| known_places.contains_key(name), known)?;
+    let columns = names.iter().filter_map(|name| known_places.get(&name[..]));
+    let columns: Vec<_> = columns.map(|at| &all[*at]).collect();
     let kinds: Vec<Kind> = columns
         .iter()
         .map(|(_, column)| Kind::of(column, &json))
         .collect();
     let places: Vec<usize> = columns.iter().map(|(at, _)| *at).chain(outlines).collect();
 
+    let growth = Growth::of(database.bytes());
     let leaves = database.leaves(&table, cancel)?;
     let count = leaves.numbers.len();
     let read = |i: usize| {
@@ -284,10 +295,11 @@ pub(super) fn read(
         let mut pages = database.pages();
         for leaf in i * PAGES..count.min((i + 1) * PAGES) {
             check_cancel(cancel)?;
-            database.read_rows(&mut pages, &leaves, leaf, |row, content| {
+            database.read_rows(&mut pages, &leaves, leaf, cancel, |row, content| {
                 let values = database.values(&table, &places, row, content)?;
                 add(&mut part, &kinds, &values, wanted.form, cancel)
-                    .with_context(|| format!("the zone with the number {row}"))
+                    .with_context(|| format!("the zone with the number {row}"))?;
+                part.count(&growth)
             })?;
         }
         Ok(part)
@@ -308,7 +320,7 @@ pub(super) fn read(
         ..Features::from_parts(names, parts)
     };
     let is_there = |layer: &&Layer| layer.outlines.is_some();
-    if wanted.layer.is_none() && layers.iter().filter(is_there).count() > 1 {
+    if wanted_layer.is_none() && layers.iter().filter(is_there).count() > 1 {
         let names = layers
             .iter()
             .filter(is_there)
@@ -338,4 +350,40 @@ fn add(
         Some(wkb) => form.write(out, |_, out| Ok(out.extend(wkb))),
         None => Ok(()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::Unsupported;
+
+    #[test]
+    fn outlines_of_a_special_form_are_for_other_programs() {
+        let wkb = [
+            1_u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let read = |flags: u8, content: &[u8]| {
+            let blob = [b"GP", &[0, flags][..], &[0; 4], content].concat();
+            let found = outline(&Value::Blob(&blob), &AtomicBool::new(false));
+            found.map(|wkb| wkb.map(<[u8]>::to_vec))
+        };
+        assert_eq!(read(1, &wkb).unwrap().unwrap(), wkb);
+        // What follows has a format of its own.
+        assert!(read(0x21, b"abcdef").unwrap_err().is::<Unsupported>());
+        let curve = [1, 8, 0, 0, 0, 0, 0, 0, 0];
+        assert!(read(1, &curve).unwrap_err().is::<Unsupported>());
+        assert!(!read(1, b"abcdef").unwrap_err().is::<Unsupported>());
+    }
+
+    #[test]
+    fn numbers_that_do_not_fit_into_their_column_stay_as_they_are() {
+        let write = |value| {
+            let mut out = Vec::new();
+            Kind::Single.write(&Value::Real(value), &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(write(0.1), "0.1");
+        assert_eq!(write(1e300), "1e+300");
+        assert_eq!(write(f64::INFINITY), "");
+    }
 }

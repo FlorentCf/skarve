@@ -1,6 +1,6 @@
 //! Zones in GeoJSON: a collection, a list, a single one, or one in each line.
 use super::{
-    Features, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, refusal,
+    Features, Growth, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, refusal,
     unless_null, unsupported,
 };
 use crate::{
@@ -343,6 +343,7 @@ pub(super) fn read(
 
     let names = (wanted.include).names(|| all_names(&features, threads, cancel))?;
     let places: HashMap<&str, usize> = names.iter().map(|name| &name[..]).zip(0..).collect();
+    let growth = Growth::of(text.len() as u64);
     let read = |i: usize| {
         let some = &features[i * PIECE..features.len().min((i + 1) * PIECE)];
         let mut part = Part::new(names.len());
@@ -367,6 +368,7 @@ pub(super) fn read(
                 Some(text) => wanted.form.convert(text, &mut shape, out, cancel),
                 None => Ok(()),
             })?;
+            part.count(&growth)?;
         }
         Ok((part, was_found))
     };

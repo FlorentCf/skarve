@@ -93,12 +93,13 @@ def test_the_result_can_have_the_zones_in_any_form(tmp_path):
         ({"type": "Point", "coordinates": []}, True),
         ({"type": "Circle", "coordinates": [1, 2]}, False),
     ]
-    with pytest.warns(UserWarning, match="4 zones are not valid"):
+    with pytest.warns(UserWarning, match="3 zones are not valid"):
         found = measure(write(tmp_path / "odd.json", [zone for zone, _ in odd]), invalid="null", output="geopandas")
     assert [zone is not None for zone in found.geometry] == [is_there for _, is_there in odd]
     assert found.geometry[0].equals(shapely.geometry.shape(square(1, 1)))
     assert found.geometry.geom_type.tolist()[2:4] == ["LineString", "Point"]
-    assert found["count"][0] == 2.5**2 and found["count"][1:].isna().all()
+    # A point without a place is no fault, but a zone without any pixels.
+    assert [None if np.isnan(count) else count for count in found["count"]] == [2.5**2, None, None, 0, None]
 
     # Some of the formats have no place for heights of some of the zones only.
     content = collection()

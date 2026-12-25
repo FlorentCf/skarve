@@ -10,6 +10,8 @@ that lies inside the outline. This page says which outlines are accepted.
 - WKB or EWKB with the same types, as bytes, hex or base64. An SRID is ignored:
   pass the CRS of the zones yourself.
 - Shapely geometries and GeoPandas columns in Python.
+- Nothing: a missing outline, or an empty one of any type, such as `POINT EMPTY`.
+  Its `count` is 0.
 
 Z and M values are ignored. The direction of rings does not matter. A zone can
 have any number of parts and holes. The largest zone in one JSON request has

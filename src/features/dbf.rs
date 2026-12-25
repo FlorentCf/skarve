@@ -8,6 +8,10 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, str};
 
+/// Types of columns with numbers and times that are not written as text, or whose values are in
+/// another file.
+const NOT_TEXT: &[u8] = b"IOBYT@+MGPWVQ0";
+
 /// One column.
 #[derive(Debug)]
 pub(super) struct Field {
@@ -50,7 +54,8 @@ impl Table {
                 break;
             }
             let name = field[..11].split(|byte| *byte == 0).next();
-            let name = encoding.decode(name.unwrap_or_default().trim_ascii())?;
+            let name = name.unwrap_or_default().trim_ascii();
+            let name = encoding.decode(name, name.len() >= 10)?;
             let bytes = usize::from(field[16]);
             fields.push(Field {
                 name: name.into_owned(),
@@ -88,6 +93,11 @@ impl Table {
     pub fn check_unchanged(&self) -> Result<()> {
         self.input.check_unchanged()
     }
+
+    /// How large the file is.
+    pub fn bytes(&self) -> u64 {
+        self.input.len()
+    }
 }
 
 pub(super) struct Rows<'a> {
@@ -122,6 +132,19 @@ impl Field {
         self.kind == b'D'
     }
 
+    /// Whether the values can be read. For those that cannot, other programs such as GDAL give wrong
+    /// ones without saying it.
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            !NOT_TEXT.contains(&self.kind),
+            "the column {} has values of type {}, which cannot be read here; `include` can name the \
+             others",
+            self.name,
+            char::from(self.kind)
+        );
+        Ok(())
+    }
+
     /// Write a value as JSON, or nothing if it is missing.
     fn write(&self, bytes: &[u8], encoding: &Encoding, out: &mut Vec<u8>) -> Result<()> {
         let text = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
@@ -131,6 +154,7 @@ impl Field {
         let (Some(start), Some(end)) = (start, end) else {
             return Ok(());
         };
+        let is_full = end + 1 == self.bytes;
         let bytes = &text[start..=end];
         let text = str::from_utf8(bytes).ok();
         match self.kind {
@@ -170,6 +194,6 @@ impl Field {
             ))),
         }
         // What has not the form that it should have stays as it is.
-        write_json(encoding.decode(bytes)?, out)
+        write_json(encoding.decode(bytes, is_full)?, out)
     }
 }
