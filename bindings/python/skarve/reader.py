@@ -183,14 +183,18 @@ class Server:
             return work()
         results = []
         self._begin()
+        bell = self._bell
 
         def run():
             # What the engine uses belongs to this thread, which may outlive an interrupted call.
             try:
-                results.append((work(), None))
+                result = work(), None
             except BaseException as error:
-                results.append((None, error))
+                result = None, error
+            # The caller can begin the next query as soon as it has the result, and this must not end that one.
             self._finish()
+            results.append(result)
+            bell.put(None)
 
         threading.Thread(target=run, name="skarve", daemon=True).start()
         try:

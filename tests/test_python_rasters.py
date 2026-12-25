@@ -121,8 +121,15 @@ def test_files_of_other_formats(tmp_path, values):
     assert np.array_equal(statistics(f"GTIFF_DIR:1:{tmp_path / 'plain.tif'}"), expected)
 
 
-def test_a_query_ends_however_its_threads_take_turns():
+@pytest.mark.parametrize(("rounds", "delay"), [(500, 0), (50, 0.002)])
+def test_a_query_ends_however_its_threads_take_turns(rounds, delay):
     """A thread that helps to read can start at any time, also when the last block has just been read."""
+
+    class Server(reader.Server):
+        def _finish(self):
+            # The caller begins the next query as soon as it hears of the result of this one.
+            time.sleep(2 * delay)
+            super()._finish()
 
     class Raster:
         has_helpers, is_shared, delay, fetch = True, False, None, None
@@ -144,6 +151,7 @@ def test_a_query_ends_however_its_threads_take_turns():
 
         def fill(self):
             self.is_done.set()
+            time.sleep(delay)
 
         def fail(self, why):
             self.is_done.set()
@@ -151,8 +159,8 @@ def test_a_query_ends_however_its_threads_take_turns():
     raster, finished = Raster(), []
 
     def queries():
-        for round in range(500):
-            server = reader.Server(threads=4)
+        for round in range(rounds):
+            server = Server(threads=4)
             server.register(raster, None)
 
             def work():
@@ -175,7 +183,7 @@ def test_a_query_ends_however_its_threads_take_turns():
         thread.join(60)
     finally:
         sys.setswitchinterval(interval)
-    assert finished == [[round, round] for round in range(500)]
+    assert finished == [[round, round] for round in range(rounds)]
 
 
 def test_compressions_that_only_rasterio_has(tmp_path, values, monkeypatch):
