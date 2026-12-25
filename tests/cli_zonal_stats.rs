@@ -2,10 +2,12 @@
 
 use serde_json::{Value, json};
 use std::{
-    fs,
-    io::Write,
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
     path::Path,
     process::{Command, Stdio},
+    thread,
 };
 
 /// Write a valid uncompressed Float32 GeoTIFF (EPSG:32631 or EPSG:4326) with zero external tools.
@@ -593,6 +595,100 @@ fn a_specification_can_say_more_about_a_raster() {
         "min,max",
     ];
     assert_eq!(folder.lines(&args), ["min,max", "1,3", ","]);
+}
+
+/// Send a file or a part of it, if the request has the signature of the right keys.
+fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
+    let mut requests = BufReader::new(stream.try_clone()?).lines();
+    while let Some(first) = requests.next() {
+        let first = first?;
+        let (mut range, mut is_signed) = (None, false);
+        for line in requests.by_ref() {
+            let line = line?;
+            match line.split_once(": ") {
+                Some(("range", value)) => range = value.strip_prefix("bytes=").map(str::to_owned),
+                Some(("authorization", value)) => {
+                    is_signed = value.contains(" Credential=SOMEBODY/")
+                        && value.contains("/some-region-1/s3/aws4_request,");
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        let name = first.split(' ').nth(1).unwrap().rsplit('/').next();
+        let file = fs::read(folder.join(name.unwrap()))?;
+        let whole = file.len();
+        let (status, part) = match range.as_deref().and_then(|range| range.split_once('-')) {
+            _ if !is_signed => ("403 Forbidden", 0..0),
+            Some((from, to)) => {
+                let end = to.parse().map_or(whole, |last: usize| whole.min(last + 1));
+                ("206 Partial Content", from.parse().unwrap()..end)
+            }
+            None => ("200 OK", 0..whole),
+        };
+        let (from, length) = (part.start, part.len());
+        let last = part.end.saturating_sub(1);
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nETag: \"1\"\r\nContent-Length: {length}\r\n\
+             Content-Range: bytes {from}-{last}/{whole}\r\n\r\n"
+        )?;
+        if !first.starts_with("HEAD") {
+            stream.write_all(&file[part])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn files_can_be_in_buckets() {
+    let folder = Folder::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let files = folder.0.path().to_owned();
+    // It ends with the tests.
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let files = files.clone();
+            thread::spawn(move || answer(stream.unwrap(), &files));
+        }
+    });
+    let args = |place: &str| {
+        let [zones, raster] = ["zones.geojson", "values.tif"].map(|name| format!("{place}{name}"));
+        ["zonal-stats", &zones, &raster, "--stats", "count,max"].map(str::to_owned)
+    };
+    let run = |place, keys: &[(&str, &str)]| {
+        let mut command = folder.command(&[]);
+        // Whoever runs this can have keys.
+        for (name, _) in env::vars_os() {
+            if name.to_string_lossy().starts_with("AWS_") {
+                command.env_remove(name);
+            }
+        }
+        for name in ["HOME", "USERPROFILE"] {
+            command.env(name, folder.0.path());
+        }
+        command.env("AWS_EC2_METADATA_DISABLED", "true");
+        let command = command.args(args(place)).envs(keys.iter().copied());
+        command.output().unwrap()
+    };
+    let expected = run("", &[]).stdout;
+    assert_eq!(expected, b"count,max\n15,34\n0,\n");
+    let mut keys = vec![
+        ("AWS_ENDPOINT_URL", &*address),
+        ("AWS_REGION", "some-region-1"),
+    ];
+    let refused = run("s3://bucket/some folder/", &keys);
+    let reason = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        reason.contains("HTTP 403") && reason.contains("without keys"),
+        "{reason}"
+    );
+    keys.push(("AWS_ACCESS_KEY_ID", "SOMEBODY"));
+    keys.push(("AWS_SECRET_ACCESS_KEY", "secret"));
+    let found = run("s3://bucket/some folder/", &keys);
+    let warnings = String::from_utf8(found.stderr).unwrap();
+    assert_eq!((found.stdout, &*warnings), (expected, ""));
 }
 
 /// All values of fields that GDAL has, in a GeoPackage.

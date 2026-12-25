@@ -31,7 +31,7 @@ same names, results and messages.
 `zones` can be
 
 - a GeoDataFrame or GeoSeries,
-- the path or URL of a [vector file](#files-with-zones), such as a GeoPackage, Shapefile,
+- the path or address of a [vector file](#files-with-zones), such as a GeoPackage, Shapefile,
   FlatGeobuf, GeoJSON or GeoParquet file, with `layer` if the file has several layers,
 - a list of Shapely geometries, GeoJSON geometries, WKB or WKT, or a single one,
 - a GeoJSON FeatureCollection, or a list of features,
@@ -56,7 +56,8 @@ Skarve reads these files itself, on all cores and without any other package:
 | WKB | `.wkb` | A single zone |
 
 All of them can be in a ZIP file, and GeoJSON and FlatGeobuf files can be compressed with gzip, as in
-`zones.geojson.gz`. A URL works as well, and the whole file is downloaded then.
+`zones.geojson.gz`. A file can also be on a server or in a [bucket](sources-and-caching.md#files-in-buckets),
+as in `s3://bucket/zones.gpkg`, and is downloaded completely then.
 
 GeoParquet files need `pyarrow`. Other formats, such as KML, and outlines with curves need
 `geopandas`. `pip install "skarve-engine[geo]"` installs both.
@@ -65,8 +66,9 @@ GeoParquet files need `pyarrow`. Other formats, such as KML, and outlines with c
 
 `raster` can be
 
-- the path or URL of a GeoTIFF, a Zarr array or an [SKV file](skv.md),
-- if `rasterio` is installed, the path or URL of anything it can open, such as JPEG 2000,
+- the path or address of a GeoTIFF, a Zarr array or an [SKV file](skv.md), such as
+  `https://example.com/dem.tif` or `s3://bucket/dem.tif`,
+- if `rasterio` is installed, the path or address of anything it can open, such as JPEG 2000,
   VRT or GRIB files, or `netcdf:file.nc:variable` for a file with several rasters,
 - a [source specification](sources-and-caching.md) as a dictionary,
 - a `skarve.Source` that is already open,
@@ -84,7 +86,8 @@ larger than the memory. A NumPy array is used where it is, without a copy.
 
 From a server, Skarve only downloads the tiles that touch a zone, up to 16 parts at the same time.
 [Rasters on a server](sources-and-caching.md#rasters-on-a-server) has the options for logins and
-proxies, and says what happens if a connection breaks.
+proxies, and says what happens if a connection breaks. [Files in buckets](sources-and-caching.md#files-in-buckets)
+says which keys are used for private buckets of Amazon S3, Google Cloud Storage and Azure.
 
 The rows of a raster may go north or south, and the grid may be rotated. A raster can
 have up to 65,535 bands. By default all of them are measured, and the columns are named
@@ -102,8 +105,8 @@ Large rasters often come as many files, each with a part of the area. A pattern 
 zonal_stats("counties.gpkg", "elevation/*.tif", "mean")
 ```
 
-`*` stands for any part of a name, `?` for one character, and `**` for any folders. `mosaic` takes a
-list of files, which can also be on a server:
+`*` stands for any part of a name, `?` for one character, and `**` for any folders. This also works in a
+bucket, as in `s3://bucket/elevation/*.tif`. `mosaic` takes a list of files, which can also be on a server:
 
 ```python
 from skarve import mosaic

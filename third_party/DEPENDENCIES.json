@@ -1,7 +1,7 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "44a305d5270687bc2a7cf1298856a85b0fcfe8f79bc902e42d76d85dcc80ef19",
+  "cargo_lock_sha256": "511781a5bf9ec2888e0cadb1c039c7370d775fc16fd1fcbd06d1a9fdd133a89e",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
@@ -2015,7 +2015,7 @@
     {
       "ecosystem": "Rust",
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license_expression": "Apache-2.0 OR MIT",
       "scopes": [
         "runtime"
@@ -2024,11 +2024,11 @@
       "repository": "https://github.com/taiki-e/pin-project-lite",
       "notices": [
         {
-          "path": "third_party/notices/rust/pin-project-lite-0.2.17/LICENSE-APACHE",
+          "path": "third_party/notices/rust/pin-project-lite-0.2.19/LICENSE-APACHE",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
-          "path": "third_party/notices/rust/pin-project-lite-0.2.17/LICENSE-MIT",
+          "path": "third_party/notices/rust/pin-project-lite-0.2.19/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2628,7 +2628,7 @@
     {
       "ecosystem": "Rust",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2637,11 +2637,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2649,7 +2649,7 @@
     {
       "ecosystem": "Rust",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2658,11 +2658,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde_core-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde_core-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde_core-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde_core-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2670,7 +2670,7 @@
     {
       "ecosystem": "Rust",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2679,11 +2679,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde_derive-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde_derive-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde_derive-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde_derive-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]

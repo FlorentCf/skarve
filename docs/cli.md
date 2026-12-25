@@ -30,15 +30,18 @@ skarve zonal-stats counties.gpkg dem.tif rain_2024.tif --names height,rain
 # The temperature that people live with, and the number of people
 skarve zonal-stats counties.shp temperature.tif --weights population.tif --stats weighted_mean,weights
 
+# Files in private buckets, with a login of the program `aws`
+AWS_PROFILE=work skarve zonal-stats s3://zones/counties.gpkg 's3://rasters/elevation/*.tif'
+
 # Zones from another program, as GeoJSON with longitudes and latitudes
 jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
 ```
 
-- **Zones** are the path or URL of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, or of a
+- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, or of a
   ZIP file with one of these. See [Files with zones](zonal-stats.md#files-with-zones). `--layer` chooses
   one of several layers. Builds with GDAL also read all other vector formats of GDAL. Without it,
   `ogr2ogr zones.gpkg counties.kml` converts them.
-- **Rasters** are paths or URLs of GeoTIFF, Zarr or SKV files, or
+- **Rasters** are paths or addresses of GeoTIFF, Zarr or SKV files, or
   [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
   command, and from 0 in the others.
 - **The table** goes to the standard output as CSV, or as `--format` says: `csv`, `json`, `jsonl` or

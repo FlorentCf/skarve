@@ -43,8 +43,8 @@ pub enum Weights {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ZonalStats {
-    /// Path or URL of a file with the zones: GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB, also
-    /// in a ZIP file, or with GDAL another vector format.
+    /// Path or address of a file with the zones: GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB,
+    /// also in a ZIP file, or with GDAL another vector format.
     pub zones: String,
     /// Layer of this file. By default the first.
     pub layer: Option<String>,
@@ -52,7 +52,7 @@ pub struct ZonalStats {
     pub crs: Option<String>,
     /// Properties of the zones to put before the statistics.
     pub include: Include,
-    /// Paths or URLs, or source specifications.
+    /// Paths or addresses, or source specifications.
     pub rasters: Vec<Value>,
     /// What the names of the columns of each raster begin with. By default the names of the files.
     pub names: Vec<String>,

@@ -39,8 +39,9 @@ with Skarve() as engine:
         print(result["bands"][0])
 ```
 
-For Cloud Optimized GeoTIFFs on a server (e.g., S3, Cloudflare R2, GCS), some
-[HTTP options](sources-and-caching.md#rasters-on-a-server) make a big difference:
+For Cloud Optimized GeoTIFFs on a server or in a [bucket](sources-and-caching.md#files-in-buckets)
+(e.g., S3, Cloudflare R2, GCS), some [HTTP options](sources-and-caching.md#rasters-on-a-server) make a
+big difference:
 
 ```python
 spec = {

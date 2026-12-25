@@ -24,6 +24,7 @@ pub mod arrow_abi;
 pub mod backend;
 pub mod batch;
 mod blosc;
+mod buckets;
 pub mod bulk;
 pub mod caller_source;
 pub mod coverage;

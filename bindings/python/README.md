@@ -22,8 +22,9 @@ table = zonal_stats("counties.geojson", "elevation.tif", ["mean", "max", "p90"],
 - **Any size.** Skarve reads one group of blocks after the other, so a raster can be much larger than the
   memory. A zone can cover all of it.
 - **Takes what you have.** Zones from a GeoDataFrame, a vector file, Shapely, WKB, Arrow or Polars. Rasters
-  from GeoTIFF, COG and Zarr files, a server, `"tiles/*.tif"`, NumPy, xarray, dask or rasterio. The table comes
-  as pandas, GeoPandas, Polars, Arrow, plain Python, or a file.
+  from GeoTIFF, COG and Zarr files, `"tiles/*.tif"`, NumPy, xarray, dask or rasterio. Files can be on a server or
+  in a bucket, such as `"s3://bucket/dem.tif"`. The table comes as pandas, GeoPandas, Polars, Arrow, plain Python,
+  or a file.
 - **More than means.** Medians and other percentiles, the most common class, the share or area of each class,
   areas in m² on the ground, and weights from another raster, such as numbers of people.
 - **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the

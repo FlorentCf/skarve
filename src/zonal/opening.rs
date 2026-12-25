@@ -3,6 +3,7 @@
 //! What the caller does not say about them is set for a raster that is read once and as a whole.
 //! Otherwise the limits are for small queries, above all over HTTP.
 use crate::{
+    http::{is_url, path_of},
     io::{env_http_concurrency, find_files, open_shared_source},
     model::check_cancel,
     parallel,
@@ -45,17 +46,6 @@ pub(crate) struct Known<'a> {
     pub zones_crs: Option<&'a str>,
     /// That of a raster of the call that is open already.
     pub open_crs: Option<&'a str>,
-}
-
-pub(crate) fn is_url(location: &str) -> bool {
-    location.starts_with("https://") || location.starts_with("http://")
-}
-
-/// The path of a file, without what follows a `?` in a URL, which can be secret.
-pub(crate) fn path_of(location: &str) -> String {
-    let url = reqwest::Url::parse(location).ok();
-    let url = url.filter(|_| is_url(location));
-    url.map_or_else(|| location.to_owned(), |url| url.path().to_owned())
 }
 
 /// What a raster is called: its file without folder and suffix, and the variable that it is of this
@@ -106,7 +96,7 @@ fn complete(mut spec: Value, cancel: &AtomicBool) -> Result<SourceSpec> {
     let format = spec["format"].as_str().unwrap_or("geotiff").to_owned();
     let is_skv = |location: &&str| {
         let path = path_of(location);
-        let suffix = Path::new(&path).extension();
+        let suffix = Path::new(&path[..]).extension();
         suffix.is_some_and(|suffix| suffix.eq_ignore_ascii_case("skv"))
     };
     let is_skv = format == "skv" || locations.first().is_some_and(is_skv);

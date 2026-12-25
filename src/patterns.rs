@@ -2,7 +2,7 @@
 //!
 //! `*` stands for any part of a name, `?` for one character, and `**` for any folders. Names that
 //! begin with a dot only match if the pattern has the dot too, as in a shell.
-use crate::model::check_cancel;
+use crate::{buckets, http::is_url, model::check_cancel};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -10,15 +10,19 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-const WILDCARDS: [char; 2] = ['*', '?'];
+pub(crate) const WILDCARDS: [char; 2] = ['*', '?'];
 
 /// Whether this stands for the files that match it, and is not the name of a file itself.
 pub(crate) fn is_pattern(location: &str) -> bool {
-    let is_url = location.starts_with("https://") || location.starts_with("http://");
-    !is_url && location.contains(WILDCARDS) && !Path::new(location).exists()
+    let can_be = match is_url(location) {
+        // Other servers do not say which files they have.
+        true => buckets::is_address(location),
+        false => !Path::new(location).exists(),
+    };
+    can_be && location.contains(WILDCARDS)
 }
 
-/// The files that match, sorted by name.
+/// The files on this computer that match, sorted by name.
 pub(crate) fn matching(pattern: &str, most: usize, cancel: &AtomicBool) -> Result<Vec<String>> {
     let parts: Vec<Component<'_>> = Path::new(pattern).components().collect();
     let mut search = Search {
@@ -86,17 +90,17 @@ impl Search<'_> {
             check_cancel(self.cancel)?;
             let entry = entry?;
             let own = entry.file_name();
-            let own = own.to_string_lossy();
-            if own.starts_with('.') && !name.starts_with('.') {
+            let path = folder.join(&own);
+            // On Windows, the case of names has no meaning.
+            if !is_match(name, &own.to_string_lossy(), cfg!(windows)) {
                 continue;
             }
-            let path = folder.join(entry.file_name());
             if is_any_folder {
                 // Not through links, which can lead back.
                 if entry.file_type()?.is_dir() {
                     self.visit(path, parts)?;
                 }
-            } else if matches(name, &own) && (others.is_empty() || path.is_dir()) {
+            } else if others.is_empty() || path.is_dir() {
                 self.visit(path, others)?;
             }
         }
@@ -105,10 +109,12 @@ impl Search<'_> {
 }
 
 /// Whether a name matches a pattern without folders.
-fn matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn is_match(pattern: &str, name: &str, in_any_case: bool) -> bool {
+    if name.is_empty() || name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
     let characters = |text: &str| -> Vec<char> {
-        // On Windows, the case of names has no meaning.
-        match cfg!(windows) {
+        match in_any_case {
             true => text.to_lowercase().chars().collect(),
             false => text.chars().collect(),
         }
@@ -142,24 +148,27 @@ mod tests {
     fn stars_and_question_marks() {
         for (pattern, name) in [
             ("*.tif", "a.tif"),
-            ("*", ""),
+            (".*", ".a"),
             ("a*b*c", "a__b_bc"),
             ("N??E*", "N07E123.tif"),
             ("*é?", "cafés"),
             ("a", "a"),
             ("**x", "x"),
         ] {
-            assert!(matches(pattern, name), "{pattern} {name}");
+            assert!(is_match(pattern, name, false), "{pattern} {name}");
         }
         for (pattern, name) in [
             ("*.tif", "a.tiff"),
-            ("?", ""),
+            ("*", ""),
+            ("*", ".a"),
+            ("*.tif", "a.TIF"),
             ("a*b*c", "a__b_b"),
             ("a", "ab"),
             ("ab", "a"),
         ] {
-            assert!(!matches(pattern, name), "{pattern} {name}");
+            assert!(!is_match(pattern, name, false), "{pattern} {name}");
         }
+        assert!(is_match("*.tif", "a.TIF", true));
     }
 
     #[test]

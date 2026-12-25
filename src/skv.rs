@@ -1179,7 +1179,7 @@ impl SkvSource {
     pub fn open(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Self> {
         check_cancel(cancel)?;
         crate::source::validate_source_spec(spec)?;
-        if spec.location.starts_with("http://") || spec.location.starts_with("https://") {
+        if crate::http::is_url(&spec.location) {
             let (source, prefix) = RangeSource::register_configured_prefix(
                 &spec.location,
                 RemoteLimits::from(&spec.http),

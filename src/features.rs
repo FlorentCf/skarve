@@ -18,17 +18,13 @@ mod wkb;
 mod zip;
 
 use crate::{
-    http::{Server, Task, Whole},
+    http::{Server, Task, Whole, is_url, path_of},
     io::{RemoteLimits, RemoteMetrics},
     model::check_cancel,
     parallel,
     shape::Shape,
     source::HttpOptions,
-    zonal::{
-        Zones,
-        opening::{is_url, path_of},
-        request::Refused,
-    },
+    zonal::{Zones, request::Refused},
 };
 use anyhow::{Context, Error, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
@@ -426,7 +422,7 @@ impl Form {
 /// standard input.
 pub(crate) fn read(wanted: &Wanted<'_>, threads: usize, cancel: &AtomicBool) -> Result<Features> {
     let path = path_of(wanted.path);
-    let file = Path::new(&path);
+    let file = Path::new(&path[..]);
     // Of an address, only this is no secret.
     let name = file.file_name().and_then(|name| name.to_str());
     let shown = match name.filter(|_| is_url(wanted.path)) {
@@ -458,7 +454,7 @@ fn read_as(
     } else {
         let place = match is_url(wanted.path) {
             true => Place::Server(wanted.path),
-            false => Place::Folder(path.into()),
+            false => Place::Folder(path.into_owned().into()),
         };
         read_place(suffix, &place, wanted, threads, cancel)
     };
@@ -568,7 +564,7 @@ fn download(address: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     match ask(address, cancel)? {
         Whole::File(bytes, _) => Ok(bytes),
         Whole::Missing => bail!("the server has no such file"),
-        Whole::Hidden(status) => bail!("the server does not allow this (HTTP {status})"),
+        Whole::Hidden(why) => Err(why),
     }
 }
 

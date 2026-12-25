@@ -19,10 +19,10 @@
 
 use crate::{
     aggregate::{Acc, Options, Recipe},
-    blosc,
+    blosc, buckets,
     decompress::{Codec, fill_exactly},
     downloads::{Bytes, Downloads, Order, at_once, join},
-    http::{Account, Server, Task, Version, Whole},
+    http::{Account, Server, Task, Version, Whole, is_url},
     io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
     model::{Grid, Raster, check_cancel},
     parallel::{self, Permits},
@@ -830,6 +830,11 @@ impl RemoteZarrStore {
     fn key_url(&self, rel_key: &str) -> Result<reqwest::Url> {
         validate_rel_key(rel_key)?;
         let mut url = self.base_url.clone();
+        // In a bucket, every character of a name stands for itself.
+        let rel_key = match url.scheme() {
+            "http" | "https" => rel_key.to_owned(),
+            _ => buckets::encode_path(rel_key),
+        };
         let base_path = url.path().trim_end_matches('/');
         let new_path = if base_path.is_empty() {
             format!("/{rel_key}")
@@ -963,9 +968,7 @@ impl RemoteZarrStore {
             match self.server.whole(url, max_len, task)? {
                 Whole::File(bytes, _) => Ok(Some(bytes)),
                 Whole::Missing => Ok(None),
-                Whole::Hidden(status) => {
-                    bail!("the server does not allow this, or it has no such file (HTTP {status})")
-                }
+                Whole::Hidden(why) => Err(why),
             }
         })
     }
@@ -2765,8 +2768,7 @@ impl ZarrSource {
         }
 
         let started = Instant::now();
-        let is_remote =
-            spec.location.starts_with("https://") || spec.location.starts_with("http://");
+        let is_remote = is_url(&spec.location);
 
         let (mut backend, mut root_meta_bytes) = if is_remote {
             let remote = RemoteZarrStore::new(&spec.location, &spec.http)?;

@@ -1,9 +1,10 @@
 //! Zones in all formats that GDAL reads, such as GeoPackage, Shapefile and FlatGeobuf.
 use super::{
-    Features, PIECE, Part, Time, Wanted, check_columns, copy_json, is_url, other_layers, path_of,
-    refusal, write_json,
+    Features, PIECE, Part, Time, Wanted, check_columns, copy_json, download, is_url, other_layers,
+    path_of, refusal, write_json,
 };
 use crate::{
+    buckets,
     gdal_errors::{Quiet, text},
     geotiff_crs::crs_name,
     model::check_cancel,
@@ -13,6 +14,7 @@ use gdal::{
     Dataset, DatasetOptions, GdalOpenFlags,
     errors::GdalError,
     vector::{Feature, Layer, LayerAccess, LayerCaps},
+    vsi::{create_mem_file, unlink_mem_file},
 };
 use gdal_sys::{OGRErr, OGRFeatureH, OGRFieldSubType, OGRFieldType, OGRGeometryH, OGRwkbByteOrder};
 use serde::Serialize;
@@ -20,7 +22,7 @@ use std::{
     ffi::{CString, c_char, c_int},
     ptr::{null, null_mut},
     slice,
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
 /// One column with properties.
@@ -229,6 +231,26 @@ fn read_layer(
     })
 }
 
+/// A file that GDAL can read from memory, by its path there.
+struct InMemory(String);
+
+impl InMemory {
+    fn new(path: &str, bytes: Vec<u8>) -> Result<Self> {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Relaxed);
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let path = format!("/vsimem/skarve_zones_{number}/{name}");
+        create_mem_file(&path, bytes)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for InMemory {
+    fn drop(&mut self) {
+        let _ = unlink_mem_file(&self.0);
+    }
+}
+
 /// Read a file whose name has this suffix.
 pub(super) fn read(suffix: &str, wanted: &Wanted<'_>, cancel: &AtomicBool) -> Result<Features> {
     let quiet = Quiet::new();
@@ -246,9 +268,15 @@ pub(super) fn read(suffix: &str, wanted: &Wanted<'_>, cancel: &AtomicBool) -> Re
         "gz" => "/vsigzip/",
         _ => "",
     };
-    let path = match is_url(wanted.path) {
-        true => format!("{packed}/vsicurl/{}", wanted.path),
-        false => format!("{packed}{path}"),
+    // GDAL would look for the keys of a bucket in its own way.
+    let copy = match buckets::is_address(wanted.path) {
+        true => Some(InMemory::new(&path, download(wanted.path, cancel)?)?),
+        false => None,
+    };
+    let path = match &copy {
+        Some(copy) => format!("{packed}{}", copy.0),
+        None if is_url(wanted.path) => format!("{packed}/vsicurl/{}", wanted.path),
+        None => format!("{packed}{path}"),
     };
     let dataset = Dataset::open_ex(path, options).map_err(|error| match error {
         GdalError::NullPointer { msg, .. } if !msg.is_empty() => anyhow!(msg),

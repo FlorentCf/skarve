@@ -96,6 +96,15 @@ impl Element {
         let element = self.all(name).next()?;
         Some(element.text.trim()).filter(|text| !text.is_empty())
     }
+
+    /// Text of an element in others that are in this one.
+    pub fn find(&self, path: &[&str]) -> Option<&str> {
+        match path {
+            [] => None,
+            [name] => self.text_of(name),
+            [name, rest @ ..] => self.all(name).find_map(|element| element.find(rest)),
+        }
+    }
 }
 
 /// Replace entities such as `&lt;` by what they stand for. Unknown ones stay.

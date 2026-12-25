@@ -1,5 +1,7 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
+use crate::buckets;
+use crate::http::{is_url, path_of};
 use crate::mosaic_source::MAX_MOSAIC_SHARDS;
 use crate::parallel;
 use crate::patterns::{is_pattern, matching};
@@ -272,10 +274,6 @@ pub fn open_source_with_gdal(
 ) -> Result<Box<dyn WindowSource>> {
     Ok(open(spec, false, cancel)?)
 }
-fn is_url(location: &str) -> bool {
-    location.starts_with("https://") || location.starts_with("http://")
-}
-
 /// If a raster is given as a list of files, or as a pattern for the names of files, find these
 /// files. They are a mosaic, unless the caller wants something else.
 pub(crate) fn find_files(spec: SourceSpec, cancel: &AtomicBool) -> Result<SourceSpec> {
@@ -289,7 +287,10 @@ pub(crate) fn find_files(spec: SourceSpec, cancel: &AtomicBool) -> Result<Source
     let mut files = Vec::with_capacity(given.len());
     for location in given {
         if is_pattern(location) {
-            files.extend(matching(location, MAX_MOSAIC_SHARDS, cancel)?);
+            files.extend(match buckets::is_address(location) {
+                true => buckets::matching(location, MAX_MOSAIC_SHARDS, &spec.http, cancel)?,
+                false => matching(location, MAX_MOSAIC_SHARDS, cancel)?,
+            });
         } else {
             files.push(location.clone());
         }
@@ -348,9 +349,8 @@ fn open_together(
     };
     // Without the folders, and without what follows a `?`, which can be secret.
     let name = |file: &String| {
-        let url = reqwest::Url::parse(file).ok().filter(|_| is_url(file));
-        let path = url.map_or_else(|| file.clone(), |url| url.path().to_owned());
-        let name = Path::new(&path).file_name().unwrap_or_default();
+        let path = path_of(file);
+        let name = Path::new(&path[..]).file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
     };
     let names: Vec<String> = files.iter().map(name).collect();
@@ -373,10 +373,9 @@ fn open_together(
 
 /// How to open one of the files of a mosaic or stack.
 fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
-    let url = reqwest::Url::parse(file).ok().filter(|_| is_url(file));
-    let path = url.map_or_else(|| file.to_owned(), |url| url.path().to_owned());
+    let path = path_of(file);
     let has_suffix = |suffix: &str| {
-        let own = Path::new(&path).extension().unwrap_or_default();
+        let own = Path::new(&path[..]).extension().unwrap_or_default();
         own.eq_ignore_ascii_case(suffix)
     };
     let is_zarr = || crate::zarr_native::ZarrSource::is_zarr_directory(Path::new(file));
@@ -428,32 +427,15 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
         SourceFormat::Stack => return open_stack(spec, cancel),
         _ => (),
     }
-    let is_remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");
-    let suffix_path = if is_remote {
-        reqwest::Url::parse(&spec.location)
-            .ok()
-            .map(|url| url.path().to_owned())
-    } else {
-        Some(spec.location.clone())
+    let is_remote = is_url(&spec.location);
+    let path = path_of(&spec.location);
+    let has_suffix = |suffix: &str| {
+        let own = Path::new(path.trim_end_matches('/')).extension();
+        own.is_some_and(|own| own.eq_ignore_ascii_case(suffix))
     };
-    let skv_suffix = suffix_path
-        .as_deref()
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("skv"));
-    let zarr_suffix = suffix_path
-        .as_deref()
-        .map(|path| path.trim_end_matches('/'))
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zarr"));
-    let tiff_suffix = suffix_path
-        .as_deref()
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("tif") || extension.eq_ignore_ascii_case("tiff")
-        });
+    let skv_suffix = has_suffix("skv");
+    let zarr_suffix = has_suffix("zarr");
+    let tiff_suffix = has_suffix("tif") || has_suffix("tiff");
     if spec.format == SourceFormat::Zarr
         || (spec.format == SourceFormat::Geotiff
             && (zarr_suffix

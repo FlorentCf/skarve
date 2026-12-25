@@ -8,7 +8,7 @@ use std::{
 };
 
 /// What the server does with a request.
-enum Reply {
+pub(crate) enum Reply {
     /// Send this, and close the connection. The client hears about that, or it could use the
     /// connection once more.
     Text(String),
@@ -29,14 +29,14 @@ impl From<String> for Reply {
 }
 
 /// A server that gives one reply after another. `requests` returns what it was asked.
-struct Script {
-    address: String,
+pub(crate) struct Script {
+    pub address: String,
     thread: JoinHandle<()>,
     asked: mpsc::Receiver<String>,
 }
 
 impl Script {
-    fn new(replies: impl IntoIterator<Item = impl Into<Reply>>) -> Self {
+    pub fn new(replies: impl IntoIterator<Item = impl Into<Reply>>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/raster", listener.local_addr().unwrap());
         let replies: Vec<Reply> = replies.into_iter().map(Into::into).collect();
@@ -68,7 +68,7 @@ impl Script {
     }
 
     /// All requests, in small letters. The server must have used all of its replies.
-    fn requests(self) -> Vec<String> {
+    pub fn requests(self) -> Vec<String> {
         self.thread.join().unwrap();
         self.asked.iter().collect()
     }
@@ -112,7 +112,7 @@ fn version() -> Version {
     }
 }
 
-fn server(change: impl FnOnce(&mut HttpOptions)) -> Server {
+pub(crate) fn server(change: impl FnOnce(&mut HttpOptions)) -> Server {
     let mut options = HttpOptions {
         allow_http: true,
         retries: 3,
@@ -123,7 +123,7 @@ fn server(change: impl FnOnce(&mut HttpOptions)) -> Server {
 }
 
 /// Do something with a server. Return the numbers as well.
-fn with<T>(run: impl FnOnce(&Task) -> T) -> (T, RemoteMetrics) {
+pub(crate) fn with<T>(run: impl FnOnce(&Task) -> T) -> (T, RemoteMetrics) {
     let mut metrics = RemoteMetrics::default();
     let result = run(&Task {
         account: &Mutex::new(&mut metrics),
@@ -545,7 +545,7 @@ fn a_file_that_is_not_there_is_no_error_unless_it_was_there() {
 
     let script = Script::new([status("403 Forbidden")]);
     let (whole, metrics) = with(|task| server.whole(&script.url(), 10, task));
-    assert!(matches!(whole.unwrap(), Whole::Hidden(status) if status == 403));
+    assert!(matches!(whole.unwrap(), Whole::Hidden(why) if why.to_string().contains("403")));
     assert_eq!(metrics.failed_requests, 1);
     script.requests();
 }
@@ -588,17 +588,21 @@ fn a_whole_file_has_a_limit_even_if_the_server_does_not_say_how_long_it_is() {
 }
 
 #[test]
-fn addresses_of_this_computer_need_no_proxy() {
+fn addresses_near_this_computer_need_no_proxy() {
     for (address, expected) in [
         ("http://localhost:80/", true),
         ("http://127.0.0.1/", true),
         ("http://127.1.2.3/", true),
         ("http://[::1]:8000/", true),
+        ("http://169.254.169.254/latest", true),
+        ("http://[fd00:ec2::254]/latest", true),
+        ("http://metadata.google.internal/", true),
+        ("http://[fd00:ec3::254]/latest", false),
         ("http://localhost.example.org/", false),
         ("http://10.0.0.1/", false),
         ("https://example.org/", false),
     ] {
         let url = Url::parse(address).unwrap();
-        assert_eq!(is_this_computer(&url), expected, "{address}");
+        assert_eq!(is_near(&url), expected, "{address}");
     }
 }

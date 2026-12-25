@@ -9,8 +9,9 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 ```
 
 This is the call for most work. It takes GeoDataFrames, vector files, Shapely
-geometries, Arrow tables and more as zones, and files, URLs, rasterio, xarray and
-NumPy as raster. See [Statistics of many zones](zonal-stats.md).
+geometries, Arrow tables and more as zones, and files, rasterio, xarray and NumPy as
+raster. Files can also be on a server or in a [bucket](sources-and-caching.md#files-in-buckets).
+See [Statistics of many zones](zonal-stats.md).
 
 ## One zone, with all details
 

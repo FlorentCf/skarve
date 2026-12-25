@@ -4,6 +4,7 @@
 //! it is still the same file. Connections use the proxy and trust the certificates that this
 //! computer is set up with, like those of other programs.
 use crate::{
+    buckets::{self, Place, Visit},
     io::{HTTP_SCRATCH_BYTES, RemoteLimits, RemoteMetrics, RemoteRange},
     model::check_cancel,
     per_process::{Own, PerProcess},
@@ -16,6 +17,7 @@ use reqwest::{
     header::{self, HeaderMap, HeaderName, HeaderValue},
 };
 use std::{
+    borrow::Cow,
     collections::{VecDeque, hash_map::RandomState},
     env,
     ffi::OsString,
@@ -68,6 +70,22 @@ const SETTINGS: [&str; 12] = [
 /// Files with certificates to trust, besides the ones of the system and of `SSL_CERT_FILE`.
 const CERTIFICATES: [&str; 2] = ["CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"];
 
+/// Whether something is the address of a file on a server or in a bucket, and not its path here.
+pub(crate) fn is_url(location: &str) -> bool {
+    location.starts_with("https://")
+        || location.starts_with("http://")
+        || buckets::is_address(location)
+}
+
+/// The path of a file, without what follows a `?` in the address of a server, which can be secret.
+pub(crate) fn path_of(location: &str) -> Cow<'_, str> {
+    if let Some(name) = buckets::name_of(location) {
+        return name.into();
+    }
+    let url = Url::parse(location).ok().filter(|_| is_url(location));
+    url.map_or(location.into(), |url| url.path().to_owned().into())
+}
+
 /// Connections to one server, for all sources that wait for it equally long.
 #[derive(PartialEq)]
 struct Way {
@@ -78,7 +96,7 @@ struct Way {
 }
 
 /// A client for a server. The last eight are shared by all sources of this process.
-fn shared_client(url: &Url, timeout: Duration) -> Result<Client> {
+pub(crate) fn shared_client(url: &Url, timeout: Duration) -> Result<Client> {
     static LAST: PerProcess<Mutex<VecDeque<(Way, Client)>>> = PerProcess::new();
     if env::var("SKARVE_HTTP_SHARED_POOL").as_deref() == Ok("0") {
         return new_client(url, timeout);
@@ -115,7 +133,7 @@ fn new_client(url: &Url, timeout: Duration) -> Result<Client> {
             .tcp_nodelay(true)
             .pool_max_idle_per_host(MAX_CONCURRENCY)
             .pool_idle_timeout(Duration::from_secs(30));
-        if is_this_computer(url) {
+        if is_near(url) {
             client = client.no_proxy();
         }
         for certificate in certificates {
@@ -137,11 +155,20 @@ fn named_certificates() -> Vec<Certificate> {
         .collect()
 }
 
-/// Whether an address belongs to this computer, which a proxy somewhere else cannot reach.
-fn is_this_computer(url: &Url) -> bool {
+/// Whether an address belongs to this computer or to its own network cable, which a proxy somewhere
+/// else cannot reach. Clouds have servers there that tell a computer who it is.
+fn is_near(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
+    let is_near = |address: IpAddr| match address {
+        IpAddr::V4(address) => address.is_loopback() || address.is_link_local(),
+        IpAddr::V6(address) => {
+            address.is_loopback()
+                || address.is_unicast_link_local()
+                || address.segments()[..2] == [0xfd00, 0xec2]
+        }
+    };
     let address = host.trim_matches(['[', ']']).parse::<IpAddr>();
-    host == "localhost" || address.is_ok_and(|address| address.is_loopback())
+    ["localhost", "metadata.google.internal"].contains(&host) || address.is_ok_and(is_near)
 }
 
 /// What a server says about a file. If it says something else later, the file has changed.
@@ -402,7 +429,7 @@ pub(crate) enum Whole {
     File(Vec<u8>, Result<Version>),
     Missing,
     /// The server does not allow to read this. Some say so as well if there is no such file.
-    Hidden(StatusCode),
+    Hidden(Error),
 }
 
 /// The servers of a source, and how it asks them.
@@ -442,6 +469,13 @@ impl Server {
 
     /// Check an address where a file may be.
     pub fn address(&self, location: &str) -> Result<Url> {
+        match buckets::is_address(location) {
+            true => buckets::address(location),
+            false => self.address_of_server(location),
+        }
+    }
+
+    fn address_of_server(&self, location: &str) -> Result<Url> {
         let url = Url::parse(location).context("invalid URL of a remote source")?;
         ensure!(
             matches!(url.scheme(), "http" | "https"),
@@ -475,9 +509,9 @@ impl Server {
             let found = self.persist(task, || {
                 let (answer, sent) = self.send(&ask, task)?;
                 let found = match answer.status() {
-                    StatusCode::NOT_FOUND => Some(None),
+                    _ if is_missing(&answer) => Some(None),
                     StatusCode::OK => self.version_of_whole(answer.headers())?.map(Some),
-                    other if is_changed(other) => return Err(refusal(other).into()),
+                    other if is_changed(other) => return Err(refusal(&answer).into()),
                     _ => None,
                 };
                 sent.accept();
@@ -521,7 +555,7 @@ impl Server {
         };
         self.persist(task, || {
             let (answer, sent) = self.send(&ask, task)?;
-            if answer.status() == StatusCode::NOT_FOUND {
+            if is_missing(&answer) {
                 sent.accept();
                 return Ok(None);
             }
@@ -543,7 +577,7 @@ impl Server {
         if !self.without_ends.load(Relaxed) {
             let found = self.persist(task, || {
                 let (answer, sent) = self.send(&ask, task)?;
-                if answer.status() == StatusCode::NOT_FOUND {
+                if is_missing(&answer) {
                     sent.accept();
                     return Ok(Some(None));
                 }
@@ -616,14 +650,14 @@ impl Server {
             let (answer, mut sent) = self.send(&ask, task)?;
             match answer.status() {
                 StatusCode::OK => check_encoding(answer.headers())?,
-                StatusCode::NOT_FOUND => {
+                _ if is_missing(&answer) => {
                     sent.accept();
                     return Ok(Whole::Missing);
                 }
-                status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
-                    return Ok(Whole::Hidden(status));
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                    return Ok(Whole::Hidden(refusal(&answer)));
                 }
-                other => return Err(refusal(other).into()),
+                _ => return Err(refusal(&answer).into()),
             }
             if let Some(length) = number(answer.headers(), header::CONTENT_LENGTH) {
                 if length > most as u64 {
@@ -683,47 +717,25 @@ impl Server {
 
     /// Send a request, and go where the server says that the file is.
     fn send<'a>(&self, ask: &Ask, task: &Task<'a>) -> Result<(Response, Sent<'a>), Trouble> {
+        if let Some(place) = Place::of(ask.url) {
+            return self.send_to_bucket(place, ask, task);
+        }
         let known = self.moved_to(ask);
         let mut from_before = known.is_some();
         let mut url = known.unwrap_or_else(|| ask.url.clone());
         let mut redirects = 0;
         loop {
             let sent = task.admit(&self.limits, ask)?;
-            let mut request = self
-                .client(&url)?
-                .request(ask.method.clone(), url.clone())
-                .header(header::ACCEPT_ENCODING, "identity");
-            if url.origin() == ask.url.origin() {
-                request = request.headers(self.headers.clone());
-            }
-            if let Some(part) = ask.part {
-                let bytes = match part {
-                    Part::From(first, length) => format!("bytes={first}-{}", first + length - 1),
-                    Part::Last(length) => format!("bytes=-{length}"),
-                };
-                request = request.header(header::RANGE, bytes);
-            }
-            if let Some(etag) = ask.etag {
-                request = request.header(header::IF_MATCH, etag);
-            }
-            let answer = request.send();
+            let headers = self.headers_of(ask, url.origin() == ask.url.origin())?;
+            let request = self.client(&url)?.request(ask.method.clone(), url.clone());
+            let answer = request.headers(headers).send();
             let status = answer.as_ref().map(Response::status);
             if from_before && !status.is_ok_and(|s| s.is_success() || is_changed(s)) {
                 // Where a server sends its visitors often works only for some minutes.
                 self.forget(&url);
             }
-            task.check()?;
-            let answer = answer.map_err(|error| self.trouble(&error, error.is_connect()))?;
-            self.has_answered.store(true, Relaxed);
+            let answer = self.look_at(answer, task)?;
             let status = answer.status();
-            if is_passing(status) {
-                let seconds = number(answer.headers(), header::RETRY_AFTER).unwrap_or(0);
-                return Err(Trouble::Passing(Setback {
-                    why: format!("the server cannot answer now (HTTP {status})"),
-                    wait: Duration::from_secs(seconds).min(LONGEST_WAIT),
-                    progress: false,
-                }));
-            }
             if from_before && status.is_client_error() && !is_changed(status) {
                 sent.redirected();
                 (url, from_before) = (ask.url.clone(), false);
@@ -746,10 +758,76 @@ impl Server {
             let mut place =
                 place.context("the server redirects to an address that is not valid")?;
             place.set_fragment(None);
-            url = self.address(place.as_str()).context("after a redirect")?;
+            // This never leads to a bucket, which could need the keys of this computer.
+            url = self
+                .address_of_server(place.as_str())
+                .context("after a redirect")?;
             redirects += 1;
             sent.redirected();
         }
+    }
+
+    /// Send a request for a file in a bucket, in the way that its server wants.
+    fn send_to_bucket<'a>(
+        &self,
+        place: Place,
+        ask: &Ask,
+        task: &Task<'a>,
+    ) -> Result<(Response, Sent<'a>), Trouble> {
+        let mut visit = Visit::new(place, &self.headers);
+        loop {
+            let sent = task.admit(&self.limits, ask)?;
+            let mut headers = self.headers_of(ask, true)?;
+            let url = visit.next(&ask.method, &mut headers)?;
+            let request = self.client(&url)?.request(ask.method.clone(), url);
+            let answer = self.look_at(request.headers(headers).send(), task)?;
+            if let Some(answer) = visit.judge(answer)? {
+                return Ok((answer, sent));
+            }
+            sent.redirected();
+        }
+    }
+
+    /// The headers of a request, with those of the caller if they are for this server.
+    fn headers_of(&self, ask: &Ask, with_own: bool) -> Result<HeaderMap> {
+        let mut headers = if with_own {
+            self.headers.clone()
+        } else {
+            HeaderMap::new()
+        };
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        if let Some(part) = ask.part {
+            let bytes = match part {
+                Part::From(first, length) => format!("bytes={first}-{}", first + length - 1),
+                Part::Last(length) => format!("bytes=-{length}"),
+            };
+            headers.insert(header::RANGE, HeaderValue::from_str(&bytes)?);
+        }
+        if let Some(etag) = ask.etag {
+            let etag = HeaderValue::from_str(etag).context("the ETag is not valid")?;
+            headers.insert(header::IF_MATCH, etag);
+        }
+        Ok(headers)
+    }
+
+    /// Whether there is an answer, and one that would not be better a moment later.
+    fn look_at(&self, answer: reqwest::Result<Response>, task: &Task) -> Result<Response, Trouble> {
+        task.check()?;
+        let answer = answer.map_err(|error| self.trouble(&error, error.is_connect()))?;
+        self.has_answered.store(true, Relaxed);
+        let status = answer.status();
+        if is_passing(status) {
+            let seconds = number(answer.headers(), header::RETRY_AFTER).unwrap_or(0);
+            return Err(Trouble::Passing(Setback {
+                why: format!("the server cannot answer now (HTTP {status})"),
+                wait: Duration::from_secs(seconds).min(LONGEST_WAIT),
+                progress: false,
+            }));
+        }
+        Ok(answer)
     }
 
     fn client(&self, url: &Url) -> Result<Client> {
@@ -864,7 +942,7 @@ impl Server {
         // Look at this first. The whole file could be very large.
         ensure!(
             answer.status() == StatusCode::PARTIAL_CONTENT,
-            refusal(answer.status())
+            refusal(answer)
         );
         let headers = answer.headers();
         check_encoding(headers)?;
@@ -985,7 +1063,7 @@ fn check_encoding(headers: &HeaderMap) -> Result<()> {
 }
 
 /// Whether a server that gives this status can work again soon.
-fn is_passing(status: StatusCode) -> bool {
+pub(crate) fn is_passing(status: StatusCode) -> bool {
     matches!(
         status.as_u16(),
         408 | 429 | 500 | 502 | 503 | 504 | 520..=524
@@ -1001,20 +1079,30 @@ fn is_changed(status: StatusCode) -> bool {
     .contains(&status)
 }
 
-fn refusal(status: StatusCode) -> Error {
+/// Whether a server says that it has no such file, and not only that it would not say so.
+fn is_missing(answer: &Response) -> bool {
+    answer.status() == StatusCode::NOT_FOUND && buckets::why(answer).is_empty()
+}
+
+/// Why an answer is of no use.
+fn refusal(answer: &Response) -> Error {
+    let (status, more) = (answer.status(), buckets::why(answer));
     let why = match status.as_u16() {
         416 => "the server has no such bytes: the remote source is empty, or has changed",
         _ if is_changed(status) => "the remote source changed",
         200 => "the server sends only whole files, and not a part of one: download the file first",
+        400 | 401 | 403 | 404 | 409 if !more.is_empty() => {
+            "the server does not allow this, or it has no such file"
+        }
         401 | 403 => "the server does not allow this",
         404 | 410 => "the server has no such file",
         _ => "the server gives an answer that is of no use",
     };
-    anyhow!("{why} (HTTP {status})")
+    anyhow!("{why} (HTTP {status}){more}")
 }
 
 /// The first cause of an error, which says the most. It does not contain the address.
-fn cause(error: &dyn std::error::Error) -> String {
+pub(crate) fn cause(error: &dyn std::error::Error) -> String {
     let mut cause = error.source();
     let mut text = error.to_string();
     text.truncate(text.find(" for url (").unwrap_or(text.len()));
@@ -1043,4 +1131,4 @@ fn pause(failures: u32, at_least: Duration, task: &Task) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

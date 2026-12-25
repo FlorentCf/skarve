@@ -19,11 +19,13 @@ exactly the part that does.
 
 ZONES is GeoJSON (.geojson or .json, or .geojsonl with one zone in each line), a GeoPackage (.gpkg),
 shapefile (.shp), FlatGeobuf (.fgb) or WKB (.wkb), such a file in a ZIP file or with .gz at its end,
-the URL of one of these, or - for GeoJSON from the standard input. Builds with GDAL also read all
-its other vector formats.
+or - for GeoJSON from the standard input. Builds with GDAL also read all its other vector formats.
 
-RASTER is a GeoTIFF, Zarr or SKV file, its URL, a pattern such as 'tiles/*.tif' for files that
-together are one raster, or @SPEC.json for a source specification.
+RASTER is a GeoTIFF, Zarr or SKV file, a pattern such as 'tiles/*.tif' for files that together are
+one raster, or @SPEC.json for a source specification.
+
+Both can also be on a server or in a bucket: https://, s3://, gs:// or az://. For private buckets,
+the keys are those of the programs aws, gcloud and az.
 
 What to measure:
   --stats LIST          such as count,mean,p90; by default count,min,max,mean
@@ -131,7 +133,7 @@ fn split(args: &[String]) -> Result<(Vec<&str>, BTreeMap<&str, &str>)> {
     Ok((plain, options))
 }
 
-/// A path or URL, or `@` and the path of a file with a source specification.
+/// A path or address, or `@` and the path of a file with a source specification.
 fn raster(arg: &str, crs: Option<&str>, allow_rotated: bool) -> Result<Value> {
     let mut spec = match arg.strip_prefix('@') {
         None => json!({ "location": arg }),

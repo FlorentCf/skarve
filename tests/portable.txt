@@ -1,5 +1,6 @@
 tests/test_areas.py
 tests/test_band_metadata.py
+tests/test_buckets.py
 tests/test_columnar_output.py
 tests/test_exact_quantiles.py
 tests/test_forked_processes.py

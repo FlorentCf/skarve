@@ -6,8 +6,13 @@ import importlib
 import os
 import sys
 import warnings
+from pathlib import PurePath
 
 
+# How the addresses of files begin that the engine gets from a server.
+SERVERS = ("https://", "http://")
+# The same for buckets of Amazon, Google and Azure. In their names, `?` stands for itself.
+BUCKETS = ("s3://", "s3a://", "gs://", "gcs://", "az://", "azure://", "abfs://", "abfss://", "wasb://", "wasbs://")
 # What `pip install skarve-engine[geo]` installs, or what that needs.
 GEO = {"geopandas", "numpy", "pandas", "pyarrow", "pyogrio", "pyproj", "rasterio", "shapely"}
 
@@ -28,6 +33,12 @@ def is_installed(module):
     except ImportError:
         return False
     return True
+
+
+def suffix_of(path):
+    """The suffix of a file, with small letters. Its path can also be an address."""
+    path = str(path)
+    return PurePath(path.split("?")[0] if path.startswith(SERVERS) else path).suffix.lower()
 
 
 def warn(message):

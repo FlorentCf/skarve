@@ -113,9 +113,9 @@ the same time, looks through the missing pixels of the first file, and reads eac
 ## Rasters on a server
 
 GeoTIFF, SKV and Zarr rasters can be read from any web server that sends parts of files, such as
-S3, Cloudflare R2, Google Cloud Storage, Azure or nginx. Only the parts that a query needs are
-downloaded. [`zonal_stats`](zonal-stats.md) takes the address as it is. Everything else goes
-into the `http` part of a source specification:
+nginx, and from [buckets](#files-in-buckets) of Amazon S3, Google Cloud Storage and Azure. Only the
+parts that a query needs are downloaded. [`zonal_stats`](zonal-stats.md) takes the address as it is.
+Everything else goes into the `http` part of a source specification:
 
 ```python
 spec = {
@@ -171,6 +171,59 @@ All parts of a file have to come from the same version of it. Most servers mark 
 an `ETag`, which is checked with every request. Some only have a weak one, or the time of the last
 change. With `require_strong_etag: false` these have to stay the same instead, which may not tell
 two changes within a second apart. A server that sends nothing of that kind is refused.
+
+## Files in buckets
+
+Rasters and [files with zones](zonal-stats.md#files-with-zones) can stay in a bucket. This works in
+every language, for all queries, and without another package or GDAL:
+
+| Address | Where the file is |
+|---|---|
+| `s3://bucket/dem.tif` | Amazon S3, or a [service that works like it](#services-that-work-like-s3), such as Cloudflare R2 |
+| `gs://bucket/dem.tif` | Google Cloud Storage |
+| `az://container/dem.tif` | Azure Blob Storage, in the account that `AZURE_STORAGE_ACCOUNT` names |
+| `az://container@account.blob.core.windows.net/dem.tif` | Azure Blob Storage, in any account |
+
+Skarve also knows `s3a://`, `gcs://`, `azure://`, `abfs://`, `abfss://`, `wasb://` and `wasbs://`, which
+other programs use. A pattern such as `s3://bucket/tiles/*.tif` stands for
+[files side by side](#files-side-by-side). The bucket has to allow its visitors to see the names of
+its files then.
+
+**Public buckets** need no settings. Skarve also finds out by itself in which region a bucket is.
+
+**Private buckets** need keys. Skarve looks for them where the programs of each cloud and GDAL do, and
+takes the first ones that it finds:
+
+| | Keys that somebody has set | Keys of a computer in the cloud |
+|---|---|---|
+| Amazon | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; a token and `AWS_ROLE_ARN`, as in Kubernetes; the profile in `AWS_PROFILE`, or the default one, also with a role, `aws sso login` or a program that gives keys | The role of a container (ECS, EKS) or of a machine (EC2) |
+| Google | `GS_ACCESS_KEY_ID` and `GS_SECRET_ACCESS_KEY`; `GOOGLE_OAUTH_ACCESS_TOKEN`; the file in `GOOGLE_APPLICATION_CREDENTIALS`; `gcloud auth application-default login` | The service account of the machine |
+| Azure | `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN` with `AZURE_STORAGE_ACCOUNT`; `AZURE_STORAGE_CONNECTION_STRING`; `AZURE_STORAGE_ACCESS_TOKEN`; `AZURE_TENANT_ID` and `AZURE_CLIENT_ID` with a secret or a token | The managed identity of the machine, or `az login` |
+
+Keys that end after some time are replaced before they do. If a server refuses a request, the message
+says why, and which keys it was asked with, but never shows them.
+
+- `AWS_NO_SIGN_REQUEST=YES`, `GS_NO_SIGN_REQUEST=YES` and `AZURE_NO_SIGN_REQUEST=YES` ask without keys,
+  even if there are some.
+- `AWS_REQUEST_PAYER=requester` and `GS_USER_PROJECT` are for buckets whose visitors pay.
+- In a name, each character stands for itself, also `%`, `#` and spaces. Only `*` and `?` are parts of
+  a pattern.
+- The [options for servers](#rasters-on-a-server) work for buckets, too. `headers` can hold an own
+  `Authorization`, which is sent instead of a signature.
+
+### Services that work like S3
+
+`AWS_ENDPOINT_URL` or `AWS_ENDPOINT_URL_S3` names the server, or `endpoint_url` in the profile:
+
+```sh
+export AWS_ENDPOINT_URL=https://ACCOUNT.r2.cloudflarestorage.com AWS_REGION=auto
+skarve zonal-stats s3://zones/counties.gpkg s3://rasters/dem.tif
+```
+
+The name of the bucket is a part of the path then, as in `https://host/bucket/dem.tif`. Some services want
+it in front of the host. `AWS_VIRTUAL_HOSTING=TRUE` does that, and so does `addressing_style = virtual`
+in the `s3` part of the profile. `AWS_S3_ENDPOINT` and `AWS_HTTPS`, which are variables of GDAL, work as
+in GDAL.
 
 ## Cancellation, caches and remote access
 

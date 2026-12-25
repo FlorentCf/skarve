@@ -8,10 +8,9 @@ import itertools
 import json
 import os
 from datetime import date, datetime
-from pathlib import Path
 
 from skarve import projection
-from skarve.common import is_installed, need, warn
+from skarve.common import BUCKETS, SERVERS, is_installed, need, suffix_of, warn
 from skarve.engine import ArrowCResult, Engine, EngineError, _ArrowArray, _ArrowSchema
 from skarve.reader import Server
 
@@ -274,8 +273,8 @@ def _plain_wkb(column):
 
 
 def _read_file(path, layer, include, form, threads):
-    is_url = path.startswith(("https://", "http://"))
-    suffix = Path(path.split("?")[0] if is_url else path).suffix.lower()
+    is_url = path.startswith((*SERVERS, *BUCKETS))
+    suffix = suffix_of(path)
     # Others are for GDAL, such as /vsizip/zones.zip/zones.geojson.
     if suffix in OWN_SUFFIXES and (is_url or "://" not in path and not path.startswith("/vsi")):
         if not is_url and not os.path.exists(path):

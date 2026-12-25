@@ -4,6 +4,7 @@
 use crate::{
     aggregate::{Acc, Options, Recipe},
     hierarchy::{GeometryPredicate, Relation},
+    http::is_url,
     io::{LocalSource, RangeSource, RemoteLimits, read_exact_at},
     model::*,
     source::WindowSource,
@@ -642,7 +643,7 @@ enum Source {
 impl Source {
     fn open(path: &str) -> Result<Self> {
         ensure!(path.len() <= 4096, "persistent path exceeds budget");
-        if path.starts_with("https://") || path.starts_with("http://") {
+        if is_url(path) {
             Ok(Self::Remote(RangeSource::register(
                 path,
                 RemoteLimits {
@@ -1189,7 +1190,7 @@ fn query_impl(
     let base_buffers = h.tile_edge * h.tile_edge * (read_bands.len() * 9 + 24)
         + 2 * HEADER
         + 65536
-        + if q.raw_path.starts_with("http") {
+        + if is_url(&q.raw_path) {
             65536 + if h.raw_size() > RANGE { RANGE } else { 0 }
         } else {
             0

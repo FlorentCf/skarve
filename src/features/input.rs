@@ -1,6 +1,6 @@
 //! Files with zones: on this computer, from a server, or packed in a ZIP file.
 use super::{READ_AT_ONCE, check_size, download, unless_missing, zip::Archive};
-use crate::{io::read_exact_at, model::check_cancel};
+use crate::{buckets, io::read_exact_at, model::check_cancel};
 use anyhow::{Context, Result, ensure};
 use std::{
     borrow::Cow,
@@ -183,8 +183,7 @@ impl Place<'_> {
                 path.map(|path| Input::open(&path)).transpose()
             }
             Self::Server(address) => {
-                let end = address.find(['?', '#']).unwrap_or(address.len());
-                let (path, rest) = address.split_at(end);
+                let (path, rest) = split_address(address);
                 let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
                 let found = unless_missing(&format!("{stem}.{suffix}{rest}"), cancel)?;
                 Ok(found.map(Input::Bytes))
@@ -202,12 +201,21 @@ impl Place<'_> {
     pub fn stem(&self) -> String {
         let path = match self {
             Self::Folder(path) => path,
-            Self::Server(address) => Path::new(address.split(['?', '#']).next().unwrap_or("")),
+            Self::Server(address) => Path::new(split_address(address).0),
             Self::Packed(_, name) => Path::new(*name),
         };
         let stem = path.file_stem().unwrap_or_default();
         stem.to_string_lossy().into_owned()
     }
+}
+
+/// The part of an address that names the file, and what follows it, such as a signature.
+fn split_address(address: &str) -> (&str, &str) {
+    let end = match buckets::is_address(address) {
+        true => None,
+        false => address.find(['?', '#']),
+    };
+    address.split_at(end.unwrap_or(address.len()))
 }
 
 /// Numbers and other parts in some bytes of a file, which may be damaged.

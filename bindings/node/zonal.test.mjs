@@ -656,8 +656,10 @@ withFixture('zones in files are read by the engine', async fx => {
   await assert.rejects(measure(fx.zonesGeoJson, { signal: AbortSignal.abort() }), /cancelled/);
 });
 
-withFixture('zones and rasters can be on a server', async (fx, t) => {
+/** The address of a server with the files of a test. It keeps the requests that it gets. */
+async function serve(fx, t, requests = []) {
   const server = http.createServer((request, response) => {
+    requests.push(request);
     const file = fs.readFileSync(fx.at(path.basename(request.url)));
     const [, from, to] = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '') ?? [];
     const last = Math.min(file.length - 1, to ? Number(to) : Infinity);
@@ -669,12 +671,41 @@ withFixture('zones and rasters can be on a server', async (fx, t) => {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  const base = `http://127.0.0.1:${server.address().port}`;
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+withFixture('zones and rasters can be on a server', async (fx, t) => {
+  const base = await serve(fx, t);
   const remote = name => ({ location: `${base}/${name}`, http: { allow_http: true } });
   const options = { crs: CRS, weightsBand: 2 };
   const expected = await zonalStats(fx.zonesFc, fx.valTif, 'sum weighted_mean', { ...options, weights: fx.wtTif });
   for (const zones of [fx.zonesFc, `${base}/${path.basename(fx.zonesGeoJson)}`, new URL(path.basename(fx.zonesGeoJson), base)]) {
     const found = await zonalStats(zones, remote('values.tif'), 'sum weighted_mean', { ...options, weights: remote('weights.tif') });
     assert.deepEqual(found, expected);
+  }
+});
+
+withFixture('zones and rasters can be in buckets', async (fx, t) => {
+  const requests = [], base = await serve(fx, t, requests);
+  const settings = {
+    AWS_ENDPOINT_URL_S3: base,
+    AWS_REGION: 'some-region-1',
+    AWS_ACCESS_KEY_ID: 'SOMEBODY',
+    AWS_SECRET_ACCESS_KEY: 'secret',
+  };
+  const own = Object.keys(process.env).filter(name => name.startsWith('AWS_'));
+  const before = Object.fromEntries(own.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of Object.keys(settings)) delete process.env[name];
+    Object.assign(process.env, before);
+  });
+  for (const name of own) delete process.env[name];
+  Object.assign(process.env, settings);
+  const expected = await zonalStats(fx.zonesFc, fx.valTif, 'sum', { crs: CRS });
+  const zones = `s3://my-bucket/${path.basename(fx.zonesGeoJson)}`;
+  assert.deepEqual(await zonalStats(zones, 's3://my-bucket/some folder/values.tif', 'sum', { crs: CRS }), expected);
+  assert(requests.some(({ url }) => url === '/my-bucket/some%20folder/values.tif'));
+  for (const { headers } of requests) {
+    assert.match(headers.authorization, /Credential=SOMEBODY\/\d{8}\/some-region-1\/s3\/aws4_request, SignedHeaders=host;/);
   }
 });

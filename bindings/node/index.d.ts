@@ -38,7 +38,7 @@ export interface SourceSpec { location?:string; locations?:string[]; format?:'ge
 export type ZonalRasterSingle = string | URL | SourceSpec | Source | MemoryRasterDescriptor;
 /** One raster, or several of them in a list or by name. A list in a list holds the files of a mosaic. */
 export type ZonalRasterInput = ZonalRasterSingle | (ZonalRasterSingle | (string | URL)[])[] | { [name: string]: ZonalRasterSingle | (string | URL)[] };
-/** The path or URL of a file (GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB, also in a ZIP file), GeoJSON
+/** The path or address of a file (GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB, also in a ZIP file), GeoJSON
  * objects, WKB, or a list of these. */
 export type ZonalZonesInput = string | URL | Geometry | Record<string, unknown> | Iterable<Geometry | Record<string, unknown> | Uint8Array | null>;
 export type ZonalWeightsArray = Omit<MemoryRasterDescriptor, 'width' | 'height' | 'transform' | 'crs'> & Partial<MemoryRasterDescriptor>;

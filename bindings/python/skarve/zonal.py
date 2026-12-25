@@ -49,13 +49,15 @@ def zonal_stats(
     Parameters
     ----------
     zones
-        A GeoDataFrame or GeoSeries, the path of a vector file, a list of Shapely or GeoJSON
-        geometries or of WKB, a GeoJSON FeatureCollection, or an Arrow table or array with WKB.
+        A GeoDataFrame or GeoSeries, the path or address of a vector file, a list of Shapely or
+        GeoJSON geometries or of WKB, a GeoJSON FeatureCollection, or an Arrow table or array with
+        WKB.
     raster
-        The path or URL of a GeoTIFF, Zarr array or SKV file, a source specification, a
+        The path or address of a GeoTIFF, Zarr array or SKV file, a source specification, a
         `skarve.Source`, an open rasterio dataset, an xarray DataArray, or a NumPy array together
-        with `transform`. A path such as `"tiles/*.tif"` stands for all files that match, which
-        together are one raster, like `skarve.mosaic(files)`.
+        with `transform`. An address is like `"https://example.com/dem.tif"` or
+        `"s3://bucket/dem.tif"`. A path such as `"tiles/*.tif"` stands for all files that match,
+        which together are one raster, like `skarve.mosaic(files)`.
 
         A list, a dictionary with names, or an xarray Dataset holds several rasters. Their columns
         begin with the names, or with those of the files, as in `elevation_mean`. The rasters can

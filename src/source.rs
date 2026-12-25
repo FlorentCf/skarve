@@ -882,7 +882,8 @@ pub const NATIVE_SOURCE_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSpec {
-    /// A path or URL. A pattern such as `tiles/*.tif` stands for a mosaic of the files that match.
+    /// A path, or an address such as `https://example.com/dem.tif` or `s3://bucket/dem.tif`. A pattern
+    /// such as `tiles/*.tif` stands for a mosaic of the files that match.
     #[serde(default)]
     pub location: String,
     /// The files of a mosaic, which are on the same pixel grid. The first ones come first where
@@ -1006,7 +1007,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
                 "source location exceeds budget"
             );
             ensure!(!loc.contains(['\0', '\n', '\r']), "invalid source location");
-            let r = loc.starts_with("https://") || loc.starts_with("http://");
+            let r = http::is_url(loc);
             ensure!(
                 r || (!loc.contains("://") && !loc.starts_with("/vsi")),
                 "unsupported source transport"
@@ -1027,7 +1028,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             !spec.location.contains(['\0', '\n', '\r']),
             "invalid source location"
         );
-        let r = spec.location.starts_with("https://") || spec.location.starts_with("http://");
+        let r = http::is_url(&spec.location);
         ensure!(
             r || (!spec.location.contains("://") && !spec.location.starts_with("/vsi")),
             "unsupported source transport"

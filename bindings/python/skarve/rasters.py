@@ -4,16 +4,15 @@ from __future__ import annotations
 import contextlib
 import math
 import os
-from pathlib import Path
 import re
+import sys
 
 from skarve import data_arrays, projection, reader
-from skarve.common import need
+from skarve.common import BUCKETS, SERVERS, need, suffix_of
 from skarve.engine import Engine, EngineError, RequestError, Source
 from skarve.zones import LONGITUDE_LATITUDE
 
 SUFFIXES = {".tif", ".tiff", ".vrt", ".nc", ".skv", ".zarr", ".img", ".jp2", ".asc"}
-REMOTE = ("https://", "http://")
 # What the engine calls a CRS that nobody knows. It equals only itself.
 LOCAL_CRS = "LOCAL"
 # What the engine says about rasters that it cannot read, but rasterio perhaps can.
@@ -45,7 +44,7 @@ def mosaic(files, **options):
 def is_raster(value):
     """Whether something can only be a raster, and not zones."""
     if isinstance(value, (str, os.PathLike)):
-        return Path(str(value).split("?")[0]).suffix.lower() in SUFFIXES
+        return suffix_of(value) in SUFFIXES
     if isinstance(value, (list, tuple)):
         return bool(value) and is_raster(value[0])
     if isinstance(value, dict):
@@ -308,7 +307,7 @@ def _find_file(name, dataset, bands, assumed_crs, missing):
     """The file of a dataset of rasterio, if Skarve can read it itself, which is faster."""
     location = dataset.name or ""
     is_file = dataset.mode == "r" and type(dataset).__name__ == "DatasetReader" and (
-        location.startswith(REMOTE) or os.path.isfile(location)
+        location.startswith((*SERVERS, *BUCKETS)) or os.path.isfile(location)
     )
     return Raster(
         name,
@@ -351,7 +350,10 @@ def _open_with_rasterio(spec, error):
     location = str(spec.get("location", ""))
     # A name such as netcdf:file.nc:variable, but not a path on another drive of Windows.
     has_driver = re.match(r"\w{2,}:(?!//)", location) or location.startswith("/vsi")
-    if not has_driver and not any(reason in str(error) for reason in OTHER_RASTERS):
+    # Keys that somebody has given to rasterio are unknown to the engine.
+    env = sys.modules.get("rasterio.env")
+    has_keys = env and env.hasenv() and location.startswith(BUCKETS)
+    if not has_driver and not has_keys and not any(reason in str(error) for reason in OTHER_RASTERS):
         raise error
     if not spec.keys() <= {"location", "crs", "format", "variable", "bands"}:
         raise error
