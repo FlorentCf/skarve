@@ -193,10 +193,11 @@ def test_many_parts_at_the_same_time(name, least, folder):
             found = zonal_stats(zones, spec(server, name, **http), STATS)
             pd.testing.assert_frame_equal(found, zonal_stats(zones, str(folder / "dem.tif"), STATS), check_exact=True)
             assert least <= server.most <= most
-            # Nothing is downloaded twice, except a bit after the beginning of a file.
+            # Nothing is downloaded twice, except the initial metadata prefetch window (FIRST_BYTES = 64 KiB)
+            # when the first tile crossing byte 65536 starts inside it.
             files = {folder / path for _, path, _ in server.requests}
             files = [file for file in files if file.is_file()]
-            assert server.sent <= sum(file.stat().st_size for file in files) + len(files) * (1 << 15)
+            assert server.sent <= sum(file.stat().st_size for file in files) + len(files) * (1 << 16)
 
 
 @pytest.mark.parametrize(

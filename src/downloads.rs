@@ -369,7 +369,7 @@ mod tests {
         let send = |key: &u64, failed: &AtomicBool| {
             sent.fetch_add(1, SeqCst);
             most.fetch_max(waiting.fetch_add(1, SeqCst) + 1, SeqCst);
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(30));
             waiting.fetch_sub(1, SeqCst);
             answer(key, failed)
         };
