@@ -67,19 +67,30 @@ ZONES = [box(500_000 + 990 * x, 5_990_000 + 980 * y, 500_950 + 990 * x, 5_990_97
 SCATTERED = [box(500_900 + 2560 * x, 5_999_100 - 2560 * y, 501_000 + 2560 * x, 5_999_200 - 2560 * y) for x in range(4) for y in range(4)]
 
 
+def asks_for_pixels(request):
+    """Whether a request is for pixels, and not for what a file says about them."""
+    part = re.fullmatch(r"bytes=(\d*)-\d+", request.headers.get("Range", ""))
+    if "/c/" in request.path:
+        # A chunk of a Zarr array is a file. A shard has several, and says at its end where they are.
+        return not part or part[1] != ""
+    # The others have everything else at the beginning.
+    return bool(part and part[1]) and int(part[1]) > 24_000
+
+
 class Server:
     """Serves the files of a folder. `trouble` says what goes wrong with a request, if anything.
 
     It gets the handler of the request and returns "busy", "forbidden", "cut off", "no answer",
     "answered" if it has done that itself, or `None`. Each answer takes `delay` seconds, `most` is
     how many requests were waiting at the same time, and `sent` how many bytes of files it has sent.
+    Requests for pixels are not answered before a `crowd` of them is here, however slow the client is.
     `ranges` says which parts of a file it can send: "all", "none", or "known" for those whose first
     byte the client knows.
     """
 
     def __init__(self, folder, trouble=lambda request: None, identity="etag", has_head=True, ranges="all", context=None):
-        self.requests, lock = [], threading.Lock()
-        self.delay = self.waiting = self.most = self.sent = 0
+        self.requests, lock = [], threading.Condition()
+        self.delay = self.waiting = self.most = self.sent = self.crowd = self.crowded = 0
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -94,6 +105,10 @@ class Server:
                     problem = trouble(self)
                     server.waiting += 1
                     server.most = max(server.most, server.waiting)
+                    if server.crowd and asks_for_pixels(self):
+                        server.crowded += 1
+                        lock.notify_all()
+                        lock.wait_for(lambda: server.crowded >= server.crowd, timeout=20)
                 time.sleep(server.delay)
                 with lock:
                     server.waiting -= 1
@@ -179,12 +194,13 @@ def spec(server, name, **http):
 )
 def test_many_parts_at_the_same_time(name, least, folder):
     with Server(folder) as server:
-        server.delay = 0.1
+        server.delay = 0.05
         # What is needed soon stays here, whatever the size of the cache.
         small = {"cache_bytes": 1 << 17}
         for zones, http, least, most in ((SCATTERED, {}, least, 16), (SCATTERED, {"max_concurrency": 1}, 1, 1), (ZONES, small, 1, 16)):
             server.requests.clear()
-            server.most = server.sent = 0
+            server.most = server.sent = server.crowded = 0
+            server.crowd = least
             found = zonal_stats(zones, spec(server, name, **http), STATS)
             pd.testing.assert_frame_equal(found, zonal_stats(zones, str(folder / "dem.tif"), STATS), check_exact=True)
             assert least <= server.most <= most
@@ -210,12 +226,7 @@ def test_few_requests_for_one_zone(name, most, folder):
 
 @pytest.mark.parametrize("name", RASTERS)
 def test_a_part_that_is_refused_ends_a_query(name, folder):
-    def has_pixels(request):
-        # A chunk of a Zarr array is a file. The others have everything else at the beginning.
-        part = re.fullmatch(r"bytes=(\d+)-\d+", request.headers.get("Range", ""))
-        return "/c/" in request.path if name.endswith(".zarr") else part and int(part[1]) > 24_000
-
-    with Server(folder, lambda request: "forbidden" if has_pixels(request) else None) as server:
+    with Server(folder, lambda request: "forbidden" if asks_for_pixels(request) else None) as server:
         server.delay = 0.05
         with pytest.raises(EngineError, match="HTTP 403"):
             zonal_stats(SCATTERED, spec(server, name), STATS)
