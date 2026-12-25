@@ -1578,9 +1578,8 @@ def _write_output_file(result, path: Path):
         path.write_text(json.dumps(result), encoding="utf-8")
         return path
     if suffix in (".parquet", ".pq"):
-        pa = _need("pyarrow", f"output={str(path)!r}")
         pq = _need("pyarrow.parquet", f"output={str(path)!r}")
-        with pa.OSFile(str(path), "wb") as file:
+        with open(path, "wb") as file:
             pq.write_table(result, file)
         return path
     if suffix == ".geoparquet":

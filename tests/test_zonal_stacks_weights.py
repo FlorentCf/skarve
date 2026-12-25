@@ -413,16 +413,17 @@ def test_geojson_and_direct_file_outputs(fixtures, tmp_path):
 
     pq_out = tmp_path / "out.parquet"
     zonal_stats(z, fixtures["val_tif"], ["count", "mean"], include=["name"], output=pq_out)
-    # Not by its name: with the Arrow library of Homebrew's GDAL in the same process, pyarrow cannot open files by name.
-    with pq_out.open("rb") as file:
-        df_pq = pd.read_parquet(file)
+    # Open as binary stream: with GDAL from Homebrew on macOS, passing a path triggers pyarrow's
+    # filesystem URI registry alongside GDAL's own libarrow.
+    with open(pq_out, "rb") as fh:
+        df_pq = pd.read_parquet(fh)
     assert list(df_pq.columns) == ["name", "count", "mean"]
     np.testing.assert_allclose(df_pq["mean"], ref["mean"], rtol=1e-12, equal_nan=True)
 
     gpq_out = tmp_path / "out.geoparquet"
     zonal_stats(z, fixtures["val_tif"], ["count", "mean"], include=["name"], output=gpq_out)
-    with gpq_out.open("rb") as file:
-        gdf_gpq = gpd.read_parquet(file)
+    with open(gpq_out, "rb") as fh:
+        gdf_gpq = gpd.read_parquet(fh)
     assert "geometry" in gdf_gpq.columns
     np.testing.assert_allclose(gdf_gpq["mean"], ref["mean"], rtol=1e-12, equal_nan=True)
 
