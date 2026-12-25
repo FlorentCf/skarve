@@ -368,3 +368,117 @@ fn values_that_floats_cannot_square_are_not_added_up_in_blocks() {
         }
     }
 }
+
+#[test]
+fn sliver_boundary_cancellation_never_produces_nan_zero_or_inaccurate_moments() {
+    let cases: &[(&[f64], &[f64])] = &[
+        // 3-cell negative-M2 counterexample (previously returned Ok(Some(NaN)) on stddev).
+        (&[0.1, 0.1, 0.1_f64.next_up()], &[0.7, 0.7, 1e-16]),
+        // 3-cell silent-zero counterexample (previously returned variance = 0, stddev = 0).
+        (&[0.1, 0.1, 1.1], &[0.7, 0.7, 1e-50]),
+        // 4-cell 34x-error counterexample (previously returned 3.42e-49 vs 1e-50).
+        (&[0.3, 0.3, 0.3, 1.3], &[0.3, 0.3, 0.3, 1e-50]),
+    ];
+    for &(values, areas) in cases {
+        let mut expected = ExactMoments::default();
+        for (&v, &a) in values.iter().zip(areas) {
+            expected
+                .merge(&ExactMoments {
+                    weight: rational(a),
+                    mean: rational(v),
+                    m2: BigRational::zero(),
+                })
+                .unwrap();
+        }
+        let exp_var = expected.variance().unwrap().unwrap();
+        let exp_std = expected.stddev().unwrap().unwrap();
+
+        // As initial block (`self.scale == 0.`).
+        let mut m = Moments::default();
+        m.add_block(values, areas).unwrap();
+        let got_var = m.variance().unwrap().unwrap();
+        let got_std = m.stddev().unwrap().unwrap();
+        assert!(got_var.is_finite() && got_var > 0.);
+        assert!(got_std.is_finite() && got_std > 0.);
+        assert!(((got_var / exp_var) - 1.).abs() < 1e-12);
+        assert!(((got_std / exp_std) - 1.).abs() < 1e-12);
+
+        // Merged into a non-empty accumulator (`self.scale > 0.`).
+        let mut m2 = Moments::default();
+        m2.sample(values[0], 1.0).unwrap();
+        m2.add_block(values, areas).unwrap();
+        let mut exp2 = ExactMoments {
+            weight: rational(1.0),
+            mean: rational(values[0]),
+            m2: BigRational::zero(),
+        };
+        exp2.merge(&expected).unwrap();
+        let got_std2 = m2.stddev().unwrap().unwrap();
+        let exp_std2 = exp2.stddev().unwrap().unwrap();
+        assert!(got_std2.is_finite() && got_std2 > 0.);
+        assert!(((got_std2 / exp_std2) - 1.).abs() < 1e-12);
+    }
+
+    // Also test a wide (>= 48 elements) SIMD block with sliver boundary weight.
+    let mut wide_vals = vec![448.318_862_160_652_15_f64; 63];
+    wide_vals.push(448.318_862_160_652_15_f64.next_up());
+    let mut wide_areas = vec![0.37_f64; 63];
+    wide_areas.push(4.3e-15);
+    let mut wm = Moments::default();
+    wm.add_block(&wide_vals, &wide_areas).unwrap();
+    let wstd = wm.stddev().unwrap().unwrap();
+    assert!(wstd.is_finite() && wstd > 0.);
+}
+
+#[test]
+fn sparse_whole_reserve_shrinks_capacity_and_respects_explicit_limit() {
+    // 12 sparse tiles, each reserving 1M slots but pushing only 5,000 valid pixels.
+    let mut whole = Whole::default();
+    let chunk = vec![1.5_f64; 5_000];
+    for _ in 0..12 {
+        whole.reserve(whole::MOST_ROOM).unwrap();
+        whole.push(&chunk).unwrap();
+    }
+    assert_eq!(whole.len(), 60_000);
+    // Shrinking under-filled parts prevents retaining 12 * MOST_ROOM (~96 MiB) for 60k values.
+    assert!(
+        whole.capacity() < 2 * whole::MOST_ROOM,
+        "retained capacity {} was not shrunk",
+        whole.capacity()
+    );
+
+    // Explicit `quantile_max_samples` bounds `reserve_whole`.
+    let recipe = Recipe::new(&Options {
+        statistics: Some(vec!["median".to_string()]),
+        quantile_max_samples: Some(64),
+        ..Options::default()
+    });
+    let mut reducers = Reducers::new(&recipe);
+    reducers.reserve_whole(whole::MOST_ROOM).unwrap();
+    assert!(
+        reducers.whole.capacity() <= 64,
+        "reserve_whole ignored quantile_max_samples: capacity={}",
+        reducers.whole.capacity()
+    );
+}
+
+#[test]
+fn rounding_lower_bounds_stay_finite_on_overflow_and_make_room_compacts_stale_limit() {
+    assert_eq!(crate::rounding::add_lo(f64::MAX, f64::MAX), f64::MAX);
+    assert!(crate::rounding::add_hi(f64::MAX, f64::MAX).is_infinite());
+    assert_eq!(crate::rounding::mul_lo(1e200, 1e200), f64::MAX);
+    assert!(crate::rounding::mul_hi(1e200, 1e200).is_infinite());
+
+    // Simulate stale `combine_at` when `samples` grows independently via boundary samples.
+    let recipe = Recipe::new(&Options {
+        statistics: Some(vec!["median".to_string()]),
+        ..Options::default()
+    });
+    let mut r = Reducers::new(&recipe);
+    r.whole.push(&vec![7.0; 1024]).unwrap();
+    r.combine_at = AUTO_MAX_DISTINCT_SAMPLES;
+    // Requesting `more` that exceeds `has_room` must compact `whole` (1024 -> 1) instead of failing.
+    r.make_room(AUTO_MAX_DISTINCT_SAMPLES - 10).unwrap();
+    assert_eq!(r.whole.len(), 0);
+    assert_eq!(r.samples.len(), 1);
+}

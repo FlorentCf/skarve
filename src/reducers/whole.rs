@@ -26,6 +26,15 @@ impl Whole {
         self.count
     }
 
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.parts
+            .iter()
+            .map(Vec::capacity)
+            .sum::<usize>()
+            .saturating_add(self.last.capacity())
+    }
+
     fn parts(&self) -> impl Iterator<Item = &[f64]> {
         let parts = self.parts.iter().chain([&self.last]);
         parts.map(|part| &part[..])
@@ -47,6 +56,9 @@ impl Whole {
         if self.last.len() < MANY {
             self.last.try_reserve(more)?;
             return Ok(());
+        }
+        if self.last.len().saturating_mul(2) < self.last.capacity() {
+            self.last.shrink_to_fit();
         }
         let mut next = Vec::new();
         next.try_reserve_exact(more.max(self.count.min(MOST_ROOM)))?;
@@ -265,7 +277,12 @@ fn count_integers(whole: &Whole) -> Option<(f64, Vec<u32>)> {
             return None;
         }
     }
-    let mut counts = vec![0; (max - min) as usize + 1];
+    let len = (max - min) as usize + 1;
+    let mut counts = Vec::new();
+    if counts.try_reserve_exact(len).is_err() {
+        return None;
+    }
+    counts.resize(len, 0);
     let first = min as i32;
     for &value in whole.parts().flatten() {
         counts[(value as i32 - first) as usize] += 1;

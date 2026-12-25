@@ -400,6 +400,10 @@ impl Moments {
             return Ok(());
         }
         if self.scale == 0. {
+            ensure!(
+                rhs.m2.value().is_finite() && rhs.m2.value() >= 0.,
+                "invalid central moment state"
+            );
             *self = rhs.clone();
             return Ok(());
         }
@@ -469,7 +473,7 @@ impl Moments {
             return Ok(Some(0.));
         }
         let variance = self.m2.value() / self.weight.value();
-        if variance.is_normal() {
+        if variance > 0. && variance.is_normal() {
             return Ok(Some(variance.sqrt()));
         }
         self.as_exact()?.stddev()
@@ -983,7 +987,7 @@ impl Reducers {
     /// Prepare for so many more values of whole pixels.
     fn make_room(&mut self, more: usize) -> Result<()> {
         if self.recipe.options.quantile_max_samples.is_none() {
-            if self.whole.len() + more > self.combine_at {
+            if !self.has_room(more) || self.whole.len().saturating_add(more) > self.combine_at {
                 self.combine_whole(more)?;
             }
             self.check_room(more)?;
@@ -1047,7 +1051,16 @@ impl Reducers {
     /// Prepare for up to so many whole pixels without weights.
     pub(crate) fn reserve_whole(&mut self, count: usize) -> Result<()> {
         if self.recipe.quantiles {
-            self.whole.reserve(count.min(whole::MOST_ROOM))?;
+            let cap = self
+                .recipe
+                .options
+                .quantile_max_samples
+                .map_or(whole::MOST_ROOM, |limit| {
+                    limit
+                        .saturating_sub(self.explicit_sample_count)
+                        .min(whole::MOST_ROOM)
+                });
+            self.whole.reserve(count.min(cap))?;
         }
         Ok(())
     }
@@ -1245,21 +1258,50 @@ impl Reducers {
                     "exact quantile sample budget exceeded on merge"
                 );
                 self.explicit_sample_count = total;
+                self.samples.try_reserve(rhs.samples.len())?;
+                self.samples.append(&mut rhs.samples);
+                self.whole.append(rhs.whole)?;
             } else {
-                let combined = self.samples.len().saturating_add(rhs.samples.len());
-                if combined >= self.compact_at.min(AUTO_MAX_DISTINCT_SAMPLES) {
+                let combined_samples = self.samples.len().saturating_add(rhs.samples.len());
+                if combined_samples >= self.compact_at.min(AUTO_MAX_DISTINCT_SAMPLES) {
                     self.compact_unweighted_samples();
                     rhs.compact_unweighted_samples();
                 }
-                if !self.has_room(rhs.samples.len()) {
-                    self.combine_whole(rhs.samples.len())?;
+                let needed = rhs.samples.len().saturating_add(rhs.whole.len());
+                if self.has_room(needed) {
+                    self.samples.try_reserve(rhs.samples.len())?;
+                    self.samples.append(&mut rhs.samples);
+                    self.make_room(rhs.whole.len())?;
+                    self.whole.append(rhs.whole)?;
+                } else {
+                    // Compact both sides so overlapping values across workers merge identically
+                    // regardless of thread count or partition boundaries.
+                    self.count_whole()?;
+                    self.compact_unweighted_samples();
+                    rhs.count_whole()?;
+                    rhs.compact_unweighted_samples();
+                    if self.has_room(rhs.samples.len()) {
+                        self.samples.try_reserve(rhs.samples.len())?;
+                        self.samples.append(&mut rhs.samples);
+                    } else {
+                        const MERGE_BATCH: usize = 524_288;
+                        let mut incoming = rhs.samples.into_iter();
+                        loop {
+                            let take = incoming.len().min(MERGE_BATCH);
+                            if take == 0 {
+                                break;
+                            }
+                            self.samples.try_reserve(take)?;
+                            self.samples.extend(incoming.by_ref().take(take));
+                            self.compact_unweighted_samples();
+                            self.check_room(0)?;
+                        }
+                    }
+                    self.combine_at = AUTO_COMPACT_SAMPLES
+                        .max(2 * self.samples.len())
+                        .min(AUTO_MAX_DISTINCT_SAMPLES.saturating_sub(self.samples.len()));
                 }
-                self.check_room(rhs.samples.len())?;
             }
-            self.samples.try_reserve(rhs.samples.len())?;
-            self.samples.append(&mut rhs.samples);
-            self.make_room(rhs.whole.len())?;
-            self.whole.append(rhs.whole)?;
         }
         Ok(())
     }

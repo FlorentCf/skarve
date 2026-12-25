@@ -2105,11 +2105,13 @@ fn pass_on_spans(
     };
     reducers.reserve_whole(spans.iter().map(|s| s.end - s.start).sum())?;
     let mut last_row = usize::MAX;
+    let mut blocks_in_row = 0usize;
     let read = |row: usize, start: usize, out: &mut [f64]| {
-        if row != last_row {
+        if row != last_row || (blocks_in_row & 3) == 0 {
             check_cancel(cancel)?;
             last_row = row;
         }
+        blocks_in_row += 1;
         read_row(view, row + row_offset, start + col_offset, out);
         Ok(())
     };

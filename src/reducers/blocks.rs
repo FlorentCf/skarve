@@ -144,10 +144,27 @@ fn add_groups<const LANES: usize>(values: &[f64], areas: &[f64]) -> Option<Block
     // `near` is not exactly the mean.
     let shift = distances.sum.all()[0] / area[0];
     let [squares, short] = distances.squares.all();
+    let correction = shift * shift * area[0];
+    // If the shift correction cancels a substantial fraction of `squares`, single-f64 rounding
+    // in `shift`/`correction` can corrupt M2, erase true variance, or turn M2 negative (e.g. mixed
+    // sliver boundary areas). Require `correction <= 0.25 * squares` so relative error stays O(u).
+    if !(squares.is_finite()
+        && correction.is_finite()
+        && squares > 0.
+        && !squares.is_subnormal()
+        && correction <= squares * 0.25)
+    {
+        return None;
+    }
+    let (m2_hi, m2_lo) = two_sum(squares, -correction);
+    let m2 = two_sum(m2_hi, m2_lo + short);
+    if !(m2.0.is_finite() && m2.0 > 0. && !m2.0.is_subnormal()) {
+        return None;
+    }
     Some(Block {
         area,
         mean: two_sum(near, shift).into(),
-        squares: two_sum(squares, short - shift * shift * area[0]).into(),
+        squares: m2.into(),
     })
 }
 

@@ -31,6 +31,13 @@ fn next_down(x: f64) -> f64 {
 #[inline]
 pub(crate) fn add_lo(a: f64, b: f64) -> f64 {
     let (s, err) = two_sum(a, b);
+    if !s.is_finite() {
+        return if s.is_infinite() && s.is_sign_positive() && a.is_finite() && b.is_finite() {
+            f64::MAX
+        } else {
+            s
+        };
+    }
     if err < 0. { next_down(s) } else { s }
 }
 
@@ -46,7 +53,11 @@ pub(crate) fn add_hi(a: f64, b: f64) -> f64 {
 pub(crate) fn mul_lo(a: f64, b: f64) -> f64 {
     let p = a * b;
     if !p.is_finite() {
-        return p;
+        return if p.is_infinite() && p.is_sign_positive() && a.is_finite() && b.is_finite() {
+            f64::MAX
+        } else {
+            p
+        };
     }
     if p < 1e-290 {
         return next_down(p);
