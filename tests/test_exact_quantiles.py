@@ -6,7 +6,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from skarve import Skarve
+from skarve import EngineError, Skarve
 
 TRANSFORM = (0.0, 1.0, 0.0, 0.0, 0.0, -1.0)
 
@@ -45,6 +45,44 @@ def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget()
     with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", copy=True) as source:
         got = quantiles(source, rectangle(edge, edge), [0.5, 0.99])
     assert got == [inverted_cdf(values, [0.5, 0.99])]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_large_quantiles_check_borrowed_pixels_and_masks(batch):
+    # Both paths have to visit the tiles more than once. Batch windows start
+    # partway into a physical tile and some have a small zone as well.
+    edge = 1536
+    crs = "EPSG:3857"
+    values = np.random.default_rng(42).standard_normal((edge, edge), dtype=np.float32)
+    mask = np.ones_like(values, dtype=np.uint8)
+    mask[::11, ::3] = 0
+    sizes = [edge, 193] if batch else [edge]
+    zones = [rectangle(size, size) for size in sizes]
+    ps = [0.5, 0.75, 0.77]
+    expected = [inverted_cdf(values[:n, :n][mask[:n, :n] != 0], ps) for n in sizes]
+
+    def measure():
+        if not batch:
+            return quantiles(source, zones[0], ps)
+        job = {
+            "zones": [dict(id=str(n), version="1", geometry=g) for n, g in zip(sizes, zones)],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": crs,
+            "tile_edge": 128,
+            "options": {"statistics": ["quantiles"], "quantiles": ps},
+        }
+        return [r["bands"][0]["quantiles"]["values"] for page in sk.cleave(job) for r in page["rows"]]
+
+    with Skarve() as sk, sk.infuse_array(values, TRANSFORM, crs, mask=mask, copy=False) as source:
+        assert measure() == expected
+        if batch:
+            mask[1, 1] = 0
+        else:
+            values[1, 1] += 1
+        with pytest.raises(EngineError, match="changed since registration"):
+            measure()
+        with pytest.raises(EngineError, match="quarantined"):
+            measure()
 
 
 @pytest.mark.parametrize("threads", ["1", "3"])

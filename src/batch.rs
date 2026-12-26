@@ -3355,6 +3355,28 @@ impl WindowSource for BorrowedSource<'_> {
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
         self.0.native_tile_grid()
     }
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        self.0.scan_tile_grid()
+    }
+    fn begin_scan(&self) {
+        self.0.begin_scan();
+    }
+    fn end_scan(&self) {
+        self.0.end_scan();
+    }
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: crate::source::Wanted<'_>,
+        nodata: &[f64],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .scan_native_tile(tile_y, tile_x, wanted, nodata, max_bytes, cancel, visitor)
+    }
     fn reduce_native_tiles(
         &self,
         tasks: &[crate::source::NativeTileTask],

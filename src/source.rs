@@ -656,6 +656,51 @@ pub trait WindowSource {
     }
 }
 
+/// A scan within a query that verifies the source before and after the reads.
+/// Always end the scan, including on cancellation or a failed read.
+pub(crate) struct Scan<'a> {
+    pub(crate) source: &'a dyn WindowSource,
+}
+
+impl<'a> Scan<'a> {
+    pub(crate) fn new(source: &'a dyn WindowSource) -> Self {
+        source.begin_scan();
+        Self { source }
+    }
+
+    /// Visit a physical tile in a verified query. In particular a borrowed array
+    /// need not be hashed twice per tile. A reader that splits a physical tile
+    /// into smaller scan tiles must still get the physical coordinates here.
+    pub(crate) fn visit_physical(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        if self.source.scan_tile_grid() != self.source.native_tile_grid() {
+            return self.source.visit_native_tile(
+                tile_y,
+                tile_x,
+                wanted.bands,
+                max_bytes,
+                cancel,
+                visitor,
+            );
+        }
+        self.source
+            .scan_native_tile(tile_y, tile_x, wanted, &[], max_bytes, cancel, visitor)
+    }
+}
+
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        self.source.end_scan();
+    }
+}
+
 /// One physical-tile coverage selection aligned to `WindowSource::native_tile_grid()`.
 pub struct NativeTileTask {
     pub tile_y: usize,
