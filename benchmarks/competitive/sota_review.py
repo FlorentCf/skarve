@@ -98,7 +98,7 @@ def table(p, measured, init, checks, ncpu):
     return "\n".join(lines)
 
 
-def report(folder, expected, shard):
+def report(folder, expected, shard, page=0, source=None):
     info = read_json(folder/"host_info.json")
     must(info["skarve_git_sha"]==expected and info["intensity"]=="rigorous"
          and info["shard_index"]==shard and info["shard_count"]==4,"Wrong artifact or engine")
@@ -109,7 +109,7 @@ def report(folder, expected, shard):
     init = audit_order(plan,rows(folder/"warmups.jsonl"),True)
     must(all(stable_seed(p["bench_id"],-5)%4==shard for p in plan),"Invalid shard")
     lines = [f"Engine {expected} • shard {shard} • {info['host']['cpu_model']} • CPUs {info['host']['affinity']}",
-             "All scheduled trial and warm-up slots and randomization orders verified.",
+             f"All scheduled trial and warm-up slots and randomization orders verified. Run {source}, {len(plan)} workloads.",
              f"Dependencies {info['competitor_versions']} • linked GDAL {info['skarve_linked_gdal']}"]
     for filename in ("raw_results.jsonl","warmups.jsonl","plan.json","correctness.json","skv_preparation.json"):
         lines.append(filename+" SHA-256 "+sha(folder/filename))
@@ -117,13 +117,15 @@ def report(folder, expected, shard):
     for key,v in read_json(folder/"skv_preparation.json")["artifacts"].items():
         lines.append(key+" | "+" | ".join(str(v[k]) for k in (
             "compile_wall_ms","verify_wall_ms","skv_bytes","original_bytes","peak_rss_mib","verified_ok")))
-    notice("Belgian inputs and build costs", "\n".join(lines))
-    # GitHub keeps ten notices per step. A shard has at most 18 workloads.
-    width = max(2,(len(plan)+8)//9)
-    for i in range(0,len(plan),width):
-        part = plan[i:i+width]
-        details = "\n\n".join(table(p,measured,init,checks,ncpu) for p in part)
-        notice("Paired trials · "+", ".join(p["bench_id"] for p in part),details)
+    if page == 0:
+        notice("Belgian inputs and build costs", "\n".join(lines))
+    # One readable results table per workload. The public annotations endpoint
+    # truncates a message at 4 KiB and a step can emit at most ten notices.
+    must(len(plan) <= 18, "More review pages required")
+    for p in plan[9*page:9*(page+1)]:
+        details = table(p,measured,init,checks,ncpu)
+        must(len(details.encode()) < 4_090, f"Results table too long for {p['bench_id']}")
+        notice(f"Paired trials · {p['bench_id']} · {len(p['engines'])} configurations",details)
 
 
 if __name__=="__main__":
@@ -131,5 +133,7 @@ if __name__=="__main__":
     parser.add_argument("folder",type=Path)
     parser.add_argument("--expected-engine",required=True)
     parser.add_argument("--shard",type=int,required=True)
+    parser.add_argument("--page",type=int,choices=[0,1],default=0)
+    parser.add_argument("--source",type=int,required=True)
     args = parser.parse_args()
-    report(args.folder,args.expected_engine,args.shard)
+    report(args.folder,args.expected_engine,args.shard,args.page,args.source)

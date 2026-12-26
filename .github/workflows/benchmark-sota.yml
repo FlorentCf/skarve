@@ -65,7 +65,9 @@ jobs:
           run-id: ${{ inputs.source_run }}
           digest-mismatch: error
       - name: Audit the plan, warm-ups, gates, order and measured calls
-        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD"
+        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 0
+      - name: Display additional workloads from this shard
+        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 1
 
   historical-review:
     if: inputs.intensity == 'review' && github.repository == 'FlorentCf/skarve' && github.event.repository.private == false

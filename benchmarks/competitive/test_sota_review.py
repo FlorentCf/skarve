@@ -3,6 +3,7 @@ import random
 import unittest
 
 from sota_review import ENGINE_META, audit_order, line_for, stable_seed
+import belgium
 
 
 class Review(unittest.TestCase):
@@ -44,6 +45,18 @@ class Review(unittest.TestCase):
             altered[0][col]=val
             self.assertRaises(ValueError,audit_order,[self.p],altered)
         self.assertRaises(ValueError,audit_order,[self.p],[],True)
+
+    def test_require_every_clock_value(self):
+        group = [r for r in self.rows if r["engine"]=="skarve-native"]
+        row = line_for("skarve-native",group,self.checks,[],4)
+        case = dict(profile="sum_only",zones=1)
+        header, times = belgium.summarize(row,case,"unit",4,"compute")
+        self.assertEqual(len(times),13)
+        self.assertEqual((header["ms"],header["client_ms"]),(1,10))
+        with self.assertRaisesRegex(ValueError,"truncated"):
+            belgium.summarize(row.rsplit(" ",1)[0],case,"unit",4,"compute")
+        with self.assertRaisesRegex(ValueError,"incomplete"):
+            belgium.summarize(row.rsplit(" ",1)[0]+" -",case,"unit",4,"compute")
 
 
 if __name__=="__main__":
