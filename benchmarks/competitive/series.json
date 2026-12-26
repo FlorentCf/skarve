@@ -271,5 +271,20 @@
     "steps": [
       "million.py --work $work/many --skv $work/million-$rev.skv --reference $work/scale-ref --bindings $engine/bindings/python --output $work/raw/million-$rev --logs $work/errors/million-$rev --meter $work/meter600 --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --library $library --sha $sha"
     ]
+  },
+  "spark-center": {
+    "label": "Local Spark and Raptor · center",
+    "driver": "83ed2ec22394a3155a6ff6f04d1dbf83d7c26b07",
+    "steps": [
+      "retile.py --work $work/frozen --cog $work/flat --cpus 4 --pixels-only --output $work/raw/build-flat",
+      "discrete.py --work $work/frozen --reference $work/discrete --output $work/raw/spark-center --logs $work/errors/spark-center --jvm $work/spark --geoarrow $work/geoarrow --cpus 4 --rule center --flat $work/flat --build $work/raw/build-flat --cases hex boxes --engines rasterio sedonadb sedona-spark raptor raptor-flat sedonadb-flat rasterio-flat"
+    ]
+  },
+  "spark-touch": {
+    "label": "Local Spark · all touched",
+    "driver": "83ed2ec22394a3155a6ff6f04d1dbf83d7c26b07",
+    "steps": [
+      "discrete.py --work $work/frozen --reference $work/discrete --output $work/raw/spark-touch --logs $work/errors/spark-touch --jvm $work/spark --geoarrow $work/geoarrow --cpus 4 --rule touch --cases hex boxes --engines rasterio sedonadb sedona-spark"
+    ]
   }
 }
