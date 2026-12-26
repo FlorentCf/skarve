@@ -19,7 +19,10 @@ def fields(name):
 
 
 def finite_number(x):
-    return not isinstance(x, bool) and isinstance(x, Real) and math.isfinite(x)
+    try:
+        return not isinstance(x, bool) and isinstance(x, Real) and math.isfinite(x)
+    except OverflowError:
+        return False
 
 
 class Check:

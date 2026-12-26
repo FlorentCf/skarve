@@ -1,0 +1,256 @@
+"""Rebuild one series at a time from the plan and all trial slots, including exclusions."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import gzip
+import json
+import math
+from pathlib import Path
+import random
+from statistics import median
+
+from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
+from inference import PLAN, STAGES, bounds, crossover, paired, triggered
+from run import ALL, sha
+
+
+def read_json(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def rows(path):
+    path = Path(path)
+    if path.exists():
+        stream = path.open("rb")
+    else:
+        stream = gzip.open(str(path)+".gz", "rb")
+    with stream:
+        for i, line in enumerate(stream, 1):
+            try:
+                yield json.loads(line)
+            except ValueError as exc:
+                raise ValueError(f"{path.name} line {i} is not a JSON record") from exc
+
+
+def must(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def validate(metadata):
+    if metadata.get("scripts",{}).get("worker.py") == "37d2b0a4fc0b65b82ef8befbb8866f528ddb22e587792e63fef8b7e53f005807":
+        raise ValueError("Quarantined pilot cannot be used for inference")
+    must(metadata["holdout"] == sha(ROOT/"holdout.json"), "Different holdout")
+    must(metadata["registration"] == sha(ROOT/"registration.json"), "Different protocol")
+    for key in ("engines","cpus","cases"):
+        values = metadata[key]
+        must(values and len(set(values)) == len(values), f"Invalid {key} plan")
+    must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
+    stage = metadata["stage"]
+    if stage in STAGES:
+        must(metadata["engines"] == ALL, "Different primary roster or randomization input")
+        must(metadata["boundary"] == PLAN["boundary"] and metadata["cache_mib"] == 128
+             and not metadata.get("reuse_index"), "Non-primary timing boundary")
+        must(set(metadata["cases"]) <= set(PLAN["workloads"]), "Different primary workloads")
+        must(set(metadata["cpus"]) <= set(PLAN["cpu_budgets"]), "Different CPU budget")
+        count = PLAN["repetitions"] if stage == "primary" else PLAN["extra_pairs"]
+        if stage == "confirmation":
+            must(metadata["cpus"] == [4] and set(metadata["cases"]) <= {"three","thirty","retail"},
+                 "Confirmation scope")
+    else:
+        must(stage == "secondary", "Diagnostic or pilot runs cannot be used for inference")
+        count = REG["secondary"]["repetitions"]
+    must(metadata["pairs"] == count, "Changed sample size")
+
+
+def expected_order(meta, name, cpus, rep):
+    seed = f"{REG['seed']}/{name}/{meta['boundary']}/{cpus}/{meta['stage']}"
+    engines = list(meta["engines"])
+    random.Random(f"{seed}/{rep}").shuffle(engines)
+    return engines
+
+
+def percentile(values, p):
+    return sorted(values)[math.ceil(len(values)*p) - 1] if values else None
+
+
+def summarize(series, meta, name, cpus, engine, trials):
+    """A missing warm-up, last round or whole worker must never disappear."""
+    n = meta["pairs"]
+    identity = dict(series=series, case=name, cpus=cpus, engine=engine,
+                    stage=meta["stage"], boundary=meta["boundary"], planned=n,
+                    index=engine == "skarve-skv", raster=CASES[name]["raster"])
+    valid, problems, counts = {}, [], Counter()
+    seen = set()
+    for r in trials:
+        i = r["rep"]
+        must(type(i) is int and 0 <= i <= n, "Unexpected repetition index")
+        must(r["stage"] == meta["stage"] and r["boundary"] == meta["boundary"]
+             and r["planned"] == n, "Mixed series")
+        expected = expected_order(meta, name, cpus, i).index(engine)
+        if i in seen or r["order"] != expected:
+            problems.append(("invalid plan", f"Round {i} duplicate or wrong order"))
+        seen.add(i)
+        status = r["status"]
+        if i:
+            counts[status] += 1
+        check = r.get("check", {})
+        if status != "ok" or r.get("ok") is not True:
+            reason = r.get("error") or check.get("reason") or check.get("first") or "No result"
+            problems.append((status if status != "ok" else "failed", f"Round {i} · {reason}"))
+            continue
+        if not (check.get("valid") is True and check.get("mismatches") == 0
+                and check.get("null_mismatches") == 0 and check.get("answer_sha256")
+                and check["slots"] == CASES[name]["count"] * len(fields(name))
+                and finite_number(check["max_scaled"]) and 0 <= check["max_scaled"] <= 1e-5):
+            problems.append(("invalid", f"Round {i} invalid numerical evidence"))
+            continue
+        if meta["boundary"] == "warm-files" and r.get("open_inputs_after") != 0:
+            problems.append(("invalid", f"Round {i} missing release proof or open inputs"))
+            continue
+        if (not all(finite_number(r.get(k)) and r[k] > 0 for k in ("ms","client_ms","time_ms"))
+                or r["time_ms"] != r["client_ms" if meta["boundary"] == "cold" else "ms"]):
+            problems.append(("invalid", f"Round {i} incorrect clock"))
+            continue
+        if i:
+            valid[i] = r
+    if missing := sorted(set(range(n+1)) - seen):
+        problems.append(("missing", f"Missing rounds {missing}"))
+    status, reason = problems[0] if problems else ("ok", None)
+    if status == "failed" and "unsupported" in str(reason).lower():
+        status = "unsupported"
+    summary = dict(**identity, status=status, reason=reason, recorded=len(trials), completed=len(valid),
+                   failed=n-len(valid), counts=dict(counts), eligible=not problems)
+    if not valid:
+        return summary, {}
+    times = {i:r["time_ms"] for i, r in valid.items()}
+
+    def metric(key, reducer=median):
+        values = [r.get(key) for r in valid.values()]
+        return reducer(values) if all(finite_number(x) and x >= 0 for x in values) else None
+
+    answers = [r["check"] for r in valid.values()]
+    summary.update(ms=metric("time_ms"), compute_ms=metric("ms"), client_ms=metric("client_ms"),
+                   median_interval=bounds(list(times.values())) if not problems else None,
+                   p95_ms=metric("time_ms", lambda a:percentile(a, .95)),
+                   cpu_ms=metric("cpu_ms"), rss_mib=metric("rss_mib",max), median_rss_mib=metric("rss_mib"),
+                   logical_read=metric("logical_read"), physical_read=metric("physical_read"),
+                   open_inputs=metric("open_inputs_after",max), requests=metric("http_requests"),
+                   transferred=metric("http_bytes"), max_scaled=max(c["max_scaled"] for c in answers),
+                   max_abs=max(c["max_abs"] for c in answers),
+                   tighter=max(c["tighter"] for c in answers), slots=answers[0]["slots"],
+                   answer_count=len({c["answer_sha256"] for c in answers}),
+                   throughput=CASES[name]["count"]*1000/median(times.values()))
+    if meta["boundary"] == "persistent":
+        seq = [r.get("query_ms") for r in valid.values()]
+        if any(not isinstance(a,list) or len(a) != CASES[name]["count"] or
+               not all(finite_number(t) and t >= 0 for t in a) for a in seq):
+            summary.update(status="invalid", eligible=False, reason="Missing individual query times")
+        else:
+            summary.update(first_ms=median(a[0] for a in seq),
+                           next_ms=median(median(a[1:]) for a in seq),
+                           query_p95_ms=median(percentile(a, .95) for a in seq))
+    return summary, times if summary["eligible"] else {}
+
+
+def contrast(left, right, stage):
+    a, ta = left
+    b, tb = right
+    result = dict(series=a["series"], case=a["case"], cpus=a["cpus"], stage=stage, boundary=a["boundary"],
+                  target=a["engine"], rival=b["engine"])
+    if not ta or not tb:
+        reason = " · ".join(f"{r['engine']} {r['status']}" for r in (a,b) if not r["eligible"])
+        return dict(**result, n=0, verdict="excluded", reason=reason)
+    return dict(**result, **paired(ta, tb, stage, a["planned"]))
+
+
+def verified_builds(folder, meta):
+    if folder is None:
+        return {}
+    info = read_json(folder/"host.json")
+    for key in ("commit", "library_sha256","holdout","cpu_ids"):
+        must(meta[key] == info[key], f"Build and timing series have different {key}")
+    by_key = defaultdict(list)
+    for record in rows(folder/"builds.jsonl"):
+        by_key[record["cpus"],record["raster"]].append(record)
+    builds = {}
+    for key, group in by_key.items():
+        cpus, raster = key
+        path = f"{cpus}/{raster}.skv"
+        if path not in meta["indexes"]:
+            continue
+        if (any(r["status"] != "ok" for r in group) or
+                sorted(r["rep"] for r in group) != list(range(1, REG["secondary"]["compile_reps"]+1))):
+            continue
+        retained = max(group,key=lambda r:r["rep"])
+        must(retained["sha256"] == meta["indexes"][path], f"Index digest mismatch {path}")
+        builds[key] = dict(costs=[r["ms"] for r in group], bytes=retained["bytes"],
+                           original=MANIFEST["rasters"][raster]["bytes"])
+    return builds
+
+
+def analyze(folder, build=None, complete_only=False):
+    meta = read_json(folder / "host.json")
+    validate(meta)
+    builds = verified_builds(build, meta)
+    by_engine = defaultdict(list)
+    for r in rows(folder/"trials.jsonl"):
+        name, cpus, engine = r["workload"],r["cpus"],r["engine"]
+        must(name in meta["cases"] and cpus in meta["cpus"] and engine in meta["engines"],
+             "Result was not scheduled on this host")
+        by_engine[name,cpus,engine].append(r)
+    summaries, contrasts, costs, triggers = [], [], [], set()
+    stage = meta["stage"]
+    for name in meta["cases"]:
+        for cpu in meta["cpus"]:
+            if complete_only and any(len(by_engine[name,cpu,k]) < meta["pairs"]+1 for k in meta["engines"]):
+                continue
+            group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
+            summaries.extend(r for r,_ in group.values())
+            targets = [k for k in PLAN["targets"] if k in group]
+            competitors = [k for k in meta["engines"] if k not in targets]
+            for target in targets:
+                rivals = list(competitors)
+                if target == "skarve-skv" and "skarve" in group:
+                    rivals.append("skarve")
+                for rival in rivals:
+                    item = contrast(group[target], group[rival], stage)
+                    contrasts.append(item)
+                    if triggered(item):
+                        triggers.add(name)
+            indexed = group.get("skarve-skv")
+            raster = CASES[name]["raster"]
+            b = builds.get((cpu,raster))
+            if b and indexed and indexed[1] and meta["boundary"] not in ("default", "http"):
+                eligible = [r for r in competitors if group[r][1]]
+                fastest = min(eligible, key=lambda k:group[k][0]["ms"]) if eligible else None
+                for other in ("skarve", fastest):
+                    direct = group.get(other)
+                    if direct and direct[1]:
+                        costs.append(dict(series=folder.name, case=name, cpus=cpu, stage=stage,
+                                          boundary=meta["boundary"], alternative=other,
+                                          bytes=b["bytes"], original=b["original"],
+                                          **crossover(b["costs"], indexed[1], direct[1])))
+    return dict(name=folder.name, commit=meta["commit"], cells=summaries, pairs=contrasts, costs=costs,
+                confirmation=sorted(triggers))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--build", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
+    args = parser.parse_args()
+    report = analyze(args.folder, args.build, args.complete_only)
+    if args.out:
+        must(not args.complete_only, "Do not publish partial results")
+        args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
+    print("cells", dict(Counter(x["status"] for x in report["cells"])))
+    print("pairs", dict(Counter(x["verdict"] for x in report["pairs"])))
+    print("confirmation", report["confirmation"])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,136 @@
+"""Fresh native processes, one band, same GeoPackage input and materialized CSV output."""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+
+from agreement import CASES, MANIFEST, REG, ROOT
+from evidence import expected_order
+from run import check_case, emit, sha
+
+CASES_SUM = ["three","thirty","retail","hex","drive","admin","boxes"]
+ROSTER = ["skarve", "skarve-skv", "cpp-feature", "cpp-raster", "cpp-parallel",
+          "cpp-parallel-small", "gdal-feature", "gdal-raster"]
+
+
+def command(args, engine, name, n, dest):
+    key = CASES[name]["raster"]
+    raster = args.work / MANIFEST["rasters"][key]["path"]
+    zones = args.work/"zones"/f"{name}.gpkg"
+    env = {k:os.environ[k] for k in ("PATH","TMPDIR","LANG","HOME") if k in os.environ}
+    env.update(SKARVE_THREADS=str(n), RAYON_NUM_THREADS=str(n), GDAL_NUM_THREADS=str(n),
+               GDAL_CACHEMAX="128", PROJ_NETWORK="OFF", OPENBLAS_NUM_THREADS="1",
+               OMP_NUM_THREADS=str(n), MKL_NUM_THREADS="1")
+    if engine.startswith("skarve"):
+        if engine == "skarve-skv":
+            raster = args.skv/str(n)/(key+".skv")
+        cmd = [args.binary,"zonal-stats",zones,raster,"--stats","sum","--include","zone_id","--output",dest]
+    else:
+        env.update(GDAL_DATA=str(args.bench/"share/gdal"),PROJ_DATA=str(args.bench/"share/proj"),
+                   LD_LIBRARY_PATH=f"{args.bench}/lib:{args.tbb}/lib")
+        if engine.startswith("cpp-"):
+            strategy = {"cpp-feature":"feature-sequential", "cpp-raster":"raster-sequential",
+                        "cpp-parallel":"raster-parallel", "cpp-parallel-small":"raster-parallel"}[engine]
+            cmd = [args.exact, "-p", zones, "-r", raster, "-f","zone_id", "--strategy",strategy,
+                   "--threads",str(n), "-s","sum","-o",dest]
+            if engine.endswith("-small"):
+                cmd.extend(["--max-cells","1"])
+        else:
+            cmd = [args.bench/"bin/gdal", "raster","zonal-stats","--zones",zones,"--pixels","fractional",
+                   "--strategy",engine.split("-")[1],"--include-field","zone_id","--stat","sum",
+                   "--output-format","CSV","--quiet",raster,dest]
+    return [str(args.meter), *map(str,cmd)], env
+
+
+def csv_result(path):
+    ids, values = [], []
+    with path.open(newline="") as stream:
+        read = csv.DictReader(stream)
+        if sorted(read.fieldnames or []) != ["sum","zone_id"]:
+            raise ValueError(f"Unexpected columns {read.fieldnames}")
+        for r in read:
+            if None in r or None in r.values():
+                raise ValueError("Malformed CSV row")
+            ids.append(r["zone_id"])
+            values.append(None if r["sum"] == "" else float(r["sum"]))
+    return dict(ids=ids, columns=[values])
+
+
+def once(args, engine, name, n, check):
+    with tempfile.TemporaryDirectory(dir=args.logs) as work:
+        dest = Path(work)/"table.csv"
+        cmd, env = command(args,engine,name,n,dest)
+        try:
+            proc = subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=185,check=True)
+            code, ns, cpu, rss, logical, physical = map(int,proc.stdout.split())
+            ms = ns / 1e6
+            record = dict(ms=ms,client_ms=ms,time_ms=ms,cpu_ms=cpu/1000,rss_mib=rss/1024,
+                          logical_read=logical if logical >= 0 else None, physical_read=physical if physical >= 0 else None)
+            if code:
+                with (args.logs/f"{engine}.stderr").open("a") as log:
+                    print(name,code,proc.stderr,file=log)
+                return dict(ok=False,status="timeout" if code == -14 else "failed",
+                            error=f"Exit {code}", **record)
+            proof = check.check(csv_result(dest))
+            return dict(ok=True,status="ok" if proof["valid"] else "invalid",check=proof,
+                        csv_bytes=dest.stat().st_size,**record)
+        except subprocess.TimeoutExpired:
+            return dict(ok=False,status="timeout",error="Command time limit")
+        except (ValueError,OSError,subprocess.CalledProcessError) as exc:
+            with (args.logs/f"{engine}.stderr").open("a") as log:
+                print(name,exc,file=log)
+            return dict(ok=False,status="failed",error=type(exc).__name__)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("work","skv","reference","output","logs","meter","bench","tbb","binary","exact","library"):
+        parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
+    parser.add_argument("--sha",required=True)
+    parser.add_argument("--cpus",type=int,nargs="+",default=[1,4])
+    parser.add_argument("--cases",nargs="+",choices=CASES_SUM,default=CASES_SUM)
+    parser.add_argument("--diagnostic",action="store_true")
+    args = parser.parse_args()
+    args.output.mkdir(exist_ok=True,parents=True)
+    args.logs.mkdir(exist_ok=True,parents=True)
+    ids = sorted(os.sched_getaffinity(0))
+    pairs = 0 if args.diagnostic else REG["secondary"]["repetitions"]
+    meta = dict(commit=args.sha,cpus=args.cpus,cpu_ids=ids,stage="diagnostic" if args.diagnostic else "secondary",
+                cases=args.cases,pairs=pairs,boundary="cli",engines=ROSTER,cache_mib=128,
+                library_sha256=sha(args.library), binary_sha256=sha(args.binary), exact_sha256=sha(args.exact),
+                gdal_sha256=sha(args.bench/"bin/gdal"),meter_sha256=sha(args.meter),program=sha(__file__),
+                registration=sha(ROOT/"registration.json"),holdout=sha(ROOT/"holdout.json"),
+                reference={name:sha(args.reference/f"{name}.json") for name in args.cases},
+                platform=platform.platform(),started=datetime.datetime.now(datetime.timezone.utc).isoformat())
+    keys = [f"{n}/{CASES[case]['raster']}.skv" for n in args.cpus for case in args.cases]
+    meta["indexes"] = {key:sha(args.skv/key) for key in sorted(set(keys))}
+    with (args.output/"host.json").open("x") as stream:
+        print(json.dumps(meta,indent=2),file=stream)
+    with (args.output/"trials.jsonl").open("x") as stream:
+        for name in args.cases:
+            gate = check_case(args,name)
+            for n in args.cpus:
+                if n < 1 or n > len(ids):
+                    parser.error("Unavailable CPU count")
+                os.sched_setaffinity(0,ids[:n])
+                unavailable = {}
+                for i in range(pairs+1):
+                    for j,engine in enumerate(expected_order(meta,name,n,i)):
+                        result = unavailable.get(engine) or once(args,engine,name,n,gate)
+                        emit(stream,dict(workload=name,engine=engine,cpus=n,stage=meta["stage"],boundary="cli",
+                                         planned=pairs,rep=i,order=j,**result))
+                        if i==0:
+                            print(name,n,engine,result["status"],str(result.get("error",""))[:90],flush=True)
+                            if not result["ok"]:
+                                unavailable[engine] = dict(ok=False,status="unavailable",error="Failed warm-up")
+
+
+if __name__ == "__main__":
+    main()

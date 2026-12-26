@@ -1,0 +1,806 @@
+{
+  "cases": [
+    "aligned_box",
+    "fractional_box",
+    "subpixel_tiny",
+    "thin_sliver",
+    "polygon_with_hole",
+    "multipolygon",
+    "nan_and_nodata",
+    "partial_edge",
+    "outside_empty"
+  ],
+  "engines": {
+    "skarve-native": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [],
+      "quartiles": {
+        "passed": true,
+        "compared_slots": 72,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "max_rel_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "sample_mismatches": []
+      }
+    },
+    "skarve-skv": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [],
+      "quartiles": {
+        "passed": true,
+        "compared_slots": 72,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "max_rel_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "sample_mismatches": []
+      }
+    },
+    "skarve-skv-nosum": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 0.0,
+        "support": 0.0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [],
+      "quartiles": {
+        "passed": true,
+        "compared_slots": 72,
+        "null_mismatches": 0,
+        "mismatch_count": 0,
+        "max_abs_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "max_rel_err": {
+          "median": 0.0,
+          "q25": 0.0,
+          "q50": 0.0,
+          "q75": 0.0
+        },
+        "sample_mismatches": []
+      }
+    },
+    "exactextract-feature": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.12875426560640335,
+        "support": 1.2874021138031821e-06,
+        "mean": 4.6609559944954526e-07,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 2.3283064422590145e-08,
+        "support": 2.328306434370292e-08,
+        "mean": 2.097939917219857e-09,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [],
+      "quartiles": {
+        "passed": false,
+        "compared_slots": 72,
+        "null_mismatches": 0,
+        "mismatch_count": 49,
+        "max_abs_err": {
+          "median": 3.75,
+          "q25": 5.625,
+          "q50": 3.75,
+          "q75": 1.875
+        },
+        "max_rel_err": {
+          "median": 0.06415081288106349,
+          "q25": 0.13999032260407496,
+          "q50": 0.06415081288106349,
+          "q75": 3.626014203949051
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "aligned_box",
+            "band": 0,
+            "field": "q25",
+            "actual": -179.29400634765625,
+            "ref": -179.54400634765625,
+            "abs_err": 0.25,
+            "rel_err": 0.001392416294398142
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 0,
+            "field": "q75",
+            "actual": -65.16899871826172,
+            "ref": -64.29399871826172,
+            "abs_err": 0.875,
+            "rel_err": 0.013609357287517252
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "median",
+            "actual": 100014.578125,
+            "ref": 100014.625,
+            "abs_err": 0.046875,
+            "rel_err": 4.6868145533715693e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q25",
+            "actual": 100013.8203125,
+            "ref": 100013.75,
+            "abs_err": 0.0703125,
+            "rel_err": 7.030283336041295e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q50",
+            "actual": 100014.578125,
+            "ref": 100014.625,
+            "abs_err": 0.046875,
+            "rel_err": 4.6868145533715693e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q75",
+            "actual": 100015.3125,
+            "ref": 100015.375,
+            "abs_err": 0.0625,
+            "rel_err": 6.249039210221429e-07
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "median",
+            "actual": -64.57835388183594,
+            "ref": -64.29399871826172,
+            "abs_err": 0.28435516357421875,
+            "rel_err": 0.004422732591579376
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q25",
+            "actual": -124.30812072753906,
+            "ref": -124.29399871826172,
+            "abs_err": 0.01412200927734375,
+            "rel_err": 0.00011361778865409448
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q50",
+            "actual": -64.57835388183594,
+            "ref": -64.29399871826172,
+            "abs_err": 0.28435516357421875,
+            "rel_err": 0.004422732591579376
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q75",
+            "actual": -1.3600481748580933,
+            "ref": -0.2939999997615814,
+            "abs_err": 1.0660481750965118,
+            "rel_err": 3.626014203949051
+          }
+        ]
+      }
+    },
+    "exactextract-raster": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.12875426560640335,
+        "support": 1.2874021138031821e-06,
+        "mean": 4.6609559944954526e-07,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 2.3283064422590145e-08,
+        "support": 2.328306434370292e-08,
+        "mean": 2.097939917219857e-09,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [],
+      "quartiles": {
+        "passed": false,
+        "compared_slots": 72,
+        "null_mismatches": 0,
+        "mismatch_count": 49,
+        "max_abs_err": {
+          "median": 3.75,
+          "q25": 5.625,
+          "q50": 3.75,
+          "q75": 1.875
+        },
+        "max_rel_err": {
+          "median": 0.06415081288106349,
+          "q25": 0.13999032260407496,
+          "q50": 0.06415081288106349,
+          "q75": 3.626014203949051
+        },
+        "sample_mismatches": [
+          {
+            "zone_id": "aligned_box",
+            "band": 0,
+            "field": "q25",
+            "actual": -179.29400634765625,
+            "ref": -179.54400634765625,
+            "abs_err": 0.25,
+            "rel_err": 0.001392416294398142
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 0,
+            "field": "q75",
+            "actual": -65.16899871826172,
+            "ref": -64.29399871826172,
+            "abs_err": 0.875,
+            "rel_err": 0.013609357287517252
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "median",
+            "actual": 100014.578125,
+            "ref": 100014.625,
+            "abs_err": 0.046875,
+            "rel_err": 4.6868145533715693e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q25",
+            "actual": 100013.8203125,
+            "ref": 100013.75,
+            "abs_err": 0.0703125,
+            "rel_err": 7.030283336041295e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q50",
+            "actual": 100014.578125,
+            "ref": 100014.625,
+            "abs_err": 0.046875,
+            "rel_err": 4.6868145533715693e-07
+          },
+          {
+            "zone_id": "aligned_box",
+            "band": 1,
+            "field": "q75",
+            "actual": 100015.3125,
+            "ref": 100015.375,
+            "abs_err": 0.0625,
+            "rel_err": 6.249039210221429e-07
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "median",
+            "actual": -64.57835388183594,
+            "ref": -64.29399871826172,
+            "abs_err": 0.28435516357421875,
+            "rel_err": 0.004422732591579376
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q25",
+            "actual": -124.30812072753906,
+            "ref": -124.29399871826172,
+            "abs_err": 0.01412200927734375,
+            "rel_err": 0.00011361778865409448
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q50",
+            "actual": -64.57835388183594,
+            "ref": -64.29399871826172,
+            "abs_err": 0.28435516357421875,
+            "rel_err": 0.004422732591579376
+          },
+          {
+            "zone_id": "fractional_box",
+            "band": 0,
+            "field": "q75",
+            "actual": -1.3600481748580933,
+            "ref": -0.2939999997615814,
+            "abs_err": 1.0660481750965118,
+            "rel_err": 3.626014203949051
+          }
+        ]
+      }
+    },
+    "gdal-zonal-frac-feature": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": false,
+      "compared_slots": 90,
+      "null_mismatches": 2,
+      "mismatch_count": 3,
+      "max_abs_err": {
+        "sum": 0.12875426560640335,
+        "support": 1.0,
+        "mean": 4.6609559944954526e-07,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 2.3283064422590145e-08,
+        "support": 0.03125,
+        "mean": 2.097939917219857e-09,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "sum",
+          "actual": null,
+          "ref": 4208.2078857421875
+        },
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "support",
+          "actual": 33.0,
+          "ref": 32.0,
+          "abs_err": 1.0,
+          "rel_err": 0.03125
+        },
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": 131.50649642944336
+        }
+      ]
+    },
+    "gdal-zonal-frac-raster": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": false,
+      "compared_slots": 90,
+      "null_mismatches": 2,
+      "mismatch_count": 3,
+      "max_abs_err": {
+        "sum": 0.12875426560640335,
+        "support": 1.0,
+        "mean": 4.6609559944954526e-07,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 2.3283064422590145e-08,
+        "support": 0.03125,
+        "mean": 2.097939917219857e-09,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": [
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "sum",
+          "actual": null,
+          "ref": 4208.2078857421875
+        },
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "support",
+          "actual": 33.0,
+          "ref": 32.0,
+          "abs_err": 1.0,
+          "rel_err": 0.03125
+        },
+        {
+          "zone_id": "nan_and_nodata",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": 131.50649642944336
+        }
+      ]
+    },
+    "terra-exact": {
+      "ok": true,
+      "accuracy_class": "class1_exact_fractional",
+      "passed": true,
+      "compared_slots": 90,
+      "null_mismatches": 0,
+      "mismatch_count": 0,
+      "max_abs_err": {
+        "sum": 0.5421478524804115,
+        "support": 5.9183761038639204e-06,
+        "mean": 1.0556347007195654e-05,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "max_rel_err": {
+        "sum": 1.7133415697405877e-07,
+        "support": 3.157477648431083e-08,
+        "mean": 1.4792274111475725e-07,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "sample_mismatches": []
+    },
+    "gdal-zonal-default": {
+      "ok": true,
+      "accuracy_class": "class2_discrete_center",
+      "passed": null,
+      "compared_slots": 90,
+      "null_mismatches": 14,
+      "mismatch_count": 14,
+      "max_abs_err": {
+        "sum": 2440273.2761864066,
+        "support": 24.400000011862716,
+        "mean": 4.863062044473139,
+        "min": 0.125,
+        "max": 0.25
+      },
+      "max_rel_err": {
+        "sum": 1.0,
+        "support": 1.0,
+        "mean": 0.022192072760511463,
+        "min": 1.249859390818533e-06,
+        "max": 2.499584444086171e-06
+      },
+      "sample_mismatches": [
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "min",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "max",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": 58.639776243103874
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -238.45599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": 230.95599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100012.13513513513
+        }
+      ]
+    },
+    "rasterstats-center": {
+      "ok": true,
+      "accuracy_class": "class2_discrete_center",
+      "passed": null,
+      "compared_slots": 90,
+      "null_mismatches": 12,
+      "mismatch_count": 12,
+      "max_abs_err": {
+        "sum": 2440273.1511864066,
+        "support": 24.400000011862716,
+        "mean": 4.863059441077837,
+        "min": 0.125,
+        "max": 0.25
+      },
+      "max_rel_err": {
+        "sum": 1.0,
+        "support": 1.0,
+        "mean": 0.02219208517624127,
+        "min": 1.249859390818533e-06,
+        "max": 2.499584444086171e-06
+      },
+      "sample_mismatches": [
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "min",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "max",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": 58.639776243103874
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -238.45599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": 230.95599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100012.13513513513
+        }
+      ]
+    },
+    "rasterio-mask": {
+      "ok": true,
+      "accuracy_class": "class2_discrete_center",
+      "passed": null,
+      "compared_slots": 90,
+      "null_mismatches": 12,
+      "mismatch_count": 12,
+      "max_abs_err": {
+        "sum": 2440273.2761864066,
+        "support": 24.400000011862716,
+        "mean": 4.863062044473139,
+        "min": 0.125,
+        "max": 0.25
+      },
+      "max_rel_err": {
+        "sum": 1.0,
+        "support": 1.0,
+        "mean": 0.022192072760511463,
+        "min": 1.249859390818533e-06,
+        "max": 2.499584444086171e-06
+      },
+      "sample_mismatches": [
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": -141.54400634765625
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "min",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "subpixel_tiny",
+          "band": 1,
+          "field": "max",
+          "actual": null,
+          "ref": 100014.5
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "mean",
+          "actual": null,
+          "ref": 58.639776243103874
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "min",
+          "actual": null,
+          "ref": -238.45599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 0,
+          "field": "max",
+          "actual": null,
+          "ref": 230.95599365234375
+        },
+        {
+          "zone_id": "thin_sliver",
+          "band": 1,
+          "field": "mean",
+          "actual": null,
+          "ref": 100012.13513513513
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,1438 @@
+{
+  "gdal": "3.13.4",
+  "exactextract": "0.3.0",
+  "rasterio": "1.5.2",
+  "missing": {
+    "undeclared_nan": {
+      "expected": {
+        "sum": 8.0,
+        "count": 2,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "feature": {
+        "sum": "nan",
+        "count": 3.0,
+        "mean": "nan",
+        "min": 2.0,
+        "max": 6.0
+      },
+      "raster": {
+        "sum": "nan",
+        "count": 3.0,
+        "mean": "nan",
+        "min": 2.0,
+        "max": 6.0
+      }
+    },
+    "finite_sentinel": {
+      "expected": {
+        "sum": 8.0,
+        "count": 2,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "feature": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "raster": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      }
+    },
+    "nan_sentinel": {
+      "expected": {
+        "sum": 8.0,
+        "count": 2,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "feature": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "raster": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      }
+    },
+    "explicit_mask": {
+      "expected": {
+        "sum": 8.0,
+        "count": 2,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "feature": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      },
+      "raster": {
+        "sum": 8.0,
+        "count": 2.0,
+        "mean": 4.0,
+        "min": 2.0,
+        "max": 6.0
+      }
+    },
+    "all_finite": {
+      "expected": {
+        "sum": 8.0,
+        "count": 4,
+        "mean": 2.0,
+        "min": 0.0,
+        "max": 6.0
+      },
+      "feature": {
+        "sum": 8.0,
+        "count": 4.0,
+        "mean": 2.0,
+        "min": 0.0,
+        "max": 6.0
+      },
+      "raster": {
+        "sum": 8.0,
+        "count": 4.0,
+        "mean": 2.0,
+        "min": 0.0,
+        "max": 6.0
+      }
+    }
+  },
+  "ranks": {
+    "feature-sequential": {
+      "slots": 72,
+      "mismatch_inverted": 49,
+      "mismatch_inverted_1e5": 26,
+      "mismatch_linear": 0,
+      "max_linear_scaled": 1.1631626529953828e-07,
+      "slots_checked": [
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "median",
+          "observed": -128.29400634765625,
+          "inverted": -128.29400634765625,
+          "interpolated": -128.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -179.29400634765625,
+          "inverted": -179.54400634765625,
+          "interpolated": -179.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -128.29400634765625,
+          "inverted": -128.29400634765625,
+          "interpolated": -128.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -65.16899871826172,
+          "inverted": -64.29399871826172,
+          "interpolated": -65.16899871826172,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "median",
+          "observed": 100014.578125,
+          "inverted": 100014.625,
+          "interpolated": 100014.57921122995,
+          "linear_scaled": 1.0860716125418877e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100013.8203125,
+          "inverted": 100013.75,
+          "interpolated": 100013.8233484456,
+          "linear_scaled": 3.035525988214942e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100014.578125,
+          "inverted": 100014.625,
+          "interpolated": 100014.57921122995,
+          "linear_scaled": 1.0860716125418877e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100015.3125,
+          "inverted": 100015.375,
+          "interpolated": 100015.31267265194,
+          "linear_scaled": 1.7262550679586576e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "median",
+          "observed": -64.57835388183594,
+          "inverted": -64.29399871826172,
+          "interpolated": -64.57835355833717,
+          "linear_scaled": 5.00939942727522e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -124.30812072753906,
+          "inverted": -124.29399871826172,
+          "interpolated": -124.3081231424779,
+          "linear_scaled": 1.9427039623361528e-08
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -64.57835388183594,
+          "inverted": -64.29399871826172,
+          "interpolated": -64.57835355833717,
+          "linear_scaled": 5.00939942727522e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -1.3600481748580933,
+          "inverted": -0.2939999997615814,
+          "interpolated": -1.360048333053836,
+          "linear_scaled": 1.1631626529953828e-07
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "median",
+          "observed": 100013.859375,
+          "inverted": 100013.875,
+          "interpolated": 100013.85952575592,
+          "linear_scaled": 1.5073502975279865e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100012.9609375,
+          "inverted": 100013.0,
+          "interpolated": 100012.95826641223,
+          "linear_scaled": 2.670741690063579e-08
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100013.859375,
+          "inverted": 100013.875,
+          "interpolated": 100013.85952575592,
+          "linear_scaled": 1.5073502975279865e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.75,
+          "inverted": 100014.75,
+          "interpolated": 100014.75378385515,
+          "linear_scaled": 3.7832969712288434e-08
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "median",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "median",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "median",
+          "observed": 62.20600128173828,
+          "inverted": 58.45600128173828,
+          "interpolated": 62.20600128173828,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -14.22800064086914,
+          "inverted": -16.54400062561035,
+          "interpolated": -14.228000402450562,
+          "linear_scaled": 1.6756998338325773e-08
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 62.20600128173828,
+          "inverted": 58.45600128173828,
+          "interpolated": 62.20600128173828,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 150.33099365234375,
+          "inverted": 148.45599365234375,
+          "interpolated": 150.33099365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "median",
+          "observed": 100012.25,
+          "inverted": 100012.25,
+          "interpolated": 100012.25,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.75,
+          "inverted": 100009.75,
+          "interpolated": 100009.75,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100012.25,
+          "inverted": 100012.25,
+          "interpolated": 100012.25,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "median",
+          "observed": 31.568466186523438,
+          "inverted": 31.45599937438965,
+          "interpolated": 31.568465719668307,
+          "linear_scaled": 1.4788654434458452e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -60.260955810546875,
+          "inverted": -60.29399871826172,
+          "interpolated": -60.26095757853493,
+          "linear_scaled": 2.9338864231347265e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 31.568466186523438,
+          "inverted": 31.45599937438965,
+          "interpolated": 31.568465719668307,
+          "linear_scaled": 1.4788654434458452e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 119.06511688232422,
+          "inverted": 119.04399871826172,
+          "interpolated": 119.06511857514865,
+          "linear_scaled": 1.421763524591942e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "median",
+          "observed": 100013.328125,
+          "inverted": 100013.375,
+          "interpolated": 100013.3273958856,
+          "linear_scaled": 7.290172402778888e-09
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100011.765625,
+          "inverted": 100011.75,
+          "interpolated": 100011.76851260892,
+          "linear_scaled": 2.8872691313594028e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100013.328125,
+          "inverted": 100013.375,
+          "interpolated": 100013.3273958856,
+          "linear_scaled": 7.290172402778888e-09
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.96875,
+          "inverted": 100015.0,
+          "interpolated": 100014.97262624411,
+          "linear_scaled": 3.875663822211597e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "median",
+          "observed": 547.8280029296875,
+          "inverted": 547.2059936523438,
+          "interpolated": 547.82803156619,
+          "linear_scaled": 5.227279523925754e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -232.31320190429688,
+          "inverted": -232.04400634765625,
+          "interpolated": -232.31320066237348,
+          "linear_scaled": 5.345901120273116e-09
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 547.8280029296875,
+          "inverted": 547.2059936523438,
+          "interpolated": 547.82803156619,
+          "linear_scaled": 5.227279523925754e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 620.0247192382812,
+          "inverted": 620.4559936523438,
+          "interpolated": 620.0247140311105,
+          "linear_scaled": 8.398327676478996e-09
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "median",
+          "observed": 100010.609375,
+          "inverted": 100010.625,
+          "interpolated": 100010.61085969041,
+          "linear_scaled": 1.4845328869863425e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.546875,
+          "inverted": 100009.5,
+          "interpolated": 100009.54337036448,
+          "linear_scaled": 3.504301090334271e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100010.609375,
+          "inverted": 100010.625,
+          "interpolated": 100010.61085969041,
+          "linear_scaled": 1.4845328869863425e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.1953125,
+          "inverted": 100014.25,
+          "interpolated": 100014.19804802058,
+          "linear_scaled": 2.7351322466742455e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "median",
+          "observed": 221.20599365234375,
+          "inverted": 219.45599365234375,
+          "interpolated": 221.20599365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": 185.33099365234375,
+          "inverted": 179.70599365234375,
+          "interpolated": 185.33099365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 221.20599365234375,
+          "inverted": 219.45599365234375,
+          "interpolated": 221.20599365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 248.14349365234375,
+          "inverted": 247.70599365234375,
+          "interpolated": 248.14349365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "median",
+          "observed": 100006.3203125,
+          "inverted": 100006.375,
+          "interpolated": 100006.3234375,
+          "linear_scaled": 3.124802407983116e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100005.9609375,
+          "inverted": 100006.0,
+          "interpolated": 100005.96199324324,
+          "linear_scaled": 1.0556803001154251e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100006.3203125,
+          "inverted": 100006.375,
+          "interpolated": 100006.3234375,
+          "linear_scaled": 3.124802407983116e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100006.6875,
+          "inverted": 100006.75,
+          "interpolated": 100006.68677325582,
+          "linear_scaled": 7.266955908527583e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "median",
+          "observed": -130.9203643798828,
+          "inverted": -131.54400634765625,
+          "interpolated": -130.92036504330844,
+          "linear_scaled": 5.067398212270852e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -153.44618225097656,
+          "inverted": -154.04400634765625,
+          "interpolated": -153.44618026069972,
+          "linear_scaled": 1.2970520605386233e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -130.9203643798828,
+          "inverted": -131.54400634765625,
+          "interpolated": -130.92036504330844,
+          "linear_scaled": 5.067398212270852e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -92.58883666992188,
+          "inverted": -91.79399871826172,
+          "interpolated": -92.58883567478345,
+          "linear_scaled": 1.0747931045812186e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "median",
+          "observed": 100009.9296875,
+          "inverted": 100009.875,
+          "interpolated": 100009.92788461539,
+          "linear_scaled": 1.802705639251905e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.265625,
+          "inverted": 100009.25,
+          "interpolated": 100009.26861702128,
+          "linear_scaled": 2.991743990424165e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100009.9296875,
+          "inverted": 100009.875,
+          "interpolated": 100009.92788461539,
+          "linear_scaled": 1.802705639251905e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100010.484375,
+          "inverted": 100010.5,
+          "interpolated": 100010.48379629629,
+          "linear_scaled": 5.786430442573397e-09
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "median",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "median",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        }
+      ]
+    },
+    "raster-sequential": {
+      "slots": 72,
+      "mismatch_inverted": 49,
+      "mismatch_inverted_1e5": 26,
+      "mismatch_linear": 0,
+      "max_linear_scaled": 1.1631626529953828e-07,
+      "slots_checked": [
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "median",
+          "observed": -128.29400634765625,
+          "inverted": -128.29400634765625,
+          "interpolated": -128.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -179.29400634765625,
+          "inverted": -179.54400634765625,
+          "interpolated": -179.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -128.29400634765625,
+          "inverted": -128.29400634765625,
+          "interpolated": -128.29400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -65.16899871826172,
+          "inverted": -64.29399871826172,
+          "interpolated": -65.16899871826172,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "median",
+          "observed": 100014.578125,
+          "inverted": 100014.625,
+          "interpolated": 100014.57921122995,
+          "linear_scaled": 1.0860716125418877e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100013.8203125,
+          "inverted": 100013.75,
+          "interpolated": 100013.8233484456,
+          "linear_scaled": 3.035525988214942e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100014.578125,
+          "inverted": 100014.625,
+          "interpolated": 100014.57921122995,
+          "linear_scaled": 1.0860716125418877e-08
+        },
+        {
+          "zone": "aligned_box",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100015.3125,
+          "inverted": 100015.375,
+          "interpolated": 100015.31267265194,
+          "linear_scaled": 1.7262550679586576e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "median",
+          "observed": -64.57835388183594,
+          "inverted": -64.29399871826172,
+          "interpolated": -64.57835355833717,
+          "linear_scaled": 5.00939942727522e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -124.30812072753906,
+          "inverted": -124.29399871826172,
+          "interpolated": -124.3081231424779,
+          "linear_scaled": 1.9427039623361528e-08
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -64.57835388183594,
+          "inverted": -64.29399871826172,
+          "interpolated": -64.57835355833717,
+          "linear_scaled": 5.00939942727522e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -1.3600481748580933,
+          "inverted": -0.2939999997615814,
+          "interpolated": -1.360048333053836,
+          "linear_scaled": 1.1631626529953828e-07
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "median",
+          "observed": 100013.859375,
+          "inverted": 100013.875,
+          "interpolated": 100013.85952575592,
+          "linear_scaled": 1.5073502975279865e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100012.9609375,
+          "inverted": 100013.0,
+          "interpolated": 100012.95826641223,
+          "linear_scaled": 2.670741690063579e-08
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100013.859375,
+          "inverted": 100013.875,
+          "interpolated": 100013.85952575592,
+          "linear_scaled": 1.5073502975279865e-09
+        },
+        {
+          "zone": "fractional_box",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.75,
+          "inverted": 100014.75,
+          "interpolated": 100014.75378385515,
+          "linear_scaled": 3.7832969712288434e-08
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "median",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -141.54400634765625,
+          "inverted": -141.54400634765625,
+          "interpolated": -141.54400634765625,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "median",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "subpixel_tiny",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "median",
+          "observed": 62.20600128173828,
+          "inverted": 58.45600128173828,
+          "interpolated": 62.20600128173828,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -14.22800064086914,
+          "inverted": -16.54400062561035,
+          "interpolated": -14.228000402450562,
+          "linear_scaled": 1.6756998338325773e-08
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 62.20600128173828,
+          "inverted": 58.45600128173828,
+          "interpolated": 62.20600128173828,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 150.33099365234375,
+          "inverted": 148.45599365234375,
+          "interpolated": 150.33099365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "median",
+          "observed": 100012.25,
+          "inverted": 100012.25,
+          "interpolated": 100012.25,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.75,
+          "inverted": 100009.75,
+          "interpolated": 100009.75,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100012.25,
+          "inverted": 100012.25,
+          "interpolated": 100012.25,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "thin_sliver",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.5,
+          "inverted": 100014.5,
+          "interpolated": 100014.5,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "median",
+          "observed": 31.568466186523438,
+          "inverted": 31.45599937438965,
+          "interpolated": 31.568465719668307,
+          "linear_scaled": 1.4788654434458452e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -60.260955810546875,
+          "inverted": -60.29399871826172,
+          "interpolated": -60.26095757853493,
+          "linear_scaled": 2.9338864231347265e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 31.568466186523438,
+          "inverted": 31.45599937438965,
+          "interpolated": 31.568465719668307,
+          "linear_scaled": 1.4788654434458452e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 119.06511688232422,
+          "inverted": 119.04399871826172,
+          "interpolated": 119.06511857514865,
+          "linear_scaled": 1.421763524591942e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "median",
+          "observed": 100013.328125,
+          "inverted": 100013.375,
+          "interpolated": 100013.3273958856,
+          "linear_scaled": 7.290172402778888e-09
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100011.765625,
+          "inverted": 100011.75,
+          "interpolated": 100011.76851260892,
+          "linear_scaled": 2.8872691313594028e-08
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100013.328125,
+          "inverted": 100013.375,
+          "interpolated": 100013.3273958856,
+          "linear_scaled": 7.290172402778888e-09
+        },
+        {
+          "zone": "polygon_with_hole",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.96875,
+          "inverted": 100015.0,
+          "interpolated": 100014.97262624411,
+          "linear_scaled": 3.875663822211597e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "median",
+          "observed": 547.8280029296875,
+          "inverted": 547.2059936523438,
+          "interpolated": 547.82803156619,
+          "linear_scaled": 5.227279523925754e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -232.31320190429688,
+          "inverted": -232.04400634765625,
+          "interpolated": -232.31320066237348,
+          "linear_scaled": 5.345901120273116e-09
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 547.8280029296875,
+          "inverted": 547.2059936523438,
+          "interpolated": 547.82803156619,
+          "linear_scaled": 5.227279523925754e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 620.0247192382812,
+          "inverted": 620.4559936523438,
+          "interpolated": 620.0247140311105,
+          "linear_scaled": 8.398327676478996e-09
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "median",
+          "observed": 100010.609375,
+          "inverted": 100010.625,
+          "interpolated": 100010.61085969041,
+          "linear_scaled": 1.4845328869863425e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.546875,
+          "inverted": 100009.5,
+          "interpolated": 100009.54337036448,
+          "linear_scaled": 3.504301090334271e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100010.609375,
+          "inverted": 100010.625,
+          "interpolated": 100010.61085969041,
+          "linear_scaled": 1.4845328869863425e-08
+        },
+        {
+          "zone": "multipolygon",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100014.1953125,
+          "inverted": 100014.25,
+          "interpolated": 100014.19804802058,
+          "linear_scaled": 2.7351322466742455e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "median",
+          "observed": 221.20599365234375,
+          "inverted": 219.45599365234375,
+          "interpolated": 221.20599365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": 185.33099365234375,
+          "inverted": 179.70599365234375,
+          "interpolated": 185.33099365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": 221.20599365234375,
+          "inverted": 219.45599365234375,
+          "interpolated": 221.20599365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": 248.14349365234375,
+          "inverted": 247.70599365234375,
+          "interpolated": 248.14349365234375,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "median",
+          "observed": 100006.3203125,
+          "inverted": 100006.375,
+          "interpolated": 100006.3234375,
+          "linear_scaled": 3.124802407983116e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100005.9609375,
+          "inverted": 100006.0,
+          "interpolated": 100005.96199324324,
+          "linear_scaled": 1.0556803001154251e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100006.3203125,
+          "inverted": 100006.375,
+          "interpolated": 100006.3234375,
+          "linear_scaled": 3.124802407983116e-08
+        },
+        {
+          "zone": "nan_and_nodata",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100006.6875,
+          "inverted": 100006.75,
+          "interpolated": 100006.68677325582,
+          "linear_scaled": 7.266955908527583e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "median",
+          "observed": -130.9203643798828,
+          "inverted": -131.54400634765625,
+          "interpolated": -130.92036504330844,
+          "linear_scaled": 5.067398212270852e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": -153.44618225097656,
+          "inverted": -154.04400634765625,
+          "interpolated": -153.44618026069972,
+          "linear_scaled": 1.2970520605386233e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": -130.9203643798828,
+          "inverted": -131.54400634765625,
+          "interpolated": -130.92036504330844,
+          "linear_scaled": 5.067398212270852e-09
+        },
+        {
+          "zone": "partial_edge",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": -92.58883666992188,
+          "inverted": -91.79399871826172,
+          "interpolated": -92.58883567478345,
+          "linear_scaled": 1.0747931045812186e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "median",
+          "observed": 100009.9296875,
+          "inverted": 100009.875,
+          "interpolated": 100009.92788461539,
+          "linear_scaled": 1.802705639251905e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": 100009.265625,
+          "inverted": 100009.25,
+          "interpolated": 100009.26861702128,
+          "linear_scaled": 2.991743990424165e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": 100009.9296875,
+          "inverted": 100009.875,
+          "interpolated": 100009.92788461539,
+          "linear_scaled": 1.802705639251905e-08
+        },
+        {
+          "zone": "partial_edge",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": 100010.484375,
+          "inverted": 100010.5,
+          "interpolated": 100010.48379629629,
+          "linear_scaled": 5.786430442573397e-09
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "median",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_25",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_50",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 1,
+          "field": "quantile_75",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "median",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_25",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_50",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        },
+        {
+          "zone": "outside_empty",
+          "band": 2,
+          "field": "quantile_75",
+          "observed": null,
+          "inverted": null,
+          "interpolated": null,
+          "linear_scaled": 0
+        }
+      ]
+    }
+  }
+}
