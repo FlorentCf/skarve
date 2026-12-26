@@ -13,10 +13,11 @@ from run import sha
 
 ENGINES = ("skarve", "skarve-skv", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster", "terrio")
 WORKLOADS = ("three", "thirty", "drive", "retail", "admin")
+REMAINING = ("hex", "boxes", "coast", "landsat")
 BUDGETS = (4,1)
 
 
-def parse_host(text, commit):
+def parse_host(text, commit, workloads=WORKLOADS):
     first, library, locked, trials, header, *builds = text.splitlines()
     must(first.startswith(f"Engine {commit} • "), "Engine mismatch")
     must(locked == "Holdout SHA-256 "+sha(ROOT/"holdout.json"), "Input mismatch")
@@ -30,7 +31,7 @@ def parse_host(text, commit):
         must(state=="ok" and rep not in record and int(size)>0 and finite_number(float(ms))
              and float(ms)>0, "Invalid build record")
         record[rep] = (float(ms),int(size))
-    expected = {(n,CASES[k]["raster"]) for n in BUDGETS for k in WORKLOADS}
+    expected = {(n,CASES[k]["raster"]) for n in BUDGETS for k in workloads}
     must(set(stats)==expected,"Unexpected or missing builds")
     must(all(set(schedule)=={"1","2","3"} for schedule in stats.values()), "Missing build")
     return first, stats
@@ -59,17 +60,18 @@ def cell(series, name, entry):
         dict(enumerate(times,1))
 
 
-def review(job, run_id, commit):
+def review(job, run_id, commit, workloads=WORKLOADS):
+    must(workloads in (WORKLOADS, REMAINING),"Unknown replication set")
     series = f"gha-{run_id}-{job['id']}"
     must(job["conclusion"]=="success","Incomplete replication")
     notes = job["notices"]
     tables = {a["title"]:a["message"] for a in notes}
     host = "Replication host and build costs"
-    expected = {"Holdout replication · "+name for name in WORKLOADS}
+    expected = {"Holdout replication · "+name for name in workloads}
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
-    machine, builds = parse_host(tables[host],commit)
+    machine, builds = parse_host(tables[host],commit,workloads)
     cells,pairs,costs = [],[],[]
-    for name in WORKLOADS:
+    for name in workloads:
         header,*entries = tables["Holdout replication · "+name].splitlines()
         must(header.startswith("CPUs | configuration"),"Expected trial table")
         results = [cell(series,name,r) for r in entries]
@@ -98,9 +100,9 @@ def review(job, run_id, commit):
                 confirmation=[],source=f"https://github.com/FlorentCf/skarve/actions/runs/{run_id}/job/{job['id']}")
 
 
-def load(path,commit):
+def load(path,commit,workloads=WORKLOADS):
     data = read_json(path)
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
-    reports = [review(job,data["id"],commit) for job in data["jobs"]]
+    reports = [review(job,data["id"],commit,workloads) for job in data["jobs"]]
     return reports

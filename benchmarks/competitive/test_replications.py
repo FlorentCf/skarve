@@ -3,13 +3,19 @@ import json
 import unittest
 
 from agreement import ROOT
-from replications import load, review
+from replications import load, review, REMAINING, WORKLOADS
 
 SHA = "0d5a4f5fad666730b296c27f612582a77b472988"
 FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_complementary_hardware_replications(self):
+        from agreement import REG
+        self.assertTrue(set(REMAINING).isdisjoint(WORKLOADS))
+        self.assertEqual(set(REMAINING+WORKLOADS),set(REG["primary"]["workloads"]))
+        self.assertRaises(ValueError,load,FILE,SHA,REMAINING)
+
     def test_complete_hosts(self):
         a,b = load(FILE,SHA)
         self.assertNotEqual(a["name"],b["name"])

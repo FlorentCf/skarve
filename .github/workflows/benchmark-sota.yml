@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id (empty = full suite)
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining.
         type: string
         default: ''
 
@@ -216,6 +216,7 @@ jobs:
         replica: [1, 2]
     env:
       ENGINE_SHA: ${{ inputs.engine_sha }}
+      REPLICATION_SET: ${{ inputs.filter }}
     steps:
       - name: Require an immutable commit
         run: |

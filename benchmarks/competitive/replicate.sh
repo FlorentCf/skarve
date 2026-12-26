@@ -14,6 +14,14 @@ export PROJ_NETWORK=OFF MAMBA_ROOT_PREFIX="$base/mamba" NUMBA_CACHE_DIR="$base/n
 export SKARVE_LIBRARY="$engine/target/release/libraster_engine.so"
 export PYTHONPATH="$engine/bindings/python"
 
+case "${REPLICATION_SET:-}" in
+  "") cases=(three thirty drive retail admin)
+      rasters=(pop.tif rwanda_pop.tif) ;;
+  remaining) cases=(hex boxes coast landsat)
+             rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
+  *) echo "Unexpected replication set"; exit 2 ;;
+esac
+
 case "$1" in
   install)
     python -c 'import os; assert len(os.sched_getaffinity(0)) >= 4'
@@ -50,15 +58,15 @@ PY
     fi
     cmp "$driver/holdout.json" "$base/frozen/holdout.json"
     cp "$base/frozen/holdout.json" "$report"
-    python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases three thirty drive retail admin
+    python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
     python "$driver/build_index.py" --work "$base/frozen" --skv "$base/skv" --report "$report/indexes" \
-      --sha "$ENGINE_SHA" --cpus 1 4 --rasters pop.tif rwanda_pop.tif
+      --sha "$ENGINE_SHA" --cpus 1 4 --rasters "${rasters[@]}"
     ;;
   measure)
     python "$driver/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
       --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
-      --cases three thirty drive retail admin \
+      --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio
     python "$driver/runner_review.py" "$report"
     ;;
