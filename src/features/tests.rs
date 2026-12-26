@@ -321,6 +321,29 @@ fn geojson_properties_can_start_and_change_order_in_later_pieces() {
 }
 
 #[test]
+fn geojson_array_boundaries_must_separate_whole_objects() {
+    let zone = r#"{"type":"Feature","geometry":null,"properties":{"value":true}}"#;
+    let count = 5 * PIECE;
+    let prefix = format!("{zone},\r\n ").repeat(count);
+    let read = |tail: &str| {
+        let text =
+            format!(r#"{{ "type" : "FeatureCollection", "features" : [ {prefix}{tail} ] }}"#);
+        read_geojson(&text, &Include::Everything, Form::Short)
+    };
+    for value in [r#""a }, { b""#, r#"[{"first":1},{"last":2}]"#, "123.00"] {
+        let last = zone.replace("true", value);
+        let found = read(&last).unwrap();
+        assert_eq!(found.outlines.len(), count + 1);
+        assert_eq!(found.columns[0].1.get(count), Some(value));
+    }
+    // Neither a missing object nor non-JSON whitespace is a separator.
+    for bad in ["", ",,", ",\u{a0}", "\u{1e},"] {
+        assert!(read(&format!("{zone}{bad}{zone}")).is_err());
+    }
+    assert!(read("").is_err());
+}
+
+#[test]
 fn geojson_lines_still_accept_collections_and_report_invalid_records() {
     // Enough single-line objects to let workers read the lines directly.
     let prefix = "{\"type\":\"Feature\",\"geometry\":null,\"properties\":{\"note\":\"a string with } and {\"}}\n".repeat(4 * PIECE);

@@ -296,20 +296,65 @@ fn alternatives(items: &Items<'_>, cancel: &AtomicBool) -> Result<Vec<String>> {
     Ok(keys.names.into_iter().map(Cow::into_owned).collect())
 }
 
-/// Read the zones in a text.
-pub(super) fn read(
-    text: &str,
-    wanted: &Wanted<'_>,
-    threads: usize,
-    cancel: &AtomicBool,
-) -> Result<Features> {
-    // With one object per line the workers can do the first parse, too. Each must
-    // consume a whole object. On a collection, multiline object, NaN or any other
-    // error, use the general reader to interpret the original text.
-    if text.len() >= 1 << 16 {
-        let mut lines = Vec::new();
+/// Inside an array only these four characters can separate JSON tokens.
+fn space(c: char) -> bool {
+    matches!(c, ' ' | '\n' | '\r' | '\t')
+}
+
+/// Only a bare array or the common collection with no other members. In
+/// particular, leave any collection with a CRS to the general reader.
+fn simple_array(text: &str) -> Option<&str> {
+    let mut rest = next_object(text).trim_end();
+    if rest.starts_with('{') {
+        rest = rest.strip_suffix('}')?.trim_end_matches(space);
+        for token in [
+            "{",
+            r#""type""#,
+            ":",
+            r#""FeatureCollection""#,
+            ",",
+            r#""features""#,
+            ":",
+        ] {
+            rest = rest.strip_prefix(token)?.trim_start_matches(space);
+        }
+    }
+    Some(
+        rest.strip_prefix('[')?
+            .strip_suffix(']')?
+            .trim_matches(space),
+    )
+}
+
+/// Try to share even the first parse among workers. These are only *possible*
+/// boundaries. Each slice must parse as one complete object, and the only bytes
+/// we omit between objects of an array are whitespace and exactly one comma.
+/// A boundary in a string or nested array leaves an incomplete object, so the
+/// caller retries with the general reader.
+fn simple_objects<'a>(text: &'a str, cancel: &AtomicBool) -> Result<Option<Items<'a>>> {
+    let mut all = Vec::new();
+    if let Some(array) = simple_array(text) {
+        if !array.starts_with('{') || !array.ends_with('}') {
+            return Ok(None);
+        }
+        let mut start = 0;
+        for (i, (at, _)) in array.match_indices('}').enumerate() {
+            if i % PIECE == 0 {
+                check_cancel(cancel)?;
+            }
+            let rest = array[at + 1..].trim_start_matches(space);
+            if let Some(next) = rest.strip_prefix(',') {
+                let next = next.trim_start_matches(space);
+                if next.starts_with('{') {
+                    all.push((&array[start..=at], None));
+                    start = array.len() - next.len();
+                }
+            }
+        }
+        all.push((&array[start..], None));
+    } else {
         for line in text.lines() {
-            if lines.len() % PIECE == 0 {
+            if all.len() % PIECE == 0 {
                 check_cancel(cancel)?;
             }
             let line = next_object(line).trim_end();
@@ -317,21 +362,28 @@ pub(super) fn read(
                 continue;
             }
             if !line.starts_with('{') || !line.ends_with('}') {
-                lines.clear();
-                break;
+                return Ok(None);
             }
-            lines.push((line, None));
+            all.push((line, None));
         }
-        if lines.len() >= PIECE {
-            let items = Items {
-                all: lines,
-                crs: None,
-            };
-            if let Ok(found) = read_items(items, text.len(), wanted, threads, cancel, true) {
-                return Ok(found);
-            }
-            check_cancel(cancel)?;
+    }
+    Ok((all.len() >= PIECE).then_some(Items { all, crs: None }))
+}
+
+/// Read the zones in a text.
+pub(super) fn read(
+    text: &str,
+    wanted: &Wanted<'_>,
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Features> {
+    if text.len() >= 1 << 16
+        && let Some(items) = simple_objects(text, cancel)?
+    {
+        if let Ok(found) = read_items(items, text.len(), wanted, threads, cancel, true) {
+            return Ok(found);
         }
+        check_cancel(cancel)?;
     }
     let changed;
     let items = match split(text, cancel) {
@@ -357,7 +409,7 @@ fn read_items(
     wanted: &Wanted<'_>,
     threads: usize,
     cancel: &AtomicBool,
-    lines: bool,
+    single_objects: bool,
 ) -> Result<Features> {
     let all = matches!(wanted.include, Include::Everything);
     let mut names = wanted.include.names(|| Ok(Vec::new()))?;
@@ -376,7 +428,7 @@ fn read_items(
                 true => serde_json::from_str::<Object<'_>>(text)?,
                 false => Object::default(),
             };
-            if lines {
+            if single_objects {
                 ensure!(
                     object.features.is_none()
                         && !matches!(&*object.kind, "FeatureCollection" | "Topology"),
