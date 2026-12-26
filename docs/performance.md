@@ -38,13 +38,15 @@ A median needs all pixels of a zone and not only their sum. `skarve.zonal_stats`
 
 ### Try it
 
-Other computers, rasters and zones give other ratios. [`benchmarks/many-zones/compare.py`](../benchmarks/many-zones/compare.py) makes this raster and these zones, and runs all of it on your computer:
+Other computers, rasters and zones give other ratios. [`benchmarks/many-zones/compare.py`](../benchmarks/many-zones/compare.py) makes the same raster and zones. The tables above keep the original measurements. New runs shuffle the programs in each round with a fixed seed and report median times. Use `--sets million` to include the million-zone case on its own.
 
 ```sh
 pip install skarve-engine geopandas rasterio exactextract
-python benchmarks/many-zones/compare.py work
+python benchmarks/many-zones/compare.py work --rounds 7 2> timings.jsonl
 python benchmarks/many-zones/compare.py work --sets large --statistics median
 ```
+
+Each measurement records the round, program and first result used for comparison. Compare programs within the same round on the same machine. The script checks the number of zones, missing values and agreement to an absolute or relative tolerance of `1e-5`. It keeps interpolated and inverted-CDF medians in separate tables. Agreement with the first result checks consistency. The [full benchmark suite](../benchmarks/sota/README.md) also checks answers against an independent reference.
 
 ## What makes a query fast
 

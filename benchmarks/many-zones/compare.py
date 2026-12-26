@@ -5,9 +5,8 @@
 
 This makes a raster of 10,000 x 10,000 pixels and several sets of zones in the folder WORK, if they are not there yet.
 Then every program finds the mean, the smallest and the largest pixel of each zone, or other statistics. Each run is a
-process of its own, which opens the raster itself. The programs take turns, so that a computer that becomes slower does
-so for all of them, and the fastest run of each counts. A program is left out if it is not installed, or if it has no
-such statistic.
+process of its own, which opens the raster itself. In each round the programs run once each in a shuffled order.
+The tables give the median times. Standard error records the individual measurements as JSON lines.
 
 There are two tables, because these are two different things:
 
@@ -23,13 +22,15 @@ import argparse
 import importlib
 import importlib.util
 import json
+import math
 import os
 import platform
+import random
 import shutil
+from statistics import median
 import subprocess
 import sys
 import time
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -91,7 +92,7 @@ def peak():
     try:
         import resource
     except ImportError:
-        return float("nan")
+        return None
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**20 if sys.platform == "darwin" else 2**10)
 
 
@@ -111,9 +112,10 @@ def call(statistics, name, raster, zones, output):
         function = lambda: exact_extract(raster, frame, statistics, output="pandas", **FUNCTIONS[name])  # noqa: E731
     before, start = peak(), time.perf_counter()
     table = function()
-    seconds, memory = time.perf_counter() - start, peak() - before
+    seconds = time.perf_counter() - start
+    memory = None if before is None else peak() - before
     np.save(output, table[statistics].to_numpy(float))
-    print(json.dumps({"seconds": seconds, "memory": memory}))
+    print(json.dumps({"seconds": seconds, "memory": memory}, allow_nan=False))
 
 
 def run_function(name, options, raster, zones, output):
@@ -140,10 +142,26 @@ def run_command(name, options, raster, zones, output):
 
 
 def difference(one, other):
-    """The largest relative difference between two tables. Zones without pixels must be the same in both."""
-    if (np.isnan(one) != np.isnan(other)).any():
-        return float("inf")
-    return float(np.nanmax(np.abs(one - other) / np.maximum(np.abs(one), 1e-300)))
+    """Compare equally shaped tables in input order. Missing zones must agree."""
+    if one.shape != other.shape:
+        raise ValueError(f"Different table shapes {one.shape} and {other.shape}")
+    if np.isinf(one).any() or np.isinf(other).any():
+        raise ValueError("Infinite statistic")
+    missing = np.isnan(one)
+    if not np.array_equal(missing, np.isnan(other)):
+        raise ValueError("Different zones without data")
+    if missing.all(axis=0).any():
+        raise ValueError("No values for a statistic in any zone")
+    with np.errstate(over="ignore"):
+        largest = float(np.nanmax(np.abs(one - other) / np.maximum(np.abs(one), 1e-300)))
+    if not math.isfinite(largest):
+        raise ValueError("Relative difference overflowed")
+    return largest
+
+
+def memory_peak(trials):
+    values = [trial["memory"] for trial in trials if trial["memory"] is not None]
+    return f"{max(values):.0f}" if values else "n/a"
 
 
 def versions(options, functions, commands):
@@ -165,21 +183,37 @@ def main():
     parser.add_argument("--gdal", default=shutil.which("gdal"), help="the command of GDAL, version 3.12 or later")
     parser.add_argument("--call", nargs=4, help=argparse.SUPPRESS)
     options = parser.parse_args()
-    warnings.simplefilter("ignore")
     if options.call:
         return call(options.statistics.split(","), *options.call)
+
+    sets, statistics = options.sets.split(","), options.statistics.split(",")
+    if options.rounds < 1:
+        parser.error("--rounds must be positive")
+    if len(set(sets)) != len(sets) or set(sets) - ZONES.keys():
+        parser.error(f"--sets must list distinct names from {','.join(ZONES)}")
+    if len(set(statistics)) != len(statistics) or not all(s.strip() for s in statistics):
+        parser.error("--statistics must list distinct nonempty names")
+    if any(s != s.strip() for s in statistics):
+        parser.error("Use commas without spaces in --statistics")
+    functions = [name for name in FUNCTIONS if importlib.util.find_spec(name.split(",")[0])]
+    commands = [name for name in COMMANDS if getattr(options, name.split()[0])]
+    if "median" in statistics:
+        commands = [name for name in commands if not name.startswith("gdal")]
+    functions = [name for name in functions if name.startswith(options.only)]
+    commands = [name for name in commands if name.startswith(options.only)]
+    if not functions and not commands:
+        parser.error("No installed program matches this selection")
+
+    def rule(name):
+        if "median" not in statistics:
+            return ""
+        return "interpolated" if name.startswith("exactextract") else "inverted-CDF"
 
     options.work.mkdir(parents=True, exist_ok=True)
     raster, output = options.work / "raster.tif", options.work / "result.npy"
     if not raster.exists():
         make_raster(raster)
-    functions = [name for name in FUNCTIONS if importlib.util.find_spec(name.split(",")[0])]
-    commands = [name for name in COMMANDS if getattr(options, name.split()[0])]
-    if "median" in options.statistics:
-        commands = [name for name in commands if not name.startswith("gdal")]
-    kinds = [([name for name in names if name.startswith(options.only)], run)
-             for names, run in ((functions, run_function), (commands, run_command))]
-    sets, runs = options.sets.split(","), {}
+    runs = {}
     for set_name in sets:
         zones = options.work / f"{set_name}.gpkg"
         if not zones.exists():
@@ -188,29 +222,49 @@ def main():
         with open(raster, "rb") as file:
             while file.read(1 << 20):
                 pass
-        expected = None
-        for _ in range(options.rounds):
-            for names, run in kinds:
-                for name in names:
-                    found, table = run(name, options, raster, zones, output)
-                    expected = table if expected is None else expected
-                    found["difference"] = difference(expected, table)
-                    runs.setdefault((set_name, name), []).append(found)
-                    print(json.dumps({"zones": set_name, "program": name, **found}), file=sys.stderr, flush=True)
+        expected = {}
+        shape = (ZONES[set_name][0], len(statistics))
+        rng = random.Random(20261221 + list(ZONES).index(set_name))
+        for rep in range(1, options.rounds + 1):
+            order = functions + commands
+            rng.shuffle(order)
+            for name in order:
+                run = run_function if name in functions else run_command
+                found, table = run(name, options, raster, zones, output)
+                reference, answer = expected.setdefault(rule(name), (name, table))
+                event = dict(zones=set_name, program=name, round=rep, reference=reference, **found)
+                try:
+                    if table.shape != shape:
+                        raise ValueError(f"Expected shape {shape}, got {table.shape}")
+                    event["difference"] = difference(answer, table)
+                    if event["difference"] > 1e-5 and np.any(
+                        np.abs(answer - table) > 1e-5 * np.maximum(1, np.abs(answer))
+                    ):
+                        raise ValueError(f"Statistics disagree with {reference} beyond tolerance")
+                except ValueError as error:
+                    event["error"] = str(error)
+                    raise ValueError(f"{name}, {set_name}, round {rep} — {error}") from error
+                finally:
+                    print(json.dumps(event, allow_nan=False), file=sys.stderr, flush=True)
+                runs.setdefault((set_name, name), []).append(event)
 
-    print(f"{platform.platform()}, {os.cpu_count()} cores; {', '.join(versions(options, functions, commands))}")
-    for (names, _), title in zip(kinds, ("Python function", "Command")):
-        if not names:
-            continue
-        print(f"\n| {title}, seconds | {' | '.join(sets)} |\n|---|{'---|' * len(sets)}")
-        for name in names:
-            print(f"| {name} |", " | ".join(f"{min(run['seconds'] for run in runs[s, name]):.2f}" for s in sets), "|")
-    if kinds[0][0]:
-        print(f"\n| Memory for the call, MiB | {' | '.join(sets)} |\n|---|{'---|' * len(sets)}")
-        for name in kinds[0][0]:
-            print(f"| {name} |", " | ".join(f"{max(run['memory'] for run in runs[s, name]):.0f}" for s in sets), "|")
+    print(f"{platform.platform()}, {os.cpu_count()} logical CPUs, {', '.join(versions(options, functions, commands))}")
+    rounds = "round" if options.rounds == 1 else "rounds"
+    print(f"Median time over {options.rounds} {rounds} for {options.statistics}.")
+    for names, title in ((functions, "Python function"), (commands, "Command")):
+        for method in dict.fromkeys(map(rule, names)):
+            heading = f"{title}, {method} median" if method else title
+            print(f"\n| {heading}, seconds | {' | '.join(sets)} |\n|---|{'---|' * len(sets)}")
+            group = [name for name in names if rule(name) == method]
+            for name in group:
+                times = [median(run["seconds"] for run in runs[s, name]) for s in sets]
+                print(f"| {name} |", " | ".join(f"{t:.2f}" for t in times), "|")
+            if names is functions:
+                print(f"\n| {heading}, peak increase in MiB | {' | '.join(sets)} |\n|---|{'---|' * len(sets)}")
+                for name in group:
+                    print(f"| {name} |", " | ".join(memory_peak(runs[s, name]) for s in sets), "|")
     largest = max(run["difference"] for found in runs.values() for run in found)
-    print(f"\nLargest relative difference between the results of two programs: {largest:.1e}")
+    print(f"\nLargest relative difference from the first result for the same definition is {largest:.1e}.")
 
 
 if __name__ == "__main__":
