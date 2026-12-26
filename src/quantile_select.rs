@@ -12,7 +12,7 @@ use crate::{
     downloads::in_waves,
     model::check_cancel,
     reducers::{Reducers, Whole},
-    source::{Ahead, NativeTileTask, ReadMetrics, Scan, Wanted, WindowSource},
+    source::{Ahead, NativeTileTask, ReadMetrics, Scan, Wanted, WindowSource, read_checked_window},
     typed_reduce::{self, BLOCK, TypedBandView, reduce_typed_tile_into},
     vectors::wide_vectors,
 };
@@ -1145,11 +1145,11 @@ fn read_batch_tile(
         let (positions, rest) = wanted.split_at(group.len());
         wanted = rest;
         io.reserve(tile.width, tile.height, group.len())?;
+        let request = Wanted {
+            window: [tile.x, tile.y, tile.width, tile.height],
+            bands: &group,
+        };
         let native = if let Some((pty, ptx, ly, lx)) = tile.phys_tile {
-            let request = Wanted {
-                window: [tile.x, tile.y, tile.width, tile.height],
-                bands: &group,
-            };
             scan.visit_physical(pty, ptx, request, max_bytes, cancel, &mut |views| {
                 ensure!(
                     views.len() == positions.len(),
@@ -1175,22 +1175,7 @@ fn read_batch_tile(
         let metrics = match native {
             Some(metrics) => metrics,
             None => {
-                let (raster, metrics) = source.read_selected_window_cancellable(
-                    tile.x,
-                    tile.y,
-                    tile.width,
-                    tile.height,
-                    &group,
-                    max_bytes,
-                    cancel,
-                )?;
-                check_cancel(cancel)?;
-                crate::source::validate_window(
-                    source.metadata(),
-                    &raster,
-                    [tile.x, tile.y, tile.width, tile.height],
-                    &group,
-                )?;
+                let (raster, metrics) = read_checked_window(source, request, max_bytes, cancel)?;
                 for (&i, band) in positions.iter().zip(&raster.bands) {
                     let tb = TileBand::Window {
                         values: &band.values,
@@ -1404,13 +1389,14 @@ fn read_tile(
     check_cancel(cancel)?;
     for wanted in wanted.chunks(source.max_read_bands().max(1)) {
         let group: Vec<usize> = wanted.iter().map(|&i| bands[i]).collect();
+        let request = Wanted {
+            window: [task.x, task.y, task.width, task.height],
+            bands: &group,
+        };
         let native = scan.visit_physical(
             task.tile_y,
             task.tile_x,
-            Wanted {
-                window: [task.x, task.y, task.width, task.height],
-                bands: &group,
-            },
+            request,
             max_bytes,
             cancel,
             &mut |views| {
@@ -1427,19 +1413,7 @@ fn read_tile(
         let metrics = match native {
             Some(metrics) => metrics,
             None => {
-                let (raster, metrics) = source.read_selected_window_cancellable(
-                    task.x,
-                    task.y,
-                    task.width,
-                    task.height,
-                    &group,
-                    max_bytes,
-                    cancel,
-                )?;
-                ensure!(
-                    raster.bands.len() == wanted.len(),
-                    "source returned incompatible tile band count"
-                );
+                let (raster, metrics) = read_checked_window(source, request, max_bytes, cancel)?;
                 for (&i, band) in wanted.iter().zip(&raster.bands) {
                     let band = TileBand::Window {
                         values: &band.values,

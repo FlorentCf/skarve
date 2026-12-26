@@ -1243,6 +1243,27 @@ impl Default for HttpOptions {
     }
 }
 
+/// Read a normalized window when a reader could not supply a native tile.
+/// No samples may reach a reducer before checking which window came back.
+pub(crate) fn read_checked_window(
+    source: &dyn WindowSource,
+    Wanted { window, bands }: Wanted<'_>,
+    max_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<(Raster, ReadMetrics)> {
+    check_cancel(cancel)?;
+    let [x, y, width, height] = window;
+    ensure!(
+        source.read_buffer_bound(width, height, bands)? <= max_bytes,
+        "source window allocation budget exceeded"
+    );
+    let (raster, metrics) =
+        source.read_selected_window_cancellable(x, y, width, height, bands, max_bytes, cancel)?;
+    check_cancel(cancel)?;
+    validate_window(source.metadata(), &raster, window, bands)?;
+    Ok((raster, metrics))
+}
+
 /// Enforce the reader contract before caching, reducing, or persisting a window.
 /// A valid raster alone does not prove its position or requested band ordering.
 pub(crate) fn validate_window(
