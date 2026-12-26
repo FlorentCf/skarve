@@ -135,10 +135,10 @@ def verified(*engines):
     }
 
 
-def trial_run(report, folder, patch, checks, series):
+def trial_run(report, folder, patch, checks, series, profile="standard5"):
     rows = [
         dict(bench_id="trial", category="example", title="test", dataset_id="worldcover_10m_cog",
-             workload_id="probe", mode="single", stat_profile="standard5", bands="all", band_count=1,
+             workload_id="probe", mode="single", stat_profile=profile, bands="all", band_count=1,
              zone_count=1, estimated_cells_total=10, os_cache="warm", transport="local", emulated_rtt_ms=0,
              notes="", engine=engine, rep=i, ok=ms is not None, compute_wall_ms=ms,
              error="timeout" if ms is None else None)
@@ -223,6 +223,60 @@ def test_zero_quartiles_are_values(suite):
 
     props = dict(b1_q25=0.0, b1_median=0.0, b1_quantile_75=0.0)
     assert extract_band_dict(props, "b1_", "quantile") == dict(q25=0., median=0., q50=0., q75=0.)
+
+
+def test_quartiles_need_matching_definitions_before_ranking(suite, tmp_path, monkeypatch):
+    _, report = suite
+    series = {"skarve-native": [1, 1], "exactextract-feature": [2, 2], "gdal-zonal-frac-feature": [3, 3]}
+    checks = verified(*series)
+    evidence = checks["synthetic_oracle"]["engines"]
+    evidence["skarve-native"]["quartiles"] = {"passed": True}
+    evidence["exactextract-feature"]["quartiles"] = {"passed": False}
+    standard = trial_run(report, tmp_path, monkeypatch, checks, series)["workloads"]["trial"]
+    assert standard["best_class1_competitor"] == "exactextract-feature"
+    ranks = trial_run(report, tmp_path, monkeypatch, checks, series, profile="quantile")["workloads"]["trial"]
+    assert ranks["best_class1_competitor"] is None
+    assert ranks["skarve_native_ref"] == "skarve-native"
+    for engine in ("exactextract-feature", "gdal-zonal-frac-feature"):
+        assert ranks["engines"][engine]["compute_median_ms"]
+        assert "quartile" in ranks["engines"][engine]["accuracy_issue"]
+    standard["stat_profile"] = "quantile"
+    assert "Competitor excluded" in report.recorded_comparison(standard, "skarve-native", checks)
+
+
+def test_gdal_csv_matches_every_input_zone_and_band(suite, tmp_path):
+    from workers.gdal_zonal_worker import parse_zonal_csv
+
+    path = tmp_path / "out.csv"
+    path.write_text("zone_id,sum_band_1,sum_band_2\nb,3,4\na,1,2\n")
+    assert parse_zonal_csv(path, 2, "sum_only", ["a", "b"]) == [
+        {"zone_id": "a", "bands": [{"sum": 1.0}, {"sum": 2.0}]},
+        {"zone_id": "b", "bands": [{"sum": 3.0}, {"sum": 4.0}]},
+    ]
+    for body in ("a,2\na,1\nb,3", "a,1", "a,1\nb,3\nc,4", ",1\nb,3", "a,broken\nb,3"):
+        path.write_text(f"zone_id,sum\n{body}\n")
+        with pytest.raises(ValueError):
+            parse_zonal_csv(path, 1, "sum_only", ["a", "b"])
+    path.write_text("zone_id,sum\na,1\nb,3\n")
+    with pytest.raises(ValueError):
+        parse_zonal_csv(path, 2, "sum_only", ["a", "b"])
+
+
+def test_exactextract_keeps_band_quartiles_and_checks_zone_ids(suite):
+    from workers.exactextract_worker import extract_band_dict, ordered_properties
+
+    def item(zid):
+        return {"properties": {"zone_id": zid, "b0_median": 4.0, "b0_quantile_25": 0.0, "b0_quantile_75": 5.0}}
+
+    a, b = item("a"), item("b")
+    assert ordered_properties([b, a], ["a", "b"]) == [a["properties"], b["properties"]]
+    for results in ([a], [a, a], [a, a, b], [a, item("unknown")]):
+        with pytest.raises(ValueError):
+            ordered_properties(results, ["a", "b"])
+    props = a["properties"]
+    assert extract_band_dict(props, "b0_", "quantile") == dict(q25=0., median=4., q50=4., q75=5.)
+    with pytest.raises(ValueError):
+        extract_band_dict(props, "b1_", "quantile")
 
 
 def test_baseline_comparison_uses_recorded_pairs_and_keeps_failures(suite):

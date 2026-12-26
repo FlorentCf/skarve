@@ -215,8 +215,9 @@ print(json.dumps({"tif": str(tif), "geojson": str(gj), "gpkg": str(gpkg), "oracl
             "accuracy_class": ENGINE_META[eng]["accuracy_class"],
             **cmp,
         }
-        # Check Skarve's rank definition separately. Other tools can interpolate.
-        if eng.startswith("skarve-"):
+        # A match for sums and means does not establish that the engines use
+        # the same definition of a quartile. Keep this check profile-specific.
+        if eng.startswith(("skarve-", "exactextract-")):
             ranks = measure("quantile")
             check = compare_rows(ranks.get("rows", []), oracle_rows, abs_tol=0, rel_tol=0,
                                  fields=("median", "q25", "q50", "q75"))
@@ -224,7 +225,8 @@ print(json.dumps({"tif": str(tif), "geojson": str(gj), "gpkg": str(gpkg), "oracl
                 check["error"] = ranks.get("error") or ranks.get("reason")
                 check["passed"] = False
             results[eng]["quartiles"] = check
-            results[eng]["passed"] = cmp["passed"] and check["passed"]
+            if eng.startswith("skarve-"):
+                results[eng]["passed"] = cmp["passed"] and check["passed"]
     return {"cases": [r["zone_id"] for r in oracle_rows], "engines": results}
 
 

@@ -38,7 +38,7 @@ LOCAL_READER = {
 }
 
 
-def accuracy_issue(checks: dict, dataset: str, engine: str) -> str | None:
+def accuracy_issue(checks: dict, dataset: str, engine: str, profile: str = "standard5") -> str | None:
     """Reconstruct eligibility from the checks, including in archived summaries."""
     meta = ENGINE_META.get(engine)
     if not meta:
@@ -49,12 +49,16 @@ def accuracy_issue(checks: dict, dataset: str, engine: str) -> str | None:
         ids = ("worldpop_20band_rowgroup",)
     if not ids:
         return "No real check for this dataset"
+    # HTTP changes transport, MT changes scheduling and row groups
+    # change layout. Each still needs its reader's synthetic pass.
+    oracle = {"skarve-native-mt": "skarve-native", "skarve-skv-mt": "skarve-skv",
+              "skarve-skv-rowgroup": "skarve-skv"}.get(reader, reader)
+    result = checks.get("synthetic_oracle", {}).get("engines", {}).get(oracle, {})
+    if profile == "quantile" and meta["accuracy_class"].startswith("class1_"):
+        ranks = result.get("quartiles")
+        if not isinstance(ranks, dict) or ranks.get("passed") is not True:
+            return f"Missing or failed inverted-CDF quartile check for {oracle}"
     if meta["family"] == "skarve":
-        # HTTP changes transport, MT changes scheduling and row groups
-        # change layout. Each still needs its reader's synthetic pass.
-        oracle = {"skarve-native-mt": "skarve-native", "skarve-skv-mt": "skarve-skv",
-                  "skarve-skv-rowgroup": "skarve-skv"}.get(reader, reader)
-        result = checks.get("synthetic_oracle", {}).get("engines", {}).get(oracle, {})
         if result.get("passed") is not True or result.get("ok") is False:
             return f"Missing or failed synthetic check for {oracle}"
         failed = checks.get("class1_disqualified", {})
@@ -211,7 +215,7 @@ def analyze(out_dir: Path) -> dict:
                     ok_recs.append(r)
                 else:
                     fail_recs.append(r)
-            issue = accuracy_issue(correctness, bmeta["dataset_id"], eng)
+            issue = accuracy_issue(correctness, bmeta["dataset_id"], eng, bmeta["stat_profile"])
             reps = {r["rep"]: r["compute_wall_ms"] for r in ok_recs}
             error = None
             if fail_recs:
@@ -683,10 +687,11 @@ def recorded_comparison(workload: dict, engine: str, checks: dict) -> str:
     competitor = workload.get("best_class1_competitor")
     other = engines.get(competitor, {})
     dataset = workload.get("dataset_id")
+    profile = workload.get("stat_profile", "standard5")
     ref = next((p for p in workload.get("paired", {}).values() if p["skarve_engine"] == engine), None)
     if not data.get("ok_count"):
         status = "No successful runs"
-    elif data.get("disqualified") or accuracy_issue(checks, dataset, engine):
+    elif data.get("disqualified") or accuracy_issue(checks, dataset, engine, profile):
         status = "Excluded by accuracy checks"
     elif data.get("fail_count") or data["ok_count"] < 2 or data.get("eligible") is False:
         status = "Incomplete repetitions"
@@ -694,7 +699,7 @@ def recorded_comparison(workload: dict, engine: str, checks: dict) -> str:
         status = "Not a paired reference"
     elif not other:
         status = "No recorded competitor"
-    elif other.get("disqualified") or accuracy_issue(checks, dataset, competitor):
+    elif other.get("disqualified") or accuracy_issue(checks, dataset, competitor, profile):
         status = "Competitor excluded by accuracy checks"
     else:
         pair = ref["comparisons"].get(competitor)
@@ -991,7 +996,8 @@ def generate_report_md(
     if "catH_adv_median_quantile" in ws_all:
         a("The adversarial quartile test sets quantile_max_samples to 1,000,000 to force raw reads. "
           "This is an explicit test setting. Skarve uses the inverted CDF and exactextract "
-          "interpolates, so these two definitions can produce different quartiles.\n")
+          "interpolates. Timings remain visible, and a paired ranking requires matching "
+          "quartiles on the independent test cases.\n")
     if "catH_adv_single_band_rowgroup" in ws_all:
         a("A single band in a row-grouped SKV can require decoding other bands in its group.\n")
 

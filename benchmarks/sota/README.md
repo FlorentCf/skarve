@@ -15,6 +15,8 @@ Trigger `.github/workflows/benchmark-sota.yml` via `workflow_dispatch` with:
 
 The correctness checks run first. They compare every zone, band and statistic, including Skarve's quartiles against a sorted reference with exact sums of the coverage fractions. Any Skarve failure stops the run before timing. Each Class 1 engine needs a recorded pass on the applicable real checks. HTTP configurations use their local reader's results. Multi-core configurations have their own real checks. Discrete engines can differ numerically, but malformed rows and nonfinite values fail the check.
 
+The median and quartile workload also requires a match with the inverted-CDF reference. For example, exactextract interpolates between values. If its quartiles differ, the report keeps its measured times and omits the pair from that ranking. Its results for sums, counts, means and extrema are assessed separately.
+
 The report keeps raw timings and errors for incomplete runs. Comparisons require every scheduled repetition to finish successfully and at least two matching pairs. Two to five pairs give a descriptive median and an inconclusive verdict. Even the full range of five independent observations covers the population median of a continuous distribution only 93.75% of the time. The report therefore reserves 95% bootstrap intervals and win or loss verdicts for six or more pairs. A quick run checks the pipeline. Only the seven-repetition workloads of a standard run can produce a verdict.
 
 Completed runs upload `host_info.json`, `dataset_manifest.json`, `skv_preparation.json`, `correctness.json`, `raw_results.jsonl`, `summary.json`, `summary.csv`, `REPORT.md` and `dashboard.html`.

@@ -18,7 +18,6 @@ import math
 import os
 from pathlib import Path
 import re
-import resource
 import subprocess
 import sys
 import tempfile
@@ -32,23 +31,23 @@ def read_vmhwm_kb() -> int:
                 return int(line.split()[1])
     except Exception:
         pass
+    import resource
     return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 def parse_float(v):
     if v is None or v == "":
         return None
-    try:
-        f = float(v)
-        return None if (math.isnan(f) or not math.isfinite(f)) else f
-    except Exception:
-        return None
+    number = float(v)
+    return number if math.isfinite(number) else None
 
 
 def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_order: list[str]) -> list[dict]:
     with csv_path.open("r", newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
+        if "zone_id" not in fieldnames or len(set(fieldnames)) != len(fieldnames):
+            raise ValueError("GDAL must return zone_id and distinct statistic columns")
         raw_rows = list(reader)
 
     # Detect band column naming convention in GDAL 3.12+/3.13+
@@ -64,7 +63,6 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
             f"{stat_name}_band_{band_idx_1based}",
             f"{stat_name}_{band_idx_1based}",
             f"{band_idx_1based}_{stat_name}",
-            stat_name,
         ]
         for c in candidates:
             if c in row:
@@ -74,11 +72,13 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
         for k in fieldnames:
             if pat.search(k):
                 return parse_float(row[k])
-        return None
+        raise ValueError(f"GDAL omitted {stat_name} for band {band_idx_1based}")
 
     by_id = {}
-    for idx, row in enumerate(raw_rows):
-        zid = str(row.get("zone_id") or (zone_ids_order[idx] if idx < len(zone_ids_order) else str(idx)))
+    for row in raw_rows:
+        zid = row["zone_id"]
+        if not zid or zid in by_id or None in row or None in row.values():
+            raise ValueError(f"malformed or duplicate GDAL row for zone {zid!r}")
         bands = []
         for b1 in range(1, n_bands + 1):
             if stat_profile == "sum_only":
@@ -104,7 +104,9 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
                 })
         by_id[zid] = bands
 
-    return [{"zone_id": zid, "bands": by_id[zid]} for zid in zone_ids_order if zid in by_id]
+    if len(by_id) != len(zone_ids_order) or by_id.keys() != set(zone_ids_order):
+        raise ValueError("GDAL did not return one row per input zone")
+    return [{"zone_id": zid, "bands": by_id[zid]} for zid in zone_ids_order]
 
 
 def run_gdal_inproc(
@@ -121,7 +123,7 @@ def run_gdal_inproc(
     from osgeo import gdal
 
     if not hasattr(gdal, "Run"):
-        return False
+        raise NotImplementedError("GDAL Python bindings have no Run method")
     kwargs = {
         "input": raster_loc,
         "zones": zones_path,
@@ -306,7 +308,7 @@ def main() -> int:
 
         compute_wall_ms = (time.perf_counter() - t0) * 1000.0
         # Combine self + any child CLI CPU / RSS cleanly
-        ru_self = resource.getrusage(resource.RUSAGE_SELF)
+        import resource
         ru_child = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu_ms = ((time.process_time() - c0) + (ru_child.ru_utime + ru_child.ru_stime)) * 1000.0
         peak_rss_kb = max(read_vmhwm_kb(), int(ru_child.ru_maxrss))

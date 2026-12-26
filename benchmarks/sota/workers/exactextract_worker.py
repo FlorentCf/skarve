@@ -35,12 +35,26 @@ def clean_num(v):
     return v
 
 
+def ordered_properties(results: list, zone_ids: list[str]) -> list[dict]:
+    """Keep the caller's order without discarding duplicate or unexpected answers."""
+    by_id = {}
+    for result in results:
+        props = result["properties"]
+        zid = str(props["zone_id"])
+        if zid in by_id:
+            raise ValueError(f"duplicate exactextract zone {zid!r}")
+        by_id[zid] = props
+    if len(by_id) != len(zone_ids) or by_id.keys() != set(zone_ids):
+        raise ValueError("exactextract did not return one result per input zone")
+    return [by_id[zid] for zid in zone_ids]
+
+
 def extract_band_dict(props: dict, prefix: str, stat_profile: str) -> dict:
     def g(name: str):
         key = f"{prefix}{name}"
         if key in props:
             return clean_num(props[key])
-        return None
+        raise ValueError(f"exactextract omitted {key!r}")
 
     if stat_profile == "sum_only":
         return {"sum": g("sum")}
@@ -48,7 +62,10 @@ def extract_band_dict(props: dict, prefix: str, stat_profile: str) -> dict:
         # exactextract names quantile(q=0.25) as 'quantile_25' or 'quantile(q=0.25)'
         def quantile(p):
             names = (f"q{p}", f"quantile_{p}", f"quantile(q=0.{p})")
-            return next((g(name) for name in names if f"{prefix}{name}" in props), None)
+            for name in names:
+                if f"{prefix}{name}" in props:
+                    return g(name)
+            raise ValueError(f"exactextract omitted {prefix}q{p}")
 
         med = g("median")
         return {"median": med, "q25": quantile(25), "q50": med, "q75": quantile(75)}
@@ -89,14 +106,16 @@ def main() -> int:
     import rasterio
 
     fc = json.loads(Path(args.zones_geojson).read_text())
-    features_raw = fc["features"]
+    features_raw = fc["features"][:1] if args.mode == "single" else fc["features"]
     for f in features_raw:
         f["properties"]["zone_id"] = str(f["properties"]["zone_id"])
 
     if args.stat_profile == "sum_only":
         ops = ["sum"]
     elif args.stat_profile == "quantile":
-        ops = ["median", "q25=quantile(q=0.25)", "q75=quantile(q=0.75)"]
+        # exactextract appends the percentile itself. Explicit names become
+        # q25_25 etc. and collide across bands.
+        ops = ["median", "quantile(q=0.25)", "quantile(q=0.75)"]
     else:
         ops = ["sum", "count", "mean", "min", "max"]
 
@@ -146,7 +165,7 @@ def main() -> int:
                 include_cols=["zone_id"],
                 max_cells_in_memory=16_000_000,
             )
-            props = res[0]["properties"]
+            [props] = ordered_properties(res, [features_raw[0]["properties"]["zone_id"]])
             rows.append({
                 "zone_id": str(props["zone_id"]),
                 "bands": [extract_band_dict(props, pref, args.stat_profile) for pref in prefixes],
@@ -165,8 +184,8 @@ def main() -> int:
                     max_cells_in_memory=16_000_000,
                 )
                 per_query_ms.append(round((time.perf_counter() - tq0) * 1000.0, 4))
+                [props] = ordered_properties(res, [feat["properties"]["zone_id"]])
                 if args.return_rows:
-                    props = res[0]["properties"]
                     rows.append({
                         "zone_id": str(props["zone_id"]),
                         "bands": [extract_band_dict(props, pref, args.stat_profile) for pref in prefixes],
@@ -181,15 +200,12 @@ def main() -> int:
                 include_cols=["zone_id"],
                 max_cells_in_memory=16_000_000,
             )
-            by_id = {}
-            for item in res:
-                props = item["properties"]
-                by_id[str(props["zone_id"])] = [
-                    extract_band_dict(props, pref, args.stat_profile) for pref in prefixes
-                ]
-            for feat in features_raw:
-                zid = str(feat["properties"]["zone_id"])
-                rows.append({"zone_id": zid, "bands": by_id[zid]})
+            zone_ids = [feat["properties"]["zone_id"] for feat in features_raw]
+            for props in ordered_properties(res, zone_ids):
+                rows.append({
+                    "zone_id": str(props["zone_id"]),
+                    "bands": [extract_band_dict(props, pref, args.stat_profile) for pref in prefixes],
+                })
 
     compute_wall_ms = (time.perf_counter() - t0) * 1000.0
     cpu_ms = (time.process_time() - c0) * 1000.0
