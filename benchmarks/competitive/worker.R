@@ -34,7 +34,14 @@ compute <- function(image, v) {
     if (identical(fields, "sum")) {
         answer <- extract(image, v, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
         if (!identical(as.integer(answer$ID), seq_along(ids))) stop("Unexpected result IDs")
-        cols <- lapply(seq_len(nb), function(i) as.list(answer[[i+1]]))
+        cols <- lapply(seq_len(nb), function(i) {
+            # A NaN sum denotes missing support for a completely external polygon.
+            # Only the independent oracle may accept a missing sum as an empty sum.
+            value <- answer[[i+1]]
+            if (!is.numeric(value)) stop("Expected numeric sums")
+            value[is.nan(value)] <- NA_real_
+            as.list(value)
+        })
     } else {
         # Terra cannot compute these five statistics together with an
         # exact coverage count in one built-in operation. Extract only once.
@@ -101,7 +108,11 @@ once <- function() {
         v <- unlist(column)
         if (any(is.nan(v)) || any(is.infinite(v))) stop("Nonfinite statistic")
     }
-    list(ok=TRUE, table=list(ids=tab$ids, columns=tab$columns), query_ms=tab$query_ms,
+    open <- if (dir.exists("/proc/self/fd")) {
+        targets <- Sys.readlink(list.files("/proc/self/fd", full.names=TRUE))
+        sum(targets %in% c(cfg$zones, cfg$geojson, cfg$raster))
+    } else NA_integer_
+    list(ok=TRUE, open_inputs_after=open, table=list(ids=tab$ids, columns=tab$columns), query_ms=tab$query_ms,
          ms=elapsed, cpu_ms=1000 * sum(used[c("user.self","sys.self")]), rss_mib=rss,
          logical_read=unname(io["rchar"]), physical_read=unname(io["read_bytes"]))
 }

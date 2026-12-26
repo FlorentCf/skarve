@@ -11,7 +11,7 @@ import shapely as sh
 from agreement import Check, REG
 from oracle import aggregate, coverage, lower_median
 from run import evaluate
-from worker import coverage_mean, peak_mib
+from worker import coverage_mean, peak_mib, kept_open
 
 
 class Geometry(unittest.TestCase):
@@ -104,13 +104,22 @@ class Eligibility(unittest.TestCase):
 
     def test_clocks(self):
         for kind, elapsed in (("cold", 32), ("warm-files", 1)):
-            row = evaluate(dict(ok=True, table=self.valid, ms=1, client_ms=32), self.check, kind)
+            row = evaluate(dict(ok=True, table=self.valid, ms=1, client_ms=32, open_inputs_after=0), self.check, kind)
             self.assertEqual(row["time_ms"], elapsed)
             self.assertEqual(row["status"], "ok")
             self.assertNotIn("table", row)
         for t in (0, None, False, float("inf"), float("nan")):
             row = evaluate(dict(ok=True, table=self.valid, ms=t, client_ms=32), self.check, "warm-files")
             self.assertEqual(row["status"], "failed")
+
+    def test_file_boundaries(self):
+        table = dict(ok=True, table=self.valid, ms=1, client_ms=32, open_inputs_after=1)
+        self.assertEqual(evaluate(dict(table), self.check, "warm-files")["status"], "invalid")
+        self.assertEqual(evaluate(dict(table), self.check, "default")["status"], "ok")
+        if Path("/proc/self/fd").is_dir():
+            with tempfile.NamedTemporaryFile() as f:
+                self.assertEqual(kept_open({"raster": f.name}), 1)
+            self.assertEqual(kept_open({"raster": f.name}), 0)
 
     def test_slots(self):
         plan = REG["primary"]

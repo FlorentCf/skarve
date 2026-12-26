@@ -28,6 +28,22 @@ def counters():
         return {}
 
 
+def kept_open(config):
+    """Audit the file boundary outside the clock, including process-wide context caches."""
+    directory = Path("/proc/self/fd")
+    if not directory.exists():
+        return None
+    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson")
+                if key in config and "://" not in config[key]}
+    count = 0
+    for link in directory.iterdir():
+        try:
+            count += int(os.readlink(link) in expected)
+        except FileNotFoundError:
+            continue
+    return count
+
+
 def extract_columns(rows, keys, id_key="zone_id"):
     return [str(r[id_key]) for r in rows], [[r[key] for r in rows] for key in keys]
 
@@ -229,7 +245,12 @@ def cogzilla_api(config):
 
     def run():
         table = vectors if ready else pyogrio.read_arrow(zones)[1]
-        reader = cogzilla.open_cog(path)
+        # The default process-wide context keeps a file descriptor open
+        # after dropping the reader. A private context also releases its blocks.
+        if config["boundary"] in ("default", "cold"):
+            reader = cogzilla.open_cog(path)
+        else:
+            reader = cogzilla.open_cog(path, ctx=cogzilla.Context(cache_mb=config.get("cache_mib", 128)))
         rows = reader.zonal_stats(table, **opts).to_dicts()
         if "mean" in fields:
             coverage_mean(rows, n)
@@ -272,7 +293,9 @@ def main():
         try:
             if run is None:
                 run = setup(config)
-            reply = json.dumps(once(run), separators=(",", ":"), allow_nan=False)
+            answer = once(run)
+            answer["open_inputs_after"] = kept_open(config)
+            reply = json.dumps(answer, separators=(",", ":"), allow_nan=False)
         except Exception as error:
             reply = json.dumps(dict(ok=False, error=f"{type(error).__name__} {error}"))
         print(reply, flush=True)

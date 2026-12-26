@@ -47,7 +47,8 @@ def config(args, engine, name, cpus, boundary):
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
-                fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary)
+                fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
+                cache_mib=args.cache_mib)
 
 
 def runtime(args, cfg):
@@ -176,6 +177,8 @@ def evaluate(reply, gate, boundary):
         return dict(ok=False, status="failed", error="No result or invalid time")
     check = gate.check(data)
     reply.update(status="ok" if check["valid"] else "invalid", check=check)
+    if boundary == "warm-files" and reply.get("open_inputs_after") != 0:
+        reply.update(status="invalid", error="Unverified file release or retained input handle")
     reply["time_ms"] = reply["client_ms"] if boundary == "cold" else reply["ms"]
     return reply
 
