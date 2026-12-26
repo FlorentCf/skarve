@@ -1,7 +1,9 @@
 //! Grid mappings, with which climate and weather data say what their coordinates mean: lists of
 //! attributes as in appendix F of the CF conventions.
 use super::{
-    Crs, WGS_84_AXES, code, inverse_flattening,
+    Crs, WGS_84_AXES, code,
+    datum::scale_factor,
+    inverse_flattening,
     tables::{self, FOOT, SURVEY_FOOT, plain},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -114,10 +116,8 @@ fn written(method: &str, parameters: &[(&'static str, f64)]) -> String {
         let lower = name.to_ascii_lowercase();
         let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
         let unit = match () {
-            () if has(&["difference"]) => "SCALEUNIT[\"parts per million\",0.000001]",
             () if has(&["scale"]) => "SCALEUNIT[\"unity\",1]",
-            () if has(&["axis rotation"]) => "ANGLEUNIT[\"arc-second\",0.00000484813681109536]",
-            () if has(&["easting", "northing", "height", "translation"]) => METRE,
+            () if has(&["easting", "northing", "height"]) => METRE,
             () => DEGREE,
         };
         format!(",PARAMETER[\"{name}\",{value},{unit}]")
@@ -226,12 +226,25 @@ impl<'a> Attributes<'a> {
             "its towgs84 has {} numbers",
             shift.len()
         );
-        let shift: Parameters = names.into_iter().zip(shift).collect();
+        // Abridged transformations always use metres, arc-seconds and a factor.
+        // PROJ reads the last number as a factor even if a unit is supplied.
+        let parameters: String = names
+            .into_iter()
+            .zip(shift)
+            .map(|(name, value)| {
+                let value = if name == "Scale difference" {
+                    scale_factor(value)
+                } else {
+                    value
+                };
+                format!(",PARAMETER[\"{name}\",{value}]")
+            })
+            .collect();
         Ok(format!(
             "BOUNDCRS[SOURCECRS[{crs}],TARGETCRS[GEOGCRS[\"WGS 84\",\
              DATUM[\"World Geodetic System 1984\",ELLIPSOID[\"WGS 84\",6378137,298.257223563]],\
-             {DEGREES}]],ABRIDGEDTRANSFORMATION{}]",
-            written("Position Vector transformation (geog2D domain)", &shift)
+             {DEGREES}]],ABRIDGEDTRANSFORMATION[\"unknown\",\
+             METHOD[\"Position Vector transformation (geog2D domain)\"]{parameters}]]"
         ))
     }
 
@@ -647,5 +660,10 @@ mod tests {
         let short = moved(json!("598.1, 73.7, 418.2"));
         assert_ne!(short, found);
         assert_eq!(short, moved(json!([598.1, 73.7, 418.2, 0, 0, 0, 0])));
+        let wkt = read(attributes(json!([1, 2, 3, 0, 0, 0, 1.05])), None).unwrap();
+        assert!(
+            wkt.contains(r#"PARAMETER["Scale difference",1.00000105]"#),
+            "{wkt}"
+        );
     }
 }

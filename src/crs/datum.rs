@@ -49,6 +49,11 @@ pub(super) struct Shift {
 /// `TOWGS84`.
 pub(super) type Numbers = [f64; 7];
 
+/// A Helmert scale as a factor, as in a WKT2 abridged transformation.
+pub(super) fn scale_factor(ppm: f64) -> f64 {
+    1. + ppm * 1e-6
+}
+
 /// The first three of them, or all, if they are possible.
 pub(super) fn numbers(given: &[f64]) -> Option<Numbers> {
     let mut all = [0.; 7];
@@ -60,7 +65,7 @@ pub(super) fn numbers(given: &[f64]) -> Option<Numbers> {
 impl Shift {
     fn new([x, y, z, rx, ry, rz, scale]: Numbers) -> Self {
         let [rx, ry, rz] = [rx, ry, rz].map(|turn| (turn / 3600.).to_radians());
-        let scale = 1. + scale * 1e-6;
+        let scale = scale_factor(scale);
         let turn = [[1., -rz, ry], [rz, 1., -rx], [-ry, rx, 1.]];
         Self {
             place: None,

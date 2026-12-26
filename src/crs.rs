@@ -142,7 +142,16 @@ impl Datum {
             _ => false,
         };
         let is_unknown = self.known.is_none() && other.known.is_none();
-        has_same_shape && is_unknown && self.shift == other.shift && !has_other_name
+        let same_shift = match (self.shift, other.shift) {
+            // Converting an abridged WKT2 factor to ppm can change the last digits.
+            // Compare the actual factors used in the transformation.
+            (Some(a), Some(b)) => {
+                a[..6] == b[..6] && datum::scale_factor(a[6]) == datum::scale_factor(b[6])
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        has_same_shape && is_unknown && same_shift && !has_other_name
     }
 }
 
@@ -201,7 +210,7 @@ impl Crs {
         };
         Some(Self {
             number,
-            ..crs.of_the_web()
+            ..crs.normalized()
         })
     }
 
@@ -305,6 +314,26 @@ impl Crs {
             number.unwrap_or_default(),
             self.meridian
         )
+    }
+
+    /// Conventions used in both the tables and definitions in files.
+    fn normalized(mut self) -> Self {
+        // Esri's Cape and Hartebeesthoek94 Lo grids express west and south
+        // with a scale of -1. Only accept that for a matching grid.
+        if let Some(map) = self.map.as_mut()
+            && map.kind == "tmerc"
+            && map.values.k == -1.
+            && self.meridian == 0.
+            && (102470..=102489).any(|code| {
+                tables::projected(code).is_some_and(|(base, lo)| {
+                    self.datum.known == Some(base) && map.is_same(&lo, self.datum.axes)
+                })
+            })
+        {
+            map.values.k = 1.;
+            map.axes = *b"ws";
+        }
+        self.of_the_web()
     }
 
     /// Old definitions have the maps of the web as those of a sphere. Its longitudes and

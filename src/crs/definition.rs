@@ -98,7 +98,7 @@ impl Definition {
             unit: self.base.unit,
             map: map.transpose()?,
         };
-        Ok(crs.of_the_web())
+        Ok(crs.normalized())
     }
 }
 

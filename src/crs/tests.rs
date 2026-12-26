@@ -552,6 +552,36 @@ fn others_are_asked_if_grids_may_tell_more() {
 }
 
 #[test]
+fn esri_lo_grids_point_west_and_south() {
+    // The Cape and Hartebeesthoek94 definitions from Esri express the direction of
+    // both axes with a scale of -1. EPSG expresses it with the axes themselves.
+    for zone in 0..10 {
+        for (esri, epsg) in [
+            (102470 + zone, 22275 + 2 * zone),
+            (102480 + zone, 2046 + zone),
+        ] {
+            let lo = read(&format!("ESRI:{esri}"));
+            assert!(lo.is_same(&read(&format!("EPSG:{epsg}"))), "{esri}");
+        }
+    }
+    let text = r#"PROJCS["Cape_Lo15",GEOGCS["GCS_Cape",DATUM["D_Cape",
+        SPHEROID["Clarke_1880_Arc",6378249.145,293.4663077]],PRIMEM["Greenwich",0],
+        UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],
+        PARAMETER["Central_Meridian",15],PARAMETER["Scale_Factor",-1],UNIT["Meter",1]]"#;
+    let cape = read("EPSG:4222");
+    let lo = read(text);
+    assert!(lo.is_same(&read("ESRI:102470")));
+    let point = moved(&cape, &lo, 14.5, -23.4);
+    // PROJ 9.8.1, with +axis=wsu.
+    let expected = Coord::from((51110.764509539, 2588708.8457899434));
+    assert!(distance(&lo, point, expected) < 1e-5);
+    let back = moved(&lo, &cape, expected.x, expected.y);
+    assert!(distance(&cape, back, Coord::from((14.5, -23.4))) < 1e-5);
+    let other = read(&text.replace("Meridian\",15", "Meridian\",14"));
+    assert!(Transformation::new(&cape, &other).is_err());
+}
+
+#[test]
 fn edge_cases_and_audited_crs_fixes() {
     let wgs84 = read("EPSG:4326");
 
@@ -574,6 +604,21 @@ fn edge_cases_and_audited_crs_fixes() {
         distance(&wgs84, p_wkt, p_proj) < 1e-6,
         "{p_wkt:?} {p_proj:?}"
     );
+    // PROJ exports WKT2 ABRIDGEDTRANSFORMATION with a factor and no SCALEUNIT.
+    for (ppm, factor, y) in [
+        (1.05, 1.00000105, 38.998997498036644),
+        (0., 1., 38.99899769559631),
+        (-12., 0.999988, 38.998999953450515),
+    ] {
+        let explicit = read(&ed50_wkt.replace("1.05,", &format!("{ppm},")));
+        let abridged = read(&ed50_wkt.replace(
+            r#"1.05,SCALEUNIT["parts per million",1e-06]"#,
+            &format!(r#"{factor},ID["EPSG",8611]"#),
+        ));
+        let point = moved(&abridged, &wgs84, 32., 39.);
+        assert!((point.y - y).abs() < 1e-10, "{factor} {point:?}");
+        assert!(abridged.is_same(&explicit), "{factor} {ppm}");
+    }
 
     // 2. Non-finite inputs must never invert to valid Earth coordinates.
     for crs in [

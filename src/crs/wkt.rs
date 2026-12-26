@@ -5,6 +5,7 @@ use super::{
     methods::{Conversion, Parameter, angle, length},
     names::number,
     strings,
+    tables::plain,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::borrow::Cow;
@@ -378,8 +379,22 @@ impl<'a> Node<'a> {
             return Ok(source);
         }
         let method = way.find(&["METHOD"]).map(Node::name).unwrap_or_default();
-        let parameters = way.all(&["PARAMETER"]).map(Node::parameter);
-        let known = shift(&method, &parameters.collect::<Result<Vec<_>>>()?);
+        let mut parameters = way
+            .all(&["PARAMETER"])
+            .map(Node::parameter)
+            .collect::<Result<Vec<_>>>()?;
+        for parameter in &mut parameters {
+            // In an ISO 19162 ABRIDGEDTRANSFORMATION the unitless scale is a factor.
+            // A SCALEUNIT, if present, says how to interpret the number instead.
+            if parameter.unit.is_none() && plain(&parameter.name) == "scaledifference" {
+                ensure!(
+                    parameter.value > 0.,
+                    "the scale of the transformation is impossible"
+                );
+                parameter.value = (parameter.value - 1.) * 1e6;
+            }
+        }
+        let known = shift(&method, &parameters);
         source.bind(crs("TARGETCRS")?, known)?;
         Ok(source)
     }

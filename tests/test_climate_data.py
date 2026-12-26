@@ -112,6 +112,30 @@ def test_arrays_in_memory_say_the_same(case):
             same(zonal_stats(zones, source, STATS, reproject=True), expected)
 
 
+@pytest.mark.parametrize("ppm", [-12.0, 0.0, 1.05])
+def test_cf_datum_shift_survives_export_to_proj(ppm):
+    """PROJ reads a factor in an abridged WKT2 transformation, even with an explicit scale unit."""
+    shift = [-84.1, -101.8, -129.7, 0, 0, 0.468, ppm]
+    attributes = {
+        "grid_mapping_name": "latitude_longitude", "horizontal_datum_name": "Local",
+        "semi_major_axis": 6378388.0, "inverse_flattening": 297.0, "towgs84": shift,
+    }
+    data = xr.DataArray(
+        np.ones((2, 2)), dims=("latitude", "longitude"),
+        coords={"latitude": [39.5, 38.5], "longitude": [31.5, 32.5], "crs": ((), 0, attributes)},
+        attrs={"grid_mapping": "crs"},
+    )
+    with Skarve() as sk, sk.infuse_xarray(data) as source:
+        wkt = source.metadata["metadata"]["grid"]["crs"]
+
+    def transform(crs):
+        way = pyproj.Transformer.from_crs(crs, "EPSG:4326", always_xy=True, allow_ballpark=False)
+        return way.transform(32.0, 39.0, errcheck=True)
+
+    reference = "+proj=longlat +ellps=intl +towgs84=" + ",".join(map(str, shift))
+    assert transform(wkt) == pytest.approx(transform(reference), rel=0, abs=1e-10)
+
+
 @pytest.fixture
 def regional_grid():
     return xr.DataArray(

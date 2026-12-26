@@ -30,7 +30,12 @@ ArcGIS fits zones in `EPSG:2154` if both describe that map. A definition without
 is only taken for a known map if you let `reproject` decide.
 
 The coordinates always have x or the longitude first, as in GeoJSON, also for systems whose
-official order is another one.
+official order is another one. On Cape and Hartebeesthoek94 Lo grids, x increases westward and
+y southward. Skarve recognizes both the Esri definitions (ESRI:102470–102489) and the corresponding
+EPSG definitions.
+
+Each projection has a range where its formulas apply. For example, on an ellipsoid the native
+Cassini-Soldner projection rejects points more than 45° from its central meridian.
 
 A CRS that is not understood is an error with the reason, and never a guess. Not supported are
 systems that only have heights, points in space (geocentric), longitudes that count to the west, as on
@@ -39,15 +44,20 @@ Python with pyproj, asks these about a CRS that Skarve does not understand.
 
 ## How exact it is
 
-**With the same datum**, such as from ETRS89 to a map based on it, or from WGS 84 to UTM, points are where
-PROJ puts them to 0.03 mm, and to 1 mm on four maps of the world for which PROJ uses a rounded radius.
-The tests compare each projection with PROJ, and with the worked examples of IOGP, which maintains
-the EPSG dataset. The exceptions are [below](#where-skarve-differs-from-proj).
+**With the same datum**, such as from ETRS89 to a map based on it, or from WGS 84 to UTM, the
+[reference tests](../src/crs/tests.rs) compare points in both directions with PROJ. They use a
+tolerance of 0.03 mm for the sampled projections and 1 mm for four world maps where PROJ uses a
+rounded radius. These tolerances apply to the test points. The tests also check worked examples
+from IOGP, which maintains the EPSG dataset. The exceptions are [below](#where-skarve-differs-from-proj).
 
 **With another datum**, such as from NAD27, ED50 or OSGB36 to WGS 84, nobody has an exact formula. Skarve
 uses the best published parameters for the place, as PROJ does without grids. That is mostly right
 to 1 to 10 meters. Where PROJ only finds the same longitude and latitude, Skarve often finds a real way
 through WGS 84.
+
+If you supply a seven-parameter Helmert transformation, the last value of `towgs84` is a scale
+difference in parts per million. For example, `1.05` there corresponds to a factor of `1.00000105`
+in a WKT2 `ABRIDGEDTRANSFORMATION`. Skarve exports CF grid mappings using that WKT2 convention.
 
 Some countries publish grids that are right to centimeters. Skarve does not include them. If the build
 has GDAL, or pyproj is installed, and PROJ has any grids, Skarve lets PROJ move the points between
