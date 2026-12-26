@@ -46,6 +46,13 @@ def capture(number, notes=False):
     return data
 
 
+def check_public(text):
+    markers = ("authorization:", "bearer ", "/workspace/", "/home/", "/users/",
+               "x-amz-", "x-goog-signature", "?sig=", "&sig=")
+    if any(s in text.lower().replace(chr(92), "/") for s in markers):
+        raise ValueError("Review possible local paths or credential-like strings")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out",type=Path,default=ROOT/"data/actions")
@@ -56,8 +63,7 @@ def main():
     for number in args.run:
         result = capture(number,args.notes)
         data = json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+"\n"
-        if any(s in data for s in ("Authorization:", "Bearer ", "/workspace/", "/home/runner/", "X-Amz-")):
-            raise ValueError("Review possible local paths or credential-like strings")
+        check_public(data)
         (args.out/f"{number}.json").write_text(data)
         print(number,result["conclusion"],len(result["artifacts"]),sum(len(j["notices"]) for j in result.get("jobs",[])),
               flush=True)

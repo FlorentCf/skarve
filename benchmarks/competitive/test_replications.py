@@ -10,6 +10,14 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_public_capture(self):
+        from action_data import check_public
+        for path in FILE.parent.glob("*.json"):
+            check_public(path.read_text())
+        for item in ("/home/" + "sample/log", "D:" + chr(92) + "Users" + chr(92) + "sample",
+                     "path?a=1&sig=value", "bEaReR placeholder"):
+            self.assertRaises(ValueError, check_public, json.dumps(item))
+
     def test_complementary_hardware_replications(self):
         from agreement import REG
         self.assertTrue(set(REMAINING).isdisjoint(WORKLOADS))
