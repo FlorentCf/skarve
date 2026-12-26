@@ -9,7 +9,7 @@ import shutil
 import sys
 import urllib.request
 
-from discrete import analyze_discrete
+from discrete import SEMANTICS, analyze_discrete
 from evidence import must, read_json, rows
 from run import sha
 from runner_review import notice
@@ -70,7 +70,8 @@ def report(folder):
             f"Holdout {meta['holdout']}",f"Raw trials {sha(folder/'trials.jsonl')}"]
     for k,val in meta["reference"].items():
         text.append(f"{k} GEOS {val}")
-    notice("All-touched reference and host","\n".join(text))
+    label = SEMANTICS[meta["rule"]]
+    notice(label+" reference and host","\n".join(text))
     for name in meta["cases"]:
         lines = ["Engine | status | valid | peak MiB | median CPU ms | median logical bytes | "
                  "max scaled deviation | query ms in round order"]
@@ -83,7 +84,7 @@ def report(folder):
             lines.append(" | ".join([c["engine"],note.replace("|"," "),str(c["completed"]),
                         *(str(c.get(k) if c.get(k) is not None else "-")
                           for k in ("rss_mib","cpu_ms","logical_read","max_scaled")),times]))
-        notice("All touched · "+name,"\n".join(lines))
+        notice(label+" · "+name,"\n".join(lines))
 
 
 if __name__=="__main__":

@@ -33,8 +33,10 @@ def kept_open(config):
     directory = Path("/proc/self/fd")
     if not directory.exists():
         return None
-    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels")
+    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels","operator")
                 if key in config and "://" not in config[key]}
+    if "operator" in config:
+        expected.add(str(Path(config["operator"]).resolve().with_suffix(".json")))
     count = 0
     for link in directory.iterdir():
         try:
@@ -308,6 +310,12 @@ def setup(config):
     if engine.startswith("saga-"):
         from saga import saga_api
         return saga_api(config)
+    if engine in ("controlledburn-rs", "burnscars", "exactcover"):
+        from sparse_trials import coverage_api
+        return coverage_api(config)
+    if engine.startswith(("geohalo", "extractrs", "pixtract")):
+        from operators import operator_api
+        return operator_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
@@ -329,6 +337,9 @@ def once(run):
     rss = peak_mib()
     extra = {}
     extra.update(getattr(run,"extra",{}))
+    if "command_cpu_ms" in extra:
+        extra["wrapper_cpu_ms"] = used
+        used += extra["command_cpu_ms"]
     if server_before:
         server = run.server_counters()
         extra.update(getattr(run,"transfer",{}))

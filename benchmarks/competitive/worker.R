@@ -12,8 +12,8 @@ if (cfg$engine == "exactextractr") suppressPackageStartupMessages({
     library(exactextractr)
     library(sf)
 })
-if (cfg$engine == "controlledburn") suppressPackageStartupMessages({
-    library(controlledburn)
+if (cfg$engine %in% c("controlledburn","gridburn")) suppressPackageStartupMessages({
+    library(cfg$engine,character.only=TRUE)
     library(sf)
     script <- sub("^--file=", "", grep("^--file=", commandArgs(), value=TRUE))
     source(file.path(dirname(script), "burn.R"))
@@ -24,7 +24,7 @@ nb <- cfg$bands
 segment <- cfg$boundary == "persistent"
 planar <- endsWith(cfg$engine, "-grid")
 read_zones <- function() {
-    if (cfg$engine %in% c("exactextractr","controlledburn")) return(st_read(cfg$zones, quiet = TRUE))
+    if (cfg$engine %in% c("exactextractr","controlledburn","gridburn")) return(st_read(cfg$zones, quiet = TRUE))
     v <- vect(cfg$zones)
     # Already co-registered. A missing CRS selects planar weights without
     # moving a vertex, changing the numerical grid or resampling the raster.
@@ -46,9 +46,9 @@ if (cfg$boundary == "resident") {
 
 compute <- function(image, v) {
     ids <- as.character(v$zone_id)
-    if (cfg$engine == "controlledburn") {
+    if (cfg$engine %in% c("controlledburn","gridburn")) {
         if (nb != 1L || !identical(fields,"sum")) stop("unsupported in sparse sum adapter")
-        return(list(ids=as.list(ids),columns=list(as.list(burn_sums(v,image)))))
+        return(list(ids=as.list(ids),columns=list(as.list(burn_sums(v,image,cfg$engine)))))
     }
     if (cfg$engine == "exactextractr") {
         # Use the built-in C++ summaries. Returning individual pixels to an

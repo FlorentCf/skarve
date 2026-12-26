@@ -14,6 +14,7 @@ from statistics import median
 from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
 from run import ALL, sha
+from operators import CACHED
 
 
 def read_json(path):
@@ -118,7 +119,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                     semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine in ("skarve-skv","numpy-integral") or engine.startswith("postgis-"),
+                    index=engine in ("skarve-skv","numpy-integral",*CACHED) or engine.startswith("postgis-"),
                     raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
@@ -301,13 +302,17 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
              "local build, unconstrained" if boundary == "constrained" else "local build")
     for key, records in builds.items():
         indexed = group.get(key)
-        b = records.get((cpu,raster))
+        b = records.get((cpu,name if key in CACHED else raster))
         if not (b and indexed and indexed[1]):
             continue
         others = ["skarve", fastest]
         cost_scope = "database load and index, excludes server startup" if key.startswith("postgis-") else scope
         if key == "numpy-integral":
             others.append("numpy-direct")
+        if key in CACHED:
+            others.append(key.split("-")[0])
+            storage = "RAM, no disk file" if key.endswith("-ram") else "NPZ on disk"
+            cost_scope = f"fixed zones and grid in {storage}, original bytes refer to polygons"
         for other in dict.fromkeys(others):
             direct = group.get(other)
             if direct and direct[1]:
@@ -317,7 +322,7 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
                            **crossover(b["costs"], indexed[1], direct[1]))
 
 
-def analyze(folder, build=None, complete_only=False, integral=None, database=None):
+def analyze(folder, build=None, complete_only=False, integral=None, database=None, operators=None):
     meta = read_json(folder / "host.json")
     if meta.get("category") == "discrete":
         from discrete import analyze_discrete
@@ -325,6 +330,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     validate(meta)
     builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
     builds.update(database_builds(database,meta))
+    if operators:
+        from operator_builds import checked
+        builds.update(checked(operators,meta))
     by_engine = defaultdict(list)
     for r in rows(folder/"trials.jsonl"):
         name, cpus, engine = r["workload"],r["cpus"],r["engine"]
@@ -361,10 +369,11 @@ def main():
     parser.add_argument("--build", type=Path)
     parser.add_argument("--integral-build", type=Path)
     parser.add_argument("--db-build", type=Path)
+    parser.add_argument("--operator-build", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
     args = parser.parse_args()
-    report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build)
+    report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build, args.operator_build)
     if args.out:
         must(not args.complete_only, "Do not publish partial results")
         args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")

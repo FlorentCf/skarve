@@ -1,8 +1,14 @@
-# controlledburn yields sparse coverages. Add a single raster window read and
+# Both libraries yield sparse coverages. Add a single raster window read and
 # aggregate with differences of prefix sums for runs plus explicit edge terms.
-burn_sums <- function(v, image) {
-    t <- controlledburn::burn(sf::st_geometry(v), extent=as.vector(terra::ext(image)),
-                              dimension=c(ncol(image), nrow(image)), mode="coverage")
+burn_sums <- function(v, image, engine="controlledburn") {
+    if (engine=="gridburn") {
+        t <- gridburn::burn_sparse(sf::st_geometry(v), extent=as.vector(terra::ext(image)),
+                                   dimension=c(ncol(image),nrow(image)))
+        t$edges$fraction <- t$edges$weight
+    } else {
+        t <- controlledburn::burn(sf::st_geometry(v), extent=as.vector(terra::ext(image)),
+                                  dimension=c(ncol(image), nrow(image)), mode="coverage")
+    }
     out <- numeric(nrow(v))
     r <- t$runs
     e <- t$edges

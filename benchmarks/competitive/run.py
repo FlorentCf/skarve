@@ -17,13 +17,15 @@ import time
 
 from agreement import CASES, FIELDS, MANIFEST, REG, ROOT, Check, fields, finite_number
 from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_reply, serve
+from operators import EXTRA as OPERATORS
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
-R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn")
+R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn", "gridburn")
 RECTANGLES = ("numpy-direct", "numpy-integral")
 DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
+COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
 
 
 def sha(path):
@@ -58,6 +60,9 @@ def config(args, engine, name, cpus, boundary):
                            **args.tables[engine][job["raster"]])
     if engine in SAGA:
         extra.update(saga=str(args.saga),meter=str(args.meter))
+    if engine=="geohalo-npz":
+        from operator_builds import destination
+        extra["operator"] = str(destination(args.operator_data, cpus, name))
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
                 fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
@@ -101,6 +106,12 @@ def runtime(args, cfg):
         if not args.burn or not (args.burn/"controlledburn"/"DESCRIPTION").is_file():
             raise RuntimeError("Missing controlledburn installation")
         env["R_LIBS_USER"] = str(args.burn)
+    if engine=="gridburn":
+        env["R_LIBS_USER"] = str(args.gridburn)
+    if engine in COVERAGE:
+        env["PYTHONPATH"] = str(args.coverage_trials)
+    if engine in OPERATORS:
+        env["PYTHONPATH"] = str(args.operators)
     return command, env
 
 
@@ -282,9 +293,11 @@ def main():
     parser.add_argument("--r-extra", type=lambda p:Path(p).resolve(), help="Directory containing current CRAN terra")
     parser.add_argument("--tbb", type=lambda p:Path(p).resolve(), help="Prefix for the optional oneTBB build")
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
+    parser.add_argument("--gridburn", type=lambda p:Path(p).resolve(), help="Library containing gridburn and libgeos")
+    parser.add_argument("--coverage-trials", type=lambda p:Path(p).resolve(), help="Directory of coverage_trials.so")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
-    for key in ("db-build","db-socket","db-client","saga","meter"):
+    for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -294,8 +307,18 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE) - set(SAGA) - {"sabre"}:
+    if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS, "sabre")):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(OPERATORS):
+        if (not args.operators or args.boundary!="warm-files" or
+                any(fields(name)!=["sum"] for name in args.cases)):
+            parser.error("Coverage operators require --operators and single-band warm-files sums")
+        if "geohalo-npz" in args.engines and not args.operator_data:
+            parser.error("Missing --operator-data for saved stencils")
+    if set(args.engines).intersection(COVERAGE):
+        if (not args.coverage_trials or args.boundary != "warm-files" or
+                any(fields(name) != ["sum"] for name in args.cases)):
+            parser.error("Coverage trials require --coverage-trials and single-band warm-files sums")
     if set(args.engines).intersection(SAGA):
         if not (args.saga and args.meter and args.boundary=="cold"):
             parser.error("SAGA requires --saga, --meter and a full cold-process comparison")
@@ -355,6 +378,9 @@ def main():
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if set(args.engines).intersection(OPERATORS):
+        from operator_builds import register as register_operators
+        register_operators(args, meta)
     if set(args.engines).intersection(DATABASE):
         from postgis import register
         register(args, meta, cpu_ids)
@@ -367,6 +393,11 @@ def main():
         meta["meter_sha256"] = sha(args.meter)
         meta["saga_library_sha256"] = sha(args.saga/"lib/x86_64-linux-gnu/saga/libshapes_grid.so")
         meta["saga_sha256"] = sha(args.saga/"bin/saga_cmd")
+    if set(args.engines).intersection(COVERAGE):
+        for key in ("sparse_trials.py", "coverage_trials/Cargo.toml", "coverage_trials/Cargo.lock",
+                    "coverage_trials/src/lib.rs"):
+            meta["scripts"][key] = sha(ROOT/key)
+        meta["coverage_sha256"] = sha(args.coverage_trials/"coverage_trials.so")
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
     if "numpy-integral" in args.engines:
@@ -382,6 +413,12 @@ def main():
         if not args.burn:
             parser.error("Specify the isolated controlledburn library")
         meta["controlledburn_sha256"] = sha(args.burn/"controlledburn/libs/controlledburn.so")
+        meta["scripts"]["burn.R"] = sha(ROOT/"burn.R")
+    if "gridburn" in args.engines:
+        if not args.gridburn:
+            parser.error("Specify the isolated gridburn library")
+        for key in ("gridburn","libgeos"):
+            meta[key+"_sha256"] = sha(args.gridburn/key/"libs"/(key+".so"))
         meta["scripts"]["burn.R"] = sha(ROOT/"burn.R")
     with (args.output/"host.json").open("x") as info:
         print(json.dumps(meta, indent=2), file=info)

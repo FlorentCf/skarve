@@ -14,23 +14,38 @@ from evidence import contrast, must, read_json, rows, summarize, validate
 from inference import crossover
 from run import config, rounds, runtime, sha
 
-LABELS = ["numpy-label","xrspatial","flox","dask-flox","duck-group"]
-DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb"]
+COMMANDS = ["grass-label","whitebox-label"]
+LABELS = ["numpy-label","xrspatial","flox","dask-flox","duck-group",*COMMANDS]
+DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb","julia"]
 ROSTERS = dict(center=[*DIRECT,"terrio-center","numpy-rasterize",*LABELS],
-               touch=[*DIRECT,"duck-raster"],hybrid=["qgis"])
+               touch=[*DIRECT,"duck-raster"],hybrid=["qgis","qgis4"])
 SEMANTICS = dict(center="Pixel center",touch="All touched",hybrid="QGIS center / fractional fallback")
 
 
 def launch(args,cfg):
     command, env = runtime(args,cfg)
     engine = cfg["engine"]
-    if engine=="qgis":
-        home = args.logs/"qgis"
+    if engine in ("qgis","qgis4"):
+        home = args.logs/engine
         home.mkdir(mode=0o700,parents=True,exist_ok=True)
         env.update(QT_QPA_PLATFORM="offscreen",XDG_RUNTIME_DIR=str(home),HOME=str(home))
         command[0] = "/usr/bin/python3"
+        if engine=="qgis4":
+            prefix = args.qgis
+            command[0] = str(prefix/"bin/python3")
+            env.update(CONDA_PREFIX=str(prefix), PATH=f"{prefix}/bin:{env['PATH']}",
+                       LD_LIBRARY_PATH=str(prefix/"lib"), QGIS_PREFIX_PATH=str(prefix),
+                       QT_PLUGIN_PATH=f"{prefix}/lib/qt6/plugins:{prefix}/plugins",
+                       PYTHONPATH=f"{prefix}/share/qgis/python:{prefix}/share/qgis/python/plugins",
+                       GDAL_DATA=str(prefix/"share/gdal"), PROJ_DATA=str(prefix/"share/proj"))
     elif engine=="sedonadb" and args.geoarrow:
         env["PYTHONPATH"] = str(args.geoarrow)
+    elif engine=="julia":
+        command = [str(args.julia), "--startup-file=no", "--threads="+str(cfg["cpus"])+",0",
+                   "--project="+str(args.julia_project), str(ROOT/"rasters.jl"),
+                   cfg["rule"], cfg["raster"], cfg["zones"]]
+        if "JULIA_DEPOT_PATH" in os.environ:
+            env["JULIA_DEPOT_PATH"] = os.environ["JULIA_DEPOT_PATH"]
     return command,env
 
 
@@ -104,7 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("work","output","logs","reference"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
-    for key in ("bench","geoarrow","labels","build"):
+    for key in ("bench","geoarrow","labels","build","qgis","grass","whitebox","meter","julia","julia-project"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--cpus",type=int,default=4)
     parser.add_argument("--rule",choices=ROSTERS,required=True)
@@ -114,9 +129,17 @@ def main():
     parser.add_argument("--diagnostic",action="store_true")
     args = parser.parse_args()
     args.reference = args.reference/args.rule
-    args.engines = args.engines or ROSTERS[args.rule]
+    args.engines = args.engines or [k for k in ROSTERS[args.rule] if k!="julia"]
+    if "julia" in args.engines and not (args.julia and args.julia_project):
+        parser.error("Provide --julia and --julia-project for the Julia worker")
     if set(args.engines)-set(ROSTERS[args.rule]):
         parser.error("Different definition")
+    if "qgis4" in args.engines and not args.qgis:
+        parser.error("Supply --qgis with a QGIS 4 prefix, or select --engines qgis for Debian only")
+    for engine in set(args.engines).intersection(COMMANDS):
+        prefix = engine.split("-")[0]
+        if not (args.meter and getattr(args,prefix)):
+            parser.error(f"Supply --meter and --{prefix} for {engine}")
     if len(set(args.engines))!=len(args.engines) or len(set(args.cases))!=len(args.cases):
         parser.error("Duplicate case or engine")
     indexed = set(args.engines)&set(LABELS)
@@ -147,6 +170,18 @@ def main():
                                 if x.startswith("model name")),None),
                 scripts={p:sha(ROOT/p) for p in scripts},registration=sha(ROOT/"registration.json"),
                 holdout=sha(ROOT/"holdout.json"))
+    if "julia" in args.engines:
+        meta["scripts"]["rasters.jl"] = sha(ROOT/"rasters.jl")
+        for key in ("Project.toml","Manifest.toml"):
+            meta["scripts"]["env/julia/"+key] = sha(args.julia_project/key)
+    if indexed.intersection(COMMANDS):
+        meta["scripts"]["label_commands.py"] = sha(ROOT/"label_commands.py")
+        meta["scripts"]["cli_meter.c"] = sha(ROOT/"cli_meter.c")
+        meta["meter_sha256"] = sha(args.meter)
+    if "grass-label" in indexed:
+        meta["grass_sha256"] = sha(args.grass/"lib/grass86/bin/r.univar")
+    if "whitebox-label" in indexed:
+        meta["whitebox_sha256"] = sha(args.whitebox)
     if indexed:
         meta["labels"] = {}
         for case in args.cases:
@@ -164,6 +199,10 @@ def main():
                 cfg["rule"] = args.rule
                 if key in LABELS:
                     cfg["labels"] = str(args.labels/f"{case}-{REG['secondary']['compile_reps']}.tif")
+                if key in COMMANDS:
+                    prefix = key.split("-")[0]
+                    cfg["meter"] = str(args.meter)
+                    cfg[prefix] = str(getattr(args,prefix))
                 jobs[key] = cfg
             rounds(args,case,n,boundary,jobs,pairs,f,stage)
 

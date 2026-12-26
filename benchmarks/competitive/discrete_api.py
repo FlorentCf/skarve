@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 
@@ -80,7 +81,7 @@ def duck_raster(cfg):
 def qgis_api(cfg):
     from qgis.core import QgsApplication,Qgis,QgsRasterLayer,QgsVectorLayer
     from qgis.analysis import QgsZonalStatistics
-    QgsApplication.setPrefixPath("/usr",True)
+    QgsApplication.setPrefixPath(os.environ.get("QGIS_PREFIX_PATH","/usr"),True)
     app = QgsApplication([],False)
     app.initQgis()
 
@@ -95,7 +96,8 @@ def qgis_api(cfg):
         for feature in shapes.getFeatures():
             row = QgsZonalStatistics.calculateStatistics(provider,feature.geometry(),dx,dy,1,Qgis.ZonalStatistic.Sum)
             ids.append(feature["zone_id"])
-            sums.append(row.get(int(Qgis.ZonalStatistic.Sum)))
+            key = Qgis.ZonalStatistic.Sum
+            sums.append(row.get(int(getattr(key,"value",key))))
         return ids,[sums],[]
     run.app = app
     return run
@@ -191,6 +193,9 @@ def setup(cfg):
         return sedona_api(cfg)
     if key=="duck-raster":
         return duck_raster(cfg)
-    if key=="qgis":
+    if key in ("qgis","qgis4"):
         return qgis_api(cfg)
+    if key in ("grass-label","whitebox-label"):
+        from label_commands import label_command
+        return label_command(cfg)
     return labels_api(cfg)
