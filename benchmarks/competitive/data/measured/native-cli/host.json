@@ -1,0 +1,64 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "cpus": [
+    1,
+    4
+  ],
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "stage": "secondary",
+  "cases": [
+    "three",
+    "thirty",
+    "retail",
+    "hex",
+    "drive",
+    "admin",
+    "boxes"
+  ],
+  "pairs": 13,
+  "boundary": "cli",
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "cpp-feature",
+    "cpp-raster",
+    "cpp-parallel",
+    "cpp-parallel-small",
+    "gdal-feature",
+    "gdal-raster"
+  ],
+  "cache_mib": 128,
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "binary_sha256": "d823e7aa7220d4123283dffe17bcf12f3c5d71a6b07e5acc92cde8a782f3583b",
+  "exact_sha256": "72cb1e4f6c15df87e41a8e5d4ec0d885ba75473ed80f604d2425d75d54bb21c7",
+  "gdal_sha256": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+  "meter_sha256": "f424fba72c9a2d4b3ba81459e5e017bcbba5696e9ddcb769ceb2b403a245b46a",
+  "program": "3583922c41cf359ad7aeb05f28d44252feffdbea5430c9d7fddcf7e9f8c889ee",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "started": "2026-12-26T23:37:44.133570+00:00",
+  "indexes": {
+    "1/night.tif.skv": "b80bb60967c224d47fb21bf00be10af8e897b1fa8ba915968b05e9b3098af205",
+    "1/pop.tif.skv": "ab860dc59bcf719a40750801748ec71708a0cb33f768c374434dfd0fc06184c4",
+    "1/rwanda_pop.tif.skv": "9e13fc50e767ea40d8d6e58a809c5d9e9d2751b0ff8db24e1977328e4bc40cbc",
+    "4/night.tif.skv": "565300627d99df2fc406b3e7f4b7585c7ab8895a76e99288818478beceeddddf",
+    "4/pop.tif.skv": "1e66060ce3318683a3d25a7e60e1d10771b3e675c79a95900ecafdd1b61664e8",
+    "4/rwanda_pop.tif.skv": "853766ce277b6dd4ecdecfc8b5847dbb06e78dc286191ca043e5500a145a5466"
+  }
+}
