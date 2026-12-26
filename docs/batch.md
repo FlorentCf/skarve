@@ -55,6 +55,11 @@ slice's pixels. `metrics.peak_tracked_bytes` includes the memory reserved for
 selection. It measures the engine's reservations, which can differ from the
 [memory used by the process](limitations.md).
 
+Weighted quantiles and jobs that apply a mask or expression collect their
+samples in one pass. Without an explicit sample limit, the job reserves
+space for every pixel the zone touches, even if some may turn out to be
+missing. For these jobs, splitting the zones across batches can help.
+
 Backend selection/policy/envelope fields belong at the top of the job. Optional
 exactextract uses natural upstream feature/raster sequential execution over the
 accepted source interpretation and the same row identity contract. It supports

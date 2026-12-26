@@ -232,22 +232,46 @@ impl Geometry {
     fn quantile_plan(
         &self,
         source: &dyn WindowSource,
-        bands: usize,
-        probabilities: Vec<f64>,
+        output_bands: &[usize],
+        probabilities: Option<Vec<f64>>,
         available: usize,
         cancel: &AtomicBool,
     ) -> Result<(Option<QuantileSelection>, usize)> {
         use crate::quantile_select::{BatchQuantileEntry, BatchQuantileTile, Share};
         use crate::reducers::Sample;
+        let bands = output_bands.len();
         // A sample vector can grow to twice its length. Also allow for the
         // fixed masses kept by Selection and scratch space for the final sort.
         let sample_bytes = |n: usize| {
             n.saturating_mul(4 * size_of::<Sample>())
                 .saturating_mul(bands)
         };
+        // Weighted quantiles, expressions and masks have no selection pass.
+        // They need space for all their contributions in the worst case.
+        let Some(probabilities) = probabilities else {
+            let samples = self
+                .zones
+                .iter()
+                .fold(0usize, |n, z| n.saturating_add(z.intersecting));
+            let bytes = sample_bytes(samples);
+            ensure!(bytes <= available, "batch quantile working budget exceeded");
+            return Ok((None, bytes));
+        };
+        // Small integer types compact well, so prefer a single pass whenever
+        // the budget allows it. They can still use selection in a tight job.
+        let compact = output_bands.iter().all(|&bi| {
+            matches!(
+                source.metadata().bands[bi].data_type.as_str(),
+                "Byte" | "Int8" | "UInt16" | "Int16"
+            )
+        });
         // Keep small zones on the single-pass path when they fit. In a
         // mixed batch leave room for the large zones to narrow their ranks.
-        let mut direct_cells = 262_144;
+        let mut direct_cells = if compact {
+            self.zones.iter().map(|z| z.intersecting).max().unwrap_or(0)
+        } else {
+            262_144
+        };
         let (large, mut samples) = loop {
             check_cancel(cancel)?;
             let (mut large, mut samples) = (0usize, 0usize);
@@ -1208,19 +1232,7 @@ impl Job {
         }
         // Charge the samples after geometry compilation. A one-pixel zone
         // and a million-pixel zone should not both reserve 65,536 samples.
-        let plan_quantiles = options.quantile_max_samples.is_none()
-            && options.needs_unweighted_quantiles()
-            && !options.wants_new("weighted_median")
-            && !options.wants_new("weighted_quantiles")
-            && options.weight_band.is_none()
-            && self.spec.expression.is_none()
-            && self.spec.mask.is_none()
-            && output_bands.iter().any(|&bi| {
-                matches!(
-                    meta.bands[bi].data_type.as_str(),
-                    "Float32" | "Float64" | "UInt32" | "Int32"
-                )
-            });
+        let plan_quantiles = options.quantile_max_samples.is_none() && options.needs_quantiles();
         let samples = if plan_quantiles {
             0
         } else {
@@ -1431,10 +1443,15 @@ impl Job {
             "batch accumulator/geometry/output working budget exceeded"
         );
         let (selection, extra) = if plan_quantiles {
+            let can_select = options.weight_band.is_none()
+                && !options.wants_new("weighted_median")
+                && !options.wants_new("weighted_quantiles")
+                && self.spec.expression.is_none()
+                && self.spec.mask.is_none();
             geometry.quantile_plan(
                 source,
-                output_bands.len(),
-                options.target_unweighted_probabilities(),
+                &output_bands,
+                can_select.then(|| options.target_unweighted_probabilities()),
                 self.spec.budget.working_bytes - tracked,
                 cancel,
             )?

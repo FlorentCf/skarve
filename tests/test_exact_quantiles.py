@@ -38,10 +38,11 @@ def quantiles(source, zone, probabilities):
     return [band["quantiles"]["values"] for band in result["bands"]]
 
 
-def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles():
+@pytest.mark.parametrize("dtype,weighted", [("f4", False), ("i2", False), ("f4", True)])
+def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles(dtype, weighted):
     # One 128² tile, split into 1,024 zones of 16 pixels each. Reserving
     # 65,536 samples per zone would cost more than 1.5 GiB.
-    values = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
+    values = np.arange(128 * 128, dtype=dtype).reshape(128, 128)
     zones = []
     expected = []
     for row in range(0, 128, 4):
@@ -51,31 +52,36 @@ def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles():
             zones.append(dict(id=str(len(zones)), version="1", geometry=geometry))
             block = values[row:row + 4, col:col + 4].ravel()
             expected.append(block[[3, 7, 15]].tolist())
+    statistic = "weighted_quantiles" if weighted else "quantiles"
+    options = {"statistics": [statistic], "quantiles": [0.25, 0.5, 0.95]}
+    if weighted:
+        values = np.stack([values, np.ones_like(values)])
+        options.update(bands=[0], weight_band=1)
     with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", copy=False) as source:
         job = {
             "zones": zones,
             "slices": [dict(id="s", source=source.id)],
             "crs": "EPSG:3857",
-            "options": {"statistics": ["quantiles"], "quantiles": [0.25, 0.5, 0.95]},
+            "options": options,
             "budget": dict(
                 working_bytes=128 << 20, geometry_bytes=20 << 20,
                 tile_bytes=1 << 20, output_bytes=32 << 20,
             ),
         }
         pages = list(sk.cleave(job, max_rows=128))
-    assert [r["bands"][0]["quantiles"]["values"] for p in pages for r in p["rows"]] == expected
+    assert [r["bands"][0][statistic]["values"] for p in pages for r in p["rows"]] == expected
     assert pages[-1]["metrics"]["peak_tracked_bytes"] <= job["budget"]["working_bytes"]
     assert pages[-1]["metrics"]["windows_read"] == 1
 
 
-@pytest.mark.parametrize("memory_mib", [512, 16])
-def test_batch_quantile_passes_only_expect_tiles_belonging_to_each_zone(memory_mib):
+@pytest.mark.parametrize("memory_mib,dtype", [(512, "f8"), (16, "f8"), (16, "i2")])
+def test_batch_quantile_passes_only_expect_tiles_belonging_to_each_zone(memory_mib, dtype):
     # Two overlapping large zones, one disjoint large zone, and a small zone
     # in a tile that none of the large ones needs. The two bands have very
     # different distributions and can finish on different passes.
     rng = np.random.default_rng(16)
     shape = (600, 1800)
-    values = np.stack([rng.uniform(1024, 1025, shape), rng.integers(-8, 9, shape)])
+    values = np.stack([rng.uniform(1024, 1025, shape), rng.integers(-8, 9, shape)]).astype(dtype)
     values[0, ::5, ::3] = -9999
     probabilities = [0.25, 0.5, 0.75, 0.77]
     zones, expected = [], []
