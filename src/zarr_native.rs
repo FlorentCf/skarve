@@ -2237,6 +2237,29 @@ struct CoordinateArray {
     pipeline: LeafCodecPipeline,
 }
 
+/// Keep the decoded bytes in their original type. Missing chunks use a
+/// single fill value, even when the axis is very long.
+struct CoordinateChunk<'a> {
+    array: &'a CoordinateArray,
+    bytes: Option<Vec<u8>>,
+    len: usize,
+}
+
+impl CoordinateChunk<'_> {
+    fn at(&self, index: usize) -> f64 {
+        let a = self.array;
+        let raw = match &self.bytes {
+            Some(bytes) => {
+                let width = a.value_type.layout().byte_width();
+                let at = index * width;
+                a.value_type.read(&bytes[at..at + width])
+            }
+            None => a.fill,
+        };
+        raw * a.scale + a.offset
+    }
+}
+
 /// Look for a coordinate in the raster's own group before the root. A
 /// same-named variable in the root must not replace a local description.
 fn coordinate_metadata(
@@ -2434,32 +2457,95 @@ impl CoordinateArray {
         backend: &ZarrBackend,
         index: usize,
         cancel: &AtomicBool,
-    ) -> Result<Vec<f64>> {
+    ) -> Result<CoordinateChunk<'_>> {
         check_cancel(cancel)?;
-        let cells = self.chunk_len.min(self.len - index * self.chunk_len);
-        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
-        let Some(encoded) = backend.get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)? else {
-            return Ok(vec![self.fill * self.scale + self.offset; cells]);
-        };
         let layout = self.value_type.layout();
-        let decoded = decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline)?;
-        Ok(decoded
-            .chunks_exact(layout.byte_width())
-            .take(cells)
-            .map(|bytes| self.value_type.read(bytes) * self.scale + self.offset)
-            .collect())
+        ensure!(
+            self.chunk_len <= MAX_DECODED_CHUNK_BYTES / layout.byte_width(),
+            "decoded Zarr coordinate chunk exceeds the limit of 1 GiB"
+        );
+        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
+        let bytes = backend
+            .get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)?
+            .map(|encoded| decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline))
+            .transpose()?;
+        Ok(CoordinateChunk {
+            array: self,
+            bytes,
+            len: self.chunk_len.min(self.len - index * self.chunk_len),
+        })
     }
 
-    fn read_all(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<Vec<f64>> {
+    fn precision(&self) -> f64 {
+        match self.value_type {
+            CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
+            _ => f64::EPSILON,
+        }
+    }
+
+    /// Infer the step from the two endpoints, checking each chunk once.
+    fn uniform_centers(
+        &self,
+        backend: &ZarrBackend,
+        axis: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(f64, f64)> {
+        ensure!(
+            self.len >= 2,
+            "1D coordinate georeferencing without explicit GeoTransform requires width >= 2 and height >= 2"
+        );
         ensure!(
             self.len <= 10_000_000,
             "1D coordinate array length exceeds 10,000,000 budget"
         );
-        let mut values = Vec::with_capacity(self.len);
-        for index in 0..self.len.div_ceil(self.chunk_len) {
-            values.extend(self.read_chunk(backend, index, cancel)?);
+        let last = (self.len - 1) / self.chunk_len;
+        let first = self.read_chunk(backend, 0, cancel)?;
+        let end = (last != 0)
+            .then(|| self.read_chunk(backend, last, cancel))
+            .transpose()?;
+        let start = first.at(0);
+        let tail = end.as_ref().unwrap_or(&first);
+        let stop = tail.at(tail.len - 1);
+        ensure!(
+            start.is_finite() && stop.is_finite(),
+            "1D Zarr coordinate array contains non-finite values"
+        );
+        let step = (stop - start) / (self.len - 1) as f64;
+        ensure!(
+            step.is_finite() && step != 0.,
+            "degenerate 1D Zarr coordinate step"
+        );
+        // Both the reference line and each sample can be half a unit in the
+        // last place away from the original grid. Never forgive more than
+        // one percent of a cell, even for coarse Float32 coordinates.
+        let rounding = self.precision() * start.abs().max(stop.abs());
+        let tolerance = rounding.clamp(step.abs() * 1e-5, step.abs() * 0.01);
+        let check = |chunk: usize, values: CoordinateChunk<'_>| -> Result<()> {
+            for offset in 0..values.len {
+                if offset % 65_536 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let i = chunk * self.chunk_len + offset;
+                let value = values.at(offset);
+                ensure!(
+                    value.is_finite(),
+                    "1D Zarr coordinate array contains non-finite values"
+                );
+                ensure!(
+                    (value - (start + (i as f64) * step)).abs() <= tolerance,
+                    "irregular/non-uniform {axis} coordinate spacing in Zarr coordinate array at index {i}"
+                );
+            }
+            Ok(())
+        };
+        check(0, first)?;
+        if let Some(tail) = end {
+            check(last, tail)?;
         }
-        Ok(values)
+        for chunk in 1..last {
+            check(chunk, self.read_chunk(backend, chunk, cancel)?)?;
+        }
+        Ok((start - 0.5 * step, step))
     }
 }
 
@@ -2522,8 +2608,6 @@ impl Meaning {
 /// A coordinate variable that can be compared with the stored transform.
 struct Axis {
     array: CoordinateArray,
-    /// By which part of itself a coordinate can be rounded.
-    rounding: f64,
     meaning: Meaning,
 }
 
@@ -2556,10 +2640,6 @@ fn stored_axes(
             continue;
         };
         *out = Some(Axis {
-            rounding: match array.value_type {
-                CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
-                _ => f64::EPSILON,
-            },
             array,
             meaning: Meaning::read(dim, &attrs, axis)?,
         });
@@ -2609,14 +2689,16 @@ fn check_transform(
         };
         let (axis, origin, step) = directions[at];
         let array = &info.array;
+        let precision = array.precision();
         // A slice or permutation can preserve both endpoints. Check each
         // coordinate while retaining at most one decoded chunk.
         for chunk in 0..array.len.div_ceil(array.chunk_len) {
             let values = array.read_chunk(backend, chunk, cancel)?;
-            for (offset, &value) in values.iter().enumerate() {
+            for offset in 0..values.len {
                 if offset % 65_536 == 0 {
                     check_cancel(cancel)?;
                 }
+                let value = values.at(offset);
                 let index = chunk * array.chunk_len + offset;
                 numbered &= value == index as f64;
                 ensure!(
@@ -2626,7 +2708,7 @@ fn check_transform(
                 );
                 for (unit, factor) in [factors[at], 1.].into_iter().enumerate() {
                     let coordinate = value * factor;
-                    let rounded = coordinate.abs().max(origin.abs()) * info.rounding;
+                    let rounded = coordinate.abs().max(origin.abs()) * precision;
                     let tolerance = 0.1 + (rounded / step).abs();
                     let position = (coordinate - origin) / step - index as f64;
                     let distance = (position - 0.5).abs();
@@ -2687,40 +2769,6 @@ fn check_transform(
 /// The transform of a grid without rotation in other units.
 fn scaled([x, dx, a, y, b, dy]: [f64; 6], [fx, fy]: [f64; 2]) -> [f64; 6] {
     [x * fx, dx * fx, a, y * fy, b, dy * fy]
-}
-
-fn affine_from_1d_centers(xs: &[f64], ys: &[f64]) -> Result<[f64; 6]> {
-    ensure!(
-        xs.len() >= 2 && ys.len() >= 2,
-        "1D coordinate georeferencing without explicit GeoTransform requires width >= 2 and height >= 2"
-    );
-    ensure!(
-        xs.iter().all(|v| v.is_finite()) && ys.iter().all(|v| v.is_finite()),
-        "1D Zarr coordinate array contains non-finite values"
-    );
-    let dx = (xs[xs.len() - 1] - xs[0]) / ((xs.len() - 1) as f64);
-    let dy = (ys[ys.len() - 1] - ys[0]) / ((ys.len() - 1) as f64);
-    ensure!(
-        dx.is_finite() && dy.is_finite() && dx != 0.0 && dy != 0.0,
-        "degenerate 1D Zarr coordinate step"
-    );
-    let tol_x = dx.abs() * 1e-5;
-    for (i, &x) in xs.iter().enumerate() {
-        let expected = xs[0] + (i as f64) * dx;
-        ensure!(
-            (x - expected).abs() <= tol_x,
-            "irregular/non-uniform X coordinate spacing in Zarr coordinate array at index {i}"
-        );
-    }
-    let tol_y = dy.abs() * 1e-5;
-    for (j, &y) in ys.iter().enumerate() {
-        let expected = ys[0] + (j as f64) * dy;
-        ensure!(
-            (y - expected).abs() <= tol_y,
-            "irregular/non-uniform Y coordinate spacing in Zarr coordinate array at index {j}"
-        );
-    }
-    Ok([xs[0] - 0.5 * dx, dx, 0.0, ys[0] - 0.5 * dy, 0.0, dy])
 }
 
 #[inline]
@@ -4178,7 +4226,7 @@ fn resolve_georeferencing(
     enum Places {
         Stored([f64; 6], [Option<Axis>; 2]),
         /// The coordinates of all columns and rows.
-        Centers([(String, Meaning, Vec<f64>); 2]),
+        Centers([UniformAxis; 2]),
     }
     let places = match transform {
         Some(transform) => Some(Places::Stored(
@@ -4197,7 +4245,7 @@ fn resolve_georeferencing(
         Places::Stored(_, axes) => axes
             .each_ref()
             .map(|axis| axis.as_ref().map(|axis| axis.meaning).unwrap_or_default()),
-        Places::Centers(centers) => centers.each_ref().map(|center| center.1),
+        Places::Centers(axes) => axes.each_ref().map(|axis| axis.meaning),
     };
 
     let crs = merge_resolved_crs(crs_of(&holders, meanings)?, explicit)?;
@@ -4211,11 +4259,11 @@ fn resolve_georeferencing(
             let receipt = (!names.is_empty()).then(|| json!({"transform_confirmed_by": names}));
             (transform, receipt.unwrap_or_default())
         }
-        Places::Centers([(x, _, xs), (y, _, ys)]) => {
-            let transform = scaled(affine_from_1d_centers(&xs, &ys)?, factors);
+        Places::Centers([x, y]) => {
+            let transform = scaled([x.origin, x.step, 0., y.origin, 0., y.step], factors);
             let receipt = json!({
-                "x_coordinate": x,
-                "y_coordinate": y,
+                "x_coordinate": x.name,
+                "y_coordinate": y.name,
                 "uniform_centers_verified": true,
             });
             (transform, receipt)
@@ -4251,14 +4299,21 @@ fn crs_of(holders: &[Map<String, Value>], meanings: [Meaning; 2]) -> Result<Opti
     }
 }
 
-/// The coordinates of all columns and rows with the names of their variables.
+struct UniformAxis {
+    name: String,
+    meaning: Meaning,
+    origin: f64,
+    step: f64,
+}
+
+/// Grid derived from all columns and rows, with the names of their variables.
 fn read_centers(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
     cancel: &AtomicBool,
-) -> Result<Option<[(String, Meaning, Vec<f64>); 2]>> {
+) -> Result<Option<[UniformAxis; 2]>> {
     let own = parsed.spatial_dims.each_ref().map(Option::as_deref);
     let names = |own: Option<&str>, usual: [&str; 4]| {
         let others = usual.into_iter().filter(|name| Some(*name) != own);
@@ -4277,8 +4332,13 @@ fn read_centers(
             };
             if let Some(array) = CoordinateArray::parse(format, &name, &doc, &attrs, cells)? {
                 let meaning = Meaning::read(&name, &attrs, axis)?;
-                let values = array.read_all(backend, cancel)?;
-                return Ok(Some((name, meaning, values)));
+                let (origin, step) = array.uniform_centers(backend, axis, cancel)?;
+                return Ok(Some(UniformAxis {
+                    name,
+                    meaning,
+                    origin,
+                    step,
+                }));
             }
         }
         Ok(None)

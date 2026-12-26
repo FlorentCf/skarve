@@ -76,6 +76,12 @@ transform again before saving (`ds.rio.write_transform()` in rioxarray), or
 remove the attribute to use the coordinates. Coordinates may name the centers of
 the cells or their first corners.
 
+When inferring a grid from cell centers, Skarve checks the spacing along
+the whole axis. For Float32 coordinates, it allows for rounding of the
+centers and endpoints up to one percent of a pixel. If the stored numbers
+cannot describe the grid that precisely, use Float64 coordinates or provide
+an explicit transform.
+
 For example, opening `west/temperature` looks for its coordinates and grid
 mapping in `west` first. The root group can also supply shared variables.
 If the axes are reversed, transpose the raster to put rows before columns

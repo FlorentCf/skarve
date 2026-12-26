@@ -184,6 +184,37 @@ def test_unnamed_zarr_dimension_does_not_hide_the_other_coordinates(tmp_path, na
         sk.infuse({"location": str(path), "variable": "v"})
 
 
+@pytest.mark.parametrize("version", [2, 3])
+def test_regular_zarr_grid_with_rounded_float32_centers(tmp_path, version):
+    # The nearest Float32 longitude differs from the true center by as
+    # much as 0.000061 of a pixel. Keep the same grid as xarray.
+    x = np.linspace(144, 148, 41, dtype="f4")
+    y = np.linspace(20, 16, 41, dtype="f4")
+    data = xr.DataArray(np.arange(41**2, dtype="f4").reshape((41, 41)), name="t",
+                        dims=("latitude", "longitude"), coords={"longitude": x, "latitude": y})
+    zone = shapely.box(144.35, 18.6, 146.28, 19.65)
+
+    def store(name, longitude):
+        path = tmp_path / f"{name}.zarr"
+        data.assign_coords(longitude=longitude).to_dataset().to_zarr(
+            path, zarr_format=version, consolidated=version == 2,
+            encoding={"longitude": {"chunks": (5,)}})
+        return {"location": str(path), "variable": "t"}
+
+    with Skarve() as sk, sk.infuse_xarray(data) as memory, sk.infuse(store("regular", x)) as source:
+        def result(raster):
+            return raster.carve(zone, crs="EPSG:4326", metrics=["count", "mean", "sum"])["bands"]
+        assert result(source) == result(memory)
+
+        # A larger error, even below one percent of a cell, isn't rounding.
+        wrong = x.copy()
+        wrong[15] += .0005
+        with pytest.raises(EngineError, match="non-uniform X.*index 15"):
+            sk.infuse(store("drift", wrong))
+        with pytest.raises(EngineError, match="non-uniform X.*index 1$"):
+            sk.infuse(store("float64", x.astype("f8")))
+
+
 def test_global_models_have_longitudes_and_latitudes(tmp_path):
     """Most of them do not say more about their CRS than that."""
     x, y = np.arange(0, 360, 2.5), np.arange(90, -90.1, -2.5)
