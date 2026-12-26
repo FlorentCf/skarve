@@ -1,0 +1,1538 @@
+{
+  "schema": 1,
+  "date_utc": "2026-12-26",
+  "github_endpoint": "https://api.github.com/search/repositories",
+  "per_page": 60,
+  "page": 1,
+  "hash_input": "UTF-8, returned GitHub full_name values in rank order joined with LF, one final LF. For issue searches use returned html_url values instead. Case-sensitive SHA-256.",
+  "total_queries": 133,
+  "tool_queries": 119,
+  "returned_rows": 2193,
+  "distinct_full_names": 1519,
+  "tool_pages_distinct_names": 1200,
+  "inspected_repo_snapshots": 330,
+  "note": "Distinct names ignore case. Pages include noise, examples and dependent applications. Repository snapshots include transitive dependencies, data providers and documentation projects. These are discovery counts only.",
+  "pages": [
+    {
+      "query": "\"zonal statistics\" in:name,description,readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2724,
+      "n": 60,
+      "page_digest": "1542700cfe862a37b0cf9126cf984c3a41da988cb500990bcbd63c7e358c697d"
+    },
+    {
+      "query": "\"zonal statistics\" language:Rust",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "5562cd707cb7c51d1cd62a36dcded7d3ce5ce535e7c009a26538ccf68a010f34"
+    },
+    {
+      "query": "\"zonal statistics\" GPU in:description,readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 131,
+      "n": 60,
+      "page_digest": "8ea5a096e6a0da8f1217519307182fbaf846c32b0f14457b4b7cd3f977a2bd92"
+    },
+    {
+      "query": "\"zonal statistics\" language:Julia",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" raster language:C++",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "7c48d34fd24959b55efd3c774679fb8700eb912ece756d46e1c48365b646ba85"
+    },
+    {
+      "query": "\"zonal statistics\" in:name,description language:Python",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 68,
+      "n": 60,
+      "page_digest": "0d786c550d624c1607e6540698a73436d5f87a2bc388355beef1724ae9b9b58b"
+    },
+    {
+      "query": "\"zonal statistics\" distributed raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 198,
+      "n": 60,
+      "page_digest": "7eba03077a26a3819ba1a92c65e9522836ac8e0dd6b926de3a5e14d05625eadf"
+    },
+    {
+      "query": "zonal statistics language:R",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 20,
+      "n": 20,
+      "page_digest": "4586be014f7a2a4c7fa6c25a2853ad0984930dc9c8cfde49e12dc3d29875e382"
+    },
+    {
+      "query": "rasters exact fractional coverage in:readme stars:>12",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 57,
+      "n": 57,
+      "page_digest": "de3073650557303bca61fdb4319fafddef3764118e162dafd85f0015fc097149"
+    },
+    {
+      "query": "\"zonal statistics\" duckdb in:description,readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 104,
+      "n": 60,
+      "page_digest": "a1d7f7f4b570e316cd6b70b9830366779d489fab99e8588f2ed76f0d46efd6a5"
+    },
+    {
+      "query": "\"zonal statistics\" benchmarks in:description,readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 216,
+      "n": 60,
+      "page_digest": "c54b6eb85a7ef8531873d2cce88ddd4ba6c59989f40281d5a8e7649a1aead452"
+    },
+    {
+      "query": "\"zonal\" polygon raster SIMD in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 18,
+      "n": 18,
+      "page_digest": "79e9be615e3eba884ed1f8e7aed1e9ef3423eff2b17cec3e4cc20ab243408f72"
+    },
+    {
+      "query": "\"zonal\" geotiff language:Go",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal\" raster in:name,description",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 83,
+      "n": 60,
+      "page_digest": "c34fa7f2492c52201b02aa18d821e7a953bc238f174b69c32aebe7dd8e60343d"
+    },
+    {
+      "query": "\"raster vector join\" in:description,readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "cf4c396940b9054fda18d5eb805195fa4ec4f631f314d020c5d142951bfcddeb"
+    },
+    {
+      "query": "\"zonal\" raster engine in:name,description",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "85260e4a8d9d916d30f3e7a5bf3c1f416a586d7a42cd597b2f43931d509a104a"
+    },
+    {
+      "query": "WorldPop raster data in:readme population tif language:Python",
+      "sort": "stars",
+      "scope": "data",
+      "total": 262,
+      "n": 60,
+      "page_digest": "516a9d885ab37263b9406e6199a766a656007a69dcd561d912a7c8bde7471b2e"
+    },
+    {
+      "query": "worldpop tif in:readme isochrone",
+      "sort": "stars",
+      "scope": "data",
+      "total": 26,
+      "n": 26,
+      "page_digest": "dc01f1c23360069c66e8baf73d29570b54646848e191ce6ac2cec62363e5121b"
+    },
+    {
+      "query": "WorldPop raster tif \"population\" language:R in:readme",
+      "sort": "stars",
+      "scope": "data",
+      "total": 63,
+      "n": 60,
+      "page_digest": "08a29c584bb5cec3b49a206a3f903ffe931f391755cd647c8320deab2e43639b"
+    },
+    {
+      "query": "feather speedup exactextract zonal in:readme",
+      "sort": "stars",
+      "scope": "data",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "population.tif GPW in:readme",
+      "sort": "stars",
+      "scope": "data",
+      "total": 5,
+      "n": 5,
+      "page_digest": "796a99e9666531323d571db227df0f8a61088797cfd164a9cfac1397faceb318"
+    },
+    {
+      "query": "population.tif WorldPop in:readme",
+      "sort": "stars",
+      "scope": "data",
+      "total": 48,
+      "n": 48,
+      "page_digest": "23e34a330841d8e63ea930904ffe095919e7add9fa5b065c615032c71a2e6a50"
+    },
+    {
+      "query": "\"population density\" \"tif\" in:description",
+      "sort": "stars",
+      "scope": "data",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "h3 \"population\" raster \"worldpop\" in:readme",
+      "sort": "stars",
+      "scope": "data",
+      "total": 142,
+      "n": 60,
+      "page_digest": "83e855d6ef2bd8a7122b3d7161c94419979c6a74f746f2cce4f2f686296bc6ee"
+    },
+    {
+      "query": "worldpop language:R in:name",
+      "sort": "stars",
+      "scope": "data",
+      "total": 15,
+      "n": 15,
+      "page_digest": "e498f75b9c706062b4b3b5ac767fb1c2a4aaaddca3ee109080cfd912e542ee34"
+    },
+    {
+      "query": "geoBoundaries in:name",
+      "sort": "stars",
+      "scope": "data",
+      "total": 27,
+      "n": 27,
+      "page_digest": "1e526d9c0bee09aaaf0d32ab01a6a4b8e74dc997f4b6d772e22cc98015865c60"
+    },
+    {
+      "query": "geodata example geoparquet population in:description",
+      "sort": "stars",
+      "scope": "data",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "raster test data population in:description",
+      "sort": "stars",
+      "scope": "data",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"exactextract\" \"benchmark\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 42,
+      "n": 42,
+      "page_digest": "c989b77847c5a1b75e144a2adf997bd69b85b99fbf428aaac24eaa385f92d2c5"
+    },
+    {
+      "query": "\"GPW\" \"zonal\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 29,
+      "n": 29,
+      "page_digest": "5b500b7359b4f95eba02657152c30adffc4b2ffa55f9465c4bada448e0d4ed03"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:Rust",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 27,
+      "n": 27,
+      "page_digest": "0daa43450ee7f9c3197fef42e90199e3df4eafa352143934cad66be55938d77d"
+    },
+    {
+      "query": "\"zonal\" \"benchmarks\" raster in:readme language:Julia",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "zonal \"ST_ZonalStats\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" CUDA in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 64,
+      "n": 60,
+      "page_digest": "073071a3ebc6f46fef13cfcfb7a1bdbcc403f4a6faf49a932daeab53544d5f64"
+    },
+    {
+      "query": "\"zonal statistics\" Spark in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 46,
+      "n": 46,
+      "page_digest": "f59b6843f500f4369171a0218cf2f661bdefcea341b420dacc81cd0909b80bf8"
+    },
+    {
+      "query": "\"exact fractional\" raster in:readme",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 41,
+      "n": 41,
+      "page_digest": "a096b291a19113bc7982fa2634a0fc5eb8eb5eb5a8a90636f218d68f0d4ac655"
+    },
+    {
+      "query": "\"fractional coverage\" zonal in:readme",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 14,
+      "n": 14,
+      "page_digest": "e8444e4fe6ecf37ecea7f7fd93d7d904edb488c47c80a8eb02d5f1f334956c1f"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme \"fastest\"",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 64,
+      "n": 60,
+      "page_digest": "ecd4e45b65d76a5b7a492151a58ef36927684d61b47e3a2695ff3d870fd89a2c"
+    },
+    {
+      "query": "\"zonal statistics\" \"exactextract\" in:readme language:C++",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 5,
+      "n": 5,
+      "page_digest": "2c7db0b6409ed4914a026524499362507eea242467e4a4113d353fd1c7635340"
+    },
+    {
+      "query": "\"zonal statistics\" \"exactextract\" in:readme language:Rust",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 4,
+      "n": 4,
+      "page_digest": "a4aae89eed6529d69df12300e1c076342f3e1a186695f46a78c1915391e4cfa3"
+    },
+    {
+      "query": "\"raster-vector join\" in:readme",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "d860d0b05768430eca54a846b2e2e56929b064daab4fd603c45e1bc5ed5f3a38"
+    },
+    {
+      "query": "raster vector Raptor UCR in:readme",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 6,
+      "n": 6,
+      "page_digest": "790604ec895454f13b38785a1fcd5c615cf7cc4a12d7fb8864db7de960d19551"
+    },
+    {
+      "query": "\"zonal statistics\" geotiff language:JavaScript",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme \"benchmark\" language:Rust",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 14,
+      "n": 14,
+      "page_digest": "19d60a113e004c3032f3cccc785b138b9f245ecdc1e40ce42c44c3d6ae20cf68"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:Go",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 4,
+      "n": 4,
+      "page_digest": "f9236f809cecc979fb19af90b04d8142255dc010f83b6a9f323d46bc4215ccb2"
+    },
+    {
+      "query": "\"zonal stats\" in:description language:Python",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 22,
+      "n": 22,
+      "page_digest": "ea808930b8c2c695f35e41b54786a603f6f506c8ba20bc4fddcf3ffc067837c9"
+    },
+    {
+      "query": "\"zonalstats\" in:name,description",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 17,
+      "n": 17,
+      "page_digest": "86c95f4a17611c834c09ad8acf678f671f73cf18344195a6a145d599a08463a1"
+    },
+    {
+      "query": "\"zonal\" \"summed area\" raster in:readme",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 13,
+      "n": 13,
+      "page_digest": "d7d31be284c5b093106ec9f99ccb1389974cf3adb21afe813b24bb1cb0595e4b"
+    },
+    {
+      "query": "\"zonal statistics\" \"GPU\" in:readme language:C++",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "2f8373bbfce8e3dd9806a3245cc90ffe73c4a2b445433a2011a421233e1a0bf9"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:Scala",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:Java",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 7,
+      "n": 7,
+      "page_digest": "784219a635565b26092c1f7fb03bce276876c6d6a53d4eb196b675a4eb0f430e"
+    },
+    {
+      "query": "\"zonal statistics\" in:name,description,readme pushed:>2026-10-01",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 866,
+      "n": 60,
+      "page_digest": "0e51a95dfbbe0fde95d93c90b8860796294e8bdc2d305eb9e9376b70ceff3119"
+    },
+    {
+      "query": "\"ST_ZonalStats\" in:readme DuckDB",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal stats\" in:readme DuckDB",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 43,
+      "n": 43,
+      "page_digest": "cb6004825a0196fd44f37767ed1c1d856f1f0707e16f5b86c97c6e3257e954bd"
+    },
+    {
+      "query": "\"raster-vector\" in:readme GPU performance",
+      "sort": "updated",
+      "scope": "tools",
+      "total": 185,
+      "n": 60,
+      "page_digest": "034eb9c98765b33ae8927fbb32786ddb5bcab715df95d9fc95aec857447e88b1"
+    },
+    {
+      "query": "\"分区统计\" 栅格 in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 77,
+      "n": 60,
+      "page_digest": "98f403060657b50a6849043f7d242ec5ca4c9c6edef4b16865fdb5c4e02fe8d1"
+    },
+    {
+      "query": "\"区域统计\" 栅格 zonal in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 5,
+      "n": 5,
+      "page_digest": "03b73db4360d53aceeef6f99aba7db6fb3476ebac14c098d9d114bd9d8e89e2b"
+    },
+    {
+      "query": "\"estatísticas zonais\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 16,
+      "n": 16,
+      "page_digest": "5a82e9b8cf6fbd4d5de21f18fc8ba8072f31265e47d4ad9e1764c8d3498d210d"
+    },
+    {
+      "query": "\"estadísticas zonales\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 75,
+      "n": 60,
+      "page_digest": "fe1ff5008f2b73c5bac791ee7b34189cffed7790d75bd3f5ce4ad384920733ca"
+    },
+    {
+      "query": "\"statistiques zonales\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 30,
+      "n": 30,
+      "page_digest": "e701b20b2a7dca56a0c9a54ffdbd6caa70c26b0c72f0cc17e09b03fccafb35a8"
+    },
+    {
+      "query": "\"зональная статистика\" растр in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "89e7777aba15d1a0d3a9475196921d47b4d9db07debaa17ff9489fbc03fcc860"
+    },
+    {
+      "query": "\"zonale statistik\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 4,
+      "n": 4,
+      "page_digest": "47fef75b6c3da666175961f7ed1b468f38b43a23cf689161450ff1e49169687e"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme performance language:C",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme \"parallel\" language:R",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 15,
+      "n": 15,
+      "page_digest": "23b973b8fa85ba2a0fb95173314cebd1363d0a3b54d9400a3b675fdeaee966d1"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme \"distributed\" language:Scala",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "zonal \"prefix sum\" in:readme raster",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "31aea6b62072dcdd00cc53a8e196411e0eff10dc6aee63aceac308729929196a"
+    },
+    {
+      "query": "\"pixel coverage\" \"exactextract\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 8,
+      "n": 8,
+      "page_digest": "22267c997279e61ed07c41adf923a7bff36ef079280c07559bba3fe82a84cd2d"
+    },
+    {
+      "query": "\"raster vector\" \"join\" SIGMOD in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "b6533a7aeec715fa363d1e4c2096e293094c8ab00dd04ebb8ab2901a8499f573"
+    },
+    {
+      "query": "\"zonal\" \"Raptor\" Beast in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "f0504992a2e8a2bfdbf2046a6f57af822866a613687cea382a205bcff281f506"
+    },
+    {
+      "query": "\"zonal\" \"zonalstats\" CUDA in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal\" \"WebAssembly\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 235,
+      "n": 60,
+      "page_digest": "7c76197009d3ba59c347bfd0dec3c8ecf40374bd520358da40b0773b8ccfc3db"
+    },
+    {
+      "query": "\"zonal stats\" speedup in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 4,
+      "n": 4,
+      "page_digest": "ec2ba5a49188e051a24d29eee5e8ca384d0faa9f3c02bd6ee2828d7b4275cb9e"
+    },
+    {
+      "query": "\"zonal statistics\" MapReduce in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "07628028dd35242e165c5a21c3b71dab20cebe396ab73306efc1a239a05923af"
+    },
+    {
+      "query": "\"raster zonal\" language:Zig in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:C#",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 6,
+      "n": 6,
+      "page_digest": "b63fb541850239e74a970e8db94302aef24cc36cf1fba61f4ab5fb2ffa1c031b"
+    },
+    {
+      "query": "\"ST_REGIONSTATS\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "c40b8b09733dc5a05af1d338ff45dd9634341ae61e5b5d531dc21b8f74e80dc6"
+    },
+    {
+      "query": "\"raster\" \"aggregation\" GPU zonal in:readme language:CUDA",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" usgs \"parallel\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 55,
+      "n": 55,
+      "page_digest": "a44d417ad0fb323f0102f8dea3ad5087c7867ecd4c0a9d9d6f1c0f66e7027b1c"
+    },
+    {
+      "query": "\"raster vector\" \"zonal\" in:readme Rust polygons",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 17,
+      "n": 17,
+      "page_digest": "0f3f0916ec746d7ca9c7e26ab955d1825112a920e9bf8b3c27c397a0e03d3bac"
+    },
+    {
+      "query": "\"zonal_stats\" \"numba\" \"raster\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 8,
+      "n": 8,
+      "page_digest": "6579c0147dcbb29cfd6a9fb950043e025de34eeac11deda4a1a0cc2599cfcc14"
+    },
+    {
+      "query": "\"zonal stats\" \"fast\" \"parallel\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 30,
+      "n": 30,
+      "page_digest": "3e3b8658576bea0d8cdae77004e7c22f388301ae9f8d0c0d8fca0d0e9ae32a52"
+    },
+    {
+      "query": "\"zonal statistics\" \"polygon\" \"times faster\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 6,
+      "n": 6,
+      "page_digest": "01c78e4751dc49d3021c09113950d5e6ab17f4ccae9f97bcadf5feec0ae3653b"
+    },
+    {
+      "query": "\"exactextract\" \"benchmark\" in:readme language:R",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"fractional coverage\" in:readme \"multiscale\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "bd0ba9584a64d083b0056c0e5b95c495ea3c73ab0f254ecf87f738fbc7ed449e"
+    },
+    {
+      "query": "\"raster vector join\" in:readme \"index\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"vector raster join\" in:readme algorithm",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "ece7cb875994e397c65aa02311386d7992a226aa34b0b3ad08b97cdd5d63a643"
+    },
+    {
+      "query": "\"Raven\" \"Spatio-temporal\" raster join in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 10,
+      "n": 10,
+      "page_digest": "a135dad8ba897e90bbed0b19ce8413e485df4851b82413a35365e0e27e5a0674"
+    },
+    {
+      "query": "\"raptorjoin\" OR \"raptor join\" in:readme raster",
+      "sort": "stars",
+      "scope": "discarded OR search",
+      "total": 182619,
+      "n": 60,
+      "page_digest": "a4d9ab9f2ff3a59affb6b5c97bde54e79466f9401a2046b24209e6cad80fc8f1"
+    },
+    {
+      "query": "\"zonal statistics\" HPC MPI in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "62b95ce8cd689bae2db8b750dfcf00578d42e39150feb12fedbc8420372d3908"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme language:CUDA",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal_stats\" rust in:readme \"fractional\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "10522f085a6a7ac1e8d7cfc37f7c327a0ef753085b313bc919e43ac2dbeef4c0"
+    },
+    {
+      "query": "\"zonal\" \"PostGIS\" \"ST_IntersectionFractions\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"raster\" \"precompute\" weights \"zonal\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 31,
+      "n": 31,
+      "page_digest": "59c33a0f07a1493fed1a102c332e4475c2efe3489f165179b0ffb379ed014aa4"
+    },
+    {
+      "query": "\"subpixel\" \"zonal statistics\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 11,
+      "n": 11,
+      "page_digest": "7e77470cba807c5a019bd9e263740c310e72eef743e057f67e0883949ea0541d"
+    },
+    {
+      "query": "\"zonal\" \"exactextractr\" \"terra\" \"seconds\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "d4a73e5a40d1a80b8e1e42dce44fc550f33b44526bfa021e579ccf17cdd8a78e"
+    },
+    {
+      "query": "\"zonal stats\" in:readme \"Go\" \"GeoTIFF\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 76,
+      "n": 60,
+      "page_digest": "e7dd03acf38d3564432f62f6be16f6cf92cf9509c2800b640796b72386b076be"
+    },
+    {
+      "query": "\"calculating zonal\" in:readme COG distributed",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" database in:readme \"cloud-native\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 28,
+      "n": 28,
+      "page_digest": "1e90aa22117e96d2bfb116dc5c27a9c43344cfbb46880bdde85240f163d64a3a"
+    },
+    {
+      "query": "\"zonal\" \"georaster\" in:readme wasm",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "b8c0d01d140ad23fe1288cefd12402a3c65383f675bb5f2e3ab59a4ddf1a74b1"
+    },
+    {
+      "query": "\"zonal statistics\" array database \"rasdaman\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 12,
+      "n": 12,
+      "page_digest": "4511378d9eb99b1308663f94e19dc68324684c6f75a8cf1eb6c96af7864446e7"
+    },
+    {
+      "query": "\"zonal statistics\" GPU in:readme language:Julia",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme \"multiband\" parallel webassembly",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "fa22f2be522e544164c65b2696053a7641a32122b0fc74ea82031eac59b340b6"
+    },
+    {
+      "query": "\"zonal statistics\" in:readme PostGIS \"ST_Clip\" \"benchmarks\"",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"ゾーン統計\" ラスタ in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "a4f45113ee6d62fd0b956b6f77b19ae19a16a20e5a0b94a1028567a31d4fbab5"
+    },
+    {
+      "query": "\"領域統計\" ラスター in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"구역 통계\" 래스터 in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "7650425bdb75bef4dd5f18cabd0d1b3980f0336905cc0d889e8d8a82ec52fa2a"
+    },
+    {
+      "query": "\"통계\" 래스터 zonal in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"statystyki strefowe\" rastra in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 5,
+      "n": 5,
+      "page_digest": "ed032ae2193d2965277df86d32d21793f3f926dfb1dd7d53ffdf0cc17fd1fb85"
+    },
+    {
+      "query": "\"statistiche zonali\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 7,
+      "n": 7,
+      "page_digest": "3033359d293188db9f127bbea84e4e6ae5ae035ad439c5279e9c56d231daae33"
+    },
+    {
+      "query": "\"الإحصاءات النطاقية\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"istatis\" \"zonal\" raster in:readme language:Rust",
+      "sort": "stars",
+      "scope": "discarded partial term",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"bölgesel istatistik\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "fcaf407a10ee46232380ca6af0520a347fbaf1acefee3626e9a37ed54d433252"
+    },
+    {
+      "query": "\"statistik zonal\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 21,
+      "n": 21,
+      "page_digest": "bca29a29e54aed97f84dc86f51be3737597dbc8bd39924cb9be56e506b853d2d"
+    },
+    {
+      "query": "\"区域统计\" 单元格 栅格 in:readme language:C++",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"RaptorJoin\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 2,
+      "n": 2,
+      "page_digest": "a674e3835d14bd9be507279aa0e91059ae8342e47edc4a01f30637795b08379f"
+    },
+    {
+      "query": "\"Raptor join\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "ac13c48fb3a941efdd9ff3dfb9a3516464b97399a37fce956b5ddaf8ef6104a3"
+    },
+    {
+      "query": "\"raster vector\" \"zonal statistics\" in:readme CUDA",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 15,
+      "n": 15,
+      "page_digest": "1acc8ab1d85cac2c6af0854330699c39f5c15e2b2c119c42c88159ad88870fdf"
+    },
+    {
+      "query": "\"zonal stats\" in:readme \"prefix sums\" polygon",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"statistiques de zone\" raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 1,
+      "n": 1,
+      "page_digest": "71f655b7102234767f43d8a4e308eeb7a4efe14fdc118a0cf1a46db50bf597c9"
+    },
+    {
+      "query": "\"raster-vector\" \"aggregates\" \"range\" join in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 80,
+      "n": 60,
+      "page_digest": "abede9bd4d50654fb92c853b844326ec9c7a57af6ea585e699b2d9428713d9a1"
+    },
+    {
+      "query": "\"exactextract\" \"GPU\" \"fractional\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 9,
+      "n": 9,
+      "page_digest": "5bc2c2b0e8d667afe2bb6a636d1283f5fd376164001fb480fba093c2223262f4"
+    },
+    {
+      "query": "\"pixel polygon\" intersection area \"parallel\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 7,
+      "n": 7,
+      "page_digest": "a5849b84d6e0e153e26789ab86bec8a7e92d29ca02410812a3961282d6526742"
+    },
+    {
+      "query": "org:wherobots raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 6,
+      "n": 6,
+      "page_digest": "edf10b777350e9ea50ad47a05bed516783f76d92d2d0256d800f6f01f64398e9"
+    },
+    {
+      "query": "org:databricks raster zonal in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "org:Esri \"zonal statistics\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "org:snowflake-labs raster statistics in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "org:CartoDB raster statistics in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "485690958b82e894c8af78a19b723aabc96ed51a9714342d355b7ccc7ed0ed7f"
+    },
+    {
+      "query": "org:aws-samples sagemaker geospatial raster in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 3,
+      "n": 3,
+      "page_digest": "a8ac0187742111ca695c73b428d38caa66893b81c320e12874f5e9a9ae39327e"
+    },
+    {
+      "query": "rasdaman zonal statistics in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 14,
+      "n": 14,
+      "page_digest": "a06c6d33a778193c05bf290c41f09a14486651b945217842fbb93f7c093d9753"
+    },
+    {
+      "query": "\"rst_zonalstats\" in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"raster-vector join\" gpu in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"zonal stats\" zarr rust in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 9,
+      "n": 9,
+      "page_digest": "7cadc7e6a5157e9b847a7449c295a5129230e6dceef15cf2ab51bf277c4d18a8"
+    },
+    {
+      "query": "\"fractional zonal\" GPU in:readme",
+      "sort": "stars",
+      "scope": "tools",
+      "total": 0,
+      "n": 0,
+      "page_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    }
+  ],
+  "github_issue_searches": [
+    {
+      "query": "repo:openjournals/joss-reviews \"zonal statistics\" is:issue",
+      "n": 1,
+      "url_digest": "acdcfce4572ecbb3866516583303e7955268cd161ace7ed7ed936dfc97f9dd85"
+    },
+    {
+      "query": "repo:openjournals/joss-reviews \"vector raster\" is:issue",
+      "n": 24,
+      "url_digest": "65c6b7ff4d69c45c3f2adf80f64b9571c3d668783a38ff9e458780965b07d196"
+    },
+    {
+      "query": "repo:openjournals/joss-reviews \"Exactextract\" is:issue",
+      "n": 0,
+      "url_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "repo:openjournals/joss-reviews \"Rasters.jl\" is:issue",
+      "n": 2,
+      "url_digest": "bbc8bf562370d31450ef59ad1eaf9f74237a2b27897fcd2a8a24b35291781c74"
+    },
+    {
+      "query": "repo:openjournals/joss-reviews \"Geowombat\" is:issue",
+      "n": 3,
+      "url_digest": "72f1da52904ddd6b4cf1710468a4cc3ba45a06d3c95f522efd2ddbc2247c4e21"
+    },
+    {
+      "query": "\"raptor: an efficient\" raster join is:issue",
+      "n": 0,
+      "url_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "\"Raven\" \"raster\" \"join\" benchmark is:issue",
+      "n": 16,
+      "url_digest": "a382b08219e3f7c264d884246176fb298f7b62c6e7d66a43034f4905ab85df5a"
+    },
+    {
+      "query": "repo:apache/sedona \"ZonalStats\" Exact is:issue",
+      "n": 5,
+      "url_digest": "44b89681ddbec9873ae152af9e5cd47ea7765a70af2c87f3aa3c1857f4776b36"
+    },
+    {
+      "query": "repo:OSGeo/gdal \"zonal\" \"NaN\" fractional is:issue",
+      "n": 0,
+      "url_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "repo:isciences/exactextract \"performance\" parallel is:issue",
+      "n": 0,
+      "url_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "repo:apache/sedona \"ZonalStats\" Exact is:pull-request",
+      "n": 5,
+      "url_digest": "ed1dadac08ecf32f9bb923da3993f693c22a22f25c5c1f20df78c3bd24e96005"
+    },
+    {
+      "query": "repo:OSGeo/gdal \"zonal\" \"NaN\" fractional is:pull-request",
+      "n": 0,
+      "url_digest": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "query": "repo:isciences/exactextract \"performance\" parallel is:pull-request",
+      "n": 2,
+      "url_digest": "cdbd1e8f368477aabb9ee6d6d9f1eadc0c0372254d1c46b5750e5d42d5478b33"
+    }
+  ],
+  "registry_leads": [
+    {
+      "name": "apache-sedona",
+      "version": "1.9.1"
+    },
+    {
+      "name": "arcgis",
+      "version": "2.4.4.1"
+    },
+    {
+      "name": "cartodb",
+      "version": "0.8.1"
+    },
+    {
+      "name": "cubed",
+      "version": "0.28.0"
+    },
+    {
+      "name": "cuda-python",
+      "version": "13.5.1"
+    },
+    {
+      "name": "cudf-cu12",
+      "version": "26.12.0"
+    },
+    {
+      "name": "cuml-cu12",
+      "version": "26.12.0"
+    },
+    {
+      "name": "cupy-cuda12x",
+      "version": "14.3.0"
+    },
+    {
+      "name": "curaster",
+      "version": "0.7.0"
+    },
+    {
+      "name": "cuspatial-cu12",
+      "version": "25.4.0"
+    },
+    {
+      "name": "dask",
+      "version": "2026.11.0"
+    },
+    {
+      "name": "dask-geopandas",
+      "version": "0.5.0"
+    },
+    {
+      "name": "databricks-sdk",
+      "version": "0.180.0"
+    },
+    {
+      "name": "databricks-sql-connector",
+      "version": "4.11.0"
+    },
+    {
+      "name": "datashader",
+      "version": "0.19.1"
+    },
+    {
+      "name": "deply",
+      "version": "1.3.3"
+    },
+    {
+      "name": "duckdb",
+      "version": "2.0.1"
+    },
+    {
+      "name": "earthengine-api",
+      "version": "1.7.57"
+    },
+    {
+      "name": "eider",
+      "version": "2.0.1"
+    },
+    {
+      "name": "exactcover",
+      "version": "0.12"
+    },
+    {
+      "name": "exactextract",
+      "version": "0.3.0"
+    },
+    {
+      "name": "extractrs",
+      "version": "0.1.3"
+    },
+    {
+      "name": "flox",
+      "version": "0.11.2"
+    },
+    {
+      "name": "GDAL",
+      "version": "3.13.4"
+    },
+    {
+      "name": "geemap",
+      "version": "0.39.1"
+    },
+    {
+      "name": "geoanalytics",
+      "version": "2026.1.19.1"
+    },
+    {
+      "name": "geoarrow-pyarrow",
+      "version": "0.3.0"
+    },
+    {
+      "name": "geocube",
+      "version": "0.8.0"
+    },
+    {
+      "name": "geohalo",
+      "version": "2.2.0"
+    },
+    {
+      "name": "geopandas",
+      "version": "1.2.1"
+    },
+    {
+      "name": "geoparquet-io",
+      "version": "1.8.0"
+    },
+    {
+      "name": "geopy",
+      "version": "2.5.0"
+    },
+    {
+      "name": "georastertools",
+      "version": "0.8.0"
+    },
+    {
+      "name": "geotiff",
+      "version": "0.2.10"
+    },
+    {
+      "name": "geoviews",
+      "version": "1.16.0"
+    },
+    {
+      "name": "geowombat",
+      "version": "2.5.4"
+    },
+    {
+      "name": "geowrangler",
+      "version": "0.6.0"
+    },
+    {
+      "name": "google-cloud-bigquery",
+      "version": "3.47.2"
+    },
+    {
+      "name": "grass-session",
+      "version": "0.5"
+    },
+    {
+      "name": "grib2io",
+      "version": "2.9.0"
+    },
+    {
+      "name": "h3",
+      "version": "4.5.1"
+    },
+    {
+      "name": "h3ronpy",
+      "version": "0.22.0"
+    },
+    {
+      "name": "numba",
+      "version": "0.68.1"
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5"
+    },
+    {
+      "name": "numpy-groupies",
+      "version": "0.18.0"
+    },
+    {
+      "name": "odc-geo",
+      "version": "0.5.4"
+    },
+    {
+      "name": "openeo",
+      "version": "0.55.1"
+    },
+    {
+      "name": "openeo-processes-dask",
+      "version": "2026.12.1"
+    },
+    {
+      "name": "pandas",
+      "version": "3.1.2"
+    },
+    {
+      "name": "planetary-computer",
+      "version": "1.0.0"
+    },
+    {
+      "name": "polars",
+      "version": "2.2.0"
+    },
+    {
+      "name": "pyarrow",
+      "version": "27.0.0"
+    },
+    {
+      "name": "pygeoprocessing",
+      "version": "2.4.12"
+    },
+    {
+      "name": "pygeos",
+      "version": "0.14"
+    },
+    {
+      "name": "pyogrio",
+      "version": "0.13.0"
+    },
+    {
+      "name": "pyproj",
+      "version": "3.8.0"
+    },
+    {
+      "name": "pyrasterframes",
+      "version": "0.11.1"
+    },
+    {
+      "name": "pyroaring",
+      "version": "1.2.0"
+    },
+    {
+      "name": "pystac-client",
+      "version": "0.9.1"
+    },
+    {
+      "name": "python-geohash",
+      "version": "0.9.2"
+    },
+    {
+      "name": "raster-loader",
+      "version": "0.11.4"
+    },
+    {
+      "name": "rasterio",
+      "version": "1.5.2"
+    },
+    {
+      "name": "rasterix",
+      "version": "0.3.0"
+    },
+    {
+      "name": "rasterra",
+      "version": "0.6.3"
+    },
+    {
+      "name": "rasters",
+      "version": "1.21.0"
+    },
+    {
+      "name": "rasterstats",
+      "version": "0.23.0"
+    },
+    {
+      "name": "rayzon",
+      "version": "0.1.0"
+    },
+    {
+      "name": "regionmask",
+      "version": "0.13.0"
+    },
+    {
+      "name": "remotior-sensus",
+      "version": "0.8.0"
+    },
+    {
+      "name": "rio-cogeo",
+      "version": "7.0.4"
+    },
+    {
+      "name": "rio-tiler",
+      "version": "9.6.1"
+    },
+    {
+      "name": "rioxarray",
+      "version": "0.25.3"
+    },
+    {
+      "name": "rusterize",
+      "version": "0.10.0"
+    },
+    {
+      "name": "salem",
+      "version": "0.3.11"
+    },
+    {
+      "name": "scikit-image",
+      "version": "0.26.0"
+    },
+    {
+      "name": "scipy",
+      "version": "1.18.1"
+    },
+    {
+      "name": "sedonadb",
+      "version": "0.5.0"
+    },
+    {
+      "name": "sentinelhub",
+      "version": "3.12.1"
+    },
+    {
+      "name": "shapely",
+      "version": "2.2.0"
+    },
+    {
+      "name": "skarve-engine",
+      "version": "0.1.1a4"
+    },
+    {
+      "name": "spatialpandas",
+      "version": "0.6.0"
+    },
+    {
+      "name": "sqlglot",
+      "version": "30.41.0"
+    },
+    {
+      "name": "terra",
+      "version": "0.3"
+    },
+    {
+      "name": "terratorch",
+      "version": "1.2.17"
+    },
+    {
+      "name": "terrio",
+      "version": "0.15.0"
+    },
+    {
+      "name": "tobler",
+      "version": "0.15.0"
+    },
+    {
+      "name": "vibespatial",
+      "version": "0.5.3"
+    },
+    {
+      "name": "vibespatial-raster",
+      "version": "0.1.7"
+    },
+    {
+      "name": "whitebox",
+      "version": "2.3.6"
+    },
+    {
+      "name": "whitebox-workflows",
+      "version": "2.0.6"
+    },
+    {
+      "name": "xagg",
+      "version": "0.3.3.1"
+    },
+    {
+      "name": "xarray",
+      "version": "2026.12.0"
+    },
+    {
+      "name": "xarray-safe-rcm",
+      "version": "2026.11.0"
+    },
+    {
+      "name": "xarray-spatial",
+      "version": "0.10.20"
+    },
+    {
+      "name": "xesmf",
+      "version": "0.9.2"
+    },
+    {
+      "name": "xvec",
+      "version": "0.5.2"
+    },
+    {
+      "name": "zarr",
+      "version": "3.5.0"
+    }
+  ]
+}
