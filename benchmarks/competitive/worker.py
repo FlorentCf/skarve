@@ -294,6 +294,9 @@ def setup(config):
     if engine.startswith("numpy-"):
         from rectangles import numpy_api
         return numpy_api(config)
+    if engine.startswith("postgis-"):
+        from postgis import database_api
+        return database_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
@@ -304,6 +307,7 @@ def setup(config):
 
 
 def once(run):
+    server_before = run.server_counters() if hasattr(run,"server_counters") else None
     io = counters()
     cpu = time.process_time_ns()
     started = time.perf_counter_ns()
@@ -312,12 +316,21 @@ def once(run):
     used = (time.process_time_ns() - cpu) * 1e-6
     after = counters()
     rss = peak_mib()
+    extra = {}
+    if server_before:
+        server = run.server_counters()
+        extra["server_rss_mib"] = server["rss_mib"]
+        for k in ("cpu_ms","logical_read","physical_read"):
+            extra["server_"+k] = (server[k]-server_before[k] if server[k] is not None
+                                  and server_before[k] is not None else None)
+        extra["client_cpu_ms"] = used
+        used += extra["server_cpu_ms"]
 
     def delta(k):
         return after[k] - io[k] if k in io and k in after else None
     return dict(ok=True, table=dict(ids=ids, columns=values), query_ms=inner,
                 ms=elapsed, cpu_ms=used, rss_mib=rss, logical_read=delta("rchar"),
-                physical_read=delta("read_bytes"))
+                physical_read=delta("read_bytes"), **extra)
 
 
 def main():

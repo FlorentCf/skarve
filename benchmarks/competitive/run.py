@@ -22,6 +22,7 @@ PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
 R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn")
 RECTANGLES = ("numpy-direct", "numpy-integral")
+DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 
 
 def sha(path):
@@ -50,10 +51,14 @@ def config(args, engine, name, cpus, boundary):
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
     elif engine == "numpy-integral":
         path = args.integral / str(cpus) / f"night-{REG['secondary']['compile_reps']}.npy"
+    extra = {}
+    if engine in DATABASE:
+        extra["pg"] = dict(socket=str(args.db_socket),client=str(args.db_client),
+                           **args.tables[engine][job["raster"]])
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
                 fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
-                cache_mib=args.cache_mib)
+                cache_mib=args.cache_mib, **extra)
 
 
 def runtime(args, cfg):
@@ -269,6 +274,8 @@ def main():
     parser.add_argument("--tbb", type=lambda p:Path(p).resolve(), help="Prefix for the optional oneTBB build")
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
+    for key in ("db-build","db-socket","db-client"):
+        parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
     for key in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
@@ -277,15 +284,19 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES):
+    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(DATABASE):
+        if (args.cpus != [1] or args.boundary != "database" or
+                not all([args.db_build, args.db_socket, args.db_client])):
+            parser.error("PostGIS requires 1 CPU, database boundary, --db-build, --db-socket and --db-client")
     if set(args.engines).intersection(RECTANGLES):
         if args.cases != ["boxes"] or args.boundary != "warm-files":
             parser.error("NumPy rectangle methods require warm-files boxes")
         if "numpy-integral" in args.engines and not args.integral:
             parser.error("Specify --integral for numpy-integral")
     if args.boundary not in ("warm-files","prepared","persistent","cold","default","http","http-tuned",
-                             "constrained","resident"):
+                             "constrained","resident","database"):
         parser.error("Unknown boundary")
     if args.boundary.startswith("http") != (args.rtt_ms is not None):
         parser.error("Only HTTP studies require explicit --rtt-ms")
@@ -329,6 +340,9 @@ def main():
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if set(args.engines).intersection(DATABASE):
+        from postgis import register
+        register(args, meta, cpu_ids)
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
     if "numpy-integral" in args.engines:

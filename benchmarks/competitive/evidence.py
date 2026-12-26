@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import gzip
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -112,7 +113,8 @@ def summarize(series, meta, name, cpus, engine, trials):
                     semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine in ("skarve-skv", "numpy-integral"), raster=CASES[name]["raster"])
+                    index=engine in ("skarve-skv","numpy-integral") or engine.startswith("postgis-"),
+                    raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
     for r in trials:
@@ -175,6 +177,8 @@ def summarize(series, meta, name, cpus, engine, trials):
                    median_interval=bounds(list(times.values())) if not problems else None,
                    p95_ms=metric("time_ms", lambda a:percentile(a, .95)),
                    cpu_ms=metric("cpu_ms"), rss_mib=metric("rss_mib",max), median_rss_mib=metric("rss_mib"),
+                   server_rss_mib=metric("server_rss_mib",max), server_cpu_ms=metric("server_cpu_ms"),
+                   server_logical_read=metric("server_logical_read"), server_physical_read=metric("server_physical_read"),
                    logical_read=metric("logical_read"), physical_read=metric("physical_read"),
                    open_inputs=metric("open_inputs_after",max), requests=metric("http_requests"),
                    transferred=metric("http_bytes"), max_scaled=max(c["max_scaled"] for c in answers),
@@ -252,6 +256,32 @@ def integral_builds(folder, meta):
     return result
 
 
+def database_builds(folder,meta):
+    if folder is None:
+        return {}
+    info = read_json(folder/"host.json")
+    for key in ("holdout","cpu_ids"):
+        must(info[key] == meta[key], f"Database {key} mismatch")
+    must(meta["scripts"]["postgis.py"] == info["program"], "Database loader changed")
+    src = folder/"builds.jsonl"
+    raw = src.read_bytes() if src.exists() else gzip.decompress(Path(str(src)+".gz").read_bytes())
+    must(hashlib.sha256(raw).hexdigest()==meta["db_build"],"Different database measurements")
+    records = [json.loads(line) for line in raw.splitlines()]
+    result = {}
+    for engine,tables in meta["tables"].items():
+        tile = int(engine.split("-")[1])
+        result[engine] = {}
+        for raster,table in tables.items():
+            builds = sorted([r for r in records if r["tile"] == tile and r["raster"] == raster],key=lambda r:r["rep"])
+            must([r["rep"] for r in builds] == list(range(1,REG["secondary"]["compile_reps"]+1))
+                 and all(r["status"]=="ok" and r["sha256"]==MANIFEST["rasters"][raster]["sha256"]
+                         and r["cpus"]==1 and r["fingerprint"]==table["fingerprint"] for r in builds)
+                 and builds[-1]["table"]==table["table"], "Cannot match database builds to timed table")
+            result[engine][1,raster] = dict(costs=[r["ms"] for r in builds],bytes=builds[-1]["bytes"],
+                                             original=MANIFEST["rasters"][raster]["bytes"])
+    return result
+
+
 def crossovers(group, competitors, builds, folder, name, cpu, meta):
     raster = CASES[name]["raster"]
     eligible = [r for r in competitors if group[r][1] and not group[r][0]["index"]]
@@ -266,21 +296,23 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
         if not (b and indexed and indexed[1]):
             continue
         others = ["skarve", fastest]
+        cost_scope = "database load and index, excludes server startup" if key.startswith("postgis-") else scope
         if key == "numpy-integral":
             others.append("numpy-direct")
         for other in dict.fromkeys(others):
             direct = group.get(other)
             if direct and direct[1]:
                 yield dict(series=folder.name, case=name, cpus=cpu, stage=meta["stage"], target=key,
-                           boundary=boundary, alternative=other, rtt_ms=meta.get("rtt_ms"), cost_scope=scope,
+                           boundary=boundary, alternative=other, rtt_ms=meta.get("rtt_ms"), cost_scope=cost_scope,
                            bytes=b["bytes"], original=b["original"],
                            **crossover(b["costs"], indexed[1], direct[1]))
 
 
-def analyze(folder, build=None, complete_only=False, integral=None):
+def analyze(folder, build=None, complete_only=False, integral=None, database=None):
     meta = read_json(folder / "host.json")
     validate(meta)
     builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
+    builds.update(database_builds(database,meta))
     by_engine = defaultdict(list)
     for r in rows(folder/"trials.jsonl"):
         name, cpus, engine = r["workload"],r["cpus"],r["engine"]
@@ -316,10 +348,11 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", type=Path)
     parser.add_argument("--integral-build", type=Path)
+    parser.add_argument("--db-build", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
     args = parser.parse_args()
-    report = analyze(args.folder, args.build, args.complete_only, args.integral_build)
+    report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build)
     if args.out:
         must(not args.complete_only, "Do not publish partial results")
         args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
