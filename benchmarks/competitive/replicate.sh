@@ -23,7 +23,7 @@ case "${REPLICATION_SET:-}" in
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   native) cases=(three thirty retail hex drive admin boxes)
           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
-  population) cases=(brussels_1_three brussels_20_three brussels_1_thirty
+  population|layouts) cases=(brussels_1_three brussels_20_three brussels_1_thirty
                      brussels_20_thirty brussels_1_stores brussels_20_stores)
               rasters=(worldpop_bel_100m.tif worldpop_bel_20band.tif) ;;
   *) echo "Unexpected replication set"; exit 2 ;;
@@ -69,7 +69,7 @@ case "$1" in
     ;;
   input)
     python -m unittest discover -s "$driver"
-    if [[ "${REPLICATION_SET:-}" == population ]]; then
+    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       # Use the same CLI tools as the other readers for raster preprocessing.
       host_python="$(command -v python)"
       PATH="$base/gdal/bin:$PATH" "$host_python" "$driver/population.py" prepare --base "$base" --report "$report"
@@ -89,8 +89,12 @@ PY
     cmp "$driver/holdout.json" "$base/frozen/holdout.json"
     cp "$base/frozen/holdout.json" "$report"
     python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
-    if [[ "${REPLICATION_SET:-}" == population ]]; then
+    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       python benchmarks/competitive/population.py emit --base "$base" --report "$report"
+      if [[ "${REPLICATION_SET:-}" == layouts ]]; then
+        # This study randomizes the order of its own index builds.
+        exit 0
+      fi
     fi
     python "$driver/build_index.py" --work "$base/frozen" --skv "$base/skv" --report "$report/indexes" \
       --sha "$ENGINE_SHA" --cpus 1 4 --rasters "${rasters[@]}"
@@ -100,6 +104,12 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == layouts ]]; then
+      python "$base/driver/layouts.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
+        --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
+        --logs "$base/logs" --output "$report/paired"
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == population ]]; then
       driver="$base/driver"
     fi

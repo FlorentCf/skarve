@@ -17,7 +17,7 @@ from run import emit, sha
 from worker import counters, peak_mib
 
 
-def one(src, dst, kind):
+def one(src, dst, kind, options=None):
     from skarve import Skarve
     before = counters()
     cpu = time.process_time_ns()
@@ -26,7 +26,7 @@ def one(src, dst, kind):
         if kind == "rsi":
             built = layer.ward(dst, boundary_source="original", tile_edge=16)
         else:
-            layer.compile(str(dst), chunk_edge=256, summaries=True)
+            layer.compile(str(dst), **(options or dict(chunk_edge=256, summaries=True)))
     elapsed = (time.perf_counter_ns() - started) * 1e-6
     used = (time.process_time_ns() - cpu) * 1e-6
     after = counters()
