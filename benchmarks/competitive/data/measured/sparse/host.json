@@ -1,0 +1,89 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "coverage_trials/Cargo.toml": "6d3d71fee8e6ef48899fd13d8e886848bfc019c97e956adc35d198cbed0260b1",
+    "coverage_trials/Cargo.lock": "3f4b93cd0127a4d04185aba4c369778724463505b7fa010d07f9779432e7c6d8",
+    "coverage_trials/src/lib.rs": "8792d76f6a5d50ae6c94bcb6197261238974bb32597c32e36f5d724a1170d758",
+    "burn.R": "0e9b3dfd8e4b36d0132d7a878a2e1a7b35ea407de7b956dc58101ffb080dc747"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "1/pop.tif.skv": "ab860dc59bcf719a40750801748ec71708a0cb33f768c374434dfd0fc06184c4",
+    "4/pop.tif.skv": "1e66060ce3318683a3d25a7e60e1d10771b3e675c79a95900ecafdd1b61664e8",
+    "1/rwanda_pop.tif.skv": "9e13fc50e767ea40d8d6e58a809c5d9e9d2751b0ff8db24e1977328e4bc40cbc",
+    "4/rwanda_pop.tif.skv": "853766ce277b6dd4ecdecfc8b5847dbb06e78dc286191ca043e5500a145a5466",
+    "1/night.tif.skv": "b80bb60967c224d47fb21bf00be10af8e897b1fa8ba915968b05e9b3098af205",
+    "4/night.tif.skv": "565300627d99df2fc406b3e7f4b7585c7ab8895a76e99288818478beceeddddf"
+  },
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-26T23:42:50.614997+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "controlledburn-rs",
+    "burnscars",
+    "exactcover",
+    "controlledburn",
+    "gridburn"
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "coverage_sha256": "c75db23ed9dc1c3313d4cff9531207f6ceb87a0a2290fe9b267a1ed2461065b2",
+  "controlledburn_sha256": "627353935e99f20724875cbb8ccb169b8483c9964cedc10a70ee5188eddc5d68",
+  "gridburn_sha256": "67efd291602ef9ba2f1d3b12929be2ec8f3b11057d4882597cbb444d6aefc17e",
+  "libgeos_sha256": "674d04904ef5e86b32868db2e9910bc7cd05ccf448f7986da0ef03e78fe4c318"
+}
