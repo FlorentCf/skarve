@@ -21,6 +21,7 @@ from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_repl
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
 R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn")
+RECTANGLES = ("numpy-direct", "numpy-integral")
 
 
 def sha(path):
@@ -47,6 +48,8 @@ def config(args, engine, name, cpus, boundary):
     if engine == "skarve-skv":
         # A two-CPU scaling study may explicitly reuse the four-CPU build.
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
+    elif engine == "numpy-integral":
+        path = args.integral / str(cpus) / f"night-{REG['secondary']['compile_reps']}.npy"
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
                 fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
@@ -265,6 +268,7 @@ def main():
     parser.add_argument("--r-extra", type=lambda p:Path(p).resolve(), help="Directory containing current CRAN terra")
     parser.add_argument("--tbb", type=lambda p:Path(p).resolve(), help="Prefix for the optional oneTBB build")
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
+    parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
     for key in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
@@ -273,8 +277,13 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL) - set(R_ENGINES):
+    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(RECTANGLES):
+        if args.cases != ["boxes"] or args.boundary != "warm-files":
+            parser.error("NumPy rectangle methods require warm-files boxes")
+        if "numpy-integral" in args.engines and not args.integral:
+            parser.error("Specify --integral for numpy-integral")
     if args.boundary not in ("warm-files","prepared","persistent","cold","default","http","http-tuned",
                              "constrained","resident"):
         parser.error("Unknown boundary")
@@ -320,6 +329,13 @@ def main():
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if set(args.engines).intersection(RECTANGLES):
+        meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
+    if "numpy-integral" in args.engines:
+        meta["integrals"] = {}
+        for n in args.cpus:
+            path = Path(config(args, "numpy-integral", "boxes", n, args.boundary)["raster"])
+            meta["integrals"][str(n)] = dict(sha256=sha(path), meta_sha256=sha(path.with_suffix(".json")))
     if any(engine.startswith("terra-latest") for engine in args.engines):
         if not args.r_extra:
             parser.error("Specify the isolated CRAN library")

@@ -112,7 +112,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                     semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine == "skarve-skv", raster=CASES[name]["raster"])
+                    index=engine in ("skarve-skv", "numpy-integral"), raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
     for r in trials:
@@ -230,10 +230,57 @@ def verified_builds(folder, meta):
     return builds
 
 
-def analyze(folder, build=None, complete_only=False):
+def integral_builds(folder, meta):
+    """Verify both the values and the affine transform used for the specialist index."""
+    if folder is None:
+        return {}
+    info = read_json(folder/"host.json")
+    for key in ("holdout", "cpu_ids"):
+        must(meta[key] == info[key], f"Different {key} for the integral image")
+    must(meta["scripts"]["rectangles.py"] == info["program"], "Different integral image code")
+    records = list(rows(folder/"builds.jsonl"))
+    result = {}
+    for n in meta["cpus"]:
+        batch = sorted([r for r in records if r["cpus"] == n], key=lambda r:r["rep"])
+        must([r["rep"] for r in batch] == list(range(1, REG["secondary"]["compile_reps"]+1))
+             and all(r["status"] == "ok" and r["raster"] == "night.tif" for r in batch), "Missing build")
+        last = batch[-1]
+        for key in ("sha256","meta_sha256"):
+            must(last[key] == meta["integrals"][str(n)][key], f"Integral image mismatch {key}")
+        result[n,"night.tif"] = dict(costs=[r["ms"] for r in batch], bytes=last["bytes"],
+                                     original=MANIFEST["rasters"]["night.tif"]["bytes"])
+    return result
+
+
+def crossovers(group, competitors, builds, folder, name, cpu, meta):
+    raster = CASES[name]["raster"]
+    eligible = [r for r in competitors if group[r][1] and not group[r][0]["index"]]
+    fastest = min(eligible, key=lambda k:group[k][0]["ms"]) if eligible else None
+    boundary = meta["boundary"]
+    scope = ("local build only, excludes upload" if boundary.startswith("http") else
+             "local build, excludes object setup" if boundary == "resident" else
+             "local build, unconstrained" if boundary == "constrained" else "local build")
+    for key, records in builds.items():
+        indexed = group.get(key)
+        b = records.get((cpu,raster))
+        if not (b and indexed and indexed[1]):
+            continue
+        others = ["skarve", fastest]
+        if key == "numpy-integral":
+            others.append("numpy-direct")
+        for other in dict.fromkeys(others):
+            direct = group.get(other)
+            if direct and direct[1]:
+                yield dict(series=folder.name, case=name, cpus=cpu, stage=meta["stage"], target=key,
+                           boundary=boundary, alternative=other, rtt_ms=meta.get("rtt_ms"), cost_scope=scope,
+                           bytes=b["bytes"], original=b["original"],
+                           **crossover(b["costs"], indexed[1], direct[1]))
+
+
+def analyze(folder, build=None, complete_only=False, integral=None):
     meta = read_json(folder / "host.json")
     validate(meta)
-    builds = verified_builds(build, meta)
+    builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
     by_engine = defaultdict(list)
     for r in rows(folder/"trials.jsonl"):
         name, cpus, engine = r["workload"],r["cpus"],r["engine"]
@@ -259,24 +306,7 @@ def analyze(folder, build=None, complete_only=False):
                     contrasts.append(item)
                     if triggered(item):
                         triggers.add(name)
-            indexed = group.get("skarve-skv")
-            raster = CASES[name]["raster"]
-            b = builds.get((cpu,raster))
-            if b and indexed and indexed[1]:
-                eligible = [r for r in competitors if group[r][1]]
-                fastest = min(eligible, key=lambda k:group[k][0]["ms"]) if eligible else None
-                for other in ("skarve", fastest):
-                    direct = group.get(other)
-                    if direct and direct[1]:
-                        costs.append(dict(series=folder.name, case=name, cpus=cpu, stage=stage,
-                                          boundary=meta["boundary"], alternative=other,
-                                          rtt_ms=meta.get("rtt_ms"),
-                                          cost_scope="local build only, excludes upload" if meta["boundary"].startswith("http")
-                                          else "local build, excludes object setup" if meta["boundary"] == "resident"
-                                          else "local build, unconstrained" if meta["boundary"] == "constrained"
-                                          else "local build",
-                                          bytes=b["bytes"], original=b["original"],
-                                          **crossover(b["costs"], indexed[1], direct[1])))
+            costs.extend(crossovers(group, competitors, builds, folder, name, cpu, meta))
     return dict(name=folder.name, commit=meta["commit"], cells=summaries, pairs=contrasts, costs=costs,
                 confirmation=sorted(triggers))
 
@@ -285,10 +315,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", type=Path)
+    parser.add_argument("--integral-build", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
     args = parser.parse_args()
-    report = analyze(args.folder, args.build, args.complete_only)
+    report = analyze(args.folder, args.build, args.complete_only, args.integral_build)
     if args.out:
         must(not args.complete_only, "Do not publish partial results")
         args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")

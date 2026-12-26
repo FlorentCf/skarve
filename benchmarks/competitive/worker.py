@@ -291,6 +291,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if engine.startswith("numpy-"):
+        from rectangles import numpy_api
+        return numpy_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
