@@ -1,0 +1,30 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51999488520",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "0d44b94d50fb4dd0fbbe9e15c30951f3f88be826",
+  "created_at": "2026-12-26T19:48:13Z",
+  "updated_at": "2026-12-26T19:49:07Z",
+  "run_attempt": 1,
+  "conclusion": "failure",
+  "id": 51999488520,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "discrete-sql",
+      "digest": "sha256:5bac099123b9c3d15247c5e7ef2f52331f64338ad41562d8de67967e12a67252",
+      "size_in_bytes": 661,
+      "expires_at": "2027-01-25T19:49:03Z",
+      "id": 17932565895
+    }
+  ],
+  "jobs": [
+    {
+      "id": 160776102874,
+      "name": "signed-duckdb-raster",
+      "conclusion": "failure",
+      "started_at": "2026-12-26T19:48:17Z",
+      "completed_at": "2026-12-26T19:49:06Z",
+      "notices": []
+    }
+  ]
+}

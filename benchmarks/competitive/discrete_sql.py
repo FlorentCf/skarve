@@ -15,6 +15,17 @@ from run import sha
 from runner_review import notice
 
 
+def standard_install(db, ext):
+    """Use DuckDB's own signed extension resolver before trying direct HTTPS."""
+    statement = {"spatial": "INSTALL spatial", "raster": "INSTALL raster FROM community"}[ext]
+    db.execute(statement)
+    db.execute("LOAD "+ext)
+    version, path = db.execute(
+        "SELECT extension_version, install_path FROM duckdb_extensions() WHERE extension_name=?", [ext]
+    ).fetchone()
+    return dict(method=statement, version=version, sha256=sha(path), bytes=Path(path).stat().st_size)
+
+
 def install(root):
     import duckdb
     db = duckdb.connect()
@@ -26,6 +37,11 @@ def install(root):
         url = f"https://{domain}/v{version}/{key}/{ext}.duckdb_extension.gz"
         path = root/f"{ext}.duckdb_extension"
         try:
+            records[ext] = standard_install(db, ext)
+            continue
+        except Exception as exc:
+            diagnostic = type(exc).__name__ + " " + str(exc).splitlines()[0][:170]
+        try:
             with urllib.request.urlopen(url,timeout=80) as compressed, gzip.GzipFile(fileobj=compressed) as source:
                 with path.open("xb") as target:
                     shutil.copyfileobj(source,target)
@@ -34,11 +50,15 @@ def install(root):
             db.execute("LOAD "+ext)
             installed, = db.execute("SELECT extension_version FROM duckdb_extensions() WHERE extension_name=?",
                                     [ext]).fetchone()
-            records[ext] = dict(url=url,sha256=sha(path),version=installed,bytes=path.stat().st_size)
+            records[ext] = dict(url=url,sha256=sha(path),version=installed,bytes=path.stat().st_size,
+                                method="HTTPS",native_error=diagnostic.replace(str(Path.home()),"[home]"))
         except Exception as exc:
-            records[ext] = dict(url=url,error=type(exc).__name__,reason=str(exc).replace(str(root),"[dir]")[:165])
+            records[ext] = dict(url=url,error=type(exc).__name__,reason=str(exc).replace(str(root),"[dir]")[:165],
+                                native_error=diagnostic.replace(str(Path.home()),"[home]"))
     notice("Extension check",f"DuckDB {version} on {key} with default signature enforcement\n"+
-           "\n".join(f"{e} {r.get('version')} {r.get('sha256',r.get('reason'))}" for e,r in records.items()))
+           "\n".join(f"{e} {r.get('version')} {r.get('sha256',r.get('reason'))} {r.get('method','')} "
+                     f"{r.get('native_error','')}" for e,r in records.items()))
+    db.close()
     return dict(duckdb=version,extensions=records,platform=key,python=platform.python_version())
 
 
@@ -71,6 +91,8 @@ if __name__=="__main__":
     if action=="install":
         records = install(Path(base))
         (Path(out)/"signed.json").write_text(json.dumps(records,indent=2)+"\n")
+        if not all(r.get("sha256") for r in records["extensions"].values()):
+            raise SystemExit("Signed extension unavailable. See signed.json for both installation attempts.")
     elif action=="report":
         report(Path(out))
     else:

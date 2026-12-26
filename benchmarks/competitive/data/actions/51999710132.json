@@ -1,0 +1,47 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51999710132",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "e78e08ec82720b95b79fa1428506fac57cc2cceb",
+  "created_at": "2026-12-26T19:50:09Z",
+  "updated_at": "2026-12-26T19:56:53Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51999710132,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "discrete-sql",
+      "digest": "sha256:a09f40c6d253e5c1e018751dc41ebf1794600dd29cd7c1e99b24841232333079",
+      "size_in_bytes": 7660,
+      "expires_at": "2027-01-25T19:56:50Z",
+      "id": 17932516779
+    }
+  ],
+  "jobs": [
+    {
+      "id": 160776817027,
+      "name": "signed-duckdb-raster",
+      "conclusion": "success",
+      "started_at": "2026-12-26T19:50:13Z",
+      "completed_at": "2026-12-26T19:56:53Z",
+      "notices": [
+        {
+          "title": "All touched · hex",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 324.2109375 | 762.340229 | 11027911 | 0 | 797.768019 760.635369 759.061911 737.618867 765.6557439999999 734.305674 731.9618479999999 761.986372 776.617316 769.867768 759.159622 730.566907 761.644133\nrasterstats | ok | 13 | 314.92578125 | 15613.252535 | 5807731647 | 1.1995998142972653e-07 | 15741.446216999999 14961.296174 15438.707075999999 15049.894045 15072.93046 14775.552576999999 14701.983537999999 14713.708939 14848.071826 15250.444485 15173.856663999999 15111.211319999999 14870.768156\nsedonadb | ok | 13 | 562.01171875 | 57.843379999999996 | 595059 | 0 | 32.472957 34.313798 35.044866999999996 33.538292999999996 30.139787 31.118820999999997 30.677159999999997 30.889749 32.930593 32.332353 32.708481 31.435046999999997 30.938496999999998\nduck-raster | failed Round 0 · IOException IO Error: Extension \"<path>\" not found. Extension \"spatial\" is an existing extension.  Install it first using \"INSTALL spatial\". | 0 | - | - | - | - | - - - - - - - - - - - - -"
+        },
+        {
+          "title": "All touched · boxes",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 322.66796875 | 1423.950826 | 3604608 | 0 | 1434.261329 1389.488459 1406.519394 1435.929209 1417.53476 1414.167445 1441.690296 1423.208895 1415.797536 1415.3997379999998 1394.0987579999999 1400.768288 1464.053386\nrasterstats | ok | 13 | 299.578125 | 6845.597368 | 706760330 | 1.506717806561758e-07 | 6541.911724 6488.394921 6475.220974 6531.217543 6565.457254999999 6696.591248 6673.620381 6542.1410129999995 6457.460169 6554.6329909999995 6542.0531519999995 6468.087146999999 6660.968307\nsedonadb | ok | 13 | 585.3828125 | 92.56767699999999 | 819892 | 0 | 52.221458999999996 49.619758 48.607523 52.556022999999996 49.642602 46.571222999999996 51.043943999999996 53.595400999999995 47.050017999999994 53.915169999999996 51.153169999999996 49.343298999999995 54.304109999999994\nduck-raster | failed Round 0 · IOException IO Error: Extension \"<path>\" not found. Extension \"spatial\" is an existing extension.  Install it first using \"INSTALL spatial\". | 0 | - | - | - | - | - - - - - - - - - - - - -"
+        },
+        {
+          "title": "All-touched reference and host",
+          "message": "Host AMD EPYC 9V45 96-Core Processor • CPU IDs [0, 1, 2, 3]\nHoldout be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f\nRaw trials 9981e1ffde660c2201aedaa7d0a04ce8622a9c7fcbc608b4b917a1f20f33afa1\nboxes GEOS 4d2c825d6ae01cc1470c0b505a60c19fdd8a5086ce05727cfb08d806356fc682\nhex GEOS ea53a44ae7d22a5195f0ecf11bfffac0007985d924d28d2b74004dde851e663e"
+        },
+        {
+          "title": "Extension check",
+          "message": "DuckDB 2.0.1 on linux_amd64 with default signature enforcement\nspatial None HTTP Error 403: Forbidden\nraster None HTTP Error 403: Forbidden"
+        }
+      ]
+    }
+  ]
+}

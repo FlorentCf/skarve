@@ -23,10 +23,25 @@ class Inclusion(TestCase):
         if duckdb.__version__!="2.0.1":
             self.skipTest("Requires locked version")
         import discrete_sql
-        with patch("urllib.request.urlopen",side_effect=OSError("test")),patch("discrete_sql.notice"):
+        with patch("urllib.request.urlopen",side_effect=OSError("test")),patch("discrete_sql.notice"), \
+                patch("discrete_sql.standard_install",side_effect=OSError("native")):
             result = discrete_sql.install(Path.cwd())
         self.assertEqual(list(result["extensions"]),["spatial","raster"])
         self.assertEqual([x["error"] for x in result["extensions"].values()],["OSError"]*2)
+        self.assertTrue(all(x["native_error"] == "OSError native" for x in result["extensions"].values()))
+
+    def test_signed_installer_tracks_loaded_extension(self):
+        from discrete_sql import standard_install
+        from unittest.mock import Mock
+        database = Mock()
+        database.execute.return_value.fetchone.return_value = ("abc", str(Path(__file__)))
+        result = standard_install(database,"raster")
+        self.assertEqual(result["method"],"INSTALL raster FROM community")
+        self.assertEqual(result["version"],"abc")
+        self.assertEqual(result["bytes"],Path(__file__).stat().st_size)
+        self.assertEqual(len(result["sha256"]),64)
+        with self.assertRaises(KeyError):
+            standard_install(database,"unknown")
 
     def test_pixel_center_and_touched_are_different(self):
         g = shapely.box(.1,.2,1.1,1.2)
