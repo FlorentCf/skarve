@@ -628,6 +628,59 @@ fn rows(table: &Table) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn a_fallback_window_must_belong_to_the_requested_source() {
+    let cancel = AtomicBool::new(false);
+    let mut source = numbered(4, 4, "LOCAL");
+    source.tile = None;
+    // The test reader returns a window labelled "test", even when the
+    // registered metadata say the request is for another source.
+    source.metadata.source_id = "different".into();
+    let zones = vec![square(0., 0., 4.)];
+    let error = run(&query(&source, &zones, &cancel))
+        .err()
+        .expect("wrong window");
+    assert!(error.to_string().contains("window identity"), "{error:#}");
+}
+
+#[test]
+fn quantile_passes_also_reject_a_fallback_window_from_another_source() {
+    use crate::{
+        coverage::Span,
+        quantile_select::{self, Selection, Share},
+        source::NativeTileTask,
+    };
+    let mut source = numbered(4, 4, "LOCAL");
+    source.tile = None;
+    source.metadata.source_id = "different".into();
+    let task = NativeTileTask {
+        tile_y: 0,
+        tile_x: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        spans: vec![Span {
+            row: 0,
+            start: 0,
+            end: 4,
+        }],
+        cells: vec![],
+    };
+    let selection = Selection::survey(&[0.5], 1, Share::new(&source, 1, 1));
+    let error = quantile_select::run(
+        &source,
+        &[task],
+        &[0],
+        &mut [selection],
+        1 << 20,
+        &AtomicBool::new(false),
+    )
+    .err()
+    .expect("wrong window");
+    assert!(error.to_string().contains("window identity"), "{error:#}");
+}
+
+#[test]
 fn a_query_can_name_more_missing_values() {
     let cancel = AtomicBool::new(false);
     // The upper row of the first four columns: pixels 0 to 3.

@@ -12,7 +12,7 @@ use crate::{
     downloads::in_waves,
     model::check_cancel,
     reducers::{Reducers, Whole},
-    source::{Ahead, NativeTileTask, ReadMetrics, Scan, Wanted, WindowSource},
+    source::{Ahead, NativeTileTask, ReadMetrics, Scan, Wanted, WindowSource, read_checked_window},
     typed_reduce::{self, BLOCK, TypedBandView, reduce_typed_tile_into},
     vectors::wide_vectors,
 };
@@ -157,6 +157,8 @@ pub(crate) struct Share {
     pub(crate) bands: usize,
     /// Distinct values kept for each of them.
     pub(crate) distinct: usize,
+    values: usize,
+    bucket_bits: u32,
     /// Whether reading a tile again means downloading it again.
     remote: bool,
 }
@@ -179,20 +181,62 @@ impl Share {
         } else {
             0
         };
+        // Values are needed twice for a moment when all the threads are put together.
+        let values = STATE_BYTES / bands / (2 * std::mem::size_of::<f64>());
         Self {
             bands,
             distinct: distinct.max(LIMITS.distinct),
+            values: values.max(LIMITS.values),
+            bucket_bits: LIMITS.bucket_bits,
             remote,
         }
     }
 
+    /// A batch finishes its rows only after verifying the source. Values passed
+    /// to a reducer by an earlier group therefore still occupy space while the
+    /// next group is read. Divide by *all* large zone-band pairs, not just the
+    /// ones read together. A smaller share takes more passes over the tiles.
+    pub(crate) fn for_batch(
+        source: &dyn WindowSource,
+        probabilities: usize,
+        pairs: usize,
+        zone_tiles: usize,
+        available: usize,
+    ) -> Result<(Self, usize)> {
+        let mut share = Self::new(source, probabilities, pairs);
+        let bytes = available.min(STATE_BYTES);
+        // The former and new lookup tables can coexist while the new Arc
+        // is made. Each tile has an extent, read flag, and at most one
+        // constant mass. Also allow for ranges, gaps and candidate ranks.
+        let tables = 3 * (size_of::<u16>() << 16);
+        let tile_bytes = zone_tiles.saturating_mul(192);
+        let each = (bytes.saturating_sub(tile_bytes) / pairs)
+            .saturating_sub(tables + (probabilities + 1) * 8192);
+        // Count and collect are separate passes. In a count pass each end
+        // of a target interval can have a histogram. Distinct holds up to
+        // twice its limit. Allow for turning these entries into samples too.
+        let per_key = 2 * (size_of::<(u64, u64)>() + 3 * size_of::<crate::reducers::Sample>());
+        let least = 4 * (probabilities + 1);
+        let histograms = 2 * probabilities.max(1) * size_of::<u64>();
+        let bits = (8..=LIMITS.bucket_bits)
+            .rev()
+            .find(|&bits| (histograms << bits) + least.next_power_of_two() * per_key <= each)
+            .ok_or_else(|| anyhow::anyhow!("batch quantile working budget exceeded"))?;
+        let distinct = (each - (histograms << bits)) / per_key;
+        // A power of two also bounds the capacity of the growing Vec.
+        share.distinct = 1 << share.distinct.min(distinct).ilog2();
+        share.bucket_bits = bits;
+        // Whole grows in parts, which may have spare capacity. Its final
+        // selection may require one contiguous copy while the parts are live.
+        share.values = share.values.min(each / (3 * size_of::<f64>()));
+        Ok((share, bytes))
+    }
+
     fn limits(self) -> Limits {
-        // They are needed twice for a moment, when those of all threads are put together.
-        let values = STATE_BYTES / self.bands / (2 * std::mem::size_of::<f64>());
         Limits {
             distinct: self.distinct,
-            values: values.max(LIMITS.values),
-            ..LIMITS
+            values: self.values,
+            bucket_bits: self.bucket_bits,
         }
     }
 }
@@ -235,6 +279,39 @@ impl Range {
     fn bucket_keys(&self, bucket: usize) -> (u64, u64) {
         let lo = self.lo + ((bucket as u64) << self.shift);
         (lo, lo.saturating_add((1 << self.shift) - 1).min(self.hi))
+    }
+
+    /// Use the common high bits of the keys seen in the survey. As more
+    /// values arrive we can lose high bits, never gain them. Each old bucket
+    /// then belongs entirely to one new bucket. Fold adjacent counts in
+    /// place before moving them to their new offset.
+    fn cover(&mut self, mut lo: u64, mut hi: u64, first: bool) {
+        if !first {
+            if self.lo <= lo && hi <= self.hi {
+                return;
+            }
+            lo = lo.min(self.lo);
+            hi = hi.max(self.hi);
+        }
+        let n = self.counts.len();
+        let shared_bits = (lo ^ hi | (n - 1) as u64).leading_zeros();
+        let mask = u64::MAX >> shared_bits;
+        let shift = 64 - shared_bits - n.ilog2();
+        let start = lo & !mask;
+        if !first {
+            let stride = 1 << (shift - self.shift).min(n.ilog2());
+            let kept = n / stride;
+            for i in 0..kept {
+                self.counts[i] = self.counts[i * stride..(i + 1) * stride].iter().sum();
+            }
+            let offset = ((self.lo - start) >> shift) as usize;
+            self.counts.copy_within(..kept, offset);
+            self.counts[..offset].fill(0);
+            self.counts[offset + kept..].fill(0);
+        }
+        self.lo = start;
+        self.hi = hi | mask;
+        self.shift = shift;
     }
 }
 
@@ -446,14 +523,27 @@ impl Selection {
         if self.pass == Pass::Survey {
             let (mut count, mut extrema) = (0, [f64::INFINITY, f64::NEG_INFINITY]);
             band.each_block(spans, |values| {
+                if values.is_empty() {
+                    return Ok(());
+                }
                 count += values.len() as u64;
                 extend(&mut extrema, values);
+                let first = self.pixels[1] == 0 && self.fixed.is_empty();
+                self.ranges[0].cover(key_of(extrema[0]), key_of(extrema[1]), first);
                 self.survey_block(values);
                 Ok(())
             })?;
+            let first = self.pixels[1] == 0 && self.fixed.is_empty();
+            let (mut lo, mut hi) = (u64::MAX, 0);
             band.each_cell(cells, |value, fraction| {
-                self.fixed.push((key_of(value), fraction))
+                let key = key_of(value);
+                lo = lo.min(key);
+                hi = hi.max(key);
+                self.fixed.push((key, fraction));
             });
+            if lo <= hi {
+                self.ranges[0].cover(lo, hi, first);
+            }
             if count > 0 {
                 self.tiles[tile] = Extent::new(count, extrema[0], extrema[1]);
             }
@@ -479,8 +569,9 @@ impl Selection {
         find_keys(values, keys);
         self.pixels[1] += values.len() as u64;
         let everything = &mut self.ranges[0];
-        for key in &*keys {
-            everything.counts[(key >> everything.shift) as usize] += 1;
+        for &key in &*keys {
+            let bucket = everything.bucket(key);
+            everything.counts[bucket] += 1;
         }
         if !self.found.full {
             keys.iter().for_each(|&key| self.found.add(key, 1));
@@ -559,12 +650,19 @@ impl Selection {
     }
 
     /// Take over what a fork has found.
-    fn absorb(&mut self, fork: Self) -> Result<()> {
+    fn absorb(&mut self, mut fork: Self) -> Result<()> {
         for (tile, unread) in self.unread.iter_mut().enumerate() {
             if *unread && !fork.unread[tile] {
                 *unread = false;
                 self.tiles[tile] = fork.tiles[tile];
             }
+        }
+        if self.pass == Pass::Survey && (fork.pixels[1] > 0 || !fork.fixed.is_empty()) {
+            // Both surveys must use the same buckets before adding counts.
+            let first = self.pixels[1] == 0 && self.fixed.is_empty();
+            let (own, other) = (&mut self.ranges[0], &mut fork.ranges[0]);
+            own.cover(other.lo, other.hi, first);
+            other.cover(own.lo, own.hi, false);
         }
         self.fixed.extend(fork.fixed);
         for (range, more) in self.ranges.iter_mut().zip(fork.ranges) {
@@ -631,6 +729,12 @@ impl Selection {
             self.unread.iter().all(|u| !u),
             "exact quantile selection skipped a tile"
         );
+        if self.pass == Pass::Survey {
+            for target in &mut self.targets {
+                target.lo = self.ranges[0].lo;
+                target.hi = self.ranges[0].hi;
+            }
+        }
         if self.pass == Pass::Collect || !self.found.full {
             return Ok(true);
         }
@@ -976,6 +1080,15 @@ impl TileBand<'_> {
     }
 }
 
+/// One zone's part of a shared tile. A selection numbers only the tiles
+/// touching its own zone, independently of those needed by the other zones.
+pub(crate) struct BatchQuantileEntry<'a> {
+    pub slot: usize,
+    pub zone_tile: usize,
+    pub spans: &'a [Span],
+    pub cells: &'a [Cell],
+}
+
 /// One tile shared across multiple zones for multi-zone radix quantile selection in `batch.rs`.
 pub(crate) struct BatchQuantileTile<'a> {
     pub x: usize,
@@ -984,8 +1097,7 @@ pub(crate) struct BatchQuantileTile<'a> {
     pub height: usize,
     /// `(phys_ty, phys_tx, local_y, local_x)` when contained inside one physical native tile.
     pub phys_tile: Option<(usize, usize, usize, usize)>,
-    /// `(slot, spans, cells)` for large zones handled by `Selection` (slot in `0..num_large`).
-    pub large_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
+    pub large_entries: Vec<BatchQuantileEntry<'a>>,
     /// `(zone_index, spans, cells)` for co-resident small zones collected directly on pass 0.
     pub small_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
 }
@@ -1013,16 +1125,17 @@ pub(crate) fn run_batch(
     let mut open: Vec<usize> = (0..selections.len()).collect();
     let mut pass = 0usize;
     while !open.is_empty() || pass == 0 {
-        for (ti, tile) in tiles.iter().enumerate() {
+        for tile in tiles {
+            check_cancel(cancel)?;
             let mut band_needed = vec![false; nb];
             let has_small = pass == 0 && !tile.small_entries.is_empty();
             if has_small {
                 band_needed.fill(true);
             } else {
-                for &(slot, _, _) in &tile.large_entries {
-                    let base = slot * nb;
+                for entry in &tile.large_entries {
+                    let base = entry.slot * nb;
                     for bi in 0..nb {
-                        if !band_needed[bi] && selections[base + bi].needs(ti) {
+                        if !band_needed[bi] && selections[base + bi].needs(entry.zone_tile) {
                             band_needed[bi] = true;
                         }
                     }
@@ -1049,10 +1162,10 @@ pub(crate) fn run_batch(
                         }
                     }
                 }
-                for &(slot, spans, cells) in &tile.large_entries {
-                    let sel = &mut selections[slot * nb + bi];
-                    if sel.needs(ti) {
-                        sel.observe(ti, spans, cells, &band)?;
+                for entry in &tile.large_entries {
+                    let sel = &mut selections[entry.slot * nb + bi];
+                    if sel.needs(entry.zone_tile) {
+                        sel.observe(entry.zone_tile, entry.spans, entry.cells, &band)?;
                     }
                 }
                 Ok(())
@@ -1100,11 +1213,11 @@ fn read_batch_tile(
         let (positions, rest) = wanted.split_at(group.len());
         wanted = rest;
         io.reserve(tile.width, tile.height, group.len())?;
+        let request = Wanted {
+            window: [tile.x, tile.y, tile.width, tile.height],
+            bands: &group,
+        };
         let native = if let Some((pty, ptx, ly, lx)) = tile.phys_tile {
-            let request = Wanted {
-                window: [tile.x, tile.y, tile.width, tile.height],
-                bands: &group,
-            };
             scan.visit_physical(pty, ptx, request, max_bytes, cancel, &mut |views| {
                 ensure!(
                     views.len() == positions.len(),
@@ -1130,22 +1243,7 @@ fn read_batch_tile(
         let metrics = match native {
             Some(metrics) => metrics,
             None => {
-                let (raster, metrics) = source.read_selected_window_cancellable(
-                    tile.x,
-                    tile.y,
-                    tile.width,
-                    tile.height,
-                    &group,
-                    max_bytes,
-                    cancel,
-                )?;
-                check_cancel(cancel)?;
-                crate::source::validate_window(
-                    source.metadata(),
-                    &raster,
-                    [tile.x, tile.y, tile.width, tile.height],
-                    &group,
-                )?;
+                let (raster, metrics) = read_checked_window(source, request, max_bytes, cancel)?;
                 for (&i, band) in positions.iter().zip(&raster.bands) {
                     let tb = TileBand::Window {
                         values: &band.values,
@@ -1359,13 +1457,14 @@ fn read_tile(
     check_cancel(cancel)?;
     for wanted in wanted.chunks(source.max_read_bands().max(1)) {
         let group: Vec<usize> = wanted.iter().map(|&i| bands[i]).collect();
+        let request = Wanted {
+            window: [task.x, task.y, task.width, task.height],
+            bands: &group,
+        };
         let native = scan.visit_physical(
             task.tile_y,
             task.tile_x,
-            Wanted {
-                window: [task.x, task.y, task.width, task.height],
-                bands: &group,
-            },
+            request,
             max_bytes,
             cancel,
             &mut |views| {
@@ -1382,19 +1481,7 @@ fn read_tile(
         let metrics = match native {
             Some(metrics) => metrics,
             None => {
-                let (raster, metrics) = source.read_selected_window_cancellable(
-                    task.x,
-                    task.y,
-                    task.width,
-                    task.height,
-                    &group,
-                    max_bytes,
-                    cancel,
-                )?;
-                ensure!(
-                    raster.bands.len() == wanted.len(),
-                    "source returned incompatible tile band count"
-                );
+                let (raster, metrics) = read_checked_window(source, request, max_bytes, cancel)?;
                 for (&i, band) in wanted.iter().zip(&raster.bands) {
                     let band = TileBand::Window {
                         values: &band.values,
@@ -1424,6 +1511,35 @@ mod tests {
     use num_bigint::BigInt;
     use num_rational::BigRational;
     use num_traits::Zero;
+
+    #[test]
+    fn widening_the_survey_retains_every_count_in_its_new_bucket() {
+        for bits in [2, 8, 16] {
+            let mut range = Range::new(0, u64::MAX, bits);
+            range.counts = vec![0; range.buckets()];
+            let mut seen = Vec::new();
+            let center = key_of(-1024.);
+            let keys = (0..64).map(|bit| center ^ (1 << bit));
+            for key in [center, center]
+                .into_iter()
+                .chain(keys)
+                .chain([0, u64::MAX])
+            {
+                range.cover(key, key, seen.is_empty());
+                let i = range.bucket(key);
+                range.counts[i] += 1;
+                seen.push(key);
+                let mut expected = vec![0; 1 << bits];
+                for &value in &seen {
+                    let bucket = range.bucket(value);
+                    let (lo, hi) = range.bucket_keys(bucket);
+                    assert!((lo..=hi).contains(&value));
+                    expected[bucket] += 1;
+                }
+                assert_eq!(range.counts, expected);
+            }
+        }
+    }
 
     struct Random(u64);
     impl Random {

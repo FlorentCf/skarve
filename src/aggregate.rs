@@ -499,12 +499,17 @@ pub struct Acc {
 impl Acc {
     /// Retained state for one output band and polygon, including rare states.
     pub(crate) fn retained_bytes(options: &Options) -> Result<usize> {
+        Self::retained_bytes_with_samples(options, options.quantile_limit())
+    }
+
+    /// A batch can charge samples separately once it knows the area of each zone.
+    pub(crate) fn retained_bytes_with_samples(options: &Options, samples: usize) -> Result<usize> {
         let bins = options
             .histogram_edges
             .as_ref()
             .map_or(0, |e| e.len().saturating_sub(1));
         let extension = if options.has_new_reducers() {
-            crate::reducers::Reducers::retained_bytes(options)?
+            crate::reducers::Reducers::retained_bytes(options, samples)?
         } else {
             0
         };

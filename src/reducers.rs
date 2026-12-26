@@ -764,10 +764,10 @@ pub(crate) struct Reducers {
     pub(crate) error: Option<String>,
 }
 impl Reducers {
-    pub(crate) fn retained_bytes(options: &Options) -> Result<usize> {
+    pub(crate) fn retained_bytes(options: &Options, samples: usize) -> Result<usize> {
         let categories = options.category_values.as_ref().map_or(0, Vec::len);
         let samples = if options.needs_quantiles() {
-            options.quantile_limit()
+            samples
         } else {
             0
         };
@@ -954,8 +954,11 @@ impl Reducers {
             );
             self.explicit_sample_count += add_n;
             if self.samples.len() == self.samples.capacity() {
-                self.samples
-                    .try_reserve_exact((limit.saturating_sub(self.samples.len())).clamp(1, 4096))?;
+                // A large limit can also apply to a zone with just one pixel.
+                let chunk = self.samples.len().clamp(64, 4096);
+                self.samples.try_reserve_exact(
+                    (limit.saturating_sub(self.samples.len())).clamp(1, chunk),
+                )?;
             }
         } else {
             // Default automatic mode: compact exact integer-mass duplicates before growing.

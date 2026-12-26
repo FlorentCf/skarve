@@ -55,11 +55,18 @@ sum, support and mean.
 The requested fraction counts as the decimal number you write. `0.1` is a tenth,
 so it selects the first of 10 equal pixels, like NumPy's `inverted_cdf` method.
 
-`zonal_stats`, `carve` and `cleave` take unweighted medians and quantiles of any
-number of pixels. If there are many, Skarve counts the values that are certainly too
-low or too high, and reads the undecided tiles again until the remaining values fit
-in memory. This needs at most 256 MiB for all bands and quantiles of a zone, and
-usually much less. Remote rasters use that memory to download less.
+For large unweighted medians and quantiles, Skarve can count values that are
+certainly too low or too high and read the undecided tiles again until the
+remaining values fit in memory. The selector has a budget of up to 256 MiB.
+Geometry, boundary samples and tile buffers also need memory. In a native
+[`cleave` job](batch.md), the selector shares the remaining working budget
+across the zones and bands. Smaller budgets can require more reads. Every
+pass uses the same quantile definition.
+
+When Skarve first counts pixels by range, it uses the high bits that the
+values have in common to make the ranges narrower. If a later value widens
+the range, each old bucket still falls entirely inside one new bucket.
+Its exact count can move with it. Workers combine counts the same way.
 
 Some requests have to keep all distinct values of a zone, and fail if a band has
 more than 8,388,608 of them: weighted quantiles, statistics such as `majority` and

@@ -784,8 +784,9 @@ impl MosaicSource {
             let views: Vec<_> = bands.iter().zip(&window.bands).map(view).collect();
             return hiding(nodata, &mut paint)(&views);
         }
+        let window = [x, y, width, height];
         let (mut raster, read) = self.read(part.file, |source| {
-            source.read_selected_window_cancellable(x, y, width, height, bands, bytes, cancel)
+            crate::source::read_checked_window(source, Wanted { window, bands }, bytes, cancel)
         })?;
         metrics.add(read);
         let views = raster_views(&mut raster, source.metadata(), bands, nodata)?;

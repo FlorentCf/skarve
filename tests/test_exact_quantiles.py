@@ -38,6 +38,126 @@ def quantiles(source, zone, probabilities):
     return [band["quantiles"]["values"] for band in result["bands"]]
 
 
+@pytest.mark.parametrize("limit", [None, 1_000_000])
+@pytest.mark.parametrize("dtype,weighted", [("f4", False), ("i2", False), ("f4", True)])
+def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles(dtype, weighted, limit):
+    # One 128² tile, split into 1,024 zones of 16 pixels each. Reserving
+    # 65,536 samples per zone would cost more than 1.5 GiB.
+    values = np.arange(128 * 128, dtype=dtype).reshape(128, 128)
+    zones = []
+    expected = []
+    for row in range(0, 128, 4):
+        for col in range(0, 128, 4):
+            ring = [[col, -row], [col + 4, -row], [col + 4, -row - 4], [col, -row - 4]]
+            geometry = {"type": "Polygon", "coordinates": [ring + ring[:1]]}
+            zones.append(dict(id=str(len(zones)), version="1", geometry=geometry))
+            block = values[row:row + 4, col:col + 4].ravel()
+            expected.append(block[[3, 7, 15]].tolist())
+    statistic = "weighted_quantiles" if weighted else "quantiles"
+    options = {"statistics": [statistic], "quantiles": [0.25, 0.5, 0.95]}
+    if limit is not None:
+        options["quantile_max_samples"] = limit
+    if weighted:
+        values = np.stack([values, np.ones_like(values)])
+        options.update(bands=[0], weight_band=1)
+    with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", copy=False) as source:
+        job = {
+            "zones": zones,
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "options": options,
+            "budget": dict(
+                working_bytes=128 << 20, geometry_bytes=20 << 20,
+                tile_bytes=1 << 20, output_bytes=32 << 20,
+            ),
+        }
+        pages = list(sk.cleave(job, max_rows=128))
+    assert [r["bands"][0][statistic]["values"] for p in pages for r in p["rows"]] == expected
+    assert pages[-1]["metrics"]["peak_tracked_bytes"] <= job["budget"]["working_bytes"]
+    assert pages[-1]["metrics"]["windows_read"] == 1
+
+
+@pytest.mark.parametrize("memory_mib,dtype", [(512, "f8"), (16, "f8"), (16, "i2")])
+def test_batch_quantile_passes_only_expect_tiles_belonging_to_each_zone(memory_mib, dtype):
+    # Two overlapping large zones, one disjoint large zone, and a small zone
+    # in a tile that none of the large ones needs. The two bands have very
+    # different distributions and can finish on different passes.
+    rng = np.random.default_rng(16)
+    shape = (600, 1800)
+    values = np.stack([rng.uniform(1024, 1025, shape), rng.integers(-8, 9, shape)]).astype(dtype)
+    values[0, ::5, ::3] = -9999
+    probabilities = [0.25, 0.5, 0.75, 0.77]
+    zones, expected = [], []
+    for left, size in [(0, 600), (128, 600), (900, 12), (1200, 600)]:
+        geometry = rectangle(size, size)
+        for vertex in geometry["coordinates"][0]:
+            vertex[0] += left
+        zones.append(dict(id=str(left), version="1", geometry=geometry))
+        blocks = values[:, :size, left:left + size]
+        expected.append([inverted_cdf(b[b != -9999], probabilities) for b in blocks])
+    with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", nodata=-9999) as source:
+        job = {
+            "zones": zones,
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 128,
+            "options": {"statistics": ["quantiles"], "quantiles": probabilities},
+            "budget": dict(
+                working_bytes=memory_mib << 20, geometry_bytes=6 << 20,
+                tile_bytes=1 << 20, output_bytes=1 << 20,
+            ),
+        }
+        pages = list(sk.cleave(job, max_rows=2))
+    actual = [[b["quantiles"]["values"] for b in r["bands"]] for p in pages for r in p["rows"]]
+    assert actual == expected
+    assert pages[-1]["metrics"]["peak_tracked_bytes"] <= memory_mib << 20
+
+
+def test_batch_can_skip_row_summaries_when_only_the_pixels_fit():
+    # Each memory window needs 8 bytes per value, a validity byte and 32 KiB
+    # of metadata. The quantile pass leaves mean on the row reduction path.
+    edge = 768
+    pixels = np.arange(edge * edge, dtype="f8").reshape(edge, edge)
+    window = 256 * 256 * 9 + (32 << 10)
+    with Skarve() as engine, engine.infuse_array(pixels, TRANSFORM, "EPSG:3857") as source:
+        job = {
+            "zones": [dict(id="z", version="1", geometry=rectangle(edge, edge))],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 256,
+            "geometry_layout": "compact_rows",
+            "options": {"statistics": ["mean", "median"]},
+        }
+        for extra in (0, 64 << 10):
+            job["budget"] = dict(tile_bytes=window + extra)
+            page, = engine.cleave(job)
+            band = page["rows"][0]["bands"][0]
+            assert band["median"] == pixels.size // 2 - 1
+            assert band["coverage_weighted_mean"] == pixels.mean()
+            assert bool(page["metrics"]["row_prefix_builds"]) == bool(extra)
+
+
+def test_batch_uses_the_range_seen_in_the_quantile_survey():
+    # All values share their high bits. A first histogram over all possible
+    # floats would put them in the same bucket and take a fourth pass.
+    edge = 768
+    values = np.random.default_rng(42).uniform(1024, 1025, (edge, edge))
+    with Skarve() as engine, engine.infuse_array(values, TRANSFORM, "EPSG:3857", copy=False) as source:
+        page, = engine.cleave({
+            "zones": [dict(id="z", version="1", geometry=rectangle(edge, edge))],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 256,
+            "options": {"statistics": ["median"]},
+            "budget": dict(working_bytes=8 << 20, geometry_bytes=1 << 20,
+                           tile_bytes=1 << 20, output_bytes=1 << 18, max_windows=27),
+        })
+    band = page["rows"][0]["bands"][0]
+    assert band["median"] == inverted_cdf(values.ravel(), [0.5])[0]
+    assert band.get("min") is None and band.get("max") is None
+    assert page["metrics"]["windows_read"] <= 27
+
+
 def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget():
     # Nine million distinct values, more than can be kept, all in one coarse histogram bucket.
     edge = 3000

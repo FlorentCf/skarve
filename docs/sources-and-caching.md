@@ -108,7 +108,7 @@ sk.infuse(mosaic(paths, crs="EPSG:25832"))  # from skarve import mosaic
 ```
 
 This works in all queries. [`zonal_stats`](zonal-stats.md#files-side-by-side) also takes many files at
-the same time, looks through the missing pixels of the first file, and reads each block only once.
+the same time, looks through the missing pixels of the first file, and shares block reads across zones.
 
 - There can be up to 65,536 GeoTIFF, Zarr and SKV files. No more than 64 are open at the same time.
 - The files need the same CRS, the same size of pixels, and corners that are whole pixels apart. A
