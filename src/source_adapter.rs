@@ -276,35 +276,55 @@ pub fn open_source_with_gdal(
 }
 /// If a raster is given as a list of files, or as a pattern for the names of files, find these
 /// files. They are a mosaic, unless the caller wants something else.
-pub(crate) fn find_files(spec: SourceSpec, cancel: &AtomicBool) -> Result<SourceSpec> {
+pub(crate) fn find_files(mut spec: SourceSpec, cancel: &AtomicBool) -> Result<SourceSpec> {
+    check_cancel(cancel)?;
+    if spec.format == SourceFormat::Netcdf {
+        return Ok(spec);
+    }
     let given = spec.locations.as_deref();
     let given = given.unwrap_or(std::slice::from_ref(&spec.location));
     let has_patterns = given.iter().any(|location| is_pattern(location));
     let is_list = spec.locations.is_some() && spec.format == SourceFormat::Geotiff;
-    if !(has_patterns || is_list) || spec.format == SourceFormat::Netcdf {
+    if !(has_patterns || is_list) {
         return Ok(spec);
     }
-    let mut files = Vec::with_capacity(given.len());
-    for location in given {
-        if is_pattern(location) {
-            files.extend(match buckets::is_address(location) {
-                true => buckets::matching(location, MAX_MOSAIC_SHARDS, &spec.http, cancel)?,
-                false => matching(location, MAX_MOSAIC_SHARDS, cancel)?,
+
+    // Validate the request before listing a bucket or traversing a folder.
+    // The resulting file names are checked again by open().
+    let most = if spec.format == SourceFormat::Stack {
+        MAX_STACK_SOURCES
+    } else {
+        spec.format = SourceFormat::Mosaic;
+        MAX_MOSAIC_SHARDS
+    };
+    if spec.locations.is_none() {
+        spec.locations = Some(vec![std::mem::take(&mut spec.location)]);
+    }
+    crate::source::validate_source_spec(&spec)?;
+    ensure!(
+        spec.identity.is_none(),
+        "a list of files cannot use a single-file content identity"
+    );
+    if !has_patterns {
+        return Ok(spec);
+    }
+    let mut names = spec.locations.take().expect("a validated list").into_iter();
+    let mut files = Vec::with_capacity(names.len());
+    while let Some(location) = names.next() {
+        check_cancel(cancel)?;
+        if is_pattern(&location) {
+            // Each remaining literal or pattern needs at least one slot.
+            let left = most - files.len() - names.len();
+            files.extend(match buckets::is_address(&location) {
+                true => buckets::matching(&location, left, &spec.http, cancel)?,
+                false => matching(&location, left, cancel)?,
             });
         } else {
-            files.push(location.clone());
+            files.push(location);
         }
     }
-    let format = match spec.format {
-        SourceFormat::Stack => SourceFormat::Stack,
-        _ => SourceFormat::Mosaic,
-    };
-    Ok(SourceSpec {
-        location: String::new(),
-        locations: Some(files),
-        format,
-        ..spec
-    })
+    spec.locations = Some(files);
+    Ok(spec)
 }
 
 fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
@@ -1990,6 +2010,46 @@ fn read_raw_window_mapped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_patterns_share_the_limit_of_the_whole_stack_or_mosaic() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["a.tif", "b.tif"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::write(path, []).unwrap();
+        }
+        let pattern = dir.path().join("*.tif").to_str().unwrap().to_owned();
+        let cancel = AtomicBool::new(false);
+        for (format, limit) in [("stack", MAX_STACK_SOURCES), ("mosaic", MAX_MOSAIC_SHARDS)] {
+            let mut spec: SourceSpec =
+                serde_json::from_value(serde_json::json!({"format":format})).unwrap();
+            let mut names = vec!["single.tif".to_owned(); limit - 4];
+            names.extend([pattern.clone(), pattern.clone()]);
+            spec.locations = Some(names);
+            let found = find_files(spec.clone(), &cancel)
+                .unwrap()
+                .locations
+                .unwrap();
+            assert_eq!(found.len(), limit);
+            assert_eq!(found[limit - 2], paths[0].to_str().unwrap());
+            assert_eq!(found[limit - 1], paths[1].to_str().unwrap());
+            spec.locations.as_mut().unwrap().push("last.tif".into());
+            let error = find_files(spec, &cancel).err().expect("too many files");
+            assert!(error.to_string().contains("files"), "{error:#}");
+        }
+    }
+
+    #[test]
+    fn validate_options_before_searching_for_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = serde_json::from_value(serde_json::json!({
+            "location": dir.path().join("*.tif"), "http": {"max_requests": 0}
+        }))
+        .unwrap();
+        let error = find_files(spec, &AtomicBool::new(false)).err().unwrap();
+        assert!(error.to_string().contains("transport limits"), "{error:#}");
+    }
+
     #[test]
     fn compressed_cache_accounts_eviction_and_never_hides_changed_validator() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

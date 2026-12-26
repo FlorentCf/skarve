@@ -140,7 +140,8 @@ sk.infuse(mosaic(paths, crs="EPSG:25832"))  # from skarve import mosaic
 This works in all queries. [`zonal_stats`](zonal-stats.md#files-side-by-side) also takes many files at
 the same time, looks through the missing pixels of the first file, and shares block reads across zones.
 
-- There can be up to 65,536 GeoTIFF, Zarr and SKV files. No more than 64 are open at the same time.
+- A mosaic can contain up to 65,536 GeoTIFF, Zarr and SKV files in total across all patterns and
+  individual paths. No more than 64 are open at the same time.
 - The files need the same CRS, the same size of pixels, and corners that are whole pixels apart. A
   thousandth of a pixel is allowed. An error names the file that does not fit.
 - Types of numbers, blocks, NoData, scale and offset may differ. The number of bands may not, and neither
@@ -148,7 +149,8 @@ the same time, looks through the missing pixels of the first file, and shares bl
 - Where files overlap, the first one counts in which the pixel is not missing, separately for each band.
   Places without a file have no data.
 - The other fields of the source specification, such as `crs`, `bands` and `http`, hold for all files.
-- `"format": "stack"` makes one raster of files that have the same pixels, with the bands of all of them.
+- `"format": "stack"` combines the bands of up to 4,096 files that have the same pixels. All patterns
+  and individual paths share this limit.
 
 ## Rasters on a server
 

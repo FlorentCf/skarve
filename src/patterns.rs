@@ -14,12 +14,14 @@ pub(crate) const WILDCARDS: [char; 2] = ['*', '?'];
 
 /// Whether this stands for the files that match it, and is not the name of a file itself.
 pub(crate) fn is_pattern(location: &str) -> bool {
-    let can_be = match is_url(location) {
+    if !location.contains(WILDCARDS) {
+        return false;
+    }
+    match is_url(location) {
         // Other servers do not say which files they have.
         true => buckets::is_address(location),
         false => !Path::new(location).exists(),
-    };
-    can_be && location.contains(WILDCARDS)
+    }
 }
 
 /// The files on this computer that match, sorted by name.
