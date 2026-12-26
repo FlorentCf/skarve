@@ -167,6 +167,9 @@ pub(crate) fn crs_name(crs: &gdal::spatial_ref::SpatialRef) -> Result<Option<Str
 /// The same for a definition in any notation: its code if it has one, or else the text itself.
 /// `None` if nobody understands it.
 fn name_of(text: &str) -> Option<String> {
+    if text.is_empty() {
+        return None;
+    }
     if let Some(code) = crs::code(text) {
         return Some(code);
     }

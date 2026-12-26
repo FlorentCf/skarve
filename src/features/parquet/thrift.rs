@@ -64,6 +64,10 @@ impl<'a> Rest<'a> {
         let mut number = 0;
         for shift in (0..64).step_by(7) {
             let byte = self.byte()?;
+            ensure!(
+                shift < 63 || byte <= 1,
+                "the file is damaged: a number in it is too long"
+            );
             number |= u64::from(byte & 127) << shift;
             if byte < 128 {
                 return Ok(number);

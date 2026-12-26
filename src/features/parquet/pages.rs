@@ -128,7 +128,10 @@ impl Page {
             return Ok(packed);
         }
         growth.add(self.bytes as u64)?;
-        let levels = self.levels.unwrap_or_default().iter().sum();
+        let [rep, def] = self.levels.unwrap_or_default();
+        let levels = rep
+            .checked_add(def)
+            .context("the file is damaged: a page ends too early")?;
         let (levels, packed) = packed
             .split_at_checked(levels)
             .context("the file is damaged: a page ends too early")?;
@@ -145,7 +148,7 @@ impl Page {
 }
 
 /// Decompress a page that has as many bytes as `out`.
-fn decompress(codec: i64, packed: &[u8], out: &mut [u8]) -> Result<()> {
+pub(super) fn decompress(codec: i64, packed: &[u8], out: &mut [u8]) -> Result<()> {
     let written = match codec {
         1 => snappy(packed, out)?,
         2 => return fill_exactly(Codec::Gzip, packed, out),
@@ -176,17 +179,21 @@ fn decompress(codec: i64, packed: &[u8], out: &mut [u8]) -> Result<()> {
 
 fn lz4_blocks(packed: &[u8], out: &mut [u8]) -> Result<usize> {
     let mut rest = thrift::Rest(packed);
+    let size = |rest: &mut thrift::Rest<'_>| -> Result<usize> {
+        Ok(u32::from_be_bytes(rest.take(4)?.try_into()?) as usize)
+    };
     let mut written = 0;
     while !rest.0.is_empty() {
-        let mut size =
-            || -> Result<usize> { Ok(u32::from_be_bytes(rest.take(4)?.try_into()?) as usize) };
-        let (bytes, packed) = (size()?, size()?);
-        let out = out.get_mut(written..).and_then(|out| out.get_mut(..bytes));
-        let out = out.context("a block has more bytes than expected")?;
-        ensure!(
-            lz4(rest.take(packed)?, out)? == bytes,
-            "a block has fewer bytes than expected"
-        );
+        let bytes = size(&mut rest)?;
+        let block = out.get_mut(written..).and_then(|out| out.get_mut(..bytes));
+        let block = block.context("a block has more bytes than expected")?;
+        let mut done = 0;
+        while done < bytes {
+            let packed = size(&mut rest)?;
+            let more = lz4(rest.take(packed)?, &mut block[done..])?;
+            ensure!(more > 0, "a block has fewer bytes than expected");
+            done += more;
+        }
         written += bytes;
     }
     Ok(written)
@@ -205,13 +212,23 @@ impl Pages {
         while values < chunk.values {
             ensure!(at < end, "the file is damaged: a column has too few values");
             // Most descriptions are short, but there can be long values in them.
-            let mut size = 1 << 8;
+            let mut size = 1_u64 << 8;
             let (mut page, length) = loop {
-                let page = Page::read(nearby.read(at, size.min(end - at) as usize)?);
-                if page.is_ok() || size >= end - at {
-                    break page?;
+                let want = usize::try_from(size.min(end - at)).context("a page is too large")?;
+                let page = Page::read(nearby.read(at, want)?);
+                match page {
+                    Ok(page) => break page,
+                    Err(error)
+                        if size >= end - at || !error.to_string().contains("ends too early") =>
+                    {
+                        return Err(error);
+                    }
+                    Err(_) => {
+                        let next = size.saturating_mul(16).min(end - at);
+                        growth.add(next - size)?;
+                        size = next;
+                    }
                 }
-                size *= 16;
             };
             // There can be nothing in it.
             growth.add((size_of::<Page>() + size_of::<Content>()) as u64)?;
@@ -249,13 +266,14 @@ impl Pages {
         growth.add((page.values as u64).saturating_mul(8))?;
         let (packed, mut buffer) = (input.read(page.from, page.packed)?, Vec::new());
         let bytes = page.unpack(self.codec, &packed, &mut buffer, growth)?;
-        let mut values = Values::new(PLAIN, leaf.physical, bytes, page.values)?;
+        let mut values = Values::new(PLAIN, leaf.physical, bytes, page.values, growth)?;
         let mut piece = Piece::default();
         let mut counted = 0;
         for _ in 0..page.values {
             piece.push(|out| target.write(leaf, values.next()?, out))?;
             count(&piece, &mut counted, growth)?;
         }
+        flush(&piece, &mut counted, growth)?;
         Ok(Some(piece))
     }
 
@@ -286,7 +304,7 @@ impl Pages {
             };
             match most {
                 0 => Ok(Vec::new()),
-                _ => levels(bytes, most, page.values),
+                _ => levels(bytes, most, page.values, growth),
             }
         };
         let repeated = read_levels(leaf.most_repeated, 0)?;
@@ -308,11 +326,13 @@ impl Pages {
                     values.ends.push(values.bytes.len());
                 }
             }
+            flush(&values, &mut counted, growth)?;
             Ok(())
         };
         if matches!(page.encoding, 2 | 8) {
             let dictionary = dictionary
                 .context("the file is damaged: a column has no list of its different values")?;
+            growth.add((there as u64).saturating_mul(size_of::<u32>() as u64))?;
             let mut places = Vec::with_capacity(there);
             if there > 0 {
                 let width = usize::from(rest.byte()?);
@@ -332,7 +352,7 @@ impl Pages {
                 Ok(())
             })?;
         } else {
-            let mut plain = Values::new(page.encoding, leaf.physical, rest.0, there)?;
+            let mut plain = Values::new(page.encoding, leaf.physical, rest.0, there, growth)?;
             add_all(&mut |out| target.write(leaf, plain.next()?, out))?;
         }
         values.bytes.shrink_to_fit();
@@ -348,6 +368,16 @@ impl Pages {
 pub(super) fn count(piece: &Piece, counted: &mut usize, growth: &Growth) -> Result<()> {
     let more = piece.bytes.len() - *counted;
     if more >= 1 << 16 {
+        growth.add(more as u64)?;
+        *counted = piece.bytes.len();
+    }
+    Ok(())
+}
+
+/// Count whatever remained below the threshold at the end of a page or piece.
+pub(super) fn flush(piece: &Piece, counted: &mut usize, growth: &Growth) -> Result<()> {
+    let more = piece.bytes.len() - *counted;
+    if more > 0 {
         growth.add(more as u64)?;
         *counted = piece.bytes.len();
     }
