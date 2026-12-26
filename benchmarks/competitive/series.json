@@ -350,5 +350,12 @@
     "steps": [
       "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-default-shard --logs $work/errors/zarr-default-shard --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http --cpus 4 --cases three thirty --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout shard --rtt-ms 20"
     ]
+  },
+  "sessions": {
+    "driver": "f5207d6f095b1aacf7562fd3d1719a6879d5c6be",
+    "label": "Build plus measured file sessions",
+    "steps": [
+      "sessions.py --sha $sha --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --geos-grid $work/geos_grid.so --output $work/raw/sessions --logs $work/errors/sessions --bench $gdal"
+    ]
   }
 }
