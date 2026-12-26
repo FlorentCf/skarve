@@ -12,7 +12,8 @@ Use a full clone of `codex/competitive-evaluation`. The pinned benchmark commits
 cd benchmarks/competitive
 python -S study.py --check-git
 python -S export_study.py
-git diff --exit-code -- data/export dashboard.html
+python -S reporting.py
+git diff --exit-code -- data/export dashboard.html tables LOSSES.md
 ```
 
 `study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity, not an independent rerun of an engine. Do not copy new measurements into the historical directories.
@@ -22,6 +23,8 @@ git diff --exit-code -- data/export dashboard.html
 * [Reference receipts](data/definitions) contain hashes and rule probes. The separate [scale receipts](data/scale) include decoded identities and GEOS cross-checks. The [pilot](data/pilot) and [adapter checks](data/diagnostic) never enter a ranking. A diagnostic runs only a warm-up. Some precede a correction to an adapter or a change to the requested calculation.
 * [The export](data/export) includes `cells.csv` for configurations, `pairs.csv` for both stages and secondary contrasts, `decisions.csv` for the 306 registered slots, `costs.csv` for direct crossovers, `all_in.csv` for competition against all priced alternatives, and `study.json.gz` for the nested, typed records. Null means missing or inapplicable. For example, a failed operation has no usable latency. CSV list fields are JSON. Leading formula characters in strings are quoted for spreadsheet safety.
 * Download [dashboard.html](dashboard.html) as a file and open it locally with JavaScript enabled. Its observations and code are embedded. The source links are optional. A group uses one machine, input, operation, timing boundary and CPU budget. Ratios divide second time by first time within a paired round. The paired CSV includes consistency checks as well as registered tests. For confirmatory statements use `decisions.csv`, which resolves the stages.
+
+[tradeoffs.csv](data/export/tradeoffs.csv) contains **every** planned external pair including those without a usable clock. Filter `supported_loss` for the registered losses. `speed_signal` also includes a lower marginal or paired median, even if inconclusive. `any_signal` includes those comparisons, lower observed resource counters, windows of lower modeled total cost and an eligible rival where Skarve could not return a comparable answer. Inspect `role`, `decision`, `priced`, the preparation scope and the individual counters before interpreting any direction. [The loss report](LOSSES.md) gives the definitions and groups the time observations by series. No aggregate rank is computed.
 
 A minimal example reads one configuration and its paired decision without any software beyond Python.
 

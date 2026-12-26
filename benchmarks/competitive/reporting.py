@@ -1,0 +1,434 @@
+"""Rebuild the result appendices from typed observations using only the standard library."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from html import escape
+from pathlib import Path
+
+from agreement import ROOT
+from evidence import must
+from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
+from inference import PLAN
+from study import gather
+from tradeoffs import external, faster, skarve
+
+DASH = "—"
+DIRECT, INDEX = PLAN["targets"]
+
+
+def number(x, places=2):
+    if x is None:
+        return DASH
+    if 0 < abs(x) < 10**-places:
+        return f"{x:.3g}"
+    return f"{x:,.{places}f}"
+
+
+def interval(xs):
+    if not xs:
+        return DASH
+    return "[" + ", ".join(number(x,3) for x in xs) + "]"
+
+
+def word(x):
+    return escape(str(x),quote=False).replace("|",r"\|").replace("\n"," ")
+
+
+def table(headers, rows):
+    def line(values):
+        must(len(values)==len(headers),"Wrong column count")
+        return "| "+" | ".join(word(x) for x in values)+" |"
+    return "\n".join([line(headers),line(["---"]*len(headers)),*map(line,rows)])
+
+
+def page(contents):
+    return "\n\n".join(s.strip() for s in contents if s.strip())+"\n"
+
+
+def group(report):
+    result = defaultdict(dict)
+    for c in report["cells"]:
+        result[c["case"],c["cpus"]][c["engine"]] = c
+    return result
+
+
+def quickest(cells,indexed=False):
+    return min((c for c in cells.values() if c["eligible"] and c["index"]==indexed and
+                not skarve(c["engine"]) and c["semantics"]=="Planar fractional"),
+               key=lambda c:c["ms"],default=None)
+
+
+def time(cell):
+    if cell is None:
+        return DASH
+    return number(cell["ms"]) if cell["eligible"] else cell["status"]
+
+
+def outcome(c):
+    return ("all" if c["all_eligible"] else
+            "lost to "+", ".join(c["losses"]) if c["losses"] else "open")
+
+
+def ordered():
+    for name in PLAN["workloads"]:
+        for cpu in PLAN["cpu_budgets"]:
+            yield name,cpu
+
+
+def target_name(target):
+    return {DIRECT:"Direct",INDEX:"SKV"}.get(target,target)
+
+
+def registered(data):
+    reports = {r["study"]:r for r in data["series"]}
+    first = reports["primary"]
+    groups = group(first)
+    claims = {(d["case"],d["cpus"],d["target"]):d for d in data["claims"]}
+    decisions = data["decisions"]
+    yield "# Registered results"
+    yield ("[Report](../COMPETITIVE_RESULTS.md) · [Decision rule](../BENCHMARK_METHODOLOGY.md) · "
+           "[Every pair and both intervals](../data/export/pairs.csv) · "
+           "[Selected stages](../data/export/decisions.csv)")
+    yield ("All latencies are median milliseconds for one complete call from file paths to a numeric table. "
+           "Each process imports its packages in advance and reopens its inputs. One or four logical CPUs "
+           "on the same local Xeon are available to each method. The OS page cache can be warm. "
+           "The indexed clock starts with a built SKV. Its construction is charged below.")
+    counts = []
+    for target,inside in ((DIRECT,False),(INDEX,False),(INDEX,True)):
+        chosen = [p for p in decisions if p["target"]==target and skarve(p["rival"])==inside]
+        rates = Counter(p["verdict"] for p in chosen)
+        counts.append([target_name(target),"Direct Skarve" if inside else "External settings",
+                       *[rates[k] for k in ("win","loss","equivalent","inconclusive","excluded")],len(chosen)])
+    yield table(["Skarve","Against","Win","Loss","Equivalent","Inconclusive","Excluded","Total"],counts)
+    yield ("The same library can contribute multiple strategies. Counts are decisions about "
+           "settings on these workloads. They do not estimate a market share or a probability of success. "
+           "“All” requires a simultaneous material win against every eligible external setting in the registered "
+           "roster. “Open” has no supported loss but insufficient evidence to clear all settings. "
+           "The excluded terra settings use a different area rule. The additional Landsat exclusions come "
+           "from Cogzilla's block limit. The current planar terra comparison is a separate study.")
+    rows = []
+    for key in ordered():
+        cells = groups[key]
+        name,cpu = key
+        best = quickest(cells)
+        a,b = [claims[name,cpu,t] for t in (DIRECT,INDEX)]
+        rows.append([SHORT[name],cpu,time(cells[DIRECT]),time(cells[INDEX]),
+                     best["engine"] if best else DASH,time(best),a["eligible"],outcome(a),outcome(b)])
+    yield "## Lowest rival median and decisions"
+    yield ("Stage-one times stay together. The fastest rival is selected after measurement for orientation. "
+           "The decision columns use **all** eligible rivals and the registered confirmation rule. "
+           "A supported loss can be to a different engine from the one with the lowest median.")
+    yield table(["Workload","CPUs","Direct","SKV","Rival","ms","Eligible","Direct decision","SKV decision"],rows)
+    yield "## Individual rival times"
+    engines = PLAN["comparators"]
+    yield ("The two exact columns are exactextract Python. A separate command experiment evaluates C++ and TBB. "
+           "F and R denote feature and raster traversal. A successful answer to a different mathematical "
+           "question is shown by its status. Its clock remains in the raw export.")
+    yield table(["ID","CPUs","Exact F","Exact R","GDAL F","GDAL R","exactextractr","terra","Terrio","Cogzilla"],
+                [[*k,*[time(groups[k][e]) for e in engines]] for k in ordered()])
+    yield "## Confirmation"
+    a = {tuple(p[k] for k in ("case","cpus","target","rival")):p for p in first["pairs"]}
+    chosen = [p for p in decisions if p["triggered"]]
+    if chosen:
+        yield ("Only the following pairs triggered the independent 31-pair stage. Both stages show the "
+               "paired median of rival time divided by target time, with the simultaneous interval. "
+               "Values above one favor Skarve. A supported win requires the entire interval above 1.05. "
+               "A loss requires the entire interval below 1/1.05. Rounding is for display only.")
+        rows = []
+        for p in chosen:
+            old = a[p["case"],p["cpus"],p["target"],p["rival"]]
+            rows.append([p["case"],target_name(p["target"]),p["rival"],number(old["ratio"],3),
+                         interval(old["simultaneous"]),number(p.get("ratio"),3),
+                         interval(p.get("simultaneous")),p["verdict"]])
+        yield table(["ID","Target","Rival","21 pairs","Interval","31 pairs","Interval","Decision"],rows)
+    else:
+        yield "No confirmation was triggered."
+    yield f"The full repeat roster had {sum(p['conflict'] for p in decisions)} conflicts between established results."
+    yield "## Cost of building SKV"
+    yield ("Build is the median of three local compilations in ms. Extra disk is MiB in addition to the "
+           "original raster. Each line assumes a fresh build for the stated workload, even when several "
+           "workloads share a raster. Count one complete batch as one query. "
+           "The first integer n with B + nI < nD is a scenario from stage-one medians. "
+           "The final two columns replay the original timed sequence with the median build charged once. "
+           "An early crossing can be temporary. Positive savings mean that SKV cost less after all 21 calls.")
+    costs = defaultdict(dict)
+    for c in first["costs"]:
+        costs[c["case"],c["cpus"]][c["alternative"]]=c
+    rows = []
+    for key in ordered():
+        x = costs[key]
+        direct = x[DIRECT]
+        peer = x[quickest(groups[key])["engine"]]
+        rows.append([*key,number(peer["build_ms"]),number(peer["bytes"]/2**20),direct["first"] or "never",
+                     peer["alternative"],peer["first"] or "never",peer["first_observed"] or "none",
+                     number(peer["saving_at_n"])])
+    yield table(["ID","CPUs","Build","MiB","vs direct","Fastest rival","vs rival",
+                 "First observed vs rival","Saved ms vs rival"],rows)
+    yield ("[Crossover records](../data/export/costs.csv) also show sensitivity to the three individual builds "
+           "and average total cost at 1, 10 and 100 requests. The [full scenarios](../data/export/all_in.csv) "
+           "compare against all priced alternatives, including other indexes in the supplemental studies.")
+    yield "## Precision sensitivity"
+    yield ("Per eligible setting across both budgets, show the largest absolute and scaled errors and "
+           "how many workload × budget cells had at least one error above 1e-9 × max(1, |reference|). "
+           "The last column counts cells whose answer digests changed across timed rounds. "
+           "The acceptance bound is 1e-5 with separate support, ID and extrema checks.")
+    rows = []
+    for engine in PLAN["targets"]+PLAN["comparators"]:
+        xs = [c for c in first["cells"] if c["engine"]==engine and c["eligible"]]
+        if xs:
+            rows.append([engine,len(xs),f"{max(x['max_abs'] for x in xs):.4g}",
+                         f"{max(x['max_scaled'] for x in xs):.4g}",sum(x["tighter"]>0 for x in xs),
+                         sum(x["answer_count"]>1 for x in xs)])
+    yield table(["Engine","Eligible","Max abs","Max scaled","Over tighter bound","Digest changed"],rows)
+    yield "## Throughput and resource counters"
+    yield ("Zones/s counts whole reported zones and divides by median elapsed seconds. CPU is median "
+           "process CPU time in ms. Peak is the highest process high-water mark in MiB across timed rounds. "
+           "**Skarve includes an unnecessary pandas import here.** See the [startup and memory checks]"
+           "(ACCESS.md) for identical records without that dependency and the [audit log](../DECISIONS.md). "
+           "Logical reads can include repeated cached reads. Physical read counters may be zero on a warm cache.")
+    rows = []
+    for key in ordered():
+        cells = groups[key]
+        for c in [cells[DIRECT],cells[INDEX],quickest(cells)]:
+            if c and c["eligible"]:
+                rows.append([*key,c["engine"],number(c["throughput"],1),number(c["cpu_ms"]),
+                             number(c["rss_mib"],1),number(c["logical_read"]/2**20),number(c["physical_read"]/2**20)])
+    yield table(["ID","CPUs","Engine","Zones/s","CPU","Peak","Logical MiB","Physical MiB"],rows)
+
+
+def losses(data,rows):
+    confirmed = [r for r in rows if r["supported_loss"]]
+    cells = sum(len(r["cells"]) for r in data["series"])
+    yield "# Where competitors lead"
+    yield ("[Report](COMPETITIVE_RESULTS.md) · [Every comparison with an external method](data/export/tradeoffs.csv) · "
+           "[Configuration details](data/export/cells.csv) · [Every preprocessing scenario](data/export/all_in.csv)")
+    yield ("## Supported material losses")
+    yield (f"**{len(confirmed)} supported losses** against registered settings. "
+           "Each row met the simultaneous criterion after accounting for both stages and all 306 slots. "
+           "The ratio is the median of paired rival / Skarve times. Lower favors the rival. "
+           "The full adjusted interval must be below 1/1.05. Times are medians in ms. "
+           "The SKV time excludes compilation, so a supported loss there is particularly consequential.")
+    yield table(["ID","CPUs","Skarve","ms","Faster rival","ms","Paired ratio","Simultaneous interval"],
+                [[r["case"],r["cpus"],target_name(r["target"]),number(r["target_ms"]),r["rival"],
+                  number(r["rival_ms"]),number(r["ratio"],4),interval(r["simultaneous"])] for r in confirmed])
+    yield "## How to find every other advantage"
+    yield (f"The [trade-off ledger](data/export/tradeoffs.csv) covers {len(rows):,} external comparisons "
+           f"from {cells:,} configuration records, including excluded slots, repeated stages and distinct "
+           "clocks on the same calls. Counts across those rows have no win-rate interpretation. "
+           "Keep series, case, CPUs, clock and both engine IDs together.")
+    yield table(["Filter in tradeoffs.csv","What the matching rows mean"],[
+        ["supported_loss","Only the registered losses above."],
+        ["speed_signal","At least one lower marginal median, lower paired median ratio than 1, or supported loss."],
+        ["role = additional stage","First stage replaced by a trigger, or repeat used as a control only."],
+        ["upper_below_margin","Upper pointwise limit below 1/1.05, with no adjustment for multiple searches."],
+        ["rival_only_valid","Skarve was unavailable or failed for an otherwise comparable peer."],
+        ["smaller_counters","Available counters lower for the rival. No resource significance test."],
+        ["rival_cheaper_from","First call count when the rival costs less including builds."],
+        ["any_signal","At least one query, resource, availability or total-cost advantage."]])
+    yield ("Blank price windows mean no cheaper count when priced is true, or missing prices otherwise. "
+           "A start with no end stays cheaper. Cost scenarios assume reusable inputs and ignore "
+           "storage rent, network fees and invalidation. A stored-weights solution needs the same zones and grid. "
+           "RSS and read counters are omitted from the smaller-counter flags for separate servers and "
+           "child executables. Compare the individual processes in the detailed records. "
+           "Alternative definitions never count as a faster exact calculation.")
+    yield "## Every workload with a lower observed time"
+    yield ("These are leads for investigation. The **lowest rival time** is the smallest eligible rival median "
+           "among the rows listed for that target. The last column also retains every rival with a paired "
+           "median ratio below one, even if the two individual medians point the other way. "
+           "A † marks an upper pointwise bound below 1/1.05. The word “loss” marks a supported loss. "
+           "A rival followed by (P) requires preprocessing. “Paired only” means that the paired ratio favors "
+           "the rival but its individual time median is not lower. This section includes repeats that carry no "
+           "decision weight. Different clocks, outputs, budgets or hosts stay in separate groups.")
+    signals = defaultdict(lambda:defaultdict(list))
+    for r in rows:
+        if faster(r):
+            signals[r["series"]][r["case"],r["cpus"],r["target"]].append(r)
+    for s in data["series"]:
+        if s["name"] not in signals:
+            continue
+        yield f"### {s['title']} · [{s['name']}]({s['source']})"
+        details = []
+        for (case,cpu,target),grouped in signals[s["name"]].items():
+            peers = sorted(grouped,key=lambda r:r["rival_ms"])
+            annotated = []
+            for r in peers:
+                mark = " (loss)" if r["supported_loss"] else "†" if r.get("upper_below_margin") else ""
+                if not r["rival_lower_median"]:
+                    mark += " (paired only)"
+                annotated.append(r["rival"]+(" (P)" if r["rival_index"] else "")+mark)
+            top = peers[0]
+            details.append([case,cpu,target_name(target),number(top["target_ms"]),number(top["rival_ms"]),
+                            ", ".join(annotated)])
+        yield table(["ID","CPUs","Skarve","ms","Lowest rival ms","Rivals in median-time order"],details)
+
+
+SECTIONS = {
+    "ACCESS":("Startup, handle reuse, memory and scaling",
+              ("defaults","prepared","resident","interactive","cold","imports-cold","imports-warm",
+               "scale-cpu","rss","carve","carve-interactive","service")),
+    "TRANSPORT":("Metered remote reads",("http-0","http-tuned-0","http-20","http-tuned-20")),
+    "REPLICAS":("Replications on additional public hosts",("replica","remaining","recipes","native")),
+    "BELGIUM":("Established suite and Belgian applications",("belgium",)),
+    "FILES":("Environmental data, source versions and large batches",
+             ("native-cli","million","environment","stress","dev","more-r","more-r-five")),
+    "ALTERNATIVES":("Alternative algorithms and prepared representations",
+                    ("rectangles","sparse","operators","planar","cog","saga-radius","saga-batches",
+                     "geotrellis","sql")),
+    "DEFINITIONS":("Separate definitions and discrete controls",
+                   ("center","touch","hybrid","spark-center","spark-touch","julia","sql-first","sql-touch","sampling")),
+}
+KEYS = {
+    "three":"3 km radius","thirty":"30 km radius","retail":"256 stores","visit":"25 different stores",
+    "return":"25 visits to one store","http":"Population COG via HTTP",
+}
+
+
+def source(s):
+    return s["source"] if "://" in s["source"] else "../"+s["source"]
+
+
+def small_headers(s):
+    cells = s["cells"]
+    extras = []
+    for key, desc, scale in [
+        ("client_ms","Client ms",1),("first_ms","First ms",1),("next_ms","Later ms",1),
+        ("query_p95_ms","p95 in session",1),("service_requests","Service calls",1),
+        ("setup_rss_mib","Setup MiB",1),("server_rss_mib","Server MiB",1),("command_rss_mib","Child MiB",1),
+        ("requests","Requests",1),("transferred","Body KiB",1024)]:
+        if key=="client_ms" and not any(c["boundary"].startswith("http") for c in cells):
+            continue
+        if any(c.get(key) is not None for c in cells):
+            extras.append((key,desc,scale))
+    if any(c["boundary"]=="cold" for c in cells):
+        extras.insert(0,("compute_ms","Query ms",1))
+    return extras
+
+
+def compare_time(pair):
+    if not pair or not pair.get("n"):
+        return DASH
+    return number(pair["ratio"],3)+" "+interval(pair.get("pointwise"))
+
+
+def method(c):
+    return c["engine"]+(" (P)" if c["index"] else "")
+
+
+def cell_rows(cells,extra,peers,targets):
+    for c in cells.values():
+        comparison = [compare_time(peers.get((t,c["engine"]))) for t in targets]
+        amount = [number(c[k]/scale) if c.get(k) is not None else DASH for k,_,scale in extra]
+        remark = c["status"]
+        if c.get("reason"):
+            remark += " · "+c["reason"].replace(chr(96),"'")
+        if c["status"]=="different definition" and c.get("max_scaled") is not None:
+            remark += f" · max scaled error {c['max_scaled']:.3g}"
+        if c["eligible"] and c["semantics"]!="Planar fractional":
+            remark = c["semantics"]
+        yield [method(c),number(c.get("ms")), *comparison, number(c.get("cpu_ms"),1),number(c.get("rss_mib"),1),
+               *amount,remark]
+
+
+def report_rows(s):
+    groups = group(s)
+    peers = defaultdict(dict)
+    for p in s["pairs"]:
+        peers[p["case"],p["cpus"]][p["target"],p["rival"]] = p
+    extra = small_headers(s)
+    yield f"## {s['title']} · [{s['name']}]({source(s)})"
+    clocks = {c["boundary"] for c in s["cells"]}
+    must(len(clocks)==1,"Multiple clocks")
+    yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    for (name,cpu),cells in groups.items():
+        example = next(iter(cells.values()))
+        info = label(example)
+        yield "### "+word(name)+" · "+word(KEYS.get(name,info["label"]))+f" · {cpu} CPU"+("s" if cpu!=1 else "")
+        notes = [RASTERS[example["raster"]],f"{info['zones']:,} zone"+("s" if info["zones"]!=1 else ""),
+                 f"{info['bands']} band"+("s" if info["bands"]!=1 else ""),FIELDS[info["profile"]]]
+        for k in ("transport","cache"):
+            if example.get(k):
+                notes.append(example[k])
+        if example.get("rtt_ms") is not None:
+            notes.append(f"{example['rtt_ms']:g} ms delay")
+        yield " · ".join(map(word,notes))
+        targets = [k for k in (DIRECT,"skarve-native","skarve-native-mt",INDEX,"skarve-skv-mt") if k in cells]
+        if not targets and "rasterio" in cells:
+            targets.append("rasterio")
+        headers = ["Setting","ms",*("vs "+target_name(t) for t in targets),"CPU ms","Peak MiB",
+                   *(name for _,name,_ in extra),"Gate"]
+        yield table(headers,cell_rows(cells,extra,peers[name,cpu],targets))
+        costs = [r for r in s["costs"] if r["case"]==name and r["cpus"]==cpu]
+        if costs:
+            yield table(["Preparation","Build ms","MiB","Compared with","First cheaper call","Observed by end",
+                         "Saving ms at end"],
+                        [[b["target"],number(b["build_ms"]),number(b["bytes"]/2**20),b["alternative"],
+                          b["first"] or "never", b["first_observed"] or "none",number(b["saving_at_n"])]
+                         for b in costs])
+
+
+def section(title,reports):
+    yield "# "+title
+    yield ("[Report](../COMPETITIVE_RESULTS.md) · [Settings and limitations](../DECISIONS.md) · "
+           "[All configurations](../data/export/cells.csv) · [Paired records](../data/export/pairs.csv) · "
+           "[Preprocessing](../data/export/costs.csv)")
+    yield ("**Descriptive only.** Each row is a setting in one workload, CPU budget, clock and series. "
+           "Time is the median in milliseconds over 13 planned calls. Each “vs” column shows the median of "
+           "**row time divided by the named target time** on matching rounds, with a pointwise 95% sign "
+           "interval. Above one favors the named target. Selection among many settings invalidates a "
+           "winner interpretation. Missing comparisons and incompatible definitions have no ratio. "
+           "Any time shown beside a failed or incompatible gate is diagnostic only. See the gate and the "
+           "[complete reasons](../data/export/cells.csv).")
+    yield ("(P) means there was a preparation step. Its time is separate. The first cheaper call is estimated "
+           "from build and query medians. Observed gives the first cumulative crossing of the measured "
+           "sequence with the build charged once. An early crossing can be temporary. Savings at the end can "
+           "be negative. Storage rent, upload charges, hardware changes and data invalidations "
+           "are outside the model. CPU and memory are process observations where available. "
+           "A subprocess or server can have its own high-water mark. Missing counters are unknown. "
+           "MiB for a prepared object refers to its file or table size, or its working representation "
+           "for an explicitly in-memory cache.")
+    if any(s["study"]=="belgium" for s in reports):
+        yield ("Compute and process are two clocks on the same calls. The established suite has its own "
+               "validation protocol and measures one index build per shard. The "
+               "[artifact review](../data/actions/51997843431.json) retains the original identifiers.")
+    if any(s["study"]=="center" for s in reports):
+        yield ("A center, all-touched or hybrid answer can be correct for that policy. It does not enter the "
+               "planar fractional comparison. The sampling block reports deviation from planar overlap "
+               "and has separate labels even when a value happens to agree.")
+    for report in reports:
+        yield from report_rows(report)
+
+
+def render(data):
+    result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
+    studies = {s["study"] for s in data["series"]}-{"primary","confirm"}
+    assigned = [k for _,tags in SECTIONS.values() for k in tags]
+    must(len(set(assigned))==len(assigned) and studies<=set(assigned),
+         f"Unclaimed or duplicated study {studies-set(assigned)}")
+    for filename,(title,tags) in SECTIONS.items():
+        reports = [s for tag in tags for s in data["series"] if s["study"]==tag]
+        if reports:
+            result["tables/"+filename+".md"] = page(section(title,reports))
+    return result
+
+
+def write(data, destination):
+    destination = Path(destination)
+    if data["pending"]:
+        must(not destination.resolve().is_relative_to(ROOT.parent.parent),"Do not publish partial tables")
+    result = render(data)
+    for name,body in result.items():
+        path = destination/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        if data["pending"]:
+            body = "**Development copy with missing experiments**\n\n"+body
+        path.write_text(body,encoding="utf-8")
+    return len(result)
+
+
+if __name__=="__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--development",type=Path,help="Local test directory outside the checkout")
+    args = p.parse_args()
+    data = gather(args.development is not None)
+    print("Tables written",write(data,args.development or ROOT))
