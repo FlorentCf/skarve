@@ -288,6 +288,17 @@ fn zones_keep_their_places_in_large_files() {
 }
 
 #[test]
+fn escaped_geometry_crs_overrides_the_collection() {
+    let text = r#"{"type":"FeatureCollection","crs":"EPSG:4326","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","c\u0072s":"EPSG:32631","coordinates":[]}}
+    ]}"#;
+    assert_eq!(
+        features_of(text).unwrap().crs.as_deref(),
+        Some("EPSG:32631")
+    );
+}
+
+#[test]
 fn properties_stay_as_they_are() {
     let text = r#"[
         {"type": "Feature", "geometry": null, "properties": {"b": 1.50, "a": "x\ty\"é"}},

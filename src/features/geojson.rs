@@ -170,7 +170,8 @@ fn name_of(crs: &RawValue) -> Result<String, String> {
 /// What a geometry says about its CRS. PostGIS writes it there.
 fn crs_of(geometry: &RawValue) -> Option<&RawValue> {
     // Most say nothing, and need not be parsed to know that.
-    let says_it = geometry.get().contains("\"crs\"");
+    // A JSON key can also be spelled "c\u0072s".
+    let says_it = geometry.get().contains("\"crs\"") || geometry.get().contains('\\');
     let read = || serde_json::from_str::<Object<'_>>(geometry.get()).ok()?.crs;
     says_it.then(read).flatten()
 }
