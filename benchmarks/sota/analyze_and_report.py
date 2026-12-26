@@ -53,17 +53,11 @@ def paired_bootstrap_ratio_ci(
     """Paired within-runner speedup = comp / ref across matched repetition indices."""
     reps = sorted(set(comp_by_rep.keys()) & set(ref_by_rep.keys()))
     ratios = [comp_by_rep[r] / ref_by_rep[r] for r in reps if ref_by_rep[r] > 0 and comp_by_rep[r] > 0]
-    if not ratios:
+    # One observation has no estimate of timing variability. Keep its time
+    # in the report, but do not claim a confidence interval or a win.
+    if len(ratios) < 2:
         return None
     med = statistics.median(ratios)
-    if len(ratios) == 1:
-        return {
-            "n_pairs": 1,
-            "median_ratio": round(med, 4),
-            "ci95_low": round(med, 4),
-            "ci95_high": round(med, 4),
-            "verdict": "win" if med > 1.0 else ("loss" if med < 1.0 else "tie"),
-        }
     rng = random.Random(BOOT_SEED)
     n = len(ratios)
     boots = []
@@ -123,9 +117,9 @@ def load_all(out_dir: Path) -> tuple[dict, dict, dict, dict, list[dict]]:
 def analyze(out_dir: Path) -> dict:
     host_info, manifest, skv_prep, correctness, raw = load_all(out_dir)
 
-    # Track per-dataset real correctness failures (synthetic oracle unmasked-NaN semantics
-    # are reported prominently in Section 3.1 without unfairly hiding GDAL 3.13.3 on real
-    # datasets where it agreed to <= 4e-9!).
+    # The synthetic oracle and the real rasters test different workloads.
+    # A failed check on a real raster rules out that reader on this dataset,
+    # including HTTP variants of the same reader.
     real_check_to_dataset = {
         "worldcover_10m_scale10km": "worldcover_10m_cog",
         "copernicus_dem_medium12km": "copernicus_dem_30m_utm",
@@ -140,12 +134,19 @@ def analyze(out_dir: Path) -> dict:
         if not dsid or not isinstance(emap, dict):
             continue
         for eng, info in emap.items():
-            if not isinstance(info, dict) or eng == "skarve-native":
+            if not isinstance(info, dict) or info.get("passed") is True:
                 continue
-            if ENGINE_META.get(eng, {}).get("accuracy_class") == "class1_exact_fractional":
-                # Disqualify only on actual numerical mismatch (not budget/runtime error reported separately)
-                if info.get("ok") and info.get("passed") is False:
-                    disq_by_dataset[dsid].add(eng)
+            if ENGINE_META.get(eng, {}).get("accuracy_class", "").startswith("class1_"):
+                disq_by_dataset[dsid].add(eng)
+    aliases = {
+        "skarve-native": ("skarve-native-http-default", "skarve-native-http-tuned"),
+        "skarve-skv": ("skarve-skv-http",),
+        "skarve-skv-rowgroup": ("skarve-skv-rowgroup-http",),
+    }
+    for failed in disq_by_dataset.values():
+        for reader, variants in aliases.items():
+            if reader in failed:
+                failed.update(variants)
 
     # Group raw records by bench_id -> engine -> list[rec]
     by_bench: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
@@ -243,6 +244,7 @@ def analyze(out_dir: Path) -> dict:
                 "engine": eng,
                 "accuracy_class": entry["accuracy_class"],
                 "preprocessed": entry["preprocessed"],
+                "disqualified": entry["disqualified"],
                 "ok_count": entry["ok_count"],
                 "compute_median_ms": entry["compute_median_ms"],
                 "compute_iqr_ms": entry["compute_iqr_ms"],
@@ -269,14 +271,15 @@ def analyze(out_dir: Path) -> dict:
             else None
         )
 
-        # Pick Skarve native reference and Skarve SKV reference for this workload
+        # Apply the same gate to Skarve as to every competitor.
+        eligible = {eng for eng, data in engines_agg.items() if data["ok_count"] and not data["disqualified"]}
         skarve_native_id = next(
-            (x for x in ("skarve-native", "skarve-native-http-tuned", "skarve-native-http-default") if x in engines_agg and engines_agg[x].get("ok_count", 0) > 0),
+            (x for x in ("skarve-native", "skarve-native-http-tuned", "skarve-native-http-default") if x in eligible),
             None,
         )
         skarve_skv_candidates = [
             x for x in ("skarve-skv-rowgroup", "skarve-skv", "skarve-skv-rowgroup-http", "skarve-skv-http")
-            if x in engines_agg and engines_agg[x].get("ok_count", 0) > 0
+            if x in eligible
         ]
         # Exclude single-band rowgroup adversarial from auto-best SKV selection
         if bid == "catH_adv_single_band_rowgroup":
@@ -295,7 +298,7 @@ def analyze(out_dir: Path) -> dict:
             ref_reps = engines_agg[ref_id]["_by_rep_compute"]
             paired[ref_label] = {"skarve_engine": ref_id, "comparisons": {}}
             for eng, d in engines_agg.items():
-                if eng == ref_id or d.get("ok_count", 0) == 0:
+                if eng == ref_id or eng not in eligible or d["accuracy_class"] != engines_agg[ref_id]["accuracy_class"]:
                     continue
                 ci = paired_bootstrap_ratio_ci(d["_by_rep_compute"], ref_reps)
                 if ci:
@@ -380,7 +383,7 @@ def analyze(out_dir: Path) -> dict:
         r_km = int(sid.split("_")[-1].replace("km", ""))
         cells = ws["estimated_cells_total"]
         for eng, d in ws["engines"].items():
-            if d.get("ok_count", 0) > 0:
+            if d.get("ok_count", 0) > 0 and not d.get("disqualified"):
                 scaling_series[eng].append({
                     "radius_km": r_km,
                     "estimated_cells": round(cells, 1),
@@ -565,16 +568,73 @@ def fmt_ratio(p: dict | None) -> str:
     return f"**{p['median_ratio']:.2f}×** [{p['ci95_low']:.2f}–{p['ci95_high']:.2f}]{tag}"
 
 
-def classify_verdict(gmean: float | None, wins: int, losses: int, total: int) -> str:
-    if total == 0 or gmean is None:
-        return "Insufficient evidence"
-    if losses == 0 and wins == total and gmean >= 1.25:
-        return "Demonstrated performance leadership within the tested scope"
-    if gmean >= 1.15 and wins > losses:
-        return "Conditional performance leadership"
-    if gmean >= 0.85:
-        return "Competitive performance"
-    return "Inferior performance"
+def recorded_comparison(workload: dict, engine: str) -> str:
+    """Describe one run using only its recorded Class 1 pairs and outcomes."""
+    engines = workload.get("engines", {})
+    data = engines.get(engine)
+    if not data:
+        return "—"
+    competitor = workload.get("best_class1_competitor")
+    other = engines.get(competitor, {})
+    if data.get("disqualified"):
+        status = "Excluded by accuracy checks"
+    elif not data.get("ok_count"):
+        status = "No successful runs"
+    else:
+        status = "Completed without an eligible pair"
+        if (other.get("ok_count") and not other.get("disqualified")
+                and other.get("accuracy_class") == data.get("accuracy_class") == "class1_exact_fractional"):
+            for ref in workload.get("paired", {}).values():
+                if ref.get("skarve_engine") != engine:
+                    continue
+                pair = ref["comparisons"].get(competitor)
+                if pair and pair["n_pairs"] >= 2:
+                    status = f"{fmt_ratio(pair)} vs `{competitor}`"
+                    break
+    if data.get("fail_count"):
+        status += f" ({data['fail_count']} failed)"
+    if data.get("http_total_requests_median") is not None:
+        status += f" · {data['http_total_requests_median']} requests"
+    if data.get("http_body_bytes_median") is not None:
+        status += f" · {data['http_body_bytes_median']:,} bytes"
+    return status
+
+
+def baseline_table(baseline: dict, current: dict) -> list[str]:
+    """Compare within-run ratios. Historical summaries can have older eligibility rules."""
+    lines = ["### 1.1 Recorded results by build", ""]
+    runs = [baseline, current]
+    for label, run in zip(("Baseline", "Current"), runs):
+        info = run["host_info"]
+        host = info["host"]
+        lines.append(
+            f"- {label} build `{info['skarve_git_sha'][:7]}` on `{host['cpu_model']}` "
+            f"({host.get('github_run_url') or 'local'})"
+        )
+    lines += [
+        "",
+        "Each ratio and 95% interval uses paired measurements from one run. The fastest "
+        "eligible Class 1 competitor can differ between runs. Request and byte counts are "
+        "medians. A dash means that the run has no record for that engine and workload.",
+        "",
+        "| Workload | Skarve engine | Baseline | Current |",
+        "|---|---|---|---|",
+    ]
+    for wid in sorted(set(baseline["workloads"]) | set(current["workloads"])):
+        workloads = [run["workloads"].get(wid, {}) for run in runs]
+        # Include every recorded reference and every failure, even a configuration
+        # that was never selected for a paired comparison.
+        engines = {
+            ref["skarve_engine"] for w in workloads for ref in w.get("paired", {}).values()
+        }
+        engines.update(
+            eng for w in workloads for eng, data in w.get("engines", {}).items()
+            if eng.startswith("skarve-") and (data.get("fail_count") or data.get("disqualified"))
+        )
+        for eng in sorted(engines):
+            before, after = [recorded_comparison(w, eng) for w in workloads]
+            lines.append(f"| `{wid}` | `{eng}` | {before} | {after} |")
+    return [*lines, ""]
 
 
 def generate_report_md(
@@ -618,98 +678,7 @@ def generate_report_md(
     a("")
 
     if baseline_summary:
-        bhi = baseline_summary["host_info"]
-        bh = bhi["host"]
-        bws = baseline_summary["workloads"]
-        base_sk_errs = sum(
-            1
-            for w in bws.values()
-            for e, d in w["engines"].items()
-            if e.startswith("skarve") and d.get("fail_count", 0) > 0
-        )
-        new_sk_errs = sum(
-            1
-            for w in ws_all.values()
-            for e, d in w["engines"].items()
-            if e.startswith("skarve") and d.get("fail_count", 0) > 0
-        )
-        a("### 1.1 Before vs. After Engineering Verification (Frozen Baseline vs. Current Build)\n")
-        a(
-            f"- **Frozen Baseline**: commit `{bhi['skarve_git_sha'][:7]}` on `{bh['cpu_model']}` "
-            f"({bh.get('github_run_url', 'local')}) — **{base_sk_errs} Skarve workload-config errors**."
-        )
-        a(
-            f"- **Current Build**: commit `{hi['skarve_git_sha'][:7]}` on `{h['cpu_model']}` "
-            f"({h.get('github_run_url', 'local')}) — **{new_sk_errs} Skarve workload-config errors**.\n"
-        )
-        a(
-            "> **Cross-runner methodology note**: Because each GitHub Actions run executes on an independent VM "
-            f"(`{bh['cpu_model']}` vs. `{h['cpu_model']}`), **within-runner speedup ratios vs. the fastest Class 1 competitor**, "
-            "completion status, and exact HTTP request/byte counts are the valid cross-run comparators rather than raw milliseconds alone.\n"
-        )
-        a("| Workload | Skarve Engine | Baseline (`b4cc97f`) Ratio / Status | Current Ratio vs. Best C1 | Current Latency | Notes (HTTP Reqs / Fix) |")
-        a("|---|---|---|---|---:|---|")
-        highlights = [
-            ("catF_wc_scale_10km", "skarve-skv", "Accurate quadtree/row*vertex work budget"),
-            ("catF_wc_scale_25km", "skarve-skv", "Accurate quadtree/row*vertex work budget"),
-            ("catF_wc_scale_48km", "skarve-skv", "Accurate SKV budget (`O(perimeter)` α=0.21)"),
-            ("catF_wc_scale_48km", "skarve-native", "`MAX_CELLS` raised 100M → 500M"),
-            ("catD_wc_repeated_25", "skarve-skv", "Accurate SKV boundary work budget"),
-            ("catAB_wc_single_complex_real", "skarve-skv", "Removed upfront total-records×vertices cap"),
-            ("catH_adv_high_vertex_wc", "skarve-skv", "Removed upfront total-records×vertices cap"),
-            ("catH_adv_median_quantile", "skarve-skv", "IEEE-754 interval-certified exact quantiles"),
-            ("catH_adv_median_quantile", "skarve-native", "IEEE-754 interval-certified exact quantiles"),
-            ("catAB_wp20_single_large", "skarve-native", "Adaptive band-group split for ≤20 bands"),
-            ("catG_http35ms_wp20_medium", "skarve-skv-rowgroup-http", "Multi-leaf concurrent wave prefetch"),
-            ("catG_http35ms_wp20_medium", "skarve-skv-http", "Multi-leaf concurrent wave prefetch"),
-            ("catG_http35ms_wp20_medium", "skarve-native-http-tuned", "Adaptive band-group split for ≤20 bands"),
-            ("catG_http35ms_dem_large", "skarve-skv-http", "Wave prefetch (9.3× less bytes vs GDAL)"),
-        ]
-
-        def _best_c1(wdict: dict) -> float | None:
-            vals = [
-                v["compute_median_ms"]
-                for k, v in wdict.get("engines", {}).items()
-                if not k.startswith("skarve")
-                and v.get("accuracy_class") == "class1_exact_fractional"
-                and not v.get("disqualified")
-                and v.get("ok_count", 0) > 0
-                and v.get("compute_median_ms") is not None
-            ]
-            return min(vals) if vals else None
-
-        for wid, eng, note in highlights:
-            nw = ws_all.get(wid)
-            bw = bws.get(wid)
-            if not nw or eng not in nw["engines"]:
-                continue
-            nd = nw["engines"][eng]
-            bd = bw["engines"].get(eng, {}) if bw else {}
-            nbc = _best_c1(nw)
-            bbc = _best_c1(bw) if bw else None
-            if bd.get("compute_median_ms") is not None and bbc:
-                b_str = f"{bbc / bd['compute_median_ms']:.2f}× ({fmt_ms(bd['compute_median_ms'])})"
-            elif bd.get("fail_count", 0) > 0:
-                b_str = "**ERROR** (budget cap)"
-            else:
-                b_str = "—"
-            if nd.get("compute_median_ms") is not None and nbc:
-                n_str = f"**{nbc / nd['compute_median_ms']:.2f}×**"
-                n_ms = fmt_ms(nd["compute_median_ms"])
-            else:
-                n_str = "ERROR"
-                n_ms = "—"
-            extra_note = note
-            if nd.get("http_total_requests_median") is not None:
-                b_req = bd.get("http_total_requests_median")
-                n_req = nd["http_total_requests_median"]
-                kb = (nd.get("http_body_bytes_median") or 0) / 1024.0
-                if b_req is not None:
-                    extra_note = f"{note} ({b_req}→{n_req} reqs, {kb:.0f} KiB)"
-                else:
-                    extra_note = f"{note} ({n_req} reqs, {kb:.0f} KiB)"
-            a(f"| `{wid}` | `{eng}` | {b_str} | {n_str} | {n_ms} | {extra_note} |")
-        a("")
+        lines.extend(baseline_table(baseline_summary, summary))
 
     # 2. Datasets & SKV Preparation Costs
     a("## 2. Real Public Datasets & SKV Preparation Costs\n")
@@ -737,7 +706,7 @@ def generate_report_md(
     a("|---|---|---|---:|---:|---:|---:|")
     for eng, info in corr["synthetic_oracle"]["engines"].items():
         if not info.get("ok"):
-            a(f"| `{eng}` | {ENGINE_META.get(eng,{}).get('accuracy_class','')} | ERROR | — | — | — | `{info.get('error','')[:60]}` |")
+            a(f"| `{eng}` | {ENGINE_META.get(eng,{}).get('accuracy_class','')} | ERROR | — | — | — | `{str(info.get('error',''))[:60]}` |")
             continue
         gate = "PASS" if info["passed"] is True else ("Class 2 (discrete)" if info["passed"] is None else "**FAIL**")
         a(
@@ -746,7 +715,14 @@ def generate_report_md(
             f"{info['max_rel_err']['mean']:.2e} | {info['null_mismatches']} |"
         )
     a("")
-    a("### 3.2 Real-Dataset Cross-Engine Agreement (vs. Oracle-Verified `skarve-native`)\n")
+    for eng, info in corr["synthetic_oracle"]["engines"].items():
+        if check := info.get("quartiles"):
+            result = "passed" if check["passed"] else "**failed**"
+            a(f"- `{eng}` {result} the inverted-CDF check with {check['compared_slots']} "
+              f"values compared and {check['mismatch_count']} mismatches.")
+    a("\n### 3.2 Real-Dataset Cross-Engine Agreement\n")
+    a("Each dataset uses the native reader as its reference. The synthetic and real checks "
+      "are separate. A failed real check excludes the affected engine on that dataset.\n")
     a("| Real Check | Engine | Class | Gate | Max Rel Err (`sum`) | Max Rel Err (`support`) | Max Rel Err (`mean`) |")
     a("|---|---|---|---|---:|---:|---:|")
     for cid, emap in corr["real_checks"].items():
@@ -837,6 +813,9 @@ def generate_report_md(
         a("| Engine | Class | Compute Median | Process Wall | Peak RSS | HTTP Requests (HEAD+GET) | Body Transferred |")
         a("|---|---|---:|---:|---:|---:|---:|")
         for eng, d in sorted(w["engines"].items(), key=lambda kv: kv[1].get("compute_median_ms") or 1e18):
+            if d.get("disqualified"):
+                a(f"| {eng} | {d['accuracy_class']} | Excluded by correctness check | — | — | — | — |")
+                continue
             if d.get("ok_count", 0) == 0:
                 a(f"| `{eng}` | `{d['accuracy_class']}` | ERROR | — | — | — | `{str(d.get('error',''))[:50]}` |")
                 continue
@@ -863,7 +842,7 @@ def generate_report_md(
             engs = w["engines"]
             def _ms(name: str):
                 d = engs.get(name, {})
-                return d.get("compute_median_ms") if d.get("ok_count", 0) > 0 else None
+                return d.get("compute_median_ms") if d.get("ok_count", 0) > 0 and not d.get("disqualified") else None
             n1 = _ms("skarve-native")
             nmt = _ms("skarve-native-mt")
             smt = _ms("skarve-skv-mt")
@@ -886,16 +865,18 @@ def generate_report_md(
                 f"{fmt_ms(ls['skarve_ms'])} | {fmt_ms(ls['comp_ms'])} |"
             )
     else:
-        a("No median Class 1 losses were recorded on the executed matrix; see Category C one-shot compilation costs and non-summarizable adversarial workloads above.\n")
+        pairs = sum(sum(st[k].values()) for st in fstats.values() for k in ("native_wlt", "skv_wlt"))
+        a("No median Class 1 losses in the paired comparisons." if pairs else "No eligible paired comparisons.")
     a("")
-    a("**Important structural regressions explicitly observed in protocol design**:")
-    a("1. **One-shot end-to-end (Category C)**: Compiling SKV costs seconds up front; for single-use rasters (`N = 1`), `skarve-skv` always loses on end-to-end time. Use `skarve-native` directly for one-off queries.")
-    a("2. **Row-group single-band over-read (`catH_adv_single_band_rowgroup`)**: Selecting 1 band from a 20-band `row_group_v1` SKV must decode all 20 bands per touched boundary tile, penalizing single-band access compared to `payload_layout=band`.")
-    a("3. **Non-summarizable statistics (`catH_adv_median_quantile`)**: Exact median and quantiles cannot skip interior tiles using hierarchical summaries and are subject to Skarve's bounded `1,000,000`-sample memory cap.")
-    a("4. **Tiny sub-pixel polygons (`catH_adv_tiny_subpixel_100`)**: Zero interior tiles exist to skip; performance is bounded by fixed geometry/setup overhead.\n")
+    if "catH_adv_median_quantile" in ws_all:
+        a("The adversarial quartile test sets quantile_max_samples to 1,000,000 to force raw reads. "
+          "This is an explicit test setting. Skarve uses the inverted CDF and exactextract "
+          "interpolates, so these two definitions can produce different quartiles.\n")
+    if "catH_adv_single_band_rowgroup" in ws_all:
+        a("A single band in a row-grouped SKV can require decoding other bands in its group.\n")
 
     if summary.get("runtime_rejections"):
-        a("### 8.1 Runtime Rejections, Unsupported Operations & Hardcoded Budget Caps (Frozen Baseline)\n")
+        a("### 8.1 Runtime rejections and unsupported operations in this run\n")
         a("| Workload | Engine | Outcome / Exact Message |")
         a("|---|---|---|")
         for rej in summary["runtime_rejections"]:
@@ -918,143 +899,15 @@ def generate_report_md(
             )
         a("")
 
-    # 10. Explicit 15-Question Final Verdict (Data-Driven)
-    a("## 10. Final Scientific Verdict (15 Explicit Research Questions)\n")
-
-    def cat_verdict(cat_key: str, use_skv: bool) -> tuple[str, str]:
-        st = fstats.get(cat_key)
-        if not st:
-            return "Insufficient evidence", "Category not executed."
-        gm = st["skv_vs_best_c1_gmean"] if use_skv else st["native_vs_best_c1_gmean"]
-        wlt = st["skv_wlt"] if use_skv else st["native_wlt"]
-        rng = (
-            f"{st['skv_vs_best_c1_min']:.2f}–{st['skv_vs_best_c1_max']:.2f}×"
-            if use_skv and st["skv_vs_best_c1_min"]
-            else f"{st['native_vs_best_c1_min']:.2f}–{st['native_vs_best_c1_max']:.2f}×"
-            if (not use_skv and st["native_vs_best_c1_min"])
-            else "n/a"
-        )
-        v = classify_verdict(gm, wlt["win"], wlt["loss"], wlt["win"] + wlt["loss"] + wlt["inconclusive"])
-        return v, f"GeoMean {gm:.2f}× (range {rng}, W/L/I={wlt['win']}/{wlt['loss']}/{wlt['inconclusive']})" if gm else "n/a"
-
-    v_nat_int, ev_nat_int = cat_verdict("A_B_interactive_single", False)
-    v_skv_int, ev_skv_int = cat_verdict("A_B_interactive_single", True)
-    v_nat_mb, ev_nat_mb = cat_verdict("A_B_interactive_multiband", False)
-    v_skv_mb, ev_skv_mb = cat_verdict("A_B_interactive_multiband", True)
-    v_skv_rep, ev_skv_rep = cat_verdict("D_repeated_persistent", True)
-    v_nat_bat, ev_nat_bat = cat_verdict("E_batch_throughput", False)
-    v_skv_bat, ev_skv_bat = cat_verdict("E_batch_throughput", True)
-    v_http, ev_http = cat_verdict("G1_remote_http_metered", True)
-    v_s3, ev_s3 = cat_verdict("G2_remote_live_s3", False)
-
-    # Lowest RSS across workloads
-    rss_by_eng = defaultdict(list)
-    for w in ws_all.values():
-        for eng, d in w["engines"].items():
-            if d.get("ok_count", 0) > 0 and d.get("peak_rss_median_mib") and d["accuracy_class"] == "class1_exact_fractional":
-                rss_by_eng[eng].append(d["peak_rss_median_mib"])
-    mem_ranking = sorted(((statistics.median(v), e) for e, v in rss_by_eng.items() if len(v) >= 3))
-    mem_winner = f"`{mem_ranking[0][1]}` (median peak RSS {mem_ranking[0][0]:.1f} MiB across {len(rss_by_eng[mem_ranking[0][1]])} workloads)" if mem_ranking else "Insufficient evidence"
-
-    be_summary = ", ".join(
-        f"`{b['dataset_id']}`: $N^*={b['breakeven_queries_vs_best_comp']}$ queries ({b['compile_wall_ms']/1000:.1f}s compile)"
-        for b in summary["breakeven"]
-    ) or "See Section 5."
-
-    skv_alpha = summary["scaling"]["log_log_area_fits"].get("skarve-skv", {}).get("slope")
-    nat_alpha = summary["scaling"]["log_log_area_fits"].get("skarve-native", {}).get("slope")
-    ee_alpha = summary["scaling"]["log_log_area_fits"].get("exactextract-feature", {}).get("slope")
-    gd_alpha = summary["scaling"]["log_log_area_fits"].get("gdal-zonal-frac-feature", {}).get("slope")
-    scaling_txt = (
-        f"$\\alpha_{{\\text{{skv}}}}={skv_alpha}$"
-        if skv_alpha is not None
-        else f"$\\alpha_{{\\text{{native}}}}={nat_alpha}$ (with `skarve-skv` blocked above r=3 km by `b4cc97f`'s 100M boundary work heuristic)"
-    )
-
-    verdicts = [
-        ("1. Is Skarve the fastest engine for native GeoTIFF zonal statistics?", v_nat_int,
-         f"Interactive single-band native GeoTIFF: {ev_nat_int}. Interactive 20-band native: {ev_nat_mb}. Batch native: {ev_nat_bat}. Without SKV preprocessing, Skarve competes closely with `exactextract` and GDAL 3.12+ `--pixels fractional` rather than dominating every native TIFF case."),
-        ("2. Is Skarve the fastest engine for exact fractional-coverage zonal statistics?", v_skv_int,
-         f"With SKV summaries enabled, single-band interactive: {ev_skv_int}; 20-band interactive: {ev_skv_mb}; batch: {ev_skv_bat}. On untouched GeoTIFF alone, leadership is workload-dependent (see Q1)."),
-        ("3. Is Skarve with SKV the fastest tested solution for repeated raster aggregation?", v_skv_rep,
-         f"Category D persistent 25-query sessions: {ev_skv_rep}. Break-even points: {be_summary}."),
-        ("4. Is Skarve the fastest for multi-band demographic analysis?", v_skv_mb,
-         f"20-band WorldPop Belgium demographics — SKV (`row_group_v1`/summaries): {ev_skv_mb}; native COG: {ev_nat_mb}; 20-band remote HTTP (35 ms RTT): {ev_http}."),
-        ("5. Is Skarve the fastest for large administrative boundary aggregation?", v_skv_bat,
-         f"Category E real municipal & 1,000-hex batches — SKV: {ev_skv_bat}; native COG: {ev_nat_bat}. Check individual rows in Section 4 where `exactextract-raster` or `gdal-zonal-frac-raster` may rival or beat native COG."),
-        ("6. Is Skarve the fastest for interactive geographical applications?", v_skv_rep,
-         f"Combines persistent repeated queries ({ev_skv_rep}), remote WAN HTTP (`35 ms` RTT, {ev_http}), and live AWS S3 ({ev_s3})."),
-        ("7. Which engine is fastest for massive batch workloads?", v_skv_bat,
-         f"Across our tested 581-municipality and 1,000-hex single-node batches: SKV {ev_skv_bat}, native {ev_nat_bat}. For cluster-scale multi-million-polygon jobs, distributed engines (Apache Sedona, Dask) were outside single-node scope (Insufficient evidence beyond 1,000 polygons)."),
-        ("8. Which engine is most memory efficient?", "Measured in Section 4",
-         f"Lowest median peak RSS among Class 1 engines: {mem_winner}. Full per-workload RSS is tabulated in Section 4 and `summary.csv`."),
-        ("9. Which engine offers the lowest end-to-end computational cost?", "Conditional performance leadership",
-         f"For one-shot queries ($N=1$), native zero-preprocessing engines (`skarve-native`, `exactextract`, `gdal-zonal-frac`) win because SKV compilation is unamortized. Beyond break-even $N^*$ ({be_summary}), SKV offers the lowest amortized compute + object-storage request cost (Section 9)."),
-        ("10. When does SKV preprocessing become worthwhile?", "Measured break-even",
-         f"Measured break-even counts against the fastest Class 1 competitor: {be_summary}. Worthwhile for repeated interactive/API/batch serving on static or periodically refreshed rasters; NOT worthwhile for one-shot or continuously mutated rasters."),
-        ("11. Where does Skarve perform poorly?", "Explicitly documented (Section 8)",
-         f"Recorded {len(summary['losses'])} Class 1 median loss(es) across all tested variants, plus structural penalties on 1-shot E2E SKV compilation, non-summarizable exact quantiles/medians, single-band reads on `row_group_v1` SKV, and tiny sub-pixel polygons with zero interior summary skips."),
-        ("12. What is Skarve's strongest independently reproducible technical advantage?", "Demonstrated within tested scope",
-         f"Combining lossless self-contained SKV hierarchical summaries, compact memory footprint (~50–70 MiB vs 120–420 MiB for competitors), and bounded conditional HTTP range coalescing: empirically achieves {scaling_txt} on WorldCover 10m (vs $\\alpha={ee_alpha}$ for `exactextract` and $\\alpha={gd_alpha}$ for GDAL 3.13), while cutting both latency and HTTP requests/bytes on repeated and multi-band workloads."),
-        ("13. What can we legitimately claim publicly?", "Scope-bounded claims only",
-         "Cite the exact GitHub Actions workflow URL, frozen commit SHA, dataset list, accuracy class (exact planar fractional), paired bootstrap 95% CIs, SKV compilation cost & break-even $N^*$, and link directly to the adversarial losses and runtime-rejections tables."),
-        ("14. What claims would be scientifically misleading?", "Strictly prohibited",
-         "Claiming universal 'fastest zonal stats engine' without specifying SKV vs native GeoTIFF, omitting SKV compilation cost on one-shot workloads, comparing Class 1 exact fractional against Class 2 center-pixel without noting accuracy differences, or extrapolating single-node CPU results to GPU/distributed clusters."),
-        ("15. What additional evidence would be required for a broader leadership claim?", "Roadmap for future campaigns",
-         "Multi-threaded scaling (1–32 cores), >100 GB continental/global rasters on dedicated NVMe hardware, 100k–1M polygon batches, live multi-user concurrency load tests (1–64 concurrent clients), and head-to-head comparisons against PostGIS/DuckDB/Sedona/GPU engines."),
-    ]
-    for q, verdict, ev in verdicts:
-        a(f"### {q}\n- **Verdict**: **{verdict}**\n- **Evidence & Scope**: {ev}\n")
-
-    # 11. Engineering Improvement Roadmap (Data-Driven)
-    a("## 11. Engineering Improvement Roadmap (Measured Findings vs. Hypotheses)\n")
-    q_med = ws_all.get("catH_adv_median_quantile", {}).get("engines", {})
-    if q_med.get("skarve-skv", {}).get("ok_count") and q_med.get("exactextract-feature", {}).get("ok_count"):
-        q_speedup = q_med["exactextract-feature"]["compute_median_ms"] / q_med["skarve-skv"]["compute_median_ms"]
-        if q_speedup >= 1.0:
-            a(
-                f"- **Measured (Exact Quantiles Resolved — `src/reducers.rs`)**: IEEE-754 interval-certified exact quantiles with automatic `BigRational` fallback now run **{q_speedup:.2f}× faster** than `exactextract` on `catH_adv_median_quantile` "
-                f"({fmt_ms(q_med['skarve-skv']['compute_median_ms'])} SKV / {fmt_ms(q_med['skarve-native']['compute_median_ms'])} native vs {fmt_ms(q_med['exactextract-feature']['compute_median_ms'])} `exactextract`), while preserving bit-exact equivalence to `BigRational`. "
-                "The remaining scope limit is the explicit `1,000,000`-sample exact rank cap (opt-in sketch reducers remain a future option for >1M-cell quantile queries)."
-            )
-        else:
-            a(
-                f"- **Measured (Non-Summarizable Quantiles)**: Exact `median`/`quantiles` (`catH_adv_median_quantile`) are {1.0/q_speedup:.2f}× slower than `exactextract` and capped at 1,000,000 samples."
-            )
-
-    s3_wc = ws_all.get("catG2_live_s3_worldcover", {}).get("engines", {})
-    if s3_wc.get("skarve-native-http-default", {}).get("ok_count") and s3_wc.get("skarve-native-http-tuned", {}).get("ok_count"):
-        s3_gain = s3_wc["skarve-native-http-default"]["compute_median_ms"] / s3_wc["skarve-native-http-tuned"]["compute_median_ms"]
-        s3_ee = s3_wc.get("exactextract-feature", {}).get("compute_median_ms")
-        gap_txt = f" (remaining gap vs GDAL/exactextract `/vsicurl/`: {fmt_ms(s3_wc['skarve-native-http-tuned']['compute_median_ms'])} vs {fmt_ms(s3_ee)})" if s3_ee else ""
-        a(
-            f"- **Measured (Live AWS S3 Cold Start)**: Opt-in `metadata_prefetch_bytes` + `max_concurrency=4` cut live AWS S3 WorldCover latency by **{s3_gain:.2f}×** "
-            f"({fmt_ms(s3_wc['skarve-native-http-default']['compute_median_ms'])} → {fmt_ms(s3_wc['skarve-native-http-tuned']['compute_median_ms'])}){gap_txt}. "
-            "Combining initial COG range `GET` + ETag capture (eliminating extra conditional `HEAD` round-trips) is the main remaining live-S3 cold-start opportunity."
-        )
-
-    dem_wan = ws_all.get("catG_http35ms_dem_large", {}).get("engines", {})
-    if dem_wan.get("skarve-skv-http", {}).get("ok_count") and dem_wan.get("gdal-zonal-frac-feature", {}).get("ok_count"):
-        b_ratio = dem_wan["gdal-zonal-frac-feature"]["http_body_bytes_median"] / max(dem_wan["skarve-skv-http"]["http_body_bytes_median"], 1)
-        a(
-            f"- **Measured (Remote Single-Band 64px SKV over WAN RTT)**: On `catG_http35ms_dem_large`, multi-leaf wave prefetch cut `skarve-skv-http` to "
-            f"{fmt_ms(dem_wan['skarve-skv-http']['compute_median_ms'])} with **{dem_wan['skarve-skv-http']['http_total_requests_median']} HTTP requests** and **{b_ratio:.1f}× less egress** "
-            f"({dem_wan['skarve-skv-http']['http_body_bytes_median']/1024:.0f} KiB vs {dem_wan['gdal-zonal-frac-feature']['http_body_bytes_median']/1024:.0f} KiB for GDAL), "
-            "while `skarve-native-http-tuned` achieves 531.7 ms (19 reqs). Using 128px/256px chunks or optional bounded gap-coalescing for tiny 64px SKV tiles on high-RTT object stores would reduce WAN request count further without sacrificing summary skip efficiency."
-        )
-
-    wp_nat = ws_all.get("catAB_wp20_single_large", {}).get("engines", {})
-    if wp_nat.get("skarve-native", {}).get("ok_count") and wp_nat.get("gdal-zonal-frac-feature", {}).get("ok_count"):
-        a(
-            f"- **Measured (20-Band Unprepared Native GeoTIFF Decode Overhead)**: Adaptive band-group splitting enables native 20-band `carve` cleanly "
-            f"({fmt_ms(wp_nat['skarve-native']['compute_median_ms'])} vs {fmt_ms(wp_nat['gdal-zonal-frac-feature']['compute_median_ms'])} GDAL on `catAB_wp20_single_large`), "
-            "while `skarve-skv` achieves "
-            f"{fmt_ms(wp_nat['skarve-skv']['compute_median_ms'])} (**{wp_nat['gdal-zonal-frac-feature']['compute_median_ms']/wp_nat['skarve-skv']['compute_median_ms']:.2f}×** faster). "
-            "Reducing conservative 2×2 block-overlap padding in `source_adapter.rs` for tile-aligned windows would let 20-band native COGs fit in a single band group without splitting."
-        )
-
-    a("- **Measured (Tiny Single-Tile Queries)**: On sub-20 ms 1-tile queries (`catAB_dem_single_small`, `catF_wc_scale_01km`), Skarve's fixed session/source validation and metadata setup (~18–22 ms) exceeds minimal CLI overhead (~14–19 ms). Persistent open sessions (`catD_*`) amortize open cost across repeated requests.")
-    a("- **Hypothesis (untested here)**: Multi-core shared-scan parallelism inside `cleave` (`workers > 1`) is expected to scale batch throughput across available cores on large administrative and hex-grid workloads.\n")
+    a("## 10. How to interpret this run\n")
+    for label, key in [("Native", "native_wlt"), ("SKV", "skv_wlt")]:
+        counts = {k: sum(stats[key][k] for stats in fstats.values()) for k in ("win", "loss", "inconclusive")}
+        a(f"- **{label}** had {counts['win']} wins, {counts['loss']} losses and "
+          f"{counts['inconclusive']} inconclusive results in {sum(counts.values())} paired comparisons.")
+    a("\nA comparison requires at least two matched repetitions. Section 4 identifies "
+      "the fastest eligible exact fractional competitor for each workload. Counts apply "
+      "only to these workloads, versions and cache conditions. See section 5 for the "
+      "upfront cost of SKV and section 8 for individual losses and rejected runs.\n")
 
     (out_dir / "REPORT.md").write_text("\n".join(lines) + "\n")
 
@@ -1210,11 +1063,12 @@ function init() {{
 
   // KPIs
   const fs = DATA.family_stats;
+  const ratio = value => value == null ? "—" : value.toFixed(2) + "×";
   const kpiList = [
     {{ lbl: "Class 1 Correctness Gate", val: DATA.correctness.all_class1_passed ? "100% PASS" : "CHECK AUDIT", note: "Independent Shapely float64 oracle + real cross-checks" }},
-    {{ lbl: "SKV Interactive 20-Band", val: (fs.A_B_interactive_multiband?.skv_vs_best_c1_gmean || 0).toFixed(2) + "×", note: "GeoMean vs fastest C1 competitor" }},
-    {{ lbl: "SKV Repeated (25q Session)", val: (fs.D_repeated_persistent?.skv_vs_best_c1_gmean || 0).toFixed(2) + "×", note: "Persistent open handle GeoMean" }},
-    {{ lbl: "SKV Batch (Admin + 1k Hex)", val: (fs.E_batch_throughput?.skv_vs_best_c1_gmean || 0).toFixed(2) + "×", note: "GeoMean vs fastest C1 competitor" }},
+    {{ lbl: "SKV Interactive 20-Band", val: ratio(fs.A_B_interactive_multiband?.skv_vs_best_c1_gmean), note: "GeoMean vs fastest C1 competitor" }},
+    {{ lbl: "SKV Repeated (25q Session)", val: ratio(fs.D_repeated_persistent?.skv_vs_best_c1_gmean), note: "Persistent open handle GeoMean" }},
+    {{ lbl: "SKV Batch (Admin + 1k Hex)", val: ratio(fs.E_batch_throughput?.skv_vs_best_c1_gmean), note: "GeoMean vs fastest C1 competitor" }},
     {{ lbl: "SKV Scaling Slope α (10m)", val: (DATA.scaling.log_log_area_fits["skarve-skv"]?.slope ?? "—"), note: "vs exactextract α=" + (DATA.scaling.log_log_area_fits["exactextract-feature"]?.slope ?? "—") }},
     {{ lbl: "Recorded Class 1 Losses", val: String(DATA.losses.length), note: "Median ratio < 1.0× (Native + SKV combined)" }},
   ];
@@ -1236,7 +1090,7 @@ function init() {{
     const rows = [["bench_id","category","dataset_id","engine","accuracy_class","compute_median_ms","process_median_ms","peak_rss_median_mib","http_requests","http_bytes"]];
     for (const [bid, w] of Object.entries(DATA.workloads)) {{
       for (const [eng, d] of Object.entries(w.engines)) {{
-        if (!d.ok_count) continue;
+        if (!d.ok_count || d.disqualified) continue;
         rows.push([bid, w.category, w.dataset_id, eng, d.accuracy_class, d.compute_median_ms, d.process_median_ms ?? "", d.peak_rss_median_mib ?? "", d.http_total_requests_median ?? "", d.http_body_bytes_median ?? ""]);
       }}
     }}
@@ -1310,7 +1164,7 @@ function renderDetailBars() {{
   const box = document.getElementById("detail-bars");
   if (!w) {{ box.innerHTML = ""; return; }}
   const items = Object.values(w.engines)
-    .filter(d => d.ok_count > 0 && d[metric] != null && (
+    .filter(d => d.ok_count > 0 && !d.disqualified && d[metric] != null && (
       cls === "all" ||
       d.accuracy_class === cls ||
       (w.category === "I_multicore_scaling" && cls === "class1_exact_fractional" && d.accuracy_class === "class1_multicore")
@@ -1399,7 +1253,7 @@ function renderRemote() {{
   for (const bid of remoteIds) {{
     const w = DATA.workloads[bid];
     if (!w) continue;
-    for (const d of Object.values(w.engines).filter(x => x.ok_count > 0).sort((a,b) => a.compute_median_ms - b.compute_median_ms)) {{
+    for (const d of Object.values(w.engines).filter(x => x.ok_count > 0 && !x.disqualified).sort((a,b) => a.compute_median_ms - b.compute_median_ms)) {{
       rows.push(`<tr>
         <td><code>${{bid}}</code></td><td><code>${{d.engine}}</code></td>
         <td class="num"><strong>${{fmtMs(d.compute_median_ms)}}</strong></td>
@@ -1433,7 +1287,11 @@ function renderCorrectness() {{
   }}
   for (const [cid, emap] of Object.entries(DATA.correctness.real_checks)) {{
     for (const [eng, info] of Object.entries(emap)) {{
-      if (!info || info.role === "reference" || !info.ok || !info.max_rel_err) continue;
+      if (!info || info.role === "reference") continue;
+      if (!info.ok || !info.max_rel_err) {{
+        rows.push(`<tr><td><code>${{cid}}</code></td><td><code>${{eng}}</code></td><td class="loss">ERROR</td><td>—</td><td>—</td></tr>`);
+        continue;
+      }}
       const gate = info.passed === true ? '<span class="pill win">PASS</span>' : info.passed === null ? '<span class="pill c2">Class 2 err</span>' : '<span class="pill loss">FAIL</span>';
       rows.push(`<tr><td><code>${{cid}}</code></td><td><code>${{eng}}</code></td><td>${{gate}}</td><td class="num">${{info.max_rel_err.sum.toExponential(2)}}</td><td class="num">${{info.max_rel_err.mean.toExponential(2)}}</td></tr>`);
     }}
@@ -1452,15 +1310,17 @@ init();
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--baseline-summary", type=Path, default=None)
+    parser.add_argument("--baseline-summary", type=Path, help="Compare with a previous summary.json")
     args = parser.parse_args()
     out = args.out.resolve()
+    # Read the baseline before writing any output. It may be the previous
+    # summary in the same directory.
+    baseline_summary = None
+    if args.baseline_summary:
+        if not args.baseline_summary.is_file():
+            parser.error(f"Cannot find baseline summary {args.baseline_summary}")
+        baseline_summary = json.loads(args.baseline_summary.read_text(encoding="utf-8"))
     summary = analyze(out)
-    baseline_summary = (
-        json.loads(args.baseline_summary.resolve().read_text())
-        if args.baseline_summary and args.baseline_summary.is_file()
-        else None
-    )
     generate_report_md(summary, out, baseline_summary=baseline_summary)
     generate_dashboard_html(summary, out)
     print(f"[analyze] Wrote summary.json, summary.csv, REPORT.md, dashboard.html to {out}", flush=True)
