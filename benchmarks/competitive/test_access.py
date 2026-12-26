@@ -5,11 +5,41 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 
 from access import BudgetExceeded, check_limit, measured_call, read_reply, serve
 from evidence import access_issue
-from worker import loopback_source
+from worker import loopback_source, skarve_api
+
+
+class Imports(unittest.TestCase):
+    def test_records_without_extra_packages(self):
+        config=dict(boundary="cold", bands=1, fields=["sum"], zones="zones",
+                    raster="input", cpus=4, engine="skarve")
+
+        class Fake:
+            @staticmethod
+            def zonal_stats(zones,raster,fields,*,output,include,threads):
+                if output!="records" or include!=["zone_id"]:
+                    raise ValueError("Wrong result schema")
+                return [{"zone_id":"a","sum":7.5}]
+
+        with patch.dict(sys.modules,{"skarve":Fake,"pandas":None,"numpy":None}):
+            for name in ("skarve","skarve-skv"):
+                self.assertEqual(skarve_api(dict(config,engine=name))(),(["a"],[[7.5]],[]))
+            for name in ("skarve-preload","skarve-preload-skv"):
+                self.assertRaises(ImportError,skarve_api,dict(config,engine=name))
+            self.assertRaises(ImportError,skarve_api,dict(config,boundary="default"))
+
+    def test_require_the_planned_state(self):
+        meta = dict(engines=["skarve","skarve-preload"],boundary="cold")
+        for use in (False,True):
+            row = dict(engine=meta["engines"][int(use)],pandas_loaded=use,setup_rss_mib=30)
+            self.assertIsNone(access_issue(meta,row))
+            self.assertTrue(access_issue(meta,dict(row,pandas_loaded=not use)))
+            self.assertTrue(access_issue(meta,dict(row,setup_rss_mib=None)))
+            self.assertTrue(access_issue(meta,dict(engine=row["engine"])))
 
 
 class Limits(unittest.TestCase):

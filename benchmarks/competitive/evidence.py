@@ -13,7 +13,7 @@ from statistics import median
 
 from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
-from run import ALL, CARVE, EXACT_DEV, EXACT_LOCAL, sha
+from run import ALL, CARVE, EXACT_DEV, EXACT_LOCAL, PRELOAD, sha
 from sampling import METHODS as APPROX
 from operators import CACHED
 from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
@@ -82,6 +82,12 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
+    if set(meta.get("engines",())).intersection(PRELOAD):
+        if row.get("engine","").startswith("skarve"):
+            if row.get("pandas_loaded") is not (row["engine"] in PRELOAD):
+                return "Unexpected pandas import state"
+            if not finite_number(row.get("setup_rss_mib")) or row["setup_rss_mib"] <= 0:
+                return "Missing RSS after imports"
     if row.get("engine")=="sabre":
         if (row.get("service_requests") != CASES[row["workload"]]["count"]
                 or not all(finite_number(row.get(key)) and row[key]>0 for key in
@@ -127,7 +133,7 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
                     semantics="Planar fractional" if batch is not None else definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
+                    index=engine in ("skarve-skv","skarve-carve-skv","skarve-preload-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
                     or engine.startswith("postgis-") or engine in REPACKED,
                     raster=spec["raster"])
     valid, problems, counts = {}, [], Counter()
@@ -196,6 +202,10 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
         return reducer(values) if all(finite_number(x) and x >= 0 for x in values) else None
 
     answers = [r["check"] for r in valid.values()]
+    if all("pandas_loaded" in r for r in valid.values()):
+        summary.update(setup_rss_mib=metric("setup_rss_mib",max),
+                       pandas_loaded=any(r["pandas_loaded"] for r in valid.values()),
+                       numpy_loaded=any(r["numpy_loaded"] for r in valid.values()))
     summary["max_mismatches"] = max(c["mismatches"] for c in answers)
     if summary["max_mismatches"] and not problems:
         must(not summary["eligible"], "A mismatching estimate cannot be ranked")
@@ -366,6 +376,8 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta, *, raster=No
         cost_scope = "database load and index, excludes server startup" if key.startswith("postgis-") else scope
         if "skarve-carve" in group:
             others.append("skarve-carve")
+        if key == "skarve-preload-skv":
+            others.append("skarve-preload")
         if key == "skarve-rsi":
             cost_scope = "source-bound summaries, original raster required, open and registration per call"
         if key == "numpy-integral":
@@ -402,6 +414,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}
     if "skarve-carve-skv" in meta["engines"]:
         builds["skarve-carve-skv"] = builds["skarve-skv"]
+    if "skarve-preload-skv" in meta["engines"]:
+        builds["skarve-preload-skv"] = builds["skarve-skv"]
     if rsi:
         builds["skarve-rsi"] = verified_builds(rsi,meta,"rsi")
     builds.update(database_builds(database,meta))
@@ -424,7 +438,7 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                 continue
             group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
             summaries.extend(r for r,_ in group.values())
-            targets = [k for k in (*PLAN["targets"],*CARVE,"skarve-cog") if k in group]
+            targets = [k for k in (*PLAN["targets"],*CARVE,*PRELOAD,"skarve-cog") if k in group]
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)
@@ -432,6 +446,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                     rivals.append("skarve")
                 if target in ("skarve-rsi","skarve-carve-skv") and "skarve-carve" in group:
                     rivals.append("skarve-carve")
+                if target=="skarve-preload-skv":
+                    rivals.extend(r for r in ("skarve-skv","skarve-preload") if r in group)
                 for rival in rivals:
                     item = contrast(group[target], group[rival], stage)
                     contrasts.append(item)

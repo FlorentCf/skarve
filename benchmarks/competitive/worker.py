@@ -75,9 +75,10 @@ def loopback_source(config):
 def skarve_api(config):
     import skarve
     from contextlib import ExitStack
-    import pandas  # noqa: F401   public default tables
 
     boundary = config["boundary"]
+    if boundary == "default" or config["engine"].startswith("skarve-preload"):
+        import pandas  # noqa: F401   default table or explicit import control
     n, fields = config["bands"], config["fields"]
     keys = [f"band_{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
     path, zones = config["raster"], config["zones"]
@@ -165,7 +166,9 @@ def exact_api(config):
 
 def gdal_api(config):
     from osgeo import gdal
-    import numpy as np
+    by_row = config["engine"].endswith("-rows")
+    if not by_row:
+        import numpy as np
     gdal.UseExceptions()
     fields, n = config["fields"], config["bands"]
     keys = [f"{s}_band_{i+1}" if n > 1 else s for i in range(n) for s in fields]
@@ -188,6 +191,16 @@ def gdal_api(config):
         with gdal.Run("raster", "zonal-stats", input=path, zones=vector, **kwargs) as algo:
             output = algo.Output()  # The layer borrows the dataset.
             layer = output.GetLayer(0)
+            if by_row:
+                # Avoid Arrow stream setup for very short tables. Keep the
+                # same ID and numeric columns, including missing values.
+                ids, columns = [], [[] for _ in keys]
+                for feature in layer:
+                    ids.append(str(feature["zone_id"]))
+                    for column, key in zip(columns,keys):
+                        column.append(feature[key])
+                del layer, output
+                return ids, columns
             stream = layer.GetArrowStreamAsNumPy(options=["INCLUDE_FID=NO", "INCLUDE_GEOMETRY=NO"])
             ids, columns = [], [[] for _ in keys]
             for batch in stream:
@@ -392,7 +405,10 @@ def main():
         try:
             if run is None:
                 run = setup(config)
+                setup_rss_mib = peak_mib()
             answer = once(run)
+            answer.update(setup_rss_mib=setup_rss_mib, pandas_loaded="pandas" in sys.modules,
+                          numpy_loaded="numpy" in sys.modules)
             answer["open_inputs_after"] = kept_open(config)
             reply = json.dumps(answer, separators=(",", ":"), allow_nan=False)
         except Exception as error:

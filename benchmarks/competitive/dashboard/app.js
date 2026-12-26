@@ -37,6 +37,8 @@
     "gdal-feature":"GDAL · feature", "gdal-raster":"GDAL · raster", "terrio":"Terrio",
     "cogzilla":"Cogzilla", "exactextractr":"exactextractr", "terra":"terra",
     "skarve":"Skarve direct", "skarve-skv":"Skarve SKV", "skarve-rsi":"Skarve RSI",
+    "skarve-preload":"Skarve direct · pandas loaded", "skarve-preload-skv":"Skarve SKV · pandas loaded",
+    "gdal-feature-rows":"GDAL · feature · OGR rows", "gdal-raster-rows":"GDAL · raster · OGR rows",
     "cpp-feature":"C++ exactextract · feature", "cpp-raster":"C++ exactextract · raster",
     "cpp-parallel":"C++ exactextract · parallel", "cpp-parallel-small":"C++ exactextract · parallel, 1M",
     "prefix-map":"Row prefixes · mapped", "prefix-direct":"Row prefixes · direct",
@@ -352,6 +354,9 @@
       add("CPU time",ms(c.cpu_ms));
       add("P95 wall time",ms(c.p95_ms));
       add("Peak RSS",c.rss_mib==null ? null : number(c.rss_mib)+" MiB");
+      if(c.setup_rss_mib!=null) add("Peak at setup",number(c.setup_rss_mib)+" MiB");
+      if(c.pandas_loaded!=null) add("pandas loaded",c.pandas_loaded?"Yes":"No");
+      if(c.numpy_loaded!=null) add("NumPy loaded",c.numpy_loaded?"Yes":"No");
       add("Server RSS",c.server_rss_mib==null?null:number(c.server_rss_mib)+" MiB");
       add("Server CPU",ms(c.server_cpu_ms));
       add("Command time",ms(c.command_ms));

@@ -33,6 +33,8 @@ DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
 COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
 CARVE = ("skarve-carve","skarve-carve-skv","skarve-rsi")
+PRELOAD = ("skarve-preload","skarve-preload-skv")
+OGR_ROWS = ("gdal-feature-rows","gdal-raster-rows")
 PLANAR = ("geos-grid","duck-spatial")
 PREFIX = ("prefix-direct","prefix-map")
 
@@ -72,7 +74,7 @@ def config(args, engine, name, cpus, boundary):
     if engine in REPACKED:
         path = args.cog / str(cpus) / job["raster"]
         engine = engine.removesuffix("-cog")
-    if engine in ("skarve-skv","skarve-carve-skv"):
+    if engine in ("skarve-skv","skarve-carve-skv","skarve-preload-skv"):
         # A two-CPU scaling study may explicitly reuse the four-CPU build.
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
     elif engine == "numpy-integral":
@@ -364,9 +366,12 @@ def main():
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
-                                *CARVE, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
+                                *CARVE, *PRELOAD, *OGR_ROWS, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
                                 "sabre", "geotrellis-fractional","eider",*REPACKED)):
         parser.error("Unknown engine")
+    if set(args.engines).intersection((*PRELOAD,*OGR_ROWS)):
+        if args.boundary not in ("warm-files","constrained","cold") or args.stage not in ("diagnostic","secondary"):
+            parser.error("Import controls require a supplemental file, startup or RSS trial")
     if set(args.engines).intersection(("eider",*REPACKED)):
         if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","hex","drive","boxes","admin"}:
             parser.error("Repacking study requires original file-to-table single-band sums")
@@ -452,7 +457,7 @@ def main():
     pairs = dict(primary=PRIMARY["repetitions"], confirmation=PRIMARY["extra_pairs"],
                  secondary=REG["secondary"]["repetitions"], diagnostic=0)[args.stage]
     indexes = {}
-    if set(args.engines).intersection(("skarve-skv","skarve-carve-skv")):
+    if set(args.engines).intersection(("skarve-skv","skarve-carve-skv","skarve-preload-skv")):
         for case in args.cases:
             for n in args.cpus:
                 index = Path(config(args, "skarve-skv", case, n, args.boundary)["raster"])
