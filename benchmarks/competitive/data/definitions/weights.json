@@ -1,0 +1,143 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "program_sha256": "fce6c5c6cb6da97d984c272fa9297fdeef594042bb02064bffb04254bc00ae3b",
+  "cases": [
+    {
+      "crs": "EPSG:4326",
+      "x": 4,
+      "y": 60,
+      "size": 10,
+      "weights": {
+        "planar": 0.3,
+        "ellipsoid": 0.31773320118979514
+      },
+      "observed": {
+        "skarve": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "skarve-skv": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "exact-feature": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "exact-raster": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "gdal-feature": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "gdal-raster": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "exactextractr": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "terra": {
+          "sum": 0.31773320118979514,
+          "rule": "ellipsoid"
+        },
+        "terrio": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "cogzilla": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "terra-grid": {
+          "sum": 0.3,
+          "rule": "planar"
+        },
+        "terra-latest": {
+          "sum": 0.31773320118979514,
+          "rule": "ellipsoid"
+        },
+        "terra-latest-grid": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "controlledburn": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        }
+      }
+    },
+    {
+      "crs": "EPSG:3857",
+      "x": 400000,
+      "y": 8000000,
+      "size": 1000000,
+      "weights": {
+        "planar": 0.3,
+        "ellipsoid": 0.31236283058381104
+      },
+      "observed": {
+        "skarve": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "skarve-skv": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "exact-feature": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "exact-raster": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "gdal-feature": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "gdal-raster": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "exactextractr": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "terra": {
+          "sum": 0.31236283058381303,
+          "rule": "ellipsoid"
+        },
+        "terrio": {
+          "sum": 0.29999999999999993,
+          "rule": "planar"
+        },
+        "cogzilla": {
+          "sum": 0.30000000000000004,
+          "rule": "planar"
+        },
+        "terra-grid": {
+          "sum": 0.3,
+          "rule": "planar"
+        },
+        "terra-latest": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "terra-latest-grid": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        },
+        "controlledburn": {
+          "sum": 0.30000001192092896,
+          "rule": "planar"
+        }
+      }
+    }
+  ]
+}

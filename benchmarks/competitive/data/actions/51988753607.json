@@ -1,0 +1,239 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51988753607",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "724a4852c72149b7e852af20fe1c9ce6773bff33",
+  "created_at": "2026-12-26T18:18:56Z",
+  "updated_at": "2026-12-26T19:22:29Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51988753607,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "skarve-sota-benchmark-results-0",
+      "digest": "sha256:17c245e5a87e3c4a9f789b828c30bc2385845592f1e5502ead0f34e84aff2ef4",
+      "size_in_bytes": 555607,
+      "expires_at": "2027-01-02T19:22:22Z",
+      "id": 17931360214
+    },
+    {
+      "name": "skarve-sota-benchmark-results-2",
+      "digest": "sha256:ee1c4ce23537436b9617cb98115d22c0bf139c20b2652517219297a705eb2e41",
+      "size_in_bytes": 389478,
+      "expires_at": "2027-01-02T19:12:07Z",
+      "id": 17930765910
+    },
+    {
+      "name": "skarve-sota-benchmark-results-3",
+      "digest": "sha256:fc366d3408c2d310a43fd58d7c10da3dd19fc140f4876167a96577f74bd71138",
+      "size_in_bytes": 1028461,
+      "expires_at": "2027-01-02T19:10:03Z",
+      "id": 17929563077
+    },
+    {
+      "name": "skarve-sota-benchmark-results-1",
+      "digest": "sha256:77b8fe537c7d6669b32fac59e717789b7b39a9cc2e2cb3c656437676ab2eab8f",
+      "size_in_bytes": 442880,
+      "expires_at": "2027-01-02T18:50:51Z",
+      "id": 17929346848
+    }
+  ],
+  "jobs": [
+    {
+      "id": 160741840948,
+      "name": "sota-ubuntu-x64 (1)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:19:01Z",
+      "completed_at": "2026-12-26T18:50:56Z",
+      "notices": [
+        {
+          "title": "Paired workload · catD_dem_repeated_25",
+          "message": "Each row gives paired calls, median compute and process ms, peak MiB, CPU ms, then compute ratio to direct Skarve [pointwise 95% sign interval]. Ratios below one favor the row. No ratio across CPU or inclusion classes.\nexactextract-feature 13/13 537.445 689.954 199.57 537.425 4.097 [4.0762, 4.1105]\ngdal-zonal-default 13/13 297.61 413.754 189.51 297.92\ngdal-zonal-frac-feature 13/13 498.477 615.338 202.86 498.767 3.7986 [3.766, 3.8086]\nrasterio-mask 13/13 337.598 485.612 200.39 337.578\nskarve-native 13/13 131.414 185.971 65.03 131.408\nskarve-skv 13/13 82.7515 136.731 48.79 82.5897 0.62949 [0.62568, 0.6321]\nskarve-skv-nosum 13/13 185.143 240.145 49.5 185.142 1.4092 [1.4071, 1.4154]"
+        },
+        {
+          "title": "Index preparation",
+          "message": "worldcover_10m_cog compile_wall_ms=8639.399 compile_cpu_ms=8635.302 verify_wall_ms=3587.454 peak_rss_mib=113.64 original_bytes=54556617 skv_bytes=64792926 storage_ratio=1.1876\ncopernicus_dem_30m_utm compile_wall_ms=2451.193 compile_cpu_ms=2445.912 verify_wall_ms=605.213 peak_rss_mib=82.61 original_bytes=95839445 skv_bytes=99263407 storage_ratio=1.0357\nworldpop_bel_100m compile_wall_ms=278.745 compile_cpu_ms=278.037 verify_wall_ms=36.923 peak_rss_mib=85.62 original_bytes=9761942 skv_bytes=9623677 storage_ratio=0.9858\nworldpop_bel_20band_band compile_wall_ms=5005.798 compile_cpu_ms=4983.587 verify_wall_ms=706.509 peak_rss_mib=87.56 original_bytes=195322341 skv_bytes=192126066 storage_ratio=0.9836\nworldpop_bel_20band_rowgroup compile_wall_ms=6619.655 compile_cpu_ms=6607.625 verify_wall_ms=1143.006 peak_rss_mib=128.57 original_bytes=195322341 skv_bytes=178489480 storage_ratio=0.9138"
+        },
+        {
+          "title": "Runner and dependencies",
+          "message": "0d5a4f5fad666730b296c27f612582a77b472988 · Intel(R) Xeon(R) 6975P-C · [0, 1, 2, 3] · rustc 1.98.1 (48a229cea 2026-09-01) · linked GDAL 3.8.4 · competitors {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}"
+        },
+        {
+          "title": "Agreement · worldpop_20band_rowgroup",
+          "message": "skarve-native pass\nskarve-skv-rowgroup pass largest absolute error 0"
+        },
+        {
+          "title": "Agreement · worldpop_20band_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 9.5682e-08\nexactextract-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-feature pass largest absolute error 9.5682e-08\ngdal-zonal-frac-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-mt pass largest absolute error 9.5682e-08\ngdal-zonal-default discrete largest absolute error 1.451\nrasterstats-center discrete largest absolute error 1.451\nrasterio-mask discrete largest absolute error 1.451\nterra-exact pass largest absolute error 3.1088e-06"
+        },
+        {
+          "title": "Agreement · worldpop_100m_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 2.8303e-06\nexactextract-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-feature pass largest absolute error 2.8303e-06\ngdal-zonal-frac-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-mt pass largest absolute error 2.8303e-06\ngdal-zonal-default discrete largest absolute error 20.469\nrasterstats-center discrete largest absolute error 20.479\nrasterio-mask discrete largest absolute error 20.469\nterra-exact pass largest absolute error 7.4235e-06"
+        },
+        {
+          "title": "Agreement · copernicus_dem_admin_batch",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 0.00083324\nexactextract-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-feature pass largest absolute error 0.00083324\ngdal-zonal-frac-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-mt pass largest absolute error 0.00083324\ngdal-zonal-default discrete largest absolute error 7947.7\nrasterstats-center discrete largest absolute error 7949.2\nrasterio-mask discrete largest absolute error 7947.7"
+        },
+        {
+          "title": "Agreement · copernicus_dem_medium12km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 3.7797e-05\nexactextract-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-feature pass largest absolute error 3.7797e-05\ngdal-zonal-frac-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-mt pass largest absolute error 3.7797e-05\ngdal-zonal-default discrete largest absolute error 1376.7\nrasterstats-center discrete largest absolute error 1378.3\nrasterio-mask discrete largest absolute error 1376.7\nterra-exact pass largest absolute error 0.00027429"
+        },
+        {
+          "title": "Agreement · worldcover_10m_scale10km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 8.0049e-05\nexactextract-raster pass largest absolute error 7.7248e-05\ngdal-zonal-frac-feature pass largest absolute error 8.1599e-05\ngdal-zonal-frac-raster pass largest absolute error 8.2016e-05\ngdal-zonal-frac-mt pass largest absolute error 8.1599e-05\ngdal-zonal-default discrete largest absolute error 661.94\nrasterstats-center discrete largest absolute error 661.94\nrasterio-mask discrete largest absolute error 661.94\nterra-exact excluded Timed out after 300s"
+        },
+        {
+          "title": "Agreement · synthetic",
+          "message": "skarve-native pass largest absolute error 0 · rank discrepancies 0\nskarve-skv pass largest absolute error 0 · rank discrepancies 0\nskarve-skv-nosum pass largest absolute error 0 · rank discrepancies 0\nexactextract-feature pass largest absolute error 0.12875 · rank discrepancies 49\nexactextract-raster pass largest absolute error 0.12875 · rank discrepancies 49\ngdal-zonal-frac-feature excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\ngdal-zonal-frac-raster excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nterra-exact pass largest absolute error 0.54215\ngdal-zonal-default discrete largest absolute error 2.4403e+06\nrasterstats-center discrete largest absolute error 2.4403e+06\nrasterio-mask discrete largest absolute error 2.4403e+06"
+        }
+      ]
+    },
+    {
+      "id": 160741841237,
+      "name": "sota-ubuntu-x64 (3)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:19:00Z",
+      "completed_at": "2026-12-26T19:10:06Z",
+      "notices": [
+        {
+          "title": "Paired workload · catAB_dem_single_small",
+          "message": "Each row gives paired calls, median compute and process ms, peak MiB, CPU ms, then compute ratio to direct Skarve [pointwise 95% sign interval]. Ratios below one favor the row. No ratio across CPU or inclusion classes.\nexactextract-feature 13/13 25.5273 210.567 81.94 25.5189 7.4767 [7.3318, 7.6694]\ngdal-zonal-default 13/13 23.2705 159.859 78.74 23.485\ngdal-zonal-frac-feature 13/13 23.4798 159.694 79.4 23.7064 6.8543 [6.7156, 7.1052]\nrasterio-mask 13/13 25.295 205.475 79.08 25.2966\nrasterstats-center 13/13 17.4374 260.352 88.56 17.4386\nskarve-native 13/13 3.4536 71.4594 48.12 3.4527\nskarve-skv 13/13 2.3625 70.684 47.36 2.3616 0.68082 [0.6678, 0.72331]\nskarve-skv-nosum 13/13 2.424 70.2501 47.27 2.423 0.7003 [0.69066, 0.72219]\nterra-exact 13/13 455.538 2811.2 198.47 456 132.13 [129.8, 136.59]"
+        },
+        {
+          "title": "Index preparation",
+          "message": "worldcover_10m_cog compile_wall_ms=11581.131 compile_cpu_ms=11350.013 verify_wall_ms=4744.954 peak_rss_mib=113.67 original_bytes=54556617 skv_bytes=64792926 storage_ratio=1.1876\ncopernicus_dem_30m_utm compile_wall_ms=3659.577 compile_cpu_ms=3180.044 verify_wall_ms=789.614 peak_rss_mib=82.7 original_bytes=95839445 skv_bytes=99263407 storage_ratio=1.0357\nworldpop_bel_100m compile_wall_ms=394.803 compile_cpu_ms=349.069 verify_wall_ms=47.292 peak_rss_mib=85.72 original_bytes=9761942 skv_bytes=9623677 storage_ratio=0.9858\nworldpop_bel_20band_band compile_wall_ms=7339.138 compile_cpu_ms=6415.039 verify_wall_ms=903.863 peak_rss_mib=87.68 original_bytes=195322341 skv_bytes=192126066 storage_ratio=0.9836\nworldpop_bel_20band_rowgroup compile_wall_ms=9181.36 compile_cpu_ms=8322.939 verify_wall_ms=1436.256 peak_rss_mib=128.4 original_bytes=195322341 skv_bytes=178489480 storage_ratio=0.9138"
+        },
+        {
+          "title": "Runner and dependencies",
+          "message": "0d5a4f5fad666730b296c27f612582a77b472988 · INTEL(R) XEON(R) PLATINUM 8573C · [0, 1, 2, 3] · rustc 1.98.1 (48a229cea 2026-09-01) · linked GDAL 3.8.4 · competitors {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}"
+        },
+        {
+          "title": "Agreement · worldpop_20band_rowgroup",
+          "message": "skarve-native pass\nskarve-skv-rowgroup pass largest absolute error 0"
+        },
+        {
+          "title": "Agreement · worldpop_20band_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 9.5682e-08\nexactextract-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-feature pass largest absolute error 9.5682e-08\ngdal-zonal-frac-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-mt pass largest absolute error 9.5682e-08\ngdal-zonal-default discrete largest absolute error 1.451\nrasterstats-center discrete largest absolute error 1.451\nrasterio-mask discrete largest absolute error 1.451\nterra-exact pass largest absolute error 3.1088e-06"
+        },
+        {
+          "title": "Agreement · worldpop_100m_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 2.8303e-06\nexactextract-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-feature pass largest absolute error 2.8303e-06\ngdal-zonal-frac-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-mt pass largest absolute error 2.8303e-06\ngdal-zonal-default discrete largest absolute error 20.469\nrasterstats-center discrete largest absolute error 20.479\nrasterio-mask discrete largest absolute error 20.469\nterra-exact pass largest absolute error 7.4235e-06"
+        },
+        {
+          "title": "Agreement · copernicus_dem_admin_batch",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 0.00083324\nexactextract-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-feature pass largest absolute error 0.00083324\ngdal-zonal-frac-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-mt pass largest absolute error 0.00083324\ngdal-zonal-default discrete largest absolute error 7947.7\nrasterstats-center discrete largest absolute error 7949.2\nrasterio-mask discrete largest absolute error 7947.7"
+        },
+        {
+          "title": "Agreement · copernicus_dem_medium12km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 3.7797e-05\nexactextract-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-feature pass largest absolute error 3.7797e-05\ngdal-zonal-frac-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-mt pass largest absolute error 3.7797e-05\ngdal-zonal-default discrete largest absolute error 1376.7\nrasterstats-center discrete largest absolute error 1378.3\nrasterio-mask discrete largest absolute error 1376.7\nterra-exact pass largest absolute error 0.00027429"
+        },
+        {
+          "title": "Agreement · worldcover_10m_scale10km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 8.0049e-05\nexactextract-raster pass largest absolute error 7.7248e-05\ngdal-zonal-frac-feature pass largest absolute error 8.1599e-05\ngdal-zonal-frac-raster pass largest absolute error 8.2016e-05\ngdal-zonal-frac-mt pass largest absolute error 8.1599e-05\ngdal-zonal-default discrete largest absolute error 661.94\nrasterstats-center discrete largest absolute error 661.94\nrasterio-mask discrete largest absolute error 661.94\nterra-exact excluded Timed out after 300s"
+        },
+        {
+          "title": "Agreement · synthetic",
+          "message": "skarve-native pass largest absolute error 0 · rank discrepancies 0\nskarve-skv pass largest absolute error 0 · rank discrepancies 0\nskarve-skv-nosum pass largest absolute error 0 · rank discrepancies 0\nexactextract-feature pass largest absolute error 0.12875 · rank discrepancies 49\nexactextract-raster pass largest absolute error 0.12875 · rank discrepancies 49\ngdal-zonal-frac-feature excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\ngdal-zonal-frac-raster excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nterra-exact pass largest absolute error 0.54215\ngdal-zonal-default discrete largest absolute error 2.4403e+06\nrasterstats-center discrete largest absolute error 2.4403e+06\nrasterio-mask discrete largest absolute error 2.4403e+06"
+        }
+      ]
+    },
+    {
+      "id": 160741841279,
+      "name": "sota-ubuntu-x64 (0)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:19:01Z",
+      "completed_at": "2026-12-26T19:22:29Z",
+      "notices": [
+        {
+          "title": "Paired workload · catAB_dem_single_large_cold_os",
+          "message": "Each row gives paired calls, median compute and process ms, peak MiB, CPU ms, then compute ratio to direct Skarve [pointwise 95% sign interval]. Ratios below one favor the row. No ratio across CPU or inclusion classes.\nexactextract-feature 13/13 410.642 1190.61 188.62 261.065 3.9965 [3.1504, 6.4913]\ngdal-zonal-default 13/13 391.447 890.732 190.17 172.525\ngdal-zonal-frac-feature 13/13 437.78 1020.71 206.3 252.622 3.9229 [3.402, 5.2603]\nskarve-native 13/13 94.8722 381.398 63.93 59.8921\nskarve-skv 13/13 76.0257 299.1 47.22 17.742 0.68709 [0.54778, 0.99667]"
+        },
+        {
+          "title": "Index preparation",
+          "message": "worldcover_10m_cog compile_wall_ms=10433.848 compile_cpu_ms=10076.443 verify_wall_ms=4736.286 peak_rss_mib=113.53 original_bytes=54556617 skv_bytes=64792926 storage_ratio=1.1876\ncopernicus_dem_30m_utm compile_wall_ms=3403.294 compile_cpu_ms=2835.179 verify_wall_ms=747.904 peak_rss_mib=82.31 original_bytes=95839445 skv_bytes=99263407 storage_ratio=1.0357\nworldpop_bel_100m compile_wall_ms=354.895 compile_cpu_ms=307.83 verify_wall_ms=42.382 peak_rss_mib=85.46 original_bytes=9761942 skv_bytes=9623677 storage_ratio=0.9858\nworldpop_bel_20band_band compile_wall_ms=6418.935 compile_cpu_ms=5496.092 verify_wall_ms=829.914 peak_rss_mib=87.48 original_bytes=195322341 skv_bytes=192126066 storage_ratio=0.9836\nworldpop_bel_20band_rowgroup compile_wall_ms=7880.654 compile_cpu_ms=7034.469 verify_wall_ms=1221.594 peak_rss_mib=128.73 original_bytes=195322341 skv_bytes=178489480 storage_ratio=0.9138"
+        },
+        {
+          "title": "Runner and dependencies",
+          "message": "0d5a4f5fad666730b296c27f612582a77b472988 · AMD EPYC 9V74 80-Core Processor · [0, 1, 2, 3] · rustc 1.98.1 (48a229cea 2026-09-01) · linked GDAL 3.8.4 · competitors {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}"
+        },
+        {
+          "title": "Agreement · worldpop_20band_rowgroup",
+          "message": "skarve-native pass\nskarve-skv-rowgroup pass largest absolute error 0"
+        },
+        {
+          "title": "Agreement · worldpop_20band_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 9.5682e-08\nexactextract-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-feature pass largest absolute error 9.5682e-08\ngdal-zonal-frac-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-mt pass largest absolute error 9.5682e-08\ngdal-zonal-default discrete largest absolute error 1.451\nrasterstats-center discrete largest absolute error 1.451\nrasterio-mask discrete largest absolute error 1.451\nterra-exact pass largest absolute error 3.1088e-06"
+        },
+        {
+          "title": "Agreement · worldpop_100m_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 2.8303e-06\nexactextract-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-feature pass largest absolute error 2.8303e-06\ngdal-zonal-frac-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-mt pass largest absolute error 2.8303e-06\ngdal-zonal-default discrete largest absolute error 20.469\nrasterstats-center discrete largest absolute error 20.479\nrasterio-mask discrete largest absolute error 20.469\nterra-exact pass largest absolute error 7.4235e-06"
+        },
+        {
+          "title": "Agreement · copernicus_dem_admin_batch",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 0.00083324\nexactextract-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-feature pass largest absolute error 0.00083324\ngdal-zonal-frac-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-mt pass largest absolute error 0.00083324\ngdal-zonal-default discrete largest absolute error 7947.7\nrasterstats-center discrete largest absolute error 7949.2\nrasterio-mask discrete largest absolute error 7947.7"
+        },
+        {
+          "title": "Agreement · copernicus_dem_medium12km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 3.7797e-05\nexactextract-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-feature pass largest absolute error 3.7797e-05\ngdal-zonal-frac-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-mt pass largest absolute error 3.7797e-05\ngdal-zonal-default discrete largest absolute error 1376.7\nrasterstats-center discrete largest absolute error 1378.3\nrasterio-mask discrete largest absolute error 1376.7\nterra-exact pass largest absolute error 0.00027429"
+        },
+        {
+          "title": "Agreement · worldcover_10m_scale10km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 8.0049e-05\nexactextract-raster pass largest absolute error 7.7248e-05\ngdal-zonal-frac-feature pass largest absolute error 8.1599e-05\ngdal-zonal-frac-raster pass largest absolute error 8.2016e-05\ngdal-zonal-frac-mt pass largest absolute error 8.1599e-05\ngdal-zonal-default discrete largest absolute error 661.94\nrasterstats-center discrete largest absolute error 661.94\nrasterio-mask discrete largest absolute error 661.94\nterra-exact excluded Timed out after 300s"
+        },
+        {
+          "title": "Agreement · synthetic",
+          "message": "skarve-native pass largest absolute error 0 · rank discrepancies 0\nskarve-skv pass largest absolute error 0 · rank discrepancies 0\nskarve-skv-nosum pass largest absolute error 0 · rank discrepancies 0\nexactextract-feature pass largest absolute error 0.12875 · rank discrepancies 49\nexactextract-raster pass largest absolute error 0.12875 · rank discrepancies 49\ngdal-zonal-frac-feature excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\ngdal-zonal-frac-raster excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nterra-exact pass largest absolute error 0.54215\ngdal-zonal-default discrete largest absolute error 2.4403e+06\nrasterstats-center discrete largest absolute error 2.4403e+06\nrasterio-mask discrete largest absolute error 2.4403e+06"
+        }
+      ]
+    },
+    {
+      "id": 160741841330,
+      "name": "sota-ubuntu-x64 (2)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:19:00Z",
+      "completed_at": "2026-12-26T19:12:10Z",
+      "notices": [
+        {
+          "title": "Paired workload · catAB_dem_single_medium",
+          "message": "Each row gives paired calls, median compute and process ms, peak MiB, CPU ms, then compute ratio to direct Skarve [pointwise 95% sign interval]. Ratios below one favor the row. No ratio across CPU or inclusion classes.\nexactextract-feature 13/13 39.6268 166.153 95.98 39.627 4.3557 [4.2286, 4.4722]\ngdal-zonal-default 13/13 30.5875 125.284 91.89 30.7865\ngdal-zonal-frac-feature 13/13 37.4534 133.934 94.58 37.6403 4.1221 [4.0774, 4.2383]\nrasterio-mask 13/13 33.403 155.697 98.78 33.27\nrasterstats-center 13/13 27.6368 189.739 99.61 27.6368\nskarve-native 13/13 9.0074 58.4192 51.4 9.0074\nskarve-skv 13/13 4.4509 53.514 47.39 4.45 0.48458 [0.48022, 0.50405]\nskarve-skv-nosum 13/13 8.2468 58.5597 47.72 8.2387 0.89598 [0.89, 0.92848]\nterra-exact 13/13 12042 13491.4 1592.46 11981 1341.6 [1301.1, 1354.1]"
+        },
+        {
+          "title": "Index preparation",
+          "message": "worldcover_10m_cog compile_wall_ms=8106.158 compile_cpu_ms=7891.391 verify_wall_ms=4207.148 peak_rss_mib=113.72 original_bytes=54556617 skv_bytes=64792926 storage_ratio=1.1876\ncopernicus_dem_30m_utm compile_wall_ms=2684.386 compile_cpu_ms=2302.303 verify_wall_ms=615.135 peak_rss_mib=82.79 original_bytes=95839445 skv_bytes=99263407 storage_ratio=1.0357\nworldpop_bel_100m compile_wall_ms=268.451 compile_cpu_ms=228.993 verify_wall_ms=30.229 peak_rss_mib=85.79 original_bytes=9761942 skv_bytes=9623677 storage_ratio=0.9858\nworldpop_bel_20band_band compile_wall_ms=5589.717 compile_cpu_ms=4163.189 verify_wall_ms=630.095 peak_rss_mib=87.82 original_bytes=195322341 skv_bytes=192126066 storage_ratio=0.9836\nworldpop_bel_20band_rowgroup compile_wall_ms=6267.512 compile_cpu_ms=5429.907 verify_wall_ms=961.122 peak_rss_mib=128.8 original_bytes=195322341 skv_bytes=178489480 storage_ratio=0.9138"
+        },
+        {
+          "title": "Runner and dependencies",
+          "message": "0d5a4f5fad666730b296c27f612582a77b472988 · AMD EPYC 9V45 96-Core Processor · [0, 1, 2, 3] · rustc 1.98.1 (48a229cea 2026-09-01) · linked GDAL 3.8.4 · competitors {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}"
+        },
+        {
+          "title": "Agreement · worldpop_20band_rowgroup",
+          "message": "skarve-native pass\nskarve-skv-rowgroup pass largest absolute error 0"
+        },
+        {
+          "title": "Agreement · worldpop_20band_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 9.5682e-08\nexactextract-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-feature pass largest absolute error 9.5682e-08\ngdal-zonal-frac-raster pass largest absolute error 9.5682e-08\ngdal-zonal-frac-mt pass largest absolute error 9.5682e-08\ngdal-zonal-default discrete largest absolute error 1.451\nrasterstats-center discrete largest absolute error 1.451\nrasterio-mask discrete largest absolute error 1.451\nterra-exact pass largest absolute error 3.1088e-06"
+        },
+        {
+          "title": "Agreement · worldpop_100m_medium15km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 2.8303e-06\nexactextract-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-feature pass largest absolute error 2.8303e-06\ngdal-zonal-frac-raster pass largest absolute error 2.8303e-06\ngdal-zonal-frac-mt pass largest absolute error 2.8303e-06\ngdal-zonal-default discrete largest absolute error 20.469\nrasterstats-center discrete largest absolute error 20.479\nrasterio-mask discrete largest absolute error 20.469\nterra-exact pass largest absolute error 7.4235e-06"
+        },
+        {
+          "title": "Agreement · copernicus_dem_admin_batch",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 0.00083324\nexactextract-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-feature pass largest absolute error 0.00083324\ngdal-zonal-frac-raster pass largest absolute error 0.00083324\ngdal-zonal-frac-mt pass largest absolute error 0.00083324\ngdal-zonal-default discrete largest absolute error 7947.7\nrasterstats-center discrete largest absolute error 7949.2\nrasterio-mask discrete largest absolute error 7947.7"
+        },
+        {
+          "title": "Agreement · copernicus_dem_medium12km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 3.7797e-05\nexactextract-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-feature pass largest absolute error 3.7797e-05\ngdal-zonal-frac-raster pass largest absolute error 3.7797e-05\ngdal-zonal-frac-mt pass largest absolute error 3.7797e-05\ngdal-zonal-default discrete largest absolute error 1376.7\nrasterstats-center discrete largest absolute error 1378.3\nrasterio-mask discrete largest absolute error 1376.7\nterra-exact pass largest absolute error 0.00027429"
+        },
+        {
+          "title": "Agreement · worldcover_10m_scale10km",
+          "message": "skarve-native pass\nskarve-native-mt pass largest absolute error 0\nskarve-skv pass largest absolute error 0\nskarve-skv-mt pass largest absolute error 0\nskarve-skv-nosum pass largest absolute error 0\nexactextract-feature pass largest absolute error 8.0049e-05\nexactextract-raster pass largest absolute error 7.7248e-05\ngdal-zonal-frac-feature pass largest absolute error 8.1599e-05\ngdal-zonal-frac-raster pass largest absolute error 8.2016e-05\ngdal-zonal-frac-mt pass largest absolute error 8.1599e-05\ngdal-zonal-default discrete largest absolute error 661.94\nrasterstats-center discrete largest absolute error 661.94\nrasterio-mask discrete largest absolute error 661.94\nterra-exact excluded Timed out after 300s"
+        },
+        {
+          "title": "Agreement · synthetic",
+          "message": "skarve-native pass largest absolute error 0 · rank discrepancies 0\nskarve-skv pass largest absolute error 0 · rank discrepancies 0\nskarve-skv-nosum pass largest absolute error 0 · rank discrepancies 0\nexactextract-feature pass largest absolute error 0.12875 · rank discrepancies 49\nexactextract-raster pass largest absolute error 0.12875 · rank discrepancies 49\ngdal-zonal-frac-feature excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\ngdal-zonal-frac-raster excluded {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nterra-exact pass largest absolute error 0.54215\ngdal-zonal-default discrete largest absolute error 2.4403e+06\nrasterstats-center discrete largest absolute error 2.4403e+06\nrasterio-mask discrete largest absolute error 2.4403e+06"
+        }
+      ]
+    }
+  ]
+}
