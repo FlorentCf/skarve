@@ -10,10 +10,12 @@ All primary results are produced automatically on **free, standard public-reposi
 
 Trigger `.github/workflows/benchmark-sota.yml` via `workflow_dispatch` with:
 
-- `intensity`: `quick` (~8–10 min, 3 repetitions) or `standard` (~20–30 min, 5–7 repetitions)
-- `datasets`: `all` (default) or a comma-separated subset (`worldcover_10m_cog,copernicus_dem_30m_utm,worldpop_bel_100m,worldpop_bel_20band`)
+- `intensity` selects `quick` (2 repetitions) or `standard` (3, 5 or 7 depending on the workload).
+- `filter` selects workload IDs containing the given text, such as `catH_adv_median_quantile`. Leave it blank for the whole suite. It only filters the timing runs.
 
-Every run uploads compact machine-readable artifacts (`host_info.json`, `dataset_manifest.json`, `skv_preparation.json`, `correctness.json`, `raw_results.jsonl`, `summary.json`, `summary.csv`, `REPORT.md`, `dashboard.html`).
+The correctness checks run first. They compare every zone, band and statistic, including Skarve's quartiles against a sorted reference with exact sums of the coverage fractions. Any Skarve failure stops the run before timing. A failed check on a real dataset rules that engine out of comparisons on that dataset. Its measurements remain in the raw results. Synthetic cases and real datasets are reported separately.
+
+Completed runs upload `host_info.json`, `dataset_manifest.json`, `skv_preparation.json`, `correctness.json`, `raw_results.jsonl`, `summary.json`, `summary.csv`, `REPORT.md` and `dashboard.html`.
 
 ### Locally
 

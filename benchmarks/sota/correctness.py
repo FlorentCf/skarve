@@ -29,6 +29,7 @@ def run_synthetic_oracle(work: Path, rt: RuntimeConfig) -> dict:
     """
     helper_code = r"""
 import json, math, sys
+from fractions import Fraction
 from pathlib import Path
 import numpy as np
 import rasterio
@@ -86,6 +87,19 @@ if gpkg.exists():
 subprocess.run(["ogr2ogr", "-f", "GPKG", "-a_srs", "EPSG:32631", "-nln", "zones", str(gpkg), str(gj)], check=True)
 
 # Independent Shapely + math.fsum float64 oracle
+def quartiles(vals, weights):
+    # Inverted CDF with exact sums of the binary64 intersection areas.
+    pairs = sorted((float(v), Fraction(float(w))) for v, w in zip(vals, weights))
+    total = sum(w for _, w in pairs)
+    found = []
+    cumulative = 0
+    for value, weight in pairs:
+        cumulative += weight
+        while len(found) < 3 and 4 * cumulative >= (len(found) + 1) * total:
+            found.append(value)
+    return dict(q25=found[0], median=found[1], q50=found[1], q75=found[2])
+
+empty = dict(sum=0.0, support=0.0, mean=None, min=None, max=None, q25=None, median=None, q50=None, q75=None)
 bands_arr = [b0.astype(np.float64), b1.astype(np.float64)]
 oracle_rows = []
 for name, poly in cases:
@@ -103,14 +117,14 @@ for name, poly in cases:
     b_out = []
     for arr in bands_arr:
         if frac.size == 0:
-            b_out.append({"sum": 0.0, "support": 0.0, "mean": None, "min": None, "max": None})
+            b_out.append(empty)
             continue
         sub = arr[r0:r1, c0:c1]
         valid = (sub != -9999.0) & np.isfinite(sub) & (frac > 0.0)
         vals = sub[valid]
         wts = frac[valid]
         if vals.size == 0:
-            b_out.append({"sum": 0.0, "support": 0.0, "mean": None, "min": None, "max": None})
+            b_out.append(empty)
         else:
             s = math.fsum(float(v) * float(w) for v, w in zip(vals, wts))
             sup = math.fsum(float(w) for w in wts)
@@ -120,6 +134,7 @@ for name, poly in cases:
                 "mean": s / sup,
                 "min": float(vals.min()),
                 "max": float(vals.max()),
+                **quartiles(vals, wts),
             })
     oracle_rows.append({"zone_id": name, "bands": b_out})
 
@@ -161,101 +176,156 @@ print(json.dumps({"tif": str(tif), "geojson": str(gj), "gpkg": str(gpkg), "oracl
 
     oracle_rows = info["oracle_rows"]
     engines = [
-        ("skarve-native", info["tif"], 1e-7, 1e-8),
-        ("skarve-skv", str(skv_path), 1e-7, 1e-8),
-        ("skarve-skv-nosum", str(skv_path), 1e-7, 1e-8),
-        ("exactextract-feature", info["tif"], 1e-4, 1e-5),
-        ("exactextract-raster", info["tif"], 1e-4, 1e-5),
-        ("gdal-zonal-frac-feature", info["tif"], 1e-4, 1e-5),
-        ("gdal-zonal-frac-raster", info["tif"], 1e-4, 1e-5),
-        ("terra-exact", info["tif"], 1e-4, 1e-5),
+        ("skarve-native", info["tif"], 1e-8, 1e-10),
+        ("skarve-skv", str(skv_path), 1e-9, 1e-11),
+        ("skarve-skv-nosum", str(skv_path), 1e-9, 1e-11),
+        ("exactextract-feature", info["tif"], 1e-5, 1e-5),
+        ("exactextract-raster", info["tif"], 1e-5, 1e-5),
+        ("gdal-zonal-frac-feature", info["tif"], 1e-5, 1e-5),
+        ("gdal-zonal-frac-raster", info["tif"], 1e-5, 1e-5),
+        ("terra-exact", info["tif"], 1e-5, 1e-5),
         ("gdal-zonal-default", info["tif"], None, None),
         ("rasterstats-center", info["tif"], None, None),
         ("rasterio-mask", info["tif"], None, None),
     ]
 
     results = {}
+    native_rows = None
     for eng, rpath, abs_tol, rel_tol in engines:
-        res = run_engine(
-            rt,
-            engine=eng,
-            raster=rpath,
-            zones_geojson=info["geojson"],
-            zones_gpkg=info["gpkg"],
-            crs="EPSG:32631",
-            mode="batch",
-            stat_profile="standard5",
-            bands="all",
-            band_count=2,
-            return_rows=True,
-        )
+        def measure(profile):
+            return run_engine(
+                rt, engine=eng, raster=rpath, zones_geojson=info["geojson"], zones_gpkg=info["gpkg"],
+                crs="EPSG:32631", mode="batch", stat_profile=profile, bands="all", band_count=2,
+                return_rows=True,
+            )
+
+        res = measure("standard5")
         if not res.get("ok"):
             results[eng] = {"ok": False, "passed": False, "error": res.get("error") or res.get("reason")}
             continue
-        cmp = compare_rows(res["rows"], oracle_rows, abs_tol=abs_tol, rel_tol=rel_tol)
+        # Section 3 of the protocol tests SKV against the verified native
+        # result. If native failed, still compare SKV to the independent oracle.
+        reference = native_rows if eng.startswith("skarve-skv") and native_rows else oracle_rows
+        cmp = compare_rows(res.get("rows", []), reference, abs_tol=abs_tol, rel_tol=rel_tol,
+                           additive=eng.startswith("skarve-"))
+        if eng == "skarve-native" and cmp["passed"]:
+            native_rows = res["rows"]
         results[eng] = {
             "ok": True,
             "accuracy_class": ENGINE_META[eng]["accuracy_class"],
             **cmp,
         }
+        # Check Skarve's rank definition separately. Other tools can interpolate.
+        if eng.startswith("skarve-"):
+            ranks = measure("quantile")
+            check = compare_rows(ranks.get("rows", []), oracle_rows, abs_tol=0, rel_tol=0,
+                                 fields=("median", "q25", "q50", "q75"))
+            if not ranks.get("ok"):
+                check["error"] = ranks.get("error") or ranks.get("reason")
+                check["passed"] = False
+            results[eng]["quartiles"] = check
+            results[eng]["passed"] = cmp["passed"] and check["passed"]
     return {"cases": [r["zone_id"] for r in oracle_rows], "engines": results}
 
 
-def compare_rows(actual_rows: list[dict], ref_rows: list[dict], *, abs_tol: float | None, rel_tol: float | None) -> dict:
-    ref_map = {r["zone_id"]: r["bands"] for r in ref_rows}
-    act_map = {r["zone_id"]: r["bands"] for r in actual_rows}
-    fields = ("sum", "support", "mean", "min", "max")
-    max_abs = {f: 0.0 for f in fields}
-    max_rel = {f: 0.0 for f in fields}
-    null_mismatches = 0
-    mismatches = []
-    compared_slots = 0
+def compare_rows(
+    actual_rows: list[dict],
+    ref_rows: list[dict],
+    *,
+    abs_tol: float | None,
+    rel_tol: float | None,
+    additive: bool = False,
+    fields: tuple[str, ...] = ("sum", "support", "mean", "min", "max"),
+) -> dict:
+    """Compare every zone, band and statistic. Keep only a sample of the errors."""
+    max_abs = dict.fromkeys(fields, 0.0)
+    max_rel = dict.fromkeys(fields, 0.0)
+    samples = []
+    compared_slots = null_mismatches = mismatch_count = 0
 
+    def mismatch(**details):
+        nonlocal mismatch_count
+        mismatch_count += 1
+        if len(samples) < 10:
+            samples.append(details)
+
+    def index(rows, side):
+        result = {}
+        for row in rows or []:
+            zid = row.get("zone_id") if isinstance(row, dict) else None
+            if not isinstance(zid, str) or not zid:
+                mismatch(error="invalid_zone_id", side=side)
+            elif zid in result:
+                mismatch(error="duplicate_zone", side=side, zone_id=zid)
+            else:
+                result[zid] = row.get("bands")
+        return result
+
+    ref_map = index(ref_rows, "reference")
+    act_map = index(actual_rows, "actual")
+    if not ref_map:
+        mismatch(error="empty_reference")
+    for zid in act_map:
+        if zid not in ref_map:
+            mismatch(error="unexpected_zone", zone_id=zid)
     for zid, rbanks in ref_map.items():
         abanks = act_map.get(zid)
-        if abanks is None or len(abanks) != len(rbanks):
-            null_mismatches += 1
-            mismatches.append({"zone_id": zid, "error": "missing_zone_or_band_count"})
+        if (not isinstance(rbanks, list) or not rbanks or not isinstance(abanks, list)
+                or len(abanks) != len(rbanks)):
+            mismatch(zone_id=zid, error="missing_zone_or_band_count")
             continue
         for bi, (ab, rb) in enumerate(zip(abanks, rbanks)):
-            for f in fields:
-                if f not in rb or f not in ab:
+            if not isinstance(ab, dict) or not isinstance(rb, dict):
+                mismatch(zone_id=zid, band=bi, error="invalid_band")
+                continue
+            for field in fields:
+                where = dict(zone_id=zid, band=bi, field=field)
+                if field not in rb or field not in ab:
+                    mismatch(**where, error="missing_field")
                     continue
-                av, rv = ab[f], rb[f]
+                av, rv = ab[field], rb[field]
                 compared_slots += 1
-                if av is None or rv is None:
-                    if av != rv:
-                        # Treat sum=0.0 vs sum=None when support==0 as equivalent empty
-                        if f == "sum" and (av in (None, 0.0)) and (rv in (None, 0.0)):
-                            continue
-                        null_mismatches += 1
-                        if len(mismatches) < 20:
-                            mismatches.append({"zone_id": zid, "band": bi, "field": f, "actual": av, "ref": rv})
+                if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v))
+                       for v in (av, rv)):
+                    mismatch(**where, error="invalid_number")
                     continue
-                ae = abs(float(av) - float(rv))
-                denom = max(abs(float(rv)), 1e-12)
-                re = ae / denom if abs(float(rv)) > 1e-12 else ae
-                if ae > max_abs[f]:
-                    max_abs[f] = ae
-                if re > max_rel[f]:
-                    max_rel[f] = re
+                if field == "support" and any(v is not None and v < 0 for v in (av, rv)):
+                    mismatch(**where, error="negative_support")
+                    continue
+                if av is None or rv is None:
+                    if "support" not in fields and av is rv is None:
+                        continue
+                    # Some engines give an empty sum as null. A valid sum can
+                    # also be zero, so require zero support on both sides.
+                    if ab.get("support") == rb.get("support") == 0:
+                        if field == "sum" and av in (None, 0) and rv in (None, 0):
+                            continue
+                        if field in ("mean", "min", "max") and av is rv is None:
+                            continue
+                    null_mismatches += 1
+                    mismatch(**where, actual=av, ref=rv)
+                    continue
+                ae = abs(av - rv)
+                re = ae / abs(rv) if abs(rv) > 1e-12 else ae
+                if not math.isfinite(ae) or not math.isfinite(re):
+                    mismatch(**where, error="nonfinite_error")
+                    continue
+                max_abs[field] = max(max_abs[field], ae)
+                max_rel[field] = max(max_rel[field], re)
                 if abs_tol is not None and rel_tol is not None:
-                    if ae > abs_tol and re > rel_tol:
-                        if len(mismatches) < 20:
-                            mismatches.append({
-                                "zone_id": zid, "band": bi, "field": f,
-                                "actual": av, "ref": rv, "abs_err": ae, "rel_err": re,
-                            })
+                    relative = rel_tol * abs(rv)
+                    limit = abs_tol + relative if additive else max(abs_tol, relative)
+                    if ae > limit:
+                        mismatch(**where, actual=av, ref=rv, abs_err=ae, rel_err=re)
 
-    passed = (len(mismatches) == 0 and null_mismatches == 0) if (abs_tol is not None) else None
     return {
-        "passed": passed,
+        "passed": mismatch_count == 0 if abs_tol is not None else None,
         "compared_slots": compared_slots,
         "null_mismatches": null_mismatches,
-        "mismatch_count": len(mismatches),
+        "mismatch_count": mismatch_count,
         "max_abs_err": {k: float(f"{v:.3e}") for k, v in max_abs.items()},
         "max_rel_err": {k: float(f"{v:.3e}") for k, v in max_rel.items()},
-        "sample_mismatches": mismatches[:10],
+        "sample_mismatches": samples,
     }
 
 
@@ -279,91 +349,64 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
         rmeta = rasters[dsid]
         wmeta = workloads[wid]
         print(f"[correctness] Real check {cid} ({dsid} / {wid})...", flush=True)
-        # Reference: skarve-native (already validated to 1e-8 against independent Shapely float64 oracle!)
-        ref_engine = "skarve-native"
-        ref_res = run_engine(
-            rt,
-            engine="skarve-native",
-            raster=rmeta["path"],
-            zones_geojson=wmeta["geojson"],
-            zones_gpkg=wmeta["gpkg"],
-            crs=rmeta["crs"],
-            mode=mode,
-            stat_profile=stat_profile,
-            bands=bands,
-            band_count=bcount,
-            return_rows=True,
-        )
         skv_path = skv_prep[skv_key]["output"]
-        if not ref_res.get("ok"):
-            # Fallback to raw lossless skarve-skv-nosum (no summaries) so 20-band agreement
-            # across SKV, row-group SKV, exactextract, and GDAL 3.13 is still verified!
-            nat_err = ref_res.get("error")
-            ref_engine = "skarve-skv-nosum"
-            ref_res = run_engine(
-                rt,
-                engine="skarve-skv-nosum",
-                raster=skv_path,
-                zones_geojson=wmeta["geojson"],
-                zones_gpkg=wmeta["gpkg"],
-                crs=rmeta["crs"],
-                mode=mode,
-                stat_profile=stat_profile,
-                bands=bands,
-                band_count=bcount,
-                return_rows=True,
+        expected = set(wmeta["zone_ids"])
+        eng_out = report[cid] = {}
+
+        def measure(engine, raster):
+            return run_engine(
+                rt, engine=engine, raster=raster, zones_geojson=wmeta["geojson"],
+                zones_gpkg=wmeta["gpkg"], crs=rmeta["crs"], mode=mode,
+                stat_profile=stat_profile, bands=bands, band_count=bcount, return_rows=True,
             )
-            if not ref_res.get("ok"):
-                report[cid] = {"error": f"References failed: native={nat_err}; skv-nosum={ref_res.get('error')}"}
-                continue
-        ref_rows = ref_res["rows"]
+
+        # A fallback lets us diagnose other engines, but cannot clear a failed reference.
+        for ref_engine, path in [("skarve-native", rmeta["path"]), ("skarve-skv-nosum", skv_path)]:
+            result = measure(ref_engine, path)
+            ref_rows = result.get("rows") or []
+            error = result.get("error") or result.get("reason")
+            if result.get("ok"):
+                check = compare_rows(ref_rows, ref_rows, abs_tol=0, rel_tol=0)
+                if (check["passed"] and {r["zone_id"] for r in ref_rows} == expected
+                        and len(ref_rows) == wmeta["count"] and all(len(r["bands"]) == bcount for r in ref_rows)):
+                    eng_out[ref_engine] = {"ok": True, "passed": True, "role": "reference"}
+                    break
+                error = "Reference has invalid zones, bands or statistics"
+            eng_out[ref_engine] = {"ok": False, "passed": False, "error": error}
+        else:
+            continue
         if cid == "worldpop_20band_rowgroup":
             eng_specs = [
-                ("skarve-skv-rowgroup", skv_path, 1e-8, 1e-9),
+                ("skarve-skv-rowgroup", skv_path, 1e-9, 1e-9),
             ]
         else:
             eng_specs = [
                 ("skarve-native-mt", rmeta["path"], 1e-12, 1e-12),
-                ("skarve-skv", skv_path, 1e-8, 1e-9),
+                ("skarve-skv", skv_path, 1e-9, 1e-9),
                 ("skarve-skv-mt", skv_path, 1e-12, 1e-12),
-                ("skarve-skv-nosum", skv_path, 1e-8, 1e-9),
-                ("exactextract-feature", rmeta["path"], 1e-3, 1e-4),
-                ("gdal-zonal-frac-feature", rmeta["path"], 1e-3, 1e-4),
+                ("skarve-skv-nosum", skv_path, 1e-9, 1e-9),
+                ("exactextract-feature", rmeta["path"], 1e-4, 1e-4),
+                ("exactextract-raster", rmeta["path"], 1e-4, 1e-4),
+                ("gdal-zonal-frac-feature", rmeta["path"], 1e-4, 1e-4),
+                ("gdal-zonal-frac-raster", rmeta["path"], 1e-4, 1e-4),
                 ("gdal-zonal-default", rmeta["path"], None, None),
                 ("rasterstats-center", rmeta["path"], None, None),
                 ("rasterio-mask", rmeta["path"], None, None),
             ]
-            if mode == "single" and dsid != "worldcover_10m_cog":
-                eng_specs.append(("terra-exact", rmeta["path"], 1e-3, 1e-4))
-            elif mode == "single" and dsid == "worldcover_10m_cog":
-                # Also verify terra-exact sum-only on WorldCover!
-                pass
+            if mode == "single":
+                eng_specs.append(("terra-exact", rmeta["path"], 1e-4, 1e-4))
 
-        eng_out = {ref_engine: {"ok": True, "passed": True, "role": "reference"}}
         for eng, rpath, atol, rtol in eng_specs:
-            if eng == ref_engine:
+            if eng in eng_out:
                 continue
-            res = run_engine(
-                rt,
-                engine=eng,
-                raster=rpath,
-                zones_geojson=wmeta["geojson"],
-                zones_gpkg=wmeta["gpkg"],
-                crs=rmeta["crs"],
-                mode=mode,
-                stat_profile=stat_profile,
-                bands=bands,
-                band_count=bcount,
-                return_rows=True,
-            )
+            res = measure(eng, rpath)
             if not res.get("ok"):
                 eng_out[eng] = {"ok": False, "passed": False, "error": res.get("error") or res.get("reason")}
                 continue
-            cmp = compare_rows(res["rows"], ref_rows, abs_tol=atol, rel_tol=rtol)
+            cmp = compare_rows(res.get("rows", []), ref_rows, abs_tol=atol, rel_tol=rtol)
             eng_out[eng] = {"ok": True, "accuracy_class": ENGINE_META[eng]["accuracy_class"], **cmp}
             status = "PASS" if cmp["passed"] else ("CLASS2-MEASURED" if cmp["passed"] is None else "FAIL")
             print(f"  {eng:26s} -> {status} (max_rel_sum={cmp['max_rel_err']['sum']:.2e}, max_rel_mean={cmp['max_rel_err']['mean']:.2e})", flush=True)
-        report[cid] = eng_out
     return report
 
 
@@ -393,18 +436,12 @@ def main() -> int:
 
     real = run_real_checks(args.work.resolve(), args.out.resolve(), rt)
 
-    # Summarize pass/fail per Class 1 engine
+    # Report external tools' failures, but only stop the run for Skarve failures.
     disqualified: dict[str, list[str]] = {}
-    for eng, info in oracle["engines"].items():
-        if ENGINE_META[eng]["accuracy_class"] == "class1_exact_fractional" and not info.get("passed"):
-            disqualified.setdefault(eng, []).append("synthetic_oracle")
-    for cid, eng_map in real.items():
-        if not isinstance(eng_map, dict):
-            continue
-        for eng, info in eng_map.items():
-            if eng in ENGINE_META and ENGINE_META[eng]["accuracy_class"] == "class1_exact_fractional":
-                if not info.get("passed"):
-                    disqualified.setdefault(eng, []).append(cid)
+    for cid, engines in [("synthetic_oracle", oracle["engines"]), *real.items()]:
+        for eng, info in engines.items():
+            if ENGINE_META[eng]["accuracy_class"].startswith("class1_") and not info.get("passed"):
+                disqualified.setdefault(eng, []).append(cid)
 
     payload = {
         "schema": "skarve_sota_correctness_v1",
@@ -415,7 +452,10 @@ def main() -> int:
     }
     (args.out.resolve() / "correctness.json").write_text(json.dumps(payload, indent=2) + "\n")
     print(f"[correctness] Complete. all_class1_passed={payload['all_class1_passed']}, disqualified={disqualified}", flush=True)
-    return 0
+    failed = [eng for eng in disqualified if ENGINE_META[eng]["family"] == "skarve"]
+    for engine in failed:
+        print(f"::error::{engine} failed the numerical checks for {', '.join(disqualified[engine])}")
+    return int(bool(failed))
 
 
 if __name__ == "__main__":

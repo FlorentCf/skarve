@@ -10,7 +10,6 @@ import argparse
 import json
 import math
 from pathlib import Path
-import resource
 import sys
 import time
 
@@ -22,6 +21,7 @@ def read_vmhwm_kb() -> int:
                 return int(line.split()[1])
     except Exception:
         pass
+    import resource
     return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
@@ -46,10 +46,12 @@ def extract_band_dict(props: dict, prefix: str, stat_profile: str) -> dict:
         return {"sum": g("sum")}
     if stat_profile == "quantile":
         # exactextract names quantile(q=0.25) as 'quantile_25' or 'quantile(q=0.25)'
-        q25 = g("q25") or g("quantile_25") or g("quantile(q=0.25)")
-        q75 = g("q75") or g("quantile_75") or g("quantile(q=0.75)")
+        def quantile(p):
+            names = (f"q{p}", f"quantile_{p}", f"quantile(q=0.{p})")
+            return next((g(name) for name in names if f"{prefix}{name}" in props), None)
+
         med = g("median")
-        return {"median": med, "q25": q25, "q50": med, "q75": q75}
+        return {"median": med, "q25": quantile(25), "q50": med, "q75": quantile(75)}
     sup = g("count")
     mean_v = g("mean")
     min_v = g("min")
