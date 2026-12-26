@@ -17,8 +17,8 @@ use std::{
 
 /// Size above which the chunks of any raster are shared. Tests do not need large files for it.
 pub(crate) const LARGE_CHUNK_BYTES: usize = if cfg!(test) { 64 << 10 } else { 8 << 20 };
-/// Largest chunk that is supported, and the most memory for all large chunks that are decoded at
-/// the same time.
+/// Largest chunk that is supported, and the memory for all large chunks that are decoded at the same
+/// time. There can only be more if threads use that many: each can always get the next one it needs.
 pub(crate) const MAX_CHUNK_BYTES: usize = 1 << 30;
 /// Memory for the smaller chunks of a mosaic during a query, and from one query to the next.
 const SMALL_CHUNKS_BYTES: usize = if cfg!(test) { 4 << 20 } else { 256 << 20 };
@@ -362,7 +362,9 @@ mod tests {
                 held.fetch_sub(1, SeqCst);
                 Ok(Arc::new(vec![value; 100]))
             });
-            assert!(found.unwrap().0.iter().all(|&b| b == value));
+            let found = found.unwrap().0;
+            std::thread::sleep(Duration::from_micros(20 * (step % 7) as u64));
+            assert!(found.iter().all(|&b| b == value));
         };
         rasters.iter().for_each(SharedChunks::begin_query);
 
@@ -380,14 +382,16 @@ mod tests {
         });
         assert_eq!(decoded.load(SeqCst), 40);
 
-        // Each thread needs another one, more than are kept.
+        // Each thread needs another one, more than are kept. Those in use can't be dropped.
         std::thread::scope(|scope| {
             for thread in 0..THREADS {
                 scope.spawn(move || (0..100).for_each(|step| get((step + thread) % 40)));
             }
         });
         assert!((1..=2).contains(&most.load(SeqCst)));
-        assert!((1..=2).contains(&store.lock().decoded.len()));
+        assert!((1..=THREADS).contains(&store.lock().decoded.len()));
+        (0..40).for_each(get);
+        assert_eq!(store.lock().decoded.len(), 2);
         rasters[0].end_query();
         let decoded = |raster: &SharedChunks| (0..20).any(|chunk| raster.has([chunk, 0, 0]));
         get(1);

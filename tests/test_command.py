@@ -68,13 +68,12 @@ def test_the_exit_code_says_whether_it_worked(folder):
 
 
 def test_a_reader_may_stop_early(folder):
-    process = start(folder, "session", stdin=subprocess.PIPE)
+    process = start(folder, "session")
     process.stdout.close()
-    process.stdin.write('{"op": "stats"}\n' * 1000)
-    process.stdin.close()
-    complaints = process.stderr.read()
-    assert (complaints, process.wait(60)) == ("", 0)
-    process.stderr.close()
+    process.stdout = None
+    # This is more than a pipe holds, so the command ends before it has got everything.
+    _, complaints = process.communicate('{"op": "stats"}\n' * 20_000, timeout=60)
+    assert (complaints, process.returncode) == ("", 0)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no signals")
