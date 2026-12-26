@@ -16,7 +16,7 @@ on:
           - discrete-sql
           - discrete-julia
       source_run:
-        description: Completed four-shard rigorous run ID (review-pairs only)
+        description: Completed rigorous run ID, or holdout run ID with filter replication (review-pairs only)
         type: string
         default: ''
       engine_sha:
@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining or recipes.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, recipes or native.
         type: string
         default: ''
 
@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: ${{ fromJSON(inputs.filter == 'replication' && '[1,2]' || '[0,1,2,3]') }}
     env:
       SOURCE_RUN: ${{ inputs.source_run }}
       EXPECTED: ${{ inputs.engine_sha }}
@@ -160,15 +160,23 @@ jobs:
       - name: Check integrity of the original results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: skarve-sota-benchmark-results-${{ matrix.shard }}
+          name: ${{ inputs.filter == 'replication' && format('holdout-replica-{0}', matrix.shard) || format('skarve-sota-benchmark-results-{0}', matrix.shard) }}
           path: ${{ runner.temp }}/measurements
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           digest-mismatch: error
       - name: Audit the plan, warm-ups, gates, order and measured calls
+        if: inputs.filter != 'replication'
         run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 0
       - name: Display additional workloads from this shard
+        if: inputs.filter != 'replication'
         run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 1
+      - name: Check four-CPU holdout trials from this replica
+        if: inputs.filter == 'replication'
+        run: python3 benchmarks/competitive/runner_review.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --budget 4
+      - name: Check single-CPU holdout trials from this replica
+        if: inputs.filter == 'replication'
+        run: python3 benchmarks/competitive/runner_review.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --budget 1
 
   historical-review:
     if: inputs.intensity == 'review' && github.repository == 'FlorentCf/skarve' && github.event.repository.private == false
@@ -238,6 +246,9 @@ jobs:
         run: bash benchmarks/competitive/replicate.sh input
       - name: Run paired replications at both CPU budgets
         run: bash benchmarks/competitive/replicate.sh measure
+      - name: Display single-CPU measurements on the extended roster
+        if: inputs.filter == 'recipes'
+        run: python benchmarks/competitive/runner_review.py scratch/replication --budget 1
       - name: Keep raw observations and environment
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

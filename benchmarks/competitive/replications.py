@@ -9,6 +9,7 @@ from statistics import median
 from agreement import CASES, MANIFEST, REG, ROOT, finite_number
 from evidence import contrast, must, percentile, read_json
 from inference import bounds, crossover
+from native_commands import CASES_SUM, ROSTER
 from run import sha
 
 
@@ -19,6 +20,7 @@ RECIPES = WORKLOADS + ("hex", "boxes")
 RECIPES_ENGINES = ENGINES + ("controlledburn-rs", "burnscars", "exactcover", "geos-grid",
                              "duck-spatial", "prefix-direct", "prefix-map")
 BUDGETS = (4,1)
+NATIVE = tuple(CASES_SUM)
 
 
 def parse_host(text, commit, workloads=WORKLOADS):
@@ -61,7 +63,8 @@ def cell(series, name, entry, engines=ENGINES):
     cpu, engine, ms, *rest = entry.split(" | ")
     cpu = int(cpu)
     must(cpu in BUDGETS and engine in engines,"Unknown configuration")
-    info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",boundary="warm-files",
+    info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",
+                boundary="cli" if engines == ROSTER else "warm-files",
                 planned=n,index=engine in ("skarve-skv","prefix-map"),raster=CASES[name]["raster"],
                 semantics="Planar fractional")
     if ms=="excluded":
@@ -81,8 +84,8 @@ def cell(series, name, entry, engines=ENGINES):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES),"Unknown replication set")
-    engines = RECIPES_ENGINES if workloads == RECIPES else ENGINES
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE),"Unknown replication set")
+    engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     series = f"gha-{run_id}-{job['id']}"
     must(job["conclusion"]=="success","Incomplete replication")
     notes = job["notices"]
@@ -92,6 +95,13 @@ def review(job, run_id, commit, workloads=WORKLOADS):
     extra = "Additional libraries and prefix costs"
     if workloads == RECIPES:
         expected.add(extra)
+    if workloads == NATIVE:
+        expected.add("Native command receipts")
+        receipt = json.loads(tables.get("Native command receipts", "{}"))
+        must(receipt.get("boundary")=="cli" and receipt.get("cache_mib")==128
+             and all(re.fullmatch(r"[a-f0-9]{64}",receipt.get(k,"")) for k in
+                     ("program","binary_sha256","exact_sha256","gdal_sha256","meter_sha256")),
+             "Missing command, library or meter identity")
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
     machine, builds = parse_host(tables[host],commit,workloads)
     ledgers = {"skarve-skv": builds}
@@ -122,7 +132,8 @@ def review(job, run_id, commit, workloads=WORKLOADS):
                 alternatives = ["skarve",best] + (["prefix-direct"] if target=="prefix-map" else [])
                 for other in dict.fromkeys(alternatives):
                     if other and group[n,other][1]:
-                        costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",boundary="warm-files",
+                        costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",
+                                          boundary=group[n,target][0]["boundary"],
                                           alternative=other,bytes=b["3"][1],original=MANIFEST["rasters"][raster]["bytes"],
                                           cost_scope="local build, replicated",
                                           **crossover([b[k][0] for k in ("1","2","3")],indexed,group[n,other][1])))

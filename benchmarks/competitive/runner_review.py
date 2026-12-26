@@ -38,10 +38,17 @@ def install_spatial(folder):
     (folder/"spatial.json").write_text(json.dumps(dict(duckdb=duckdb.__version__, **receipt))+"\n")
 
 
-def replication(folder):
+def replication(folder, budget=None, expected=None, source=None):
     build = folder/"indexes"
     run = folder/"paired"
     meta = read_json(run/"host.json")
+    if expected is not None:
+        if not (meta["commit"] == expected == (folder/"engine.txt").read_text().strip()
+                and budget in (1,4) and source and source.isdigit()):
+            raise ValueError("Unexpected archived engine or source")
+        if budget == 4:
+            notice("Reviewed holdout source", json.dumps(dict(source=int(source), engine=expected,
+                   driver=(folder/"driver.txt").read_text().strip(), sha256=sha(run/"trials.jsonl"))))
     prefixes = folder/"rows" if "prefix-map" in meta["engines"] else None
     report = analyze(run, build, integral=prefixes)
     lines = [f"Engine {meta['commit']} • {meta['cpu_model']} • CPUs {meta['cpu_ids']}",
@@ -51,8 +58,13 @@ def replication(folder):
     for row in rows(build/"builds.jsonl"):
         lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row.get('ms'))} "
                      f"{row.get('bytes')} {row['status']}")
-    notice("Replication host and build costs", "\n".join(lines))
-    if prefixes:
+    if budget != 1:
+        notice("Replication host and build costs", "\n".join(lines))
+    if meta["boundary"] == "cli" and budget != 1:
+        receipt = {key:meta[key] for key in ("boundary","binary_sha256","exact_sha256","gdal_sha256",
+                                              "meter_sha256","program","cache_mib")}
+        notice("Native command receipts", json.dumps(receipt, separators=(",",":")))
+    if prefixes and budget != 1:
         receipt = read_json(folder/"spatial.json")
         if receipt["sha256"] != meta["duck_sha256"]["spatial.duckdb_extension"]:
             raise ValueError("Installed module and study differ")
@@ -71,7 +83,7 @@ def replication(folder):
         lines = ["CPUs | configuration | median ms | max RSS MiB | median CPU ms | "
                  "max scaled error | individual paired ms in round order"]
         for c in report["cells"]:
-            if c["case"] != name:
+            if c["case"] != name or (budget is not None and c["cpus"] != budget):
                 continue
             start = f"{c['cpus']} | {c['engine']} | "
             if not c["eligible"]:
@@ -80,8 +92,13 @@ def replication(folder):
             batch = times[name,c["cpus"],c["engine"]]
             series = " ".join(value(batch[i]) for i in range(1,c["planned"]+1))
             lines.append(start+" | ".join(value(c[k]) for k in ("ms","rss_mib","cpu_ms","max_scaled"))+" | "+series)
-        notice("Holdout replication · "+name, "\n".join(lines))
-    (folder/"analysis.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
+        title = "Holdout replication · "+name
+        message = "\n".join(lines)
+        if len(message.encode()) > 4060:
+            raise ValueError("Use separate steps for each CPU budget to keep the full record")
+        notice(title if budget is None else f"{title} · {budget} CPU", message)
+    if expected is None:
+        (folder/"analysis.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
 
 
 def gate_line(row):
@@ -141,14 +158,16 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--expected-engine", help="When supplied review earlier SOTA artifacts")
     parser.add_argument("--install-spatial", action="store_true")
+    parser.add_argument("--budget", type=int, choices=[1,4])
+    parser.add_argument("--source")
     args = parser.parse_args()
     if args.install_spatial:
         install_spatial(args.folder)
-    elif args.expected_engine:
+    elif args.expected_engine and not args.source:
         files = sorted(args.folder.rglob("correctness.json"))
         if not files:
             raise FileNotFoundError("No accuracy record in the selected artifact")
         for path in files:
             history(path.parent, args.expected_engine)
     else:
-        replication(args.folder)
+        replication(args.folder, args.budget, args.expected_engine, args.source)

@@ -21,13 +21,19 @@ case "${REPLICATION_SET:-}" in
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  native) cases=(three thirty retail hex drive admin boxes)
+          rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   *) echo "Unexpected replication set"; exit 2 ;;
 esac
 
 case "$1" in
   install)
     python -c 'import os; assert len(os.sched_getaffinity(0)) >= 4'
-    (cd "$engine" && cargo build --locked --release --no-default-features --features fast-codecs --lib -j 3)
+    products=(--lib)
+    if [[ "${REPLICATION_SET:-}" == native ]]; then
+      products+=(--bin skarve)
+    fi
+    (cd "$engine" && cargo build --locked --release --no-default-features --features fast-codecs "${products[@]}" -j 3)
     test -s "$SKARVE_LIBRARY"
     python -m pip install --only-binary=:all: --no-cache-dir -r "$driver/requirements.lock"
     curl -fsSL --retry 3 'https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2' -o "$base/mamba.tar.bz2"
@@ -36,6 +42,11 @@ case "$1" in
     "$base/bin/micromamba" create -y -p "$base/gdal" --file "$driver/env/gdal-linux-64.lock"
     "$base/gdal/bin/python" -m pip install --only-binary=:all: --no-deps exactextract==0.3.0
     "$base/gdal/bin/python" -c 'from osgeo import gdal; import exactextract; print(gdal.__version__,exactextract.__version__)'
+    if [[ "${REPLICATION_SET:-}" == native ]]; then
+      bash "$driver/install_cli.sh" "$base/gdal" "$base/cpp" 3
+      cc -O2 -Wall -Wextra -Werror -o "$base/meter" "$driver/cli_meter.c"
+      test -x "$engine/target/release/skarve"
+    fi
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       g++ -std=c++17 -O3 -fopenmp -fPIC -shared -I"$base/gdal/include" -L"$base/gdal/lib" \
         -Wl,-rpath,"$base/gdal/lib" -Wl,-z,defs "$driver/geos_grid.cpp" -lgdal -lgeos_c -o "$base/geos_grid.so"
@@ -78,6 +89,14 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == native ]]; then
+      python "$driver/native_commands.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
+        --library "$SKARVE_LIBRARY" --sha "$ENGINE_SHA" --bench "$base/gdal" --logs "$base/logs" \
+        --output "$report/paired" --cpus 4 1 --cases "${cases[@]}" --meter "$base/meter" \
+        --tbb "$base/cpp/tbb" --exact "$base/cpp/build/exactextract" --binary "$engine/target/release/skarve"
+      python "$driver/runner_review.py" "$report"
+      exit 0
+    fi
     extra=()
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       extra=(controlledburn-rs burnscars exactcover geos-grid duck-spatial prefix-direct prefix-map
@@ -88,7 +107,11 @@ PY
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    python "$driver/runner_review.py" "$report"
+    if [[ "${REPLICATION_SET:-}" == recipes ]]; then
+      python "$driver/runner_review.py" "$report" --budget 4
+    else
+      python "$driver/runner_review.py" "$report"
+    fi
     ;;
   *) exit 2 ;;
 esac

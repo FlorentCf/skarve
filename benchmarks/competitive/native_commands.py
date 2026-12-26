@@ -117,6 +117,8 @@ def main():
                 gdal_sha256=sha(args.bench/"bin/gdal"),meter_sha256=sha(args.meter),program=sha(__file__),
                 registration=sha(ROOT/"registration.json"),holdout=sha(ROOT/"holdout.json"),
                 reference={name:sha(args.reference/f"{name}.json") for name in args.cases},
+                cpu_model=next((x.split(":")[-1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines()
+                               if x.startswith("model name")), None),
                 platform=platform.platform(),started=datetime.datetime.now(datetime.timezone.utc).isoformat())
     keys = [f"{n}/{CASES[case]['raster']}.skv" for n in args.cpus for case in args.cases]
     meta["indexes"] = {key:sha(args.skv/key) for key in sorted(set(keys))}
