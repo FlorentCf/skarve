@@ -27,6 +27,7 @@ skarve zonal-stats counties.gpkg elevation.tif --stats mean,max,p90 --include na
 - **From any server or bucket.** Rasters and zones can stay on a web server, or in a public or private bucket of Amazon S3, Google Cloud Storage, Azure or Cloudflare R2 (`"s3://bucket/dem.tif"`). Skarve finds the keys that other programs use, and only downloads the parts of a raster that it needs, many at the same time. See [Files in buckets](docs/sources-and-caching.md#files-in-buckets) and [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
 - **More than means.** [Medians and other percentiles](docs/zonal-stats.md#statistics), the most common class, the share or area of each class, [areas on the ground](docs/zonal-stats.md#areas-on-the-ground) in m², and [weights](docs/zonal-stats.md#weights) from another raster, such as numbers of people.
 - **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the zones, and so are zones whose area isn't clear. Moved zones keep their course, also around a pole or [across the edge of a map](docs/polygons.md#zones-in-another-crs).
+- **Knows where things are.** [More than 11,500 coordinate systems](docs/coordinate-systems.md) of EPSG and Esri, any definition as WKT, PROJJSON or PROJ string, and the grids of weather models and satellites, without GDAL or PROJ.
 
 For programs that ask one raster again and again, there are open sources, many slices in one scan (`cleave`), results that several computers add up, and files with summaries (SKV) that skip most of the pixels. See [For servers and large systems](#for-servers-and-large-systems).
 
@@ -43,7 +44,7 @@ npm install @skarve/engine@0.5.0
 cargo install skarve --version 0.5.0 --locked
 ```
 
-For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF, rare formats and coordinate systems, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF and rare formats, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
 
@@ -202,7 +203,7 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 | **Getting Started & Installation** | [Getting Started](docs/getting-started.md) · [Installation Guide (Linux/macOS/Windows)](docs/INSTALL.md) · [Registry Packages](docs/REGISTRY_PACKAGES.md) |
 | **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`skarve_v05.h`)](include/skarve_v05.h) |
 | **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [How Fast Skarve Is](docs/performance.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
-| **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
+| **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Coordinate Systems](docs/coordinate-systems.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
 | **Runnable Examples** | [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 
 ---

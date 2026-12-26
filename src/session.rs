@@ -1,4 +1,4 @@
-use crate::{aggregate::*, coverage::*, model::*, source::SharedSource};
+use crate::{aggregate::*, coverage::*, crs::Unit, model::*, source::SharedSource};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -525,6 +525,7 @@ impl Session {
             "drop_plan" => &["op", "plan"],
             "stats" | "backends" => &["op"],
             "compare_crs" => &["op", "from", "to"],
+            "read_crs" => &["op", "crs", "units"],
             "raster_name" => &["op", "location"],
             "register_file" => &["op", "id", "path"],
             "close_file" => &["op", "source"],
@@ -652,6 +653,26 @@ impl Session {
                 let (from, to) = (text(&v, "from")?, text(&v, "to")?);
                 let moves = crate::projection::Projection::new(from, to)?;
                 Ok(json!({"same": moves.is_none()}))
+            }
+            // A CRS as a definition, or as the grid mapping of climate data. The answer has its code
+            // or definition, and by what coordinates in other units are to be multiplied.
+            "read_crs" => {
+                let units = v["units"].as_array().into_iter().flatten();
+                let units: Vec<_> = units.map(|unit| Unit::read(unit.as_str()?)).collect();
+                let crs = match &v["crs"] {
+                    Value::Object(attributes) => {
+                        let unit = units.first().copied().flatten();
+                        let crs = crate::crs::from_grid_mapping(attributes, unit);
+                        crs.context("the grid mapping has no grid_mapping_name")??
+                    }
+                    _ => {
+                        let crs = text(&v, "crs")?;
+                        crate::crs::code(crs).unwrap_or_else(|| crs.to_owned())
+                    }
+                };
+                let factors = units.into_iter().map(|unit| crate::crs::factor(&crs, unit));
+                let factors = factors.collect::<Result<Vec<_>>>()?;
+                Ok(json!({"crs": crs, "factors": factors}))
             }
             // What a raster is called in names of columns.
             "raster_name" => {

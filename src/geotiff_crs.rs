@@ -1,5 +1,10 @@
 //! Finds out which CRS a GeoTIFF has.
-use crate::source::LOCAL_CRS;
+use crate::{
+    crs::{self, Crs},
+    source::LOCAL_CRS,
+};
+#[cfg(feature = "gdal")]
+use anyhow::Context;
 use anyhow::{Result, bail, ensure};
 
 /// The keys that say where a GeoTIFF is.
@@ -37,18 +42,15 @@ impl GeoKeys {
         self.find(key, 0).map(|(value, _)| value as u16)
     }
 
-    #[cfg(any(test, not(feature = "gdal")))]
     pub fn doubles(&self, key: u16) -> Option<&[f64]> {
         let (start, count) = self.find(key, 34736)?;
         self.doubles.get(start..start + count)
     }
 
-    #[cfg(any(test, not(feature = "gdal")))]
     pub fn double(&self, key: u16) -> Option<f64> {
         self.doubles(key)?.first().copied()
     }
 
-    #[cfg(any(test, not(feature = "gdal")))]
     pub fn text(&self, key: u16) -> Option<&str> {
         let (start, count) = self.find(key, 34737)?;
         let end = self.text.len().min(start + count); // the last character may be missing
@@ -155,70 +157,41 @@ pub(crate) fn crs_name(crs: &gdal::spatial_ref::SpatialRef) -> Result<Option<Str
     if !crs.is_geographic() && !crs.is_projected() {
         return Ok(None);
     }
-    Ok(Some(crs.authority().or_else(|_| crs.to_wkt())?))
-}
-
-/// The name of the CRS that a file with zones describes as WKT: its code if it has one, or else the
-/// description. That of a shapefile is in the style of ESRI, without a code, but most of these are
-/// known ones. `None` if it does not say where on Earth the zones are.
-pub(crate) fn described_name(text: &str, is_from_esri: bool) -> Option<String> {
-    #[cfg(feature = "gdal")]
-    {
-        use gdal::spatial_ref::SpatialRef;
-        let _quiet = crate::gdal_errors::Quiet::new();
-        let crs = match is_from_esri {
-            true => SpatialRef::from_esri(text),
-            false => SpatialRef::from_wkt(text),
-        };
-        if let Ok(crs) = crs {
-            return best_match(&crs).or_else(|| crs_name(&crs).ok().flatten());
-        }
+    if let Ok(code) = crs.authority() {
+        return Ok(Some(code));
     }
-    #[cfg(not(feature = "gdal"))]
-    let _ = is_from_esri;
-    let start = text.split('[').next()?.trim();
-    let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
-    let name = crate::proj_native::canonical_crs(text).unwrap_or_else(|| text.to_owned());
-    Some(name).filter(|_| !is_local)
+    let wkt = crs.to_wkt()?;
+    Ok(Some(crs::code(&wkt).unwrap_or(wkt)))
 }
 
-/// The code of the CRS in the database of PROJ that is the same as this one, if that is clear.
-#[cfg(feature = "gdal")]
-fn best_match(crs: &gdal::spatial_ref::SpatialRef) -> Option<String> {
-    use gdal::spatial_ref::SpatialRef;
-    use std::{ptr::null_mut, slice};
-    if let Some(code) = crs.authority().ok() {
+/// The same for a definition in any notation: its code if it has one, or else the text itself.
+/// `None` if nobody understands it.
+fn name_of(text: &str) -> Option<String> {
+    if let Some(code) = crs::code(text) {
         return Some(code);
     }
-    let (mut count, mut confidences) = (0, null_mut());
-    let mut good = Vec::new();
-    unsafe {
-        let matches =
-            gdal_sys::OSRFindMatches(crs.to_c_hsrs(), null_mut(), &mut count, &mut confidences);
-        let found = usize::try_from(count).unwrap_or(0);
-        if matches.is_null() || confidences.is_null() || found == 0 {
-            return None;
-        }
-        let all = slice::from_raw_parts(matches, found);
-        for (one, confidence) in all.iter().zip(slice::from_raw_parts(confidences, found)) {
-            // This is how sure the shapefile reader of GDAL wants to be, out of 100.
-            if *confidence >= 90
-                && let Ok(one) = SpatialRef::from_c_obj(*one)
-                && let Ok(code) = one.authority()
-            {
-                good.push(code);
-            }
-        }
-        gdal_sys::OSRFreeSRSArray(matches);
-        gdal_sys::VSIFree(confidences.cast());
+    if Crs::read(text).is_ok() {
+        return Some(text.to_owned());
     }
-    // Of several, the only one with an EPSG code.
-    let mut with_codes = good.iter().filter(|code| code.starts_with("EPSG:"));
-    match (&good[..], with_codes.next(), with_codes.next()) {
-        ([one], _, _) if count == 1 => Some(one.clone()),
-        (_, Some(one), None) => Some(one.clone()),
-        _ => None,
+    #[cfg(feature = "gdal")]
+    {
+        let _quiet = crate::gdal_errors::Quiet::new();
+        let crs = gdal::spatial_ref::SpatialRef::from_definition(text).ok()?;
+        crs_name(&crs).ok()?
     }
+    // The program that calls may know more.
+    #[cfg(not(feature = "gdal"))]
+    {
+        let start = text.split(['[', '(']).next()?.trim();
+        let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
+        (!is_local).then(|| text.to_owned())
+    }
+}
+
+/// The name of the CRS that a file with zones describes as WKT. `None` if it does not say where on
+/// Earth the zones are.
+pub(crate) fn described_name(text: &str) -> Option<String> {
+    name_of(text.trim())
 }
 
 /// The name of a CRS that a file next to a raster has as WKT or code.
@@ -229,18 +202,7 @@ fn noted_name(text: &str) -> Option<String> {
     if start.len() == text.len() || !start.bytes().all(is_name) || text.contains("://") {
         return None;
     }
-    #[cfg(feature = "gdal")]
-    {
-        let _quiet = crate::gdal_errors::Quiet::new();
-        let crs = gdal::spatial_ref::SpatialRef::from_definition(text).ok()?;
-        crs_name(&crs).ok()?
-    }
-    #[cfg(not(feature = "gdal"))]
-    {
-        let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
-        let name = crate::proj_native::canonical_crs(text).unwrap_or_else(|| text.to_owned());
-        Some(name).filter(|_| !is_local)
-    }
+    name_of(text)
 }
 
 /// The CRS of a GeoTIFF with these keys, if a file next to it has `noted` another one, and the
@@ -254,11 +216,11 @@ pub(crate) fn find_crs(
     let keys = keys.filter(|_| found.is_none());
     found = found.or_else(|| keys.and_then(GeoKeys::code));
     if let (None, Some(keys)) = (&found, keys) {
+        found = crate::geotiff_wkt::describe(keys);
         #[cfg(feature = "gdal")]
-        let described = keys.describe()?;
-        #[cfg(not(feature = "gdal"))]
-        let described = crate::geotiff_wkt::describe(keys);
-        found = described;
+        if found.is_none() {
+            found = keys.describe()?;
+        }
     }
     if let Some(explicit) = explicit {
         return assign_crs(found.take(), explicit).map(Some);
@@ -298,29 +260,17 @@ pub(crate) fn assign_crs(found: Option<String>, explicit: &str) -> Result<String
 
 #[cfg(feature = "gdal")]
 fn standard_name(explicit: &str) -> Result<String> {
-    use anyhow::Context;
-
-    let _quiet = crate::gdal_errors::Quiet::new();
-    let crs = gdal::spatial_ref::SpatialRef::from_definition(explicit);
-    let crs = crs.context("invalid explicit source CRS")?;
-    crs_name(&crs)?.context("raster CRS must be an explicit geographic/projected CRS")
+    name_of(explicit).context("raster CRS must be an explicit geographic/projected CRS")
 }
 
 #[cfg(not(feature = "gdal"))]
 fn standard_name(explicit: &str) -> Result<String> {
-    Ok(explicit.to_owned())
+    Ok(name_of(explicit).unwrap_or_else(|| explicit.to_owned()))
 }
 
 /// Whether coordinates are the same in both.
-#[cfg(feature = "gdal")]
 pub(crate) fn is_same(found: &str, explicit: &str) -> Result<bool> {
-    let explicit = standard_name(explicit)?;
-    Ok(crate::projection::Projection::new(found, &explicit)?.is_none())
-}
-
-#[cfg(not(feature = "gdal"))]
-pub(crate) fn is_same(found: &str, explicit: &str) -> Result<bool> {
-    Ok(crate::proj_native::crs_equivalent(found, explicit) == Some(true))
+    crate::projection::is_same(found, explicit)
 }
 
 #[cfg(test)]
@@ -422,13 +372,16 @@ mod tests {
             dataset.set_spatial_ref(&crs).unwrap();
             drop(dataset);
             let expected = crs_name(&Dataset::open(&path).unwrap().spatial_ref().unwrap());
+            let expected = expected.unwrap().unwrap();
 
             let open = |spec: serde_json::Value| {
                 let spec = serde_json::from_value(spec).unwrap();
                 open_shared_source(&spec, &AtomicBool::new(false))
             };
             let source = open(json!({"location": path})).unwrap();
-            assert_eq!(Some(source.metadata().grid.crs.clone()), expected.unwrap());
+            let found = &source.metadata().grid.crs;
+            assert!(is_same(found, &expected).unwrap(), "{found} {expected}");
+            assert_eq!(found.starts_with("EPSG:"), expected.starts_with("EPSG:"));
             assert!(
                 source.native_tile_grid().is_some(),
                 "GDAL reads {definition}"

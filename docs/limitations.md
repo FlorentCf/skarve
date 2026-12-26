@@ -2,9 +2,11 @@
 
 - **Supported platforms**: Linux, macOS, and Windows, with GDAL 3.8+ or without
   GDAL. Without GDAL, NetCDF files and
-  [some TIFF files](sources-and-caching.md#tiff-files) cannot be read. Polygons
-  then only move between WGS84, its UTM zones and Web Mercator, or any CRS in
-  Python with `pyproj`.
+  [some TIFF files](sources-and-caching.md#tiff-files) cannot be read.
+- **Coordinate systems**: those of EPSG and Esri and definitions with the usual
+  projections, except heights, geocentric systems and
+  [a few more](coordinate-systems.md). Without the grids of PROJ, a change of
+  datum is right to a few meters.
 - **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
   queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
   (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass

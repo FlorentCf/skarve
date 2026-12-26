@@ -1,8 +1,6 @@
 //! Describes the CRS of a GeoTIFF as WKT if its keys have no EPSG code for it.
-//!
-//! Builds with GDAL ask GDAL instead, which has the whole EPSG dataset at hand.
 use crate::{
-    ellipsoids::{ELLIPSOIDS, SYSTEMS},
+    crs::{self, Geographic},
     geotiff_crs::{GeoKeys, USER_DEFINED},
 };
 
@@ -13,6 +11,7 @@ const GEOGRAPHIC_CITATION: u16 = 2049;
 const DATUM: u16 = 2050;
 const PRIME_MERIDIAN: u16 = 2051;
 const ANGULAR_UNIT: u16 = 2054;
+const ANGULAR_UNIT_SIZE: u16 = 2055;
 const ELLIPSOID: u16 = 2056;
 const SEMI_MAJOR_AXIS: u16 = 2057;
 const SEMI_MINOR_AXIS: u16 = 2058;
@@ -36,25 +35,24 @@ const NORTHING: [u16; 3] = [3083, 3091, 3087];
 const SCALE: [u16; 2] = [3092, 3093];
 const POLE_LONGITUDE: u16 = 3095;
 
-/// The CRS as WKT or EPSG code. `None` if it takes the EPSG dataset to understand the keys.
+/// The CRS as WKT, or its code if it has one. `None` if the keys are not understood.
 pub(crate) fn describe(keys: &GeoKeys) -> Option<String> {
     let described = match keys.number(MODEL)? {
         1 => projected(keys),
-        2 => geographic(keys).map(|base| match base.code {
-            Some(code) => format!("EPSG:{code}"),
-            None => base.wkt,
-        }),
+        2 => geographic(keys, false).map(|(wkt, _)| wkt),
         _ => None,
     };
     // ArcGIS and GDAL add the WKT of projections that GeoTIFF has no keys for.
-    described.or_else(|| {
+    let noted = || {
         let texts = [PROJECTED_CITATION, CITATION].map(|key| keys.text(key));
         let mut wkt = texts.iter().flatten().filter_map(|text| {
             let (_, wkt) = text.split_once("ESRI PE String = ")?;
             Some(wkt.trim_end_matches(['|', ' ']).to_owned())
         });
         wkt.next()
-    })
+    };
+    let wkt = described.or_else(noted)?;
+    Some(crs::code(&wkt).unwrap_or(wkt))
 }
 
 /// A text of the file as a name in the WKT.
@@ -71,71 +69,155 @@ fn part<'a>(text: Option<&'a str>, name: &str) -> Option<&'a str> {
     parts.find(|part| part.0.trim() == name).map(|part| part.1)
 }
 
-struct Geographic {
-    wkt: String,
-    /// Its EPSG code, if there is one.
-    code: Option<u16>,
+/// The ellipsoids in the dataset of EPSG that a file may name by number: the longer half axis in
+/// metres, and the shorter one or the inverse flattening.
+const ELLIPSOIDS: [(u16, f64, f64); 39] = [
+    (1024, 6378137., 298.257222101),
+    (1025, 6378136.5, 298.2564151),
+    (7001, 6377563.396, 299.3249646),
+    (7002, 6377340.189, 299.3249646),
+    (7003, 6378160., 298.25),
+    (7004, 6377397.155, 299.1528128),
+    (7005, 6377492.018, 299.1528128),
+    (7006, 6377483.865, 299.1528128),
+    (7008, 6378206.4, 6356583.8),
+    (7010, 6378300.789, 6356566.435),
+    (7011, 6378249.2, 6356515.),
+    (7012, 6378249.145, 293.465),
+    (7013, 6378249.145, 293.4663077),
+    (7014, 6378249.2, 293.46598),
+    (7015, 6377276.345, 300.8017),
+    (7016, 6377298.556, 300.8017),
+    (7018, 6377304.063, 300.8017),
+    (7019, 6378137., 298.257222101),
+    (7020, 6378200., 298.3),
+    (7021, 6378160., 298.247),
+    (7022, 6378388., 297.),
+    (7024, 6378245., 298.3),
+    (7025, 6378145., 298.25),
+    (7029, 6378300., 296.),
+    (7030, 6378137., 298.257223563),
+    (7034, 6378249.144808011, 6356514.966204134),
+    (7035, 6371000., 0.),
+    (7036, 6378160., 298.247167427),
+    (7041, 6378135., 298.257),
+    (7043, 6378135., 298.26),
+    (7044, 6377301.243, 300.8017255),
+    (7045, 6377299.151, 300.8017255),
+    (7046, 6377397.155, 299.1528128),
+    (7047, 6370997., 0.),
+    (7048, 6371007., 0.),
+    (7049, 6378140., 298.257),
+    (7050, 6378160., 298.25),
+    (7053, 6378270., 297.),
+    (7058, 6378273., 6356889.449),
+];
+
+/// The half axes of the ellipsoid that the file names itself.
+fn own_axes(keys: &GeoKeys) -> Option<(f64, f64)> {
+    let number = keys.number(ELLIPSOID);
+    if let Some((_, a, second)) = ELLIPSOIDS.iter().find(|known| Some(known.0) == number) {
+        return Some(crs::half_axes(*a, *second));
+    }
+    let a = keys.double(SEMI_MAJOR_AXIS)?;
+    let flattening = keys.double(INVERSE_FLATTENING).filter(|f| f.is_finite());
+    let b = flattening.map(|f| crs::half_axes(a, f).1);
+    let b = b.or(keys.double(SEMI_MINOR_AXIS))?;
+    Some((a, if a - b < 0.1 { a } else { b }))
 }
 
-/// The geographic CRS, which a projected one is based on.
-fn geographic(keys: &GeoKeys) -> Option<Geographic> {
-    if !matches!(keys.number(ANGULAR_UNIT), None | Some(9102 | 9122)) {
-        return None; // not in degrees
+/// The CRS with the longitudes and latitudes of the file, or those that its map is based on. The
+/// latter are in degrees. Also returns the degrees in the unit of all angles in the file.
+fn geographic(keys: &GeoKeys, is_map: bool) -> Option<(String, f64)> {
+    let code_in = |key| {
+        let code = keys.number(key).map(u32::from);
+        code.filter(|code| (1..u32::from(USER_DEFINED)).contains(code))
+    };
+    let mut code = code_in(GEOGRAPHIC_CRS);
+    let mut known = match (code, code_in(DATUM)) {
+        (Some(code), _) => Some(Geographic::of_code(code)?),
+        (None, Some(datum)) => Some(Geographic::of_datum(datum)?),
+        (None, None) => None,
+    };
+    let axes = own_axes(keys);
+    let is_near = |one: (f64, f64), other: (f64, f64)| {
+        (one.0 - other.0).abs() < 1. && (one.1 - other.1).abs() < 1.
+    };
+    if let (Some(system), Some(axes)) = (known, axes)
+        && !is_near(system.axes, axes)
+    {
+        // Something else is meant. Some names stand for other systems than they used to.
+        (known, code) = (None, None);
     }
-    let meridian = match (
-        keys.double(PRIME_MERIDIAN_LONGITUDE),
-        keys.number(PRIME_MERIDIAN),
-    ) {
-        (Some(longitude), _) => longitude,
-        (None, None | Some(8901)) => 0.,
+    let (a, b) = known.map(|system| system.axes).or(axes)?;
+    let unit = match keys.number(ANGULAR_UNIT) {
+        None => {
+            let known = known.filter(|_| code.is_some());
+            known.map_or(1., |system| system.unit)
+        }
+        Some(9102 | 9122) => 1.,
+        Some(9101) => 1_f64.to_degrees(),
+        Some(9103) => 1. / 60.,
+        Some(9104) => 1. / 3600.,
+        Some(9105 | 9106) => 0.9,
+        Some(USER_DEFINED) => keys.double(ANGULAR_UNIT_SIZE)?.to_degrees(),
         _ => return None,
     };
-    let is_code = |code: &u16| (1..USER_DEFINED).contains(code);
-    let code = keys.number(GEOGRAPHIC_CRS).filter(is_code);
-    let datum = keys.number(DATUM).filter(is_code);
-    let known = SYSTEMS.iter().find(|system| match (code, datum) {
-        (Some(code), _) => system.0 == code,
-        (None, Some(datum)) => system.1 == datum,
-        (None, None) => false,
-    });
-    if known.is_none() && code.or(datum).is_some() {
-        return None; // its prime meridian could be another one
-    }
-    let code = known.map(|system| system.0).filter(|_| meridian == 0.);
-
-    let citation = keys.text(GEOGRAPHIC_CITATION);
-    let number = known.map(|system| system.2).or(keys.number(ELLIPSOID));
-    let ellipsoid = ELLIPSOIDS
-        .iter()
-        .find(|ellipsoid| Some(ellipsoid.0) == number);
-    let (ellipsoid, a, inverse_flattening) = match ellipsoid {
-        Some(&(_, name, a, inverse_flattening)) => (Some(name), a, inverse_flattening),
-        None => {
-            let a = keys.double(SEMI_MAJOR_AXIS)?;
-            let from_axes = |b: f64| if a - b < 0.1 { 0. } else { a / (a - b) };
-            let given = keys.double(INVERSE_FLATTENING).filter(|f| f.is_finite());
-            let inverse_flattening = given.or(keys.double(SEMI_MINOR_AXIS).map(from_axes))?;
-            (part(citation, "Ellipsoid"), a, inverse_flattening)
-        }
+    let own_meridian = match (
+        keys.double(PRIME_MERIDIAN_LONGITUDE),
+        code_in(PRIME_MERIDIAN),
+    ) {
+        (Some(longitude), _) => Some(longitude * unit),
+        (None, Some(number)) => Some(crs::meridian(number)?),
+        (None, None) => None,
     };
-    let mut shift = String::new();
+    let meridian = match (known, own_meridian) {
+        // The number of a datum also stands for its prime meridian. GDAL writes a wrong longitude
+        // for that if the file has grads.
+        (Some(system), _) if code.is_none() && system.meridian != 0. => {
+            if own_meridian == Some(0.) {
+                return None;
+            }
+            system.meridian
+        }
+        (_, Some(longitude)) => longitude,
+        (known, None) => known.map_or(0., |system| system.meridian),
+    };
+    let citation = keys.text(GEOGRAPHIC_CITATION);
+    let mut more = String::new();
     if let (None, Some(numbers)) = (known, keys.doubles(TO_WGS84)) {
         let mut all = [0.; 7];
         let count = numbers.len().min(7);
         all[..count].copy_from_slice(&numbers[..count]);
-        shift = format!(",TOWGS84[{}]", all.map(|v| v.to_string()).join(","));
+        more = format!(",TOWGS84[{}]", all.map(|v| v.to_string()).join(","));
     }
+    let number = known
+        .map(|system| system.datum)
+        .filter(|number| *number != 0);
+    let number = number
+        .map(|number| crs::authority(number))
+        .unwrap_or_default();
     let name = quoted(part(citation, "GCS Name").or(citation));
-    let datum = quoted(known.map(|system| system.3).or(part(citation, "Datum")));
-    let ellipsoid = quoted(ellipsoid);
+    let datum = quoted(part(citation, "Datum"));
+    let ellipsoid = quoted(part(citation, "Ellipsoid"));
+    let flattening = crs::inverse_flattening((a, b));
     let place = quoted(part(citation, "Primem").or((meridian == 0.).then_some("Greenwich")));
-    let authority = code.map(|code| format!(",AUTHORITY[\"EPSG\",\"{code}\"]"));
-    let authority = authority.unwrap_or_default();
+    let written = if is_map { 1. } else { unit };
+    let (unit_name, size) = match written {
+        1. => ("degree", 0.0174532925199433),
+        0.9 => ("grad", 0.015707963267949),
+        _ => ("unknown", written.to_radians()),
+    };
+    // All of it has a code if nothing is different.
+    let code = code.filter(|_| {
+        known.is_some_and(|system| (system.unit, system.meridian) == (written, meridian))
+    });
+    let code = code.map(crs::authority).unwrap_or_default();
     let wkt = format!(
-        "GEOGCS[{name},DATUM[{datum},SPHEROID[{ellipsoid},{a},{inverse_flattening}]{shift}],\
-         PRIMEM[{place},{meridian}],UNIT[\"degree\",0.0174532925199433]{authority}]"
+        "GEOGCS[{name},DATUM[{datum},SPHEROID[{ellipsoid},{a},{flattening}]{more}{number}],\
+         PRIMEM[{place},{meridian}],UNIT[\"{unit_name}\",{size}]{code}]"
     );
-    Some(Geographic { wkt, code })
+    Some((wkt, unit))
 }
 
 const AT_ORIGIN: &str = "latitude_of_origin central_meridian";
@@ -180,23 +262,45 @@ const MERCATOR: u16 = 7;
 const POLAR_STEREOGRAPHIC: u16 = 15;
 const EQUIRECTANGULAR: u16 = 17;
 
+/// The code of a unit of lengths, its name, and how many metres it has.
+const UNITS: [(u16, &str, f64); 17] = [
+    (9001, "metre", 1.),
+    (9002, "foot", 0.3048),
+    (9003, "US survey foot", 12. / 39.37),
+    (9005, "Clarke's foot", 0.3047972654),
+    (9014, "fathom", 1.8288),
+    (9030, "nautical mile", 1852.),
+    (9031, "German legal metre", 1.0000135965),
+    (9036, "kilometre", 1000.),
+    (9037, "Clarke's yard", 0.9143917962),
+    (9040, "British yard (Sears 1922)", 0.9143984146160287),
+    (9041, "British foot (Sears 1922)", 0.3047994715386762),
+    (9042, "British chain (Sears 1922)", 20.116765121552632),
+    (9080, "Indian foot", 0.30479951024814694),
+    (9084, "Indian yard", 0.9143985307444408),
+    (9093, "Statute mile", 1609.344),
+    (9094, "Gold Coast foot", 0.3047997101815088),
+    (9096, "yard", 0.9144),
+];
+
 fn projected(keys: &GeoKeys) -> Option<String> {
-    let base = geographic(keys)?;
+    let (base, degree) = geographic(keys, true)?;
     let (unit, meters) = match keys.number(LINEAR_UNIT) {
-        None | Some(9001) => ("metre", 1.),
-        Some(9002) => ("foot", 0.3048),
-        Some(9003) => ("US survey foot", 12. / 39.37),
-        Some(9036) => ("kilometre", 1000.),
+        None => ("metre", 1.),
         Some(USER_DEFINED) => ("unknown", keys.double(LINEAR_UNIT_SIZE)?),
-        _ => return None,
+        Some(code) => {
+            let unit = UNITS.iter().find(|unit| unit.0 == code)?;
+            (unit.1, unit.2)
+        }
     };
+    let angle = |key| keys.double(key).map(|angle| angle * degree);
+    let mut latitude = LATITUDE.into_iter().find_map(angle).unwrap_or(0.);
+    let mut longitude = LONGITUDE.into_iter().find_map(angle).unwrap_or(0.);
     let first = |options: &[u16]| options.iter().find_map(|&key| keys.double(key));
-    let mut latitude = first(&LATITUDE).unwrap_or(0.);
-    let mut longitude = first(&LONGITUDE).unwrap_or(0.);
     let mut easting = first(&EASTING).unwrap_or(0.);
     let mut northing = first(&NORTHING).unwrap_or(0.);
     let mut scale = first(&SCALE).unwrap_or(1.);
-    let mut parallels = [PARALLEL_1, PARALLEL_2].map(|key| keys.double(key));
+    let mut parallels = [PARALLEL_1, PARALLEL_2].map(angle);
 
     let method = match (keys.number(METHOD), keys.number(PROJECTION)) {
         (Some(method), _) => method,
@@ -237,17 +341,7 @@ fn projected(keys: &GeoKeys) -> Option<String> {
         }
     };
     if method == POLAR_STEREOGRAPHIC {
-        longitude = keys.double(POLE_LONGITUDE).unwrap_or(longitude);
-    }
-    let is_utm = method == TRANSVERSE_MERCATOR
-        && (latitude, scale, easting, meters) == (0., 0.9996, 500_000., 1.);
-    let zone = (longitude + 183.) / 6.;
-    if is_utm && base.code == Some(4326) && zone.fract() == 0. && (1. ..=60.).contains(&zone) {
-        match northing {
-            0. => return Some(format!("EPSG:{}", 32600. + zone)),
-            10_000_000. => return Some(format!("EPSG:{}", 32700. + zone)),
-            _ => {}
-        }
+        longitude = angle(POLE_LONGITUDE).unwrap_or(longitude);
     }
 
     let value = |name| match name {
@@ -256,8 +350,8 @@ fn projected(keys: &GeoKeys) -> Option<String> {
         "scale_factor" => scale,
         "standard_parallel_1" => parallels[0].unwrap_or(0.),
         "standard_parallel_2" => parallels[1].unwrap_or(0.),
-        "azimuth" => keys.double(AZIMUTH).unwrap_or(0.),
-        _ => keys.double(RECTIFIED_GRID_ANGLE).unwrap_or(90.),
+        "azimuth" => angle(AZIMUTH).unwrap_or(0.),
+        _ => angle(RECTIFIED_GRID_ANGLE).unwrap_or(90.),
     };
     let parameters = parameters.split(' ').map(|name| (name, value(name)));
     let parameters = parameters.chain([("false_easting", easting), ("false_northing", northing)]);
@@ -267,8 +361,7 @@ fn projected(keys: &GeoKeys) -> Option<String> {
         .find_map(|&key| keys.text(key));
     let name = quoted(part(citation, "PCS Name").or(citation));
     Some(format!(
-        "PROJCS[{name},{},PROJECTION[\"{projection}\"]{},UNIT[\"{unit}\",{meters}]]",
-        base.wkt,
+        "PROJCS[{name},{base},PROJECTION[\"{projection}\"]{},UNIT[\"{unit}\",{meters}]]",
         parameters.collect::<String>()
     ))
 }
@@ -363,9 +456,10 @@ mod tests {
         );
         assert_eq!(
             describe(&albers).unwrap(),
-            "PROJCS[\"unknown\",GEOGCS[\"unknown\",DATUM[\"North_American_Datum_1983\",\
-             SPHEROID[\"GRS 1980\",6378137,298.257222101]],PRIMEM[\"Greenwich\",0],\
-             UNIT[\"degree\",0.0174532925199433],AUTHORITY[\"EPSG\",\"4269\"]],\
+            "PROJCS[\"unknown\",GEOGCS[\"unknown\",DATUM[\"unknown\",\
+             SPHEROID[\"unknown\",6378137,298.257222101],AUTHORITY[\"EPSG\",\"6269\"]],\
+             PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433],\
+             AUTHORITY[\"EPSG\",\"4269\"]],\
              PROJECTION[\"Albers_Conic_Equal_Area\"],PARAMETER[\"latitude_of_center\",23],\
              PARAMETER[\"longitude_of_center\",-96],PARAMETER[\"standard_parallel_1\",29.5],\
              PARAMETER[\"standard_parallel_2\",45.5],PARAMETER[\"false_easting\",1.5],\
@@ -382,6 +476,15 @@ mod tests {
         assert_eq!(describe(&by_code(16262)), None);
         let geographic = keys(&[(1024, 2), (2048, 32767), (2050, 6258)], &[], &[]);
         assert_eq!(describe(&geographic).unwrap(), "EPSG:4258");
+        // Longitudes from Paris, once in grads and once in degrees.
+        let paris = keys(&[(1024, 2), (2048, 4807)], &[], &[]);
+        assert_eq!(describe(&paris).unwrap(), "EPSG:4807");
+        let paris = keys(&[(1024, 2), (2048, 4807), (2054, 9102)], &[], &[]);
+        let paris = describe(&paris).unwrap();
+        assert!(
+            paris.starts_with("GEOGCS[") && !paris.contains("\"4807\""),
+            "{paris}"
+        );
 
         // The name of a zone is not enough.
         let by_numbers = |scale: f64| {
@@ -392,33 +495,121 @@ mod tests {
         assert_eq!(by_numbers(0.9996), "EPSG:32631");
         let other = by_numbers(0.9999);
         assert!(other.starts_with("PROJCS[\"WGS 84 / UTM zone 31N\",GEOGCS["));
-        assert_eq!(crate::proj_native::parse_crs(&other), None);
+        assert_eq!(crs::code(&other), None);
+
+        // The map of France, whose base has no code in the file.
+        let doubles: &[(u16, &[f64])] = &[
+            (3078, &[49.]),
+            (3079, &[44.]),
+            (3082, &[700_000.]),
+            (3083, &[6_600_000.]),
+            (3084, &[3.]),
+            (3085, &[46.5]),
+            (3086, &[700_000.]),
+            (3087, &[6_600_000.]),
+        ];
+        let datum = [
+            (1024, 1),
+            (2048, 32767),
+            (2050, 6171),
+            (3072, 32767),
+            (3075, 8),
+        ];
+        assert_eq!(describe(&keys(&datum, doubles, &[])).unwrap(), "EPSG:2154");
     }
 
     #[test]
-    fn what_needs_the_epsg_dataset_is_left_out() {
+    fn what_nobody_can_know_is_left_out() {
         let sphere: &[(u16, &[f64])] = &[(2057, &[6371000.]), (2058, &[6371000.])];
-        for (numbers, understood) in [
-            (vec![(1024, 2), (2048, 32767)], true),
-            (vec![(1024, 2), (2048, 32767), (2054, 9105)], false), // in grads
-            (vec![(1024, 2), (2048, 4807)], false),                // from Paris
-            (vec![(1024, 2), (2048, 32767), (2051, 8903)], false), // from Paris
-            (vec![(1024, 2), (2048, 32767), (2050, 6807)], false),
-            (vec![(1024, 1), (2048, 4326), (3075, 24)], true),
-            (vec![(1024, 1), (2048, 4326), (3075, 2)], false),
+        let nothing: &[(u16, &[f64])] = &[];
+        for (axes, numbers, understood) in [
+            (sphere, vec![(1024, 2), (2048, 32767)], true),
+            (nothing, vec![(1024, 2), (2048, 32767)], false),
+            (nothing, vec![(1024, 2), (2048, 32767), (2056, 7004)], true),
+            (nothing, vec![(1024, 2), (2048, 32767), (2056, 7099)], false),
+            (nothing, vec![(1024, 2), (2048, 31999)], false),
+            // In grads, and with minutes and seconds as digits.
+            (sphere, vec![(1024, 2), (2048, 32767), (2054, 9105)], true),
+            (sphere, vec![(1024, 2), (2048, 32767), (2054, 9107)], false),
+            // From Paris, and from nowhere.
+            (sphere, vec![(1024, 2), (2048, 32767), (2051, 8903)], true),
+            (sphere, vec![(1024, 2), (2048, 32767), (2051, 8950)], false),
+            // The number of this datum means Paris, too.
+            (nothing, vec![(1024, 2), (2048, 32767), (2050, 6807)], true),
             (
-                vec![(1024, 1), (2048, 4326), (3075, 24), (3076, 9084)],
+                nothing,
+                vec![(1024, 2), (2048, 32767), (2050, 6807), (2051, 8901)],
                 false,
-            ), // in Indian yards
-            (vec![(1024, 3), (2048, 4326)], false),
+            ),
+            (nothing, vec![(1024, 1), (2048, 4326), (3075, 24)], true),
+            (nothing, vec![(1024, 1), (2048, 4326), (3075, 2)], false),
+            // In Indian yards, and in degrees.
+            (
+                nothing,
+                vec![(1024, 1), (2048, 4326), (3075, 24), (3076, 9084)],
+                true,
+            ),
+            (
+                nothing,
+                vec![(1024, 1), (2048, 4326), (3075, 24), (3076, 9102)],
+                false,
+            ),
+            (nothing, vec![(1024, 3), (2048, 4326)], false),
         ] {
-            let found = describe(&keys(&numbers, sphere, &[]));
+            let found = describe(&keys(&numbers, axes, &[]));
             assert_eq!(found.is_some(), understood, "{numbers:?}: {found:?}");
+            // The engine must understand its own words.
+            if let Some(found) = found {
+                assert!(crs::Crs::read(&found).is_ok(), "{found}");
+            }
         }
+
+        // As GDAL writes it: the longitude of Paris in degrees, but multiplied as if in grads.
+        let paris: &[(u16, &[f64])] = &[
+            (2057, &[6378249.2]),
+            (2059, &[293.466021293627]),
+            (2061, &[0.03671310995113854]),
+            (3080, &[0.]),
+            (3081, &[51.99999999999999]),
+            (3082, &[600000.]),
+            (3083, &[200000.]),
+            (3092, &[0.99987742]),
+        ];
+        let numbers = [
+            (1024, 1),
+            (2048, 32767),
+            (2050, 6807),
+            (2054, 9105),
+            (3072, 32767),
+            (3075, 9),
+        ];
+        assert_eq!(describe(&keys(&numbers, paris, &[])).unwrap(), "EPSG:27562");
+        // The name of this datum once stood for one on the ellipsoid of Clarke.
+        let numbers = [(1024, 2), (2048, 32767), (2050, 6702)];
+        assert_eq!(describe(&keys(&numbers, &[], &[])).unwrap(), "EPSG:4702");
+        let clarke: &[(u16, &[f64])] = &[(2057, &[6378249.145]), (2059, &[293.465])];
+        let old = describe(&keys(&numbers, clarke, &[])).unwrap();
+        assert!(
+            old.contains("6378249.145,293.465]]") && !old.contains("AUTHORITY"),
+            "{old}"
+        );
+
         // A projection that GeoTIFF has no keys for.
         let wkt = "PROJCS[\"World_Mollweide\",GEOGCS[\"GCS_WGS_1984\"]]";
         let text = format!("ESRI PE String = {wkt}|");
         let mollweide = keys(&[(1024, 32767), (2048, 4326)], &[], &[(3073, &text)]);
         assert_eq!(describe(&mollweide).unwrap(), wkt);
+    }
+
+    #[test]
+    fn the_ellipsoids_are_about_as_large_as_the_earth() {
+        for (number, a, second) in ELLIPSOIDS {
+            let (a, b) = crs::half_axes(a, second);
+            assert!(6_355_000. < b && b <= a && a < 6_379_000., "{number}");
+        }
+        let numbers = ELLIPSOIDS.map(|ellipsoid| ellipsoid.0);
+        assert!(numbers.is_sorted());
+        let numbers = UNITS.map(|unit| unit.0);
+        assert!(numbers.is_sorted());
     }
 }

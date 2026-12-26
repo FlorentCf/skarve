@@ -2705,11 +2705,7 @@ fn compile_geometry(
     let mut zones = Vec::with_capacity(spec.zones.len());
     let mut bytes = 4096usize;
     let threads = crate::parallel::effective_threads(None);
-    if threads > 1
-        && spec.zones.len() >= 16
-        && (!spec.reproject
-            || (!cfg!(feature = "gdal") && crate::proj_native::can_transform(&spec.crs, &grid.crs)))
-    {
+    if threads > 1 && spec.zones.len() >= 16 {
         let wave_size = (threads * 32).max(64);
         let mut start = 0usize;
         while start < spec.zones.len() {

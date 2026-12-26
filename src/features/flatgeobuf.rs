@@ -181,9 +181,7 @@ fn read_crs(crs: Table<'_>) -> Result<Option<String>> {
     };
     Ok(match code {
         Some(code) => Some(format!("{authority}:{code}")),
-        None => {
-            (crs.text(4)?.filter(|wkt| !wkt.is_empty())).and_then(|wkt| described_name(wkt, false))
-        }
+        None => (crs.text(4)?.filter(|wkt| !wkt.is_empty())).and_then(|wkt| described_name(wkt)),
     })
 }
 

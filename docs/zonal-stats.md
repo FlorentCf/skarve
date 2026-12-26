@@ -73,7 +73,8 @@ GeoParquet files need `pyarrow`. Other formats, such as KML, and outlines with c
 - a [source specification](sources-and-caching.md) as a dictionary,
 - a `skarve.Source` that is already open,
 - an open rasterio dataset, including a `WarpedVRT` or a `MemoryFile`,
-- an xarray DataArray with coordinates, for example from `rioxarray`,
+- an xarray DataArray with coordinates, for example from `rioxarray`, or climate and weather
+  data by the CF conventions, with rotated poles, satellite grids and coordinates in kilometers,
 - a NumPy array together with `transform`, an `Affine` or a GDAL geotransform, and
   `raster_crs` if the zones are in another CRS,
 - [many files that together are one raster](#files-side-by-side), as in `"tiles/*.tif"`,
@@ -146,8 +147,9 @@ pixel a zone covers.
 
 ## Coordinate systems
 
-Zones and raster must have the same CRS. If they don't, pass `reproject=True` to move
-the zones to the CRS of the raster:
+Skarve knows [the coordinate systems](coordinate-systems.md) of EPSG and Esri. Zones and raster
+must have the same CRS. If they don't, pass `reproject=True` to move the zones to the CRS of the
+raster:
 
 ```text
 ValueError: the zones are in EPSG:4326, but the raster is in EPSG:32631; pass reproject=True

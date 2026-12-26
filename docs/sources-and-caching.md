@@ -64,6 +64,16 @@ transform again before saving (`ds.rio.write_transform()` in rioxarray), or
 remove the attribute to use the coordinates. Coordinates may name the centers of
 the cells or their first corners.
 
+**Coordinate system.** The array, its `grid_mapping` variable or the root group can
+name it as a code, WKT, PROJJSON or PROJ string, in `spatial_ref`, `crs_wkt`, `proj:epsg`,
+`_CRS` and other attributes that programs write. Climate and weather data describe it
+by the [CF conventions](https://cfconventions.org) instead: rotated poles, geostationary
+satellites and all other grid mappings are understood, except `oblique_mercator`. If
+nothing names a CRS and the coordinates are longitudes and latitudes, as in global
+models, it is WGS 84. The `units` of the coordinates count, such as kilometers, or the
+radians in which satellites measure. If they do not fit the CRS, opening the store
+fails. See [Coordinate systems](coordinate-systems.md) for what else is understood.
+
 **NoData.** The first of these that applies is used:
 
 1. the `_FillValue`, `missing_value` or `nodata` attribute; if there are several,

@@ -200,6 +200,30 @@ def find_wheel_platform(*binaries: Path) -> str:
     return sysconfig.get_platform().replace("-", "_").replace(".", "_")
 
 
+def copy_verified_notices(entries: list[dict], notices_dest: Path) -> list[dict]:
+    """Copy the notices of a component in third_party/DEPENDENCIES.json, if they are the reviewed ones."""
+    copied = []
+    for entry in entries:
+        rel = Path(entry["path"])
+        src = ROOT / rel
+        if not src.is_file() or sha256_file(src) != entry["sha256"]:
+            raise RuntimeError(f"Missing or modified notice file: {rel}")
+        dst = notices_dest / Path(*rel.parts[2:])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append({"file": dst.relative_to(notices_dest).as_posix(), "sha256": entry["sha256"]})
+    return copied
+
+
+def collect_data_notices(notices_dest: Path) -> list[dict]:
+    """The data that is compiled in, such as the tables of coordinate systems, with its notices."""
+    reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
+    return [
+        {**item, "notices": copy_verified_notices(item["notices"], notices_dest)}
+        for item in reviewed["data"]
+    ]
+
+
 def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
     """Verify the Cargo graph of the build against third_party/DEPENDENCIES.json and copy notices."""
     notices_dest.mkdir(parents=True, exist_ok=True)
@@ -251,18 +275,7 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
         if rec is not None:
             if rec["license_expression"] != lic:
                 raise RuntimeError(f"License mismatch for {name} {version}: {lic} != {rec['license_expression']}")
-            copied_notices = []
-            for entry in rec["notices"]:
-                rel = Path(entry["path"])
-                src = ROOT / rel
-                if not src.is_file() or sha256_file(src) != entry["sha256"]:
-                    raise RuntimeError(f"Missing or modified notice file: {rel}")
-                dst = notices_dest / Path(*rel.parts[2:])
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-                copied_notices.append(
-                    {"file": dst.relative_to(notices_dest).as_posix(), "sha256": entry["sha256"]}
-                )
+            copied_notices = copy_verified_notices(rec["notices"], notices_dest)
             records.append(
                 {
                     "ecosystem": "Rust",
@@ -399,6 +412,7 @@ def main() -> None:
             "library_dynamic_links": lib_links,
             "cli_dynamic_links": bin_links,
             "rust_dependencies": rust_notices,
+            "data": collect_data_notices(notices_staging),
         }
 
         # 1. Build Python universal-ABI platform wheel (`py3-none-<platform>`)

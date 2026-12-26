@@ -3,11 +3,7 @@
 //! Rasters are never resampled. But the pixels of two rasters often consist of whole pixels of the
 //! same finer grid, for example if those of one are five times as large, or if they are shifted by
 //! half a pixel. On that grid, all pixels of both keep their values and their exact places.
-use crate::{
-    geotiff_crs,
-    longitudes::{TURN, are_degrees},
-    model::Grid,
-};
+use crate::{crs::are_degrees, geotiff_crs, longitudes::TURN, model::Grid};
 use anyhow::{Result, ensure};
 
 /// How far edges of pixels that belong together can be apart, in pixels of the finer grid. Some

@@ -789,84 +789,24 @@ class Engine:
             self._guard.release()
 
     def infuse_xarray(self, data_array, *, id=None, allow_rotated=False, copy=False):
-        """Register an ``xarray.DataArray`` (2D ``(y, x)`` or 3D ``(band, y, x)``) directly in memory."""
-        import numpy as np
+        """Register an ``xarray.DataArray`` directly in memory.
 
-        crs_str = None
-        transform = None
-        nodata = None
+        It has rows and columns, and can have one more dimension for bands, in any order. The CRS is
+        that of rioxarray, or what the attributes say in one of the usual ways.
+        """
+        from skarve import data_arrays
 
-        rio = getattr(data_array, "rio", None)
-        if rio is not None:
-            try:
-                if rio.crs is not None:
-                    crs_str = str(rio.crs)
-            except Exception:
-                pass
-            try:
-                transform = rio.transform().to_gdal()
-            except Exception:
-                pass
-            try:
-                nodata = rio.nodata
-            except Exception:
-                pass
+        raster = data_arrays.in_memory(data_array, self._read_crs)
+        return self.infuse_array(**raster, id=id, allow_rotated=allow_rotated, copy=copy)
 
-        attrs = getattr(data_array, "attrs", {}) or {}
-        if crs_str is None:
-            for key in ("crs", "crs_wkt", "spatial_ref"):
-                val = attrs.get(key)
-                if isinstance(val, str) and val.strip():
-                    crs_str = val
-                    break
-        if crs_str is None and hasattr(data_array, "coords") and "spatial_ref" in data_array.coords:
-            sr_attrs = getattr(data_array.coords["spatial_ref"], "attrs", {}) or {}
-            for key in ("crs_wkt", "spatial_ref", "proj4"):
-                val = sr_attrs.get(key)
-                if isinstance(val, str) and val.strip():
-                    crs_str = val
-                    break
-        if crs_str is None:
-            raise ValueError("Could not determine explicit CRS from DataArray (.rio.crs, .attrs['crs'], or coords['spatial_ref'])")
+    def _read_crs(self, crs, units=()):
+        """A CRS as the engine writes it, and by what coordinates in some units are to be multiplied.
 
-        if nodata is None:
-            for key in ("_FillValue", "nodata", "missing_value"):
-                if key in attrs and attrs[key] is not None:
-                    nodata = float(attrs[key])
-                    break
-
-        if transform is None:
-            dims = list(data_array.dims)
-            if len(dims) not in (2, 3):
-                raise ValueError(f"Expected 2D or 3D DataArray, got dims={dims}")
-            y_dim, x_dim = dims[-2], dims[-1]
-            xs = np.asarray(data_array.coords[x_dim].values, dtype=np.float64)
-            ys = np.asarray(data_array.coords[y_dim].values, dtype=np.float64)
-            if xs.ndim != 1 or ys.ndim != 1 or len(xs) < 1 or len(ys) < 1:
-                raise ValueError("DataArray requires 1D x and y coordinates")
-            dx = float(xs[1] - xs[0]) if len(xs) > 1 else 1.0
-            dy = float(ys[1] - ys[0]) if len(ys) > 1 else -1.0
-            if len(xs) > 2 and not np.allclose(np.diff(xs), dx, rtol=1e-9, atol=abs(dx) * 1e-9):
-                raise ValueError("DataArray x coordinate spacing is non-uniform")
-            if len(ys) > 2 and not np.allclose(np.diff(ys), dy, rtol=1e-9, atol=abs(dy) * 1e-9):
-                raise ValueError("DataArray y coordinate spacing is non-uniform")
-            transform = (float(xs[0]) - 0.5 * dx, dx, 0.0, float(ys[0]) - 0.5 * dy, 0.0, dy)
-
-        scale = float(attrs.get("scale_factor", 1.0))
-        offset = float(attrs.get("add_offset", 0.0))
-        unit = attrs.get("units")
-        return self.infuse_array(
-            data_array.values,
-            transform,
-            crs_str,
-            id=id,
-            nodata=nodata,
-            scale=scale,
-            offset=offset,
-            unit=unit,
-            allow_rotated=allow_rotated,
-            copy=copy,
-        )
+        `crs` is a name, a definition, or a dictionary with the attributes of a CF grid mapping.
+        """
+        units = [unit if isinstance(unit, str) else "" for unit in units]
+        found = self.call(dict(op="read_crs", crs=crs, units=units))
+        return found["crs"], found["factors"]
 
     def carve_partial(self, zone, *, source=None, spec=None, bands=None, metrics=None,
                       crs=None, reproject=False, shard_window=None, dataset_id=None, **options):

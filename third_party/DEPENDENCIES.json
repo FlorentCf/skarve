@@ -1,7 +1,7 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "511781a5bf9ec2888e0cadb1c039c7370d775fc16fd1fcbd06d1a9fdd133a89e",
+  "cargo_lock_sha256": "1ced5d9d12820756cdf106521f30beaea19aa12ca70f45532c5af5065345e723",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
   "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
@@ -3731,6 +3731,50 @@
         {
           "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/zstd/LICENSE",
           "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+        }
+      ]
+    }
+  ],
+  "data": [
+    {
+      "name": "EPSG Geodetic Parameter Dataset",
+      "version": "v13.108",
+      "owner": "International Association of Oil & Gas Producers (IOGP)",
+      "license": "EPSG dataset terms of use, revised 8 April 2016",
+      "relationship": "Numbers and names of coordinate systems, and shifts between them, in src/crs/*.txt and src/geotiff_wkt.rs, extracted by scripts/crs_tables.py from the copy in PROJ. The script names the few numbers that are not those of EPSG.",
+      "source": "https://epsg.org",
+      "notices": [
+        {
+          "path": "third_party/notices/data/epsg/TERMS_OF_USE.txt",
+          "sha256": "3cfafb538aa15c13759f22291a17ed8275804105672e09c617f7a9241fb49c88"
+        }
+      ]
+    },
+    {
+      "name": "Esri projection engine database",
+      "version": "ArcGIS Pro 3.6",
+      "owner": "Esri",
+      "license": "Apache-2.0",
+      "relationship": "The same for the systems that only Esri has.",
+      "source": "https://github.com/Esri/projection-engine-db-doc",
+      "notices": [
+        {
+          "path": "third_party/notices/data/esri/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    {
+      "name": "PROJ",
+      "version": "9.9.1",
+      "owner": "The PROJ contributors",
+      "license": "MIT",
+      "relationship": "Its database is where both come from, and src/crs has constants and formulas of some projections from it. The library itself is not included.",
+      "source": "https://proj.org",
+      "notices": [
+        {
+          "path": "third_party/notices/data/proj/COPYING",
+          "sha256": "6a8f30793e877d32e3f88b972f0970a051a3b5a26cd057d3993cb51e21c43319"
         }
       ]
     }

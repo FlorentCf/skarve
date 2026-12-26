@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     coverage::{Covered, Scratch, Zone, tests::Random},
+    crs::are_degrees,
     geometry::{prepare_geometry, prepare_whole_geometry, wkb_to_value},
-    longitudes::are_degrees,
     model::MAX_BYTES,
 };
 use serde_json::Value;

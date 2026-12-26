@@ -44,7 +44,7 @@ pip install "skarve-engine[geo]"
 ```
 
 also installs GeoPandas, PyArrow and rasterio. With them, Skarve reads every format of rasters and vector files
-that GDAL knows, and GeoParquet, and moves zones between any coordinate systems.
+that GDAL knows, and GeoParquet.
 
 ## On the command line
 

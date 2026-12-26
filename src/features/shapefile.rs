@@ -288,7 +288,7 @@ pub(super) fn read(
             "the .prj file does not describe the CRS as WKT"
         ));
     }
-    let crs = crs.and_then(|crs| described_name(&crs, true));
+    let crs = crs.and_then(|crs| described_name(&crs));
     // This is how to tell GDAL that a file is wrong about it.
     let encoding = match env::var("SHAPE_ENCODING")
         .ok()

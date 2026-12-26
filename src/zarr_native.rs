@@ -20,13 +20,14 @@
 use crate::{
     aggregate::{Acc, Options, Recipe},
     blosc, buckets,
+    crs::{Crs, Unit},
     decompress::{Codec, fill_exactly},
     downloads::{Bytes, Downloads, Order, at_once, join},
     http::{Account, Server, Task, Version, Whole, is_url},
     io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
     model::{Grid, Raster, check_cancel},
     parallel::{self, Permits},
-    proj_native::{canonical_crs, crs_equivalent},
+    projection::is_same,
     shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
         Ahead, BandMetadata, Chunks, Counted, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
@@ -2091,81 +2092,46 @@ fn parse_proj_transform_value(val: &Value) -> Result<Option<[f64; 6]>> {
     Ok(Some([nums[2], nums[0], nums[1], nums[5], nums[3], nums[4]]))
 }
 
-fn extract_crs_from_attrs(attrs: &Map<String, Value>) -> Result<Option<String>> {
-    if let Some(crs_obj) = attrs.get("_CRS").and_then(Value::as_object) {
-        if let Some(wkt) = crs_obj.get("wkt").and_then(Value::as_str) {
-            if !wkt.trim().is_empty() {
-                return Ok(Some(normalize_crs_label(wkt)));
-            }
+/// What some attributes say about the CRS, the usual ones first.
+fn crs_texts(attrs: &Map<String, Value>) -> Vec<String> {
+    // Notes of GDAL, of the GeoZarr conventions and of rioxarray, and names that satellite
+    // products have used before there were any.
+    const NAMES: [&str; 17] = [
+        "proj:epsg",
+        "epsg",
+        "proj:code",
+        "crs_wkt",
+        "proj:wkt2",
+        "wkt",
+        "crs",
+        "proj:projjson",
+        "spatial_ref",
+        "proj4",
+        "proj4_string",
+        "proj4string",
+        "proj4text",
+        "proj4_params",
+        "srid",
+        "epsg_code",
+        "spatial_epsg",
+    ];
+    let of_gdal = attrs.get("_CRS").into_iter().flat_map(|crs| {
+        let names = ["wkt", "url", "projjson", "epsg"];
+        names.into_iter().filter_map(|name| crs.get(name))
+    });
+    let others = NAMES.iter().filter_map(|name| attrs.get(*name));
+    let texts = of_gdal.chain(others).filter_map(|value| match value {
+        Value::String(text) => {
+            let text = text.trim();
+            let is_code = text.bytes().all(|byte| byte.is_ascii_digit());
+            let code = is_code.then(|| format!("EPSG:{text}"));
+            (!text.is_empty()).then(|| code.unwrap_or_else(|| text.to_owned()))
         }
-        if let Some(url) = crs_obj.get("url").and_then(Value::as_str) {
-            if !url.trim().is_empty() {
-                return Ok(Some(normalize_crs_label(url)));
-            }
-        }
-        if let Some(pjson) = crs_obj.get("projjson") {
-            if pjson.is_object() {
-                let s = serde_json::to_string(pjson)?;
-                return Ok(Some(normalize_crs_label(&s)));
-            } else if let Some(s) = pjson.as_str() {
-                if !s.trim().is_empty() {
-                    return Ok(Some(normalize_crs_label(s)));
-                }
-            }
-        }
-        if let Some(code) = crs_obj.get("epsg").and_then(Value::as_u64) {
-            return Ok(Some(normalize_crs_label(&format!("EPSG:{code}"))));
-        }
-    }
-
-    if let Some(epsg_val) = attrs.get("proj:epsg").or_else(|| attrs.get("epsg")) {
-        if let Some(code) = epsg_val.as_u64() {
-            return Ok(Some(normalize_crs_label(&format!("EPSG:{code}"))));
-        }
-        if let Some(s) = epsg_val.as_str() {
-            let t = s.trim();
-            if !t.is_empty() {
-                let label = if t.bytes().all(|b| b.is_ascii_digit()) {
-                    format!("EPSG:{t}")
-                } else {
-                    t.to_owned()
-                };
-                return Ok(Some(normalize_crs_label(&label)));
-            }
-        }
-    }
-
-    if let Some(code_str) = attrs.get("proj:code").and_then(Value::as_str) {
-        if !code_str.trim().is_empty() {
-            return Ok(Some(normalize_crs_label(code_str)));
-        }
-    }
-
-    for key in ["crs_wkt", "proj:wkt2", "wkt", "crs"] {
-        if let Some(s) = attrs.get(key).and_then(Value::as_str) {
-            let t = s.trim();
-            if !t.is_empty() {
-                return Ok(Some(normalize_crs_label(t)));
-            }
-        }
-    }
-
-    if let Some(pjson) = attrs.get("proj:projjson") {
-        if pjson.is_object() {
-            let s = serde_json::to_string(pjson)?;
-            return Ok(Some(normalize_crs_label(&s)));
-        }
-    }
-
-    // `spatial_ref` in `.zattrs`: string WKT/EPSG when inline (as opposed to `"grid_mapping": "spatial_ref"`).
-    if let Some(sr) = attrs.get("spatial_ref").and_then(Value::as_str) {
-        let t = sr.trim();
-        if t.contains('[') || t.contains(':') || t.starts_with('+') {
-            return Ok(Some(normalize_crs_label(t)));
-        }
-    }
-
-    Ok(None)
+        Value::Object(_) => Some(value.to_string()),
+        Value::Number(code) => Some(format!("EPSG:{code}")),
+        _ => None,
+    });
+    texts.collect()
 }
 
 fn extract_transform_from_attrs(attrs: &Map<String, Value>) -> Result<Option<[f64; 6]>> {
@@ -2188,7 +2154,7 @@ fn extract_transform_from_attrs(attrs: &Map<String, Value>) -> Result<Option<[f6
 
 fn normalize_crs_label(raw: &str) -> String {
     let trimmed = raw.trim();
-    canonical_crs(trimmed).unwrap_or_else(|| trimmed.to_owned())
+    crate::crs::code(trimmed).unwrap_or_else(|| trimmed.to_owned())
 }
 
 fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Result<String> {
@@ -2199,19 +2165,11 @@ fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Resul
                 !exp_norm.is_empty() && exp_norm.len() <= 4096,
                 "explicit source CRS exceeds budget"
             );
-            match crs_equivalent(&emb, &exp_norm) {
-                Some(true) => Ok(emb),
-                Some(false) => bail!(
-                    "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
-                ),
-                None => {
-                    ensure!(
-                        emb == exp_norm,
-                        "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
-                    );
-                    Ok(emb)
-                }
-            }
+            ensure!(
+                is_same(&emb, &exp_norm).unwrap_or(false),
+                "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
+            );
+            Ok(emb)
         }
         (Some(emb), None) => Ok(emb),
         (None, Some(exp)) => {
@@ -2483,46 +2441,64 @@ impl CoordinateArray {
     }
 }
 
-/// Check a stored transform against the coordinate variables of the raster's own dimensions, and
-/// return the names of those that confirm it.
-///
-/// xarray carries attributes along when it slices, flips or coarsens, so a stored `GeoTransform` can
-/// describe another raster, while coordinates always follow the data. They may name the centers of
-/// the cells or their first corners, so this only settles which cells they belong to.
-fn check_transform_against_coordinates(
+/// What the attributes of a coordinate variable say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Meaning {
+    unit: Option<Unit>,
+    /// Whether the coordinates are longitudes or latitudes between the poles of the Earth.
+    is_global: bool,
+}
+
+impl Meaning {
+    /// `data_arrays.py` does the same for those of xarray.
+    fn read(variable: &str, attrs: &Map<String, Value>) -> Self {
+        let text = |name| attrs.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (units, standard_name) = (text("units"), text("standard_name"));
+        let variable = variable.rsplit('/').next().unwrap_or(variable);
+        let variable = variable.to_ascii_lowercase();
+        let is_global = match standard_name {
+            "" => {
+                let starts = ["degrees_e", "degrees_n"];
+                let names = ["longitude", "latitude", "lon", "lat"];
+                starts.iter().any(|start| units.starts_with(start))
+                    || names.contains(&variable.as_str())
+            }
+            name => ["longitude", "latitude"].contains(&name),
+        };
+        Self {
+            unit: Unit::read(units),
+            is_global,
+        }
+    }
+}
+
+/// The first and the last coordinate along a dimension, as a variable has them.
+struct Ends {
+    variable: String,
+    values: [f64; 2],
+    /// By which part of itself a coordinate can be rounded.
+    rounding: f64,
+    meaning: Meaning,
+}
+
+/// The coordinates along both dimensions of a raster, if its own group has variables for them.
+fn read_ends(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
-    transform: &[f64; 6],
     cancel: &AtomicBool,
-) -> Result<Vec<String>> {
+) -> Result<[Option<Ends>; 2]> {
+    let mut found = [None, None];
     let Some([.., y_dim, x_dim]) = parsed.dim_names.as_deref() else {
-        return Ok(Vec::new());
+        return Ok(found);
     };
-    // Only variables in the same group label this array, and a rotated grid cannot have any.
-    let north_up = transform[2] == 0.0 && transform[4] == 0.0;
-    if parsed.array_prefix.is_empty() || !north_up || transform[1] * transform[5] == 0.0 {
-        return Ok(Vec::new());
-    }
-    /// The coordinate that names one cell, and where it lies in that cell according to the
-    /// transform: 0 for the first corner, 0.5 for the center.
-    struct Label {
-        variable: String,
-        cell: String,
-        coordinate: f64,
-        center: f64,
-        position: f64,
-        tolerance: f64,
+    if parsed.array_prefix.is_empty() {
+        return Ok(found);
     }
     let group = parsed.array_prefix.rsplit_once('/').map_or("", |g| g.0);
-    let mut labels = Vec::new();
-    let mut names = Vec::new();
-    let mut only_numbered = true;
-    for (dim, axis, cells, origin, step) in [
-        (x_dim, "column", parsed.width, transform[0], transform[1]),
-        (y_dim, "row", parsed.height, transform[3], transform[5]),
-    ] {
+    let cells = [parsed.width, parsed.height];
+    for ((dim, cells), found) in [x_dim, y_dim].into_iter().zip(cells).zip(&mut found) {
         let name = join_prefix_key(group, dim);
         if validate_rel_key(&name).is_err() {
             continue;
@@ -2533,49 +2509,109 @@ fn check_transform_against_coordinates(
             continue;
         };
         // A variable that is not readable here, such as text, cannot contradict the transform.
-        let Ok(Some(array)) =
-            CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells)
-        else {
+        let array = CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells);
+        let Ok(Some(array)) = array else {
             continue;
         };
         let (first, last) = array.read_ends(backend, cancel)?;
-        if !first.is_finite() || !last.is_finite() {
-            continue;
-        }
-        let rounding = match array.value_type {
-            CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
-            _ => f64::EPSILON,
-        };
-        for (index, coordinate) in [(0, first), (cells - 1, last)] {
-            only_numbered &= coordinate == index as f64;
-            labels.push(Label {
-                variable: name.clone(),
-                cell: format!("{axis} {index}"),
-                coordinate,
-                center: origin + (index as f64 + 0.5) * step,
-                position: (coordinate - origin) / step - index as f64,
-                tolerance: 0.1 + (coordinate.abs().max(origin.abs()) * rounding / step).abs(),
+        if first.is_finite() && last.is_finite() {
+            *found = Some(Ends {
+                variable: name,
+                values: [first, last],
+                rounding: match array.value_type {
+                    CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
+                    _ => f64::EPSILON,
+                },
+                meaning: Meaning::read(dim, &attrs),
             });
         }
-        names.push(name);
     }
-    // Cells that are simply numbered have no location to compare.
-    if only_numbered {
-        return Ok(Vec::new());
+    Ok(found)
+}
+
+/// Check a stored transform against the coordinates, and return it in the units of the CRS with
+/// the names of the variables that confirm it. `factors` has how many of these units those of the
+/// coordinates are. The transform can be in either.
+///
+/// xarray carries attributes along when it slices, flips or coarsens, so a stored `GeoTransform` can
+/// describe another raster, while coordinates always follow the data. They may name the centers of
+/// the cells or their first corners, so this only settles which cells they belong to.
+fn check_transform(
+    transform: [f64; 6],
+    size: [usize; 2],
+    ends: &[Option<Ends>; 2],
+    factors: [f64; 2],
+) -> Result<([f64; 6], Vec<String>)> {
+    // A rotated grid cannot have coordinates along its dimensions.
+    let north_up = transform[2] == 0.0 && transform[4] == 0.0;
+    if !north_up || transform[1] * transform[5] == 0.0 {
+        return Ok((transform, Vec::new()));
     }
-    let all_at = |position: f64| {
+    /// The coordinate that names one cell, and where it lies in that cell according to the
+    /// transform: 0 for the first corner, 0.5 for the center.
+    struct Label<'a> {
+        variable: &'a str,
+        cell: String,
+        coordinate: f64,
+        center: f64,
+        position: f64,
+        tolerance: f64,
+    }
+    let axes = [
+        ("column", transform[0], transform[1]),
+        ("row", transform[3], transform[5]),
+    ];
+    let labels = |factors: [f64; 2]| {
+        let mut labels = Vec::new();
+        for (at, (axis, origin, step)) in axes.into_iter().enumerate() {
+            let Some(ends) = &ends[at] else { continue };
+            for (index, coordinate) in [0, size[at] - 1].into_iter().zip(ends.values) {
+                let coordinate = coordinate * factors[at];
+                let rounded = coordinate.abs().max(origin.abs()) * ends.rounding;
+                labels.push(Label {
+                    variable: &ends.variable,
+                    cell: format!("{axis} {index}"),
+                    coordinate,
+                    center: origin + (index as f64 + 0.5) * step,
+                    position: (coordinate - origin) / step - index as f64,
+                    tolerance: 0.1 + (rounded / step).abs(),
+                });
+            }
+        }
         labels
-            .iter()
-            .all(|label| (label.position - position).abs() <= label.tolerance)
     };
-    if all_at(0.5) || all_at(0.0) {
-        return Ok(names);
+    let fits = |labels: &[Label]| {
+        [0.5, 0.0].iter().any(|position| {
+            let is_there = |label: &Label| (label.position - position).abs() <= label.tolerance;
+            labels.iter().all(is_there)
+        })
+    };
+    // Cells that are simply numbered have no location to compare.
+    let is_numbered = |(at, ends): (usize, &Option<Ends>)| {
+        let numbers = [0., (size[at] - 1) as f64];
+        ends.as_ref().is_none_or(|ends| ends.values == numbers)
+    };
+    if ends.iter().enumerate().all(is_numbered) {
+        return Ok((transform, Vec::new()));
     }
-    let distance = |label: &Label| (label.position - 0.5).abs();
-    let worst = labels
+    let names = || {
+        ends.iter()
+            .flatten()
+            .map(|ends| ends.variable.clone())
+            .collect()
+    };
+    let own = labels(factors);
+    if fits(&own) {
+        return Ok((transform, names()));
+    }
+    if fits(&labels([1.; 2])) {
+        return Ok((scaled(transform, factors), names()));
+    }
+    let distance = |label: &&Label| (label.position - 0.5).abs();
+    let worst = own
         .iter()
-        .max_by(|a, b| distance(a).total_cmp(&distance(b)))
-        .expect("without labels all cells count as numbered");
+        .max_by(|a, b| distance(a).total_cmp(&distance(b)));
+    let worst = worst.expect("without labels all cells count as numbered");
     bail!(
         "Zarr transform does not match the coordinates: it puts the center of {} at {}, but '{}' \
          says {}. The transform probably describes another raster, as it does after slicing with \
@@ -2586,6 +2622,11 @@ fn check_transform_against_coordinates(
         worst.variable,
         worst.coordinate
     )
+}
+
+/// The transform of a grid without rotation in other units.
+fn scaled([x, dx, a, y, b, dy]: [f64; 6], [fx, fy]: [f64; 2]) -> [f64; 6] {
+    [x * fx, dx * fx, a, y * fy, b, dy * fy]
 }
 
 fn affine_from_1d_centers(xs: &[f64], ys: &[f64]) -> Result<[f64; 6]> {
@@ -2844,14 +2885,14 @@ impl ZarrSource {
 
         // Resolve CRS and affine geotransform (from array attrs, grid_mapping `spatial_ref` node,
         // root group attrs, or 1D uniform coordinate arrays `x`/`lon` and `y`/`lat`).
-        let (transform, embedded_crs, coord_receipt) = resolve_georeferencing(
+        let (transform, crs, coord_receipt) = resolve_georeferencing(
             &backend,
             &parsed,
             consolidated_v2.as_ref(),
             consolidated_v3.as_ref(),
+            spec.crs.as_deref(),
             cancel,
         )?;
-        let crs = merge_resolved_crs(embedded_crs, spec.crs.as_deref())?;
 
         let grid = Grid {
             width: parsed.width,
@@ -4018,131 +4059,172 @@ fn load_auxiliary_node_attrs(
     Ok(None)
 }
 
+/// The transform of a raster, its CRS, and which variables were used for them. `explicit` is the
+/// CRS that the caller has named.
 fn resolve_georeferencing(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
+    explicit: Option<&str>,
     cancel: &AtomicBool,
-) -> Result<([f64; 6], Option<String>, Value)> {
-    let mut transform = extract_transform_from_attrs(&parsed.array_attrs)?;
-    let mut crs = extract_crs_from_attrs(&parsed.array_attrs)?;
-
-    // Inspect CF `grid_mapping` target node (e.g. `"spatial_ref"` or `"crs"`), plus standard
-    // `"spatial_ref"` node when the array lives inside a Zarr group.
-    let mut gm_candidates = Vec::new();
-    if let Some(gm) = parsed
+) -> Result<([f64; 6], String, Value)> {
+    let is_nested = !parsed.array_prefix.is_empty();
+    // The variable that describes the CRS has a name in the attributes, or the usual one.
+    let named = parsed
         .array_attrs
         .get("grid_mapping")
-        .and_then(Value::as_str)
-    {
-        let gm_clean = gm.split(':').next().unwrap_or(gm).trim();
-        if !gm_clean.is_empty() {
-            gm_candidates.push(gm_clean.to_owned());
-        }
-    }
-    if !parsed.array_prefix.is_empty() && !gm_candidates.iter().any(|c| c == "spatial_ref") {
-        gm_candidates.push("spatial_ref".to_owned());
+        .and_then(Value::as_str);
+    let named = named.map(|name| name.split(':').next().unwrap_or(name).trim());
+    let named = named.filter(|name| !name.is_empty());
+    let mut variables: Vec<_> = named.into_iter().collect();
+    if is_nested && named != Some("spatial_ref") {
+        variables.push("spatial_ref");
     }
 
-    for gm_name in gm_candidates {
-        if let Some(gm_attrs) = load_auxiliary_node_attrs(
-            backend,
-            parsed.zarr_format,
-            &gm_name,
-            cons_v2,
-            cons_v3,
-            cancel,
-        )? {
-            if transform.is_none() {
-                transform = extract_transform_from_attrs(&gm_attrs)?;
-            }
-            if crs.is_none() {
-                crs = extract_crs_from_attrs(&gm_attrs)?;
-            }
+    let mut holders = vec![parsed.array_attrs.clone()];
+    let mut transform = extract_transform_from_attrs(&parsed.array_attrs)?;
+    for name in variables {
+        if transform.is_some() && known_text(&holders).is_some() {
+            break;
+        }
+        let attrs =
+            load_auxiliary_node_attrs(backend, parsed.zarr_format, name, cons_v2, cons_v3, cancel)?;
+        if let Some(attrs) = attrs {
+            transform = match transform {
+                None => extract_transform_from_attrs(&attrs)?,
+                known => known,
+            };
+            holders.push(attrs);
         }
     }
-
-    // Also inspect root group attributes when the array is nested inside a group.
-    if !parsed.array_prefix.is_empty() {
-        if transform.is_none() {
-            transform = extract_transform_from_attrs(&parsed.root_attrs)?;
-        }
-        if crs.is_none() {
-            crs = extract_crs_from_attrs(&parsed.root_attrs)?;
-        }
-    }
-
-    let mut coord_receipt = Value::Null;
-    if let Some(stored) = &transform {
-        let names =
-            check_transform_against_coordinates(backend, parsed, cons_v2, cons_v3, stored, cancel)?;
-        if !names.is_empty() {
-            coord_receipt = json!({"transform_confirmed_by": names});
-        }
-    } else if !parsed.array_prefix.is_empty() {
-        // Attempt 1D coordinate array discovery (`x`/`lon`/`longitude` and `y`/`lat`/`latitude`).
-        let mut y_names = Vec::new();
-        let mut x_names = Vec::new();
-        if let Some(dims) = &parsed.dim_names {
-            if dims.len() >= 2 {
-                y_names.push(dims[dims.len() - 2].clone());
-                x_names.push(dims[dims.len() - 1].clone());
-            }
-        }
-        for fallback_y in ["y", "lat", "latitude", "Y"] {
-            if !y_names.iter().any(|s| s == fallback_y) {
-                y_names.push(fallback_y.to_owned());
-            }
-        }
-        for fallback_x in ["x", "lon", "longitude", "X"] {
-            if !x_names.iter().any(|s| s == fallback_x) {
-                x_names.push(fallback_x.to_owned());
-            }
-        }
-
-        let find = |names: &[String], cells: usize| -> Result<Option<(String, Vec<f64>)>> {
-            for name in names {
-                let Some((doc, attrs)) = load_coordinate_metadata(
-                    backend,
-                    cons_v2,
-                    cons_v3,
-                    parsed.zarr_format,
-                    name,
-                    cancel,
-                )?
-                else {
-                    continue;
-                };
-                let array = CoordinateArray::parse(parsed.zarr_format, name, &doc, &attrs, cells)?;
-                if let Some(array) = array {
-                    return Ok(Some((name.clone(), array.read_all(backend, cancel)?)));
-                }
-            }
-            Ok(None)
+    if is_nested {
+        transform = match transform {
+            None => extract_transform_from_attrs(&parsed.root_attrs)?,
+            known => known,
         };
-        let (xs_found, ys_found) = both(
-            backend,
-            cancel,
-            || find(&x_names, parsed.width),
-            || find(&y_names, parsed.height),
-        )?;
-
-        if let (Some((x_axis, xs)), Some((y_axis, ys))) = (xs_found, ys_found) {
-            let derived = affine_from_1d_centers(&xs, &ys)?;
-            transform = Some(derived);
-            coord_receipt = json!({
-                "x_coordinate": x_axis,
-                "y_coordinate": y_axis,
-                "uniform_centers_verified": true,
-            });
-        }
+        holders.push(parsed.root_attrs.clone());
     }
 
-    let final_transform = transform.context(
+    /// Where the pixels are.
+    enum Places {
+        Stored([f64; 6], [Option<Ends>; 2]),
+        /// The coordinates of all columns and rows.
+        Centers([(String, Meaning, Vec<f64>); 2]),
+    }
+    let places = match transform {
+        Some(transform) => Some(Places::Stored(
+            transform,
+            read_ends(backend, parsed, cons_v2, cons_v3, cancel)?,
+        )),
+        None if is_nested => {
+            read_centers(backend, parsed, cons_v2, cons_v3, cancel)?.map(Places::Centers)
+        }
+        None => None,
+    };
+    let places = places.context(
         "Zarr dataset lacks affine geotransform metadata (GeoTransform, proj:transform, or uniform 1D x/y coordinate arrays)",
     )?;
-    Ok((final_transform, crs, coord_receipt))
+    let meanings = match &places {
+        Places::Stored(_, ends) => ends.each_ref().map(|ends| {
+            let meaning = ends.as_ref().map(|ends| ends.meaning);
+            meaning.unwrap_or_default()
+        }),
+        Places::Centers(centers) => centers.each_ref().map(|center| center.1),
+    };
+
+    let crs = merge_resolved_crs(crs_of(&holders, meanings)?, explicit)?;
+    let mut factors = [1.; 2];
+    for (factor, meaning) in factors.iter_mut().zip(meanings) {
+        *factor = crate::crs::factor(&crs, meaning.unit)?;
+    }
+    let (transform, receipt) = match places {
+        Places::Stored(transform, ends) => {
+            let size = [parsed.width, parsed.height];
+            let (transform, names) = check_transform(transform, size, &ends, factors)?;
+            let receipt = (!names.is_empty()).then(|| json!({"transform_confirmed_by": names}));
+            (transform, receipt.unwrap_or_default())
+        }
+        Places::Centers([(x, _, xs), (y, _, ys)]) => {
+            let transform = scaled(affine_from_1d_centers(&xs, &ys)?, factors);
+            let receipt = json!({
+                "x_coordinate": x,
+                "y_coordinate": y,
+                "uniform_centers_verified": true,
+            });
+            (transform, receipt)
+        }
+    };
+    Ok((transform, crs, receipt))
+}
+
+/// The first definition or name of a CRS in some attributes that is understood.
+fn known_text(holders: &[Map<String, Value>]) -> Option<String> {
+    let mut texts = holders.iter().flat_map(crs_texts);
+    texts.find(|text| Crs::read(text).is_ok())
+}
+
+/// The CRS that the attributes of a store describe. `meanings` belong to its coordinates.
+fn crs_of(holders: &[Map<String, Value>], meanings: [Meaning; 2]) -> Result<Option<String>> {
+    if let Some(text) = known_text(holders) {
+        return Ok(Some(normalize_crs_label(&text)));
+    }
+    let mut mappings = holders
+        .iter()
+        .filter_map(|attrs| crate::crs::from_grid_mapping(attrs, meanings[0].unit));
+    match (mappings.next(), holders.iter().flat_map(crs_texts).next()) {
+        (Some(Ok(mapping)), _) => Ok(Some(mapping)),
+        // Somebody else may know it.
+        (_, Some(text)) => Ok(Some(text)),
+        (Some(Err(fault)), None) => Err(fault),
+        // As everybody takes them.
+        (None, None) if meanings.iter().all(|meaning| meaning.is_global) => {
+            Ok(Some("EPSG:4326".to_owned()))
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+/// The coordinates of all columns and rows with the names of their variables.
+fn read_centers(
+    backend: &ZarrBackend,
+    parsed: &ParsedZarrArray,
+    cons_v2: Option<&Map<String, Value>>,
+    cons_v3: Option<&Map<String, Value>>,
+    cancel: &AtomicBool,
+) -> Result<Option<[(String, Meaning, Vec<f64>); 2]>> {
+    let own = match parsed.dim_names.as_deref() {
+        Some([.., y, x]) => [Some(y.as_str()), Some(x.as_str())],
+        _ => [None, None],
+    };
+    let names = |own: Option<&str>, usual: [&str; 4]| {
+        let others = usual.into_iter().filter(|name| Some(*name) != own);
+        let names = own.into_iter().chain(others).map(str::to_owned);
+        names.collect::<Vec<_>>()
+    };
+    let y_names = names(own[0], ["y", "lat", "latitude", "Y"]);
+    let x_names = names(own[1], ["x", "lon", "longitude", "X"]);
+    let find = |names: &[String], cells: usize| {
+        for name in names {
+            let format = parsed.zarr_format;
+            let found = load_coordinate_metadata(backend, cons_v2, cons_v3, format, name, cancel)?;
+            let Some((doc, attrs)) = found else {
+                continue;
+            };
+            if let Some(array) = CoordinateArray::parse(format, name, &doc, &attrs, cells)? {
+                let values = array.read_all(backend, cancel)?;
+                return Ok(Some((name.clone(), Meaning::read(name, &attrs), values)));
+            }
+        }
+        Ok(None)
+    };
+    let (xs, ys) = both(
+        backend,
+        cancel,
+        || find(&x_names, parsed.width),
+        || find(&y_names, parsed.height),
+    )?;
+    Ok(xs.zip(ys).map(|(xs, ys)| [xs, ys]))
 }
 
 // ============================================================================
@@ -5593,6 +5675,134 @@ mod tests {
                 "{what}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn climate_data_have_their_own_ways_to_say_where_they_are() {
+        // Three columns and two rows, with the attributes of the data, of the variable `crs`, and
+        // of both coordinates.
+        let store = |array: Value, mapping: Value, x: (&[f64], &str), y: (&[f64], &str)| {
+            let mut array = array;
+            array["_ARRAY_DIMENSIONS"] = json!(["y", "x"]);
+            let coordinates =
+                |dim: &str, units: &str| json!({"_ARRAY_DIMENSIONS": [dim], "units": units});
+            write_store(
+                &[
+                    ("v/.zarray", array_v2(&[2, 3], &[2, 3], "|u1", json!(null))),
+                    ("v/.zattrs", array),
+                    ("crs/.zarray", array_v2(&[], &[], "<i4", json!(null))),
+                    ("crs/.zattrs", mapping),
+                    ("x/.zarray", array_v2(&[3], &[3], "<f8", json!(null))),
+                    ("x/.zattrs", coordinates("x", x.1)),
+                    ("y/.zarray", array_v2(&[2], &[2], "<f8", json!(null))),
+                    ("y/.zattrs", coordinates("y", y.1)),
+                ],
+                &[
+                    ("x/0", le(x.0, f64::to_le_bytes)),
+                    ("y/0", le(y.0, f64::to_le_bytes)),
+                    ("v/0.0", vec![1, 2, 3, 4, 5, 6]),
+                ],
+            )
+        };
+        let mapped = || json!({"grid_mapping": "crs"});
+        let ice = || {
+            json!({
+                "grid_mapping_name": "polar_stereographic", "latitude_of_projection_origin": 90.,
+                "straight_vertical_longitude_from_pole": -45., "standard_parallel": 70.,
+            })
+        };
+        // Nobody else says what the CRS is.
+        let open = |store: &tempfile::TempDir| {
+            let spec = json!({"location": store.path().to_str().unwrap(), "variable": "v"});
+            ZarrSource::open(&make_spec(spec), &AtomicBool::new(false))
+        };
+        let grid = |store: &tempfile::TempDir| {
+            let source = open(store).unwrap();
+            let Grid { crs, transform, .. } = source.metadata().grid.clone();
+            (crs, transform)
+        };
+        let (x, y): (&[f64], &[f64]) = (&[5., 15., 25.], &[95., 85.]);
+
+        // In metres, and in kilometres.
+        let metres = store(mapped(), ice(), (x, "m"), (y, "m"));
+        assert_eq!(
+            grid(&metres),
+            ("EPSG:3413".into(), [0., 10., 0., 100., 0., -10.])
+        );
+        let expected = ("EPSG:3413".to_owned(), [0., 1e4, 0., 1e5, 0., -1e4]);
+        assert_eq!(
+            grid(&store(mapped(), ice(), (x, "km"), (y, "km"))),
+            expected
+        );
+        // The CRS can be a text of any kind, and what is no CRS does not count.
+        let mapping = json!({"crs": "polar stereographic", "proj4_string": "EPSG:3413"});
+        assert_eq!(
+            grid(&store(mapped(), mapping, (x, "km"), (y, "km"))),
+            expected
+        );
+        // A stored transform can be in either unit.
+        for transform in ["0 10 0 100 0 -10", "0 10000 0 100000 0 -10000"] {
+            let array = json!({"grid_mapping": "crs", "GeoTransform": transform});
+            assert_eq!(grid(&store(array, ice(), (x, "km"), (y, "km"))), expected);
+        }
+        let array = json!({"grid_mapping": "crs", "GeoTransform": "0 1 0 10 0 -1"});
+        let error = open(&store(array, ice(), (x, "km"), (y, "km")))
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("does not match the coordinates"),
+            "{error}"
+        );
+        let error = open(&store(mapped(), ice(), (x, "degrees"), (y, "degrees")))
+            .err()
+            .unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "the units of the coordinates do not match the CRS EPSG:3413: coordinates in degrees \
+             do not belong to this map"
+        );
+
+        // A satellite measures angles in radians.
+        let goes = json!({
+            "grid_mapping_name": "geostationary", "perspective_point_height": 1000.,
+            "longitude_of_projection_origin": -75., "sweep_angle_axis": "x",
+        });
+        let (crs, transform) = grid(&store(mapped(), goes, (x, "rad"), (y, "rad")));
+        assert!(crs.contains("Geostationary Satellite (Sweep X)"), "{crs}");
+        let expected = [0., 1e4, 0., 1e5, 0., -1e4];
+        let is_near = |(one, other): (&f64, f64)| (one - other).abs() < 1e-6;
+        assert!(transform.iter().zip(expected).all(is_near), "{transform:?}");
+
+        // Longitudes and latitudes need no description, but others do.
+        let nothing = || json!({});
+        let (east, north) = ((x, "degrees_east"), (y, "degrees_north"));
+        let global = store(
+            nothing(),
+            nothing(),
+            (&[4., 5., 6.], "degrees_east"),
+            (&[51., 50.], "degrees_north"),
+        );
+        assert_eq!(
+            grid(&global),
+            ("EPSG:4326".into(), [3.5, 1., 0., 51.5, 0., -1.])
+        );
+        for (x, y) in [
+            ((x, "degrees"), (y, "degrees")),
+            (east, (y, "m")),
+            ((x, "m"), north),
+        ] {
+            let error = open(&store(nothing(), nothing(), x, y)).err().unwrap();
+            assert!(error.to_string().contains(MISSING_CRS), "{error}");
+        }
+        let unclear = json!({"grid_mapping_name": "polar_stereographic", "standard_parallel": 70.});
+        let error = open(&store(mapped(), unclear, (x, "m"), (y, "m")))
+            .err()
+            .unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "the grid mapping polar_stereographic is not understood: its \
+             longitude_of_projection_origin is missing"
+        );
     }
 
     /// Rewrite a file, with a time that differs on file systems with coarse clocks too.

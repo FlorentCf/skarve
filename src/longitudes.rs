@@ -5,14 +5,13 @@
 //! around the globe.
 use crate::{
     coverage::clip,
+    crs::are_degrees,
     model::{Grid, check_cancel},
-    proj_native::authority_and_code,
     shape::{Ring, Shape},
     shape_check::Checker,
 };
 use anyhow::{Result, bail, ensure};
 use geo::Coord;
-use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
 /// Degrees once around the globe.
@@ -213,141 +212,11 @@ pub(crate) fn divide_edges(zone: &mut Shape) {
     }
 }
 
-/// Whether the coordinates of a CRS are longitudes and latitudes in degrees.
-pub(crate) fn are_degrees(crs: &str) -> bool {
-    let crs = crs.trim();
-    if let Some((authority, code)) = authority_and_code(crs) {
-        return if authority.eq_ignore_ascii_case("EPSG") {
-            let code = code.parse::<u16>();
-            // The first codes are not in degrees, the next ones are, and so on.
-            code.is_ok_and(|code| BORDERS.partition_point(|&border| border <= code) % 2 == 1)
-        } else {
-            let code = code.to_ascii_uppercase();
-            ["CRS84", "CRS84H", "CRS83", "CRS27", "84"].contains(&code.as_str())
-        };
-    }
-    if crs.starts_with('{') {
-        return serde_json::from_str(crs).is_ok_and(|crs| projjson_has_degrees(&crs));
-    }
-    if crs.contains("+proj=") {
-        let value = |key| {
-            let mut words = crs.split_whitespace();
-            words.find_map(|word| word.strip_prefix(key))
-        };
-        let is_plain = |name| matches!(name, Some("longlat" | "latlong" | "lonlat" | "latlon"));
-        return is_plain(value("+proj="))
-            || value("+proj=") == Some("ob_tran") && is_plain(value("+o_proj="));
-    }
-    wkt_unit(crs).is_some_and(|unit| (unit - 1_f64.to_radians()).abs() < 1e-9)
-}
-
-fn projjson_has_degrees(crs: &Value) -> bool {
-    match crs["type"].as_str() {
-        Some("GeographicCRS" | "DerivedGeographicCRS" | "GeodeticCRS") => {
-            let axes = &crs["coordinate_system"];
-            axes["subtype"] == "ellipsoidal" && axes["axis"][0]["unit"] == "degree"
-        }
-        Some("CompoundCRS") => projjson_has_degrees(&crs["components"][0]),
-        Some("BoundCRS") => projjson_has_degrees(&crs["source_crs"]),
-        _ => false,
-    }
-}
-
-/// The unit of longitudes and latitudes in WKT, in radians. `None` if the coordinates are
-/// something else.
-fn wkt_unit(wkt: &str) -> Option<f64> {
-    let text: String = wkt.split_whitespace().collect();
-    let text = text
-        .replace('(', "[")
-        .replace(')', "]")
-        .to_ascii_uppercase();
-    let first = |names: &[&str]| names.iter().filter_map(|name| text.find(name)).min();
-    let start = first(&[
-        "GEOGCS[",
-        "GEOGCRS[",
-        "GEOGRAPHICCRS[",
-        "GEODCRS[",
-        "GEODETICCRS[",
-    ])?;
-    let others = [
-        "PROJCS[",
-        "PROJCRS[",
-        "PROJECTEDCRS[",
-        "LOCAL_CS[",
-        "ENGCRS[",
-    ];
-    if first(&others).is_some_and(|other| other < start) {
-        return None;
-    }
-    let mut text = &text[start..];
-    if !text.starts_with("GEOGCS[") {
-        // In WKT2, the unit of the prime meridian comes first.
-        text = &text[text.find("CS[ELLIPSOIDAL")?..];
-    }
-    let after_name = text.split("UNIT[\"").nth(1)?.split_once("\",")?.1;
-    after_name.split([',', ']']).next()?.parse().ok()
-}
-
-/// Of all EPSG codes, those from the first to before the second number, from the third to before
-/// the fourth one, and so on, have longitudes and latitudes in degrees. This is from version
-/// 12.029 of the EPSG dataset, and codes that it does not use may be on either side.
-const BORDERS: [u16; 736] = [
-    3819, 3822, 3823, 3825, 3888, 3890, 3906, 3907, 4001, 4026, 4027, 4035, 4036, 4037, 4040, 4048,
-    4052, 4056, 4074, 4076, 4080, 4082, 4120, 4125, 4127, 4140, 4141, 4172, 4173, 4185, 4188, 4217,
-    4218, 4226, 4227, 4228, 4229, 4234, 4236, 4260, 4261, 4287, 4288, 4290, 4292, 4294, 4295, 4296,
-    4297, 4327, 4347, 4348, 4463, 4464, 4466, 4467, 4469, 4471, 4472, 4473, 4475, 4476, 4480, 4481,
-    4482, 4484, 4490, 4491, 4555, 4556, 4557, 4559, 4600, 4634, 4635, 4647, 4657, 4766, 4801, 4807,
-    4808, 4810, 4813, 4816, 4817, 4819, 4820, 4821, 4823, 4825, 4883, 4884, 4885, 4886, 4887, 4888,
-    4889, 4890, 4891, 4892, 4893, 4894, 4895, 4896, 4898, 4899, 4900, 4901, 4903, 4905, 4907, 4908,
-    4909, 4910, 4921, 4922, 4923, 4924, 4925, 4926, 4927, 4928, 4929, 4930, 4931, 4932, 4933, 4934,
-    4935, 4936, 4937, 4938, 4939, 4940, 4941, 4942, 4943, 4944, 4945, 4946, 4947, 4948, 4949, 4950,
-    4951, 4952, 4953, 4954, 4955, 4956, 4957, 4958, 4959, 4960, 4961, 4962, 4963, 4964, 4965, 4966,
-    4967, 4968, 4969, 4970, 4971, 4972, 4973, 4974, 4975, 4976, 4977, 4978, 4979, 4980, 4981, 4982,
-    4983, 4984, 4985, 4986, 4987, 4988, 4989, 4990, 4991, 4992, 4993, 4994, 4995, 4996, 4997, 4998,
-    4999, 5000, 5012, 5014, 5132, 5133, 5228, 5234, 5245, 5247, 5251, 5253, 5263, 5265, 5323, 5325,
-    5340, 5341, 5342, 5343, 5353, 5355, 5359, 5361, 5364, 5366, 5370, 5374, 5380, 5382, 5392, 5394,
-    5451, 5452, 5464, 5465, 5467, 5468, 5488, 5490, 5498, 5501, 5524, 5528, 5545, 5547, 5560, 5562,
-    5592, 5594, 5628, 5629, 5681, 5682, 5830, 5831, 5885, 5887, 5942, 5943, 6134, 6136, 6144, 6145,
-    6207, 6208, 6310, 6312, 6318, 6320, 6321, 6323, 6324, 6326, 6349, 6350, 6364, 6366, 6649, 6650,
-    6667, 6669, 6696, 6701, 6705, 6707, 6782, 6784, 6881, 6884, 6892, 6893, 6894, 6895, 6917, 6918,
-    6979, 6981, 6982, 6984, 6986, 6988, 6989, 6991, 7034, 7043, 7072, 7074, 7084, 7089, 7133, 7134,
-    7135, 7137, 7138, 7140, 7372, 7374, 7404, 7405, 7406, 7407, 7408, 7411, 7414, 7415, 7423, 7424,
-    7657, 7658, 7659, 7660, 7661, 7662, 7663, 7664, 7665, 7666, 7678, 7679, 7680, 7681, 7682, 7684,
-    7685, 7687, 7797, 7799, 7816, 7817, 7843, 7845, 7880, 7882, 7885, 7887, 7900, 7913, 7915, 7916,
-    7917, 7918, 7919, 7920, 7921, 7922, 7923, 7924, 7925, 7926, 7927, 7928, 7929, 7930, 7931, 7932,
-    8042, 8044, 8085, 8087, 8231, 8233, 8235, 8238, 8239, 8241, 8244, 8247, 8248, 8250, 8251, 8253,
-    8254, 8256, 8349, 8352, 8360, 8361, 8399, 8400, 8403, 8404, 8426, 8429, 8430, 8432, 8449, 8450,
-    8542, 8543, 8544, 8546, 8684, 8686, 8694, 8695, 8698, 8700, 8817, 8819, 8860, 8861, 8888, 8889,
-    8899, 8903, 8906, 8908, 8916, 8917, 8918, 8919, 8920, 8921, 8922, 8923, 8924, 8925, 8926, 8927,
-    8928, 8929, 8930, 8931, 8932, 8933, 8934, 8935, 8936, 8937, 8938, 8939, 8940, 8941, 8942, 8943,
-    8944, 8945, 8946, 8947, 8948, 8950, 8972, 9001, 9002, 9004, 9005, 9007, 9008, 9010, 9011, 9015,
-    9016, 9020, 9053, 9070, 9071, 9073, 9074, 9076, 9139, 9141, 9147, 9149, 9152, 9154, 9183, 9185,
-    9248, 9249, 9251, 9252, 9253, 9254, 9267, 9268, 9286, 9287, 9289, 9291, 9293, 9295, 9299, 9300,
-    9308, 9310, 9332, 9334, 9364, 9365, 9372, 9373, 9379, 9385, 9403, 9404, 9422, 9451, 9452, 9454,
-    9462, 9465, 9469, 9471, 9474, 9476, 9500, 9545, 9546, 9548, 9656, 9658, 9695, 9697, 9701, 9708,
-    9723, 9740, 9754, 9759, 9763, 9764, 9776, 9780, 9781, 9786, 9866, 9867, 9871, 9872, 9883, 9884,
-    9893, 9894, 9907, 9908, 9924, 9925, 9939, 9940, 9948, 9951, 9964, 9965, 9969, 9970, 9974, 9975,
-    9989, 9991, 10156, 10159, 10175, 10176, 10177, 10179, 10185, 10186, 10191, 10192, 10196, 10197,
-    10204, 10205, 10209, 10210, 10214, 10215, 10219, 10220, 10224, 10225, 10229, 10230, 10237,
-    10238, 10245, 10246, 10249, 10250, 10252, 10253, 10256, 10257, 10260, 10261, 10265, 10266,
-    10268, 10269, 10272, 10273, 10277, 10278, 10283, 10285, 10293, 10294, 10298, 10301, 10304,
-    10306, 10307, 10308, 10309, 10313, 10318, 10319, 10327, 10329, 10345, 10347, 10355, 10358,
-    10365, 10366, 10413, 10415, 10468, 10469, 10474, 10476, 10486, 10489, 10507, 10508, 10545,
-    10546, 10553, 10557, 10570, 10572, 10605, 10607, 10623, 10624, 10628, 10629, 10635, 10637,
-    10638, 10640, 10643, 10645, 10651, 10660, 10670, 10674, 10679, 10687, 10689, 10693, 10724,
-    10726, 10735, 10737, 10738, 10740, 10741, 10743, 10758, 10759, 10761, 10763, 10765, 10766,
-    10780, 10782, 10784, 10786, 10790, 10792, 10799, 10801, 10806, 10808, 10826, 10827, 10830,
-    10832, 10839, 10850, 10860, 10861, 10865, 10866, 10874, 10876, 10891, 10899, 10904, 10905,
-    10909, 10911, 10920, 10921, 10940, 10942, 10951, 10953, 10955, 10957, 10958, 10960, 10967,
-    10969, 11000, 11001, 11042, 11044, 11158, 11159, 20001, 20002, 20033, 20034, 20037, 20039,
-    20040, 20042, 20043, 20044, 20045, 20047,
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::coverage::{Covered, Scratch, Zone, tests::Random};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
     fn idle() -> AtomicBool {
@@ -389,86 +258,6 @@ mod tests {
             assert!(pixels.insert((cell.row, cell.col), cell.fraction).is_none());
         }
         Ok((pixels, zone.expected.area))
-    }
-
-    #[test]
-    fn a_crs_in_degrees_is_known_in_any_notation() {
-        let wkt1 = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],
-            PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]"#;
-        let esri = r#"GEOGCS["GCS_Mars_2000",DATUM["D_Mars_2000",SPHEROID["Mars_2000_IAU_IAG",
-            3396190.0,169.8944472236118]],PRIMEM["Reference_Meridian",0.0],
-            UNIT["Degree",0.0174532925199433]]"#;
-        let grad = r#"GEOGCRS["NTF (Paris)",DATUM["Nouvelle Triangulation Francaise (Paris)",
-            ELLIPSOID["Clarke 1880 (IGN)",6378249.2,293.466021293627,LENGTHUNIT["metre",1]]],
-            PRIMEM["Paris",2.5969213,ANGLEUNIT["grad",0.015707963267949]],CS[ellipsoidal,2],
-            AXIS["geodetic latitude (Lat)",north,ORDER[1],ANGLEUNIT["UNIT",SIZE]]]"#;
-        let geocentric = r#"GEODCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",
-            6378137,298.257223563,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,
-            ANGLEUNIT["degree",0.0174532925199433]],CS[Cartesian,3],
-            AXIS["(X)",geocentricX,ORDER[1],LENGTHUNIT["metre",1]]]"#;
-        let in_grads = grad.replace("UNIT\",SIZE", "grad\",0.015707963267949");
-        let in_degrees = grad.replace("UNIT\",SIZE", "degree (of arc)\",0.0174532925199433");
-        let compound =
-            format!(r#"COMPD_CS["WGS 84 + EGM2008",{wkt1},VERT_CS["EGM2008",UNIT["metre",1]]]"#);
-        let projected =
-            format!(r#"PROJCS["UTM",{wkt1},PROJECTION["Transverse_Mercator"],UNIT["metre",1]]"#);
-        let bound = format!(r#"BOUNDCRS[SOURCECRS[{in_degrees}],TARGETCRS[{projected}]]"#);
-        let json = |kind: &str, unit: &str| {
-            json!({"type": kind, "coordinate_system": {"subtype": "ellipsoidal",
-                   "axis": [{"unit": unit}]}})
-        };
-        let several =
-            json!({"type": "CompoundCRS", "components": [json("GeographicCRS", "degree")]});
-        for crs in [
-            "EPSG:4326",
-            "epsg:4979",
-            "EPSG::4269",
-            "EPSG:9518",
-            " EPSG:4258 ",
-            "+init=epsg:4326",
-            "urn:ogc:def:crs:EPSG::4326",
-            "http://www.opengis.net/def/crs/EPSG/0/4326",
-            "OGC:CRS84",
-            "CRS84",
-            "urn:ogc:def:crs:OGC:1.3:CRS84",
-            "WGS84",
-            "+proj=longlat +a=6371229 +no_defs",
-            "+proj=latlong +datum=WGS84",
-            "+proj=ob_tran +o_proj=longlat +o_lat_p=39.25 +lon_0=18 +to_meter=0.0174532925199433",
-            wkt1,
-            esri,
-            &in_degrees,
-            &compound,
-            &bound,
-            &json("GeographicCRS", "degree").to_string(),
-            &several.to_string(),
-        ] {
-            assert!(are_degrees(crs), "{crs}");
-        }
-        for crs in [
-            "",
-            "EPSG:32631",
-            "EPSG:3857",
-            "EPSG:4807",
-            "EPSG:4978",
-            "EPSG:900913",
-            "EPSG:x",
-            "EPSG:1",
-            "ESRI:54009",
-            "GEOGCS",
-            "Ångström und Größe",
-            "+proj=utm +zone=31",
-            "+proj=ob_tran +o_proj=moll",
-            &in_grads,
-            geocentric,
-            &projected,
-            "{",
-            &json("GeographicCRS", "grad").to_string(),
-            &json("ProjectedCRS", "metre").to_string(),
-        ] {
-            assert!(!are_degrees(crs), "{crs}");
-        }
-        assert!(BORDERS.is_sorted());
     }
 
     #[test]

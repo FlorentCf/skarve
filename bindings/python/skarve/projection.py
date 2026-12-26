@@ -6,6 +6,7 @@ import ctypes
 import functools
 import os
 import threading
+import warnings
 
 from skarve.common import need
 
@@ -16,6 +17,7 @@ class _Points(ctypes.Structure):
     _fields_ = [
         ("from_crs", ctypes.c_char_p),
         ("to_crs", ctypes.c_char_p),
+        ("only_grids", ctypes.c_int32),
         ("count", ctypes.c_size_t),
         ("x", ctypes.c_void_p),
         ("y", ctypes.c_void_p),
@@ -41,12 +43,23 @@ def known(crs):
 
 
 def text(crs):
-    """The CRS as text for the engine."""
+    """The CRS as text for the engine: its code if that means the same, or else its definition."""
     found = known(crs)
     if found is None:
-        return str(crs)
-    authority = found.to_authority()
-    return ":".join(authority) if authority else found.to_wkt()
+        return f"EPSG:{crs}" if isinstance(crs, int) else str(crs)
+    return _text(found)
+
+
+@functools.lru_cache(maxsize=64)
+def _text(crs):
+    authority = crs.to_authority()
+    # The engine only knows the codes of these.
+    if authority and authority[0] in ("EPSG", "ESRI", "OGC"):
+        code = ":".join(authority)
+        # Others are only likely, for example if the definition does not name its datum.
+        if crs.to_authority(min_confidence=100) or crs.equals(known(code), ignore_axis_order=True):
+            return code
+    return crs.to_wkt()
 
 
 def name(crs):
@@ -83,7 +96,7 @@ def is_same(one, other):
 
 
 def help_engine(library):
-    """Let the engine ask pyproj about each CRS that it does not know itself."""
+    """Let the engine ask pyproj about a CRS that it does not know itself, and for ways with grids."""
     # Libraries from before do not ask.
     if hasattr(library, "re_set_projection"):
         library.re_set_projection.argtypes = [_MOVE_POINTS, ctypes.c_void_p]
@@ -98,6 +111,31 @@ def _way(from_crs, to_crs):
     if is_same(from_crs, to_crs):
         return None
     return pyproj.Transformer.from_crs(from_crs, to_crs, always_xy=True)
+
+
+_quiet = threading.Lock()
+
+
+def _has_grids():
+    """Whether pyproj has files with grids, or may load them. It comes without."""
+    pyproj = need("pyproj", "this")
+    if pyproj.network.is_network_enabled():
+        return True
+    folders = [*pyproj.datadir.get_data_dir().split(os.pathsep), pyproj.datadir.get_user_data_dir()]
+    names = (name.lower() for folder in folders if os.path.isdir(folder) for name in os.listdir(folder))
+    return any(name.endswith((".tif", ".gsb")) for name in names)
+
+
+@functools.lru_cache(maxsize=64)
+def _uses_grids(from_crs, to_crs):
+    """Whether pyproj has grids for the way from one CRS to another."""
+    from pyproj.transformer import TransformerGroup
+
+    with _quiet, warnings.catch_warnings():
+        # It names those that are missing.
+        warnings.simplefilter("ignore")
+        ways = TransformerGroup(from_crs, to_crs, always_xy=True).transformers
+    return any("gridshift" in way.definition for way in ways)
 
 
 def _base(crs):
@@ -123,6 +161,8 @@ def _answer(points):
 
 
 def _move(from_crs, to_crs, points):
+    if points.only_grids and not (_has_grids() and _uses_grids(from_crs, to_crs)):
+        return FAILED
     way = _way(from_crs, to_crs)
     if way is None:
         return SAME

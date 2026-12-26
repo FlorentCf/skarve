@@ -224,7 +224,7 @@ def _ask(rasters, request, zones):
         if rasters.server.error is not None:
             # What Python raised while it read the raster says more.
             raise rasters.server.error from None
-        if "without GDAL and pyproj" in str(error):
+        if "needs pyproj, which is not installed" in str(error):
             raise ImportError(str(error)) from None
         raise
     return ArrowCResult(*table, info)

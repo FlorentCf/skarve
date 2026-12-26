@@ -1316,6 +1316,7 @@ dependencies = [
  "gdal",
  "gdal-sys",
  "geo",
+ "geographiclib-rs",
  "libc",
  "libdeflate-sys",
  "num-bigint",

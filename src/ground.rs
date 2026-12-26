@@ -4,14 +4,13 @@
 //! more than others: Web Mercator shows Oslo four times as large as a city of the same size at the
 //! equator. So the areas here are those on the ellipsoid of the CRS, in square meters.
 use crate::{
+    crs::Crs,
     model::{Grid, check_cancel},
-    proj_native::authority_and_code,
     projection::{Projection, geographic, title},
     vectors::wide_vectors,
 };
 use anyhow::{Context, Result, ensure};
 use geo::Coord;
-use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Mutex, PoisonError, atomic::AtomicBool},
@@ -52,12 +51,9 @@ struct Ellipsoid {
 }
 
 impl Ellipsoid {
-    fn new((radius, inverse_flattening): (f64, f64)) -> Self {
-        let f = if inverse_flattening == 0. {
-            0.
-        } else {
-            1. / inverse_flattening
-        };
+    /// From both half axes in meters.
+    fn new((radius, polar): (f64, f64)) -> Self {
+        let f = (radius - polar) / radius;
         let e2 = f * (2. - f);
         Self { radius, e2 }
     }
@@ -99,114 +95,6 @@ impl Ellipsoid {
             radius * cos * east,
             radius * (1. - self.e2) * sin,
         ]
-    }
-}
-
-/// The ellipsoid of a CRS with longitudes and latitudes.
-fn ellipsoid(crs: &str) -> Result<Ellipsoid> {
-    let crs = crs.trim();
-    let axes = if let Some((authority, code)) = authority_and_code(crs) {
-        let code = match code.to_ascii_uppercase().as_str() {
-            "CRS84" | "CRS84H" | "84" => Some(4326),
-            "CRS83" | "83" => Some(4269),
-            "CRS27" | "27" => Some(4267),
-            code if authority.eq_ignore_ascii_case("EPSG") => code.parse().ok(),
-            _ => None,
-        };
-        code.and_then(crate::ellipsoids::ellipsoid)
-    } else if crs.starts_with('{') {
-        serde_json::from_str(crs)
-            .ok()
-            .and_then(|crs| projjson_axes(&crs))
-    } else if crs.contains("+proj=") {
-        proj_axes(crs)
-    } else {
-        wkt_axes(crs)
-    };
-    let shape = axes.filter(|&(radius, inverse)| {
-        radius.is_finite() && radius > 0. && (inverse == 0. || inverse > 1.)
-    });
-    let shape =
-        shape.with_context(|| format!("the CRS {} does not name its ellipsoid", title(crs)))?;
-    Ok(Ellipsoid::new(shape))
-}
-
-/// Radius of the equator in meters and inverse flattening in WKT.
-fn wkt_axes(wkt: &str) -> Option<(f64, f64)> {
-    // Without names, which are in quotes and can hold any words.
-    let text: String = wkt.split('"').step_by(2).collect();
-    let text = text.to_ascii_uppercase();
-    let words = ["SPHEROID", "ELLIPSOID"].iter();
-    let start = words.filter_map(|word| Some(text.find(word)? + word.len()));
-    let mut parts = text[start.min()?..].split(['[', '(', ',', ']', ')']);
-    let mut next = || {
-        let part = parts.find(|part| !part.trim().is_empty())?;
-        part.trim().parse::<f64>().ok()
-    };
-    Some((next()?, next()?))
-}
-
-fn projjson_axes(crs: &Value) -> Option<(f64, f64)> {
-    let number = |v: &Value| {
-        let unit = &v["unit"]["conversion_factor"];
-        v.as_f64()
-            .or_else(|| Some(v["value"].as_f64()? * unit.as_f64().unwrap_or(1.)))
-    };
-    let found = &crs["ellipsoid"];
-    if found.is_object() {
-        if let Some(radius) = number(&found["radius"]) {
-            return Some((radius, 0.));
-        }
-        let radius = number(&found["semi_major_axis"])?;
-        let inverse = number(&found["inverse_flattening"]).or_else(|| {
-            let polar = number(&found["semi_minor_axis"])?;
-            Some(inverse_flattening(radius, polar))
-        });
-        return Some((radius, inverse?));
-    }
-    let names = [
-        "datum",
-        "datum_ensemble",
-        "base_crs",
-        "source_crs",
-        "components",
-    ];
-    let mut inner = names.iter().map(|name| &crs[*name]);
-    inner.find_map(|inner| match inner {
-        Value::Array(parts) => parts.iter().find_map(projjson_axes),
-        Value::Object(_) => projjson_axes(inner),
-        _ => None,
-    })
-}
-
-fn proj_axes(definition: &str) -> Option<(f64, f64)> {
-    let value = |key: &str| {
-        let mut words = definition.split_whitespace();
-        words.find_map(|word| word.strip_prefix(key))
-    };
-    let number = |key: &str| value(key)?.parse::<f64>().ok();
-    if let Some(radius) = number("+R=") {
-        return Some((radius, 0.));
-    }
-    if let Some(radius) = number("+a=") {
-        let polar = number("+b=").map(|polar| inverse_flattening(radius, polar));
-        let given = number("+rf=").or(number("+f=").map(|f| if f == 0. { 0. } else { 1. / f }));
-        return Some((radius, given.or(polar).unwrap_or(0.)));
-    }
-    let code = match (value("+datum="), value("+ellps=")) {
-        (Some("NAD83"), _) | (_, Some("GRS80")) => 4269,
-        (Some("NAD27"), _) | (_, Some("clrk66")) => 4267,
-        (Some("WGS84"), _) | (_, Some("WGS84")) | (None, None) => 4326,
-        _ => return None,
-    };
-    crate::ellipsoids::ellipsoid(code)
-}
-
-fn inverse_flattening(radius: f64, polar: f64) -> f64 {
-    if radius == polar {
-        0.
-    } else {
-        radius / (radius - polar)
     }
 }
 
@@ -280,7 +168,7 @@ impl Meter {
             )
         };
         let degrees = geographic(&grid.crs).with_context(unknown)?;
-        let ellipsoid = ellipsoid(&degrees).with_context(unknown)?;
+        let ellipsoid = Ellipsoid::new(Crs::read(&degrees).with_context(unknown)?.axes());
         let mut meter = Self {
             grid: grid.clone(),
             ellipsoid,
@@ -939,7 +827,8 @@ mod tests {
         }
     }
 
-    const WGS84: (f64, f64) = (6_378_137., 298.257_223_563);
+    /// Both half axes.
+    const WGS84: (f64, f64) = (6_378_137., 6_356_752.314_245_179);
 
     /// The areas of all pixels.
     fn areas(grid: &Grid) -> Vec<f64> {
@@ -1102,38 +991,14 @@ mod tests {
     }
 
     #[test]
-    fn an_ellipsoid_is_known_in_any_notation() {
-        let wgs84 = Ellipsoid::new(WGS84);
-        let wkt2 = r#"GEOGCRS["WGS 84",DATUM["World Geodetic System 1984",
-            ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,2]]"#;
-        let wkt1 = r#"GEOGCS["ELLIPSOID[",DATUM["D_WGS_1984",SPHEROID [ "WGS_1984" , 6378137.0 ,
-            298.257223563 ]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]"#;
-        let json = r#"{"type":"GeographicCRS","datum_ensemble":{"name":"WGS 84","ellipsoid":
-            {"name":"WGS 84","semi_major_axis":6378137,"inverse_flattening":298.257223563}}}"#;
-        for crs in [
-            "EPSG:4326",
-            "OGC:CRS84",
-            "+proj=longlat +datum=WGS84",
-            wkt1,
-            wkt2,
-            json,
+    fn a_raster_must_say_where_on_the_earth_it_is() {
+        for (crs, fault) in [
+            (crate::source::LOCAL_CRS, "does not say its CRS"),
+            ("EPSG:999999", "the CRS EPSG:999999 is not understood"),
         ] {
-            assert_eq!(ellipsoid(crs).unwrap(), wgs84, "{crs}");
+            let error = PixelAreas::new(&grid(0., 0., [1.; 2], [2, 2], crs)).err();
+            let error = format!("{:#}", error.unwrap());
+            assert!(error.contains(fault), "{error}");
         }
-        let clarke = ellipsoid("EPSG:4267").unwrap();
-        assert_eq!(clarke.radius, 6_378_206.4);
-        let sphere = "+proj=longlat +R=6371229 +no_defs";
-        assert_eq!(ellipsoid(sphere).unwrap(), Ellipsoid::new((6_371_229., 0.)));
-        for crs in [
-            "IAU_2015:30100",
-            "GEOGCS[\"unknown\"]",
-            "{}",
-            "+proj=longlat +ellps=xyz",
-        ] {
-            assert!(ellipsoid(crs).is_err(), "{crs}");
-        }
-        let local = grid(0., 0., [1.; 2], [2, 2], crate::source::LOCAL_CRS);
-        let error = PixelAreas::new(&local).err().unwrap().to_string();
-        assert!(error.contains("does not say its CRS"), "{error}");
     }
 }

@@ -101,8 +101,10 @@ def notice_inventory(destination,binary,exactextract=False):
         record=approved.get((ecosystem,name,version))
         if not record or record['license_expression']!=license_expression:
             raise RuntimeError(f'Unreviewed dependency version or license: {ecosystem} {name} {version}; regenerate the reviewed third_party inventory before packaging.')
+        return copy(name,record['notices'])
+    def copy(name,entries):
         notices=[]
-        for entry in record['notices']:
+        for entry in entries:
             relative=Path(entry['path'])
             if relative.is_absolute() or '..' in relative.parts or relative.parts[:2]!=('third_party','notices'):
                 raise RuntimeError('Invalid reviewed notice path')
@@ -137,13 +139,14 @@ def notice_inventory(destination,binary,exactextract=False):
             if path.is_file():
                 target='external-'+name+'-'+label+'.txt';shutil.copy2(path,destination/target);copied.append({'file':target,'sha256':sha(path)})
         records.append({'ecosystem':'External Ubuntu runtime','name':name,'version':run(['dpkg-query','-W','-f=${Version}',name]).strip(),'bundled':False,'notices':copied})
+    data=[{**item,'notices':copy(item['name'],item['notices'])} for item in reviewed['data']]
     dependencies=[]
     for line in run(['ldd',binary]).splitlines():
         if 'not found' in line:raise RuntimeError('Build host has a missing native dependency: '+line.strip())
         match=re.search(r'^\s*(\S+) => (/\S+)',line)
         if match:
             soname,path=match.groups();dependencies.append({'soname':soname,'system_path':path,'sha256':sha(path),'bundled':False})
-    return {'dependencies':records,'native_external_libraries':dependencies,'runtime':RUNTIME,'runtime_recipe':RECIPE,'project_license':'Apache-2.0; third-party components retain the license expressions and notices listed here.'}
+    return {'dependencies':records,'data':data,'native_external_libraries':dependencies,'runtime':RUNTIME,'runtime_recipe':RECIPE,'project_license':'Apache-2.0; third-party components retain the license expressions and notices listed here.'}
 
 def local_system_runtime_inventory(binary, inventory, destination):
     """Capture this host for local tests; never claim distribution qualification."""
@@ -242,7 +245,7 @@ def main():
         inventory_path=out/'DEPENDENCIES.json';inventory_path.write_text(json.dumps(inventory,indent=2)+'\n')
         manifest={'product':'Skarve','publication_control':'Owner approval required before initial distribution','version':VERSION,'source_commit':head,'label':args.label,'library_sha256':library_sha,'cli_sha256':binary_sha,'runtime':RUNTIME,'python_distribution':'skarve-engine','python_import':'skarve','npm_package':'@skarve/engine','distribution':'GitHub Release assets; no npm or PyPI registry publication implied.','project_license':'Apache-2.0','dependency_inventory_sha256':sha(inventory_path),
                   'source_worktree_clean':True,'source_provenance':'clean_git_checkout' if checkout else 'verified_source_distribution',
-                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted((ROOT/'src').rglob('*.rs'))+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
+                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted(f for f in (ROOT/'src').rglob('*') if f.is_file())+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
         manifest['local_use_only']=args.local_use_only
         manifest['distribution_qualified']=False
         if args.local_use_only:

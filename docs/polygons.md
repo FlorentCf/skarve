@@ -81,9 +81,8 @@ models whose grid has its own north pole. Two things to know:
 - A zone with a corner in a place that does not exist, such as the empty corners of
   an oval map of the world, is refused.
 
-With GDAL, zones can have any CRS that PROJ knows. Without GDAL, Skarve itself knows
-longitudes and latitudes in WGS 84, its UTM zones and Web Mercator. In Python it asks
-pyproj about all others, if that is installed.
+Zones and rasters can have any [coordinate system](coordinate-systems.md) of EPSG or Esri, or
+a definition of their own. This needs no other package.
 
 ## Pixels at the edge
 

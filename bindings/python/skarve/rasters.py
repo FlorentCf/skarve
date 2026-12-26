@@ -259,7 +259,7 @@ class Rasters:
             found = data_arrays.file_of(raster)
             if found:
                 return _find_file(name, *found, assumed_crs, missing)
-            return Raster(name, read=lambda _: data_arrays.read(raster, assumed_crs, missing))
+            return Raster(name, read=lambda _: data_arrays.read(raster, assumed_crs, self.engine._read_crs, missing))
         if _is_array(raster):
             if transform is None:
                 raise TypeError("a NumPy array needs a transform, which says where its pixels are")

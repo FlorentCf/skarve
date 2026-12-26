@@ -28,10 +28,10 @@ mod buckets;
 pub mod bulk;
 pub mod caller_source;
 pub mod coverage;
+mod crs;
 pub mod cumulative;
 mod decompress;
 mod downloads;
-mod ellipsoids;
 pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
@@ -41,7 +41,6 @@ mod gdal_errors;
 mod gdal_metadata;
 pub mod geometry;
 mod geotiff_crs;
-#[cfg(any(test, not(feature = "gdal")))]
 mod geotiff_wkt;
 mod ground;
 pub mod hierarchy;
@@ -61,7 +60,6 @@ mod patterns;
 mod per_process;
 pub mod persistent;
 mod precise;
-pub mod proj_native;
 mod projection;
 mod quantile_select;
 mod range_schedule;
@@ -229,8 +227,9 @@ pub unsafe extern "C" fn re_register_reader(
         .into_raw()
 }
 
-/// Ask the program about each CRS that this build does not know, when zones have to be moved to the
-/// CRS of a raster. That holds for all engines. NULL ends it.
+/// Ask the program when zones have to be moved to the CRS of a raster, but the engine does not know
+/// one of both, or the program may have grids that tell more about the difference between their
+/// datums. That holds for all engines. NULL ends it.
 ///
 /// # Safety
 /// `move_points` must be a function that several threads can call with `context` at the same time

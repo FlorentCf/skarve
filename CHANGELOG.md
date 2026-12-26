@@ -22,8 +22,8 @@
 - **Unbounded-pixel exact `median` & `quantiles` (`quantile_max_samples: None`)**: Combines 4-way 256-bin histograms for `u8`/`i8`, duplicate integer-mass compaction, and a selection that narrows an interval around each quantile with 16-bit histograms until the remaining values fit in memory, whatever the size of the zone (explicit `quantile_max_samples: Some(limit)` continues to fail closed).
 - **Zero-dependency Apache Arrow C Data Interface (`src/arrow_abi.rs`) & `1,000,000`-zone batch scale**: Exports `cleave` results directly as Arrow `RecordBatch` structs (`re_cleave_arrow`, Python `cleave_arrow` / `cleave_dataframe` / `cleave_columns`, Node `cleaveColumns`), imports GeoArrow WKB (`re_cleave_arrow_wkb`) without JSON serialization, and raises the batch zone limit from `4,096` to `1,000,000`.
 
-### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `src/proj_native.rs`, `scripts/package_wheel.py`)
-- **Optional `gdal` Cargo feature (on by default) & pure-Rust `proj_native`**: `--no-default-features` builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
+### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `scripts/package_wheel.py`)
+- **Optional `gdal` Cargo feature (on by default)**: `--no-default-features` builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and polygon reprojection between [all coordinate systems](#18-coordinate-systems-without-gdal-or-proj).
 - **Cross-platform prebuilt wheel, Node prebuilt & standalone CLI builder (`scripts/package_wheel.py`, `.github/workflows/build-wheels.yml`)**: Builds and dynamically audits zero-GDAL wheels (`py3-none-*`), Node prebuilts, and standalone CLI archives across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), alongside `SKARVE_PURE_RUST=1` zero-GDAL source builds in `setup.py` and `install.mjs`.
 - **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138, before the fixes in section 6)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
 
@@ -95,7 +95,7 @@ The built-in reader now also handles what it had left to GDAL, so that builds wi
 - **Missing pixels**: masks inside the file or in a file `.msk`, alpha bands, and a NoData value for each band.
 - **Files next to the raster**: `.aux.xml` files of GDAL and QGIS, and world files.
 - **Overviews**, also in builds with GDAL. If a raster has a mask but the chosen overview has none, opening it fails, because all of its pixels would count.
-- **Coordinate systems without an EPSG code**, such as the sinusoidal grid of MODIS or the Albers projection of US land cover. Of all 7,343 projected and geographic systems of EPSG and ESRI, stored without their code, 84% are understood and lie where GDAL puts them. The others are refused with an explanation.
+- **Coordinate systems without an EPSG code**, such as the sinusoidal grid of MODIS or the Albers projection of US land cover.
 
 A test writes random files with GDAL and compares both readers: numbers, masks, metadata and results. The pixels that a mask needs are fetched together with the data over HTTP.
 
@@ -120,7 +120,7 @@ Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as
   - **Zones much larger than the raster work.** Russia on a map of Moscow, or any country on a map in UTM, was refused, lost or had a wrong shape if one of its corners could not be moved.
   - **Zones may contain a pole or cross the edge of a map**, such as Antarctica in a polar projection, or Fiji in Web Mercator. Some had no data before, and Greenland had 75,373 pixels too many on one map.
   - **Grids of climate models with their own north pole** (`rotated_pole`, as in CORDEX) work with zones in any CRS.
-- **All coordinate systems without GDAL**: in Python, the engine asks `pyproj` about those that it does not know itself. This holds for all queries and was only possible in `zonal_stats` before. C programs can do the same with `re_set_projection`.
+- **`re_set_projection`** in the C interface lets a program move points between coordinate systems that the engine does not know itself. Python uses it to ask `pyproj`.
 - **Projections made of several parts**, such as Goode's Homolosine of SoilGrids or a rotated pole, could crash the program. PROJ, which GDAL uses, writes into the memory of threads that have ended. Skarve now makes all transformations in one thread that does not end.
 - **`carve_partial` measures the same zone in every shard** if it is reprojected, and says so if workers got it with different corners or in different coordinate systems.
 - **xarray rasters named `rlon` and `rlat`**, or described by the CF conventions, are understood without help. An error says so if the variable with the CRS is missing.
@@ -193,7 +193,17 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - All of them have the same statistics, checks, warnings and names of columns.
 - Errors of the command line are one line that says what is wrong, for all commands.
 
-### 18. Other improvements
+### 18. Coordinate systems without GDAL or PROJ
+
+Skarve now knows more than 11,500 coordinate systems of EPSG and Esri itself, in every language and every build. Before, builds without GDAL only knew WGS 84, its UTM zones and Web Mercator, and Python needed `pyproj` for all others. See [Coordinate systems](docs/coordinate-systems.md).
+
+- **Any definition**: codes, WKT of all versions, PROJJSON, PROJ strings and the keys of GeoTIFF, with more than 60 projections and any parameters. Two definitions of the same system are recognized as such.
+- **Climate and weather data** lie where the CF conventions say, in Zarr stores and xarray: rotated poles, geostationary satellites, coordinates in kilometers or radians, and longitudes and latitudes that name no CRS. Units that do not fit the CRS are an error.
+- **As exact as PROJ**: within 0.03 mm on nearly all maps. The tests compare it with PROJ in more than 600 places, and with the worked examples of IOGP, which maintains the EPSG dataset. Between old datums it uses the best published parameters for the place, as PROJ does without grids, and leaves this to PROJ if that has grids.
+- **Right where PROJ is not**: entries of the public tables for Kosovo, Thailand and San Francisco are wrong, and PROJ reads one for Belgium in a wrong way, by 190 meters to 1.6 kilometers and more. Skarve does not have these errors.
+- **`infuse_xarray`** takes arrays with their dimensions in any order, such as `(x, y)`.
+
+### 19. Other improvements
 
 - `cleave` finds medians and quantiles of zones above 262,144 pixels in bounded memory, too, with exactly the same results.
 - `cleave_dataframe()` no longer runs the whole query twice if `pyarrow` is not installed.

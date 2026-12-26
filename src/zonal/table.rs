@@ -73,6 +73,8 @@ fn member(crs: &str) -> Option<Value> {
     if is_same(crs, "EPSG:4326").unwrap_or(false) {
         return None;
     }
+    let code = crate::crs::code(crs);
+    let crs = code.as_deref().unwrap_or(crs);
     let is_word = |text: &str| !text.is_empty() && text.chars().all(char::is_alphanumeric);
     let code = crs.split_once(':');
     let code = code.filter(|(authority, code)| is_word(authority) && is_word(code));

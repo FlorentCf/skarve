@@ -139,6 +139,9 @@ typedef struct {
     const char *from_crs; /* as the program or the raster names them */
     const char *to_crs;   /* NULL to ask for the coordinate reference system with longitudes and
                            * latitudes in degrees that from_crs is based on */
+    int32_t only_grids;   /* Not 0 if the engine knows a way itself, but none with grids. The
+                           * program should only move the points if it has grids for them, and
+                           * fail otherwise. Then the engine does it. */
     size_t count;   /* With 0, the only question is whether the program can do it. */
     double *x;      /* x or longitude, changed in place. A point without a place in the other CRS
                      * becomes NaN or infinite. */
@@ -157,10 +160,11 @@ enum {
 /* Moves points, and returns one of the values above. Anything else means that it failed. */
 typedef int32_t (*SkarveMovePoints)(void *context, const SkarvePoints *points);
 
-/* Ask the program about each CRS that this build does not know, when zones have to be moved to the
- * CRS of a raster. A build without GDAL knows longitudes and latitudes in WGS 84, Web Mercator and
- * UTM. That holds for all engines. move_points is called with context, also from several threads
- * at the same time, and must stay valid until the program ends. NULL ends it. */
+/* Ask the program when zones have to be moved to the CRS of a raster, but the engine does not know
+ * one of both, or the program may have grids that tell more about the difference between their
+ * datums. The engine knows the systems of EPSG and Esri itself. A build with GDAL asks that first.
+ * That holds for all engines. move_points is called with context, also from several threads at the
+ * same time, and must stay valid until the program ends. NULL ends it. */
 void re_set_projection(SkarveMovePoints move_points, void *context);
 
 char *re_cleave_arrow(

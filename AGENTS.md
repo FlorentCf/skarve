@@ -13,7 +13,7 @@ Core capabilities:
 - **Statistics of any number of zones in one call (`zonal_stats`, `src/zonal.rs`)** in bounded memory on all cores, with results that depend neither on the number of threads nor on the other zones.
 - **Shared-scan batch execution (`cleave`) & zero-copy Apache Arrow C Data Interface (`src/arrow_abi.rs`)** across polygons and raster slices with physical-tile-grouped reduction, zero-recompile `rebucket_geometry`, GeoArrow WKB import, and Arrow `RecordBatch` export.
 - **Exact fractional pixel coverage** (including opt-in analytical $2\times 2$ affine pullback `allow_rotated: true` for rotated/sheared/south-up grids) with exact `i128`/compensated `f64` summation, bounded rational fallback for central moments, and IEEE-754 interval-certified exact inverted-CDF quantiles/medians for zones of any size in bounded memory ([limits](docs/NUMERICS.md#quantiles)).
-- **Two optional features, both on by default**: `gdal`, and `fast-codecs` with the C libraries libdeflate and zstd compiled in. Without GDAL, Krüger 6th-order WGS84 ↔ UTM / WebMercator reprojection is pure Rust (`src/proj_native.rs`). Wheels and standalone CLI archives (`scripts/package_wheel.py`) are built with `fast-codecs` only.
+- **Two optional features, both on by default**: `gdal`, and `fast-codecs` with the C libraries libdeflate and zstd compiled in. The coordinate systems of EPSG and Esri and all common projections are pure Rust in every build (`src/crs.rs`). Wheels and standalone CLI archives (`scripts/package_wheel.py`) are built with `fast-codecs` only.
 
 ## 2. Repository Map
 
@@ -65,7 +65,7 @@ Key files by task:
 - **Several rasters as the bands of one, & how pixels of different sizes lie on each other**: `src/stack_source.rs`, `src/alignment.rs`
 - **Distributed partial Map-Reduce**: `src/partial.rs`
 - **Zero-dependency Apache Arrow C Data Interface (`RecordBatch` export & GeoArrow WKB import)**: `src/arrow_abi.rs`
-- **Pure-Rust Krüger 6th-order WGS84 ↔ UTM 1–60 N/S & WebMercator reprojection (`--no-default-features`)**: `src/proj_native.rs`
+- **Coordinate systems (CRSs), their projections and datums, without GDAL or PROJ**: `src/crs.rs`. In `src/crs/`, `tables.rs` finds systems in `projected.txt` and `geographic.txt`, `wkt.rs`, `projjson.rs`, `strings.rs` and `grid_mapping.rs` read definitions for `definition.rs`, `methods.rs` and `names.rs` know what they call things, `maps.rs` and `maps/` have the projections, and `datum.rs` moves points between datums with `shifts.txt`. `scripts/crs_tables.py` makes the tables, and `scripts/crs_checks.py` what the tests compare with. Never change the tables by hand
 - **Direct typed AVX2/SSE2 span & boundary reducers (exact `i128` + 4-lane Knuth TwoSum)**: `src/typed_reduce.rs`
 - **Bounded deterministic multi-core pool (`SKARVE_THREADS`)**: `src/parallel.rs`
 - **Threads, connections and GDAL files in forked processes**: `src/per_process.rs`
@@ -92,8 +92,8 @@ Key files by task:
 - **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`
 - **Longitudes that mean the same place, such as −10 and 350**: `src/longitudes.rs`
 - **Zones in another CRS: long edges, poles, edges of a map**: `src/reproject.rs`, `src/reproject/`
-- **Points in another CRS, by GDAL, `proj_native` or the calling program (pyproj)**: `src/projection.rs`, `bindings/python/skarve/projection.py`
-- **Areas of pixels on the ground, and the shape of the Earth in each CRS**: `src/ground.rs`, `src/ellipsoids.rs`
+- **Points in another CRS, by the engine itself, and by GDAL or the calling program (pyproj) if these have grids or know more**: `src/projection.rs`, `bindings/python/skarve/projection.py`
+- **Areas of pixels on the ground**: `src/ground.rs`
 - **Sums and classes by weight, or by area on the ground**: `src/zonal/tally.rs`, `src/zonal/weigh.rs`
 - **Loops that are compiled for any processor and for AVX2, with the same digits**: `src/vectors.rs`
 - **Fractional coverage (fast & exact scanlines, analytical affine pullback)**: `src/coverage.rs`, `src/precise.rs`, `src/hierarchy.rs`

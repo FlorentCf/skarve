@@ -4,7 +4,8 @@ use super::{
     middle, near,
 };
 use crate::{
-    longitudes::{TURN, are_degrees},
+    crs::are_degrees,
+    longitudes::TURN,
     model::Grid,
     projection::{Projection, geographic},
     shape::{bounds, signed_area},

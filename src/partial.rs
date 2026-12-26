@@ -920,13 +920,7 @@ pub fn carve_partial_source(
 }
 
 fn crs_compatible(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    if let Some(eq) = crate::proj_native::crs_equivalent(a, b) {
-        return eq;
-    }
-    false
+    crate::projection::is_same(a, b).unwrap_or(false)
 }
 
 /// One envelope, and where its window and its whole raster lie as `[row0, col0, row1, col1]` in

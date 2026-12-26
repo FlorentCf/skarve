@@ -187,8 +187,7 @@ fn find_crs(
         let mut definitions = row[4..].iter().filter_map(Value::text);
         found = match (&authority[..], row[3].integer()) {
             ("EPSG" | "ESRI", Some(code)) => Some(format!("{authority}:{code}")),
-            _ => (definitions.find(|text| text.contains('[')))
-                .and_then(|wkt| described_name(wkt, false)),
+            _ => (definitions.find(|text| text.contains('['))).and_then(|wkt| described_name(wkt)),
         };
         Ok(())
     })?;

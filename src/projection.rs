@@ -1,12 +1,11 @@
 //! Points in one coordinate reference system (CRS), and the same places in another.
 //!
-//! GDAL does the calculations with PROJ, and `proj_native` does in builds without GDAL. What they
-//! do not know, the calling program may: the Python package asks pyproj. The coordinates always
-//! have x first, or longitude.
-use crate::{longitudes::are_degrees, proj_native::authority_and_code};
-#[cfg(feature = "gdal")]
-use anyhow::Context;
-use anyhow::{Result, bail, ensure};
+//! The engine does the calculations itself. Others are asked for two reasons: they may know a CRS
+//! that the engine does not understand, and they may have grids, which tell more about the
+//! differences between datums. That is GDAL in builds with it, and then the calling program: the
+//! Python package asks pyproj. The coordinates always have x first, or longitude.
+use crate::crs::{Crs, Transformation};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use geo::Coord;
 use std::{
     borrow::Cow,
@@ -27,33 +26,39 @@ pub(crate) struct Projection {
 }
 
 enum Way {
+    Own(Box<Transformation>),
     #[cfg(feature = "gdal")]
     Gdal(gdal_way::Transform),
-    #[cfg(not(feature = "gdal"))]
-    Native([crate::proj_native::NativeCrs; 2]),
     Caller(Caller, [CString; 2]),
 }
 
 impl Projection {
     /// `None` if both names mean the same CRS.
     pub fn new(from: &str, to: &str) -> Result<Option<Self>> {
-        let code = |crs| {
-            let (authority, code) = authority_and_code(crs)?;
-            Some((authority.to_ascii_uppercase(), code.to_ascii_uppercase()))
-        };
-        if from == to || code(from).is_some_and(|known| code(to) == Some(known)) {
+        if from == to {
             return Ok(None);
         }
         ensure!(
             !from.trim().is_empty() && !to.trim().is_empty(),
             "explicit source and target CRS definitions are required for reprojection"
         );
-        let way = match (built_in(from, to), caller()) {
-            (Err(fault), Some(caller)) => match caller.way(from, to) {
+        let way = match own_way(from, to) {
+            Ok(Some(way)) => {
+                let better = way
+                    .may_be_better
+                    .then(|| other_way(from, to, true).ok())
+                    .flatten();
+                Some(better.flatten().unwrap_or_else(|| Way::Own(Box::new(way))))
+            }
+            Ok(None) => None,
+            Err(fault) => match other_way(from, to, false) {
                 Ok(way) => way,
-                Err(reason) => bail!("{fault:#}; {reason:#}"),
+                Err(reason) => bail!(
+                    "cannot move points from {} to {}: {fault:#}; {reason:#}",
+                    title(from),
+                    title(to)
+                ),
             },
-            (way, _) => way?,
         };
         Ok(way.map(|way| Self {
             way,
@@ -64,6 +69,12 @@ impl Projection {
 
     /// Move points. Those that have no place in the other CRS become NaN.
     pub fn apply(&mut self, points: &mut [Coord<f64>]) -> Result<()> {
+        if let Way::Own(way) = &self.way {
+            for point in points {
+                *point = way.apply(*point).unwrap_or((f64::NAN, f64::NAN).into());
+            }
+            return Ok(());
+        }
         for points in points.chunks_mut(CHUNK) {
             self.x.clear();
             self.y.clear();
@@ -71,15 +82,9 @@ impl Projection {
             self.y.extend(points.iter().map(|p| p.y));
             let (x, y) = (&mut self.x[..], &mut self.y[..]);
             match &self.way {
+                Way::Own(_) => unreachable!("it moves one point after the other"),
                 #[cfg(feature = "gdal")]
                 Way::Gdal(transform) => transform.apply(x, y),
-                #[cfg(not(feature = "gdal"))]
-                Way::Native([from, to]) => {
-                    for (x, y) in x.iter_mut().zip(y) {
-                        let moved = crate::proj_native::transform(*from, *to, *x, *y);
-                        (*x, *y) = moved.unwrap_or((f64::NAN, f64::NAN));
-                    }
-                }
                 Way::Caller(caller, names) => caller.apply(names, x, y)?,
             }
             for ((p, &x), &y) in points.iter_mut().zip(&self.x).zip(&self.y) {
@@ -91,16 +96,52 @@ impl Projection {
     }
 }
 
-/// Whether both names mean the same CRS. The calling program may know this better, for example that
-/// two descriptions of a polar projection only disagree on where its axes point.
+/// The way from one CRS to another that the engine knows. `None` if both are the same.
+fn own_way(from: &str, to: &str) -> Result<Option<Transformation>> {
+    let read =
+        |crs| Crs::read(crs).with_context(|| format!("the CRS {} is not understood", title(crs)));
+    let (from, to) = (read(from)?, read(to)?);
+    let is_same = from.is_same(&to);
+    (!is_same)
+        .then(|| Transformation::new(&from, &to))
+        .transpose()
+}
+
+/// The way that GDAL or the calling program knows. With `only_grids`, the engine only wants to know
+/// about one that is more exact than its own.
+fn other_way(from: &str, to: &str, only_grids: bool) -> Result<Option<Way>> {
+    #[cfg(feature = "gdal")]
+    let fault = if only_grids && !gdal_way::has_grids() {
+        anyhow!("PROJ has no grids")
+    } else {
+        match gdal_way::Transform::new(from, to) {
+            Ok(way) => return Ok(way.map(Way::Gdal)),
+            Err(fault) => fault,
+        }
+    };
+    #[cfg(not(feature = "gdal"))]
+    let fault = anyhow!("a build of Skarve with GDAL may know more");
+    let Some(caller) = caller() else {
+        return Err(fault);
+    };
+    caller.way(from, to, only_grids)
+}
+
+/// Whether both names mean the same CRS.
 pub(crate) fn is_same(one: &str, other: &str) -> Result<bool> {
-    let found = Projection::new(one, other)?;
-    let Some(Projection { way, .. }) = found else {
+    if one == other {
+        return Ok(true);
+    }
+    if let (Ok(one), Ok(other)) = (Crs::read(one), Crs::read(other)) {
+        return Ok(one.is_same(&other));
+    }
+    let Some(Projection { way, .. }) = Projection::new(one, other)? else {
         return Ok(true);
     };
+    // The calling program may know this better than GDAL.
     let is_asked = matches!(way, Way::Caller(..));
     let caller = caller().filter(|_| !is_asked);
-    Ok(caller.is_some_and(|caller| matches!(caller.way(one, other), Ok(None))))
+    Ok(caller.is_some_and(|caller| matches!(caller.way(one, other, false), Ok(None))))
 }
 
 /// What a CRS is called: its code, or the name that its description starts with.
@@ -109,6 +150,12 @@ pub(crate) fn title(crs: &str) -> Cow<'_, str> {
     let words: Vec<&str> = crs.splitn(8, ':').collect();
     if let ["urn", "ogc", "def", "crs", authority, _, code] = words[..] {
         return format!("{authority}:{code}").into();
+    }
+    // A short name stays as it is.
+    if !crs.contains(':') || crs.len() > 40 {
+        if let Some(code) = crate::crs::code(crs) {
+            return code.into();
+        }
     }
     let is_json = crs.trim_start().starts_with('{');
     let rest = crs.split_once(if is_json { "\"name\":" } else { "[" });
@@ -120,78 +167,28 @@ pub(crate) fn title(crs: &str) -> Cow<'_, str> {
 /// The CRS with the longitudes and latitudes in degrees that another CRS is based on. It has the
 /// poles of the Earth, and is the same CRS if that does.
 pub(crate) fn geographic(crs: &str) -> Result<String> {
+    let fault = match Crs::read(crs) {
+        Ok(known) if known.is_base() => return Ok(crs.to_owned()),
+        Ok(known) => return Ok(known.base()),
+        Err(fault) => fault,
+    };
+    let base = others_base(crs).and_then(|base| Ok(Crs::read(&base)?.base()));
+    base.with_context(|| format!("the CRS {} is not understood: {fault:#}", title(crs)))
+}
+
+/// The same from GDAL or the calling program. It may be in other units.
+fn others_base(crs: &str) -> Result<String> {
     #[cfg(feature = "gdal")]
-    let base = match gdal_way::parse(crs) {
-        Ok(crs) => {
-            let base = crs.geog_cs().ok().context("it is not tied to the Earth")?;
-            let base = base.to_wkt()?;
-            unturned(&base).unwrap_or(base)
-        }
-        Err(_) => String::new(),
+    let fault = match gdal_way::parse(crs).and_then(|crs| Ok(crs.geog_cs()?.to_wkt()?)) {
+        Ok(base) => return Ok(base),
+        Err(fault) => fault,
     };
     #[cfg(not(feature = "gdal"))]
-    let base = match (crate::proj_native::parse_crs(crs), caller()) {
-        (None, _) if are_degrees(crs) && !is_turned(crs) => crs.to_owned(),
-        (None, Some(caller)) => caller.base(crs).unwrap_or_default(),
-        _ => String::new(),
+    let fault = anyhow!("a build of Skarve with GDAL may know more");
+    let Some(caller) = caller() else {
+        return Err(fault);
     };
-    // Those of some old maps, such as the ones of France, are in grads.
-    Ok(if are_degrees(&base) {
-        base
-    } else {
-        "EPSG:4326".to_owned()
-    })
-}
-
-/// Whether the description of a CRS in degrees says that its poles are not those of the Earth.
-#[cfg(not(feature = "gdal"))]
-fn is_turned(crs: &str) -> bool {
-    let crs = crs.to_ascii_uppercase();
-    let words = [
-        "DERIVINGCONVERSION",
-        "DERIVEDGEOGRAPHICCRS",
-        "BASEGEO",
-        "OB_TRAN",
-    ];
-    words.iter().any(|word| crs.contains(word))
-}
-
-/// The CRS that another one was turned from, if its poles are not those of the Earth.
-#[cfg(feature = "gdal")]
-fn unturned(wkt: &str) -> Option<String> {
-    let (_, base) = wkt.split_once("GEOGCRS[")?.1.split_once("BASEGEOGCRS[")?;
-    let (mut depth, mut in_name) = (1, false);
-    let end = base.find(|c| {
-        match c {
-            '"' => in_name = !in_name,
-            '[' if !in_name => depth += 1,
-            ']' if !in_name => depth -= 1,
-            _ => {}
-        }
-        depth == 0
-    })?;
-    let axes = "CS[ellipsoidal,2],AXIS[\"longitude\",east],AXIS[\"latitude\",north],\
-                ANGLEUNIT[\"degree\",0.0174532925199433]";
-    Some(format!("GEOGCRS[{},{axes}]", &base[..end]))
-}
-
-#[cfg(feature = "gdal")]
-fn built_in(from: &str, to: &str) -> Result<Option<Way>> {
-    Ok(gdal_way::Transform::new(from, to)?.map(Way::Gdal))
-}
-
-#[cfg(not(feature = "gdal"))]
-fn built_in(from: &str, to: &str) -> Result<Option<Way>> {
-    use crate::proj_native::parse_crs;
-    let (Some(source), Some(target)) = (parse_crs(from), parse_crs(to)) else {
-        bail!(
-            "cannot move points from {} to {}: without GDAL and pyproj, only WGS 84, its UTM zones \
-             and Web Mercator are known",
-            title(from),
-            title(to)
-        );
-    };
-    Ok((source != target).then_some(Way::Native([source, target])))
+    caller.base(crs)
 }
 
 #[cfg(feature = "gdal")]
@@ -213,7 +210,7 @@ mod gdal_way {
         panic::{AssertUnwindSafe, catch_unwind},
         ptr::null_mut,
         sync::{
-            Arc, Mutex, PoisonError, RwLock, RwLockReadGuard,
+            Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard,
             mpsc::{Receiver, Sender, channel},
         },
     };
@@ -223,6 +220,31 @@ mod gdal_way {
 
     pub fn parse(crs: &str) -> Result<SpatialRef> {
         Ok(SpatialRef::from_definition(crs)?)
+    }
+
+    /// Whether PROJ has any grids, or may load them.
+    pub fn has_grids() -> bool {
+        let find = || unsafe {
+            let folders = gdal_sys::OSRGetPROJSearchPaths();
+            let mut found = gdal_sys::OSRGetPROJEnableNetwork() != 0;
+            for at in 0.. {
+                // The list ends with a null.
+                if folders.is_null() || (*folders.add(at)).is_null() {
+                    break;
+                }
+                let folder = CStr::from_ptr(*folders.add(at)).to_string_lossy();
+                let files = std::fs::read_dir(&*folder).into_iter().flatten().flatten();
+                found |= files.map(|file| file.path()).any(|path| {
+                    let suffix = path.extension().unwrap_or_default();
+                    ["tif", "gsb"]
+                        .iter()
+                        .any(|known| suffix.eq_ignore_ascii_case(known))
+                });
+            }
+            gdal_sys::CSLDestroy(folders);
+            found
+        };
+        *MAKER.get().has_grids.get_or_init(find)
     }
 
     /// Both CRSs as they were named.
@@ -243,6 +265,8 @@ mod gdal_way {
         context: RwLock<()>,
         /// Those that nobody uses at the moment.
         idle: Mutex<Vec<(Names, Handle)>>,
+        /// See [`has_grids`].
+        has_grids: OnceLock<bool>,
     }
 
     struct Order {
@@ -422,6 +446,9 @@ pub struct SkarvePoints {
     /// is based on.
     pub from_crs: *const c_char,
     pub to_crs: *const c_char,
+    /// Not 0 if the engine knows a way itself, but none with grids. The program should only move
+    /// the points if it has grids for them, and fail otherwise. Then the engine does it.
+    pub only_grids: i32,
     /// How many points. With 0, the only question is whether the program can do it.
     pub count: usize,
     /// The coordinates, x or longitude first. They are changed in place. A point without a place
@@ -474,20 +501,19 @@ fn caller() -> Option<Caller> {
 }
 
 impl Caller {
-    fn way(self, from: &str, to: &str) -> Result<Option<Way>> {
+    fn way(self, from: &str, to: &str, only_grids: bool) -> Result<Option<Way>> {
         let names = [CString::new(from)?, CString::new(to)?];
-        let (answer, _) = self.call(&names[0], Some(&names[1]), &mut [], &mut [])?;
+        let (answer, _) = self.call(&names[0], Some(&names[1]), only_grids, &mut [], &mut [])?;
         Ok((answer != SAME).then_some(Way::Caller(self, names)))
     }
 
     fn apply(self, [from, to]: &[CString; 2], x: &mut [f64], y: &mut [f64]) -> Result<()> {
-        self.call(from, Some(to), x, y).map(|_| ())
+        self.call(from, Some(to), false, x, y).map(|_| ())
     }
 
     /// The CRS that another one is based on.
-    #[cfg(any(test, not(feature = "gdal")))]
     fn base(self, crs: &str) -> Result<String> {
-        let (_, text) = self.call(&CString::new(crs)?, None, &mut [], &mut [])?;
+        let (_, text) = self.call(&CString::new(crs)?, None, false, &mut [], &mut [])?;
         Ok(text)
     }
 
@@ -496,6 +522,7 @@ impl Caller {
         self,
         from: &CStr,
         to: Option<&CStr>,
+        only_grids: bool,
         x: &mut [f64],
         y: &mut [f64],
     ) -> Result<(i32, String)> {
@@ -503,6 +530,7 @@ impl Caller {
         let points = SkarvePoints {
             from_crs: from.as_ptr(),
             to_crs: to.map_or(std::ptr::null(), CStr::as_ptr),
+            only_grids: only_grids.into(),
             count: x.len(),
             x: x.as_mut_ptr(),
             y: y.as_mut_ptr(),
@@ -546,6 +574,9 @@ mod tests {
         let sign = match (from, to) {
             ("TEST:1", "TEST:2") => 1.,
             ("TEST:2", "TEST:1") => -1.,
+            // It has a grid for Bern.
+            ("EPSG:4801", "EPSG:4150") => 0.,
+            _ if points.only_grids != 0 => return 0,
             ("TEST:1", "TEST:ONE") => return SAME,
             ("TEST:1", "") => {
                 answer("EPSG:4258".into());
@@ -577,7 +608,10 @@ mod tests {
             ("EPSG:4326", "EPSG:4326"),
             ("urn:ogc:def:crs:EPSG::32631", "EPSG:32631"),
             ("urn:ogc:def:crs:OGC:1.3:CRS84", "OGC:CRS84"),
+            ("OGC:CRS84", "OGC:CRS84"),
             ("+proj=utm +zone=31", "+proj=utm +zone=31"),
+            ("+proj=utm +zone=31 +datum=WGS84", "EPSG:32631"),
+            ("2154", "EPSG:2154"),
             (wkt, "OSGB36 / British National Grid"),
             (json, "ETRS89 / LAEA"),
             ("[", "["),
@@ -605,16 +639,16 @@ mod tests {
     #[test]
     fn nothing_writes_into_the_memory_of_a_thread_that_has_ended() {
         let move_point = |from: &str, to: &str| {
-            let mut points = [Coord { x: 1000., y: 2000. }];
-            let mut projection = Projection::new(from, to).unwrap().unwrap();
-            projection.apply(&mut points).unwrap();
-            points[0]
+            let (mut x, mut y) = ([1000.], [2000.]);
+            let transform = gdal_way::Transform::new(from, to).unwrap().unwrap();
+            transform.apply(&mut x, &mut y);
+            (x[0], y[0])
         };
         let homolosine = "+proj=igh +lon_0=0 +datum=WGS84 +units=m +no_defs";
         for _ in 0..3 {
             let first = move || move_point(homolosine, "OGC:CRS84");
-            let place = std::thread::spawn(first).join().unwrap();
-            assert!((place.x - 0.009).abs() < 1e-4 && (place.y - 0.018).abs() < 1e-4);
+            let (x, y) = std::thread::spawn(first).join().unwrap();
+            assert!((x - 0.009).abs() < 1e-4 && (y - 0.018).abs() < 1e-4);
             // With the memory allocator of Linux, this one usually gets the memory of the first one.
             let second = move || {
                 let sizes = (0..40_000).map(|i| 16 + 8 * (i % 160));
@@ -631,41 +665,27 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "gdal"))]
-    #[test]
-    fn longitudes_and_latitudes_are_their_own_base() {
-        let moon = "GEOGCS[\"Moon\",DATUM[\"Moon\",SPHEROID[\"Moon\",1737400,0]],\
-                    PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]";
-        for crs in [moon, "EPSG:4258", "+proj=longlat +ellps=bessel"] {
-            assert_eq!(geographic(crs).unwrap(), crs);
-        }
-        // Nobody can tell what the last one was turned from.
-        let turned = "+proj=ob_tran +o_proj=longlat +o_lat_p=39.25 +lon_0=18 +ellps=bessel";
-        for crs in ["EPSG:4326", "EPSG:32631", turned] {
-            assert_eq!(geographic(crs).unwrap(), "EPSG:4326");
-        }
-    }
-
-    #[cfg(feature = "gdal")]
     #[test]
     fn a_crs_is_based_on_longitudes_and_latitudes() {
+        let moon = "GEOGCS[\"Moon\",DATUM[\"Moon\",SPHEROID[\"Moon\",1737400,0]],\
+                    PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]";
         for (crs, base) in [
-            ("EPSG:4326", "WGS 84"),
-            ("EPSG:32631", "WGS 84"),
-            ("EPSG:27700", "OSGB36"),
-            ("EPSG:5070", "NAD83"),
+            (moon, moon),
+            ("EPSG:4258", "EPSG:4258"),
+            ("+proj=longlat +ellps=bessel", "+proj=longlat +ellps=bessel"),
+            ("EPSG:4326", "EPSG:4326"),
+            ("EPSG:32631", "EPSG:4326"),
+            ("EPSG:27700", "EPSG:4277"),
+            ("EPSG:5070", "EPSG:4269"),
         ] {
-            let found = geographic(crs).unwrap();
-            assert!(title(&found).starts_with(base), "{crs}: {found}");
+            assert_eq!(geographic(crs).unwrap(), base, "{crs}");
         }
         // A turned CRS has poles of its own, but its base has those of the Earth.
         let turned = "+proj=ob_tran +o_proj=longlat +o_lat_p=39.25 +o_lon_p=0 +lon_0=18 \
                       +ellps=bessel";
         let base = geographic(turned).unwrap();
-        assert!(
-            base.contains("6377397.155") && !base.contains("39.25"),
-            "{base}"
-        );
+        let is_bessel = base.contains("6377397.155,299.1528128");
+        assert!(is_bessel && !base.contains("39.25"), "{base}");
         let mut points = [Coord { x: 0., y: 0. }];
         let way = Projection::new(turned, &base).unwrap();
         way.unwrap().apply(&mut points).unwrap();
@@ -674,25 +694,70 @@ mod tests {
             (x - 18.).abs() < 1e-9 && (y - 50.75).abs() < 1e-9,
             "{x} {y}"
         );
-        // Some maps of France are based on grads.
-        assert_eq!(geographic("EPSG:27572").unwrap(), "EPSG:4326");
+        // Some maps of France are based on grads, and their longitudes start in Paris.
+        let base = geographic("EPSG:27572").unwrap();
+        assert!(base.contains(",2.33722917],UNIT[\"degree\","), "{base}");
+        assert_eq!(geographic(&base).unwrap(), base);
+
         let site = r#"LOCAL_CS["site",UNIT["metre",1]]"#;
-        let error = geographic(site).unwrap_err().to_string();
+        for crs in [site, "EPSG:999999", "somewhere"] {
+            let error = format!("{:#}", geographic(crs).unwrap_err());
+            let is_named = error.starts_with(&format!("the CRS {} is not underst", title(crs)));
+            assert!(is_named, "{error}");
+        }
+        let error = format!("{:#}", geographic(site).unwrap_err());
         assert!(error.contains("not tied to the Earth"), "{error}");
+    }
+
+    #[test]
+    fn a_way_is_the_same_in_all_builds_if_the_datum_is() {
+        let find = |from: &str, to: &str, (x, y): (f64, f64)| {
+            let mut points = [Coord { x, y }];
+            let way = Projection::new(from, to).unwrap().unwrap();
+            assert!(matches!(way.way, Way::Own(_)), "{from} {to}");
+            let mut way = way;
+            way.apply(&mut points).unwrap();
+            (points[0].x, points[0].y)
+        };
+        // The Eiffel tower, as PROJ sees it.
+        let tower = (2.2945, 48.8584);
+        let is_near = |one: (f64, f64), other: (f64, f64), most: f64| {
+            (one.0 - other.0).abs() < most && (one.1 - other.1).abs() < most
+        };
+        let map = find("EPSG:4171", "EPSG:2154", tower);
+        assert!(
+            is_near(map, (648_237.301_546, 6_862_271.681_545), 1e-5),
+            "{map:?}"
+        );
+        assert!(is_near(find("EPSG:2154", "EPSG:4171", map), tower, 1e-11));
+        // Nobody knows a difference between this datum and WGS 84.
+        assert_eq!(find("EPSG:4326", "EPSG:2154", tower), map);
+        // This datum is another one, and the way without grids is right to about two metres.
+        let own = own_way("EPSG:4326", "EPSG:27572").unwrap().unwrap();
+        let old = own.apply(tower.into()).unwrap();
+        assert!(
+            is_near(old.x_y(), (596_916.0226, 2_428_896.9261), 1e-3),
+            "{old:?}"
+        );
+        // Places that are not on the map.
+        let nowhere = find("EPSG:4326", "EPSG:2154", (2., -90.));
+        assert!(nowhere.0.is_nan() && nowhere.1.is_nan());
     }
 
     #[test]
     fn the_calling_program_can_move_points() {
         let find = |from, to| Projection::new(from, to).map(|way| way.is_some());
-        let known = find("EPSG:4326", "EPSG:32631").unwrap();
-        let before = find("TEST:1", "TEST:2").unwrap_err().to_string();
+        assert!(find("EPSG:4326", "EPSG:32631").unwrap());
+        assert!(find("TEST:1", "TEST:2").is_err());
         unsafe { set_caller(Some(move_points), std::ptr::null_mut()) };
-        assert!(find("TEST:1", "TEST:2").unwrap() && known);
+        assert!(find("TEST:1", "TEST:2").unwrap());
         assert!(!find("TEST:1", "TEST:ONE").unwrap());
         let fault = find("TEST:3", "TEST:2").unwrap_err().to_string();
-        assert!(fault.ends_with("; no way from TEST:3"), "{fault}");
-        assert!(fault.len() > before.len(), "{fault}");
+        let expected = "cannot move points from TEST:3 to TEST:2: the CRS TEST:3 is not understood: \
+                        nobody knows a CRS with this name; no way from TEST:3";
+        assert_eq!(fault, expected);
         assert_eq!(caller().unwrap().base("TEST:1").unwrap(), "EPSG:4258");
+        assert_eq!(geographic("TEST:1").unwrap(), "EPSG:4258");
         let fault = caller().unwrap().base("TEST:3").unwrap_err().to_string();
         assert_eq!(fault, "no way from TEST:3");
 
@@ -707,6 +772,12 @@ mod tests {
             } else {
                 assert_eq!((p.x, p.y), (f64::from(i) - 100., -995.));
             }
+        }
+        // It is asked for its grids, but only used if it has some.
+        let way = |from, to| Projection::new(from, to).unwrap().unwrap().way;
+        if cfg!(not(feature = "gdal")) {
+            assert!(matches!(way("EPSG:4801", "EPSG:4150"), Way::Caller(..)));
+            assert!(matches!(way("EPSG:4149", "EPSG:4150"), Way::Own(_)));
         }
         unsafe { set_caller(None, std::ptr::null_mut()) };
         assert!(find("TEST:1", "TEST:2").is_err());
