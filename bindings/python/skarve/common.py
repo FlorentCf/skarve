@@ -17,14 +17,21 @@ BUCKETS = ("s3://", "s3a://", "gs://", "gcs://", "az://", "azure://", "abfs://",
 GEO = {"geopandas", "numpy", "pandas", "pyarrow", "pyogrio", "pyproj", "rasterio", "shapely"}
 
 
-def need(module, purpose):
+def need(module, purpose, *, hint=None):
     """A module of another package, without which this package does all the rest."""
     try:
         return importlib.import_module(module)
-    except ImportError as error:
+    except ModuleNotFoundError as error:
         package = module.split(".")[0]
-        hint = '. `pip install "skarve-engine[geo]"` installs it' if package in GEO else ""
-        raise ImportError(f"{purpose} needs {package}, which is not installed{hint}") from error
+        if error.name != package:
+            # The package was found but one of its imports failed.
+            raise
+        if hint is None and package in GEO:
+            hint = '`pip install "skarve-engine[geo]"` installs it'
+        message = f"{purpose} needs {package}, which is not installed"
+        if hint:
+            message += f". {hint}"
+        raise ImportError(message) from error
 
 
 def is_installed(module):

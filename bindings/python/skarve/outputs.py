@@ -48,7 +48,11 @@ class Output:
                 raise FileNotFoundError(f"there is no folder {self.path.parent}")
         modules = {"arrow": ["pyarrow"], "columns": [], "records": [], "geojson": []}
         for module in modules.get(self.kind, [self.kind]):
-            need(module, f"output={str(wanted)!r}")
+            hint = None
+            if module == "pandas":
+                hint = ('Run `python -m pip install pandas` for a DataFrame or pass '
+                        'output="records" for a list of dictionaries')
+            need(module, f"output={str(wanted)!r}", hint=hint)
         if self.path and self.path.suffix.lower() in (".parquet", ".pq", ".geoparquet"):
             need("pyarrow.parquet", f"output={str(wanted)!r}")
 
