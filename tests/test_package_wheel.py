@@ -1,4 +1,4 @@
-"""The check that a prebuilt binary links no GDAL, PROJ, GEOS or libdeflate."""
+"""Dependency and numerical checks for prebuilt packages."""
 from pathlib import Path
 import struct
 import sys
@@ -6,7 +6,22 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import check_installed_wheel as installed  # noqa: E402
 import package_wheel as package  # noqa: E402
+
+
+def test_installed_package_must_return_one_complete_row_per_zone():
+    rows = [{"min": 1.0, "max": 7.0}, {"min": 2.0, "max": 8.0}]
+    installed.compare_rows([{"min": 1, "max": 7 + 1e-10}, rows[1]], rows)
+    for wrong in ([], rows[:1], rows + rows[:1], rows[::-1], [{"min": 1}, rows[1]]):
+        with pytest.raises(SystemExit):
+            installed.compare_rows(wrong, rows)
+
+
+@pytest.mark.parametrize("value", [True, None, "1", float("nan"), float("inf"), 1.01])
+def test_installed_package_must_return_finite_numbers(value):
+    with pytest.raises(SystemExit, match="min"):
+        installed.compare_rows([{"min": value}], [{"min": 1}])
 
 
 def windows_binary(imports, delayed=(), text=b""):

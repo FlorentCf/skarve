@@ -25,7 +25,7 @@ import tempfile
 import threading
 from urllib.parse import unquote
 
-from check_installed_wheel import box, expected, write_raster
+from check_installed_wheel import box, compare_rows, expected, write_raster
 
 NAME = "@skarve/engine"
 ZONES = [(3, 4, 40, 30), (0.5, 0.25, 299.75, 199.5), (100.1, 50.2, 100.7, 50.9)]
@@ -37,11 +37,15 @@ import { zonalStats } from '@skarve/engine';
 const { zones, rows } = JSON.parse(readFileSync('expected.json', 'utf8'));
 for (const threads of [1, 2]) {
   const found = await zonalStats(zones, 'raster.tif', Object.keys(rows[0]), { threads });
-  found.forEach((row, i) => {
+  assert.ok(Array.isArray(found));
+  assert.equal(found.length, rows.length, 'expected one row per zone');
+  for (const [i, row] of found.entries()) {
+    assert.deepEqual(Object.keys(row).sort(), Object.keys(rows[i]).sort());
     for (const [name, value] of Object.entries(rows[i])) {
+      assert.ok(Number.isFinite(row[name]), `${name} is ${row[name]}`);
       assert.ok(Math.abs(row[name] - value) <= 1e-9 * Math.max(1, Math.abs(value)), `${name} is ${row[name]}`);
     }
-  });
+  }
 }
 console.log(`Node ${process.version} on ${process.platform}-${process.arch}: the statistics are right`);
 """
@@ -155,9 +159,7 @@ def main() -> None:
             raise SystemExit(f"the command has version {version}")
         answer = run("npx", "skarve", "zonal-stats", "zone.json", "raster.tif",
                      "--stats", ",".join(rows[0]), "--crs", "EPSG:32631", "--format", "json")
-        for name, value in json.loads(answer)[0].items():
-            if abs(value - rows[0][name]) > 1e-9 * abs(value):
-                raise SystemExit(f"the command says that {name} is {value}, and not {rows[0][name]}")
+        compare_rows(json.loads(answer), [rows[0]])
         print(f"the command skarve {version} works as well")
 
 

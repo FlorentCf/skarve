@@ -8,6 +8,7 @@ pixels.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import shutil
 import struct
@@ -90,9 +91,20 @@ def expected(x0: float, y0: float, x1: float, y1: float) -> dict:
 
 
 def compare(found: dict, right: dict, tolerance: float = 1e-9) -> None:
+    if not isinstance(found, dict) or found.keys() != right.keys():
+        raise SystemExit(f"expected the fields {list(right)}, got {found}")
     for name, number in right.items():
-        if abs(found[name] - number) > tolerance * max(1, abs(number)):
-            raise SystemExit(f"{name} is {found[name]}, but should be {number}")
+        value = found[name]
+        limit = tolerance * max(1, abs(number))
+        if type(value) not in (int, float) or not math.isfinite(value) or abs(value - number) > limit:
+            raise SystemExit(f"{name} is {value}, but should be {number}")
+
+
+def compare_rows(found: list, right: list) -> None:
+    if not isinstance(found, list) or len(found) != len(right):
+        raise SystemExit(f"expected one row for each of {len(right)} zones, got {found}")
+    for row, expected_row in zip(found, right):
+        compare(row, expected_row)
 
 
 def main() -> None:
@@ -111,18 +123,19 @@ def main() -> None:
         results = [
             skarve.zonal_stats(shapes, str(raster), stats, output="records", threads=threads) for threads in (1, 2)
         ]
+        rows = [expected(*zone) for zone in zones]
+        for result in results:
+            compare_rows(result, rows)
         if results[0] != results[1]:
             raise SystemExit("the number of threads changes the results")
-        for found, zone in zip(results[0], zones):
-            compare(found, expected(*zone))
 
         # In degrees, near 3° E and 50.5° N. It has 0.39 square kilometers, of which 9 % have no data.
         around = [[3.01, 50.54], [3.02, 50.54], [3.02, 50.545], [3.01, 50.545], [3.01, 50.54]]
-        moved = skarve.zonal_stats(
+        [moved] = skarve.zonal_stats(
             [{"type": "Polygon", "coordinates": [around]}], str(raster), ["area", "count", "coverage"],
             crs="EPSG:4326", reproject=True, output="records",
-        )[0]
-        if not (3.0e5 < moved["area"] < 4.0e5 and 0.9 < moved["coverage"] < 0.92):
+        )
+        if not (3.0e5 < moved["area"] < 4.0e5 and 3500 < moved["count"] < 3700 and 0.9 < moved["coverage"] < 0.92):
             raise SystemExit(f"a zone in degrees gives {moved}")
 
         scripts = Path(sysconfig.get_path("scripts"))
@@ -144,9 +157,12 @@ def main() -> None:
             [command, "carve", str(raster), str(zone), "--crs", "EPSG:32631", "--bands", "0", "--metrics", "sum,mean"],
             text=True,
         )
-        band = json.loads(answer)
-        band = band.get("result", band)["bands"][0]
-        compare({"mean": band["coverage_weighted_mean"]}, {"mean": expected(*zones[0])["mean"]})
+        result = json.loads(answer)
+        [band] = result.get("result", result)["bands"]
+        compare(
+            {"mean": band["coverage_weighted_mean"], "sum": band["fractional_sum"]},
+            {"mean": rows[0]["mean"], "sum": rows[0]["mean"] * rows[0]["count"]},
+        )
     print(f"Skarve {version} works with Python {sys.version.split()[0]} on {sysconfig.get_platform()}")
 
 
