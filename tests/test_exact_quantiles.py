@@ -38,6 +38,36 @@ def quantiles(source, zone, probabilities):
     return [band["quantiles"]["values"] for band in result["bands"]]
 
 
+def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles():
+    # One 128² tile, split into 1,024 zones of 16 pixels each. Reserving
+    # 65,536 samples per zone would cost more than 1.5 GiB.
+    values = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
+    zones = []
+    expected = []
+    for row in range(0, 128, 4):
+        for col in range(0, 128, 4):
+            ring = [[col, -row], [col + 4, -row], [col + 4, -row - 4], [col, -row - 4]]
+            geometry = {"type": "Polygon", "coordinates": [ring + ring[:1]]}
+            zones.append(dict(id=str(len(zones)), version="1", geometry=geometry))
+            block = values[row:row + 4, col:col + 4].ravel()
+            expected.append(block[[3, 7, 15]].tolist())
+    with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", copy=False) as source:
+        job = {
+            "zones": zones,
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "options": {"statistics": ["quantiles"], "quantiles": [0.25, 0.5, 0.95]},
+            "budget": dict(
+                working_bytes=128 << 20, geometry_bytes=20 << 20,
+                tile_bytes=1 << 20, output_bytes=32 << 20,
+            ),
+        }
+        pages = list(sk.cleave(job, max_rows=128))
+    assert [r["bands"][0]["quantiles"]["values"] for p in pages for r in p["rows"]] == expected
+    assert pages[-1]["metrics"]["peak_tracked_bytes"] <= job["budget"]["working_bytes"]
+    assert pages[-1]["metrics"]["windows_read"] == 1
+
+
 def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget():
     # Nine million distinct values, more than can be kept, all in one coarse histogram bucket.
     edge = 3000

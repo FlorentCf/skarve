@@ -676,4 +676,14 @@ fn narrow_quantiles_trade_passes_for_memory_across_zones() {
     assert!(tight.metrics.peak_tracked_bytes <= 8 << 20);
     assert!(roomy.metrics.accumulator_reserved_bytes >= 2 * n * 8);
     assert!(roomy.metrics.accumulator_reserved_bytes > tight.metrics.accumulator_reserved_bytes);
+
+    // Too little room even for the tile index and the smallest histograms.
+    let (job, page, served) = measure(5 << 19);
+    assert!(
+        page.unwrap_err()
+            .to_string()
+            .contains("quantile working budget")
+    );
+    assert_eq!(served, 0);
+    assert_eq!(job.checkpoint().next_row, 0);
 }

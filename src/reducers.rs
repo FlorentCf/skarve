@@ -764,10 +764,10 @@ pub(crate) struct Reducers {
     pub(crate) error: Option<String>,
 }
 impl Reducers {
-    pub(crate) fn retained_bytes(options: &Options) -> Result<usize> {
+    pub(crate) fn retained_bytes(options: &Options, samples: usize) -> Result<usize> {
         let categories = options.category_values.as_ref().map_or(0, Vec::len);
         let samples = if options.needs_quantiles() {
-            options.quantile_limit()
+            samples
         } else {
             0
         };
