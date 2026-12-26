@@ -462,7 +462,7 @@ fn read_as(
         return read_input("geojson", Input::Bytes(bytes), wanted, threads, cancel);
     }
     let path = path_of(wanted.path);
-    let found = if path.starts_with("/vsi") {
+    let found = if !is_url(wanted.path) && path.starts_with("/vsi") {
         Err(unsupported("only GDAL can read paths that begin with /vsi"))
     } else {
         let place = match is_url(wanted.path) {

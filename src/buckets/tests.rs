@@ -312,10 +312,8 @@ fn keys_that_end_are_replaced_before() {
                 let earlier = found.asked.checked_sub(Duration::from_secs(age));
                 found.asked = earlier.expect("the computer runs for some minutes");
             }
-            let keys = state.keys(&place, true).as_ref();
-            keys.map(|keys| keys.as_ref().unwrap().from.clone())
-                .map_err(String::clone)
-        })
+        });
+        first_keys(&place, true, false).map(|keys| keys.unwrap().from.clone())
     };
     assert_eq!(look(0).unwrap(), "the keys k0");
     // They end soon. But whoever hands them out could have no others yet.
@@ -325,7 +323,7 @@ fn keys_that_end_are_replaced_before() {
     assert_eq!(look(100).unwrap(), "the keys k1");
     let set_end = |end| {
         with_state(Cloud::Google, |state| {
-            let found = state.keys.values_mut().next().unwrap();
+            let found = state.keys.get_mut(&(String::new(), true)).unwrap();
             found.keys = Ok(Some(Arc::new(pair("k1", end))));
         })
     };
@@ -334,4 +332,50 @@ fn keys_that_end_are_replaced_before() {
     assert_eq!(look(10).unwrap(), "the keys k1");
     set_end(in_seconds(0));
     assert_eq!(look(10).unwrap_err(), "nobody answers");
+}
+
+#[test]
+fn dot_buckets_and_edge_cases_are_handled_safely() {
+    for bad in [
+        "s3://./a.tif",
+        "s3://../tenant-b/a.tif",
+        "gs://../secret/a.tif",
+        "s3://.hidden/a.tif",
+        "s3://trailing./a.tif",
+        "s3://a..b/a.tif",
+    ] {
+        assert!(Place::parse(bad).is_err(), "{bad}");
+    }
+
+    // Moment::parse handles +HH without double-counting hours as minutes, rejects bogus tz signs/digits.
+    let base = Moment::parse("2026-01-01T12:00:00Z").unwrap();
+    let plus2 = Moment::parse("2026-01-01T14:00:00+02").unwrap();
+    assert_eq!(plus2, base);
+    assert_eq!(Moment::parse("2026-01-01T14:00:00+02:00").unwrap(), base);
+    assert!(Moment::parse("2026-01-01T12:00:00x02:00").is_none());
+    assert!(Moment::parse("2026-01-01T12:00:00+02:99").is_none());
+
+    // Azure App Service Managed Identity returns `expires_on` without `expires_in`.
+    let mi = keys::token_of(r#"{"access_token":"tok","expires_on":"1900000000"}"#, "mi").unwrap();
+    assert_eq!(mi.until.map(|m| m.seconds), Some(1_900_000_000));
+    // Huge `expires_in` saturates without overflowing.
+    let huge = keys::token_of(
+        r#"{"access_token":"tok","expires_in":18446744073709551615}"#,
+        "mi",
+    )
+    .unwrap();
+    assert_eq!(huge.until.map(|m| m.seconds), Some(u64::MAX));
+
+    // SigV4 canonical query sorting orders by (key, value): `a-b=1` must come AFTER `a=1`.
+    let signer = signature::Signer {
+        id: "ID",
+        secret: "SECRET",
+        region: "us-east-1",
+        service: "s3",
+    };
+    let u1 = Url::parse("https://example.com/?a=1&a-b=1").unwrap();
+    let u2 = Url::parse("https://example.com/?a-b=1&a=1").unwrap();
+    let s1 = signer.sign(&Method::GET, &u1, &[("host", "example.com")], "e3b0", base);
+    let s2 = signer.sign(&Method::GET, &u2, &[("host", "example.com")], "e3b0", base);
+    assert_eq!(s1, s2);
 }

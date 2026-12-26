@@ -85,10 +85,13 @@ impl Sections {
 
     fn parse(text: &str, is_config: bool) -> Self {
         let mut all = Self::default();
-        let (mut section, mut parent) = (String::new(), String::new());
-        for line in text.lines() {
-            let is_inner = line.starts_with([' ', '\t']);
-            let line = line.trim();
+        let (mut section, mut parent, mut parent_indent) = (String::new(), String::new(), 0usize);
+        for raw_line in text.trim_start_matches('\u{feff}').lines() {
+            let indent = raw_line
+                .bytes()
+                .take_while(|b| *b == b' ' || *b == b'\t')
+                .count();
+            let line = raw_line.trim();
             if line.is_empty() || line.starts_with(['#', ';']) {
                 continue;
             }
@@ -101,24 +104,32 @@ impl Sections {
                 };
                 all.0.entry(section.clone()).or_default();
                 parent.clear();
+                parent_indent = 0;
                 continue;
             }
             let Some((name, value)) = line.split_once('=') else {
                 continue;
             };
             let name = name.trim().to_ascii_lowercase();
-            let notes = [" #", " ;", "\t#", "\t;"].map(|mark| value.find(mark));
-            let end = notes.into_iter().flatten().min();
-            let value = value[..end.unwrap_or(value.len())].trim().to_owned();
-            let name = match is_inner && !parent.is_empty() {
+            let value = if name == "credential_process" {
+                value.trim().to_owned()
+            } else {
+                let notes = [" #", " ;", "\t#", "\t;"].map(|mark| value.find(mark));
+                let end = notes.into_iter().flatten().min();
+                value[..end.unwrap_or(value.len())].trim().to_owned()
+            };
+            let is_inner = indent > parent_indent && !parent.is_empty();
+            let name = match is_inner {
                 true => format!("{parent}.{name}"),
                 false => {
                     let has_inner = value.is_empty();
-                    parent = if has_inner {
-                        name.clone()
+                    if has_inner {
+                        parent = name.clone();
+                        parent_indent = indent;
                     } else {
-                        String::new()
-                    };
+                        parent.clear();
+                        parent_indent = 0;
+                    }
                     name
                 }
             };
@@ -194,7 +205,13 @@ impl Amazon {
             (false, false) => format!("https://{server}"),
         };
         let url = Url::parse(&server).ok();
-        let url = url.filter(|url| ["http", "https"].contains(&url.scheme()));
+        let url = url.filter(|url| {
+            ["http", "https"].contains(&url.scheme())
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        });
         let url = url.context("the endpoint for S3 is not an address such as https://host")?;
         let host = url.host_str().unwrap_or_default();
         // The programs of Amazon write the bucket behind the address of another server, and GDAL
@@ -206,7 +223,9 @@ impl Amazon {
             _ => None,
         };
         let style = settings.is_on("AWS_VIRTUAL_HOSTING").or(style);
-        let is_in_front = !bucket.contains('.') && has_name && style.unwrap_or(own.is_none());
+        let is_dns_label = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        let can_host = bucket.len() <= 63 && bucket.bytes().all(is_dns_label);
+        let is_in_front = can_host && has_name && style.unwrap_or(own.is_none());
         let mut start = url.clone();
         if is_in_front {
             let host = format!("{bucket}.{host}");
@@ -540,9 +559,6 @@ impl Setup for Amazon {
         if self.settings.is_on("AWS_NO_SIGN_REQUEST") == Some(true) {
             return Ok(None);
         }
-        if let Some(keys) = self.from_environment() {
-            return Ok(Some(keys));
-        }
         let get = |name: &str| self.settings.get(name);
         let token = get("AWS_ROLE_ARN").zip(get("AWS_WEB_IDENTITY_TOKEN_FILE"));
         let of_profile = ["source_profile", "credential_source"];
@@ -550,6 +566,10 @@ impl Setup for Amazon {
             && of_profile
                 .iter()
                 .any(|name| self.of_profile(name).is_some());
+        let env_role = takes_role && self.of_profile("credential_source") == Some("Environment");
+        if !env_role && let Some(keys) = self.from_environment() {
+            return Ok(Some(keys));
+        }
         if let Some((role, file)) = token.filter(|_| !takes_role) {
             return self
                 .with_token(role, get("AWS_ROLE_SESSION_NAME"), file)

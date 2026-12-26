@@ -24,7 +24,7 @@ impl Moment {
 
     pub fn after(self, seconds: u64) -> Self {
         Self {
-            seconds: self.seconds + seconds,
+            seconds: self.seconds.saturating_add(seconds),
         }
     }
 
@@ -58,26 +58,56 @@ impl Moment {
 
     /// Read a time such as `2013-05-24T00:00:00Z`, also with a fraction of a second.
     pub fn parse(text: &str) -> Option<Self> {
-        let number = |from: usize, to: usize| text.get(from..to)?.parse::<u64>().ok();
+        let digits = |slice: &str| {
+            (!slice.is_empty() && slice.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| slice.parse::<u64>().ok())
+                .flatten()
+        };
+        let number = |from: usize, to: usize| digits(text.get(from..to)?);
         let is_right = |(at, mark): (usize, &str)| text.get(at..at + 1) == Some(mark);
         let marks = [(4, "-"), (7, "-"), (10, "T"), (13, ":"), (16, ":")];
         let [year, month, day] = [number(0, 4)?, number(5, 7)?, number(8, 10)?];
         let [hour, minute, second] = [number(11, 13)?, number(14, 16)?, number(17, 19)?];
-        let rest = text[19..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+        let rest = match text[19..].strip_prefix('.') {
+            Some(frac) => {
+                let after = frac.trim_start_matches(|c: char| c.is_ascii_digit());
+                if after.len() == frac.len() {
+                    return None;
+                }
+                after
+            }
+            None => &text[19..],
+        };
         // The time zone, which can also be written as hours and minutes.
         let (sign, zone) = match rest {
-            "Z" | "z" | "" => (1, 0),
+            "Z" | "z" | "" => (1_i64, 0_i64),
             _ => {
-                let hours = rest.get(1..3)?.parse::<i64>().ok()?;
-                let minutes = rest.get(rest.len() - 2..)?.parse::<i64>().ok()?;
-                (
-                    if rest.starts_with('-') { -1 } else { 1 },
-                    3600 * hours + 60 * minutes,
-                )
+                let sign = match rest.as_bytes().first()? {
+                    b'+' => 1_i64,
+                    b'-' => -1_i64,
+                    _ => return None,
+                };
+                let body = &rest[1..];
+                let (hours, minutes) = match body.len() {
+                    2 => (digits(body)?, 0),
+                    4 => (digits(&body[..2])?, digits(&body[2..4])?),
+                    5 if body.as_bytes()[2] == b':' => (digits(&body[..2])?, digits(&body[3..5])?),
+                    _ => return None,
+                };
+                if hours > 23 || minutes > 59 {
+                    return None;
+                }
+                (sign, (3600 * hours + 60 * minutes) as i64)
             }
         };
         let is_date = marks.into_iter().all(is_right) && (1970..=9999).contains(&year);
-        if !is_date || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 24 {
+        if !is_date
+            || !(1..=12).contains(&month)
+            || !(1..=31).contains(&day)
+            || hour > 24
+            || minute > 59
+            || second > 60
+        {
             return None;
         }
         let (year, month) = if month > 2 {
@@ -129,9 +159,21 @@ impl Signer<'_> {
         time: Moment,
     ) -> String {
         let time = time.compact();
-        let mut query: Vec<&str> = url.query().unwrap_or_default().split('&').collect();
-        query.sort_unstable();
-        let query = query.join("&");
+        let query = match url.query() {
+            Some(raw) if !raw.is_empty() => {
+                let mut pairs: Vec<(&str, &str)> = raw
+                    .split('&')
+                    .map(|part| part.split_once('=').unwrap_or((part, "")))
+                    .collect();
+                pairs.sort_unstable();
+                pairs
+                    .into_iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("&")
+            }
+            _ => String::new(),
+        };
         let lines = headers
             .iter()
             .map(|(name, value)| format!("{name}:{}\n", value.trim()));

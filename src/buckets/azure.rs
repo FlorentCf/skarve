@@ -10,7 +10,11 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use percent_encoding::percent_decode_str;
 use reqwest::{
     Method, Url,
-    header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, IF_MATCH, RANGE},
+    header::{
+        AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, DATE,
+        HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH,
+        IF_UNMODIFIED_SINCE, RANGE,
+    },
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -67,10 +71,17 @@ pub(super) fn parts(first: &str, rest: &str, setup: &Azure) -> Result<[String; 3
     };
     let account = match server {
         Some(server) => setup.account_at(server)?,
-        None => setup.own_account().context(
-            "the address does not say the storage account: set AZURE_STORAGE_ACCOUNT, or write \
-             az://container@account.blob.core.windows.net/file",
-        )?,
+        None => {
+            let own = setup.own_account().context(
+                "the address does not say the storage account: set AZURE_STORAGE_ACCOUNT, or write \
+                 az://container@account.blob.core.windows.net/file",
+            )?;
+            ensure!(
+                !own.contains('.'),
+                "{own:?} is not the name of a storage account"
+            );
+            own
+        }
     };
     let is_name = |b: u8| b.is_ascii_alphanumeric() || b"-.".contains(&b);
     ensure!(
@@ -110,7 +121,8 @@ impl Azure {
         // The same account has several servers. This one is for files.
         let server = server.to_ascii_lowercase().replace(".dfs.", ".blob.");
         let own = self.connection("EndpointSuffix");
-        let is_own = own.is_some_and(|end| server.ends_with(&format!(".{end}")));
+        let is_own =
+            own.is_some_and(|end| server.ends_with(&format!(".{}", end.to_ascii_lowercase())));
         // Others would get to see tokens.
         ensure!(
             is_own || ENDS.iter().any(|end| server.ends_with(end)),
@@ -227,7 +239,10 @@ impl Azure {
 impl Setup for Azure {
     fn address(&self, place: &Place, _: &str) -> Result<Url> {
         let account = &place.account;
-        let is_own = self.connection("AccountName") == Some(account);
+        let name = account.split('.').next().unwrap_or_default();
+        let is_own = self
+            .connection("AccountName")
+            .is_some_and(|own| own.eq_ignore_ascii_case(name));
         let own = self.connection("BlobEndpoint").filter(|_| is_own);
         let server = match own {
             Some(server) => server.trim_end_matches('/').to_owned(),
@@ -258,7 +273,7 @@ impl Setup for Azure {
         }
         // The keys of one account are no use for others.
         let name = account.split('.').next().unwrap_or_default();
-        let has_name = |own: Option<&str>| own == Some(name);
+        let has_name = |own: Option<&str>| own.is_some_and(|own| own.eq_ignore_ascii_case(name));
         let account_key = |key: &str, from: &str| {
             let secret = BASE64_STANDARD.decode(key).ok();
             let secret = secret.with_context(|| format!("{from} is not valid"))?;
@@ -345,16 +360,40 @@ pub(super) fn sign(
 
 fn text_to_sign(account: &str, method: &Method, url: &Url, headers: &HeaderMap) -> Result<String> {
     let value = |name: HeaderName| headers.get(name).map_or(Ok(""), |value| value.to_str());
-    let (condition, range) = (value(IF_MATCH)?, value(RANGE)?);
-    // The empty lines are for headers that a request without a body does not have.
-    let mut text = format!("{method}\n\n\n\n\n\n\n\n{condition}\n\n\n{range}\n");
+    let content_md5 = headers
+        .get("content-md5")
+        .map_or(Ok(""), |value| value.to_str())?;
+    let content_length = match value(CONTENT_LENGTH)? {
+        "0" => "",
+        other => other,
+    };
+    let date = if headers.contains_key("x-ms-date") {
+        ""
+    } else {
+        value(DATE)?
+    };
+    let mut text = format!(
+        "{method}\n{}\n{}\n{content_length}\n{content_md5}\n{}\n{date}\n{}\n{}\n{}\n{}\n{}\n",
+        value(CONTENT_ENCODING)?,
+        value(CONTENT_LANGUAGE)?,
+        value(CONTENT_TYPE)?,
+        value(IF_MODIFIED_SINCE)?,
+        value(IF_MATCH)?,
+        value(IF_NONE_MATCH)?,
+        value(IF_UNMODIFIED_SINCE)?,
+        value(RANGE)?,
+    );
     let own = headers
         .iter()
         .filter(|(name, _)| name.as_str().starts_with("x-ms-"));
-    let own = own.map(|(name, value)| Ok(format!("{name}:{}\n", value.to_str()?.trim())));
-    let mut own = own.collect::<Result<Vec<_>>>()?;
+    let mut own: Vec<(&str, &str)> = own
+        .map(|(name, value)| Ok((name.as_str(), value.to_str()?.trim())))
+        .collect::<Result<Vec<_>>>()?;
     own.sort_unstable();
-    text.extend(own);
+    text.extend(
+        own.into_iter()
+            .map(|(name, value)| format!("{name}:{value}\n")),
+    );
     text += &format!("/{account}{}", url.path());
     let mut query: Vec<(String, String)> = Vec::new();
     for part in url.query().unwrap_or_default().split('&') {
