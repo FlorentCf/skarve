@@ -295,10 +295,10 @@ SECTIONS = {
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                   "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard")),
-    "REPLICAS":("Replications on additional public hosts",("replica","remaining","recipes","native")),
-    "BELGIUM":("Established suite and Belgian applications",("population","belgium")),
+    "REPLICAS":("Replications on additional public hosts",("replica","remaining","recipes","native","features")),
+    "BELGIUM":("Established suite and Belgian applications",("population","layouts","belgium")),
     "FILES":("Environmental data, source versions and large batches",
-             ("native-cli","million","environment","stress","dev","more-r","more-r-five")),
+             ("native-cli","features-cli","million","environment","stress","dev","more-r","more-r-five")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
                     ("rectangles","sparse","operators","planar","cog","saga-radius","saga-batches",
                      "geotrellis","sql")),
@@ -321,6 +321,7 @@ def small_headers(s):
     for key, desc, scale in [
         ("client_ms","Client ms",1),("first_ms","First ms",1),("next_ms","Later ms",1),
         ("build_ms","Build ms",1),("first_total_ms","Through 1st ms",1),("verification_ms","Verify ms",1),
+        ("output_bytes","Output KiB",1024),
         ("query_p95_ms","p95 in session",1),("service_requests","Service calls",1),
         ("setup_rss_mib","Setup MiB",1),("server_rss_mib","Server MiB",1),("command_rss_mib","Child MiB",1),
         ("requests","Requests",1),("transferred","Body KiB",1024)]:

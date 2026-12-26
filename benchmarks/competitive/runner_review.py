@@ -60,9 +60,11 @@ def replication(folder, budget=None, expected=None, source=None):
                      f"{row.get('bytes')} {row['status']}")
     if budget != 1:
         notice("Replication host and build costs", "\n".join(lines))
-    if meta["boundary"] == "cli" and budget != 1:
+    if meta["boundary"] in ("cli","cli-geojson") and budget != 1:
         receipt = {key:meta[key] for key in ("boundary","binary_sha256","exact_sha256","gdal_sha256",
                                               "meter_sha256","program","cache_mib")}
+        if meta["boundary"] == "cli-geojson":
+            receipt["terrio_sha256"] = meta["terrio_sha256"]
         notice("Native command receipts", json.dumps(receipt, separators=(",",":")))
     if prefixes and budget != 1:
         receipt = read_json(folder/"spatial.json")
@@ -91,7 +93,12 @@ def replication(folder, budget=None, expected=None, source=None):
                 continue
             batch = times[name,c["cpus"],c["engine"]]
             series = " ".join(value(batch[i]) for i in range(1,c["planned"]+1))
-            lines.append(start+" | ".join(value(c[k]) for k in ("ms","rss_mib","cpu_ms","max_scaled"))+" | "+series)
+            cols = ("ms","rss_mib","cpu_ms","max_scaled")
+            if meta["boundary"]=="cli-geojson":
+                cols += ("output_bytes",)
+            lines.append(start+" | ".join(value(c[k]) for k in cols)+" | "+series)
+        if meta["boundary"]=="cli-geojson":
+            lines[0]=lines[0].replace("individual paired","median output bytes | individual paired")
         title = "Holdout replication · "+name
         message = "\n".join(lines)
         if len(message.encode()) > 4060:

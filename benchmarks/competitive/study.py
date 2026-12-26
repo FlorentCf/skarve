@@ -119,6 +119,11 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         from native_commands import CASES_SUM, ROSTER
         must(meta["engines"]==ROSTER and meta["cases"]==CASES_SUM and meta["cpus"]==[1,4]
              and meta["boundary"]=="cli", "Unexpected native CLI design")
+    if tag=="features-cli":
+        from native_commands import CASES_SUM, GEOMETRY_ROSTER, TERRIO_DIGEST
+        must(meta["engines"]==GEOMETRY_ROSTER and meta["cases"]==CASES_SUM and meta["cpus"]==[1,4]
+             and meta["terrio_sha256"]==TERRIO_DIGEST and meta["boundary"]=="cli-geojson",
+             "Unexpected GeoJSON design")
     for case in meta["cases"]:
         expected = (DISCRETE[meta["rule"]][case] if "rule" in meta else INPUTS[case]["sha256"])
         must(meta["reference"][case]==expected, f"Different answer key on {tag} / {case}")

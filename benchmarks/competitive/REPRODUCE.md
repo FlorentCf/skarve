@@ -28,6 +28,8 @@ git diff --exit-code -- data/export dashboard.html tables LOSSES.md
 
 [sensitivity.csv](data/export/sensitivity.csv) preserves early, late and relative-order subsets of the selected complete pairs. [answers.csv](data/export/answers.csv) checks consistency of serialized results across selected Skarve paths and budgets. These are exploratory checks for reversals. Neither feeds back into the registered decisions.
 
+[sessions.csv](data/export/sessions.csv) includes the observed cost through each query in each scenario with a new build. Columns `first` and `sustained` use the median paired ratio and strict savings. The latter requires savings through the last tested call. `best_direct` names the competing direct engine with the smallest median total at the endpoint. The `best-per-round` comparator allows retrospective choice of one competing direct engine for an entire prefix in each block. This is a conservative cost control, unavailable as an a priori deployment choice. The [complete session clocks](data/measured/sessions) include each preparation, every call and the separate verification.
+
 A minimal example reads one configuration and its paired decision without any software beyond Python.
 
 ```bash
@@ -109,11 +111,13 @@ The table gives additional components beyond the registered install. Install eac
 | `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
 | `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
+| `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
 | `sql` | `postgis`. Run as a non-root account |
 | `sparse` | `cli r-current coverage` |
 | `operators` | `coverage operators` |
 | `planar` | `coverage planar` |
+| `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
 | `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
 | `sampling` | `cli r-current sampling` |
 | `dev` | `dev` |

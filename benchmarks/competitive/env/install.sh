@@ -107,6 +107,9 @@ function component() (
         CARGO_TARGET_DIR="$work/cog-target" maturin build --locked --release --jobs "$jobs" -i "$py" --out "$work/cog-dist"
         "$py" -m pip install --no-deps "$work/cog-dist"/cogzilla-*.whl
         ;;
+      terrio-cli)
+        bash "$root/terrio.sh" "$work/terrio-release"
+        ;;
       cli)
         cc -O2 -Wall -Wextra -Werror "$bench/cli_meter.c" -o "$work/meter"
         cc -O2 -Wall -Wextra -Werror -DCOMMAND_TIMEOUT_SECONDS=600 "$bench/cli_meter.c" -o "$work/meter600"

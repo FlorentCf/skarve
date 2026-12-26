@@ -21,7 +21,7 @@ case "${REPLICATION_SET:-}" in
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
-  native) cases=(three thirty retail hex drive admin boxes)
+  native|features) cases=(three thirty retail hex drive admin boxes)
           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   population|layouts) cases=(brussels_1_three brussels_20_three brussels_1_thirty
                      brussels_20_thirty brussels_1_stores brussels_20_stores)
@@ -33,7 +33,7 @@ case "$1" in
   install)
     python -c 'import os; assert len(os.sched_getaffinity(0)) >= 4'
     products=(--lib)
-    if [[ "${REPLICATION_SET:-}" == native ]]; then
+    if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
       products+=(--bin skarve)
     fi
     (cd "$engine" && cargo build --locked --release --no-default-features --features fast-codecs "${products[@]}" -j 3)
@@ -45,7 +45,10 @@ case "$1" in
     "$base/bin/micromamba" create -y -p "$base/gdal" --file "$driver/env/gdal-linux-64.lock"
     "$base/gdal/bin/python" -m pip install --only-binary=:all: --no-deps exactextract==0.3.0
     "$base/gdal/bin/python" -c 'from osgeo import gdal; import exactextract; print(gdal.__version__,exactextract.__version__)'
-    if [[ "${REPLICATION_SET:-}" == native ]]; then
+    if [[ "${REPLICATION_SET:-}" == features ]]; then
+      bash "$driver/env/terrio.sh" "$base/terrio-release"
+    fi
+    if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
       bash "$driver/install_cli.sh" "$base/gdal" "$base/cpp" 3
       cc -O2 -Wall -Wextra -Werror -o "$base/meter" "$driver/cli_meter.c"
       test -x "$engine/target/release/skarve"
@@ -113,12 +116,18 @@ PY
     if [[ "${REPLICATION_SET:-}" == population ]]; then
       driver="$base/driver"
     fi
-    if [[ "${REPLICATION_SET:-}" == native ]]; then
+    if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
+      extra=()
+      summary=()
+      if [[ "${REPLICATION_SET:-}" == features ]]; then
+        extra=(--terrio "$base/terrio-release/terrio")
+        summary=(--budget 4)
+      fi
       python "$driver/native_commands.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
         --library "$SKARVE_LIBRARY" --sha "$ENGINE_SHA" --bench "$base/gdal" --logs "$base/logs" \
         --output "$report/paired" --cpus 4 1 --cases "${cases[@]}" --meter "$base/meter" \
-        --tbb "$base/cpp/tbb" --exact "$base/cpp/build/exactextract" --binary "$engine/target/release/skarve"
-      python "$driver/runner_review.py" "$report"
+        --tbb "$base/cpp/tbb" --exact "$base/cpp/build/exactextract" --binary "$engine/target/release/skarve" "${extra[@]}"
+      python "$driver/runner_review.py" "$report" "${summary[@]}"
       exit 0
     fi
     extra=()

@@ -83,6 +83,11 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
+    if boundary=="cli-geojson":
+        from native_commands import TERRIO_DIGEST
+        if (meta.get("terrio_sha256")!=TERRIO_DIGEST or type(row.get("geojson_bytes")) is not int
+                or row["geojson_bytes"]<=0):
+            return "Missing native binary or GeoJSON output"
     if set(meta.get("engines",())).intersection(PRELOAD):
         if row.get("engine","").startswith("skarve"):
             if row.get("pandas_loaded") is not (row["engine"] in PRELOAD):
@@ -222,6 +227,7 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
                    command_ms=metric("command_ms"),command_rss_mib=metric("command_rss_mib",max),
                    command_cpu_ms=metric("command_cpu_ms"),
                    logical_read=metric("logical_read"), physical_read=metric("physical_read"),
+                   output_bytes=metric("geojson_bytes" if meta["boundary"]=="cli-geojson" else "csv_bytes"),
                    open_inputs=metric("open_inputs_after",max), requests=metric("http_requests"),
                    transferred=metric("http_bytes"), max_scaled=max(c["max_scaled"] for c in answers),
                    max_abs=max(c["max_abs"] for c in answers),

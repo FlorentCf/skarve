@@ -9,7 +9,7 @@ from statistics import median
 from agreement import CASES, MANIFEST, REG, ROOT, finite_number
 from evidence import contrast, must, percentile, read_json
 from inference import bounds, crossover
-from native_commands import CASES_SUM, ROSTER
+from native_commands import CASES_SUM, GEOMETRY_ROSTER, ROSTER, TERRIO_DIGEST
 from population import CASES as POPULATION, checked_manifest, digest, encode
 from run import sha
 
@@ -73,11 +73,17 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
     if name in POPULATION:
         info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
                     bands=manifest["rasters"][spec["raster"]]["bands"],profile=spec["stats"],mode=spec["mode"])
+    if engines==GEOMETRY_ROSTER:
+        info["boundary"]="cli-geojson"
     if ms=="excluded":
         done, planned = map(int,rest[0].split("/"))
         must(planned==n and 0<=done<=n,"Invalid replication count")
         return dict(**info,eligible=False,status="excluded",reason=" ".join(rest[1:]),completed=done,
                     failed=planned-done), {}
+    if engines==GEOMETRY_ROSTER:
+        size = float(rest.pop(3))
+        must(finite_number(size) and size > 0 and size.is_integer(), "Missing GeoJSON output")
+        info["output_bytes"]=int(size)
     rss, cpu_ms, error, raw = rest
     ms, rss, cpu_ms, error = map(float,(ms,rss,cpu_ms,error))
     times = list(map(float,raw.split()))
@@ -89,9 +95,12 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
         dict(enumerate(times,1))
 
 
-def review(job, run_id, commit, workloads=WORKLOADS):
+def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
+    if geojson:
+        must(workloads==NATIVE,"Unexpected native workloads")
+        engines = GEOMETRY_ROSTER
     series = f"gha-{run_id}-{job['id']}"
     must(job["conclusion"]=="success","Incomplete replication")
     notes = job["notices"]
@@ -113,7 +122,9 @@ def review(job, run_id, commit, workloads=WORKLOADS):
     if workloads == NATIVE:
         expected.add("Native command receipts")
         receipt = json.loads(tables.get("Native command receipts", "{}"))
-        must(receipt.get("boundary")=="cli" and receipt.get("cache_mib")==128
+        if geojson:
+            must(receipt.get("terrio_sha256")==TERRIO_DIGEST,"Unexpected Terrio command")
+        must(receipt.get("boundary")==("cli-geojson" if geojson else "cli") and receipt.get("cache_mib")==128
              and all(re.fullmatch(r"[a-f0-9]{64}",receipt.get(k,"")) for k in
                      ("program","binary_sha256","exact_sha256","gdal_sha256","meter_sha256")),
              "Missing command, library or meter identity")
@@ -156,7 +167,7 @@ def review(job, run_id, commit, workloads=WORKLOADS):
                 confirmation=[],source=f"https://github.com/FlorentCf/skarve/actions/runs/{run_id}/job/{job['id']}")
 
 
-def load(path,commit,workloads=WORKLOADS):
+def load(path,commit,workloads=WORKLOADS, *, geojson=False):
     data = read_json(path)
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
@@ -166,10 +177,10 @@ def load(path,commit,workloads=WORKLOADS):
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if workloads==RECIPES and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads==RECIPES or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
-        reports.append(review(job,data["id"],commit,workloads))
+        reports.append(review(job,data["id"],commit,workloads,geojson=geojson))
     return reports
 
 def pages(notices, workloads=RECIPES, source=None):

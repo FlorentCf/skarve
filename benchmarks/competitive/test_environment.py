@@ -54,5 +54,5 @@ class Environment(unittest.TestCase):
                 self.assertTrue(re.fullmatch(r"https://conda\.anaconda\.org/conda-forge/(noarch|linux-64)/[^#? ]+#[0-9a-f]{64}",s),lock)
 
     def test_installer_syntax(self):
-        for script in ("env/install.sh","install_cli.sh","postgres.sh","replicate.sh"):
+        for script in ("env/install.sh","env/terrio.sh","install_cli.sh","postgres.sh","replicate.sh"):
             subprocess.run(["bash","-n",ROOT/script],check=True)

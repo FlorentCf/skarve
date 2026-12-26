@@ -72,7 +72,7 @@
   const getCell = row => cellsById.get(cellKey(row,row.target || row.engine));
   const otherCell = row => cellsById.get(cellKey(row,row.rival || row.alternative));
   const label = c => data.short[c.case] || c.label;
-  const fresh = c => ["cold","cli","belgium-process","belgium-compute","http","http-tuned"].includes(c.boundary);
+  const fresh = c => ["cold","cli","cli-geojson","belgium-process","belgium-compute","http","http-tuned"].includes(c.boundary);
   const clock = c => [data.clocks[c.boundary],c.transport?.replaceAll("_"," "),c.cache?c.cache+" OS cache":null,
     c.rtt_ms==null ? null : c.rtt_ms+" ms delay"].filter(Boolean).join(" · ");
   const scope = (a,c) => a.title+" · "+clock(c)+" · "+c.cpus+" CPU"+(c.cpus===1?"":"s");
@@ -365,6 +365,7 @@
       }
       add("Client clock",ms(c.client_ms));
       add("CPU time",ms(c.cpu_ms));
+      add("Output bytes",c.output_bytes==null?null:number(c.output_bytes));
       add("P95 wall time",ms(c.p95_ms));
       add("Peak RSS",c.rss_mib==null ? null : number(c.rss_mib)+" MiB");
       if(c.setup_rss_mib!=null) add("Peak at setup",number(c.setup_rss_mib)+" MiB");

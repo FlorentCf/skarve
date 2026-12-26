@@ -41,6 +41,7 @@ BOUNDARIES = {
     "warm-files":"Warm process, reopen files",
     "cold":"Cold process, API",
     "cli":"Cold process, native CSV",
+    "cli-geojson":"Cold process, native GeoJSON",
     "prepared":"Prepared zones",
     "resident":"Resident raster",
     "persistent":"Persistent session",

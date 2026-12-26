@@ -82,7 +82,7 @@ async function test(page) {
   assert.ok((await csv("#download")).every(r=>r.cache==="cold"));
   await select("execution",":cold");
   assert.ok((await csv("#download")).every(r=>[
-    "cli","cold","belgium-process","belgium-compute","http","http-tuned"
+    "cli","cli-geojson","cold","belgium-process","belgium-compute","http","http-tuned"
   ].includes(r.boundary)));
   await select("execution",":warm");
   await select("study","primary");
