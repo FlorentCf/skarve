@@ -13,6 +13,15 @@ summary eligibility and the optional backend's numerical policy remain explicit.
 SKV's directory/transport caches are bounded independently of decoded query
 caching, and `use_summaries:false` provides the raw control on the same object.
 
+For a native `carve` query, Skarve merges partial tile results in the same
+order at every thread count. It works in groups so a histogram of many bands
+need not keep every tile's bins in memory. The target for these results is
+16 MiB, or up to 64 MiB when retaining quantile samples. One tile can require
+more, in which case the group contains just that tile. The estimate in
+`streaming.reducer_bound_bytes` includes the group and the combined results.
+Geometry, decoded blocks, caches and any extra passes for exact quantiles
+have separate costs.
+
 Source registration returns identity, metadata and access-layout diagnostics;
 `source.inspect()` refreshes its observed state. A detected mutation invalidates
 the operation. Index handles remain tied to their verified source and build ID.

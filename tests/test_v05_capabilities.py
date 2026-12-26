@@ -50,6 +50,47 @@ def _write_geotiff(
         dst.write(data)
 
 
+@pytest.mark.parametrize("layout", ["band", "pixel"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_carve_bounds_partial_histograms_and_merges_in_tile_order(tmp_path, monkeypatch, layout, weighted):
+    # 625 tiles, with 4 histograms per tile. The last row and column of tiles
+    # are only one pixel wide. The polygon covers part of those edge pixels.
+    n = 385
+    path = tmp_path / "blocks.tif"
+    values = np.random.default_rng(42).integers(0, 256, (5, n, n), dtype="uint8")
+    with rasterio.open(
+        path, "w", driver="GTiff", width=n, height=n, count=len(values), dtype="uint8",
+        transform=Affine(1, 0, 0, 0, -1, n), crs="EPSG:3857", tiled=True,
+        blockxsize=16, blockysize=16, interleave=layout,
+    ) as dst:
+        dst.write(values)
+    bands = [3, 0, 4, 2]
+    query = dict(bands=bands, metrics=["sum", "histogram"], histogram_edges=list(range(257)))
+    if weighted:
+        query["weight_band"] = 1
+        query["metrics"].append("weighted_sum")
+    zone = _rect_poly(0.25, 0.5, n - 0.5, n - 0.25)
+    edge = np.ones(n)
+    edge[0], edge[-1] = 0.75, 0.5
+    coverage = np.outer(edge, edge)
+    with Skarve() as engine, engine.infuse(path) as src:
+        one = src.carve(_rect_poly(1, 1, 2, 2), **query)
+        monkeypatch.setenv("SKARVE_THREADS", "1")
+        result = src.carve(zone, **query)
+        monkeypatch.setenv("SKARVE_THREADS", "4")
+        assert src.carve(zone, **query)["bands"] == result["bands"]
+    info = result["streaming"]
+    assert info["tiles_selected"] == 625
+    assert one["streaming"]["reducer_bound_bytes"] < info["reducer_bound_bytes"] <= 32 << 20
+    for band, row in zip(bands, result["bands"], strict=True):
+        samples = values[band]
+        counts = np.bincount(samples.ravel(), weights=coverage.ravel(), minlength=256)
+        assert row["histogram"]["counts"] == counts.tolist()
+        assert row["fractional_sum"] == (samples * coverage).sum()
+        if weighted:
+            assert row["weighted_sum"] == (samples * coverage * values[1]).sum()
+
+
 def test_infuse_array_zero_copy_xarray_and_mutation_quarantine(tmp_path: Path):
     rng = np.random.default_rng(20261223)
     arr = rng.normal(loc=42.0, scale=15.0, size=(2, 128, 128)).astype(np.float32)

@@ -1802,6 +1802,8 @@ struct CompactTileCache {
 }
 
 impl CompactTileCache {
+    const MAX_ENTRIES: usize = 1024;
+
     fn has(&self, key: usize) -> bool {
         self.entries.iter().any(|(k, _)| *k == key)
     }
@@ -1827,7 +1829,7 @@ impl CompactTileCache {
                 recycled = Some(v);
             }
         }
-        while self.resident_bytes + charge > limit || self.entries.len() >= 1024 {
+        while self.resident_bytes + charge > limit || self.entries.len() >= Self::MAX_ENTRIES {
             if let Some(old) = self.entries.pop_front() {
                 self.resident_bytes = self.resident_bytes.saturating_sub(old.1.len() + 64);
                 if recycled.is_none() {
@@ -3757,6 +3759,7 @@ impl WindowSource for NativeGeoTiff {
         if self.are_masked(bands.iter().chain(&weight_band)) {
             return Ok(None);
         }
+        let waves = crate::streaming::TileWaves::new(tasks, bands.len(), options, max_bytes)?;
         let recipe = Recipe::new(options);
         if tasks.is_empty() {
             return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
@@ -3777,11 +3780,15 @@ impl WindowSource for NativeGeoTiff {
         // Unweighted Band-planar remote queries execute in physical-offset-sorted cache-bounded
         // prefetch-then-decode waves below so every wave fits inside RangeSource's cache without
         // evictions and never falls back to sequential un-prefetched single-tile GETs.
+        let remote_wave_cap = self.remote_cache_wave_cap();
         let use_remote_band_waves = self.layout.planar == PlanarConfig::Band
             && weight_band.is_none()
-            && self.remote_cache_wave_cap().is_some();
-        if matches!(self.backend, NativeBackend::Remote { .. }) && !use_remote_band_waves {
-            let mut needed_chunks = Vec::with_capacity(tasks.len() * bands.len().max(1));
+            && remote_wave_cap.is_some();
+        if !use_remote_band_waves
+            && matches!(self.backend, NativeBackend::Remote { .. })
+            && (remote_wave_cap.is_some() || self.shared_chunks.is_queried())
+        {
+            let mut needed_chunks = Vec::with_capacity(tasks.len());
             for task in tasks {
                 match self.layout.planar {
                     PlanarConfig::Pixel => {
@@ -3819,23 +3826,39 @@ impl WindowSource for NativeGeoTiff {
         if self.layout.planar == PlanarConfig::Band && weight_band.is_none() {
             let total_jobs = tasks.len() * bands.len();
             let use_cache = compact_cache_limit > 0;
-            // Single-lock upfront cache probe: prevents LRU self-eviction when a repeated
-            // query's working set exceeds 16 MiB and eliminates per-chunk mutex lock traffic!
-            let pre_cached: Vec<Option<Arc<Vec<u8>>>> = if use_cache {
+            // Keep existing hits alive even if earlier waves evict them.
+            // There are at most 1024 cached chunks, but potentially millions of jobs.
+            let mut pre_cached = BTreeMap::new();
+            if use_cache {
                 let mut cache = self.tile_cache.lock().unwrap();
-                (0..total_jobs)
-                    .map(|job| {
-                        let task = &tasks[job / bands.len()];
-                        let phys_band = self.mapping[bands[job % bands.len()]];
-                        let cidx = self.layout.tile_index(phys_band, task.tile_y, task.tile_x);
-                        cache.get(cidx)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+                if !cache.entries.is_empty() {
+                    // For a small query, look up the few keys directly.
+                    let keys = (total_jobs > 16).then(|| {
+                        cache
+                            .entries
+                            .iter()
+                            .map(|(key, _)| *key)
+                            .collect::<BTreeSet<_>>()
+                    });
+                    for task in tasks {
+                        check_cancel(cancel)?;
+                        for &band in bands {
+                            let key = self.layout.tile_index(
+                                self.mapping[band],
+                                task.tile_y,
+                                task.tile_x,
+                            );
+                            if keys.as_ref().is_none_or(|keys| keys.contains(&key))
+                                && let Some(hit) = cache.get(key)
+                            {
+                                pre_cached.insert(key, hit);
+                            }
+                        }
+                    }
+                }
+            }
             let max_cache_slots = if use_cache && per_chunk_bytes > 0 {
-                compact_cache_limit / per_chunk_bytes
+                (compact_cache_limit / per_chunk_bytes).min(CompactTileCache::MAX_ENTRIES)
             } else {
                 0
             };
@@ -3857,7 +3880,7 @@ impl WindowSource for NativeGeoTiff {
                 let did_io;
                 let decoded_len;
 
-                if let Some(tile_arc) = pre_cached.get(job).and_then(|o| o.as_ref()) {
+                if let Some(tile_arc) = pre_cached.get(&cidx) {
                     read_ms = 0.0;
                     hit = true;
                     did_io = false;
@@ -3962,64 +3985,6 @@ impl WindowSource for NativeGeoTiff {
                 Ok((band_pos, acc, read_ms, agg_ms, hit, did_io, decoded_len))
             };
 
-            let partial: Vec<(usize, Acc, f64, f64, bool, bool, usize)> =
-                if let Some(wave_cap) = self.remote_cache_wave_cap() {
-                    let mut slots: Vec<Option<(usize, Acc, f64, f64, bool, bool, usize)>> =
-                        (0..total_jobs).map(|_| None).collect();
-                    let mut uncached: Vec<(u64, usize, usize)> = Vec::with_capacity(total_jobs);
-                    for job in 0..total_jobs {
-                        if pre_cached.get(job).and_then(|o| o.as_ref()).is_some() {
-                            slots[job] = Some(run_job(job)?);
-                        } else {
-                            let task = &tasks[job / bands.len()];
-                            let phys_band = self.mapping[bands[job % bands.len()]];
-                            let cidx = self.layout.tile_index(phys_band, task.tile_y, task.tile_x);
-                            uncached.push((self.layout.tile_offsets[cidx], cidx, job));
-                        }
-                    }
-                    uncached.sort_unstable_by_key(|&(off, cidx, job)| (off, cidx, job));
-                    let mut wave_cidxs = Vec::new();
-                    let mut pos = 0usize;
-                    while pos < uncached.len() {
-                        check_cancel(cancel)?;
-                        wave_cidxs.clear();
-                        let mut end = pos;
-                        let mut bytes = 0usize;
-                        let mut last_cidx = usize::MAX;
-                        while end < uncached.len() && wave_cidxs.len() < 128 {
-                            let cidx = uncached[end].1;
-                            if cidx != last_cidx {
-                                let enc = (self.layout.tile_byte_counts[cidx] as usize)
-                                    .saturating_add(128);
-                                if end > pos && bytes.saturating_add(enc) > wave_cap {
-                                    break;
-                                }
-                                bytes = bytes.saturating_add(enc);
-                                wave_cidxs.push(cidx);
-                                last_cidx = cidx;
-                            }
-                            end += 1;
-                        }
-                        let _held = self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
-                        let wave = &uncached[pos..end];
-                        let wave_out =
-                            parallel::map_indexed(effective_workers, wave.len(), cancel, |wi| {
-                                let job = wave[wi].2;
-                                Ok((job, run_job(job)?))
-                            })?;
-                        for (job, item) in wave_out {
-                            slots[job] = Some(item);
-                        }
-                        pos = end;
-                    }
-                    slots
-                        .into_iter()
-                        .map(|o| o.expect("all jobs completed"))
-                        .collect()
-                } else {
-                    parallel::map_indexed(effective_workers, total_jobs, cancel, run_job)?
-                };
-
             let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut cache_hits = 0usize;
             let mut cache_misses = 0usize;
@@ -4028,21 +3993,89 @@ impl WindowSource for NativeGeoTiff {
             let mut read_decode_ms = 0.0f64;
             let mut aggregation_ms = 0.0f64;
             let mut max_res = 0usize;
-            // Deterministic canonical merge in task order 0..tasks.len().
-            for (band_pos, acc, rms, ams, hit, did_io, dlen) in partial {
-                accumulators[band_pos].merge_acc(acc)?;
-                if hit {
-                    cache_hits += 1;
-                } else {
-                    cache_misses += 1;
-                    decoded_bytes += dlen as u64;
+            for jobs in waves.ranges(bands.len()) {
+                check_cancel(cancel)?;
+                let partial: Vec<(usize, Acc, f64, f64, bool, bool, usize)> =
+                    if let Some(wave_cap) = remote_wave_cap {
+                        let mut slots: Vec<Option<(usize, Acc, f64, f64, bool, bool, usize)>> =
+                            (0..jobs.len()).map(|_| None).collect();
+                        let mut uncached: Vec<(u64, usize, usize)> = Vec::with_capacity(jobs.len());
+                        for job in jobs.clone() {
+                            let task = &tasks[job / bands.len()];
+                            let phys_band = self.mapping[bands[job % bands.len()]];
+                            let cidx = self.layout.tile_index(phys_band, task.tile_y, task.tile_x);
+                            if pre_cached.contains_key(&cidx) {
+                                slots[job - jobs.start] = Some(run_job(job)?);
+                            } else {
+                                uncached.push((self.layout.tile_offsets[cidx], cidx, job));
+                            }
+                        }
+                        uncached.sort_unstable_by_key(|&(off, cidx, job)| (off, cidx, job));
+                        let mut wave_cidxs = Vec::new();
+                        let mut pos = 0usize;
+                        while pos < uncached.len() {
+                            check_cancel(cancel)?;
+                            wave_cidxs.clear();
+                            let mut end = pos;
+                            let mut bytes = 0usize;
+                            let mut last_cidx = usize::MAX;
+                            while end < uncached.len() && wave_cidxs.len() < 128 {
+                                let cidx = uncached[end].1;
+                                if cidx != last_cidx {
+                                    let enc = (self.layout.tile_byte_counts[cidx] as usize)
+                                        .saturating_add(128);
+                                    if end > pos && bytes.saturating_add(enc) > wave_cap {
+                                        break;
+                                    }
+                                    bytes = bytes.saturating_add(enc);
+                                    wave_cidxs.push(cidx);
+                                    last_cidx = cidx;
+                                }
+                                end += 1;
+                            }
+                            let _held =
+                                self.prefetch_remote_chunks(&wave_cidxs, max_bytes, cancel)?;
+                            let wave = &uncached[pos..end];
+                            let wave_out = parallel::map_indexed(
+                                effective_workers,
+                                wave.len(),
+                                cancel,
+                                |wi| {
+                                    let job = wave[wi].2;
+                                    Ok((job, run_job(job)?))
+                                },
+                            )?;
+                            for (job, item) in wave_out {
+                                slots[job - jobs.start] = Some(item);
+                            }
+                            pos = end;
+                        }
+                        slots
+                            .into_iter()
+                            .map(|o| o.expect("all jobs completed"))
+                            .collect()
+                    } else {
+                        parallel::map_indexed(effective_workers, jobs.len(), cancel, |i| {
+                            run_job(jobs.start + i)
+                        })?
+                    };
+
+                // Deterministic canonical merge in task order 0..tasks.len().
+                for (band_pos, acc, rms, ams, hit, did_io, dlen) in partial {
+                    accumulators[band_pos].merge_acc(acc)?;
+                    if hit {
+                        cache_hits += 1;
+                    } else {
+                        cache_misses += 1;
+                        decoded_bytes += dlen as u64;
+                    }
+                    if did_io {
+                        io_calls += 1;
+                    }
+                    read_decode_ms += rms;
+                    aggregation_ms += ams;
+                    max_res = max_res.max(dlen);
                 }
-                if did_io {
-                    io_calls += 1;
-                }
-                read_decode_ms += rms;
-                aggregation_ms += ams;
-                max_res = max_res.max(dlen);
             }
             self.verify_local_unchanged()?;
             return Ok(Some(NativeTileReduction {
@@ -4059,7 +4092,7 @@ impl WindowSource for NativeGeoTiff {
         }
 
         // PIXEL-interleaved or weighted BAND-planar: parallelize across tile tasks.
-        let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
+        let reduce = |task_idx: usize| {
             let task = &tasks[task_idx];
             let rows = self.layout.chunk_rows(task.tile_y);
             let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
@@ -4164,7 +4197,7 @@ impl WindowSource for NativeGeoTiff {
             Ok((
                 band_accs, read_ms, agg_ms, hits, misses, io_calls, dec_bytes, max_res,
             ))
-        })?;
+        };
 
         let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut cache_hits = 0usize;
@@ -4174,18 +4207,25 @@ impl WindowSource for NativeGeoTiff {
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut max_res = 0usize;
-        for (band_accs, rms, ams, h, m, io, db, mr) in partial {
-            for (dst, src) in accumulators.iter_mut().zip(band_accs) {
-                dst.merge_acc(src)?;
-            }
-            read_decode_ms += rms;
-            aggregation_ms += ams;
-            cache_hits += h;
-            cache_misses += m;
-            io_calls += io;
-            decoded_bytes += db;
-            max_res = max_res.max(mr);
-        }
+        waves.run(
+            1,
+            effective_workers,
+            cancel,
+            reduce,
+            |(band_accs, rms, ams, h, m, io, db, mr)| {
+                for (dst, src) in accumulators.iter_mut().zip(band_accs) {
+                    dst.merge_acc(src)?;
+                }
+                read_decode_ms += rms;
+                aggregation_ms += ams;
+                cache_hits += h;
+                cache_misses += m;
+                io_calls += io;
+                decoded_bytes += db;
+                max_res = max_res.max(mr);
+                Ok(())
+            },
+        )?;
         self.verify_local_unchanged()?;
         Ok(Some(NativeTileReduction {
             accumulators,

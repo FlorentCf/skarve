@@ -2687,8 +2687,14 @@ impl WindowSource for SkvSource {
             let edge = self.header.chunk_edge;
             let nx = self.header.grid.width.div_ceil(edge);
             let total_bands = self.header.bands();
-            let mut records: Vec<(usize, usize, usize, [u8; RECORD])> =
-                Vec::with_capacity(tasks.len() * bands.len());
+            // Reject a request that cannot fit even before looking up its
+            // descriptors. Recheck below after charging the directory reads.
+            let jobs = tasks
+                .len()
+                .checked_mul(bands.len())
+                .context("SKV tile count overflow")?;
+            ensure!(self.state().admits(jobs), "SKV read budget exceeded");
+            let mut records: Vec<(usize, usize, usize, [u8; RECORD])> = Vec::with_capacity(jobs);
             for (ti, task) in tasks.iter().enumerate() {
                 let node = task.tile_y * nx + task.tile_x;
                 for (bp, &bi) in bands.iter().enumerate() {
@@ -2715,98 +2721,105 @@ impl WindowSource for SkvSource {
             let max_workers = (max_bytes / (2 << 20)).clamp(1, parallel::MAX_THREADS);
             let workers = threads.min(max_workers).max(1);
             if workers > 1 && records.len() >= 4 {
-                let partial = self.guarded(|| {
-                    parallel::map_indexed(workers, records.len(), cancel, |job| {
-                        let (ti, bp, id, rec) = records[job];
-                        let task = &tasks[ti];
-                        let bi = bands[bp];
-                        let info = &raw_bands[bi];
-                        let scalar = info.scalar_type.byte_width();
-                        let off = u64_at(&rec, 0);
-                        let enc_len = u32_at(&rec, 8) as usize;
-                        let expected = u32_at(&rec, 12) as usize;
-                        let sample_bytes = u64_at(&rec, 16) as usize;
-                        let codec = u32_at(&rec, 24);
-                        TL_SKV_IO_SCRATCH.with(|cell| {
-                            let mut scratch = cell.borrow_mut();
-                            let (encoded, decoded) = &mut *scratch;
-                            let t0 = Instant::now();
-                            encoded.resize(enc_len, 0);
-                            read_exact_at(&file, off, encoded)?;
-                            let hash = payload_hash(header, id, &rec, encoded)?;
-                            ensure!(
-                                hash.as_bytes() == &rec[32..64],
-                                "SKV payload checksum mismatch"
-                            );
-                            let context_peak =
-                                decode_report_into(encoded, codec, expected, decoded, cancel)?;
-                            if is_delta {
-                                byte_delta(
-                                    decoded,
-                                    sample_bytes,
-                                    task.width,
-                                    task.height,
-                                    scalar,
-                                    true,
-                                    cancel,
-                                )?;
-                            }
-                            let read_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                            let t1 = Instant::now();
-                            let mask_slice = &decoded[sample_bytes..];
-                            let view = TypedBandView {
-                                samples_le: &decoded[..sample_bytes],
-                                mask: (!all_mask_nonzero(mask_slice)).then_some(mask_slice),
-                                width: task.width,
-                                height: task.height,
-                                scalar_type: info.scalar_type,
-                                pixel_stride_bytes: scalar,
-                                band_offset_bytes: 0,
-                                nodata: info.nodata_f64_bits.map(f64::from_bits),
-                                scale: f64::from_bits(info.scale_f64_bits),
-                                offset: f64::from_bits(info.offset_f64_bits),
-                            };
-                            let mut acc = Acc::new(&recipe);
-                            reduce_typed_tile_into(
-                                &mut acc,
-                                &view,
-                                &task.spans,
-                                &task.cells,
-                                None,
+                let waves =
+                    crate::streaming::TileWaves::new(tasks, bands.len(), options, max_bytes)?;
+                let reduce = |job: usize| {
+                    let (ti, bp, id, rec) = records[job];
+                    let task = &tasks[ti];
+                    let bi = bands[bp];
+                    let info = &raw_bands[bi];
+                    let scalar = info.scalar_type.byte_width();
+                    let off = u64_at(&rec, 0);
+                    let enc_len = u32_at(&rec, 8) as usize;
+                    let expected = u32_at(&rec, 12) as usize;
+                    let sample_bytes = u64_at(&rec, 16) as usize;
+                    let codec = u32_at(&rec, 24);
+                    TL_SKV_IO_SCRATCH.with(|cell| {
+                        let mut scratch = cell.borrow_mut();
+                        let (encoded, decoded) = &mut *scratch;
+                        let t0 = Instant::now();
+                        encoded.resize(enc_len, 0);
+                        read_exact_at(&file, off, encoded)?;
+                        let hash = payload_hash(header, id, &rec, encoded)?;
+                        ensure!(
+                            hash.as_bytes() == &rec[32..64],
+                            "SKV payload checksum mismatch"
+                        );
+                        let context_peak =
+                            decode_report_into(encoded, codec, expected, decoded, cancel)?;
+                        if is_delta {
+                            byte_delta(
+                                decoded,
+                                sample_bytes,
+                                task.width,
+                                task.height,
+                                scalar,
+                                true,
                                 cancel,
                             )?;
-                            let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
-                            let mat_cells = decoded.len().saturating_sub(sample_bytes) as u64;
-                            Ok((
-                                bp,
-                                acc,
-                                read_ms,
-                                agg_ms,
-                                enc_len as u64,
-                                decoded.len(),
-                                context_peak,
-                                usize::from(codec != 0),
-                                mat_cells,
-                            ))
-                        })
+                        }
+                        let read_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                        let t1 = Instant::now();
+                        let mask_slice = &decoded[sample_bytes..];
+                        let view = TypedBandView {
+                            samples_le: &decoded[..sample_bytes],
+                            mask: (!all_mask_nonzero(mask_slice)).then_some(mask_slice),
+                            width: task.width,
+                            height: task.height,
+                            scalar_type: info.scalar_type,
+                            pixel_stride_bytes: scalar,
+                            band_offset_bytes: 0,
+                            nodata: info.nodata_f64_bits.map(f64::from_bits),
+                            scale: f64::from_bits(info.scale_f64_bits),
+                            offset: f64::from_bits(info.offset_f64_bits),
+                        };
+                        let mut acc = Acc::new(&recipe);
+                        reduce_typed_tile_into(
+                            &mut acc,
+                            &view,
+                            &task.spans,
+                            &task.cells,
+                            None,
+                            cancel,
+                        )?;
+                        let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
+                        let mat_cells = decoded.len().saturating_sub(sample_bytes) as u64;
+                        Ok((
+                            bp,
+                            acc,
+                            read_ms,
+                            agg_ms,
+                            enc_len as u64,
+                            decoded.len(),
+                            context_peak,
+                            usize::from(codec != 0),
+                            mat_cells,
+                        ))
                     })
-                })?;
-                let mut state = self.state();
-                for (bp, acc, rms, ams, elen, dlen, ctx_peak, dec_calls, mat_cells) in partial {
-                    accumulators[bp].merge_acc(acc)?;
-                    read_decode_ms += rms;
-                    aggregation_ms += ams;
-                    decoded_bytes += dlen as u64;
-                    max_res = max_res.max(dlen);
-                    state.metrics.logical_reads += 1;
-                    state.metrics.logical_bytes += elen;
-                    state.metrics.raw_encoded_bytes += elen;
-                    state.metrics.decode_ms += rms;
-                    state.metrics.libdeflate_context_peak_bytes =
-                        state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
-                    state.metrics.decoder_calls += dec_calls;
-                    state.metrics.raw_decoded_bytes += dlen as u64;
-                    state.metrics.materialized_cells += mat_cells;
+                };
+                for group in waves.ranges(bands.len()) {
+                    let partial = self.guarded(|| {
+                        parallel::map_indexed(workers, group.len(), cancel, |offset| {
+                            reduce(group.start + offset)
+                        })
+                    })?;
+                    let mut state = self.state();
+                    for (bp, acc, rms, ams, elen, dlen, ctx_peak, dec_calls, mat_cells) in partial {
+                        accumulators[bp].merge_acc(acc)?;
+                        read_decode_ms += rms;
+                        aggregation_ms += ams;
+                        decoded_bytes += dlen as u64;
+                        max_res = max_res.max(dlen);
+                        state.metrics.logical_reads += 1;
+                        state.metrics.logical_bytes += elen;
+                        state.metrics.raw_encoded_bytes += elen;
+                        state.metrics.decode_ms += rms;
+                        state.metrics.libdeflate_context_peak_bytes =
+                            state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
+                        state.metrics.decoder_calls += dec_calls;
+                        state.metrics.raw_decoded_bytes += dlen as u64;
+                        state.metrics.materialized_cells += mat_cells;
+                    }
                 }
             } else {
                 // Single-threaded direct zero-alloc path: reduces directly into `accumulators[bp]`

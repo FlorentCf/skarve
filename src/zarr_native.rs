@@ -4871,6 +4871,7 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
+        let waves = crate::streaming::TileWaves::new(tasks, bands.len(), options, max_bytes)?;
         let recipe = Recipe::new(options);
         if tasks.is_empty() {
             return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
@@ -4893,8 +4894,7 @@ impl WindowSource for ZarrSource {
 
         // Maximum parallelism across `(task_idx, band_pos)` when unweighted and band-planar (`chunk_b == 1`).
         if weight_band.is_none() && self.chunk_b == 1 {
-            let total_jobs = tasks.len() * bands.len();
-            let partial = parallel::map_indexed(effective_workers, total_jobs, cancel, |job| {
+            let reduce = |job: usize| {
                 let task_idx = job / bands.len();
                 let band_pos = job % bands.len();
                 let task = &tasks[task_idx];
@@ -4917,7 +4917,7 @@ impl WindowSource for ZarrSource {
                 reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, read_ms, agg_ms, hit, calls, arc.len()))
-            })?;
+            };
 
             let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut cache_hits = 0usize;
@@ -4928,20 +4928,26 @@ impl WindowSource for ZarrSource {
             let mut aggregation_ms = 0.0f64;
             let mut max_res = 0usize;
 
-            // Merge strictly in canonical task index order 0..total_jobs (`0.00e+00` 1-thread vs N-thread parity).
-            for (band_pos, acc, rms, ams, hit, calls, dlen) in partial {
-                accumulators[band_pos].merge_acc(acc)?;
-                if hit {
-                    cache_hits += 1;
-                } else {
-                    cache_misses += 1;
-                    decoded_bytes += dlen as u64;
-                }
-                io_calls += calls;
-                read_decode_ms += rms;
-                aggregation_ms += ams;
-                max_res = max_res.max(dlen);
-            }
+            waves.run(
+                bands.len(),
+                effective_workers,
+                cancel,
+                reduce,
+                |(band_pos, acc, rms, ams, hit, calls, dlen)| {
+                    accumulators[band_pos].merge_acc(acc)?;
+                    if hit {
+                        cache_hits += 1;
+                    } else {
+                        cache_misses += 1;
+                        decoded_bytes += dlen as u64;
+                    }
+                    io_calls += calls;
+                    read_decode_ms += rms;
+                    aggregation_ms += ams;
+                    max_res = max_res.max(dlen);
+                    Ok(())
+                },
+            )?;
             return Ok(Some(NativeTileReduction {
                 accumulators,
                 tiles_read: cache_misses,
@@ -4956,7 +4962,7 @@ impl WindowSource for ZarrSource {
         }
 
         // Multi-band 3D chunks (`chunk_b > 1`) or weighted reductions: parallelize across tile tasks.
-        let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
+        let reduce = |task_idx: usize| {
             let task = &tasks[task_idx];
             let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_ms = 0.0f64;
@@ -5053,7 +5059,7 @@ impl WindowSource for ZarrSource {
             Ok((
                 band_accs, read_ms, agg_ms, hits, misses, io_calls, dec_bytes, max_res,
             ))
-        })?;
+        };
 
         let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut cache_hits = 0usize;
@@ -5064,18 +5070,25 @@ impl WindowSource for ZarrSource {
         let mut aggregation_ms = 0.0f64;
         let mut max_res = 0usize;
 
-        for (band_accs, rms, ams, h, m, calls, db, mr) in partial {
-            for (dst, src) in accumulators.iter_mut().zip(band_accs) {
-                dst.merge_acc(src)?;
-            }
-            read_decode_ms += rms;
-            aggregation_ms += ams;
-            cache_hits += h;
-            cache_misses += m;
-            io_calls += calls;
-            decoded_bytes += db;
-            max_res = max_res.max(mr);
-        }
+        waves.run(
+            1,
+            effective_workers,
+            cancel,
+            reduce,
+            |(band_accs, rms, ams, h, m, calls, db, mr)| {
+                for (dst, src) in accumulators.iter_mut().zip(band_accs) {
+                    dst.merge_acc(src)?;
+                }
+                read_decode_ms += rms;
+                aggregation_ms += ams;
+                cache_hits += h;
+                cache_misses += m;
+                io_calls += calls;
+                decoded_bytes += db;
+                max_res = max_res.max(mr);
+                Ok(())
+            },
+        )?;
 
         Ok(Some(NativeTileReduction {
             accumulators,

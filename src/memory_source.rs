@@ -1638,6 +1638,7 @@ impl WindowSource for MemoryRasterSource {
             "band index out of range"
         );
 
+        let waves = crate::streaming::TileWaves::new(tasks, bands.len(), options, max_bytes)?;
         let recipe = Recipe::new(options);
         if tasks.is_empty() {
             return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
@@ -1654,8 +1655,7 @@ impl WindowSource for MemoryRasterSource {
         let effective_workers = threads.min(max_workers).max(1);
 
         if weight_band.is_none() {
-            let total_jobs = tasks.len() * bands.len();
-            let partial = parallel::map_indexed(effective_workers, total_jobs, cancel, |job| {
+            let reduce = |job: usize| {
                 let task_idx = job / bands.len();
                 let band_pos = job % bands.len();
                 let task = &tasks[task_idx];
@@ -1676,20 +1676,27 @@ impl WindowSource for MemoryRasterSource {
                 reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, prep_ms, agg_ms, resident))
-            })?;
+            };
 
             let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_decode_ms = 0.0f64;
             let mut aggregation_ms = 0.0f64;
             let mut decoded_bytes = 0u64;
             let mut max_res = 0usize;
-            for (band_pos, acc, pms, ams, res) in partial {
-                accumulators[band_pos].merge_acc(acc)?;
-                read_decode_ms += pms;
-                aggregation_ms += ams;
-                decoded_bytes += res as u64;
-                max_res = max_res.max(res);
-            }
+            waves.run(
+                bands.len(),
+                effective_workers,
+                cancel,
+                reduce,
+                |(band_pos, acc, pms, ams, res)| {
+                    accumulators[band_pos].merge_acc(acc)?;
+                    read_decode_ms += pms;
+                    aggregation_ms += ams;
+                    decoded_bytes += res as u64;
+                    max_res = max_res.max(res);
+                    Ok(())
+                },
+            )?;
             self.verify_immutable()?;
             return Ok(Some(NativeTileReduction {
                 accumulators,
@@ -1705,7 +1712,7 @@ impl WindowSource for MemoryRasterSource {
         }
 
         let wb = weight_band.expect("unweighted handled above");
-        let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
+        let reduce = |task_idx: usize| {
             let task = &tasks[task_idx];
             let (x0, y0, tw, th) = self.tile_bounds(task.tile_y, task.tile_x)?;
             let t0 = Instant::now();
@@ -1758,22 +1765,29 @@ impl WindowSource for MemoryRasterSource {
                 }
             }
             Ok((band_accs, prep_ms, agg_ms, resident))
-        })?;
+        };
 
         let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut decoded_bytes = 0u64;
         let mut max_res = 0usize;
-        for (band_accs, pms, ams, res) in partial {
-            for (dst, src) in accumulators.iter_mut().zip(band_accs) {
-                dst.merge_acc(src)?;
-            }
-            read_decode_ms += pms;
-            aggregation_ms += ams;
-            decoded_bytes += res as u64;
-            max_res = max_res.max(res);
-        }
+        waves.run(
+            1,
+            effective_workers,
+            cancel,
+            reduce,
+            |(band_accs, pms, ams, res)| {
+                for (dst, src) in accumulators.iter_mut().zip(band_accs) {
+                    dst.merge_acc(src)?;
+                }
+                read_decode_ms += pms;
+                aggregation_ms += ams;
+                decoded_bytes += res as u64;
+                max_res = max_res.max(res);
+                Ok(())
+            },
+        )?;
         self.verify_immutable()?;
         Ok(Some(NativeTileReduction {
             accumulators,

@@ -20,6 +20,107 @@ const TILE_BYTES: usize = 64 * 1024 * 1024;
 const PLAN_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TILES: usize = 16_384;
 
+/// Partial accumulators waiting for earlier tiles to finish. A histogram or
+/// category table is separate for each band of each tile. Keep one bounded
+/// group of them, then merge each result in the original order.
+pub(crate) struct TileWaves {
+    tiles: usize,
+    per_wave: usize,
+    bytes: usize,
+}
+
+impl TileWaves {
+    const BYTES: usize = 16 << 20;
+
+    pub(crate) fn new(
+        tasks: &[crate::source::NativeTileTask],
+        bands: usize,
+        options: &Options,
+        max_bytes: usize,
+    ) -> Result<Self> {
+        let samples = if options.needs_quantiles() {
+            // A partial can hold only the selected cells of its tile. Allow
+            // for the spare capacity of a growing vector.
+            let cells = tasks
+                .iter()
+                .map(|t| {
+                    t.spans.iter().fold(t.cells.len(), |n, s| {
+                        n.saturating_add(s.end.saturating_sub(s.start))
+                    })
+                })
+                .max()
+                .unwrap_or(0);
+            options
+                .quantile_max_samples
+                .unwrap_or(cells)
+                .min(cells)
+                .saturating_mul(2)
+        } else {
+            0
+        };
+        let per_tile = Acc::retained_bytes_with_samples(options, samples)?
+            .checked_mul(bands)
+            .context("tile result memory overflow")?;
+        // A single tile can itself exceed this target. Account for it in
+        // full, including when a worker must process all bands together.
+        // Quantiles can retain several MiB of samples per tile. The read
+        // budget lets several such tiles run together on a multi-core host.
+        let target = if options.needs_quantiles() {
+            TILE_BYTES
+        } else {
+            Self::BYTES
+        };
+        let per_wave = (target.min(max_bytes) / per_tile.max(1)).max(1);
+        let bytes = per_tile.saturating_mul(per_wave.min(tasks.len()));
+        ensure!(
+            bytes <= crate::model::MAX_BYTES,
+            "tile result memory budget exceeded"
+        );
+        Ok(Self {
+            tiles: tasks.len(),
+            per_wave,
+            bytes,
+        })
+    }
+
+    /// There is one job per tile for interleaved or weighted data, and one
+    /// per band for independent planes.
+    pub(crate) fn ranges(
+        &self,
+        jobs_per_tile: usize,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> {
+        (0..self.tiles).step_by(self.per_wave).map(move |start| {
+            start * jobs_per_tile..(start + self.per_wave).min(self.tiles) * jobs_per_tile
+        })
+    }
+
+    pub(crate) fn run<T: Send>(
+        &self,
+        jobs_per_tile: usize,
+        workers: usize,
+        cancel: &AtomicBool,
+        reduce: impl Fn(usize) -> Result<T> + Sync,
+        mut merge: impl FnMut(T) -> Result<()>,
+    ) -> Result<()> {
+        for jobs in self.ranges(jobs_per_tile) {
+            if workers <= 1 {
+                for job in jobs {
+                    check_cancel(cancel)?;
+                    merge(reduce(job)?)?;
+                }
+                continue;
+            }
+            let results = crate::parallel::map_indexed(workers, jobs.len(), cancel, |i| {
+                reduce(jobs.start + i)
+            })?;
+            for result in results {
+                merge(result)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Selection {
     spans: Vec<Span>,
@@ -369,10 +470,6 @@ fn measure_source(
         }
         let partition_ms = partition_start.elapsed().as_secs_f64() * 1000.;
         let tile_count = tasks.len();
-        let reducer_bytes = Acc::retained_bytes(&tile_options)?
-            .checked_mul(band_indices.len() * 2)
-            .and_then(|n| n.checked_add(Acc::transient_bytes(&tile_options)))
-            .context("streamed reducer memory overflow")?;
         let select_quantiles = tile_options.quantile_max_samples.is_none()
             && tile_options.needs_unweighted_quantiles()
             && !tile_options.wants_new("weighted_median")
@@ -390,6 +487,19 @@ fn measure_source(
         } else {
             0
         };
+        let other_options;
+        let partial_options = if select_quantiles {
+            other_options = tile_options.without_unweighted_quantiles();
+            &other_options
+        } else {
+            &tile_options
+        };
+        let waves = TileWaves::new(&tasks, band_indices.len(), partial_options, TILE_BYTES)?;
+        let reducer_bytes = Acc::retained_bytes(&tile_options)?
+            .checked_mul(band_indices.len())
+            .and_then(|n| n.checked_add(n.max(waves.bytes)))
+            .and_then(|n| n.checked_add(Acc::transient_bytes(&tile_options)))
+            .context("streamed reducer memory overflow")?;
         ensure!(
             partition_bytes
                 .saturating_add(reducer_bytes)
@@ -926,4 +1036,65 @@ fn reduce_huge_unweighted_quantiles(
     reduction.read_decode_ms += read_ms;
     reduction.aggregation_ms += started.elapsed().as_secs_f64() * 1000.0 - read_ms;
     Ok(Some(reduction))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::NativeTileTask;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn tile_results_are_merged_before_the_next_group_starts() -> Result<()> {
+        let options = Options {
+            statistics: Some(vec!["histogram".into()]),
+            histogram_edges: Some((0..=256).map(f64::from).collect()),
+            ..Options::default()
+        };
+        let tasks: Vec<_> = (0..13)
+            .map(|x| NativeTileTask {
+                x,
+                y: 0,
+                tile_x: x,
+                tile_y: 0,
+                width: 1,
+                height: 1,
+                spans: vec![Span {
+                    row: 0,
+                    start: 0,
+                    end: 1,
+                }],
+                cells: vec![],
+            })
+            .collect();
+        let bands = 4;
+        let bytes = Acc::retained_bytes(&options)? * bands;
+        let waves = TileWaves::new(&tasks, bands, &options, bytes * 3)?;
+        assert_eq!(waves.bytes, bytes * 3);
+        for n in [1, bands] {
+            let live = AtomicUsize::new(0);
+            let mut merged = Vec::new();
+            waves.run(
+                n,
+                4,
+                &AtomicBool::new(false),
+                |job| {
+                    assert!(live.fetch_add(1, Ordering::SeqCst) < 3 * n);
+                    Ok(job)
+                },
+                |job| {
+                    live.fetch_sub(1, Ordering::SeqCst);
+                    merged.push(job);
+                    Ok(())
+                },
+            )?;
+            assert_eq!(merged, (0..tasks.len() * n).collect::<Vec<_>>());
+            assert_eq!(live.into_inner(), 0);
+        }
+        // One result still has to fit, even with a smaller staging target.
+        let one = TileWaves::new(&tasks, bands, &options, 1)?;
+        assert_eq!(one.bytes, bytes);
+        assert_eq!(one.ranges(bands).count(), tasks.len());
+        Ok(())
+    }
 }
