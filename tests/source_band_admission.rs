@@ -342,6 +342,27 @@ fn real_band_tiled_forty_band_source_fits_smaller_groups() {
     //    decoded footprint easily fits inside READ_LIMIT without splitting.
     let spec: SourceSpec = serde_json::from_value(json!({"location":path})).unwrap();
     let native_source = raster_engine::io::open_source(&spec, &AtomicBool::new(false)).unwrap();
+    // Two separate planes have to be live at the same time. A budget
+    // for just one must decline the typed visit before touching either.
+    let plane = 256 * 256 * 4;
+    for (bytes, fits) in [(plane, false), (2 * plane, true)] {
+        let mut visited = false;
+        let read = native_source
+            .visit_native_tile(
+                0,
+                0,
+                &[1, 0],
+                bytes,
+                &AtomicBool::new(false),
+                &mut |views| {
+                    visited = true;
+                    assert_eq!(views.len(), 2);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!((visited, read.is_some()), (fits, fits));
+    }
     let options = options();
     let native_res = measure(
         native_source.as_ref(),

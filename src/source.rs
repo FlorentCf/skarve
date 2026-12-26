@@ -353,6 +353,11 @@ impl Ahead {
 pub trait WindowSource {
     fn metadata(&self) -> &RasterMetadata;
     fn verify_immutable(&self) -> Result<()>;
+    /// A failed reduction can be the first symptom of changed input. Check
+    /// local state even on that path, without making a new remote request.
+    fn verify_after_failure(&self) -> Result<()> {
+        Ok(())
+    }
     /// Pre-query identity check. Defaults to full `verify_immutable()`; readers
     /// opened with explicit `http.fused_open: true` may skip the duplicate
     /// pre-query HEAD on the very first query after open while retaining
@@ -636,6 +641,24 @@ pub trait WindowSource {
     /// From now on, keep what is useful for other tiles of the same query.
     fn begin_scan(&self) {}
     fn end_scan(&self) {}
+    /// Begin a scan that may revisit an arbitrary subset of tiles. Readers
+    /// that waive a limit only for complete scans can decline this request.
+    /// In that case the caller uses ordinary reads and does not call `end_scan`.
+    fn begin_bounded_scan(&self) -> bool {
+        self.begin_scan();
+        true
+    }
+    /// Optional typed access to exactly the requested window during a verified
+    /// scan. Its first pixel is at (0, 0) in each view, even inside a tile.
+    fn scan_native_window(
+        &self,
+        _wanted: Wanted<'_>,
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+        _visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        Ok(None)
+    }
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact
@@ -656,16 +679,54 @@ pub trait WindowSource {
     }
 }
 
+/// A reducer or a cancellation can interrupt a query before its final
+/// identity check. Prefer a detected mutation to the resulting error.
+pub(crate) fn check_on_failure<T>(
+    source: &dyn WindowSource,
+    query: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let result = query();
+    if result.is_err() {
+        source.verify_after_failure()?;
+    }
+    result
+}
+
 /// A scan within a query that verifies the source before and after the reads.
 /// Always end the scan, including on cancellation or a failed read.
 pub(crate) struct Scan<'a> {
     pub(crate) source: &'a dyn WindowSource,
+    active: bool,
 }
 
 impl<'a> Scan<'a> {
     pub(crate) fn new(source: &'a dyn WindowSource) -> Self {
         source.begin_scan();
-        Self { source }
+        Self {
+            source,
+            active: true,
+        }
+    }
+
+    pub(crate) fn bounded(source: &'a dyn WindowSource) -> Self {
+        Self {
+            source,
+            active: source.begin_bounded_scan(),
+        }
+    }
+
+    pub(crate) fn visit_window(
+        &self,
+        wanted: Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        if !self.active {
+            return Ok(None);
+        }
+        self.source
+            .scan_native_window(wanted, max_bytes, cancel, visitor)
     }
 
     /// Visit a physical tile in a verified query. In particular a borrowed array
@@ -680,7 +741,7 @@ impl<'a> Scan<'a> {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        if self.source.scan_tile_grid() != self.source.native_tile_grid() {
+        if !self.active || self.source.scan_tile_grid() != self.source.native_tile_grid() {
             return self.source.visit_native_tile(
                 tile_y,
                 tile_x,
@@ -697,7 +758,9 @@ impl<'a> Scan<'a> {
 
 impl Drop for Scan<'_> {
     fn drop(&mut self) {
-        self.source.end_scan();
+        if self.active {
+            self.source.end_scan();
+        }
     }
 }
 

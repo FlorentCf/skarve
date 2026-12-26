@@ -226,18 +226,20 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         }),
     };
     source.verify_before_query()?;
-    let scan = Scan::new(source);
     let (mut touching, mut empty, mut invalid, mut faults) = (0, 0, Vec::new(), Vec::new());
-    for first in (0..zones).step_by(limits.zones) {
-        let survey = engine.survey(first, (zones - first).min(limits.zones))?;
-        engine.measure(&survey)?;
-        touching += survey.touching();
-        empty += survey.empty();
-        invalid.extend(survey.invalid());
-        faults.extend(survey.faults);
-        faults.truncate(NAMED_FAULTS);
-    }
-    drop(scan);
+    crate::source::check_on_failure(source, || {
+        let _scan = Scan::new(source);
+        for first in (0..zones).step_by(limits.zones) {
+            let survey = engine.survey(first, (zones - first).min(limits.zones))?;
+            engine.measure(&survey)?;
+            touching += survey.touching();
+            empty += survey.empty();
+            invalid.extend(survey.invalid());
+            faults.extend(survey.faults);
+            faults.truncate(NAMED_FAULTS);
+        }
+        Ok(())
+    })?;
     source.verify_immutable()?;
     Ok(Table {
         columns: engine.into_columns()?,

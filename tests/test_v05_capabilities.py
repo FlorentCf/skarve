@@ -411,6 +411,29 @@ def test_virtual_mosaic_and_distributed_partial_mapreduce_bit_exact(tmp_path: Pa
             sk.merge_partials([partials_files[0], partials_files[0]])
 
 
+@pytest.mark.parametrize("metrics", [["sum", "count", "mean"], ["sum", "count", "median"]])
+def test_skv_uses_a_summary_when_the_exact_scan_covers_the_entire_leaf(tmp_path, metrics):
+    # 25 constant tiles. The last row and column of tiles are one pixel wide.
+    n = 257
+    r, c = np.indices((n, n))
+    data = (5 * (r // 64) + c // 64).astype("i2")
+    mask = ((r + c) % 7 != 0).astype("u1")
+    transform = (0., 1., 0., float(n), 0., -1.)
+    path = tmp_path / "aligned.skv"
+    whole = _rect_poly(0, 0, n, n)
+    fractional = _rect_poly(0.125, 0, n, n)
+    hole = _rect_poly(0, 0, n, n)
+    hole["coordinates"].append(_rect_poly(9.25, 210, 10.5, 211)["coordinates"][0][::-1])
+    with Skarve() as engine, engine.infuse_array(data, transform, "EPSG:3857", mask=mask) as original:
+        original.compile(path, chunk_edge=64)
+        with engine.infuse(path) as stored:
+            for zone, reads in [(whole, 0), (fractional, 5), (hole, 1)]:
+                result = stored.carve(zone, metrics=metrics)
+                assert result["bands"] == original.carve(zone, metrics=metrics)["bands"]
+                assert result["streaming"]["tiles_read"] == reads
+                assert result["work"]["summary_tiles"] == 25 - reads
+
+
 def test_unbounded_2_5m_exact_quantiles_and_skv_order_stat_pruning(tmp_path: Path):
     # 1600 x 1600 = 2,560,000 pixels (> old 2,097,152 sample cap!)
     h, w = 1600, 1600

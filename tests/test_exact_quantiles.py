@@ -205,6 +205,28 @@ def test_large_quantiles_check_borrowed_pixels_and_masks(batch):
             measure()
 
 
+def test_batch_quantile_subwindows_fit_even_when_a_full_tile_would_not():
+    # A packed mask and padded sample rows require a copy to share the
+    # same stride. Only a 128 × 128 window fits, not a 256 × 256 tile.
+    n = 768
+    values = np.arange(n * (n + 1), dtype="f8").reshape(n, n + 1)[:, :n]
+    mask = np.ones((n, n), dtype="u1")
+    mask[1::7, ::3] = 0
+    with Skarve() as engine, engine.infuse_array(
+            values, TRANSFORM, "EPSG:3857", mask=mask, copy=False) as source:
+        page, = engine.cleave({
+            "zones": [dict(id="z", version="1", geometry=rectangle(n, n))],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 128,
+            "options": {"statistics": ["median"]},
+            "budget": dict(working_bytes=24 << 20, geometry_bytes=6 << 20,
+                           tile_bytes=192 << 10, output_bytes=1 << 18),
+        })
+    assert page["rows"][0]["bands"][0]["median"] == inverted_cdf(values[mask != 0], [0.5])[0]
+    assert page["metrics"]["windows_read"] > (n // 128) ** 2
+
+
 @pytest.mark.parametrize("threads", ["1", "3"])
 def test_skv_matches_numpy_for_many_bands_and_probabilities(tmp_path, monkeypatch, threads):
     # More state than fits at once, so bands are selected in groups. Boundary tiles hold more whole

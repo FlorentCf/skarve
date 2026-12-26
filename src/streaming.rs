@@ -61,6 +61,20 @@ pub fn measure_cached_source(
     cache: &mut TileCache,
     open_ms: f64,
 ) -> Result<Value> {
+    crate::source::check_on_failure(source, || {
+        measure_source(source, geometry, crs, options, cancel, cache, open_ms)
+    })
+}
+
+fn measure_source(
+    source: &dyn WindowSource,
+    geometry: &Value,
+    crs: &str,
+    options: &Options,
+    cancel: &AtomicBool,
+    cache: &mut TileCache,
+    open_ms: f64,
+) -> Result<Value> {
     if source.stored_summaries().is_some() {
         if options.summaries_eligible() {
             return crate::stored_summary::measure(
@@ -891,6 +905,7 @@ fn reduce_huge_unweighted_quantiles(
     let probabilities = tile_options.target_unweighted_probabilities();
     let recipe = Recipe::new(tile_options);
     let share = Share::new(source, probabilities.len(), band_indices.len());
+    let scan = crate::source::Scan::bounded(source);
     let mut read_ms = 0.0;
     for (accumulators, bands) in reduction
         .accumulators
@@ -901,7 +916,7 @@ fn reduce_huge_unweighted_quantiles(
             .iter()
             .map(|_| Selection::survey(&probabilities, tasks.len(), share))
             .collect();
-        let reads = quantile_select::run(source, tasks, bands, &mut selections, max_bytes, cancel)?;
+        let reads = quantile_select::run(&scan, tasks, bands, &mut selections, max_bytes, cancel)?;
         reduction.raster_io_calls += reads.metrics.raster_io_calls;
         read_ms += reads.metrics.read_decode_ms;
         for (acc, selection) in accumulators.iter_mut().zip(selections) {

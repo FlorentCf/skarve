@@ -3261,19 +3261,44 @@ impl ZarrSource {
             "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
         );
         let started = Instant::now();
+        // Each different band chunk must stay alive until the visitor
+        // returns. Count it once even if the cache cannot retain it.
+        // Native visits can span a whole time series. Only the normalized
+        // window interface splits selections into groups of 64.
+        let chunk = |physical: usize| {
+            if self.is_3d {
+                physical / self.chunk_b
+            } else {
+                0
+            }
+        };
+        let mut first = HashMap::new();
+        for (i, &band) in bands.iter().enumerate() {
+            let physical = *self.mapping.get(band).context("band index out of range")?;
+            if bands.len() > 1 {
+                first.entry(chunk(physical)).or_insert(i);
+            }
+        }
+        let count = if bands.len() > 1 {
+            first.len()
+        } else {
+            bands.len()
+        };
+        if self.decoded_chunk_bytes().saturating_mul(count) > max_bytes {
+            return Ok(None);
+        }
         let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
         let mut io_calls = 0usize;
         let mut reused = 0usize;
         let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
 
-        for &bi in bands {
-            ensure!(bi < self.mapping.len(), "band index out of range");
-            let phys_band = self.mapping[bi];
-            let bchunk = if self.is_3d {
-                phys_band / self.chunk_b
-            } else {
-                0
-            };
+        for (i, &band) in bands.iter().enumerate() {
+            let bchunk = chunk(self.mapping[band]);
+            if let Some(&earlier) = first.get(&bchunk).filter(|&&earlier| earlier < i) {
+                arcs.push(Arc::clone(&arcs[earlier]));
+                reused += 1;
+                continue;
+            }
             let (arc, hit, calls) =
                 self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
             io_calls += calls;
@@ -5586,6 +5611,56 @@ mod tests {
     }
 
     const TRANSFORM: &str = "500000 10 0 6000000 0 -10";
+
+    #[test]
+    fn a_typed_visit_can_share_a_chunk_across_a_long_time_series() {
+        let meta = array_v2(&[150, 2, 2], &[50, 2, 2], "<f4", json!(1));
+        let attrs = json!({"GeoTransform": TRANSFORM});
+        let dir = write_store(&[("v/.zarray", meta), ("v/.zattrs", attrs)], &[]);
+        let source = open(&dir).unwrap();
+        let bands: Vec<_> = (0..150).rev().collect();
+        let bytes = bands.len() * 2 * 2 * 4;
+        for limit in [bytes - 1, bytes] {
+            let mut observed = 0;
+            let read = source
+                .visit_native_tile(0, 0, &bands, limit, &AtomicBool::new(false), &mut |views| {
+                    observed = views.len();
+                    Ok(())
+                })
+                .unwrap();
+            if limit < bytes {
+                assert!(read.is_none());
+                assert_eq!(observed, 0);
+            } else {
+                assert_eq!(read.unwrap().decoder_cache_reused_chunks, 147);
+                assert_eq!(observed, bands.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_typed_visit_must_fit_the_distinct_band_chunks() {
+        let meta = array_v2(&[4, 16, 16], &[2, 16, 16], "<f4", json!(1));
+        let attrs = json!({"GeoTransform": TRANSFORM});
+        let dir = write_store(&[("v/.zarray", meta), ("v/.zattrs", attrs)], &[]);
+        let source = open(&dir).unwrap();
+        let chunk = 2 * 16 * 16 * 4;
+        for (bands, bytes, fits) in [
+            ([1, 0], chunk, true),
+            ([1, 2], chunk, false),
+            ([3, 0], 2 * chunk, true),
+        ] {
+            let mut visited = false;
+            let read = source
+                .visit_native_tile(0, 0, &bands, bytes, &AtomicBool::new(false), &mut |views| {
+                    visited = true;
+                    assert_eq!(views.len(), 2);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!((visited, read.is_some()), (fits, fits));
+        }
+    }
 
     #[test]
     fn nodata_is_found_where_each_writer_puts_it() {

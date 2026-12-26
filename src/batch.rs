@@ -1088,6 +1088,16 @@ impl Job {
         cancel: &AtomicBool,
         cache: &mut TileCache,
     ) -> Result<Vec<(ReadyRow, usize)>> {
+        crate::source::check_on_failure(source, || self.measure_slice(si, source, cancel, cache))
+    }
+
+    fn measure_slice(
+        &mut self,
+        si: usize,
+        source: &dyn WindowSource,
+        cancel: &AtomicBool,
+        cache: &mut TileCache,
+    ) -> Result<Vec<(ReadyRow, usize)>> {
         let verification_start = Instant::now();
         source.verify_before_query()?;
         let meta = source.metadata();
@@ -2281,6 +2291,7 @@ impl Job {
                 BatchQuantileEntry, BatchQuantileTile, Selection, run_batch,
             };
             let q_start = Instant::now();
+            let scan = crate::source::Scan::bounded(source);
             let large_zones: Vec<usize> = geometry
                 .zones
                 .iter()
@@ -2371,7 +2382,7 @@ impl Job {
                         }
                     }
                     let reads = run_batch(
-                        source,
+                        &scan,
                         &q_tiles,
                         band_chunk,
                         zone_chunk.len(),
@@ -3387,6 +3398,19 @@ impl WindowSource for ResidentSource<'_> {
 }
 pub struct BorrowedSource<'a>(pub &'a dyn WindowSource);
 impl WindowSource for BorrowedSource<'_> {
+    fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
+        self.0.registered_http_identity()
+    }
+    fn scan_native_window(
+        &self,
+        wanted: crate::source::Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .scan_native_window(wanted, max_bytes, cancel, visitor)
+    }
     fn boundary_prefetch_enabled(&self) -> bool {
         self.0.boundary_prefetch_enabled()
     }
@@ -3444,6 +3468,9 @@ impl WindowSource for BorrowedSource<'_> {
     fn verify_immutable(&self) -> Result<()> {
         self.0.verify_immutable()
     }
+    fn verify_after_failure(&self) -> Result<()> {
+        self.0.verify_after_failure()
+    }
     fn verify_before_query(&self) -> Result<()> {
         self.0.verify_before_query()
     }
@@ -3499,6 +3526,9 @@ impl WindowSource for BorrowedSource<'_> {
     }
     fn begin_scan(&self) {
         self.0.begin_scan();
+    }
+    fn begin_bounded_scan(&self) -> bool {
+        self.0.begin_bounded_scan()
     }
     fn end_scan(&self) {
         self.0.end_scan();
