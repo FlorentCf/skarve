@@ -125,6 +125,9 @@ def skarve_api(config):
 
 def exact_api(config):
     import exactextract
+    expected = {"local": "0.3.0", "dev": "0.3.1.dev"}.get(config["engine"].split("-")[-1])
+    if expected and exactextract.__version__ != expected:
+        raise RuntimeError(f"Expected exactextract {expected}, found {exactextract.__version__}")
     from osgeo import gdal, ogr
     gdal.UseExceptions()
     ogr.UseExceptions()
@@ -308,6 +311,9 @@ def setup(config):
     if "rule" in config:
         from discrete_api import setup as discrete
         return discrete(config)
+    if engine.startswith("sample-"):
+        from sampling import api
+        return api(config)
     if engine.startswith("numpy-"):
         from rectangles import numpy_api
         return numpy_api(config)

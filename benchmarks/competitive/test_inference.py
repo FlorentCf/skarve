@@ -142,6 +142,25 @@ class RawRecords(unittest.TestCase):
         self.assertEqual(cell["completed"],21)
         self.assertFalse(times)
 
+    def test_sampled_total_displays_error_but_has_no_paired_timings(self):
+        trial = dict(self.meta, engines=["sample-rio", "other"])
+        rows = deepcopy(self.samples)
+        for r in rows:
+            r.update(status="invalid")
+            r["check"].update(valid=False, mismatches=1, max_scaled=.01, max_abs=20)
+        cell, times = summarize("test", trial, "three", 4, "sample-rio", rows)
+        self.assertFalse(cell["eligible"])
+        self.assertEqual(times, {})
+        self.assertEqual(cell["ms"], 5)
+        self.assertEqual(cell["max_mismatches"], 1)
+        self.assertEqual(cell["max_abs"], 20)
+        self.assertFalse(self.aggregate(rows)[1])
+        for row in rows:
+            row["check"]["null_mismatches"] = 1
+        broken, _ = summarize("test", trial, "three", 4, "sample-rio", rows)
+        self.assertNotIn("ms", broken)
+        self.assertEqual(broken["completed"], 0)
+
     def test_bad_evidence_does_not_get_a_verdict(self):
         cases = [self.samples[1:], self.samples[:-1], self.samples+[self.samples[0]], []]
         for field, value in (("order",-1), ("open_inputs_after",1), ("ms",0.), ("ms",None),

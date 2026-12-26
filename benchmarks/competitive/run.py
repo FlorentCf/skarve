@@ -19,10 +19,14 @@ from agreement import CASES, FIELDS, MANIFEST, REG, ROOT, Check, fields, finite_
 from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_reply, serve
 from operators import EXTRA as OPERATORS
 from gdal_burn import BURN, INDEX as BURN_INDEX
+from sampling import METHODS as APPROX, PYTHON_METHODS, TERRA
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
-R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn", "gridburn")
+R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid",
+             "controlledburn", "gridburn", "exactextractr-dev", TERRA)
+EXACT_DEV = ("exact-feature-dev", "exact-raster-dev")
+EXACT_LOCAL = ("exact-feature-local", "exact-raster-local")
 RECTANGLES = ("numpy-direct", "numpy-integral")
 DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
@@ -144,6 +148,14 @@ def runtime(args, cfg):
         env["PYTHONPATH"] = str(args.operators)
     if engine=="duck-spatial":
         env["PYTHONPATH"] = str(args.duck_spatial)
+    if engine in PYTHON_METHODS:
+        command[0] = str(args.sampling / "bin/python")
+    if engine == "exactextractr-dev":
+        env["R_LIBS_USER"] = str(args.r_dev)
+    if engine in EXACT_DEV:
+        env["PYTHONPATH"] = str(args.exact_dev)
+    if engine in EXACT_LOCAL:
+        env["PYTHONPATH"] = str(args.exact_local)
     return command, env
 
 
@@ -330,7 +342,8 @@ def main():
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
-                "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial","row-prefix"):
+                "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial","row-prefix",
+                "sampling","r-dev","exact-dev","exact-local"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -341,8 +354,14 @@ def main():
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
-                                *CARVE, *PLANAR, *PREFIX, "sabre", "geotrellis-fractional")):
+                                *CARVE, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
+                                "sabre", "geotrellis-fractional")):
         parser.error("Unknown engine")
+    if set(APPROX).intersection(args.engines):
+        if args.boundary != "warm-files" or set(args.cases) - {"three", "thirty", "drive"}:
+            parser.error("Sampled coverage study requires the population circles or road catchments")
+        if set(PYTHON_METHODS).intersection(args.engines) and not args.sampling:
+            parser.error("Use --sampling with a separate environment for regionmask and rio-tiler")
     if set(args.engines).intersection(PREFIX):
         if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","drive","hex","admin","boxes"}:
             parser.error("Row integration requires the single-band warm-files sum subset")
@@ -436,6 +455,20 @@ def main():
                 for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None),
                 stage=args.stage, boundary=args.boundary, cases=args.cases, engines=args.engines,
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
+    if set(APPROX).intersection(args.engines):
+        for key in ("sampling.py", "env/sampling.lock", "sparse_trials.py"):
+            meta["scripts"][key] = sha(ROOT/key)
+    if "exactextractr-dev" in args.engines:
+        if not args.r_dev:
+            parser.error("Supply --r-dev, the R library containing the development snapshot")
+        meta["exactextractr_dev_sha256"] = sha(args.r_dev/"exactextractr/libs/exactextractr.so")
+    for flavor, engines in (("dev", EXACT_DEV), ("local", EXACT_LOCAL)):
+        if set(engines).intersection(args.engines):
+            folder = getattr(args, "exact_" + flavor)
+            if not folder:
+                parser.error(f"Supply --exact-{flavor}, the parent directory of the exactextract package")
+            module, = (folder/"exactextract").glob("_exactextract*.so")
+            meta[f"exactextract_{flavor}_sha256"] = sha(module)
     if "skarve-rsi" in args.engines:
         meta["scripts"]["build_index.py"] = sha(ROOT/"build_index.py")
         meta["rsi_indexes"] = {}

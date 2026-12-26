@@ -5,6 +5,10 @@ suppressPackageStartupMessages({
     library(terra)
 })
 cfg <- fromJSON(commandArgs(trailingOnly = TRUE)[1])
+if (cfg$engine == "exactextractr-dev") {
+    stopifnot(as.character(packageVersion("exactextractr")) == "0.11.0")
+    cfg$engine <- "exactextractr"
+}
 if (startsWith(cfg$engine, "terra-latest") && as.character(packageVersion("terra")) != "1.9.67") {
     stop("Expected isolated terra 1.9-67")
 }
@@ -61,7 +65,11 @@ compute <- function(image, v) {
     }
     if ("median" %in% fields) stop("unsupported rank rule")
     if (identical(fields, "sum")) {
-        answer <- extract(image, v, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+        if (cfg$engine == "terra-latest-weights-grid") {
+            answer <- extract(image, v, fun = "sum", weights = TRUE, na.rm = TRUE, ID = TRUE)
+        } else {
+            answer <- extract(image, v, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+        }
         if (!identical(as.integer(answer$ID), seq_along(ids))) stop("Unexpected result IDs")
         cols <- lapply(seq_len(nb), function(i) {
             # A NaN sum denotes missing support for a completely external polygon.

@@ -13,7 +13,8 @@ from statistics import median
 
 from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
-from run import ALL, CARVE, sha
+from run import ALL, CARVE, EXACT_DEV, EXACT_LOCAL, sha
+from sampling import METHODS as APPROX
 from operators import CACHED
 from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
 
@@ -104,11 +105,14 @@ def access_issue(meta, row):
 
 def definition(name, engine):
     """Source and adversarial checks take precedence over a coincidental numeric match."""
+    if engine in APPROX:
+        return APPROX[engine]
     spec = CASES[name]
     crs = MANIFEST["rasters"][spec["raster"]]["crs"]
     if engine == "terra" or (engine == "terra-latest" and crs == "EPSG:4326"):
         return "Ellipsoidal cell fraction"
-    if spec["stats"] == "median" and engine in ("exact-feature","exact-raster","exactextractr","terrio"):
+    if spec["stats"] == "median" and engine in ("exact-feature", "exact-raster", "exactextractr",
+                                                "terrio", "exactextractr-dev", *EXACT_DEV, *EXACT_LOCAL):
         return "Interpolated weighted median"
     return "Planar fractional"
 
@@ -138,14 +142,22 @@ def summarize(series, meta, name, cpus, engine, trials):
         if i:
             counts[status] += 1
         check = r.get("check", {})
-        if status != "ok" or r.get("ok") is not True:
+        # An alternative definition may disagree numerically. Retain the cost
+        # of a well-formed answer for descriptive use only, including its error.
+        # No partial table, missing value, clock error or leak gets this treatment.
+        descriptive = (identity["semantics"] != "Planar fractional"
+                       and status == "invalid" and not r.get("error")
+                       and check.get("valid") is False and check.get("mismatches", 0) > 0)
+        if (status != "ok" and not descriptive) or r.get("ok") is not True:
             reason = r.get("error") or check.get("reason") or check.get("first") or "No result"
             problems.append((status if status != "ok" else "failed", f"Round {i} · {reason}"))
             continue
-        if not (check.get("valid") is True and check.get("mismatches") == 0
+        within_limit = (check.get("valid") is True and check.get("mismatches") == 0
+                        and finite_number(check.get("max_scaled")) and check["max_scaled"] <= 1e-5)
+        if not ((within_limit or descriptive)
                 and check.get("null_mismatches") == 0 and check.get("answer_sha256")
                 and check["slots"] == CASES[name]["count"] * len(fields(name))
-                and finite_number(check["max_scaled"]) and 0 <= check["max_scaled"] <= 1e-5):
+                and finite_number(check["max_scaled"]) and check["max_scaled"] >= 0):
             problems.append(("invalid", f"Round {i} invalid numerical evidence"))
             continue
         if meta["boundary"] == "warm-files" and r.get("open_inputs_after") != 0:
@@ -181,6 +193,10 @@ def summarize(series, meta, name, cpus, engine, trials):
         return reducer(values) if all(finite_number(x) and x >= 0 for x in values) else None
 
     answers = [r["check"] for r in valid.values()]
+    summary["max_mismatches"] = max(c["mismatches"] for c in answers)
+    if summary["max_mismatches"] and not problems:
+        must(not summary["eligible"], "A mismatching estimate cannot be ranked")
+        summary["reason"] += f" · up to {summary['max_mismatches']} values outside the reference gate"
     summary.update(ms=metric("time_ms"), compute_ms=metric("ms"), client_ms=metric("client_ms"),
                    median_interval=bounds(list(times.values())) if not problems else None,
                    p95_ms=metric("time_ms", lambda a:percentile(a, .95)),
