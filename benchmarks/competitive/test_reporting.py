@@ -5,6 +5,7 @@ import unittest
 
 from reporting import compare_time, page, render, table, write
 from study import ROOT, gather
+from stability import diagnostics, within_direction
 
 
 class Reporting(unittest.TestCase):
@@ -27,6 +28,17 @@ class Reporting(unittest.TestCase):
             if report["study"] not in ("primary","confirm"):
                 self.assertEqual(parts.count(f"[{report['name']}]("),1)
         self.assertNotIn(" (loss)",self.files["tables/DEFINITIONS.md"])
+
+    def test_sensitivity_uses_exactly_one_stage(self):
+        samples=diagnostics(self.data)
+        self.assertEqual(len(samples["pairs"]),sum(p["n"]>0 for p in self.data["decisions"]))
+        for s in samples["pairs"]:
+            self.assertEqual(s["n"],s["target_first_n"]+s["rival_first_n"])
+            self.assertEqual(s["n"]-1,s["early_n"]+s["late_n"])
+        self.assertIsNone(within_direction([],"win"))
+        self.assertIsNone(within_direction([.5],"inconclusive"))
+        self.assertFalse(within_direction([1.05],"win"))
+        self.assertTrue(within_direction([.8],"loss"))
 
     def test_no_ratio_for_excluded_results(self):
         self.assertEqual(compare_time({"n":0}),"—")

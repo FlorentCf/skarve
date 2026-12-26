@@ -12,6 +12,7 @@ from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
 from study import gather
 from tradeoffs import advantage, external, faster
+from stability import diagnostics
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -143,6 +144,10 @@ def write_exports(data,out):
     for r in cases:
         r.update(speed_signal=faster(r),any_signal=advantage(r))
     (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
+    if data["decisions"]:
+        checks=diagnostics(data)
+        for name,group in (("sensitivity","pairs"),("answers","answers")):
+            (out/(name+".csv")).write_bytes(csv_bytes(pack(checks[group])))
 
 
 def html(data):

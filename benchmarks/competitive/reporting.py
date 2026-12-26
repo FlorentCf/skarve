@@ -11,6 +11,7 @@ from evidence import must
 from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
 from inference import PLAN
 from study import gather
+from stability import diagnostics
 from tradeoffs import external, faster, skarve
 
 DASH = "—"
@@ -181,6 +182,8 @@ def registered(data):
                          f"{max(x['max_scaled'] for x in xs):.4g}",sum(x["tighter"]>0 for x in xs),
                          sum(x["answer_count"]>1 for x in xs)])
     yield table(["Engine","Eligible","Max abs","Max scaled","Over tighter bound","Digest changed"],rows)
+    if "imports-warm" in reports:
+        yield from stability(data)
     yield "## Throughput and resource counters"
     yield ("Zones/s counts whole reported zones and divides by median elapsed seconds. CPU is median "
            "process CPU time in ms. Peak is the highest process high-water mark in MiB across timed rounds. "
@@ -195,6 +198,28 @@ def registered(data):
                 rows.append([*key,c["engine"],number(c["throughput"],1),number(c["cpu_ms"]),
                              number(c["rss_mib"],1),number(c["logical_read"]/2**20),number(c["physical_read"]/2**20)])
     yield table(["ID","CPUs","Engine","Zones/s","CPU","Peak","Logical MiB","Physical MiB"],rows)
+
+
+def stability(data):
+    observed = diagnostics(data)
+    checks=observed["pairs"]
+    firm=[r for r in checks if r["verdict"] in ("win","loss")]
+    counts=Counter(r["kept_margin_in_all_splits"] for r in firm)
+    minimum=min(min(r["target_first_n"],r["rival_first_n"]) for r in firm)
+    yield "## Post-hoc checks of ordering and output stability"
+    yield (f"Of {len(firm)} supported directions, {counts[True]} kept a median beyond the same material "
+           f"margin in each of four subsets. {counts[False]} did not and {counts[None]} were unavailable. "
+           "Use the selected stage for each pair. Compare early and late halves without the middle round. "
+           "Separately compare rounds when the target ran before its rival with the opposite order. "
+           f"The smallest order subset had only {minimum} rounds. This check can reveal a reversal. "
+           "The subsets overlap, give no new significance decision and cannot establish independence. "
+           "[All complete pairs](../data/export/sensitivity.csv) include inconclusive cases.")
+    yield ("The [answer digests](../data/export/answers.csv) cover the direct and SKV paths in the primary, "
+           "fresh confirmation and warm import-control runs at both available budgets, including the workers "
+           "that preload pandas. Only successful timed calls enter this diagnostic. A digest covers the "
+           "serialized numeric columns and IDs in output order. Stability alone cannot establish accuracy.")
+    yield table(["ID","Answers","Distinct digests"],
+                [[c["case"],c["answers"],c["unique"]] for c in observed["answers"]])
 
 
 def losses(data,rows):

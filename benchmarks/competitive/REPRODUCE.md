@@ -26,6 +26,8 @@ git diff --exit-code -- data/export dashboard.html tables LOSSES.md
 
 [tradeoffs.csv](data/export/tradeoffs.csv) contains **every** planned external pair including those without a usable clock. Filter `supported_loss` for the registered losses. `speed_signal` also includes a lower marginal or paired median, even if inconclusive. `any_signal` includes those comparisons, lower observed resource counters, windows of lower modeled total cost and an eligible rival where Skarve could not return a comparable answer. Inspect `role`, `decision`, `priced`, the preparation scope and the individual counters before interpreting any direction. [The loss report](LOSSES.md) gives the definitions and groups the time observations by series. No aggregate rank is computed.
 
+[sensitivity.csv](data/export/sensitivity.csv) preserves early, late and relative-order subsets of the selected complete pairs. [answers.csv](data/export/answers.csv) checks consistency of serialized results across selected Skarve paths and budgets. These are exploratory checks for reversals. Neither feeds back into the registered decisions.
+
 A minimal example reads one configuration and its paired decision without any software beyond Python.
 
 ```bash
