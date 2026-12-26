@@ -112,6 +112,78 @@ def test_arrays_in_memory_say_the_same(case):
             same(zonal_stats(zones, source, STATS, reproject=True), expected)
 
 
+@pytest.fixture
+def regional_grid():
+    return xr.DataArray(
+        np.arange(1, 21, dtype="f4").reshape(4, 5), name="t",
+        dims=("latitude", "longitude"),
+        coords={"latitude": [9.5, 8.5, 7.5, 6.5],
+                "longitude": [50.5, 51.5, 52.5, 53.5, 54.5]},
+    )
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("mapping", [False, True])
+def test_zarr_uses_coordinates_and_grid_mapping_in_the_group_of_the_variable(
+        tmp_path, regional_grid, version, mapping):
+    # Both groups have the same names and sizes, but the root group is 50° farther east.
+    path = tmp_path / "regions.zarr"
+    for group, shift in [(None, 50), ("west", 0)]:
+        grid = regional_grid.assign_coords(longitude=regional_grid.longitude + shift).to_dataset()
+        if mapping:
+            grid["t"].attrs["grid_mapping"] = "crs"
+            grid["crs"] = xr.DataArray(0, attrs={"spatial_ref": "EPSG:4326",
+                                               "GeoTransform": f"{50 + shift} 1 0 10 0 -1"})
+        grid.to_zarr(path, group=group, mode="a", zarr_format=version, consolidated=version == 2)
+    with Skarve() as sk, sk.infuse({"location": str(path), "variable": "west/t"}) as source:
+        zone = shapely.box(50, 9, 51, 10)
+        assert source.carve(zone, crs="EPSG:4326", metrics=["mean"])["bands"][0]["coverage_weighted_mean"] == 1
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("mode", ["names", "attributes"])
+def test_transposed_zarr_cannot_silently_put_longitude_on_the_vertical_axis(
+        tmp_path, regional_grid, version, mode):
+    # The reversed coordinates make an apparently north-up raster when swapped.
+    grid = regional_grid[::-1, ::-1].transpose()
+    if mode == "attributes":
+        grid = grid.rename(longitude="i", latitude="j")
+        grid.i.attrs["units"] = "degrees_east"
+        grid.j.attrs["units"] = "degrees_north"
+    path = tmp_path / "transposed.zarr"
+    grid.to_dataset().to_zarr(path, zarr_format=version, consolidated=version == 2)
+    with Skarve() as sk, pytest.raises(EngineError, match="columns.*rows|rows.*columns"):
+        sk.infuse({"location": str(path), "variable": "t"})
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("middle", [51.5, np.nan])
+def test_zarr_transform_has_to_match_the_interior_chunks(tmp_path, regional_grid, version, middle):
+    grid = regional_grid.assign_attrs(GeoTransform="50 1 0 10 0 -1", crs="EPSG:4326")
+    grid = grid.assign_coords(longitude=[50.5, 51.5, middle, 53.5, 54.5])
+    path = tmp_path / "moved.zarr"
+    grid.to_dataset().to_zarr(path, zarr_format=version, consolidated=version == 2,
+                              encoding={"longitude": {"chunks": (2,)}})
+    with Skarve() as sk, pytest.raises(EngineError, match="does not match the coordinates"):
+        sk.infuse({"location": str(path), "variable": "t"})
+
+
+@pytest.mark.parametrize("names", [(None, "y", "x"), ("time", None, "x")])
+def test_unnamed_zarr_dimension_does_not_hide_the_other_coordinates(tmp_path, names):
+    import zarr
+
+    path = tmp_path / "cube.zarr"
+    group = zarr.open_group(path, mode="w", zarr_format=3)
+    group.create_array("v", shape=(1, 3, 4), dtype="f4", dimension_names=names,
+                       attributes={"crs": "EPSG:3857", "GeoTransform": "0 1 0 3 0 -1"})
+    group.create_array("x", data=np.arange(4) + 0.5, dimension_names=("x",))
+    with Skarve() as sk, sk.infuse({"location": str(path), "variable": "v"}):
+        pass
+    group["x"][:] = np.arange(4) + 10.5
+    with Skarve() as sk, pytest.raises(EngineError, match="does not match the coordinates"):
+        sk.infuse({"location": str(path), "variable": "v"})
+
+
 def test_global_models_have_longitudes_and_latitudes(tmp_path):
     """Most of them do not say more about their CRS than that."""
     x, y = np.arange(0, 360, 2.5), np.arange(90, -90.1, -2.5)
