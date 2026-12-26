@@ -1,7 +1,7 @@
 //! Zones in GeoJSON: a collection, a list, a single one, or one in each line.
 use super::{
-    Features, Growth, LONGITUDE_LATITUDE, PIECE, Part, Unsupported, Wanted, check_columns, refusal,
-    unless_null, unsupported,
+    Features, Growth, Include, LONGITUDE_LATITUDE, PIECE, Part, Piece, Unsupported, Wanted,
+    check_columns, refusal, unless_null, unsupported,
 };
 use crate::{
     model::check_cancel,
@@ -15,12 +15,7 @@ use serde::{
     de::{IgnoredAny, MapAccess, Visitor},
 };
 use serde_json::{Value, value::RawValue};
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-    fmt,
-    sync::atomic::AtomicBool,
-};
+use std::{borrow::Cow, collections::HashMap, fmt, sync::atomic::AtomicBool};
 
 /// Any GeoJSON object.
 #[derive(Default, Deserialize)]
@@ -34,13 +29,6 @@ struct Object<'a> {
     #[serde(borrow, default)]
     geometry: Option<&'a RawValue>,
     #[serde(borrow, default)]
-    properties: Option<&'a RawValue>,
-}
-
-/// A zone that was not parsed yet.
-#[derive(Clone, Copy, Default)]
-struct Feature<'a> {
-    geometry: Option<&'a RawValue>,
     properties: Option<&'a RawValue>,
 }
 
@@ -170,7 +158,8 @@ fn name_of(crs: &RawValue) -> Result<String, String> {
 /// What a geometry says about its CRS. PostGIS writes it there.
 fn crs_of(geometry: &RawValue) -> Option<&RawValue> {
     // Most say nothing, and need not be parsed to know that.
-    let says_it = geometry.get().contains("\"crs\"");
+    // A JSON key can also be spelled "c\u0072s".
+    let says_it = geometry.get().contains("\"crs\"") || geometry.get().contains('\\');
     let read = || serde_json::from_str::<Object<'_>>(geometry.get()).ok()?.crs;
     says_it.then(read).flatten()
 }
@@ -191,9 +180,9 @@ impl<'a> NamedCrs<'a> {
 
     /// What is said about all zones, which others have looked at in parts. Fails if that is not the
     /// same CRS.
-    fn common(parts: Vec<Self>) -> Result<Option<Option<&'a RawValue>>> {
+    fn common(parts: impl Iterator<Item = Self>) -> Result<Option<Option<&'a RawValue>>> {
         let mut all = Self::default();
-        for (zone, crs) in parts.into_iter().flat_map(|part| part.0) {
+        for (zone, crs) in parts.flat_map(|part| part.0) {
             all.add(zone, crs);
         }
         let name = |crs: Option<&RawValue>| match crs.map(name_of) {
@@ -227,8 +216,8 @@ struct Properties<F>(F);
 
 impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Properties<F> {
     /// Put values into `row`, at the places that the function gives for their names.
-    fn read(self, properties: &'de RawValue, row: &mut [Option<&'de RawValue>]) -> Result<()> {
-        struct Row<'a, 'de, F>(F, &'a mut [Option<&'de RawValue>]);
+    fn read(self, properties: &'de RawValue, row: &mut Vec<Option<&'de RawValue>>) -> Result<()> {
+        struct Row<'a, 'de, F>(F, &'a mut Vec<Option<&'de RawValue>>);
         impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Visitor<'de> for Row<'_, 'de, F> {
             type Value = ();
 
@@ -243,7 +232,12 @@ impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Properties<F> {
             fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<(), A::Error> {
                 while let Some(Name(name)) = map.next_key()? {
                     match (self.0)(name) {
-                        Some(at) => self.1[at] = unless_null(map.next_value()?),
+                        Some(at) => {
+                            if at == self.1.len() {
+                                self.1.push(None);
+                            }
+                            self.1[at] = unless_null(map.next_value()?);
+                        }
                         None => {
                             map.next_value::<IgnoredAny>()?;
                         }
@@ -260,30 +254,120 @@ impl<'de, F: FnMut(Cow<'de, str>) -> Option<usize>> Properties<F> {
 #[derive(Deserialize)]
 struct Name<'a>(#[serde(borrow)] Cow<'a, str>);
 
-/// The names of all properties, in the order in which they appear.
-fn all_names(features: &[Feature<'_>], threads: usize, cancel: &AtomicBool) -> Result<Vec<String>> {
-    let names_of = |i: usize| {
-        let mut known = HashSet::new();
-        let mut names = Vec::new();
-        for feature in features.iter().skip(i * PIECE).take(PIECE) {
-            let mut keep = |name: Cow<'_, str>| {
-                if !known.contains(&*name) {
-                    known.insert(name.clone().into_owned());
-                    names.push(name.into_owned());
-                }
-                None
-            };
-            if let Some(properties) = feature.properties {
-                Properties(&mut keep).read(properties, &mut [])?;
+/// The keys in this piece, in file order. Each worker can discover new columns as it
+/// reads the values, without a first pass over all the properties.
+#[derive(Default)]
+struct Keys<'a> {
+    places: HashMap<Cow<'a, str>, usize>,
+    names: Vec<Cow<'a, str>>,
+}
+
+impl<'a> Keys<'a> {
+    fn index(&mut self, name: Cow<'a, str>) -> usize {
+        if let Some(&i) = self.places.get(&name) {
+            return i;
+        }
+        let i = self.names.len();
+        self.places.insert(name.clone(), i);
+        self.names.push(name);
+        i
+    }
+}
+
+/// Only on an error, list the alternatives to a missing column. A successful
+/// selection need not remember the names of all the columns it skips.
+fn alternatives(items: &Items<'_>, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let mut keys = Keys::default();
+    for &(text, _) in &items.all {
+        check_cancel(cancel)?;
+        if text.starts_with('{') {
+            let object: Object<'_> = serde_json::from_str(text)?;
+            if (object.kind == "Feature" || object.geometry.is_some())
+                && let Some(properties) = object.properties
+            {
+                Properties(|name| {
+                    keys.index(name);
+                    None
+                })
+                .read(properties, &mut Vec::new())?;
             }
         }
-        Ok(names)
-    };
-    let count = features.len().div_ceil(PIECE);
-    let names = parallel::map_indexed(threads, count, cancel, names_of)?;
-    let mut known = HashSet::new();
-    let names = names.into_iter().flatten();
-    Ok(names.filter(|name| known.insert(name.clone())).collect())
+    }
+    Ok(keys.names.into_iter().map(Cow::into_owned).collect())
+}
+
+/// Inside an array only these four characters can separate JSON tokens.
+fn space(c: char) -> bool {
+    matches!(c, ' ' | '\n' | '\r' | '\t')
+}
+
+/// Only a bare array or the common collection with no other members. In
+/// particular, leave any collection with a CRS to the general reader.
+fn simple_array(text: &str) -> Option<&str> {
+    let mut rest = next_object(text).trim_end();
+    if rest.starts_with('{') {
+        rest = rest.strip_suffix('}')?.trim_end_matches(space);
+        for token in [
+            "{",
+            r#""type""#,
+            ":",
+            r#""FeatureCollection""#,
+            ",",
+            r#""features""#,
+            ":",
+        ] {
+            rest = rest.strip_prefix(token)?.trim_start_matches(space);
+        }
+    }
+    Some(
+        rest.strip_prefix('[')?
+            .strip_suffix(']')?
+            .trim_matches(space),
+    )
+}
+
+/// Try to share even the first parse among workers. These are only *possible*
+/// boundaries. Each slice must parse as one complete object, and the only bytes
+/// we omit between objects of an array are whitespace and exactly one comma.
+/// A boundary in a string or nested array leaves an incomplete object, so the
+/// caller retries with the general reader.
+fn simple_objects<'a>(text: &'a str, cancel: &AtomicBool) -> Result<Option<Items<'a>>> {
+    let mut all = Vec::new();
+    if let Some(array) = simple_array(text) {
+        if !array.starts_with('{') || !array.ends_with('}') {
+            return Ok(None);
+        }
+        let mut start = 0;
+        for (i, (at, _)) in array.match_indices('}').enumerate() {
+            if i % PIECE == 0 {
+                check_cancel(cancel)?;
+            }
+            let rest = array[at + 1..].trim_start_matches(space);
+            if let Some(next) = rest.strip_prefix(',') {
+                let next = next.trim_start_matches(space);
+                if next.starts_with('{') {
+                    all.push((&array[start..=at], None));
+                    start = array.len() - next.len();
+                }
+            }
+        }
+        all.push((&array[start..], None));
+    } else {
+        for line in text.lines() {
+            if all.len() % PIECE == 0 {
+                check_cancel(cancel)?;
+            }
+            let line = next_object(line).trim_end();
+            if line.is_empty() {
+                continue;
+            }
+            if !line.starts_with('{') || !line.ends_with('}') {
+                return Ok(None);
+            }
+            all.push((line, None));
+        }
+    }
+    Ok((all.len() >= PIECE).then_some(Items { all, crs: None }))
 }
 
 /// Read the zones in a text.
@@ -293,6 +377,14 @@ pub(super) fn read(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Features> {
+    if text.len() >= 1 << 16
+        && let Some(items) = simple_objects(text, cancel)?
+    {
+        if let Ok(found) = read_items(items, text.len(), wanted, threads, cancel, true) {
+            return Ok(found);
+        }
+        check_cancel(cancel)?;
+    }
     let changed;
     let items = match split(text, cancel) {
         Ok(found) => found,
@@ -303,14 +395,46 @@ pub(super) fn read(
             split(changed.as_deref().ok_or(error)?, cancel)?
         }
     };
-    let parse = |i: usize| {
+    read_items(items, text.len(), wanted, threads, cancel, false)
+}
+
+/// Space for columns missing from part or all of a piece.
+fn padding(columns: usize, rows: usize) -> u64 {
+    columns as u64 * (size_of::<Piece>() + rows * size_of::<usize>()) as u64
+}
+
+fn read_items(
+    items: Items<'_>,
+    bytes: usize,
+    wanted: &Wanted<'_>,
+    threads: usize,
+    cancel: &AtomicBool,
+    single_objects: bool,
+) -> Result<Features> {
+    let all = matches!(wanted.include, Include::Everything);
+    let mut names = wanted.include.names(|| Ok(Vec::new()))?;
+    let places = super::places_of(names.iter().map(String::as_str));
+    let growth = Growth::of(bytes as u64);
+    let read = |i: usize| {
         let mut crs = NamedCrs::default();
+        let mut part = Part::new(names.len());
+        let mut shape = Shape::default();
+        let mut row = vec![None; names.len()];
+        let mut keys = Keys::default();
+        let mut found = vec![false; names.len()];
         let some = items.all.iter().enumerate().skip(i * PIECE).take(PIECE);
-        let some = some.map(|(zone, &(text, of_collection))| {
+        for (zone, &(text, of_collection)) in some {
             let object = match text.starts_with('{') {
                 true => serde_json::from_str::<Object<'_>>(text)?,
                 false => Object::default(),
             };
+            if single_objects {
+                ensure!(
+                    object.features.is_none()
+                        && !matches!(&*object.kind, "FeatureCollection" | "Topology"),
+                    "not a single zone"
+                );
+            }
             let is_feature = object.kind == "Feature" || object.geometry.is_some();
             let geometry = match is_feature {
                 true => object.geometry,
@@ -320,18 +444,47 @@ pub(super) fn read(
                 let own = crs_of(geometry).or(object.crs);
                 crs.add(zone, own.or(of_collection));
             }
-            Ok(Feature {
-                geometry,
-                properties: object.properties.filter(|_| is_feature),
-            })
-        });
-        let some = some.collect::<Result<Vec<_>>>()?;
-        Ok((some, crs))
+            if is_feature
+                && (all || !names.is_empty())
+                && let Some(properties) = object.properties
+            {
+                let find = |name| {
+                    if all {
+                        Some(keys.index(name))
+                    } else {
+                        let i = places.get(&*name).copied()?;
+                        found[i] = true;
+                        Some(i)
+                    }
+                };
+                Properties(find).read(properties, &mut row)?;
+            }
+            // A new column has no values for the zones before this one.
+            if row.len() > part.columns.len() {
+                let previous = part.outlines.ends.len();
+                let bytes = padding(row.len() - part.columns.len(), previous);
+                growth.add(bytes)?;
+                part.counted += bytes;
+                part.columns.resize_with(row.len(), || Piece {
+                    ends: vec![0; previous],
+                    ..Piece::default()
+                });
+            }
+            for (column, value) in part.columns.iter_mut().zip(&mut row) {
+                let value = value.take().map_or("", RawValue::get);
+                column.push(|out| Ok(out.extend_from_slice(value.as_bytes())))?;
+            }
+            part.outlines.push(|out| match geometry {
+                Some(text) => wanted.form.convert(text, &mut shape, out, cancel),
+                None => Ok(()),
+            })?;
+            part.count(&growth)?;
+        }
+        Ok((part, keys, crs, found))
     };
     let count = items.all.len().div_ceil(PIECE);
-    let parts = parallel::map_indexed(threads, count, cancel, parse)?;
-    let (features, crs): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
-    let features = features.concat();
+    let mut parts = parallel::map_indexed(threads, count, cancel, read)?;
+    let crs = parts.iter_mut().map(|(_, _, crs, _)| std::mem::take(crs));
     let crs = NamedCrs::common(crs)?.unwrap_or(items.crs);
     let (crs, warning) = match crs.map(name_of).transpose() {
         Ok(crs) => (crs, None),
@@ -341,48 +494,45 @@ pub(super) fn read(
         }
     };
 
-    let names = (wanted.include).names(|| all_names(&features, threads, cancel))?;
-    let places: HashMap<&str, usize> = names.iter().map(|name| &name[..]).zip(0..).collect();
-    let growth = Growth::of(text.len() as u64);
-    let read = |i: usize| {
-        let some = &features[i * PIECE..features.len().min((i + 1) * PIECE)];
-        let mut part = Part::new(names.len());
-        let mut shape = Shape::default();
-        let mut row = vec![None; names.len()];
-        let mut was_found = vec![false; names.len()];
-        for feature in some {
-            row.fill(None);
-            let mut find = |name: Cow<'_, str>| {
-                let at = places.get(&*name).copied()?;
-                was_found[at] = true;
-                Some(at)
-            };
-            if let Some(properties) = feature.properties.filter(|_| !names.is_empty()) {
-                Properties(&mut find).read(properties, &mut row)?;
+    if all {
+        let mut known = Keys::default();
+        for (_, keys, _, _) in &parts {
+            check_cancel(cancel)?;
+            for name in &keys.names {
+                known.index(name.clone());
             }
-            for (column, value) in part.columns.iter_mut().zip(&row) {
-                let value = value.map_or("", RawValue::get);
-                column.push(|out| Ok(out.extend(value.as_bytes())))?;
-            }
-            part.outlines.push(|out| match feature.geometry {
-                Some(text) => wanted.form.convert(text, &mut shape, out, cancel),
-                None => Ok(()),
-            })?;
-            part.count(&growth)?;
         }
-        Ok((part, was_found))
-    };
-    let parts = parallel::map_indexed(threads, count, cancel, read)?;
-    let (parts, were_found): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
-    if !features.is_empty() {
-        let has = |name: &str| were_found.iter().any(|found| found[places[name]]);
-        let known = || all_names(&features, threads, cancel).unwrap_or_default();
-        check_columns(&names, has, known)?;
+        names = known.names.into_iter().map(Cow::into_owned).collect();
+    } else if count > 0 {
+        let has = |name: &str| parts.iter().any(|(_, _, _, found)| found[places[name]]);
+        check_columns(&names, has, || {
+            alternatives(&items, cancel).unwrap_or_default()
+        })?;
+    }
+    let mut ordered = Vec::with_capacity(count);
+    for (mut part, keys, _, _) in parts {
+        check_cancel(cancel)?;
+        if all && keys.names != names {
+            let rows = part.outlines.ends.len();
+            let missing = names.len() - keys.names.len();
+            growth.add(padding(missing, rows))?;
+            part.columns = names
+                .iter()
+                .map(|name| match keys.places.get(&**name) {
+                    Some(&i) => std::mem::take(&mut part.columns[i]),
+                    None => Piece {
+                        ends: vec![0; rows],
+                        ..Piece::default()
+                    },
+                })
+                .collect();
+        }
+        ordered.push(part);
     }
     Ok(Features {
         crs,
         implied_crs: warning.is_none().then_some(LONGITUDE_LATITUDE),
         warnings: warning.into_iter().collect(),
-        ..Features::from_parts(names, parts)
+        ..Features::from_parts(names, ordered)
     })
 }

@@ -288,6 +288,85 @@ fn zones_keep_their_places_in_large_files() {
 }
 
 #[test]
+fn escaped_geometry_crs_overrides_the_collection() {
+    let text = r#"{"type":"FeatureCollection","crs":"EPSG:4326","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","c\u0072s":"EPSG:32631","coordinates":[]}}
+    ]}"#;
+    assert_eq!(
+        features_of(text).unwrap().crs.as_deref(),
+        Some("EPSG:32631")
+    );
+}
+
+#[test]
+fn geojson_properties_can_start_and_change_order_in_later_pieces() {
+    let mut lines = vec![r#"{"type":"Feature","geometry":null}"#; 9 * PIECE + 1];
+    lines[PIECE - 1] = r#"{"type":"Feature","properties":{"a":1.50,"b":null}}"#;
+    lines[PIECE] = r#"{"type":"Feature","properties":{"b":[1, 2],"\u0061":3,"late":4}}"#;
+    lines[9 * PIECE] = r#"{"type":"Feature","properties":{"late":5,"a":6,"a":7}}"#;
+    let list = format!("[{}]", lines.join(","));
+    let collection = format!(r#"{{"type":"FeatureCollection","features":{list}}}"#);
+    for text in [lines.join("\r\n"), collection, list] {
+        let found = read_geojson(&text, &Include::Everything, Form::Short).unwrap();
+        let names = found.columns.iter().map(|(name, _)| name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["a", "b", "late"]);
+        for (i, (_, column)) in found.columns.iter().enumerate() {
+            let mut expected = vec![None; lines.len()];
+            expected[PIECE - 1] = [Some("1.50"), None, None][i];
+            expected[PIECE] = [Some("3"), Some("[1, 2]"), Some("4")][i];
+            expected[9 * PIECE] = [Some("7"), None, Some("5")][i];
+            assert_eq!(column.iter().collect::<Vec<_>>(), expected);
+        }
+    }
+}
+
+#[test]
+fn geojson_array_boundaries_must_separate_whole_objects() {
+    let zone = r#"{"type":"Feature","geometry":null,"properties":{"value":true}}"#;
+    let count = 5 * PIECE;
+    let prefix = format!("{zone},\r\n ").repeat(count);
+    let read = |tail: &str| {
+        let text =
+            format!(r#"{{ "type" : "FeatureCollection", "features" : [ {prefix}{tail} ] }}"#);
+        read_geojson(&text, &Include::Everything, Form::Short)
+    };
+    for value in [r#""a }, { b""#, r#"[{"first":1},{"last":2}]"#, "123.00"] {
+        let last = zone.replace("true", value);
+        let found = read(&last).unwrap();
+        assert_eq!(found.outlines.len(), count + 1);
+        assert_eq!(found.columns[0].1.get(count), Some(value));
+    }
+    // Neither a missing object nor non-JSON whitespace is a separator.
+    for bad in ["", ",,", ",\u{a0}", "\u{1e},"] {
+        assert!(read(&format!("{zone}{bad}{zone}")).is_err());
+    }
+    assert!(read("").is_err());
+}
+
+#[test]
+fn geojson_lines_still_accept_collections_and_report_invalid_records() {
+    // Enough single-line objects to let workers read the lines directly.
+    let prefix = "{\"type\":\"Feature\",\"geometry\":null,\"properties\":{\"note\":\"a string with } and {\"}}\n".repeat(4 * PIECE);
+    let read = |last: &str| {
+        read_geojson(
+            &format!("{prefix}{last}"),
+            &Include::Everything,
+            Form::Short,
+        )
+    };
+    let collection = r#"{"type":"FeatureCollection","features":[null,null]}"#;
+    assert_eq!(read(collection).unwrap().outlines.len(), 4 * PIECE + 2);
+    let feature = r#"{"type":"Feature","properties":{"note":NaN}}"#;
+    assert_eq!(read(feature).unwrap().columns[0].1.get(4 * PIECE), None);
+    assert!(read(r#"{"type":"Feature","properties":{"note":}}"#).is_err());
+    assert!(
+        read(r#"{"type":"Topology"}"#)
+            .unwrap_err()
+            .is::<Unsupported>()
+    );
+}
+
+#[test]
 fn properties_stay_as_they_are() {
     let text = r#"[
         {"type": "Feature", "geometry": null, "properties": {"b": 1.50, "a": "x\ty\"é"}},
