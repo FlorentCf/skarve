@@ -15,6 +15,9 @@ table = zonal_stats("counties.geojson", "elevation.tif", ["mean", "max", "p90"],
 1  Condroz  248.119402  352.0  301.0
 ```
 
+The example returns a pandas DataFrame. Add `output="records"` for a list of dictionaries
+with just Skarve installed, or `output="result.csv"` to write a file.
+
 - **Exact.** A pixel that lies partly in a zone counts with exactly the part that does, and the number of
   threads doesn't change a digit.
 - **Fast.** 10,000 zones on a raster of 100 million pixels take 0.3 seconds on 4 cores, and a million zones
@@ -33,12 +36,16 @@ table = zonal_stats("counties.geojson", "elevation.tif", ["mean", "max", "p90"],
 ## Install
 
 ```sh
-pip install skarve-engine
+python -m pip install skarve-engine
+python -m skarve smoke
 ```
 
-This needs no GDAL, no compiler and no other package on Linux, macOS and Windows, with Python 3.10 or later. It
-reads GeoTIFF, COG and Zarr rasters, and zones from GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON
-files.
+The smoke test runs a query with built-in data. Look for `"ok":true` and a fractional sum of 2.
+Install pandas with `python -m pip install pandas` to run the DataFrame example above.
+
+On [systems with wheels](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#finished-packages),
+Python 3.10 or later is enough. Skarve reads GeoTIFF, COG and Zarr rasters, and zones from
+GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files.
 
 ```sh
 pip install "skarve-engine[geo]"

@@ -1,6 +1,34 @@
 # Getting started
 
-Install Skarve using [INSTALL.md](INSTALL.md) (works on Linux, macOS, and Windows for Python, Node.js/TypeScript, Rust, and CLI).
+[Install Skarve](INSTALL.md), then run `python -m skarve smoke` or `skarve smoke`.
+This checks a query on built-in data. Look for `"ok":true` and a fractional sum of 2.
+
+## Try it without data files
+
+Give two pixels the values 2 and 8. The zone covers the first pixel and half
+the second. Try it [in Node.js](node.md#rasters-in-typed-arrays) or with
+Python and NumPy (`python -m pip install numpy`).
+
+```python
+import numpy as np
+from skarve import zonal_stats
+
+zone = {"type": "Polygon", "coordinates": [
+    [[0, 0], [1.5, 0], [1.5, 1], [0, 1], [0, 0]]
+]}
+rows = zonal_stats(
+    [zone], np.array([[2, 8]], dtype="float32"),
+    ["count", "sum", "mean", "median"],
+    transform=(0, 1, 0, 1, 0, -1), raster_crs="EPSG:3857",
+    output="records",
+)
+print(rows)
+# [{'count': 1.5, 'sum': 6.0, 'mean': 4.0, 'median': 2.0}]
+```
+
+The sum is `2 + 0.5 × 8 = 6`. Divide by the covered area in pixels, 1.5,
+to get the mean of 4. The median is 2 because that value already accounts
+for more than half of the covered area.
 
 ## Measure many zones with one call
 
@@ -10,7 +38,8 @@ from skarve import zonal_stats
 table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max"], include="name")
 ```
 
-This is all that most work in Python needs. See [Statistics of many zones](zonal-stats.md)
+This returns a pandas DataFrame. Add `output="records"` for a list of dictionaries
+without pandas. See [Statistics of many zones](zonal-stats.md)
 for the zones, rasters and statistics it takes. The rest of this page is about single
 zones, with full control and all details in the result.
 

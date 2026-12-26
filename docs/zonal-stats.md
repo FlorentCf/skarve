@@ -17,6 +17,9 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 The result has one row for each zone, in the order of the zones. A pixel that lies
 partly in a zone counts with exactly the part that does.
 
+The default table needs pandas. Add `output="records"` for a list of dictionaries
+or `output="result.csv"` for a file. Both outputs work with just Skarve installed.
+
 The raster can be much larger than memory. By default Skarve uses all cores,
 reads blocks in groups and shares them across zones. Exact [medians and other
 quantiles](NUMERICS.md#quantiles) can need another pass over some blocks.
