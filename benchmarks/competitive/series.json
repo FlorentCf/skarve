@@ -364,5 +364,12 @@
     "steps": [
       "native_commands.py --terrio $work/terrio-release/terrio --work $work/frozen --skv $work/skv-$rev --reference $work/ref --output $work/raw/features-cli --logs $work/errors/features-cli --meter $work/meter --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --library $library --sha $sha"
     ]
+  },
+  "temporal": {
+    "driver": "08608369ad04b1e4c4cd68514303367d83e7591e",
+    "label": "Same-host replication at a later time",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/temporal --logs $work/errors/temporal --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 1 --cases three thirty drive admin coast boxes retail hex landsat"
+    ]
   }
 }
