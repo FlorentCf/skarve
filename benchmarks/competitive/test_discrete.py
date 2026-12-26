@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import tempfile
 from unittest import TestCase
+from unittest.mock import patch
+import platform
 
 import numpy as np
 import shapely
@@ -11,6 +13,21 @@ from discrete_api import remap
 
 
 class Inclusion(TestCase):
+    def test_signed_installer_tracks_both_failures(self):
+        if platform.system()!="Linux" or platform.machine()!="x86_64":
+            self.skipTest("Linux x86_64 only")
+        try:
+            import duckdb
+        except ImportError:
+            self.skipTest("Requires study environment")
+        if duckdb.__version__!="2.0.1":
+            self.skipTest("Requires locked version")
+        import discrete_sql
+        with patch("urllib.request.urlopen",side_effect=OSError("test")),patch("discrete_sql.notice"):
+            result = discrete_sql.install(Path.cwd())
+        self.assertEqual(list(result["extensions"]),["spatial","raster"])
+        self.assertEqual([x["error"] for x in result["extensions"].values()],["OSError"]*2)
+
     def test_pixel_center_and_touched_are_different(self):
         g = shapely.box(.1,.2,1.1,1.2)
         y,x = footprint(g,(2,2))

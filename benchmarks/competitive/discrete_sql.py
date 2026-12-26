@@ -18,7 +18,7 @@ from runner_review import notice
 def install(root):
     import duckdb
     db = duckdb.connect()
-    key, = db.sql("PRAGMA platform").fetchone()
+    key, = db.execute("PRAGMA platform").fetchone()
     version = duckdb.__version__
     must(version=="2.0.1" and key=="linux_amd64","Select the locked Linux runner")
     records = {}
