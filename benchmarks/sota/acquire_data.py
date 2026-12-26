@@ -398,7 +398,7 @@ def acquire_worldpop(raw_dir: Path, raster_dir: Path) -> tuple[dict, dict]:
     m_tifs = sorted([t for t in agesex_tifs if re.match(r"bel_m_\d+_2020\.tif$", t)])
     if len(f_tifs) < 10 or len(m_tifs) < 10:
         raise RuntimeError(f"Expected >=10 f and m WorldPop age/sex bands in {WORLDPOP_AGESEX_DIR}, got {len(f_tifs)}f/{len(m_tifs)}m")
-    # Pick 10 evenly spaced female + 10 matching male age brackets = 20 real demographic bands
+    # Preserve the first 10 filenames in lexical order per sex, not an exhaustive age distribution.
     selected = f_tifs[:10] + m_tifs[:10]
     with rasterio.open(out_pop) as ref:
         xmin, ymin, xmax, ymax = ref.bounds

@@ -1,0 +1,75 @@
+{
+  "source_files": [
+    "bel_ppp_2020_UNadj.tif",
+    "bel_f_0_2020.tif",
+    "bel_f_10_2020.tif",
+    "bel_f_15_2020.tif",
+    "bel_f_1_2020.tif",
+    "bel_f_20_2020.tif",
+    "bel_f_25_2020.tif",
+    "bel_f_30_2020.tif",
+    "bel_f_35_2020.tif",
+    "bel_f_40_2020.tif",
+    "bel_f_45_2020.tif",
+    "bel_m_0_2020.tif",
+    "bel_m_10_2020.tif",
+    "bel_m_15_2020.tif",
+    "bel_m_1_2020.tif",
+    "bel_m_20_2020.tif",
+    "bel_m_25_2020.tif",
+    "bel_m_30_2020.tif",
+    "bel_m_35_2020.tif",
+    "bel_m_40_2020.tif",
+    "bel_m_45_2020.tif"
+  ],
+  "workloads": {
+    "brussels_1_stores": {
+      "count": 256,
+      "geojson_sha256": "73ae730141c3673885e1d0ba38455ea49b6da41aa0bcd037c48b3e6fd423b301",
+      "label": "Brussels \u00b7 256 overlapping 3 km zones \u00b7 1 band",
+      "mode": "batch",
+      "raster": "worldpop_bel_100m.tif",
+      "stats": "sum"
+    },
+    "brussels_1_thirty": {
+      "count": 1,
+      "geojson_sha256": "965f79a15ffc631df6d290be0db8a3accbcffe10f9bfea790981942961c326dd",
+      "label": "Brussels \u00b7 30 km radius \u00b7 1 band",
+      "mode": "single",
+      "raster": "worldpop_bel_100m.tif",
+      "stats": "sum"
+    },
+    "brussels_1_three": {
+      "count": 1,
+      "geojson_sha256": "2f15f3aa7066d0281fedbd4d7dc922b20ff2213e4cccac3782cd042d303e66f5",
+      "label": "Brussels \u00b7 3 km radius \u00b7 1 band",
+      "mode": "single",
+      "raster": "worldpop_bel_100m.tif",
+      "stats": "sum"
+    },
+    "brussels_20_stores": {
+      "count": 256,
+      "geojson_sha256": "73ae730141c3673885e1d0ba38455ea49b6da41aa0bcd037c48b3e6fd423b301",
+      "label": "Brussels \u00b7 256 overlapping 3 km zones \u00b7 20 bands",
+      "mode": "batch",
+      "raster": "worldpop_bel_20band.tif",
+      "stats": "sum"
+    },
+    "brussels_20_thirty": {
+      "count": 1,
+      "geojson_sha256": "965f79a15ffc631df6d290be0db8a3accbcffe10f9bfea790981942961c326dd",
+      "label": "Brussels \u00b7 30 km radius \u00b7 20 bands",
+      "mode": "single",
+      "raster": "worldpop_bel_20band.tif",
+      "stats": "sum"
+    },
+    "brussels_20_three": {
+      "count": 1,
+      "geojson_sha256": "2f15f3aa7066d0281fedbd4d7dc922b20ff2213e4cccac3782cd042d303e66f5",
+      "label": "Brussels \u00b7 3 km radius \u00b7 20 bands",
+      "mode": "single",
+      "raster": "worldpop_bel_20band.tif",
+      "stats": "sum"
+    }
+  }
+}

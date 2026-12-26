@@ -10,6 +10,7 @@ from agreement import CASES, MANIFEST, REG, ROOT, finite_number
 from evidence import contrast, must, percentile, read_json
 from inference import bounds, crossover
 from native_commands import CASES_SUM, ROSTER
+from population import CASES as POPULATION, checked_manifest, digest, encode
 from run import sha
 
 
@@ -23,17 +24,18 @@ BUDGETS = (4,1)
 NATIVE = tuple(CASES_SUM)
 
 
-def parse_host(text, commit, workloads=WORKLOADS):
+def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST):
     first, library, locked, trials, header, *builds = text.splitlines()
     must(first.startswith(f"Engine {commit} • "), "Engine mismatch")
-    must(locked == "Holdout SHA-256 "+sha(ROOT/"holdout.json"), "Input mismatch")
+    expected = digest(encode(manifest)) if workloads==POPULATION else sha(ROOT/"holdout.json")
+    must(locked == "Holdout SHA-256 "+expected, "Input mismatch")
     must(re.fullmatch("Library SHA-256 [0-9a-f]{64}",library) and
          re.fullmatch("Trials SHA-256 [0-9a-f]{64}",trials), "Missing binary or raw data digest")
     must(header.startswith("Index build"),"Expected index builds")
-    return first, parse_builds(builds, workloads)
+    return first, parse_builds(builds, workloads,manifest["workloads"])
 
 
-def parse_builds(builds, workloads):
+def parse_builds(builds, workloads,cases=CASES):
     stats = defaultdict(dict)
     for row in builds:
         rep, cpus, name, ms, size, state = row.split()
@@ -41,7 +43,7 @@ def parse_builds(builds, workloads):
         must(state=="ok" and rep not in record and int(size)>0 and finite_number(float(ms))
              and float(ms)>0, "Invalid build record")
         record[rep] = (float(ms),int(size))
-    expected = {(n,CASES[k]["raster"]) for n in BUDGETS for k in workloads}
+    expected = {(n,cases[k]["raster"]) for n in BUDGETS for k in workloads}
     must(set(stats)==expected,"Unexpected or missing builds")
     must(all(set(schedule)=={"1","2","3"} for schedule in stats.values()), "Missing build")
     return stats
@@ -58,15 +60,19 @@ def parse_recipes(text):
     return parse_builds(rows, RECIPES)
 
 
-def cell(series, name, entry, engines=ENGINES):
+def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
     n = REG["secondary"]["repetitions"]
     cpu, engine, ms, *rest = entry.split(" | ")
     cpu = int(cpu)
     must(cpu in BUDGETS and engine in engines,"Unknown configuration")
+    spec=manifest["workloads"][name]
     info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",
                 boundary="cli" if engines == ROSTER else "warm-files",
-                planned=n,index=engine in ("skarve-skv","prefix-map"),raster=CASES[name]["raster"],
+                planned=n,index=engine in ("skarve-skv","prefix-map"),raster=spec["raster"],
                 semantics="Planar fractional")
+    if name in POPULATION:
+        info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
+                    bands=manifest["rasters"][spec["raster"]]["bands"],profile=spec["stats"],mode=spec["mode"])
     if ms=="excluded":
         done, planned = map(int,rest[0].split("/"))
         must(planned==n and 0<=done<=n,"Invalid replication count")
@@ -79,12 +85,12 @@ def cell(series, name, entry, engines=ENGINES):
          and finite_number(cpu_ms) and cpu_ms >= 0 and 0 <= error <= 1e-5, "Invalid timing or accuracy record")
     return dict(**info, eligible=True, status="ok", reason=None, completed=n, failed=0,
                 ms=ms,compute_ms=ms,median_interval=bounds(times),cpu_ms=cpu_ms,rss_mib=rss,
-                max_scaled=error, p95_ms=percentile(times,.95),throughput=1000*CASES[name]["count"]/ms), \
+                max_scaled=error, p95_ms=percentile(times,.95),throughput=1000*spec["count"]/ms), \
         dict(enumerate(times,1))
 
 
 def review(job, run_id, commit, workloads=WORKLOADS):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     series = f"gha-{run_id}-{job['id']}"
     must(job["conclusion"]=="success","Incomplete replication")
@@ -92,6 +98,15 @@ def review(job, run_id, commit, workloads=WORKLOADS):
     tables = {a["title"]:a["message"] for a in notes}
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
+    manifest=MANIFEST
+    if workloads==POPULATION:
+        title="Belgian source files and answer keys"
+        expected.add(title)
+        obj=json.loads(tables.get(title,"{}"))
+        refs=obj.get("references",{})
+        must(set(refs)==set(POPULATION) and all(re.fullmatch("[0-9a-f]{64}",v) for v in refs.values()),
+             "Missing Belgian answer keys")
+        manifest=checked_manifest(obj)
     extra = "Additional libraries and prefix costs"
     if workloads == RECIPES:
         expected.add(extra)
@@ -103,7 +118,7 @@ def review(job, run_id, commit, workloads=WORKLOADS):
                      ("program","binary_sha256","exact_sha256","gdal_sha256","meter_sha256")),
              "Missing command, library or meter identity")
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
-    machine, builds = parse_host(tables[host],commit,workloads)
+    machine, builds = parse_host(tables[host],commit,workloads,manifest)
     ledgers = {"skarve-skv": builds}
     if workloads == RECIPES:
         ledgers["prefix-map"] = parse_recipes(tables[extra])
@@ -111,7 +126,7 @@ def review(job, run_id, commit, workloads=WORKLOADS):
     for name in workloads:
         header,*entries = tables["Holdout replication · "+name].splitlines()
         must(header.startswith("CPUs | configuration"),"Expected trial table")
-        results = [cell(series,name,r,engines) for r in entries]
+        results = [cell(series,name,r,engines,manifest) for r in entries]
         group = {(r["cpus"],r["engine"]):(r,t) for r,t in results}
         must(len(results)==len(group) and set(group)=={(n,k) for n in BUDGETS for k in engines},
              "Incomplete replication roster")
@@ -121,7 +136,7 @@ def review(job, run_id, commit, workloads=WORKLOADS):
                 for other in (*engines[2:],"skarve"):
                     if target!=other:
                         pairs.append(contrast(group[n,target],group[n,other],"replication"))
-            raster = CASES[name]["raster"]
+            raster = manifest["workloads"][name]["raster"]
             eligible = [k for k in engines[2:] if group[n,k][1] and not group[n,k][0]["index"]]
             best = min(eligible,key=lambda k:group[n,k][0]["ms"]) if eligible else None
             for target, ledger in ledgers.items():
@@ -134,7 +149,7 @@ def review(job, run_id, commit, workloads=WORKLOADS):
                     if other and group[n,other][1]:
                         costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",
                                           boundary=group[n,target][0]["boundary"],
-                                          alternative=other,bytes=b["3"][1],original=MANIFEST["rasters"][raster]["bytes"],
+                                          alternative=other,bytes=b["3"][1],original=manifest["rasters"][raster]["bytes"],
                                           cost_scope="local build, replicated",
                                           **crossover([b[k][0] for k in ("1","2","3")],indexed,group[n,other][1])))
     return dict(name=series,commit=commit,machine=machine,cells=cells,pairs=pairs,costs=costs,
@@ -146,6 +161,10 @@ def load(path,commit,workloads=WORKLOADS):
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
     reports = []
+    if workloads==POPULATION:
+        inputs = [n["message"] for j in data["jobs"] for n in j["notices"]
+                  if n["title"]=="Belgian source files and answer keys"]
+        must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
         if workloads==RECIPES and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
