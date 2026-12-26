@@ -157,6 +157,8 @@ pub(crate) struct Share {
     pub(crate) bands: usize,
     /// Distinct values kept for each of them.
     pub(crate) distinct: usize,
+    values: usize,
+    bucket_bits: u32,
     /// Whether reading a tile again means downloading it again.
     remote: bool,
 }
@@ -179,20 +181,63 @@ impl Share {
         } else {
             0
         };
+        // Values are needed twice for a moment when all the threads are put together.
+        let values = STATE_BYTES / bands / (2 * std::mem::size_of::<f64>());
         Self {
             bands,
             distinct: distinct.max(LIMITS.distinct),
+            values: values.max(LIMITS.values),
+            bucket_bits: LIMITS.bucket_bits,
             remote,
         }
     }
 
+    /// A batch finishes its rows only after verifying the source. Values passed
+    /// to a reducer by an earlier group therefore still occupy space while the
+    /// next group is read. Divide by *all* large zone-band pairs, not just the
+    /// ones read together. A smaller share takes more passes over the tiles.
+    pub(crate) fn for_batch(
+        source: &dyn WindowSource,
+        probabilities: usize,
+        pairs: usize,
+        tiles: usize,
+        available: usize,
+    ) -> Result<(Self, usize)> {
+        let mut share = Self::new(source, probabilities, pairs);
+        let bytes = available.min(STATE_BYTES);
+        // The former and new lookup tables can coexist while the new Arc
+        // is made. Each tile has an extent, read flag, and at most one
+        // constant mass. Also allow for ranges, gaps and candidate ranks.
+        let tables = 3 * (size_of::<u16>() << 16);
+        let metadata = tiles
+            .saturating_mul(192)
+            .saturating_add(tables + (probabilities + 1) * 8192);
+        let each = (bytes / pairs).saturating_sub(metadata);
+        // Count and collect are separate passes. In a count pass each end
+        // of a target interval can have a histogram. Distinct holds up to
+        // twice its limit. Allow for turning these entries into samples too.
+        let per_key = 2 * (size_of::<(u64, u64)>() + 3 * size_of::<crate::reducers::Sample>());
+        let least = 4 * (probabilities + 1);
+        let histograms = 2 * probabilities.max(1) * size_of::<u64>();
+        let bits = (8..=LIMITS.bucket_bits)
+            .rev()
+            .find(|&bits| (histograms << bits) + least.next_power_of_two() * per_key <= each)
+            .ok_or_else(|| anyhow::anyhow!("batch quantile working budget exceeded"))?;
+        let distinct = (each - (histograms << bits)) / per_key;
+        // A power of two also bounds the capacity of the growing Vec.
+        share.distinct = 1 << share.distinct.min(distinct).ilog2();
+        share.bucket_bits = bits;
+        // Whole grows in parts, which may have spare capacity. Its final
+        // selection may require one contiguous copy while the parts are live.
+        share.values = share.values.min(each / (3 * size_of::<f64>()));
+        Ok((share, bytes))
+    }
+
     fn limits(self) -> Limits {
-        // They are needed twice for a moment, when those of all threads are put together.
-        let values = STATE_BYTES / self.bands / (2 * std::mem::size_of::<f64>());
         Limits {
             distinct: self.distinct,
-            values: values.max(LIMITS.values),
-            ..LIMITS
+            values: self.values,
+            bucket_bits: self.bucket_bits,
         }
     }
 }

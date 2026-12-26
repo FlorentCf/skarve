@@ -218,6 +218,71 @@ struct Geometry {
     tiles: BTreeMap<(usize, usize), Tile>,
     bytes: usize,
 }
+
+const DIRECT_QUANTILE_CELLS: usize = 262_144;
+
+impl Geometry {
+    /// State kept until the results of *all* bands and zones can be returned.
+    /// Boundary samples have to survive every pass, including the final sort.
+    /// Small zones sharing the reads collect their values on the first pass.
+    fn quantile_plan(
+        &self,
+        source: &dyn WindowSource,
+        bands: usize,
+        probabilities: usize,
+        available: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(crate::quantile_select::Share, usize)> {
+        use crate::quantile_select::{BatchQuantileTile, Share};
+        use crate::reducers::{DEFAULT_QUANTILE_SAMPLES, Sample};
+        let mut large = 0usize;
+        let mut samples = 0usize;
+        for zone in &self.zones {
+            if zone.intersecting > DIRECT_QUANTILE_CELLS {
+                large += 1;
+            } else {
+                samples = samples.saturating_add(zone.intersecting);
+            }
+        }
+        // The tile list borrows the spans and cells, but owns its references.
+        let mut index = self
+            .tiles
+            .len()
+            .saturating_mul(2 * size_of::<BatchQuantileTile>());
+        for tile in self.tiles.values() {
+            check_cancel(cancel)?;
+            index = index.saturating_add(
+                tile.selections
+                    .len()
+                    .saturating_mul(2 * size_of::<(usize, &[Span], &[Cell])>()),
+            );
+            for entry in &tile.selections {
+                if self.zones[entry.zone].intersecting > DIRECT_QUANTILE_CELLS {
+                    samples = samples.saturating_add(entry.cells.len());
+                }
+            }
+        }
+        // Growing sample and fixed-mass vectors, plus sort scratch. The
+        // ordinary accumulator reservation already covers some of this.
+        let reserved = self
+            .zones
+            .len()
+            .saturating_mul(DEFAULT_QUANTILE_SAMPLES * size_of::<Sample>());
+        let extra = samples
+            .saturating_mul(4 * size_of::<Sample>())
+            .saturating_sub(reserved)
+            .saturating_mul(bands)
+            .saturating_add(index);
+        let (share, state) = Share::for_batch(
+            source,
+            probabilities,
+            large * bands,
+            self.tiles.len(),
+            available.saturating_sub(extra),
+        )?;
+        Ok((share, extra + state))
+    }
+}
 #[derive(Default, Serialize)]
 pub struct Metrics {
     pub geometry_compilations: usize,
@@ -1322,8 +1387,6 @@ impl Job {
             tracked <= self.spec.budget.working_bytes,
             "batch accumulator/geometry/output working budget exceeded"
         );
-        self.metrics.accumulator_reserved_bytes = acc_bytes;
-        self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked);
         let select_batch_quantiles = options.quantile_max_samples.is_none()
             && options.needs_unweighted_quantiles()
             && !options.wants_new("weighted_median")
@@ -1337,7 +1400,25 @@ impl Job {
                     "Float32" | "Float64" | "UInt32" | "Int32"
                 )
             })
-            && geometry.zones.iter().any(|z| z.intersecting > 262_144);
+            && geometry
+                .zones
+                .iter()
+                .any(|z| z.intersecting > DIRECT_QUANTILE_CELLS);
+        let (selection, extra) = if select_batch_quantiles {
+            let probabilities = options.target_unweighted_probabilities();
+            let (share, extra) = geometry.quantile_plan(
+                source,
+                output_bands.len(),
+                probabilities.len(),
+                self.spec.budget.working_bytes - tracked,
+                cancel,
+            )?;
+            (Some((probabilities, share)), extra)
+        } else {
+            (None, 0)
+        };
+        self.metrics.accumulator_reserved_bytes = acc_bytes + extra;
+        self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked + extra);
         let exec_options = if select_batch_quantiles {
             options.without_unweighted_quantiles()
         } else {
@@ -2144,20 +2225,19 @@ impl Job {
                 }
             }
         }
-        if select_batch_quantiles {
-            use crate::quantile_select::{BatchQuantileTile, Selection, Share, run_batch};
+        if let Some((probabilities, share)) = selection {
+            use crate::quantile_select::{BatchQuantileTile, Selection, run_batch};
             let q_start = Instant::now();
-            let probabilities = options.target_unweighted_probabilities();
             let large_zones: Vec<usize> = geometry
                 .zones
                 .iter()
                 .enumerate()
-                .filter_map(|(zi, z)| (z.intersecting > 262_144).then_some(zi))
+                .filter_map(|(zi, z)| (z.intersecting > DIRECT_QUANTILE_CELLS).then_some(zi))
                 .collect();
             let is_large: Vec<bool> = geometry
                 .zones
                 .iter()
-                .map(|z| z.intersecting > 262_144)
+                .map(|z| z.intersecting > DIRECT_QUANTILE_CELLS)
                 .collect();
             // Ensure every small zone (even outside/empty ones) has its quantile reducer ready.
             for (zi, &large) in is_large.iter().enumerate() {
@@ -2168,11 +2248,6 @@ impl Job {
                 }
             }
             let phys_grid = source.native_tile_grid();
-            let share = Share::new(
-                source,
-                probabilities.len(),
-                large_zones.len().saturating_mul(output_bands.len()).max(1),
-            );
             let max_selections = share.bands.max(1);
             let bands_per_chunk = output_bands.len().min(max_selections).max(1);
             let zones_per_chunk = (max_selections / bands_per_chunk).max(1);

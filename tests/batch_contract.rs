@@ -621,3 +621,59 @@ fn every_quantile_pass_uses_the_same_slice_io_budget() {
         assert_eq!(job.checkpoint().next_row, 0);
     }
 }
+
+#[test]
+fn narrow_quantiles_trade_passes_for_memory_across_zones() {
+    // Every value falls in one first-pass bucket. Keeping that entire bucket would
+    // take 8 MiB per zone just for the values, before any scratch or geometry.
+    let edge = 1024;
+    let n = edge * edge;
+    let mut source = Source::new(0, None);
+    source.meta.grid.width = edge;
+    source.meta.grid.height = edge;
+    source.meta.grid.transform[3] = edge as f64;
+    source.meta.bands.truncate(1);
+    source.values = vec![(0..n).map(|i| 1024. + i as f64 / n as f64).collect()];
+    source.masks = vec![vec![true; n]];
+    let cancel = AtomicBool::new(false);
+    let measure = |working_bytes| {
+        let mut request = spec(
+            "tile",
+            "compact",
+            json!({"bands":[0],"statistics":["median"]}),
+        );
+        request.slices.truncate(1);
+        request.zones.truncate(2);
+        for zone in &mut request.zones {
+            zone.geometry = json!({"type": "Polygon", "coordinates": [
+                rectangle([0., 0., edge as f64, edge as f64])
+            ]});
+        }
+        request.tile_edge = 256;
+        request.budget.working_bytes = working_bytes;
+        request.budget.geometry_bytes = 1 << 20;
+        request.budget.tile_bytes = 1 << 20;
+        request.budget.output_bytes = 1 << 18;
+        let mut job = Job::new(request, None, 32_768, 1024 << 20).unwrap();
+        source.reads.store(0, Ordering::SeqCst);
+        let page = job.next(2, |_| Ok(Box::new(BorrowedSource(&source))), &cancel);
+        (job, page, source.reads.load(Ordering::SeqCst))
+    };
+    let (roomy, page, reads) = measure(512 << 20);
+    let (tight, smaller, more_reads) = measure(8 << 20);
+    for result in [page.unwrap(), smaller.unwrap()] {
+        let rows = result["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["bands"][0]["median"], source.values[0][n / 2 - 1]);
+        }
+    }
+    assert!(
+        more_reads > reads,
+        "narrow the bucket instead of storing it"
+    );
+    assert_eq!(more_reads, tight.metrics.windows_read);
+    assert!(tight.metrics.peak_tracked_bytes <= 8 << 20);
+    assert!(roomy.metrics.accumulator_reserved_bytes >= 2 * n * 8);
+    assert!(roomy.metrics.accumulator_reserved_bytes > tight.metrics.accumulator_reserved_bytes);
+}
