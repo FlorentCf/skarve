@@ -97,6 +97,41 @@ impl Default for Budget {
         }
     }
 }
+
+/// What a slice can still read, including any later passes for exact quantiles.
+/// A native reduction tries a copy, committing it only if the reader handles the group.
+#[derive(Clone, Copy)]
+pub(crate) struct SliceIo {
+    windows: usize,
+    bytes: u64,
+    pub(crate) tile_bytes: usize,
+}
+
+impl SliceIo {
+    fn new(budget: &Budget) -> Self {
+        Self {
+            windows: budget.max_windows,
+            bytes: budget.decoded_bytes,
+            tile_bytes: budget.tile_bytes,
+        }
+    }
+
+    pub(crate) fn reserve(&mut self, width: usize, height: usize, bands: usize) -> Result<u64> {
+        let bytes = (width as u64)
+            .checked_mul(height as u64)
+            .and_then(|n| n.checked_mul(bands as u64))
+            .and_then(|n| n.checked_mul(8))
+            .context("decoded byte count overflow")?;
+        ensure!(
+            self.windows > 0 && bytes <= self.bytes,
+            "batch slice IO budget exceeded"
+        );
+        self.windows -= 1;
+        self.bytes -= bytes;
+        Ok(bytes)
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobSpec {
@@ -1319,8 +1354,7 @@ impl Job {
         let mut accumulators: Vec<Vec<Acc>> = (0..self.spec.zones.len())
             .map(|_| output_bands.iter().map(|_| Acc::new(&recipe)).collect())
             .collect();
-        let mut slice_windows = 0usize;
-        let mut slice_decoded = 0u64;
+        let mut io = SliceIo::new(&self.spec.budget);
         let mut contributions = 0usize;
         let eligible = exec_options.summaries_eligible()
             && self.spec.expression.is_none()
@@ -1485,29 +1519,15 @@ impl Job {
                             group_end -= 1;
                         }
                         let output_group = &output_bands[group_start..group_end];
-                        let mut trial_windows = slice_windows;
-                        let mut trial_decoded = slice_decoded;
+                        let mut trial_io = io;
                         let mut trial_contrib = contributions;
-                        let mut group_decoded_bytes = 0u64;
                         for tile in &native_tiles {
                             ensure!(
                                 source.read_buffer_bound(tile.width, tile.height, output_group)?
                                     <= self.spec.budget.tile_bytes,
                                 "batch tile allocation budget exceeded"
                             );
-                            trial_windows += 1;
-                            let wbytes = (tile.width * tile.height * output_group.len() * 8) as u64;
-                            group_decoded_bytes = group_decoded_bytes
-                                .checked_add(wbytes)
-                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                            trial_decoded = trial_decoded
-                                .checked_add(wbytes)
-                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                            ensure!(
-                                trial_windows <= self.spec.budget.max_windows
-                                    && trial_decoded <= self.spec.budget.decoded_bytes,
-                                "batch slice IO budget exceeded"
-                            );
+                            trial_io.reserve(tile.width, tile.height, output_group.len())?;
                             for sel in &tile.selections {
                                 let cells =
                                     sel.spans.iter().map(|s| s.end - s.start).sum::<usize>()
@@ -1530,12 +1550,11 @@ impl Job {
                             &mut accumulators,
                             cancel,
                         )? {
-                            slice_windows = trial_windows;
-                            slice_decoded = trial_decoded;
+                            self.metrics.decoded_value_bytes += io.bytes - trial_io.bytes;
+                            io = trial_io;
                             contributions = trial_contrib;
                             self.metrics.band_group_reads += native_tiles.len();
                             self.metrics.windows_read += native_tiles.len();
-                            self.metrics.decoded_value_bytes += group_decoded_bytes;
                             self.metrics.raster_io_calls += res.raster_io_calls;
                             self.metrics.read_decode_ms += res.read_decode_ms;
                             self.metrics.io_ms += res.read_decode_ms;
@@ -1748,16 +1767,8 @@ impl Job {
                             <= self.spec.budget.tile_bytes,
                         "batch tile allocation budget exceeded"
                     );
-                    slice_windows += 1;
+                    let decoded = io.reserve(width, height, read_bands.len())?;
                     self.metrics.band_group_reads += 1;
-                    slice_decoded = slice_decoded
-                        .checked_add((width * height * read_bands.len() * 8) as u64)
-                        .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                    ensure!(
-                        slice_windows <= self.spec.budget.max_windows
-                            && slice_decoded <= self.spec.budget.decoded_bytes,
-                        "batch slice IO budget exceeded"
-                    );
                     let start = Instant::now();
                     let cache_started = Instant::now();
                     let cache_key = crate::tile_cache::window_key(
@@ -1797,8 +1808,7 @@ impl Job {
                         self.metrics.normalization_ms += read_metrics.normalization_ms;
                         self.metrics.raster_io_calls += read_metrics.raster_io_calls;
                         self.metrics.windows_read += 1;
-                        self.metrics.decoded_value_bytes +=
-                            (width * height * read_bands.len() * 8) as u64;
+                        self.metrics.decoded_value_bytes += decoded;
                         let raster = Arc::new(raster);
                         let cache_started = Instant::now();
                         cache.insert(cache_key, Arc::clone(&raster));
@@ -2227,7 +2237,7 @@ impl Job {
                         band_chunk,
                         zone_chunk.len(),
                         &mut selections,
-                        self.spec.budget.tile_bytes,
+                        &mut io,
                         cancel,
                         |zone_idx, bi, values, frac| {
                             let reducers = accumulators[zone_idx][band_base + bi]
@@ -2239,6 +2249,9 @@ impl Job {
                             values.try_for_each(|&v| reducers.push_quantile_sample(v, frac, None))
                         },
                     )?;
+                    self.metrics.band_group_reads += reads.tiles;
+                    self.metrics.windows_read += reads.tiles;
+                    self.metrics.decoded_value_bytes += reads.pixels * 8;
                     self.metrics.raster_io_calls += reads.metrics.raster_io_calls;
                     self.metrics.read_decode_ms += reads.metrics.read_decode_ms;
                     self.metrics.io_ms += reads.metrics.read_decode_ms;

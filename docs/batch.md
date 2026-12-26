@@ -39,6 +39,13 @@ application budgets for it. Persist a supplied checkpoint only after consuming
 its rows durably. Close Python's iterator with `pages.close()` on early exit;
 Node's `break` performs generator cleanup.
 
+For each native slice, `budget.max_windows` limits the number of window reads
+and `budget.decoded_bytes` limits their total size at eight bytes per pixel
+per band. A shared read counts once for all its zones. Exact medians and
+percentiles can read some windows again as they narrow the range of possible
+values. Each pass counts toward both limits. If the next read would exceed
+either limit, the job stops before that read and returns no rows for the slice.
+
 Backend selection/policy/envelope fields belong at the top of the job. Optional
 exactextract uses natural upstream feature/raster sequential execution over the
 accepted source interpretation and the same row identity contract. It supports
