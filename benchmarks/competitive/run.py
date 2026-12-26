@@ -20,6 +20,7 @@ from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_repl
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
+R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn")
 
 
 def sha(path):
@@ -64,7 +65,7 @@ def runtime(args, cfg):
                    CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.skv", CPL_VSIL_CURL_CHUNK_SIZE="32768")
     payload = json.dumps(cfg, separators=(",", ":"))
     engine = cfg["engine"]
-    if engine in ("terra", "exactextractr"):
+    if engine in R_ENGINES:
         root = args.r
         command = [str(root/"bin/Rscript"), "--vanilla", str(ROOT/"worker.R"), payload]
     elif engine.startswith(("gdal-", "exact-")):
@@ -79,6 +80,16 @@ def runtime(args, cfg):
     if root:
         env.update(PROJ_DATA=str(root/"share/proj"), GDAL_DATA=str(root/"share/gdal"),
                    LD_LIBRARY_PATH=str(root/"lib"), PATH=f"{root}/bin:{env['PATH']}")
+    if engine.startswith("terra-latest"):
+        if not args.r_extra or not (args.r_extra/"terra"/"DESCRIPTION").is_file():
+            raise RuntimeError("Missing isolated terra installation")
+        env["R_LIBS_USER"] = str(args.r_extra)
+        if args.tbb:
+            env["LD_LIBRARY_PATH"] += ":" + str(args.tbb/"lib")
+    if engine == "controlledburn":
+        if not args.burn or not (args.burn/"controlledburn"/"DESCRIPTION").is_file():
+            raise RuntimeError("Missing controlledburn installation")
+        env["R_LIBS_USER"] = str(args.burn)
     return command, env
 
 
@@ -251,6 +262,9 @@ def main():
     parser.add_argument("--cache-mib", type=int, default=128)
     parser.add_argument("--memory-mib", type=int, help="Terminate over-budget workers on Linux")
     parser.add_argument("--rtt-ms", type=int, choices=REG["secondary"]["cases"]["loopback_ms"])
+    parser.add_argument("--r-extra", type=lambda p:Path(p).resolve(), help="Directory containing current CRAN terra")
+    parser.add_argument("--tbb", type=lambda p:Path(p).resolve(), help="Prefix for the optional oneTBB build")
+    parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
     for key in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
@@ -259,7 +273,7 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL):
+    if set(args.engines) - set(ALL) - set(R_ENGINES):
         parser.error("Unknown engine")
     if args.boundary not in ("warm-files","prepared","persistent","cold","default","http","http-tuned",
                              "constrained","resident"):
@@ -306,6 +320,15 @@ def main():
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if any(engine.startswith("terra-latest") for engine in args.engines):
+        if not args.r_extra:
+            parser.error("Specify the isolated CRAN library")
+        meta["terra_current_sha256"] = sha(args.r_extra/"terra/libs/terra.so")
+    if "controlledburn" in args.engines:
+        if not args.burn:
+            parser.error("Specify the isolated controlledburn library")
+        meta["controlledburn_sha256"] = sha(args.burn/"controlledburn/libs/controlledburn.so")
+        meta["scripts"]["burn.R"] = sha(ROOT/"burn.R")
     with (args.output/"host.json").open("x") as info:
         print(json.dumps(meta, indent=2), file=info)
     with (args.output/"trials.jsonl").open("x") as results:

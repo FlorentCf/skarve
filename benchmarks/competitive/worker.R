@@ -5,27 +5,51 @@ suppressPackageStartupMessages({
     library(terra)
 })
 cfg <- fromJSON(commandArgs(trailingOnly = TRUE)[1])
+if (startsWith(cfg$engine, "terra-latest") && as.character(packageVersion("terra")) != "1.9.67") {
+    stop("Expected isolated terra 1.9-67")
+}
 if (cfg$engine == "exactextractr") suppressPackageStartupMessages({
     library(exactextractr)
     library(sf)
+})
+if (cfg$engine == "controlledburn") suppressPackageStartupMessages({
+    library(controlledburn)
+    library(sf)
+    script <- sub("^--file=", "", grep("^--file=", commandArgs(), value=TRUE))
+    source(file.path(dirname(script), "burn.R"))
 })
 terraOptions(progress = 0)
 fields <- cfg$fields
 nb <- cfg$bands
 segment <- cfg$boundary == "persistent"
+planar <- endsWith(cfg$engine, "-grid")
 read_zones <- function() {
-    if (cfg$engine == "terra") vect(cfg$zones) else st_read(cfg$zones, quiet = TRUE)
+    if (cfg$engine %in% c("exactextractr","controlledburn")) return(st_read(cfg$zones, quiet = TRUE))
+    v <- vect(cfg$zones)
+    # Already co-registered. A missing CRS selects planar weights without
+    # moving a vertex, changing the numerical grid or resampling the raster.
+    if (planar) crs(v) <- ""
+    v
+}
+read_image <- function() {
+    image <- rast(cfg$raster)
+    if (planar) crs(image) <- ""
+    names(image) <- paste0("band_", seq_len(nb))
+    image
 }
 prepare <- cfg$boundary %in% c("prepared","resident") || segment
 if (prepare) saved <- read_zones()
 if (startsWith(cfg$raster, "http://127.0.0.1:")) cfg$raster <- paste0("/vsicurl/", cfg$raster)
 if (cfg$boundary == "resident") {
-    session <- rast(cfg$raster)
-    names(session) <- paste0("band_", seq_len(nb))
+    session <- read_image()
 }
 
 compute <- function(image, v) {
     ids <- as.character(v$zone_id)
+    if (cfg$engine == "controlledburn") {
+        if (nb != 1L || !identical(fields,"sum")) stop("unsupported in sparse sum adapter")
+        return(list(ids=as.list(ids),columns=list(as.list(burn_sums(v,image)))))
+    }
     if (cfg$engine == "exactextractr") {
         # Use the built-in C++ summaries. Returning individual pixels to an
         # R closure is unnecessary and can be very expensive.
@@ -76,8 +100,7 @@ compute <- function(image, v) {
 
 run <- function() {
     if (cfg$boundary == "resident") return(compute(session, saved))
-    image <- rast(cfg$raster)
-    names(image) <- paste0("band_", seq_len(nb))
+    image <- read_image()
     v <- if (prepare) saved else read_zones()
     if (!segment) return(compute(image, v))
     ids <- values <- times <- list()

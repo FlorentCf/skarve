@@ -94,10 +94,22 @@ def access_issue(meta, row):
     return None
 
 
+def definition(name, engine):
+    """Source and adversarial checks take precedence over a coincidental numeric match."""
+    spec = CASES[name]
+    crs = MANIFEST["rasters"][spec["raster"]]["crs"]
+    if engine == "terra" or (engine == "terra-latest" and crs == "EPSG:4326"):
+        return "Ellipsoidal cell fraction"
+    if spec["stats"] == "median" and engine in ("exact-feature","exact-raster","exactextractr","terrio"):
+        return "Interpolated weighted median"
+    return "Planar fractional"
+
+
 def summarize(series, meta, name, cpus, engine, trials):
     """A missing warm-up, last round or whole worker must never disappear."""
     n = meta["pairs"]
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
+                    semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
                     index=engine == "skarve-skv", raster=CASES[name]["raster"])
@@ -145,6 +157,11 @@ def summarize(series, meta, name, cpus, engine, trials):
         status = "unsupported"
     summary = dict(**identity, status=status, reason=reason, recorded=len(trials), completed=len(valid),
                    failed=n-len(valid), counts=dict(counts), eligible=not problems)
+    if identity["semantics"] != "Planar fractional":
+        summary.update(eligible=False)
+        if status in ("ok","invalid"):
+            summary["status"] = "different definition"
+            summary["reason"] = identity["semantics"] + (" · "+reason if reason else "")
     if not valid:
         return summary, {}
     times = {i:r["time_ms"] for i, r in valid.items()}

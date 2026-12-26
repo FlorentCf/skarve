@@ -3,7 +3,7 @@ from copy import deepcopy
 from fractions import Fraction
 import unittest
 
-from evidence import contrast, expected_order, summarize, validate
+from evidence import contrast, definition, expected_order, summarize, validate
 from definitions import rank_points
 from inference import HIGH, LOW, bounds, crossover, decision, first_cheaper, index, paired, triggered
 
@@ -97,6 +97,21 @@ class RawRecords(unittest.TestCase):
         self.assertEqual(summary["completed"],21)
         self.assertEqual(summary["throughput"],200)
         self.assertEqual(list(times),list(range(1,22)))
+
+    def test_definitions_even_when_values_match(self):
+        self.assertEqual(definition("landsat","terra"),"Ellipsoidal cell fraction")
+        self.assertEqual(definition("landsat","terra-latest"),"Planar fractional")
+        self.assertEqual(definition("three","terra-latest"),"Ellipsoidal cell fraction")
+        for key in ["terra-grid","terra-latest-grid","exact-feature","terrio","cogzilla"]:
+            self.assertEqual(definition("three",key),"Planar fractional")
+        for key in ["exact-feature","exact-raster","terrio","exactextractr"]:
+            self.assertEqual(definition("ranks",key),"Interpolated weighted median")
+        trial = dict(self.meta, engines=["terra","other"])
+        cell,times = summarize("test",trial,"three",4,"terra",self.samples)
+        self.assertFalse(cell["eligible"])
+        self.assertEqual(cell["status"],"different definition")
+        self.assertEqual(cell["completed"],21)
+        self.assertFalse(times)
 
     def test_bad_evidence_does_not_get_a_verdict(self):
         cases = [self.samples[1:], self.samples[:-1], self.samples+[self.samples[0]], []]
