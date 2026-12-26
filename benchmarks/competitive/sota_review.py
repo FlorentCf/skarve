@@ -59,7 +59,11 @@ def line_for(name, group, checks, warm, ncpu):
     cpu = ncpu if name.endswith("-mt") else 1
     issue = complete(group,checks)
     if any((row.get("gate") or {}).get("accepted") is not True for row in warm):
-        issue = "warm-up failed"
+        row = next(r for r in warm if (r.get("gate") or {}).get("accepted") is not True)
+        gate = row.get("gate") or {}
+        sample = (gate.get("sample") or [""])[0]
+        detail = row.get("error") or gate.get("reason") or "invalid"
+        issue = f"warm-up failed · {detail} {sample}"
     if issue is None and any(not r.get("answer_sha256") for r in group):
         issue = "missing answer digest"
     if issue is None and group[0]["transport"]=="metered_http" and any(

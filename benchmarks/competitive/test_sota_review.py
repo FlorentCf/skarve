@@ -36,6 +36,10 @@ class Review(unittest.TestCase):
             self.assertIn("ellipsoidal" if k=="terra-exact" else " | ok | 14 | ",row)
             init[q][0]["gate"]["accepted"]=False
             self.assertIn("warm-up failed",line_for(k,measurements[q],self.checks,init[q],4))
+            init[q][0]["gate"].update(reason="mismatch",sample=[{"sum":17}])
+            self.assertIn("mismatch {'sum': 17}",line_for(k,measurements[q],self.checks,init[q],4))
+            init[q][0]["error"]="Timed out after 300s"
+            self.assertIn("Timed out after 300s",line_for(k,measurements[q],self.checks,init[q],4))
 
     def test_unreliable_trial(self):
         for altered in [self.rows[:-1],self.rows+self.rows[:1]]:
