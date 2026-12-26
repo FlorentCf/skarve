@@ -29,6 +29,7 @@ SAGA = ("saga-grid","saga-original")
 COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
 CARVE = ("skarve-carve","skarve-carve-skv","skarve-rsi")
 PLANAR = ("geos-grid","duck-spatial")
+PREFIX = ("prefix-direct","prefix-map")
 
 
 def sha(path):
@@ -68,6 +69,8 @@ def config(args, engine, name, cpus, boundary):
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
     elif engine == "numpy-integral":
         path = args.integral / str(cpus) / f"night-{REG['secondary']['compile_reps']}.npy"
+    elif engine == "prefix-map":
+        path = args.row_prefix/str(cpus)/f"{path.stem}-{REG['secondary']['compile_reps']}.npy"
     extra = {}
     if engine=="skarve-rsi":
         extra["rsi"] = str(args.rsi/str(cpus)/(job["raster"]+".rsi"))
@@ -327,7 +330,7 @@ def main():
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
-                "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial"):
+                "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial","row-prefix"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -338,8 +341,13 @@ def main():
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
-                                *CARVE, *PLANAR, "sabre", "geotrellis-fractional")):
+                                *CARVE, *PLANAR, *PREFIX, "sabre", "geotrellis-fractional")):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(PREFIX):
+        if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","drive","hex","admin","boxes"}:
+            parser.error("Row integration requires the single-band warm-files sum subset")
+        if "prefix-map" in args.engines and not args.row_prefix:
+            parser.error("Specify --row-prefix for prefix-map")
     for engine in set(args.engines).intersection(PLANAR):
         if (not getattr(args,engine.replace("-","_")) or args.boundary!="warm-files" or
                 any(fields(name)!=["sum"] for name in args.cases)):
@@ -381,6 +389,8 @@ def main():
     if set(args.engines).intersection(RECTANGLES):
         if args.cases != ["boxes"] or args.boundary != "warm-files":
             parser.error("NumPy rectangle methods require warm-files boxes")
+        if "numpy-integral" in args.engines and "prefix-map" in args.engines:
+            parser.error("Use separate build ledgers for the two cumulative sum designs")
         if "numpy-integral" in args.engines and not args.integral:
             parser.error("Specify --integral for numpy-integral")
     if args.boundary not in ("warm-files","prepared","persistent","cold","default","http","http-tuned",
@@ -472,6 +482,17 @@ def main():
         meta["coverage_sha256"] = sha(args.coverage_trials/"coverage_trials.so")
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
+    if set(args.engines).intersection(PREFIX):
+        for key in ("boundary_sum.py","sparse_trials.py","rectangles.py"):
+            meta["scripts"][key] = sha(ROOT/key)
+    if "prefix-map" in args.engines:
+        meta["prefixes"] = {}
+        for n in args.cpus:
+            for name in args.cases:
+                label = f"{n}/{CASES[name]['raster']}"
+                if label not in meta["prefixes"]:
+                    path = Path(config(args,"prefix-map",name,n,args.boundary)["raster"])
+                    meta["prefixes"][label] = dict(sha256=sha(path),meta_sha256=sha(path.with_suffix(".json")))
     if "numpy-integral" in args.engines:
         meta["integrals"] = {}
         for n in args.cpus:

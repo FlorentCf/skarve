@@ -120,7 +120,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                     semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral",*CACHED)
+                    index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
                     or engine.startswith("postgis-"),
                     raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
@@ -259,17 +259,24 @@ def integral_builds(folder, meta):
     for key in ("holdout", "cpu_ids"):
         must(meta[key] == info[key], f"Different {key} for the integral image")
     must(meta["scripts"]["rectangles.py"] == info["program"], "Different integral image code")
+    rowwise = "prefix-map" in meta.get("engines",[])
+    must(info.get("mode","build")==("rows" if rowwise else "build"),"Wrong cumulative sum construction")
+    if rowwise:
+        must(meta["scripts"]["boundary_sum.py"]==info["prefix_program"], "Row-prefix code changed")
+    grids = sorted({CASES[c]["raster"] for c in meta["cases"]}) if rowwise else ["night.tif"]
     records = list(rows(folder/"builds.jsonl"))
     result = {}
     for n in meta["cpus"]:
-        batch = sorted([r for r in records if r["cpus"] == n], key=lambda r:r["rep"])
-        must([r["rep"] for r in batch] == list(range(1, REG["secondary"]["compile_reps"]+1))
-             and all(r["status"] == "ok" and r["raster"] == "night.tif" for r in batch), "Missing build")
-        last = batch[-1]
-        for key in ("sha256","meta_sha256"):
-            must(last[key] == meta["integrals"][str(n)][key], f"Integral image mismatch {key}")
-        result[n,"night.tif"] = dict(costs=[r["ms"] for r in batch], bytes=last["bytes"],
-                                     original=MANIFEST["rasters"]["night.tif"]["bytes"])
+        for grid in grids:
+            batch = sorted([r for r in records if r["cpus"]==n and r["raster"]==grid], key=lambda r:r["rep"])
+            must([r["rep"] for r in batch] == list(range(1, REG["secondary"]["compile_reps"]+1))
+                 and all(r["status"]=="ok" for r in batch), "Missing build")
+            last = batch[-1]
+            files = meta["prefixes"][f"{n}/{grid}"] if rowwise else meta["integrals"][str(n)]
+            for key in ("sha256","meta_sha256"):
+                must(last[key]==files[key], f"Integral image mismatch {key}")
+            result[n,grid] = dict(costs=[r["ms"] for r in batch], bytes=last["bytes"],
+                                  original=MANIFEST["rasters"][grid]["bytes"])
     return result
 
 
@@ -320,6 +327,8 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
             cost_scope = "source-bound summaries, original raster required, open and registration per call"
         if key == "numpy-integral":
             others.append("numpy-direct")
+        if key == "prefix-map":
+            others.append("prefix-direct")
         if key in CACHED:
             others.append(BURN_FRESH if key == BURN_INDEX else key.split("-")[0])
             storage = ("RAM, no disk file" if key.endswith("-ram") else
@@ -340,7 +349,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
         from discrete import analyze_discrete
         return analyze_discrete(folder,meta)
     validate(meta)
-    builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
+    integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
+    builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}
     if "skarve-carve-skv" in meta["engines"]:
         builds["skarve-carve-skv"] = builds["skarve-skv"]
     if rsi:

@@ -1,4 +1,4 @@
-"""A specialist for arbitrary axis-aligned rectangular SUMs on a fixed, north-up raster."""
+"""Build a summed-area table for rectangles, or row prefixes for the polygon integral."""
 from __future__ import annotations
 
 import argparse
@@ -63,11 +63,11 @@ def polygons(path):
     return meta["crs"],values[0].tolist(),bounds
 
 
-def read(path):
+def read(path,transform=prefix):
     with rasterio.open(path) as src:
         if src.count != 1:
             raise ValueError("Single-band sum only")
-        return src.crs.to_string(),src.transform,prefix(src.read(1,masked=True))
+        return src.crs.to_string(),src.transform,transform(src.read(1,masked=True))
 
 
 def load_table(path):
@@ -91,11 +91,11 @@ def numpy_api(cfg):
     return run
 
 
-def build(src,dst):
+def build(src,dst,transform=prefix):
     meta = dst.with_suffix(".json")
     before = counters()
     cpu,start = time.process_time_ns(), time.perf_counter_ns()
-    crs,affine,table = read(src)
+    crs,affine,table = read(src,transform)
     np.save(dst,table,allow_pickle=False)
     meta.write_text(json.dumps(dict(crs=crs,affine=list(affine)[:6]))+"\n")
     elapsed = (time.perf_counter_ns()-start)*1e-6
@@ -113,16 +113,20 @@ def build(src,dst):
 
 
 def prepare(args):
-    record = MANIFEST["rasters"]["night.tif"]
-    source = args.work/record["path"]
-    if sha(source)!=record["sha256"]:
-        raise ValueError("Unexpected grid")
+    grids = ["pop.tif","rwanda_pop.tif","night.tif"] if args.row_prefix else ["night.tif"]
+    mode = "rows" if args.row_prefix else "build"
+    for name in grids:
+        record = MANIFEST["rasters"][name]
+        if sha(args.work/record["path"])!=record["sha256"]:
+            raise ValueError("Unexpected grid")
     args.out.mkdir(exist_ok=True,parents=True)
     ids = sorted(os.sched_getaffinity(0))
     with (args.out/"host.json").open("x") as info:
         print(json.dumps(dict(holdout=sha(ROOT/"holdout.json"),cpu_ids=ids,cpus=args.cpus,
                               started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                              numpy=np.__version__,program=sha(__file__)),indent=2),file=info)
+                              numpy=np.__version__,program=sha(__file__),mode=mode,grids=grids,
+                              prefix_program=sha(ROOT/"boundary_sum.py") if args.row_prefix else None),
+                         indent=2),file=info)
     with (args.out/"builds.jsonl").open("x") as stream:
         for n in args.cpus:
             if n>len(ids) or n<1:
@@ -130,19 +134,27 @@ def prepare(args):
             os.sched_setaffinity(0,ids[:n])
             directory = args.index/str(n)
             directory.mkdir(exist_ok=True,parents=True)
-            for i in range(1,REG["secondary"]["compile_reps"]+1):
-                dest = directory/f"night-{i}.npy"
-                result = subprocess.run([sys.executable,__file__,"build",source,dest],
-                                        capture_output=True,text=True,check=True,timeout=180)
-                emit(stream,dict(cpus=n,rep=i,raster="night.tif",**json.loads(result.stdout)))
+            for name in grids:
+                source = args.work/MANIFEST["rasters"][name]["path"]
+                for i in range(1,REG["secondary"]["compile_reps"]+1):
+                    dest = directory/f"{source.stem}-{i}.npy"
+                    if dest.exists() or dest.with_suffix(".json").exists():
+                        raise FileExistsError(dest)
+                    result = subprocess.run([sys.executable,__file__,mode,source,dest],
+                                            capture_output=True,text=True,check=True,timeout=180)
+                    emit(stream,dict(cpus=n,rep=i,raster=name,**json.loads(result.stdout)))
 
 
 if __name__=="__main__":
     if sys.argv[1:2]==["build"]:
         build(Path(sys.argv[2]),Path(sys.argv[3]))
+    elif sys.argv[1:2]==["rows"]:
+        from boundary_sum import row_prefix
+        build(Path(sys.argv[2]),Path(sys.argv[3]),row_prefix)
     else:
         parser=argparse.ArgumentParser(description=__doc__)
         for key in ("work","out","index"):
             parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
         parser.add_argument("--cpus",type=int,nargs="+",default=[1,4])
+        parser.add_argument("--row-prefix", action="store_true")
         prepare(parser.parse_args())

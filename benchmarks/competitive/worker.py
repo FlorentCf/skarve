@@ -40,6 +40,8 @@ def kept_open(config):
         expected.add(str(operator.with_suffix(".json")))
         if operator.is_dir():
             expected.update(str(p) for p in operator.rglob("*") if p.is_file())
+    if config.get("engine") in ("prefix-map","numpy-integral"):
+        expected.add(str(Path(config["raster"]).resolve().with_suffix(".json")))
     count = 0
     for link in directory.iterdir():
         try:
@@ -309,6 +311,9 @@ def setup(config):
     if engine.startswith("numpy-"):
         from rectangles import numpy_api
         return numpy_api(config)
+    if engine in ("prefix-map","prefix-direct"):
+        from boundary_sum import api
+        return api(config)
     if engine.startswith("postgis-"):
         from postgis import database_api
         return database_api(config)

@@ -13,6 +13,25 @@ from rectangles import prefix, sums
 
 
 class Integrals(unittest.TestCase):
+    def test_row_tables_and_box_integrals_are_not_interchangeable(self):
+        meta = dict(holdout="a",cpu_ids=[0],cpus=[1],scripts={"rectangles.py":"b","boundary_sum.py":"p"},
+                    engines=["prefix-map"],cases=["boxes"],
+                    prefixes={"1/night.tif":dict(sha256="c",meta_sha256="d")})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            host = dict(holdout="a",cpu_ids=[0],program="b",mode="build",prefix_program="p")
+            (root/"host.json").write_text(json.dumps(host))
+            with self.assertRaisesRegex(ValueError, "cumulative sum"):
+                integral_builds(root,meta)
+            host["mode"] = "rows"
+            (root/"host.json").write_text(json.dumps(host))
+            (root/"builds.jsonl").write_text("".join(json.dumps(dict(cpus=1,rep=i,ms=i,bytes=41,
+                status="ok",raster="night.tif",sha256="c",meta_sha256="d"))+"\n" for i in [1,2,3]))
+            self.assertEqual(integral_builds(root,meta)[1,"night.tif"]["costs"],[1,2,3])
+            meta["prefixes"]["1/night.tif"]["meta_sha256"]="changed"
+            with self.assertRaisesRegex(ValueError,"meta_sha256"):
+                integral_builds(root,meta)
+
     def test_fractional_outside_mask_and_zero_mass(self):
         grid = np.ma.array([[4., 7., -3.], [1., 9., 5.]], mask=[[False, True, False], [False]*3])
         rects = np.array([[0, -1, 15, 20], [3, 5, 6, 8], [2, 1, 4, 8], [12, 8, 777, 888],
