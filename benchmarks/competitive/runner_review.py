@@ -5,6 +5,7 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import shutil
 
 from evidence import analyze, read_json, rows
 from run import sha
@@ -20,11 +21,29 @@ def value(x):
     return "—" if x is None else f"{x:.8g}"
 
 
+def install_spatial(folder):
+    """Keep normal signature verification and fail on an unexpected version."""
+    import duckdb
+    from discrete_sql import standard_install
+
+    if duckdb.__version__ != "2.0.1":
+        raise ValueError("Unexpected DuckDB version")
+    with duckdb.connect() as db:
+        receipt = standard_install(db, "spatial")
+        path, = db.execute("SELECT install_path FROM duckdb_extensions() WHERE extension_name='spatial'").fetchone()
+        dest = folder / "spatial.duckdb_extension"
+        shutil.copyfile(path, dest)
+        if sha(dest) != receipt["sha256"]:
+            raise ValueError("Spatial module changed")
+    (folder/"spatial.json").write_text(json.dumps(dict(duckdb=duckdb.__version__, **receipt))+"\n")
+
+
 def replication(folder):
     build = folder/"indexes"
     run = folder/"paired"
     meta = read_json(run/"host.json")
-    report = analyze(run,build)
+    prefixes = folder/"rows" if "prefix-map" in meta["engines"] else None
+    report = analyze(run, build, integral=prefixes)
     lines = [f"Engine {meta['commit']} • {meta['cpu_model']} • CPUs {meta['cpu_ids']}",
              f"Library SHA-256 {meta['library_sha256']}", f"Holdout SHA-256 {meta['holdout']}",
              f"Trials SHA-256 {sha(run/'trials.jsonl')}",
@@ -33,6 +52,17 @@ def replication(folder):
         lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row.get('ms'))} "
                      f"{row.get('bytes')} {row['status']}")
     notice("Replication host and build costs", "\n".join(lines))
+    if prefixes:
+        receipt = read_json(folder/"spatial.json")
+        if receipt["sha256"] != meta["duck_sha256"]["spatial.duckdb_extension"]:
+            raise ValueError("Installed module and study differ")
+        details = dict(spatial=receipt, grid=meta["grid_sha256"], coverage=meta["coverage_sha256"],
+                       prefixes=sha(prefixes/"builds.jsonl"))
+        lines = [json.dumps(details, separators=(",",":")), "Row prefix builds • CPUs • raster • ms • bytes"]
+        for row in rows(prefixes/"builds.jsonl"):
+            lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row.get('ms'))} "
+                         f"{row.get('bytes')} {row['status']}")
+        notice("Additional libraries and prefix costs", "\n".join(lines))
     times = defaultdict(dict)
     for r in rows(run/"trials.jsonl"):
         if r["rep"] and r.get("status") == "ok":
@@ -110,8 +140,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--expected-engine", help="When supplied review earlier SOTA artifacts")
+    parser.add_argument("--install-spatial", action="store_true")
     args = parser.parse_args()
-    if args.expected_engine:
+    if args.install_spatial:
+        install_spatial(args.folder)
+    elif args.expected_engine:
         files = sorted(args.folder.rglob("correctness.json"))
         if not files:
             raise FileNotFoundError("No accuracy record in the selected artifact")

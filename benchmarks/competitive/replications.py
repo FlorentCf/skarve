@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import json
 import re
 from statistics import median
 
@@ -14,6 +15,9 @@ from run import sha
 ENGINES = ("skarve", "skarve-skv", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster", "terrio")
 WORKLOADS = ("three", "thirty", "drive", "retail", "admin")
 REMAINING = ("hex", "boxes", "coast", "landsat")
+RECIPES = WORKLOADS + ("hex", "boxes")
+RECIPES_ENGINES = ENGINES + ("controlledburn-rs", "burnscars", "exactcover", "geos-grid",
+                             "duck-spatial", "prefix-direct", "prefix-map")
 BUDGETS = (4,1)
 
 
@@ -24,6 +28,10 @@ def parse_host(text, commit, workloads=WORKLOADS):
     must(re.fullmatch("Library SHA-256 [0-9a-f]{64}",library) and
          re.fullmatch("Trials SHA-256 [0-9a-f]{64}",trials), "Missing binary or raw data digest")
     must(header.startswith("Index build"),"Expected index builds")
+    return first, parse_builds(builds, workloads)
+
+
+def parse_builds(builds, workloads):
     stats = defaultdict(dict)
     for row in builds:
         rep, cpus, name, ms, size, state = row.split()
@@ -34,16 +42,28 @@ def parse_host(text, commit, workloads=WORKLOADS):
     expected = {(n,CASES[k]["raster"]) for n in BUDGETS for k in workloads}
     must(set(stats)==expected,"Unexpected or missing builds")
     must(all(set(schedule)=={"1","2","3"} for schedule in stats.values()), "Missing build")
-    return first, stats
+    return stats
 
 
-def cell(series, name, entry):
+def parse_recipes(text):
+    head, label, *rows = text.splitlines()
+    must(label.startswith("Row prefix builds"), "Expected row prefixes")
+    receipt = json.loads(head)
+    must(receipt["spatial"]["duckdb"] == "2.0.1" and receipt["spatial"]["version"]
+         and receipt["spatial"]["method"] == "INSTALL spatial", "Unexpected DuckDB installation")
+    for digest in (receipt["spatial"]["sha256"], receipt["grid"], receipt["coverage"], receipt["prefixes"]):
+        must(re.fullmatch(r"[a-f0-9]{64}", digest), "Missing recipe binary or build digest")
+    return parse_builds(rows, RECIPES)
+
+
+def cell(series, name, entry, engines=ENGINES):
     n = REG["secondary"]["repetitions"]
     cpu, engine, ms, *rest = entry.split(" | ")
     cpu = int(cpu)
-    must(cpu in BUDGETS and engine in ENGINES,"Unknown configuration")
+    must(cpu in BUDGETS and engine in engines,"Unknown configuration")
     info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",boundary="warm-files",
-                planned=n,index=engine=="skarve-skv",raster=CASES[name]["raster"],semantics="Planar fractional")
+                planned=n,index=engine in ("skarve-skv","prefix-map"),raster=CASES[name]["raster"],
+                semantics="Planar fractional")
     if ms=="excluded":
         done, planned = map(int,rest[0].split("/"))
         must(planned==n and 0<=done<=n,"Invalid replication count")
@@ -61,38 +81,48 @@ def cell(series, name, entry):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS):
-    must(workloads in (WORKLOADS, REMAINING),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES),"Unknown replication set")
+    engines = RECIPES_ENGINES if workloads == RECIPES else ENGINES
     series = f"gha-{run_id}-{job['id']}"
     must(job["conclusion"]=="success","Incomplete replication")
     notes = job["notices"]
     tables = {a["title"]:a["message"] for a in notes}
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
+    extra = "Additional libraries and prefix costs"
+    if workloads == RECIPES:
+        expected.add(extra)
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
     machine, builds = parse_host(tables[host],commit,workloads)
+    ledgers = {"skarve-skv": builds}
+    if workloads == RECIPES:
+        ledgers["prefix-map"] = parse_recipes(tables[extra])
     cells,pairs,costs = [],[],[]
     for name in workloads:
         header,*entries = tables["Holdout replication · "+name].splitlines()
         must(header.startswith("CPUs | configuration"),"Expected trial table")
-        results = [cell(series,name,r) for r in entries]
+        results = [cell(series,name,r,engines) for r in entries]
         group = {(r["cpus"],r["engine"]):(r,t) for r,t in results}
-        must(len(results)==len(group) and set(group)=={(n,k) for n in BUDGETS for k in ENGINES},
+        must(len(results)==len(group) and set(group)=={(n,k) for n in BUDGETS for k in engines},
              "Incomplete replication roster")
         cells.extend(r for r,_ in results)
         for n in BUDGETS:
-            for target in ENGINES[:2]:
-                for other in (*ENGINES[2:],"skarve"):
+            for target in engines[:2]:
+                for other in (*engines[2:],"skarve"):
                     if target!=other:
                         pairs.append(contrast(group[n,target],group[n,other],"replication"))
-            indexed = group[n,"skarve-skv"][1]
             raster = CASES[name]["raster"]
-            b = builds[n,raster]
-            eligible = [k for k in ENGINES[2:] if group[n,k][1]]
-            if indexed:
-                best = min(eligible,key=lambda k:group[n,k][0]["ms"]) if eligible else None
-                for other in ("skarve",best):
+            eligible = [k for k in engines[2:] if group[n,k][1] and not group[n,k][0]["index"]]
+            best = min(eligible,key=lambda k:group[n,k][0]["ms"]) if eligible else None
+            for target, ledger in ledgers.items():
+                b = ledger[n,raster]
+                indexed = group[n,target][1]
+                if not indexed:
+                    continue
+                alternatives = ["skarve",best] + (["prefix-direct"] if target=="prefix-map" else [])
+                for other in dict.fromkeys(alternatives):
                     if other and group[n,other][1]:
-                        costs.append(dict(series=series,case=name,cpus=n,stage="replication",boundary="warm-files",
+                        costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",boundary="warm-files",
                                           alternative=other,bytes=b["3"][1],original=MANIFEST["rasters"][raster]["bytes"],
                                           cost_scope="local build, replicated",
                                           **crossover([b[k][0] for k in ("1","2","3")],indexed,group[n,other][1])))

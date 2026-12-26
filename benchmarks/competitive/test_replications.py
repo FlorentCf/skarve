@@ -3,13 +3,24 @@ import json
 import unittest
 
 from agreement import ROOT
-from replications import load, review, REMAINING, WORKLOADS
+from replications import load, parse_recipes, review, RECIPES, REMAINING, WORKLOADS
 
 SHA = "0d5a4f5fad666730b296c27f612582a77b472988"
 FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_recipe_ledger(self):
+        from agreement import CASES
+        rasters = sorted({CASES[c]["raster"] for c in RECIPES})
+        receipt = dict(grid="a"*64, coverage="b"*64, prefixes="c"*64,
+                       spatial=dict(duckdb="2.0.1", version="build", sha256="d"*64, method="INSTALL spatial"))
+        raw = [json.dumps(receipt), "Row prefix builds"] + [
+            f"{i} {n} {grid} 1.1 1024 ok" for n in (1,4) for grid in rasters for i in (1,2,3)]
+        self.assertEqual(len(parse_recipes("\n".join(raw))), 2 * len(rasters))
+        for bad in (raw[:-1], raw + raw[-1:], [raw[0].replace("INSTALL spatial","UNKNOWN"), *raw[1:]]):
+            self.assertRaises(ValueError, parse_recipes, "\n".join(bad))
+
     def test_public_capture(self):
         from action_data import check_public
         for path in FILE.parent.glob("*.json"):

@@ -19,6 +19,8 @@ case "${REPLICATION_SET:-}" in
       rasters=(pop.tif rwanda_pop.tif) ;;
   remaining) cases=(hex boxes coast landsat)
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
+  recipes) cases=(three thirty drive retail admin hex boxes)
+           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   *) echo "Unexpected replication set"; exit 2 ;;
 esac
 
@@ -34,6 +36,15 @@ case "$1" in
     "$base/bin/micromamba" create -y -p "$base/gdal" --file "$driver/env/gdal-linux-64.lock"
     "$base/gdal/bin/python" -m pip install --only-binary=:all: --no-deps exactextract==0.3.0
     "$base/gdal/bin/python" -c 'from osgeo import gdal; import exactextract; print(gdal.__version__,exactextract.__version__)'
+    if [[ "${REPLICATION_SET:-}" == recipes ]]; then
+      g++ -std=c++17 -O3 -fopenmp -fPIC -shared -I"$base/gdal/include" -L"$base/gdal/lib" \
+        -Wl,-rpath,"$base/gdal/lib" -Wl,-z,defs "$driver/geos_grid.cpp" -lgdal -lgeos_c -o "$base/geos_grid.so"
+      PYO3_PYTHON="$(command -v python)" PYO3_BUILD_EXTENSION_MODULE=1 CARGO_TARGET_DIR="$base/rust-target" \
+        cargo build --manifest-path "$driver/coverage_trials/Cargo.toml" --locked --release -j 3
+      cp "$base/rust-target/release/libcoverage_trials.so" "$base/coverage_trials.so"
+      python "$driver/runner_review.py" "$base" --install-spatial
+      cp "$base/spatial.json" "$report"
+    fi
     git -C "$engine" diff --exit-code
     git -C "$engine" rev-parse HEAD > "$report/engine.txt"
     git rev-parse HEAD > "$report/driver.txt"
@@ -61,13 +72,22 @@ PY
     python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
     python "$driver/build_index.py" --work "$base/frozen" --skv "$base/skv" --report "$report/indexes" \
       --sha "$ENGINE_SHA" --cpus 1 4 --rasters "${rasters[@]}"
+    if [[ "${REPLICATION_SET:-}" == recipes ]]; then
+      python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
+        --row-prefix --cpus 1 4
+    fi
     ;;
   measure)
+    extra=()
+    if [[ "${REPLICATION_SET:-}" == recipes ]]; then
+      extra=(controlledburn-rs burnscars exactcover geos-grid duck-spatial prefix-direct prefix-map
+        --coverage-trials "$base" --geos-grid "$base/geos_grid.so" --duck-spatial "$base" --row-prefix "$base/rows")
+    fi
     python "$driver/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
       --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
-      --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio
+      --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
     python "$driver/runner_review.py" "$report"
     ;;
   *) exit 2 ;;

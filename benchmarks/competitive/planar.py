@@ -87,15 +87,20 @@ def spatial_query(edge):
 
 def duck_api(cfg):
     import duckdb
-    import duckdb_extension_spatial
     import numpy as np
     import pyarrow
     import rasterio
     from sparse_trials import image_window
 
-    root = Path(duckdb_extension_spatial.__file__).parent
     db = duckdb.connect(config={"threads":cfg["cpus"]})
-    db.load_extension(str(root/"extensions"/("v"+duckdb.__version__)/"spatial.duckdb_extension"))
+    if "duck_file" in cfg:
+        if duckdb.__version__ != "2.0.1":
+            raise RuntimeError("The direct install study requires DuckDB 2.0.1")
+        db.load_extension(cfg["duck_file"])
+    else:
+        import duckdb_extension_spatial
+        root = Path(duckdb_extension_spatial.__file__).parent
+        db.load_extension(str(root/"extensions"/("v"+duckdb.__version__)/"spatial.duckdb_extension"))
     if duckdb.__version__ == "2.0.0":
         # Upstream #27979. The default operator cache invalidated this
         # connection on a join in two separate versions of the query.

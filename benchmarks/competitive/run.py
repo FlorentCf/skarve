@@ -80,6 +80,8 @@ def config(args, engine, name, cpus, boundary):
         extra["rsi"] = str(args.rsi/str(cpus)/(job["raster"]+".rsi"))
     if engine=="geos-grid":
         extra["grid_so"] = str(args.geos_grid)
+    if engine=="duck-spatial" and (args.duck_spatial/"spatial.duckdb_extension").is_file():
+        extra["duck_file"] = str(args.duck_spatial/"spatial.duckdb_extension")
     if engine in DATABASE:
         extra["pg"] = dict(socket=str(args.db_socket),client=str(args.db_client),
                            **args.tables[engine][job["raster"]])
@@ -146,7 +148,7 @@ def runtime(args, cfg):
         env["PYTHONPATH"] = str(args.coverage_trials)
     if engine in OPERATORS and engine not in BURN:
         env["PYTHONPATH"] = str(args.operators)
-    if engine=="duck-spatial":
+    if engine=="duck-spatial" and "duck_file" not in cfg:
         env["PYTHONPATH"] = str(args.duck_spatial)
     if engine in PYTHON_METHODS:
         command[0] = str(args.sampling / "bin/python")
@@ -488,8 +490,13 @@ def main():
         meta["libgeos_c_sha256"] = sha(args.bench/"lib/libgeos_c.so")
     if "duck-spatial" in args.engines:
         meta["scripts"]["sparse_trials.py"] = sha(ROOT/"sparse_trials.py")
-        paths = [*args.duck_spatial.glob("_duckdb*.so"),
-                 *args.duck_spatial.glob("duckdb_extension_spatial/extensions/*/spatial.duckdb_extension")]
+        direct = args.duck_spatial/"spatial.duckdb_extension"
+        if direct.is_file():
+            from importlib.util import find_spec
+            paths = [Path(find_spec("_duckdb").origin), direct]
+        else:
+            paths = [*args.duck_spatial.glob("_duckdb*.so"),
+                     *args.duck_spatial.glob("duckdb_extension_spatial/extensions/*/spatial.duckdb_extension")]
         if len(paths)!=2:
             parser.error("Use an isolated DuckDB Spatial prefix")
         meta["duck_sha256"] = {p.name:sha(p) for p in paths}

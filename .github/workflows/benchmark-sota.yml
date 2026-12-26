@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining or recipes.
         type: string
         default: ''
 
