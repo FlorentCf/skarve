@@ -300,5 +300,55 @@
     "steps": [
       "run.py --work $work/frozen --reference $work/ref --output $work/raw/imports-warm --logs $work/errors/imports-warm --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 1 4 --cases three thirty drive admin coast boxes retail hex landsat --engines skarve skarve-skv skarve-preload skarve-preload-skv exact-feature exact-raster gdal-feature gdal-raster gdal-feature-rows gdal-raster-rows terrio cogzilla"
     ]
+  },
+  "zarr-v2": {
+    "label": "Zarr v2 · local",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "zarr_store.py --work $work/frozen --store $work/za --output $work/raw/build-zarr --cpus 4",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-v2 --logs $work/errors/zarr-v2 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases three thirty drive --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout v2"
+    ]
+  },
+  "zarr-v3": {
+    "label": "Zarr v3 · local",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-v3 --logs $work/errors/zarr-v3 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases three thirty drive --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout v3"
+    ]
+  },
+  "zarr-shard": {
+    "label": "Sharded Zarr v3 · local",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-shard --logs $work/errors/zarr-shard --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases three thirty drive retail --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout shard"
+    ]
+  },
+  "zarr-http-v2": {
+    "label": "Zarr v2 · tuned HTTP",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-http-v2 --logs $work/errors/zarr-http-v2 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http-tuned --cpus 4 --cases three thirty --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout v2 --rtt-ms 20"
+    ]
+  },
+  "zarr-http-v3": {
+    "label": "Zarr v3 · tuned HTTP",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-http-v3 --logs $work/errors/zarr-http-v3 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http-tuned --cpus 4 --cases three thirty --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout v3 --rtt-ms 20"
+    ]
+  },
+  "zarr-http-shard": {
+    "label": "Sharded Zarr v3 · tuned HTTP",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-http-shard --logs $work/errors/zarr-http-shard --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http-tuned --cpus 4 --cases three thirty --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout shard --rtt-ms 20"
+    ]
+  },
+  "zarr-default-shard": {
+    "label": "Sharded Zarr v3 · default HTTP",
+    "driver": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/zarr-default-shard --logs $work/errors/zarr-default-shard --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http --cpus 4 --cases three thirty --engines skarve terrio gdal-feature gdal-raster exact-feature exact-raster skarve-xarray skarve-dask xarray-feature xarray-raster dask-feature dask-raster --store $work/za --layout shard --rtt-ms 20"
+    ]
   }
 }
