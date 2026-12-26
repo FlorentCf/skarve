@@ -82,18 +82,17 @@ This is distinct from compressed transfer and GDAL-internal decoding work.
 ## Explicit existing source views
 
 For a supported TIFF/COG, `sk.infuse({"location":"data.tif", "overview":0})`
-opens its first existing reduced-resolution view. Zero is a zero-based GDAL
-overview index, **not a universal TIFF image/IFD number**. Validate the expected
+opens its first existing reduced-resolution view. Zero is a zero-based overview
+index as in GDAL, **not a universal TIFF image/IFD number**. Validate the expected
 grid and band count against the application's selected image. Omission always
 opens native resolution. No new overview, resampling or query-size selection is
 performed. Local explicit views currently require internal TIFF overviews;
 external overview sidecars are rejected. A missing selected overview is an error.
 Missing overview band scale, offset, NoData, unit and description inherit the
 parent band's declared metadata; explicitly conflicting numerical metadata is
-rejected. The adapter reads parent metadata through the same metered source
-registration before opening the selected view. Both metadata opens count in
-cold access. This avoids GDAL's overview proxy silently defaulting a parent
-scale/offset to1/0; no sample values are changed during raw reading or compilation.
+rejected. So is an overview without a mask if the raster has one. Skarve reads
+the metadata of both views itself, and no sample values are changed during raw
+reading or compilation.
 
 Compiling that source writes its selected grid and exact samples into SKV. The
 optional `source_overview` provenance is preserved in raw metadata, protected by
@@ -102,5 +101,6 @@ view, so open it without another `overview` selector. Its original TIFF is not
 required for serving. An SKV compiled from native resolution cannot substitute
 for a pre-existing averaged overview without a separately proved contract.
 
-The adapter uses GDAL's documented existing-view open option; it does not use
-RasterIO resizing. See [GDAL dataset open options](https://gdal.org/en/stable/api/gdaldataset_cpp.html).
+If only GDAL can read the file, the adapter uses its documented existing-view open
+option and not RasterIO resizing. See
+[GDAL dataset open options](https://gdal.org/en/stable/api/gdaldataset_cpp.html).

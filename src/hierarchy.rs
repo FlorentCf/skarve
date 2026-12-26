@@ -2,12 +2,12 @@
 //! The rectangle certificate examines every exterior AND hole boundary; checking
 //! the four corners alone is insufficient (a hole may be wholly inside a node).
 use crate::{
-    aggregate::{BandResult, Histogram, Options},
-    coverage::{self, Cell},
+    aggregate::{BandResult, Histogram, Options, band_status},
+    coverage::{self, Cell, Covered, Scratch, Span, Zone},
     model::*,
 };
 use anyhow::{Result, ensure};
-use geo::{Area, BoundingRect, Coord, Intersects, Line, Rect};
+use geo::{Coord, Intersects, Line, Rect};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashMap, mem::size_of, sync::atomic::AtomicBool, time::Instant};
@@ -20,28 +20,10 @@ pub(crate) enum Relation {
     Boundary,
 }
 
-#[derive(Clone, Copy)]
-struct EdgeBox {
-    min_y: f64,
-    max_y: f64,
-    min_x: f64,
-    max_x: f64,
-    line: Line<f64>,
-}
-
 /// One validated geometry, shared by hierarchical and flat persistent traversal.
-/// Pixel coordinates retain the original raster affine; leaf grids are never
-/// re-anchored, which would change the exact binary64 small-support contract.
 pub(crate) struct GeometryPredicate {
     grid: Grid,
-    input: Option<Value>,
-    edge_boxes: Vec<EdgeBox>,
-    prefix_max_y: Vec<f64>,
-    scanline: Option<coverage::PreparedScanline>,
-    vertices: usize,
-    area: f64,
-    bounds: [usize; 4],
-    precise: bool,
+    zone: Zone,
     guard: f64,
 }
 impl GeometryPredicate {
@@ -52,110 +34,38 @@ impl GeometryPredicate {
             crs == grid.crs,
             "query CRS must exactly match source CRS; reprojection is not implicit"
         );
-        let (poly, vertices) = coverage::geometry(input, grid, cancel)?;
-        let mut area = poly.unsigned_area();
-        ensure!(area.is_finite(), "nonfinite polygon area");
-        let mut edge_boxes: Vec<EdgeBox> = poly
-            .0
-            .iter()
-            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors().iter()))
-            .flat_map(|r| r.lines())
-            .map(|line| EdgeBox {
-                min_y: line.start.y.min(line.end.y),
-                max_y: line.start.y.max(line.end.y),
-                min_x: line.start.x.min(line.end.x),
-                max_x: line.start.x.max(line.end.x),
-                line,
-            })
-            .collect();
-        let precise = if area <= 0. {
-            false
-        } else if area < 1e-4 {
-            true
-        } else {
-            let l1_perim: f64 = edge_boxes
-                .iter()
-                .map(|e| (e.max_x - e.min_x) + (e.max_y - e.min_y))
-                .sum();
-            if area >= l1_perim * 1e-7 {
-                false
-            } else {
-                let perimeter: f64 = edge_boxes
-                    .iter()
-                    .map(|e| (e.line.end.x - e.line.start.x).hypot(e.line.end.y - e.line.start.y))
-                    .sum();
-                area < perimeter * 1e-7
-            }
-        };
-        let mut bounds = poly.bounding_rect().map_or([0; 4], |r| {
-            [
-                r.min().x.floor().max(0.).min(grid.width as f64) as usize,
-                r.min().y.floor().max(0.).min(grid.height as f64) as usize,
-                r.max().x.ceil().max(0.).min(grid.width as f64) as usize,
-                r.max().y.ceil().max(0.).min(grid.height as f64) as usize,
-            ]
-        });
-        let cloned_input = if precise {
-            bounds = [
-                bounds[0].saturating_sub(1),
-                bounds[1].saturating_sub(1),
-                (bounds[2] + 1).min(grid.width),
-                (bounds[3] + 1).min(grid.height),
-            ];
-            let candidates = (bounds[2] - bounds[0]).saturating_mul(bounds[3] - bounds[1]);
-            ensure!(
-                candidates <= 100_000 && candidates.saturating_mul(vertices) <= 1_000_000,
-                "exact precision fallback work budget exceeded"
-            );
-            // Obtain the exact affine-derived area without enumerating any cell.
-            area = crate::precise::coverage(grid, input, [0; 4], vertices, MAX_BYTES, cancel)?.2;
-            let norm = crate::geometry::normalize_geometry(input, cancel)?;
-            Some(serde_json::json!({"type": norm["type"], "coordinates": norm["coordinates"]}))
-        } else {
-            None
-        };
+        let zone = Zone::read(input, grid, MAX_BYTES, cancel)?;
         // Subtraction followed by division contributes only a few ulps of the
         // normalized coordinate. Inflate by 16 ulps and an absolute floor before
         // certification; uncertain near-boundary nodes are refined, never rounded
         // into an interior node. geo's segment predicate uses robust orientation.
-        let magnitude = edge_boxes
-            .iter()
-            .flat_map(|e| [e.line.start.x, e.line.start.y, e.line.end.x, e.line.end.y])
-            .map(f64::abs)
-            .fold(1., f64::max);
+        let ends = zone.edges.iter().flat_map(|e| [e.a, e.b]);
+        let magnitude = ends.fold(1_f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
         let guard = 16. * f64::EPSILON * magnitude + 1e-12;
-        edge_boxes.sort_unstable_by(|a, b| a.min_y.total_cmp(&b.min_y));
-        let mut prefix_max_y = Vec::with_capacity(edge_boxes.len());
-        let mut run_max_y = f64::NEG_INFINITY;
-        for e in &edge_boxes {
-            run_max_y = run_max_y.max(e.max_y);
-            prefix_max_y.push(run_max_y);
-        }
-        let scanline = (!precise).then(|| coverage::PreparedScanline::new(&poly, vertices));
         Ok(Self {
             grid: grid.clone(),
-            input: cloned_input,
-            edge_boxes,
-            prefix_max_y,
-            scanline,
-            vertices,
-            area,
-            bounds,
-            precise,
+            zone,
             guard,
         })
     }
     pub(crate) fn polygon_area(&self) -> f64 {
-        self.area
+        self.zone.area
     }
     pub(crate) fn vertices(&self) -> usize {
-        self.vertices
+        self.zone.vertices()
+    }
+    /// Memory needed for the zone and to scan it.
+    pub(crate) fn bytes(&self) -> usize {
+        Zone::bytes(self.zone.vertices())
     }
     pub(crate) fn bounds(&self) -> [usize; 4] {
-        self.bounds
+        self.zone.window
     }
     pub(crate) fn is_precise(&self) -> bool {
-        self.precise
+        self.zone.exact
+    }
+    pub(crate) fn allows(&self, selected: f64) -> bool {
+        self.zone.allows(selected)
     }
     pub(crate) fn classify(&self, bounds: [usize; 4]) -> Relation {
         self.classify_counted(bounds).0
@@ -164,72 +74,66 @@ impl GeometryPredicate {
     /// (certified by the preceding inflated-box edge intersection check).
     #[inline]
     fn contains_separated_point(&self, px: f64, py: f64) -> (bool, usize) {
-        let lo = self.prefix_max_y.partition_point(|&m| m < py);
-        let hi = self.edge_boxes.partition_point(|e| e.min_y <= py);
-        let mut inside = false;
-        let slice = &self.edge_boxes[lo..hi];
-        for e in slice {
-            if e.max_y < py || e.max_x <= px {
-                continue;
-            }
-            let (y0, y1) = (e.line.start.y, e.line.end.y);
-            if (y0 > py) != (y1 > py) {
-                let x_cross =
-                    e.line.start.x + (py - y0) * (e.line.end.x - e.line.start.x) / (y1 - y0);
-                if px < x_cross {
-                    inside = !inside;
-                }
+        let zone = &self.zone;
+        let lo = zone.reach.partition_point(|&m| m < py);
+        let hi = zone.edges.partition_point(|e| e.a.y <= py);
+        let mut enclosed = 0.;
+        let edges = &zone.edges[lo..hi];
+        for e in edges {
+            if e.a.y <= py && py < e.b.y && e.a.x.max(e.b.x) > px && e.at(py) > px {
+                enclosed += e.side;
             }
         }
-        (inside, slice.len())
+        (enclosed > 0., edges.len())
     }
     pub(crate) fn classify_counted(&self, b: [usize; 4]) -> (Relation, usize, usize) {
+        let (zone, bounds) = (&self.zone, self.zone.window);
         if b[0] == b[2]
             || b[1] == b[3]
-            || self.edge_boxes.is_empty()
-            || b[2] <= self.bounds[0]
-            || b[0] >= self.bounds[2]
-            || b[3] <= self.bounds[1]
-            || b[1] >= self.bounds[3]
+            || zone.edges.is_empty()
+            || b[2] <= bounds[0]
+            || b[0] >= bounds[2]
+            || b[3] <= bounds[1]
+            || b[1] >= bounds[3]
         {
             return (Relation::Outside, 0, 0);
         }
-        if self.precise {
+        if zone.exact {
             return (Relation::Boundary, 0, 0);
         }
-        let r_min_x = b[0] as f64 - self.guard;
-        let r_min_y = b[1] as f64 - self.guard;
-        let r_max_x = b[2] as f64 + self.guard;
-        let r_max_y = b[3] as f64 + self.guard;
-        let r = Rect::new(
+        // The node in the pixel coordinates of the zone.
+        let x = |v: usize| (v as i64 - zone.origin[0]) as f64;
+        let y = |v: usize| (v as i64 - zone.origin[1]) as f64;
+        let (min, max) = (
             Coord {
-                x: r_min_x,
-                y: r_min_y,
+                x: x(b[0]) - self.guard,
+                y: y(b[1]) - self.guard,
             },
             Coord {
-                x: r_max_x,
-                y: r_max_y,
+                x: x(b[2]) + self.guard,
+                y: y(b[3]) + self.guard,
             },
         );
-        let lo = self.prefix_max_y.partition_point(|&m| m < r_min_y);
-        let hi = self.edge_boxes.partition_point(|e| e.min_y <= r_max_y);
+        let r = Rect::new(min, max);
+        let lo = zone.reach.partition_point(|&m| m < min.y);
+        let hi = zone.edges.partition_point(|e| e.a.y <= max.y);
         let mut tested = 0;
         let mut work = 0;
-        for edge in &self.edge_boxes[lo..hi] {
+        for edge in &zone.edges[lo..hi] {
             work += 1;
-            if edge.max_y < r_min_y || edge.max_x < r_min_x || edge.min_x > r_max_x {
+            if edge.b.y < min.y || edge.a.x.max(edge.b.x) < min.x || edge.a.x.min(edge.b.x) > max.x
+            {
                 continue;
             }
             tested += 1;
             // This detects segments entirely contained in the rectangle too.
             // In particular every wholly contained hole forces refinement.
-            if r.intersects(&edge.line) {
+            if r.intersects(&Line::new(edge.a, edge.b)) {
                 return (Relation::Boundary, tested, work);
             }
         }
-        let cx = (b[0] + b[2]) as f64 * 0.5;
-        let cy = (b[1] + b[3]) as f64 * 0.5;
-        let (inside, pip_work) = self.contains_separated_point(cx, cy);
+        let (inside, pip_work) =
+            self.contains_separated_point((x(b[0]) + x(b[2])) * 0.5, (y(b[1]) + y(b[3])) * 0.5);
         (
             if inside {
                 Relation::Inside
@@ -246,44 +150,15 @@ impl GeometryPredicate {
         &self,
         b: [usize; 4],
         cancel: &AtomicBool,
-    ) -> Result<(Vec<coverage::Span>, Vec<Cell>)> {
+    ) -> Result<(Vec<Span>, Vec<Cell>)> {
         ensure!(
             b[0] <= b[2] && b[1] <= b[3] && b[2] <= self.grid.width && b[3] <= self.grid.height,
             "boundary window outside raster"
         );
-        let b = [
-            b[0].max(self.bounds[0]),
-            b[1].max(self.bounds[1]),
-            b[2].min(self.bounds[2]),
-            b[3].min(self.bounds[3]),
-        ];
-        if b[0] >= b[2] || b[1] >= b[3] {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        let candidate_cells = (b[2] - b[0])
-            .checked_mul(b[3] - b[1])
-            .ok_or_else(|| anyhow::anyhow!("boundary size overflow"))?;
-        ensure!(
-            candidate_cells <= MAX_ENTRIES
-                && (b[3] - b[1]).saturating_mul(self.vertices) <= 500_000_000,
-            "boundary coverage work budget exceeded"
-        );
-        if self.precise {
-            let cells = crate::precise::coverage(
-                &self.grid,
-                self.input.as_ref().expect("precise input retained"),
-                [b[0], b[2], b[1], b[3]],
-                self.vertices,
-                MAX_BYTES,
-                cancel,
-            )?
-            .0;
-            return Ok((Vec::new(), cells));
-        }
-        self.scanline
-            .as_ref()
-            .expect("scanline precomputed for non-precise predicate")
-            .compile_window_parts(&self.grid, b, cancel)
+        let mut covered = Covered::default();
+        let scratch = &mut Scratch::default();
+        (self.zone).scan(&self.grid, b, scratch, &mut covered, MAX_ENTRIES, cancel)?;
+        Ok((covered.spans, covered.cells))
     }
     /// Fractional coverage for a bounded ambiguous leaf; no complete raster Plan.
     /// Global coordinates and the existing clipper/precision fallback are reused.
@@ -527,7 +402,7 @@ impl Hierarchy {
         );
         options.validate(r.bands.len())?;
         if options.has_new_reducers() {
-            let plan = crate::coverage::compile_polygon(&r.grid, input, crs, "scanline", cancel)?;
+            let plan = coverage::compile_polygon(&r.grid, input, crs, "scanline", cancel)?;
             let bands = crate::aggregate::measure(r, &plan, options, None, cancel)?;
             return Ok(QueryResult {
                 bands,
@@ -545,15 +420,6 @@ impl Hierarchy {
                 },
             });
         }
-        // Reject before allocating the parsed geometry, including the maximum
-        // permitted vertex scratch. The later guard also includes leaf cells.
-        ensure!(
-            r.bytes()
-                .saturating_add(self.bytes)
-                .saturating_add(MAX_VERTICES * 8192 + 65536)
-                <= MAX_BYTES,
-            "hierarchy query memory budget exceeded"
-        );
         let geometry = GeometryPredicate::new(&r.grid, input, crs, cancel)?;
         let bands = options.selected_bands(r.bands.len());
         let mut acc: Vec<_> = bands.iter().map(|_| Acc::new(options)).collect();
@@ -569,9 +435,9 @@ impl Hierarchy {
         };
         // Reserve the maximum boundary leaf and geometry scratch before query.
         // No stack entry owns cell arrays; at most one leaf is decoded at a time.
-        let candidate = if geometry.precise {
-            (geometry.bounds[2] - geometry.bounds[0])
-                .saturating_mul(geometry.bounds[3] - geometry.bounds[1])
+        let bounds = geometry.bounds();
+        let candidate = if geometry.is_precise() {
+            (bounds[2] - bounds[0]).saturating_mul(bounds[3] - bounds[1])
         } else {
             self.leaf_size
                 .min(r.grid.width)
@@ -579,7 +445,7 @@ impl Hierarchy {
         };
         let scratch = candidate
             .saturating_mul(size_of::<Cell>() * 2)
-            .saturating_add(geometry.vertices.saturating_mul(8192))
+            .saturating_add(geometry.bytes())
             .saturating_add(65536);
         ensure!(
             r.bytes().saturating_add(self.bytes).saturating_add(scratch) <= MAX_BYTES,
@@ -627,12 +493,12 @@ impl Hierarchy {
                 }
                 Relation::Boundary => {
                     d.nodes_boundary += 1;
-                    if n.child_count > 0 && !geometry.precise {
+                    if n.child_count > 0 && !geometry.is_precise() {
                         stack.extend(n.children[..n.child_count as usize].iter().rev());
                     } else {
                         d.boundary_leaves += 1;
-                        let b = if geometry.precise {
-                            geometry.bounds
+                        let b = if geometry.is_precise() {
+                            bounds
                         } else {
                             n.bounds
                         };
@@ -659,13 +525,22 @@ impl Hierarchy {
         }
         let selected = selected.value();
         ensure!(
-            selected.is_finite() && selected <= geometry.area + 1e-8 + geometry.area.abs() * 1e-10,
+            selected.is_finite() && geometry.allows(selected),
             "hierarchy coverage exceeds polygon area"
         );
         let results = bands
             .iter()
             .zip(acc)
-            .map(|(&bi, a)| a.finish(r, bi, selected, geometry.area, intersecting, options))
+            .map(|(&bi, a)| {
+                a.finish(
+                    r,
+                    bi,
+                    selected,
+                    geometry.polygon_area(),
+                    intersecting,
+                    options,
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         d.query_ms = begin.elapsed().as_secs_f64() * 1000.;
         Ok(QueryResult {
@@ -790,17 +665,6 @@ impl Acc {
         );
         let missing = (selected - valid).max(0.);
         let outside = (area - selected).max(0.);
-        let status = if area == 0. {
-            "empty"
-        } else if selected == 0. {
-            "outside"
-        } else if valid == 0. {
-            "no_valid_data"
-        } else if missing > 1e-9 || outside > 1e-9 {
-            "partial"
-        } else {
-            "ok"
-        };
         Ok(BandResult {
             extensions: Default::default(),
             band: bi,
@@ -822,7 +686,7 @@ impl Acc {
             } else {
                 None
             },
-            status: status.to_owned(),
+            status: band_status(area, selected, valid).to_owned(),
             unit: r.bands[bi].unit.clone(),
             histogram: o.histogram_edges.as_ref().map(|e| Histogram {
                 edges: e.clone(),

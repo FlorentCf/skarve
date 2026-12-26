@@ -1,7 +1,61 @@
 # CLI
 
-The installed `skarve` command uses the same native session/source contracts as
-Python and Node. `raster-engine` is the native executable compatibility name.
+The packages for Python and Node.js and `cargo install skarve` [install](INSTALL.md) the command `skarve`.
+It does the same everywhere, because it is a part of the library. Builds with `cargo` also have it by
+its older name, `raster-engine`.
+
+## Statistics of zones
+
+`zonal-stats` measures the pixels in every zone of a file, and writes a table:
+
+```sh
+skarve zonal-stats counties.geojson elevation.tif --stats mean,max --include name
+```
+
+```text
+name,mean,max
+Ardenne,412.306817,694
+Condroz,248.119402,352
+```
+
+It does the same as [`zonal_stats` in Python](zonal-stats.md), with the same statistics, checks and
+warnings. `skarve zonal-stats --help` lists all options. Some examples:
+
+```sh
+# Files side by side are one raster. The quotes keep the shell from replacing the pattern.
+skarve zonal-stats counties.geojson 'elevation/*.tif' --output heights.csv
+
+# Several rasters in one table, with columns such as height_mean and rain_mean
+skarve zonal-stats counties.gpkg dem.tif rain_2024.tif --names height,rain
+
+# The temperature that people live with, and the number of people
+skarve zonal-stats counties.shp temperature.tif --weights population.tif --stats weighted_mean,weights
+
+# Files in private buckets, with a login of the program `aws`
+AWS_PROFILE=work skarve zonal-stats s3://zones/counties.gpkg 's3://rasters/elevation/*.tif'
+
+# Zones from another program, as GeoJSON with longitudes and latitudes
+jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
+```
+
+- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON or WKB
+  file, or of a ZIP file with one of these. See [Files with zones](zonal-stats.md#files-with-zones).
+  `--layer` chooses one of several layers. Builds with GDAL also read all other vector formats of GDAL.
+  Without it, `ogr2ogr zones.gpkg counties.kml` converts them.
+- **Rasters** are paths or addresses of GeoTIFF, Zarr or SKV files, or
+  [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
+  command, and from 0 in the others.
+- **The table** goes to the standard output as CSV, or as `--format` says: `csv`, `json`, `jsonl` or
+  `geojson`. `--output` writes a file, whose name also decides the format. Missing values are empty in
+  CSV and `null` in the other formats.
+- **Coordinate systems** have to match, unless `--reproject` allows to move the zones. GeoJSON has
+  longitudes and latitudes, but many files hold other coordinates: `--crs` says which, if the file
+  itself does not.
+
+Warnings and errors go to the standard error. If there is an error, the command ends with a status other
+than 0.
+
+## Other commands
 
 ```sh
 skarve --version
@@ -14,7 +68,7 @@ skarve compile example-data/original.tif --output example-data/snapshot.skv \
 skarve verify-skv example-data/snapshot.skv
 ```
 
-`carve` accepts GeoJSON `.json`/`.geojson` files or raw binary 2D WKB `.wkb`
+`carve` accepts GeoJSON `.json`/`.geojson` files or raw binary WKB `.wkb`
 files. CRS mismatches fail closed by default; pass `--reproject` alongside an
 explicit `--crs` to opt into reprojecting the polygon into the raster's CRS.
 

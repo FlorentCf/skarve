@@ -47,10 +47,10 @@ jobs:
           lscpu | head -n 25
           free -h
 
-      - name: Build Skarve release binary against system GDAL 3.8 + libdeflate
+      - name: Build Skarve release binary against system GDAL 3.8
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgdal-dev gdal-data libdeflate-dev
+          sudo apt-get install -y libgdal-dev gdal-data
           cargo build --locked --release -j 2
           ./target/release/raster-engine --version
           PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"

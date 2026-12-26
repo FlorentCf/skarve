@@ -126,7 +126,7 @@ pub fn read(
     }
     let total = output.len() + CONTROL_BYTES + read_bound;
     let mut metrics = ReadMetrics::default();
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     for &(first, end, bound) in &groups {
         check_cancel(cancel)?;
         let (window, read) = source.read_raw_selected_window_cancellable(

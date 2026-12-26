@@ -3,13 +3,13 @@ name = "skarve"
 version = "0.5.0"
 edition = "2024"
 publish = ["crates-io"]
-description = "An embeddable raster query engine with explicit numerical semantics and bounded execution"
+description = "Fast and exact zonal statistics of GeoTIFF, COG and Zarr rasters, for any number of polygons"
 license = "Apache-2.0"
 repository = "https://github.com/FlorentCf/skarve"
 rust-version = "1.98"
 readme = "README.md"
 authors = ["Florent Chif"]
-keywords = ["raster", "geospatial", "statistics", "geotiff", "skv"]
+keywords = ["raster", "geospatial", "zonal-statistics", "geotiff", "zarr"]
 categories = ["science::geo", "command-line-utilities"]
 # This source-only crate is eligible for crates.io verification and publication.
 # Explicit membership prevents private benchmark archives entering a .crate.
@@ -30,9 +30,15 @@ name = "raster_engine"
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = ["gdal"]
+default = ["gdal", "fast-codecs"]
 gdal = ["dep:gdal", "dep:gdal-sys"]
+# libdeflate and zstd, compiled in. They decompress 2 to 5 times as fast as zlib-rs and ruzstd.
+fast-codecs = ["dep:libdeflate-sys", "dep:zstd-safe"]
 exactextract = ["gdal"]
+
+[[bin]]
+name = "skarve"
+path = "src/bin/skarve.rs"
 
 [[bin]]
 name = "raster-engine"
@@ -41,21 +47,29 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
 num-rational = "=0.4.2"
 num-traits = "=0.2.19"
 num-bigint = "=0.4.8"
 geo = { version = "=0.33.1", default-features = false }
+geographiclib-rs = { version = "0.2.7", default-features = false }
+robust = "=1.2.0"
 blake3 = "1.8"
 gdal = { version = "=0.19.0", optional = true }
 gdal-sys = { version = "=0.12.0", optional = true }
 libc = "=0.2.189"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "rustls-tls-native-roots", "socks"] }
 sha2 = "0.10"
+ring = "0.17"
+base64 = "0.22"
+percent-encoding = "2.3"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+encoding_rs = "0.8.44"
 rayon = "=1.12.0"
 weezl = "=0.2.1"
 ruzstd = "=0.9.1"
+libdeflate-sys = { version = "1.27.1", optional = true }
+zstd-safe = { version = "7.4.2", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

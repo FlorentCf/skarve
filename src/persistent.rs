@@ -2,9 +2,10 @@
 //! A complete index is committed atomically. No query scans the raw source
 //! to verify identity, and no fully covered eligible tile requires a raw page.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     hierarchy::{GeometryPredicate, Relation},
-    io::{LocalSource, RangeSource, RemoteLimits},
+    http::is_url,
+    io::{LocalSource, RangeSource, RemoteLimits, read_exact_at},
     model::*,
     source::WindowSource,
 };
@@ -255,7 +256,7 @@ pub fn build_from_source(
 ) -> Result<Value> {
     let started = Instant::now();
     check_cancel(cancel)?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     ensure!(
         ["flat", "hierarchy"].contains(&summary_backend),
         "summary_backend must be flat or hierarchy"
@@ -642,7 +643,7 @@ enum Source {
 impl Source {
     fn open(path: &str) -> Result<Self> {
         ensure!(path.len() <= 4096, "persistent path exceeds budget");
-        if path.starts_with("https://") || path.starts_with("http://") {
+        if is_url(path) {
             Ok(Self::Remote(RangeSource::register(
                 path,
                 RemoteLimits {
@@ -650,6 +651,7 @@ impl Source {
                     max_download_bytes: MAX_QUERY_BYTES,
                     max_range_bytes: RANGE as u64,
                     timeout_seconds: 30,
+                    ..RemoteLimits::default()
                 },
             )?))
         } else {
@@ -713,9 +715,8 @@ impl Source {
         );
         let data = match self {
             Self::Local { file, .. } => {
-                file.seek(SeekFrom::Start(offset))?;
                 let mut data = vec![0; length];
-                file.read_exact(&mut data)?;
+                read_exact_at(file, offset, &mut data)?;
                 data
             }
             Self::Remote(s) if length <= RANGE => s.read_range(offset, length as u64)?,
@@ -998,32 +999,6 @@ pub struct QueryOptions<'a> {
     pub force_direct: bool,
     pub hierarchy: Option<bool>,
 }
-fn vertex_preflight(input: &Value) -> Result<usize> {
-    let coordinates = input["coordinates"]
-        .as_array()
-        .context("polygon coordinates must be array")?;
-    let mut count = 0usize;
-    let mut polygon = |rings: &Vec<Value>| -> Result<()> {
-        ensure!(rings.len() <= 129, "hole-count budget exceeded");
-        for ring in rings {
-            count = count.saturating_add(ring.as_array().context("ring must be array")?.len());
-            ensure!(count <= MAX_VERTICES, "vertex budget exceeded");
-        }
-        Ok(())
-    };
-    match input["type"].as_str() {
-        Some("Polygon") => polygon(coordinates)?,
-        Some("MultiPolygon") => {
-            ensure!(coordinates.len() <= 128, "component-count budget exceeded");
-            for p in coordinates {
-                polygon(p.as_array().context("polygon coordinates must be array")?)?;
-            }
-        }
-        _ => anyhow::bail!("only GeoJSON Polygon/MultiPolygon supported"),
-    }
-    Ok(count)
-}
-
 /// Normal engine file-query backend. Summary pages are fetched lazily only for
 /// eligible whole tiles. Raw pages are fetched once per touched band group.
 pub fn query(
@@ -1158,7 +1133,7 @@ fn query_impl(
         None
     };
     if let Some(source) = original_reader {
-        source.verify_immutable()?;
+        source.verify_before_query()?;
         ensure!(
             source.metadata().source_id == h.source_id
                 && serde_json::to_value(source.metadata())? == h.source_metadata,
@@ -1204,10 +1179,10 @@ fn query_impl(
     let schedule_limit = h.summary_records().min(crate::range_schedule::MAX_RECORDS);
     let requested_crs = crs;
     let (prepared_geometry, did_reproject) =
-        crate::geometry::prepare_geometry(geometry, crs, &h.grid.crs, reproject, cancel)?;
+        crate::geometry::prepare_geometry(geometry, crs, &h.grid, reproject, cancel)?;
     let geometry = prepared_geometry.as_ref();
     let crs = h.grid.crs.as_str();
-    let vertices = vertex_preflight(geometry)?;
+    let predicate = GeometryPredicate::new(&h.grid, geometry, crs, cancel)?;
     let accumulator_bytes = Acc::retained_bytes(options)?
         .checked_mul(selected_bands.len())
         .and_then(|n| n.checked_add(Acc::transient_bytes(options)))
@@ -1215,12 +1190,12 @@ fn query_impl(
     let base_buffers = h.tile_edge * h.tile_edge * (read_bands.len() * 9 + 24)
         + 2 * HEADER
         + 65536
-        + if q.raw_path.starts_with("http") {
+        + if is_url(&q.raw_path) {
             65536 + if h.raw_size() > RANGE { RANGE } else { 0 }
         } else {
             0
         }
-        + vertices * 8192
+        + predicate.bytes()
         + if order_summaries {
             crate::range_schedule::buffer_bound(schedule_limit)
         } else {
@@ -1250,7 +1225,6 @@ fn query_impl(
         buffer_bound <= q.read_memory_bytes,
         "persistent tile and geometry buffers exceed read memory budget"
     );
-    let predicate = GeometryPredicate::new(&h.grid, geometry, crs, cancel)?;
     let mut raw = if original {
         None
     } else {
@@ -1271,11 +1245,8 @@ fn query_impl(
         ensure!(rh == h, "raw and summary capability/provenance mismatch");
         Some(raw)
     };
-    let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-    let mut accumulators: Vec<_> = selected_bands
-        .iter()
-        .map(|_| Acc::new(bins, options))
-        .collect();
+    let recipe = Recipe::new(options);
+    let mut accumulators: Vec<_> = selected_bands.iter().map(|_| Acc::new(&recipe)).collect();
     let mut selected = Sum::default();
     let mut intersecting = 0usize;
     let mut full = 0usize;
@@ -1433,6 +1404,10 @@ fn query_impl(
                 );
                 scheduled.push((level, tx, ty));
                 continue;
+            }
+            if let Some(source) = original_reader {
+                let [x0, y0, x1, y1] = bounds;
+                source.verify_window([x0, y0, x1 - x0, y1 - y0], &selected_bands, cancel)?;
             }
             let page = if let Some(execution) = joint_execution.as_mut() {
                 execution.read(
@@ -1656,13 +1631,7 @@ fn query_impl(
             intersecting += 1;
             raw_cells += 1;
             for (ai, acc) in accumulators.iter_mut().enumerate() {
-                acc.cell(
-                    &bands[ai],
-                    pos,
-                    cell.fraction,
-                    weights,
-                    options.histogram_edges.as_deref(),
-                );
+                acc.cell(&bands[ai], pos, cell.fraction, weights);
             }
         }
         raw_tiles += 1;

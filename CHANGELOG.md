@@ -6,7 +6,7 @@
 
 ### 1. Distributed & multi-file cluster scale (`src/mosaic_source.rs`, `src/partial.rs`)
 - **Seamless virtual native-grid mosaics (`format: "mosaic"`, `locations: [...]`)**: Queries collections of phase-aligned GeoTIFF/COG, SKV, or Zarr shards as a single virtual `WindowSource` (`1..=4,096` shards) with 2D tile-bin indexing, deterministic first-shard-wins overlap priority, zero-I/O sparse NoData gap synthesis, and parallel multi-shard `reduce_native_tiles` (`0.00e+00` parity vs merged single-file raster).
-- **BLAKE3-authenticated distributed partial Map-Reduce (`carve_partial` + `merge_partials`)**: Workers compute authenticated partial accumulators (`skarve_partial_carve_v1`) over independent files or sub-windows (`shard_window`), packing compacted quantile samples into bounded DEFLATE+base64 binary buffers and exact rational central moments (`ExactMoments`), then merge in canonical spatial order with `0.00e+00` arrival-order invariance across all 21 statistics.
+- **Distributed partial Map-Reduce (`carve_partial` + `merge_partials`)**: Workers compute checksummed partial accumulators (`skarve_partial_carve_v2`) over independent files or sub-windows (`shard_window`), packing compacted quantile samples into bounded DEFLATE+base64 binary buffers and exact rational central moments (`ExactMoments`), then merge in canonical spatial order, so the result does not depend on arrival order.
 
 ### 2. Universal grid & format support (`src/coverage.rs`, `src/hierarchy.rs`, `src/precise.rs`, `src/zarr_native.rs`, `src/memory_source.rs`)
 - **Opt-in analytical 2D affine pullback for rotated, sheared & south-up rasters (`allow_rotated: true`)**: Pulls world polygons into fractional pixel space via exact $2\times 2$ inverse affine transforms $A^{-1}(P)$ (with exact `BigRational` $2\times 2$ inversion in `src/precise.rs` for thin/subpixel polygons) — zero resampling, while preserving strict fail-closed rejection by default (`allow_rotated: false`).
@@ -19,13 +19,199 @@
 
 ### 4. Unbounded exact order statistics, SKV quantile pruning & 1M-zone Arrow ABI (`src/stored_summary.rs`, `src/streaming.rs`, `src/reducers.rs`, `src/arrow_abi.rs`, `src/batch.rs`)
 - **Spatial Interval Order-Statistic Summary Pruning (`measure_order_stats`)**: Uses SKV hierarchical quadtree `(valid_count, min, max)` bounds as an interval order-statistic tree to prune non-straddling and constant interior tiles in $O(1)$ on unweighted `median` and `quantiles`.
-- **Unbounded-pixel exact `median` & `quantiles` (`quantile_max_samples: None`)**: Combines 4-way 256-bin histograms for `u8`/`i8`, duplicate integer-mass compaction, and a certified 2-pass spatial-interval + 16-bit order-preserving IEEE-754 radix selection pass in `<= 16 MiB` RAM for multi-hundred-million-pixel zones (explicit `quantile_max_samples: Some(limit)` continues to fail closed).
+- **Unbounded-pixel exact `median` & `quantiles` (`quantile_max_samples: None`)**: Combines 4-way 256-bin histograms for `u8`/`i8`, duplicate integer-mass compaction, and a selection that narrows an interval around each quantile with 16-bit histograms until the remaining values fit in memory, whatever the size of the zone (explicit `quantile_max_samples: Some(limit)` continues to fail closed).
 - **Zero-dependency Apache Arrow C Data Interface (`src/arrow_abi.rs`) & `1,000,000`-zone batch scale**: Exports `cleave` results directly as Arrow `RecordBatch` structs (`re_cleave_arrow`, Python `cleave_arrow` / `cleave_dataframe` / `cleave_columns`, Node `cleaveColumns`), imports GeoArrow WKB (`re_cleave_arrow_wkb`) without JSON serialization, and raises the batch zone limit from `4,096` to `1,000,000`.
 
-### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `src/proj_native.rs`, `scripts/package_wheel.py`)
-- **Optional `gdal` Cargo feature (`default = ["gdal"]`) & pure-Rust `proj_native`**: `--no-default-features` (`SKARVE_LIBDEFLATE=0`) builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and Krüger 6th-order WGS84 ↔ WebMercator / UTM Zones 1–60 N/S polygon reprojection (`< 0.01 mm` PROJ parity).
+### 5. Zero-C-dependency pure-Rust mode & prebuilt wheel packaging (`Cargo.toml`, `scripts/package_wheel.py`)
+- **Optional `gdal` Cargo feature (on by default)**: `--no-default-features` builds a 100% pure-Rust, zero-C-dependency, zero-GPL/LGPL binary supporting GeoTIFF/BigTIFF/COG (including TIFF overviews & GeoKeys), SKV, Zarr v2/v3, Mosaic, Memory rasters, and polygon reprojection between [all coordinate systems](#18-coordinate-systems-without-gdal-or-proj).
 - **Cross-platform prebuilt wheel, Node prebuilt & standalone CLI builder (`scripts/package_wheel.py`, `.github/workflows/build-wheels.yml`)**: Builds and dynamically audits zero-GDAL wheels (`py3-none-*`), Node prebuilts, and standalone CLI archives across Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`), alongside `SKARVE_PURE_RUST=1` zero-GDAL source builds in `setup.py` and `install.mjs`.
-- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
+- **Verified SOTA benchmark results (`benchmarks/sota/results/`, Run #51380520138, before the fixes in section 6)**: 0 Class 1 median losses across all 40 workloads (`0.00e+00` numerical oracle error, up to **93.78×** 1-core SKV / **43.24×** 1-core plain COG / **214.1×** 4-core SKV / **129.2×** 4-core plain COG on 10 m WorldCover, **8.47×** 1-core / **25.0×** 4-core on 1,000 H3 hex batches, and **2.05×** faster 1.30B-pixel WorldCover SKV compilation `26.15 s` → `12.77 s` cutting break-even $N^*$ from `181` → `75` queries); archived `v0.4.0` (`51301916462`) verbatim under `benchmarks/sota/results/v0.4.0_51301916462/`.
+
+### 6. Fixes from the review of 0.5.0 ([issue 10](https://github.com/FlorentCf/skarve/issues/10))
+
+These returned wrong results without an error:
+
+- **Medians and quantiles** were wrong on some zones above two million pixels and on some SKV snapshots. Both now use the same new code (`src/quantile_select.rs`), which is also faster: on one thread, the median of 4,096 × 4,096 pixels of noise in an SKV snapshot takes 0.9 s instead of 7.3 s.
+- **NoData** in Float32 GeoTIFF files and NumPy arrays was counted as data if Float32 can only approximate the declared value, as with `-9999.9` or `-3.4028235e+38`.
+- **Zarr** stores were read without the NoData value that xarray and GDAL keep in `fill_value`. Stores that xarray had sliced, flipped or coarsened were measured in the wrong place. Rewritten chunks could go unnoticed. See [Zarr stores](docs/sources-and-caching.md#zarr-stores).
+- **`merge_partials`** accepted parts of different zones or rasters. It also didn't say when a part was missing, which the new field `complete` does. To merge parts measured on copies of one raster, give them the same `dataset_id`. See [One zone, several workers](docs/batch.md#one-zone-several-workers).
+- **`cleave_columns`, `cleave_arrow` and `cleave_dataframe`** left out statistics that have no column, returned a sum of 0.0 if only a median was requested, and gave partly covered zones the status `ok`. Zones in a GeoDataFrame were used without a look at their CRS.
+
+Other fixes:
+
+- `infuse_array(copy=False)` could read freed memory if the program dropped the source, or closed it during a query.
+- Zarr v3 stores that xarray wrote with a NoData value for floats could not be opened.
+- The unit of a GeoTIFF band was lost if the band had no scale or offset, also in SKV snapshots of the file.
+- When a parallel worker fails, the error now names the cause.
+- Forked processes, such as those of Python's `multiprocessing` on Linux, waited forever if the first process had used several threads before. They work now, and may also use rasters that the first process had opened, in files or over HTTP.
+- Windows wheels can be built again.
+
+What to do after updating:
+
+- **SKV snapshots** with such a Float32 NoData value were compiled with wrong summaries. They are refused, so compile them again. To get a missing band unit back, compile the snapshot again too.
+- **Saved indexes** of Zarr stores, and of GeoTIFF files with such a NoData value or a band unit, are refused. Build them again.
+- **Partial results** in the earlier format are refused. Measure them again.
+
+### 7. Real-world polygons
+
+Zones had to have at most 10,000 corners, 128 parts and 128 holes, cover at most 500 million pixels, and pass a validity check that refused harmless flaws. Coastlines, archipelagos and countries at 10 m failed. These limits are gone:
+
+- **Any outline**: 5,000 islands take 0.04 s and 200,000 corners 0.1 s. Z and M values are ignored, and polygons are taken out of a `GeometryCollection`.
+- **Any size**: 710 million pixels of a 10 m raster take 0.1 s on 4 cores. The memory depends on the length of the outline, no longer on the area.
+- **Harmless flaws are accepted**: parts that share an edge, outlines that touch themselves, spikes, and overlaps as small as rounding errors. If the area really is unclear, the error says why and where: `two parts overlap near (500750, 5999250)`. See [Polygons](docs/polygons.md).
+- **Aligned zones stay aligned**: a zone made of whole pixels no longer touches a billionth of its neighbors because of rounding, which could change its minimum, maximum and count.
+- **Latitudes up to ±90°** are accepted on EPSG:4326 rasters.
+
+The same new code (`src/shape.rs`, `src/shape_check.rs`, `src/coverage.rs`, `src/precise.rs`) serves all queries. Tests compare it with exact arithmetic on random zones.
+
+### 8. Statistics of many zones in one call
+
+`zonal_stats(zones, raster, stats)` in Python takes a GeoDataFrame, vector file, Arrow table or list of geometries, and a file, URL, rasterio dataset, xarray DataArray or NumPy array. It returns a table with one row for each zone. See [Statistics of many zones](docs/zonal-stats.md).
+
+A new engine works behind it (`src/zonal.rs`):
+
+- **Any number of zones**: a million small zones on a raster of 10,000 × 10,000 pixels take 2.3 s on 4 cores, starting from a GeoDataFrame. See [How fast Skarve is](docs/performance.md). `cleave` stopped with an error above about 20,000 zones.
+- **Bounded memory**: the engine reads one group of blocks after the other, whatever the size of the raster. Large zones are divided between the cores.
+- **The same digits every time**: neither the number of threads nor the other zones change a result.
+- **Fast medians**: those of 500 zones with about 130,000 pixels each take 0.42 s on 4 cores, and 25 s with exactextract. Skarve does not sort the pixels, but looks closer at the few that can be a percentile. It also keeps them in a third of the memory, and `carve` and `cleave` read very large zones two times instead of three for this.
+- **More statistics**: `coverage`, `range`, `cv`, `majority`, `minority`, `variety`, `frac` and any percentile, with the names that rasterstats and exactextract use. In all queries, a fraction such as `0.1` now counts as exactly a tenth and not as the nearest binary number, which could give the next higher value.
+- **Many bands**: up to 65,535 instead of 64, in files with any order of the bands.
+- **Any layout**: TIFF files with compressed strips or blocks up to 1 GiB instead of 64 MB.
+- **More missing values**: `nodata` names values that the file does not.
+
+Coordinate systems, for all queries:
+
+- GeoTIFF files with a CRS without an EPSG code, such as the sinusoidal one of MODIS, use the fast reader. A file without a CRS can be opened with `crs` in the source specification.
+- Rasters in NAD83, ETRS89 and other geographic systems besides EPSG:4326 are accepted.
+- Two definitions of one CRS count as equal, also if one is a code and the other a text.
+
+Limits for reading over HTTP can be raised up to what a whole raster needs. The defaults are unchanged.
+
+### 9. TIFF files of any kind without GDAL
+
+The built-in reader now also handles what it had left to GDAL, so that builds without GDAL, such as the prebuilt packages, read almost any TIFF file, and all builds read these files faster. See [TIFF files](docs/sources-and-caching.md#tiff-files).
+
+- **Numbers**: scale and offset, 64-bit integers, 16-bit floats and integers of 1 to 15 bits.
+- **Missing pixels**: masks inside the file or in a file `.msk`, alpha bands, and a NoData value for each band.
+- **Files next to the raster**: `.aux.xml` files of GDAL and QGIS, and world files.
+- **Overviews**, also in builds with GDAL. If a raster has a mask but the chosen overview has none, opening it fails, because all of its pixels would count.
+- **Coordinate systems without an EPSG code**, such as the sinusoidal grid of MODIS or the Albers projection of US land cover.
+
+A test writes random files with GDAL and compares both readers: numbers, masks, metadata and results. The pixels that a mask needs are fetched together with the data over HTTP.
+
+Fixed on the way: a raster in a projection that GeoTIFF has no keys for, such as Mollweide, could be taken for one in longitude and latitude, in builds with GDAL as well. And without GDAL, a coordinate system in WKT counted as WGS 84, a UTM zone or Web Mercator by its name alone, even if its numbers said something else.
+
+### 10. Rasters that Python reads
+
+`zonal_stats` works with whatever other Python packages can open. It asks them for the blocks that touch a zone, one after the other, and never needs the whole raster in memory.
+
+- **Files in other formats**, such as JPEG 2000, NetCDF, GRIB, VRT or TIFF with LERC compression, by their path, if rasterio is installed. Several threads read different blocks at the same time.
+- **xarray and dask**: a DataArray whose values are still in a file, or are computed when they are needed, does not have to be loaded before. Skarve reads GeoTIFF files that rioxarray opened itself: 10,000 small zones on 100 million pixels take 0.25 s instead of 1.6 s.
+- **NumPy arrays** are used where they are, instead of being copied and hashed: 0.08 s instead of 0.46 s for the same zones.
+- **Errors** while reading are raised as rasterio, xarray or dask raised them, and Ctrl-C stops the query.
+- **C interface**: `re_register_reader` takes a function that reads a block, for programs with rasters of their own.
+
+### 11. Anywhere on the globe
+
+- **Longitudes from 0 to 360**, as in most climate data, work with zones from -180 to 180, and the other way round. Such zones silently had no data before.
+- **Zones that cross the edge of a global raster**, such as the United Kingdom at 0° or Fiji at 180°, get their pixels from both ends. This holds for all queries and all coordinate systems in degrees.
+- **`reproject` is right everywhere**, and not only for zones close to the raster:
+  - **Edges keep their course.** Only the corners were moved before, so that a box of 5° at 60° N was up to 2.6 km off on a map in UTM. Now no point of an outline is off by more than about 1/10,000 of a pixel. Results of zones with long edges change.
+  - **Zones much larger than the raster work.** Russia on a map of Moscow, or any country on a map in UTM, was refused, lost or had a wrong shape if one of its corners could not be moved.
+  - **Zones may contain a pole or cross the edge of a map**, such as Antarctica in a polar projection, or Fiji in Web Mercator. Some had no data before, and Greenland had 75,373 pixels too many on one map.
+  - **Grids of climate models with their own north pole** (`rotated_pole`, as in CORDEX) work with zones in any CRS.
+- **`re_set_projection`** in the C interface lets a program move points between coordinate systems that the engine does not know itself. Python uses it to ask `pyproj`.
+- **Projections made of several parts**, such as Goode's Homolosine of SoilGrids or a rotated pole, could crash the program. PROJ, which GDAL uses, writes into the memory of threads that have ended. Skarve now makes all transformations in one thread that does not end.
+- **`carve_partial` measures the same zone in every shard** if it is reprojected, and says so if workers got it with different corners or in different coordinate systems.
+- **xarray rasters named `rlon` and `rlat`**, or described by the CF conventions, are understood without help. An error says so if the variable with the CRS is missing.
+- **`raster_crs` in `zonal_stats`** names the CRS of a raster that does not say it itself, such as a NumPy array.
+
+### 12. Areas on the ground
+
+`zonal_stats` knows how large each pixel is on the ground, for rasters in degrees and on any map. A plain mean counts a pixel at 60° N as much as one at the equator, although it covers half as much in degrees, and a quarter in Web Mercator.
+
+- **`weights="area"`** weighs each pixel by its area, for `weighted_mean` and all other weighted statistics.
+- **`area`** gives square meters with data, and **`class_area`** those of each class, such as each kind of land cover. `class_count` does the same in pixels.
+- **On the ellipsoid of the raster's CRS**, and not on a sphere: areas of pixels differ from geodesic ones by PROJ by less than 1 part in 5,000,000. On equal-area maps all pixels have exactly the same area.
+- **Classes by weight**: `weighted_majority`, `weighted_minority` and `weighted_frac`, for weights of any kind.
+
+See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
+
+### 13. Faster decompression
+- **DEFLATE and ZSTD decompress 2 to 5 times as fast** on every system, in TIFF files, Zarr stores and SKV snapshots. libdeflate and zstd are now part of each build, where Linux builds used to look for libdeflate on the system and all others had only decoders in Rust. The Cargo feature `fast-codecs` turns this off. Means of 10,000 zones of 13 pixels on a DEFLATE raster of 100 million pixels take 0.22 s on 4 cores with the wheel, and took 0.41 s.
+- **Blosc chunks**, the default of Zarr, decompress 1.5 to 1.8 times as fast with LZ4, and 7 to 46 times as fast if their bits are shuffled. A query of 26 million pixels on one core, before and after, in seconds:
+
+  | Chunks of `float32` | Before | After |
+  |---|---|---|
+  | Blosc, LZ4 | 0.150 | 0.130 |
+  | Blosc, LZ4 with shuffled bits | 1.954 | 0.082 |
+  | Blosc, ZSTD | 0.696 | 0.142 |
+  | Blosc, ZLIB | 0.340 | 0.176 |
+  | ZSTD | 0.677 | 0.157 |
+  | ZLIB | 0.477 | 0.210 |
+  | GZIP | 0.398 | 0.178 |
+
+- **BloscLZ** chunks can be read, and small chunks that C-Blosc writes as one stream. Both used to fail.
+- **A wrong checksum of ZSTD data is an error.** It used to be read and ignored.
+
+### 14. Installed without a compiler
+- **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
+- **npm packages with a finished library** for the same systems. `npm install @skarve/engine` gets the one that fits, and used to need Rust and a C compiler. No script has to run, so it also works with pnpm, Yarn and Bun, which run none unless they are told to.
+- Each wheel and each npm package is installed on its system in CI and has to pass tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes the wheels.
+- **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
+- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for zones and rasters in all formats of GDAL. An error that a package is missing says so.
+- The pages of the packages on PyPI, npm and crates.io say what Skarve does and how to begin.
+
+### 15. Files in buckets and on any server
+- **Buckets** of Amazon S3, Google Cloud Storage and Azure, and of services that work like S3, such as Cloudflare R2: `"s3://bucket/dem.tif"`, `"gs://…"` and `"az://…"` name rasters and files with zones in every language, and `"s3://bucket/tiles/*.tif"` many files as one raster. Public buckets need no settings. For private ones, Skarve finds the keys where the programs of each cloud and GDAL do, such as in `AWS_PROFILE`, from `aws sso login`, a file of Google, `az login` or the role of the machine, and replaces them before they end. This needs neither GDAL nor another package. See [Files in buckets](docs/sources-and-caching.md#files-in-buckets).
+- **Many parts at the same time.** `zonal_stats` downloads up to 16 parts of a raster at the same time, and computes meanwhile. 100 zones that cover a COG of 10,980 × 10,980 pixels take 0.6 seconds on a server that needs 50 ms for each answer, instead of 3.8 seconds with one request after the other. For a single zone, three requests are enough, one of them to open the file. This works for Zarr, SKV and mosaics as well, and `http.max_concurrency` allows up to 64 requests.
+- **Limits for requests and downloads are for a query**, not for as long as a raster is open. Before, a program that keeps a raster open could not read it any more after 4,096 requests or 128 MiB, whatever it had asked for. The message names the option that allows more.
+- **A lost connection does not end a query.** Skarve tries again if a server is busy, does not answer or breaks off, and goes on where a download stopped. Before, the first failure ended the query, and the source could not be used any more. `http.retries` sets the number of tries, see [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
+- **Proxies** from `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are used, and **certificates** of the operating system and of `SSL_CERT_FILE`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are trusted. Before, no raster on a server could be read in a network that needs them.
+- **Servers without a strong `ETag`** can be used with `http.require_strong_etag: false`, and redirects with `http.redirects`. `zonal_stats` allows both, and also `http://` addresses that the caller passes to it. Servers that do not answer `HEAD` requests work as well.
+- Messages say what went wrong, such as "the server has no such file (HTTP 404)" or "the certificate of the server is not trusted", and never contain the address.
+- An SKV file on a server accepts the same `http` options as other rasters. Before, it had smaller limits for the cache and for a request, and could not be read any more after 65,536 reads.
+- Two remote Zarr arrays with the same metadata file had the same identity, so a saved index of one was accepted for the other.
+
+### 16. Many files, several rasters, and weights from another raster
+
+- **Files side by side are one raster**: `"tiles/*.tif"` or `mosaic([...])`. A query is about as fast as on one file: means and largest values of 100 zones that cover 120 million pixels in 36 files take 0.23 s on 4 cores, and took 1.2 s. 4,096 files open in 0.1 s, and only those that zones touch are read. Where files overlap, a missing pixel of the first file is looked up in the others. Files may have different NoData values, types and scales. See [Files side by side](docs/zonal-stats.md#files-side-by-side).
+- **Several rasters in one call**, in a list, a dictionary with names or an `xarray.Dataset`, give one table. They may have pixels of different sizes and different coordinate systems. Those with the same pixels are read together. See [Several rasters](docs/zonal-stats.md#several-rasters).
+- **Weights from another raster**, such as numbers of people, also if its pixels are larger, smaller or begin elsewhere, as long as both consist of whole cells of a common finer grid. No raster is resampled. See [Weights](docs/zonal-stats.md#weights).
+- **More statistics**: `weighted_cv`, `class_weight` for the weight of each class, and the place of the smallest and the largest value, `min_center_x` to `max_center_y`.
+- **Results as files**: CSV, JSON, Parquet, GeoJSON, GeoPackage, FlatGeobuf and Shapefile in Python, the first two and GeoJSON everywhere else, and `output="geojson"`.
+- **Warnings** if something is probably not meant that way, such as zones that do not touch the raster.
+- A zone that covers less than a millionth of a pixel had no pixel at all in some places, and now has it everywhere. The same is true for parts of very thin zones.
+
+### 17. The same call everywhere
+
+- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL, and comes with all packages: `npx skarve` works as well, `python -m skarve` too, and `cargo install skarve` installs it by this name. For 200,000 zones on a raster of 100 million pixels, reading the files, measuring and writing the table take 0.9 s on 4 cores if the zones are GeoJSON, and 0.5 s if they are a GeoPackage, a shapefile or a FlatGeobuf file. See [CLI](docs/cli.md#statistics-of-zones).
+- **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
+- **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
+- **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
+- **GeoParquet files** need no other package either. Skarve reads the outlines of a million zones in 0.11 s on 4 cores, where `geopandas.read_parquet` takes 1.0 s for the file. It reads all versions of GeoParquet, files with Parquet's own type for outlines or with WKB, and lists and structures as in the files of Overture Maps, whose members have names such as `names.primary`. Of a file on a server or in a bucket, it only gets the parts that it needs.
+- Shapefiles may have texts in any encoding that their `.cpg` or `.dbf` file names, and a GeoPackage may be open in another program that has not written everything into the file yet. `NaN` in the properties of GeoJSON, which Python writes, is a missing value. GeoJSON may name its CRS once, as GDAL writes it, or in each geometry, as PostGIS does.
+- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with more than 140,000 files that were damaged at random.
+- All of them have the same statistics, checks, warnings and names of columns.
+- Errors of the command line are one line that says what is wrong, for all commands. It is no error if the program that reads its output stops early, as `head` does.
+- The command is a part of the library (`re_main` in C), so wheels are a quarter smaller. `import skarve` takes 15 ms, and took 40.
+
+### 18. Coordinate systems without GDAL or PROJ
+
+Skarve now knows more than 11,500 coordinate systems of EPSG and Esri itself, in every language and every build. Before, builds without GDAL only knew WGS 84, its UTM zones and Web Mercator, and Python needed `pyproj` for all others. See [Coordinate systems](docs/coordinate-systems.md).
+
+- **Any definition**: codes, WKT of all versions, PROJJSON, PROJ strings and the keys of GeoTIFF, with more than 60 projections and any parameters. Two definitions of the same system are recognized as such.
+- **Climate and weather data** lie where the CF conventions say, in Zarr stores and xarray: rotated poles, geostationary satellites, coordinates in kilometers or radians, and longitudes and latitudes that name no CRS. Units that do not fit the CRS are an error.
+- **As exact as PROJ**: within 0.03 mm on nearly all maps. The tests compare it with PROJ in more than 600 places, and with the worked examples of IOGP, which maintains the EPSG dataset. Between old datums it uses the best published parameters for the place, as PROJ does without grids, and leaves this to PROJ if that has grids.
+- **Right where PROJ is not**: entries of the public tables for Kosovo, Thailand and San Francisco are wrong, and PROJ reads one for Belgium in a wrong way, by 190 meters to 1.6 kilometers and more. Skarve does not have these errors.
+- **`infuse_xarray`** takes arrays with their dimensions in any order, such as `(x, y)`.
+
+### 19. Other improvements
+
+- `cleave` finds medians and quantiles of zones above 262,144 pixels in bounded memory, too, with exactly the same results.
+- `cleave_dataframe()` no longer runs the whole query twice if `pyarrow` is not installed.
+- The hash that protects rasters in memory from changes is computed on all cores, and only once.
+- `EngineError` for a wrong request is also a `ValueError` in Python (`RequestError`).
 
 ## 0.4.0
 

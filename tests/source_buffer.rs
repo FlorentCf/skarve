@@ -1,7 +1,7 @@
 use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
 use raster_engine::{
     Skarve,
-    io::open_source,
+    io::{open_source, open_source_with_gdal},
     skv::{CompileOptions, compile},
     source_buffer::{Request, read},
 };
@@ -42,7 +42,7 @@ fn qualified_pixel_wide_raw_group_keeps_budget_masks_and_normalized_cap() {
     ds.build_overviews("NEAREST", &[2], &[]).unwrap();
     drop(ds);
     let cancel = AtomicBool::new(false);
-    let source = open_source(
+    let source = open_source_with_gdal(
         &serde_json::from_value(json!({"location":path})).unwrap(),
         &cancel,
     )
@@ -110,7 +110,7 @@ fn qualified_pixel_wide_raw_group_keeps_budget_masks_and_normalized_cap() {
         before,
         "budget rejection occurs before reading"
     );
-    let overview = open_source(
+    let overview = open_source_with_gdal(
         &serde_json::from_value(json!({"location":path,"overview":0})).unwrap(),
         &cancel,
     )

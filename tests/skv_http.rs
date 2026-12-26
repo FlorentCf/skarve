@@ -166,7 +166,7 @@ impl Server {
         }
     }
     fn spec(&self) -> SourceSpec {
-        serde_json::from_value(json!({"location":self.url,"http":{"allow_http":true,"max_requests":32,"timeout_seconds":3}})).unwrap()
+        serde_json::from_value(json!({"location":self.url,"http":{"allow_http":true,"max_requests":32,"timeout_seconds":3,"retries":1}})).unwrap()
     }
 }
 impl Drop for Server {
@@ -214,12 +214,12 @@ fn payload_protocol_failures_invalidate_the_reader_and_reopen_recovers() {
     let data = bytes();
     let cancel = AtomicBool::new(false);
     for (mode, expected) in [
-        (MISSING_ETAG, "required remote response header missing"),
+        (MISSING_ETAG, "no strong ETag"),
         (CHANGED_ETAG, "changed ETag"),
-        (IGNORED_RANGE, "requires 206"),
-        (SHORT_BODY, "body incomplete"),
+        (IGNORED_RANGE, "sends only whole files"),
+        (SHORT_BODY, "also at a second try"),
         (WRONG_RANGE, "Content-Range"),
-        (WRONG_LENGTH, "response length"),
+        (WRONG_LENGTH, "Content-Length"),
     ] {
         let server = Server::new(data.clone());
         let source = SkvSource::open(&server.spec(), &cancel).unwrap();

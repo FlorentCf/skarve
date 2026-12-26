@@ -1,8 +1,12 @@
 //! Independently derived fractional value-field boundary integration.
 //! See docs/CUMULATIVE_FINDINGS.md for derivation, numerical guards and provenance.
-use crate::{aggregate, coverage, model::*};
+use crate::{
+    aggregate, coverage,
+    model::*,
+    shape::{Shape, orientation},
+};
 use anyhow::{Result, ensure};
-use geo::Area;
+use geo::Coord;
 use serde::Serialize;
 use serde_json::Value;
 use std::{sync::atomic::AtomicBool, time::Instant};
@@ -377,29 +381,20 @@ impl CumulativeField {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let (geometry, _) = coverage::geometry(input, &self.grid, cancel)?;
+        let zone = coverage::Zone::read(input, &self.grid, MAX_BYTES, cancel)?;
         let mut diagnostics = CumulativeDiagnostics {
             preparation_bytes: self.bytes,
             preparation_ms: self.preparation_ms,
             ..Default::default()
         };
-        let area = geometry.unsigned_area();
-        let perimeter: f64 = geometry
-            .0
-            .iter()
-            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors().iter()))
-            .flat_map(|r| r.lines())
-            .map(|e| (e.end.x - e.start.x).hypot(e.end.y - e.start.y))
-            .sum();
-        let attempt = if area > 0. && (area < 1e-4 || area < perimeter * 1e-7) {
+        let attempt = if zone.exact {
             Err(anyhow::anyhow!(
                 "small/thin support requires strict exact-rational coverage"
             ))
         } else {
             self.integrate(
                 r,
-                input,
-                &geometry,
+                &zone.world,
                 &selection,
                 needs_sum,
                 cancel,
@@ -459,8 +454,7 @@ impl CumulativeField {
     fn integrate(
         &self,
         r: &Raster,
-        input: &Value,
-        geometry: &geo::MultiPolygon<f64>,
+        zone: &Shape,
         selection: &[usize],
         needs_sum: bool,
         cancel: &AtomicBool,
@@ -468,81 +462,68 @@ impl CumulativeField {
     ) -> Result<Vec<CumulativeBandResult>> {
         let mut sums = vec![I::default(); selection.len()];
         let mut supports = sums.clone();
-        let raw_polygons: Vec<&Value> = if input["type"] == "Polygon" {
-            vec![&input["coordinates"]]
-        } else {
-            input["coordinates"].as_array().unwrap().iter().collect()
-        };
         let block = match self.origin {
             Origin::Full => self.grid.width,
             Origin::Blocked { columns } => columns,
         };
-        for (polygon, raw) in geometry.0.iter().zip(
-            raw_polygons
-                .into_iter()
-                .filter(|p| p.as_array().is_some_and(|a| !a.is_empty())),
-        ) {
-            for (ring_index, (ring, raw_ring)) in std::iter::once(polygon.exterior())
-                .chain(polygon.interiors().iter())
-                .zip(raw.as_array().unwrap())
-                .enumerate()
-            {
-                let sign = geo::Polygon::new(ring.clone(), vec![])
-                    .signed_area()
-                    .signum()
-                    * if ring_index == 0 { 1. } else { -1. };
-                let points = read_points(raw_ring, &self.grid)?;
-                let min_x = points
-                    .iter()
-                    .map(|p| p.x.lo)
-                    .fold(f64::INFINITY, f64::min)
-                    .max(0.)
-                    .min(self.grid.width as f64);
-                let max_x = points
-                    .iter()
-                    .map(|p| p.x.hi)
-                    .fold(f64::NEG_INFINITY, f64::max)
-                    .max(0.)
-                    .min(self.grid.width as f64);
-                if max_x <= min_x {
+        for ring in &zone.rings {
+            // Rows of the grid run down, so a ring that turns left in the CRS turns right here.
+            let (turn, _) = orientation(zone.ring(ring), cancel)?;
+            let sign = if ring.hole { turn } else { -turn } as f64;
+            if turn == 0 {
+                continue;
+            }
+            let points = read_points(zone.ring(ring), &self.grid)?;
+            let min_x = points
+                .iter()
+                .map(|p| p.x.lo)
+                .fold(f64::INFINITY, f64::min)
+                .max(0.)
+                .min(self.grid.width as f64);
+            let max_x = points
+                .iter()
+                .map(|p| p.x.hi)
+                .fold(f64::NEG_INFINITY, f64::max)
+                .max(0.)
+                .min(self.grid.width as f64);
+            if max_x <= min_x {
+                continue;
+            }
+            let first = (min_x as usize / block) * block;
+            for origin in (first..max_x.ceil() as usize).step_by(block) {
+                check_cancel(cancel)?;
+                let end = (origin + block).min(self.grid.width);
+                let clipped = if matches!(self.origin, Origin::Full) {
+                    points.clone()
+                } else {
+                    d.strip_ring_clips += 1;
+                    ensure!(
+                        d.strip_ring_clips.saturating_mul(points.len()) <= 100_000_000,
+                        "cumulative strip clipping work budget exceeded"
+                    );
+                    let clipped = clip_x(&points, origin as f64, true)?;
+                    clip_x(&clipped, end as f64, false)?
+                };
+                if clipped.len() < 3 {
                     continue;
                 }
-                let first = (min_x as usize / block) * block;
-                for origin in (first..max_x.ceil() as usize).step_by(block) {
-                    check_cancel(cancel)?;
-                    let end = (origin + block).min(self.grid.width);
-                    let clipped = if matches!(self.origin, Origin::Full) {
-                        points.clone()
-                    } else {
-                        d.strip_ring_clips += 1;
-                        ensure!(
-                            d.strip_ring_clips.saturating_mul(points.len()) <= 100_000_000,
-                            "cumulative strip clipping work budget exceeded"
-                        );
-                        let clipped = clip_x(&points, origin as f64, true)?;
-                        clip_x(&clipped, end as f64, false)?
-                    };
-                    if clipped.len() < 3 {
-                        continue;
-                    }
-                    let mut previous = *clipped.last().unwrap();
-                    for &point in &clipped {
-                        self.edge(
-                            r,
-                            previous,
-                            point,
-                            origin,
-                            end,
-                            sign,
-                            selection,
-                            needs_sum,
-                            &mut sums,
-                            &mut supports,
-                            d,
-                            cancel,
-                        )?;
-                        previous = point;
-                    }
+                let mut previous = *clipped.last().unwrap();
+                for &point in &clipped {
+                    self.edge(
+                        r,
+                        previous,
+                        point,
+                        origin,
+                        end,
+                        sign,
+                        selection,
+                        needs_sum,
+                        &mut sums,
+                        &mut supports,
+                        d,
+                        cancel,
+                    )?;
+                    previous = point;
                 }
             }
         }
@@ -754,18 +735,16 @@ impl CumulativeField {
     }
 }
 
-fn read_points(ring: &Value, grid: &Grid) -> Result<Vec<Point>> {
-    ring.as_array()
-        .unwrap()
-        .iter()
+fn read_points(ring: &[Coord<f64>], grid: &Grid) -> Result<Vec<Point>> {
+    ring.iter()
         .map(|p| {
             Ok(Point {
-                x_identity: Some((false, p[0].as_f64().unwrap().to_bits())),
-                y_identity: Some((false, p[1].as_f64().unwrap().to_bits())),
-                x: I::point(p[0].as_f64().unwrap())
+                x_identity: Some((false, p.x.to_bits())),
+                y_identity: Some((false, p.y.to_bits())),
+                x: I::point(p.x)
                     .sub(I::point(grid.transform[0]))
                     .div(I::point(grid.transform[1]))?,
-                y: I::point(p[1].as_f64().unwrap())
+                y: I::point(p.y)
                     .sub(I::point(grid.transform[3]))
                     .div(I::point(grid.transform[5]))?,
             })

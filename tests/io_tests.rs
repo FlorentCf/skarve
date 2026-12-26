@@ -312,6 +312,7 @@ fn range_transport_checks_response_identity_integrity_and_budgets() {
                 max_download_bytes: 4,
                 max_range_bytes: 4,
                 timeout_seconds: 2,
+                retries: 0,
             },
         )
         .unwrap();
@@ -436,6 +437,7 @@ fn remote_cog_window_from_controlled_server() {
             max_download_bytes: 1024 * 1024,
             max_range_bytes: 1024 * 1024,
             timeout_seconds: 2,
+            retries: 0,
         },
     );
     if expected_failure {

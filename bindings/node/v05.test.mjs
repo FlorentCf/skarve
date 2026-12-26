@@ -60,10 +60,12 @@ test('v0.5.0 infuseBuffer, rotated affine pullback, distributed partials, and 50
       }
     }
 
-    // Tampered partial MAC must fail closed
+    // A damaged partial must fail closed, and a missing one must show
     const bad = structuredClone(partials[0]);
-    bad.blake3_mac = '0'.repeat(64);
-    await assert.rejects(sk.mergePartials([bad, partials[1]]), /integrity|BLAKE3/);
+    bad.blake3_checksum = '0'.repeat(64);
+    await assert.rejects(sk.mergePartials([bad, partials[1]]), /integrity checksum/);
+    assert.equal(merged.complete, true);
+    assert.equal((await sk.mergePartials(partials.slice(1))).complete, false);
 
     // 5,000-zone cleaveColumns (> old 4,096 ceiling!)
     const zones = Array.from({ length: 5000 }, (_, i) => {

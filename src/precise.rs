@@ -1,239 +1,283 @@
-//! Bounded exact-rational coverage for ill-conditioned, very small support.
-//! Interpret submitted binary64 world coordinates and affine coefficients
-//! exactly. Only final area fractions are rounded back to binary64.
+//! Exact coverage of zones that are so small or thin that rounding would change their result.
+//!
+//! This is the method of [`crate::coverage`] in rational numbers. Coordinates and the affine
+//! coefficients of the grid count with their exact binary64 values; only the final fractions and
+//! areas are rounded. The work grows with the number of pixels along the outline.
 use crate::{
-    coverage::Cell,
-    model::{Grid, Sum, check_cancel},
+    coverage::{Cell, Covered, Span},
+    model::{Grid, check_cancel},
+    shape::Shape,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use num_rational::BigRational as R;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
-#[derive(Clone)]
-struct Point {
-    x: R,
-    y: R,
-}
-fn f(v: f64) -> R {
+/// Memory for the exact coordinates of a corner and its edges.
+pub(crate) const VERTEX_BYTES: usize = 4096;
+/// How many times an edge may meet a pixel. Each takes some microseconds.
+const MAX_WORK: f64 = 4e6;
+
+fn exact(v: f64) -> R {
     R::from_float(v).expect("validated finite coordinate")
 }
+
 fn integer(v: usize) -> R {
     R::from_integer(v.into())
 }
-fn clip(
-    input: &[Point],
-    axis: usize,
-    value: usize,
-    greater: bool,
-    cancel: &AtomicBool,
-) -> Result<Vec<Point>> {
-    check_cancel(cancel)?;
-    if input.is_empty() {
-        return Ok(Vec::new());
+
+/// An edge in pixels, from its end with the smaller row to the other one.
+struct Edge {
+    a: [R; 2],
+    b: [R; 2],
+    /// Whether the zone lies to the left of the edge.
+    zone_is_left: bool,
+    /// Rows of the ends, rounded outwards.
+    rows: [f64; 2],
+}
+
+impl Edge {
+    fn at(&self, y: &R) -> R {
+        &self.a[0] + (y - &self.a[1]) * (&self.b[0] - &self.a[0]) / (&self.b[1] - &self.a[1])
     }
-    let bound = integer(value);
-    let coord = |p: &Point| if axis == 0 { p.x.clone() } else { p.y.clone() };
-    let inside = |p: &Point| {
-        if greater {
-            coord(p) >= bound
-        } else {
-            coord(p) <= bound
+}
+
+/// The piece of an edge inside a row.
+struct Piece {
+    left: R,
+    right: R,
+    /// Height of the piece, negative if the zone lies to its right.
+    height: R,
+    /// Pixels that it passes through: `[first, end)`.
+    first: i64,
+    end: i64,
+}
+
+impl Piece {
+    /// The part of the pixel at column `x`, which this piece touches, that lies to its left.
+    fn left_part(&self, x: i64) -> R {
+        let x = R::from_integer(x.into());
+        let (a, b) = (&self.left - &x, &self.right - &x);
+        if a == b {
+            return a;
         }
-    };
-    let mut output = Vec::new();
-    let mut a = input.last().unwrap();
-    for (index, b) in input.iter().enumerate() {
-        if index % 64 == 0 {
+        let from = a.clone().max(R::zero());
+        let to = b.clone().min(R::one());
+        let inside = (&from + &to) * (&to - &from) / integer(2);
+        (inside + (&b - &to)) / (b - a)
+    }
+}
+
+fn place(grid: &Grid, shape: &Shape, cancel: &AtomicBool) -> Result<Vec<[R; 2]>> {
+    let t = grid.transform.map(exact);
+    let aligned = t[2].is_zero() && t[4].is_zero();
+    let determinant = &t[1] * &t[5] - &t[2] * &t[4];
+    ensure!(
+        !determinant.is_zero(),
+        "degenerate non-invertible affine transform"
+    );
+    let mut points = Vec::with_capacity(shape.points.len());
+    for (i, p) in shape.points.iter().enumerate() {
+        if i % 64 == 0 {
             check_cancel(cancel)?;
         }
-        if inside(a) != inside(b) {
-            let t = (&bound - coord(a)) / (coord(b) - coord(a));
-            let mut p = Point {
-                x: &a.x + &t * (&b.x - &a.x),
-                y: &a.y + &t * (&b.y - &a.y),
-            };
-            if axis == 0 {
-                p.x = bound.clone();
-            } else {
-                p.y = bound.clone();
-            }
-            output.push(p);
-        }
-        if inside(b) {
-            output.push(b.clone());
-        }
-        a = b;
+        let (x, y) = (exact(p.x) - &t[0], exact(p.y) - &t[3]);
+        points.push(if aligned {
+            [x / &t[1], y / &t[5]]
+        } else {
+            [
+                (&t[5] * &x - &t[2] * &y) / &determinant,
+                (&t[1] * &y - &t[4] * &x) / &determinant,
+            ]
+        });
     }
-    Ok(output)
+    Ok(points)
 }
-fn area(points: &[Point], cancel: &AtomicBool) -> Result<R> {
-    check_cancel(cancel)?;
-    if points.len() < 3 {
-        return Ok(R::zero());
-    }
-    let origin = &points[0];
+
+/// Area of a closed ring, negative if it runs clockwise.
+fn signed_area(points: &[[R; 2]], cancel: &AtomicBool) -> Result<R> {
     let mut total = R::zero();
-    let mut a = points.last().unwrap();
-    for (index, b) in points.iter().enumerate() {
-        if index % 64 == 0 {
+    for (i, pair) in points.windows(2).enumerate() {
+        if i % 64 == 0 {
             check_cancel(cancel)?;
         }
-        total += (&a.x - &origin.x) * (&b.y - &origin.y) - (&b.x - &origin.x) * (&a.y - &origin.y);
-        a = b;
+        let (a, b) = (&pair[0], &pair[1]);
+        // Relative to the first point, which keeps the numbers short.
+        let o = &points[0];
+        total += (&a[0] - &o[0]) * (&b[1] - &o[1]) - (&b[0] - &o[0]) * (&a[1] - &o[1]);
     }
-    Ok(total.abs() / integer(2))
+    Ok(total / integer(2))
 }
-pub fn coverage(
-    grid: &Grid,
-    input: &Value,
-    bounds: [usize; 4],
-    vertices: usize,
-    max_bytes: usize,
-    cancel: &AtomicBool,
-) -> Result<(Vec<Cell>, f64, f64)> {
-    check_cancel(cancel)?;
-    let [xmin, xmax, lo, hi] = bounds;
-    let cells = (xmax - xmin)
-        .checked_mul(hi - lo)
-        .ok_or_else(|| anyhow::anyhow!("precision work overflow"))?;
-    ensure!(
-        cells <= 100_000 && cells.checked_mul(vertices).is_some_and(|n| n <= 1_000_000),
-        "exact precision fallback work budget exceeded"
-    );
-    ensure!(
-        vertices
-            .saturating_mul(4096)
-            .saturating_add(cells.saturating_mul(48))
-            <= max_bytes,
-        "exact precision fallback memory budget exceeded"
-    );
-    let normalized = crate::geometry::normalize_geometry(input, cancel)?;
-    let input = normalized.as_ref();
-    let mut rings = Vec::new();
-    let polygons: Vec<&Value> = if input["type"] == "Polygon" {
-        vec![&input["coordinates"]]
-    } else {
-        input["coordinates"].as_array().unwrap().iter().collect()
-    };
-    let general_affine = grid.transform[2] != 0.0 || grid.transform[4] != 0.0;
-    let t0 = f(grid.transform[0]);
-    let t1 = f(grid.transform[1]);
-    let t2 = f(grid.transform[2]);
-    let t3 = f(grid.transform[3]);
-    let t4 = f(grid.transform[4]);
-    let t5 = f(grid.transform[5]);
-    let det = if general_affine {
-        let d = &t1 * &t5 - &t2 * &t4;
-        ensure!(!d.is_zero(), "degenerate non-invertible affine transform");
-        d
-    } else {
-        R::one()
-    };
-    for polygon in polygons {
-        for (index, ring) in polygon.as_array().unwrap().iter().enumerate() {
-            let coordinates = ring.as_array().unwrap();
-            let mut points = Vec::with_capacity(coordinates.len());
-            for (coordinate_index, v) in coordinates.iter().enumerate() {
-                if coordinate_index % 64 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let wx = f(v[0].as_f64().unwrap());
-                let wy = f(v[1].as_f64().unwrap());
-                let point = if !general_affine {
-                    Point {
-                        x: (wx - &t0) / &t1,
-                        y: (wy - &t3) / &t5,
-                    }
-                } else {
-                    let dx = wx - &t0;
-                    let dy = wy - &t3;
-                    Point {
-                        x: (&t5 * &dx - &t2 * &dy) / &det,
-                        y: (-&t4 * &dx + &t1 * &dy) / &det,
-                    }
-                };
-                points.push(point);
-            }
-            rings.push((points, if index == 0 { 1 } else { -1 }));
-        }
-    }
-    let mut polygon_area = R::zero();
-    for (ring, sign) in &rings {
-        if *sign > 0 {
-            polygon_area += area(ring, cancel)?
+
+/// Area of a zone in pixels.
+pub(crate) fn area(grid: &Grid, shape: &Shape, cancel: &AtomicBool) -> Result<f64> {
+    let points = place(grid, shape, cancel)?;
+    let mut total = R::zero();
+    for ring in shape.rings.iter().filter(|ring| !ring.copy) {
+        let area = signed_area(&points[ring.start..ring.end], cancel)?.abs();
+        if ring.hole {
+            total -= area;
         } else {
-            polygon_area -= area(ring, cancel)?
+            total += area;
         }
     }
-    let mut selected = Sum::default();
-    let mut output = Vec::new();
-    for row in lo..hi {
+    total
+        .to_f64()
+        .context("exact polygon area cannot convert to binary64")
+}
+
+/// Refuse a zone whose edges cross too many pixels of the window. Takes the edges, and the
+/// window, in rounded pixels.
+pub(crate) fn check_work(edges: &[crate::coverage::Edge], window: [f64; 4]) -> Result<()> {
+    let [x0, y0, x1, y1] = window;
+    let part = |a: f64, b: f64, lo: f64, hi: f64| (a.max(b).min(hi) - a.min(b).max(lo)).max(0.);
+    let work: f64 = (edges.iter())
+        .filter(|e| e.b.y >= y0 && e.a.y <= y1)
+        .map(|e| 1. + part(e.a.x, e.b.x, x0, x1) + part(e.a.y, e.b.y, y0, y1))
+        .sum();
+    ensure!(
+        work <= MAX_WORK,
+        "exact precision fallback work budget exceeded: the outline of this very thin zone \
+         crosses {work:.0} pixels"
+    );
+    Ok(())
+}
+
+fn edges(grid: &Grid, shape: &Shape, cancel: &AtomicBool) -> Result<Vec<Edge>> {
+    let points = place(grid, shape, cancel)?;
+    let mut edges = Vec::with_capacity(points.len());
+    for ring in &shape.rings {
+        let ring_points = &points[ring.start..ring.end];
+        let turns_left = signed_area(ring_points, cancel)?.is_positive();
+        for edge in ring_points.windows(2) {
+            let down = edge[0][1] <= edge[1][1];
+            let (a, b) = if down {
+                (&edge[0], &edge[1])
+            } else {
+                (&edge[1], &edge[0])
+            };
+            let row = |v: &R| v.to_f64().unwrap_or(f64::NAN);
+            edges.push(Edge {
+                a: a.clone(),
+                b: b.clone(),
+                zone_is_left: (turns_left != ring.hole) == down,
+                rows: [row(&a[1]).next_down(), row(&b[1]).next_up()],
+            });
+        }
+    }
+    edges.sort_by(|a, b| a.rows[0].total_cmp(&b.rows[0]));
+    Ok(edges)
+}
+
+/// Add the pixels of `window` that the zone covers to `out`, row by row.
+pub(crate) fn scan(
+    grid: &Grid,
+    shape: &Shape,
+    window: [usize; 4],
+    out: &mut Covered,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let [x0, y0, x1, y1] = window.map(|v| v as i64);
+    let edges = edges(grid, shape, cancel)?;
+    let (mut active, mut next) = (Vec::<usize>::new(), 0);
+    for row in y0..y1 {
         check_cancel(cancel)?;
-        let strips = rings
-            .iter()
-            .map(|(ring, sign)| {
-                Ok((
-                    clip(
-                        &clip(ring, 1, row, true, cancel)?,
-                        1,
-                        row + 1,
-                        false,
-                        cancel,
-                    )?,
-                    *sign,
-                ))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for col in xmin..xmax {
-            if col % 64 == 0 {
-                check_cancel(cancel)?;
+        let (top, bottom) = (integer(row as usize), integer(row as usize + 1));
+        active.retain(|&i| edges[i].rows[1] >= row as f64);
+        while let Some(edge) = edges.get(next).filter(|e| e.rows[0] <= (row + 1) as f64) {
+            if edge.rows[1] >= row as f64 {
+                active.push(next);
             }
-            let mut fraction = R::zero();
-            for (ring, sign) in &strips {
-                let value = area(
-                    &clip(
-                        &clip(ring, 0, col, true, cancel)?,
-                        0,
-                        col + 1,
-                        false,
-                        cancel,
-                    )?,
-                    cancel,
-                )?;
-                if *sign > 0 {
-                    fraction += value
-                } else {
-                    fraction -= value
-                }
+            next += 1;
+        }
+        let mut pieces = Vec::new();
+        let mut touched = Vec::new();
+        for edge in active.iter().map(|&i| &edges[i]) {
+            if edge.b[1] <= top || edge.a[1] >= bottom {
+                continue;
             }
-            ensure!(
-                fraction >= R::zero() && fraction <= integer(1),
-                "exact coverage outside [0,1]"
-            );
-            if !fraction.is_zero() {
-                let value = fraction
-                    .to_f64()
-                    .ok_or_else(|| anyhow::anyhow!("exact fraction cannot convert to binary64"))?;
-                ensure!(
-                    value > 0.,
-                    "positive exact coverage below binary64 precision"
-                );
-                selected.add(value);
-                output.push(Cell {
-                    row,
-                    col,
-                    fraction: value,
+            let (u, from) = if edge.a[1] >= top {
+                (edge.a[0].clone(), &edge.a[1])
+            } else {
+                (edge.at(&top), &top)
+            };
+            let (v, to) = if edge.b[1] <= bottom {
+                (edge.b[0].clone(), &edge.b[1])
+            } else {
+                (edge.at(&bottom), &bottom)
+            };
+            let height = if edge.zone_is_left {
+                to - from
+            } else {
+                from - to
+            };
+            let (left, right) = if u <= v { (u, v) } else { (v, u) };
+            let whole = |v: R| v.to_integer().to_i64().context("pixel out of range");
+            let (first, end) = (whole(left.floor())?, whole(right.ceil())?);
+            // An edge between two columns touches no pixel, but the zone begins or ends there.
+            if first.max(x0) < end.min(x1) || (first == end && x0 < first && first < x1) {
+                touched.push([first.max(x0), end.min(x1)]);
+            }
+            if !height.is_zero() {
+                pieces.push(Piece {
+                    left,
+                    right,
+                    height,
+                    first,
+                    end,
                 });
             }
         }
+        pieces.sort_by_key(|p| p.first);
+        // For each piece the height of it and all pieces after it.
+        let mut right_of = vec![R::zero(); pieces.len() + 1];
+        for (i, piece) in pieces.iter().enumerate().rev() {
+            right_of[i] = &right_of[i + 1] + &piece.height;
+        }
+        touched.sort_unstable();
+        // Pixels between two touched ones are entirely inside or outside.
+        let mut done = x0;
+        for [from, to] in touched.into_iter().chain([[x1, x1]]) {
+            let span = |from: i64, to: i64, out: &mut Covered| {
+                let next = pieces.partition_point(|p| p.first <= from);
+                if from < to && right_of[next].is_positive() {
+                    out.spans.push(Span {
+                        row: row as usize,
+                        start: from as usize,
+                        end: to as usize,
+                    });
+                }
+            };
+            span(done, from, out);
+            for col in from.max(done)..to {
+                let next = pieces.partition_point(|p| p.first <= col);
+                let mut fraction = right_of[next].clone();
+                for (i, piece) in pieces[..next].iter().filter(|p| p.end > col).enumerate() {
+                    if i % 16 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    fraction += &piece.height * piece.left_part(col);
+                }
+                // Parts may overlap, or holes reach outside, by less than their corners are exact.
+                if fraction.is_positive() {
+                    let fraction = fraction
+                        .to_f64()
+                        .context("exact fraction cannot convert to binary64")?;
+                    ensure!(
+                        fraction > 0.,
+                        "positive exact coverage below binary64 precision"
+                    );
+                    out.cells.push(Cell {
+                        row: row as usize,
+                        col: col as usize,
+                        fraction: fraction.min(1.),
+                    });
+                }
+            }
+            done = done.max(to);
+            ensure!(out.len() <= limit, "coverage plan budget exceeded");
+        }
     }
-    Ok((
-        output,
-        selected.value(),
-        polygon_area
-            .to_f64()
-            .ok_or_else(|| anyhow::anyhow!("exact polygon area cannot convert to binary64"))?,
-    ))
+    Ok(())
 }

@@ -1,6 +1,7 @@
 //! Read-only GDAL VSI transport over bounded conditional HTTP requests.
 //! No network proxy, unregistered pathname, or global GDAL curl cache is used.
 use super::{RangeSource, RemoteMetrics};
+use crate::per_process::PerProcess;
 use anyhow::{Result, anyhow, ensure};
 use std::{
     collections::HashMap,
@@ -13,9 +14,9 @@ use std::{
 };
 
 const PREFIX: &str = "/vsiskarve/";
-static SOURCES: OnceLock<Mutex<HashMap<String, Arc<State>>>> = OnceLock::new();
+static SOURCES: PerProcess<Mutex<HashMap<String, Arc<State>>>> = PerProcess::new();
 fn sources() -> &'static Mutex<HashMap<String, Arc<State>>> {
-    SOURCES.get_or_init(|| Mutex::new(HashMap::new()))
+    SOURCES.get()
 }
 pub(super) struct State {
     pub source: Mutex<RangeSource>,
@@ -74,12 +75,18 @@ impl Registration {
             cancel: AtomicUsize::new(0),
             error: Mutex::new(None),
         });
+        let registration = Self { path, state };
+        registration.register()?;
+        Ok(registration)
+    }
+    /// Let GDAL find the source, in a forked process as well.
+    pub fn register(&self) -> Result<()> {
         let mut entries = sources()
             .lock()
             .map_err(|_| anyhow!("VSI registry poisoned"))?;
         ensure!(entries.len() < 128, "remote source handle budget exceeded");
-        entries.insert(path.clone(), state.clone());
-        Ok(Self { path, state })
+        entries.insert(self.path.clone(), self.state.clone());
+        Ok(())
     }
     pub fn operation<'a>(&'a self, cancel: &'a AtomicBool) -> Result<OperationGuard<'a>> {
         crate::model::check_cancel(cancel)?;
@@ -127,6 +134,13 @@ impl Registration {
             .map_err(|_| anyhow!("source lock poisoned"))?
             .verify_remote()
     }
+    pub fn begin_query(&self) -> Result<()> {
+        let source = self.state.source.lock();
+        source
+            .map_err(|_| anyhow!("source lock poisoned"))?
+            .begin_query();
+        Ok(())
+    }
     pub fn begin_query_budget(&self) -> Result<()> {
         self.check_error()?;
         self.state
@@ -162,7 +176,7 @@ impl Registration {
         self.state
             .source
             .lock()
-            .map(|s| s.limits.max_range_bytes as usize)
+            .map(|s| s.max_range_bytes() as usize)
             .unwrap_or(0)
     }
 }
@@ -329,9 +343,9 @@ fn read_at(h: &mut Handle, offset: u64, output: &mut [u8]) -> Result<usize> {
         .map_err(|_| anyhow!("source lock poisoned"))?;
     ensure!(offset <= source.length, "VSI read offset outside source");
     let length = output.len().min((source.length - offset) as usize);
-    for begin in (0..length).step_by(source.limits.max_range_bytes as usize) {
+    for begin in (0..length).step_by(source.max_range_bytes() as usize) {
         h.state.check()?;
-        let n = (length - begin).min(source.limits.max_range_bytes as usize);
+        let n = (length - begin).min(source.max_range_bytes() as usize);
         let bytes = source.read_small_page_range(
             offset + begin as u64,
             n as u64,
@@ -441,7 +455,7 @@ unsafe extern "C" fn multi(
                     let mut demands = Vec::with_capacity(128);
                     for j in i..(i + 128).min(count as usize) {
                         let (offset, size) = unsafe { (*offsets.add(j), *sizes.add(j)) };
-                        if size == 0 || size as u64 > source.limits.max_range_bytes {
+                        if size == 0 || size as u64 > source.max_range_bytes() {
                             return Ok(());
                         }
                         demands.push((offset, size as u64));
@@ -450,8 +464,7 @@ unsafe extern "C" fn multi(
                     if demands.len() < 2 {
                         return Ok(());
                     }
-                    let scratch = (source.limits.max_range_bytes as usize
-                        + super::HTTP_SCRATCH_BYTES)
+                    let scratch = (source.max_range_bytes() as usize + super::HTTP_SCRATCH_BYTES)
                         .saturating_sub(128 * 16);
                     let lifetime = source.cancel.clone();
                     let ptr = h.state.cancel.load(Ordering::Acquire);

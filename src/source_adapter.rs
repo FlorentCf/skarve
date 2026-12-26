@@ -1,17 +1,32 @@
 //! Ordinary bounded source opening. Location/auth never become analytical keys.
 use super::*;
+use crate::buckets;
+use crate::http::{is_url, path_of};
+use crate::mosaic_source::MAX_MOSAIC_SHARDS;
+use crate::parallel;
+use crate::patterns::{is_pattern, matching};
 #[cfg(feature = "gdal")]
-use crate::source::{RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow};
-use crate::source::{SourceFormat, SourceSpec, VerificationPolicy};
+use crate::per_process::{Own, generation};
+#[cfg(feature = "gdal")]
+use crate::source::{
+    MAX_BANDS, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow,
+};
+use crate::source::{SharedSource, SourceFormat, SourceSpec, VerificationPolicy};
+use crate::stack_source::MAX_STACK_SOURCES;
+use crate::together::Together;
 #[cfg(feature = "gdal")]
 use gdal::Metadata;
 #[cfg(feature = "gdal")]
 use serde_json::{Value, json};
+#[cfg(feature = "gdal")]
+use std::sync::MutexGuard;
 
 #[cfg(feature = "gdal")]
 struct SourceAdapter {
     // Dataset closes before transport registration is removed (field drop order).
-    dataset: Dataset,
+    // GDAL lets any thread use a dataset, but only one at a time.
+    dataset: Mutex<Own<Dataset>>,
+    opening: Opening,
     remote: Option<source_vsi::Registration>,
     local: Option<(PathBuf, String)>,
     metadata: RasterMetadata,
@@ -23,13 +38,62 @@ struct SourceAdapter {
     verification_ms: f64,
     format_probe_bytes: u64,
     metadata_prefix_seed_bytes: u64,
+    /// Memory for what GDAL knows about the file, and for its pixels.
+    own_bytes: usize,
     extra_encoded_cache_bytes: usize,
     decode_band_factor: usize,
     cog_framed_tiles: bool,
     mask_blocks: Vec<(usize, usize)>,
     pixel_admission: Option<PixelAdmission>,
-    decoder_cache_flushes: std::cell::Cell<u64>,
-    decoder_cache_reused_chunks: std::cell::Cell<u64>,
+    decoder_cache_flushes: AtomicU64,
+    decoder_cache_reused_chunks: AtomicU64,
+}
+/// How GDAL opens a raster. A forked process has to do it again, because it shares the position in
+/// an open file with the other one.
+#[cfg(feature = "gdal")]
+struct Opening {
+    path: String,
+    kind: Kind,
+}
+#[cfg(feature = "gdal")]
+enum Kind {
+    Tiff,
+    /// The reduced pixels of an overview, counted from 0.
+    Overview(usize),
+    NetCdf {
+        variable: String,
+    },
+}
+#[cfg(feature = "gdal")]
+impl Opening {
+    fn open(&self) -> Result<Dataset> {
+        // `only` forbids that GDAL takes a further overview.
+        let level = match self.kind {
+            Kind::Overview(level) => Some(format!("OVERVIEW_LEVEL={level}only")),
+            _ => None,
+        };
+        let options: Vec<&str> = level.iter().map(String::as_str).collect();
+        let (name, driver, failure) = match &self.kind {
+            Kind::Tiff => return open_gtiff(&self.path),
+            Kind::Overview(_) => (
+                self.path.clone(),
+                "GTiff",
+                "cannot open explicitly selected TIFF overview",
+            ),
+            Kind::NetCdf { variable } => (
+                format!("NETCDF:\"{}\":{variable}", netcdf_path(&self.path)),
+                "netCDF",
+                "cannot open selected NetCDF variable",
+            ),
+        };
+        let options = DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
+            allowed_drivers: Some(&[driver]),
+            open_options: Some(&options),
+            ..Default::default()
+        };
+        Dataset::open_ex(name, options).context(failure)
+    }
 }
 // Narrow qualification for the audited native GTiff Deflate path. Unknown
 // layouts retain the existing conservative admission; no caller can assert this.
@@ -132,13 +196,13 @@ fn qualify_pixel(
 }
 
 #[cfg(feature = "gdal")]
-struct QualifiedMaskGuard<'a>(&'a SourceAdapter);
+struct QualifiedMaskGuard<'a>(&'a SourceAdapter, &'a Dataset);
 #[cfg(feature = "gdal")]
 impl Drop for QualifiedMaskGuard<'_> {
     fn drop(&mut self) {
         if self.0.pixel_admission.is_some() {
-            for i in 1..=self.0.dataset.raster_count() {
-                if let Ok(b) = self.0.dataset.rasterband(i) {
+            for i in 1..=self.1.raster_count() {
+                if let Ok(b) = self.1.rasterband(i) {
                     if let Ok(m) = b.open_mask_band() {
                         unsafe {
                             gdal_sys::GDALFlushRasterCache(m.c_rasterband());
@@ -194,133 +258,184 @@ fn raw_metadata(
 /// Open once and retain this handle for a query group. Explicit Verify identity
 /// may scan once here; verify_immutable and window reads never hash whole files.
 pub fn open_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<dyn WindowSource>> {
-    open_source_with_band_limit(spec, cancel, 64)
+    Ok(open_shared_source(spec, cancel)?)
 }
-/// Conversion may inspect an entire supported dataset. Reads remain grouped
-/// into at most twenty bands and retain the same decoder/transport admission.
-pub fn open_source_for_compile(
+/// Like [`open_source`], for use by several threads.
+pub fn open_shared_source(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    open(spec, true, cancel)
+}
+/// Like [`open_source`], but a TIFF file is read with GDAL, also if this would not be necessary.
+/// Only for tests.
+#[cfg(feature = "gdal")]
+#[doc(hidden)]
+pub fn open_source_with_gdal(
     spec: &SourceSpec,
     cancel: &AtomicBool,
 ) -> Result<Box<dyn WindowSource>> {
-    ensure!(
-        matches!(
-            spec.format,
-            SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
-        ),
-        "lossless compilation currently requires a supported GeoTIFF/COG/Zarr/Mosaic source"
-    );
-    open_source_with_band_limit(spec, cancel, 64)
+    Ok(open(spec, false, cancel)?)
 }
-fn open_source_with_band_limit(
-    spec: &SourceSpec,
-    cancel: &AtomicBool,
-    max_bands: usize,
-) -> Result<Box<dyn WindowSource>> {
-    check_cancel(cancel)?;
-    crate::source::validate_source_spec(spec)?;
-    if let Some(ids) = &spec.bands {
-        ensure!(
-            ids.len() <= max_bands,
-            "source band mapping must contain1..{max_bands} distinct indices"
-        );
+/// If a raster is given as a list of files, or as a pattern for the names of files, find these
+/// files. They are a mosaic, unless the caller wants something else.
+pub(crate) fn find_files(spec: SourceSpec, cancel: &AtomicBool) -> Result<SourceSpec> {
+    let given = spec.locations.as_deref();
+    let given = given.unwrap_or(std::slice::from_ref(&spec.location));
+    let has_patterns = given.iter().any(|location| is_pattern(location));
+    let is_list = spec.locations.is_some() && spec.format == SourceFormat::Geotiff;
+    if !(has_patterns || is_list) || spec.format == SourceFormat::Netcdf {
+        return Ok(spec);
     }
-    if spec.format == SourceFormat::Mosaic {
-        ensure!(
-            spec.identity.is_none(),
-            "mosaic source does not accept a single-file content identity"
-        );
-        ensure!(
-            !spec.allow_rotated,
-            "mosaic source currently requires north-up phase-aligned shards"
-        );
-        let locs = spec
-            .locations
-            .as_ref()
-            .context("mosaic source requires 'locations' array")?;
-        let mut shards = Vec::with_capacity(locs.len());
-        for loc in locs {
-            check_cancel(cancel)?;
-            let is_child_remote = loc.starts_with("https://") || loc.starts_with("http://");
-            let child_path = if is_child_remote {
-                reqwest::Url::parse(loc).ok().map(|u| u.path().to_owned())
-            } else {
-                Some(loc.clone())
-            };
-            let ext = child_path
-                .as_deref()
-                .and_then(|p| Path::new(p).extension())
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let child_format = if ext.eq_ignore_ascii_case("skv") {
-                SourceFormat::Skv
-            } else if ext.eq_ignore_ascii_case("zarr")
-                || (!is_child_remote
-                    && crate::zarr_native::ZarrSource::is_zarr_directory(Path::new(loc)))
-            {
-                SourceFormat::Zarr
-            } else {
-                SourceFormat::Geotiff
-            };
-            let mut child_http = spec.http.clone();
-            if !is_child_remote {
-                child_http.fused_open = false;
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.coalesce_gap_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            } else if child_format == SourceFormat::Skv {
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.coalesce_gap_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            } else if child_format == SourceFormat::Zarr {
-                child_http.metadata_prefetch_bytes = 0;
-                child_http.small_read_page_bytes = 0;
-            }
-            let child_spec = SourceSpec {
-                location: loc.clone(),
-                locations: None,
-                format: child_format,
-                variable: spec.variable.clone(),
-                overview: None,
-                crs: spec.crs.clone(),
-                longitude_shift: 0,
-                bands: spec.bands.clone(),
-                use_summaries: spec.use_summaries,
-                allow_rotated: false,
-                identity: None,
-                http: child_http,
-            };
-            shards.push(open_source_with_band_limit(&child_spec, cancel, max_bands)?);
+    let mut files = Vec::with_capacity(given.len());
+    for location in given {
+        if is_pattern(location) {
+            files.extend(match buckets::is_address(location) {
+                true => buckets::matching(location, MAX_MOSAIC_SHARDS, &spec.http, cancel)?,
+                false => matching(location, MAX_MOSAIC_SHARDS, cancel)?,
+            });
+        } else {
+            files.push(location.clone());
         }
-        return Ok(Box::new(
-            crate::mosaic_source::MosaicSource::new_cancellable(shards, cancel)?,
-        ));
     }
-    let is_remote = spec.location.starts_with("https://") || spec.location.starts_with("http://");
-    let suffix_path = if is_remote {
-        reqwest::Url::parse(&spec.location)
-            .ok()
-            .map(|url| url.path().to_owned())
-    } else {
-        Some(spec.location.clone())
+    let format = match spec.format {
+        SourceFormat::Stack => SourceFormat::Stack,
+        _ => SourceFormat::Mosaic,
     };
-    let skv_suffix = suffix_path
-        .as_deref()
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("skv"));
-    let zarr_suffix = suffix_path
-        .as_deref()
-        .map(|path| path.trim_end_matches('/'))
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zarr"));
-    let tiff_suffix = suffix_path
-        .as_deref()
-        .and_then(|path| Path::new(path).extension())
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("tif") || extension.eq_ignore_ascii_case("tiff")
-        });
+    Ok(SourceSpec {
+        location: String::new(),
+        locations: Some(files),
+        format,
+        ..spec
+    })
+}
+
+fn open_mosaic(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    let (sources, names) = open_together(spec, "mosaic", cancel)?;
+    let mosaic = crate::mosaic_source::MosaicSource::of_joined(sources, &names, cancel)?;
+    Ok(Box::new(mosaic))
+}
+
+fn open_stack(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    let (sources, names) = open_together(spec, "stack", cancel)?;
+    let sources = sources.into_iter().map(std::sync::Arc::from).collect();
+    let stack = crate::stack_source::StackSource::of_joined(sources, &names, cancel)?;
+    Ok(Box::new(stack))
+}
+
+/// Open the files of a mosaic or stack. They join each other at once, so that not all of them are
+/// open at the same time. Their names are for messages.
+fn open_together(
+    spec: &SourceSpec,
+    what: &str,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Box<SharedSource>>, Vec<String>)> {
+    ensure!(
+        spec.identity.is_none(),
+        "{what} source does not accept a single-file content identity"
+    );
+    let files = spec.locations.as_ref();
+    let files = files.with_context(|| format!("{what} source requires 'locations' array"))?;
+    let most = if what == "stack" {
+        MAX_STACK_SOURCES
+    } else {
+        MAX_MOSAIC_SHARDS
+    };
+    ensure!(
+        (1..=most).contains(&files.len()),
+        "a {what} has 1 to {most} files"
+    );
+    let requests = if files.iter().any(|file| is_url(file)) {
+        spec.http.max_concurrency.max(env_http_concurrency())
+    } else {
+        0
+    };
+    // Without the folders, and without what follows a `?`, which can be secret.
+    let name = |file: &String| {
+        let path = path_of(file);
+        let name = Path::new(&path[..]).file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    };
+    let names: Vec<String> = files.iter().map(name).collect();
+    let together = Together::new(files.len(), requests);
+    let threads = if requests > 0 {
+        // They mostly wait.
+        requests
+    } else {
+        parallel::effective_threads(None)
+    };
+    let sources = parallel::map_indexed(threads, files.len(), cancel, |i| {
+        let source = open_shared_source(&spec_of_file(spec, &files[i]), cancel);
+        let mut source =
+            source.with_context(|| format!("file {} of the {what} ({})", i + 1, names[i]))?;
+        source.join(&together);
+        Ok(source)
+    })?;
+    Ok((sources, names))
+}
+
+/// How to open one of the files of a mosaic or stack.
+fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
+    let path = path_of(file);
+    let has_suffix = |suffix: &str| {
+        let own = Path::new(&path[..]).extension().unwrap_or_default();
+        own.eq_ignore_ascii_case(suffix)
+    };
+    let is_zarr = || crate::zarr_native::ZarrSource::is_zarr_directory(Path::new(file));
+    let format = if has_suffix("skv") {
+        SourceFormat::Skv
+    } else if has_suffix("zarr") || !is_url(file) && is_zarr() {
+        SourceFormat::Zarr
+    } else {
+        SourceFormat::Geotiff
+    };
+    let mut http = spec.http.clone();
+    http.fused_open &= is_url(file);
+    if !is_url(file) || format != SourceFormat::Geotiff {
+        http.metadata_prefetch_bytes = 0;
+        http.small_read_page_bytes = 0;
+    }
+    if !is_url(file) || format == SourceFormat::Skv {
+        http.coalesce_gap_bytes = 0;
+    }
+    SourceSpec {
+        location: file.to_owned(),
+        locations: None,
+        format,
+        variable: spec.variable.clone(),
+        overview: None,
+        crs: spec.crs.clone(),
+        longitude_shift: 0,
+        bands: match spec.format {
+            SourceFormat::Stack => None,
+            _ => spec.bands.clone(),
+        },
+        use_summaries: spec.use_summaries,
+        // The files of a mosaic lie side by side, which is only known of those that are north-up.
+        allow_rotated: spec.allow_rotated
+            && spec.format == SourceFormat::Stack
+            && format != SourceFormat::Skv,
+        identity: None,
+        http,
+    }
+}
+
+/// Open a raster. GDAL is used for TIFF files that Skarve cannot read `itself`, or for all.
+fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<SharedSource>> {
+    check_cancel(cancel)?;
+    let spec = &find_files(spec.clone(), cancel)?;
+    crate::source::validate_source_spec(spec)?;
+    match spec.format {
+        SourceFormat::Mosaic => return open_mosaic(spec, cancel),
+        SourceFormat::Stack => return open_stack(spec, cancel),
+        _ => (),
+    }
+    let is_remote = is_url(&spec.location);
+    let path = path_of(&spec.location);
+    let has_suffix = |suffix: &str| {
+        let own = Path::new(path.trim_end_matches('/')).extension();
+        own.is_some_and(|own| own.eq_ignore_ascii_case(suffix))
+    };
+    let skv_suffix = has_suffix("skv");
+    let zarr_suffix = has_suffix("zarr");
+    let tiff_suffix = has_suffix("tif") || has_suffix("tiff");
     if spec.format == SourceFormat::Zarr
         || (spec.format == SourceFormat::Geotiff
             && (zarr_suffix
@@ -332,18 +447,17 @@ fn open_source_with_band_limit(
         return Ok(Box::new(crate::zarr_native::ZarrSource::open_with_options(
             spec,
             spec.allow_rotated,
-            max_bands,
             cancel,
         )?));
     }
     // A suffix is only a routing hint; the SKV reader validates magic/version.
     if spec.format == SourceFormat::Skv || (spec.format == SourceFormat::Geotiff && skv_suffix) {
-        ensure!(
-            spec.http.metadata_prefetch_bytes == 0 && spec.http.small_read_page_bytes == 0,
-            "metadata prefetch is only supported for original TIFF sources"
-        );
         return Ok(Box::new(crate::skv::SkvSource::open(spec, cancel)?));
     }
+    ensure!(
+        spec.format != SourceFormat::Geotiff || spec.variable.is_none(),
+        "GeoTIFF source does not accept a variable selector"
+    );
     let mut verified_bytes = 0;
     let mut format_probe_bytes = 0;
     let mut metadata_prefix_seed_bytes = 0;
@@ -353,12 +467,7 @@ fn open_source_with_band_limit(
             spec.format == SourceFormat::Geotiff,
             "remote NetCDF transport is not yet supported"
         );
-        let limits = RemoteLimits {
-            max_requests: spec.http.max_requests,
-            max_download_bytes: spec.http.max_download_bytes,
-            max_range_bytes: spec.http.max_range_bytes,
-            timeout_seconds: spec.http.timeout_seconds,
-        };
+        let limits = RemoteLimits::from(&spec.http);
         let expected_etag = spec
             .identity
             .as_ref()
@@ -374,8 +483,7 @@ fn open_source_with_band_limit(
         // Fuse registration and the opt-in TIFF metadata prefix into one RTT
         // whenever either the manifest pins an ETag (If-Match from request #1)
         // or a signed query URL already registers with GET rather than HEAD.
-        let can_fuse_prefix = tiff_suffix
-            && prefetch > 0
+        let can_fuse_prefix = prefetch > 0
             && !verify_whole
             && (expected_etag.is_some() || url_has_query || spec.http.fused_open)
             && (prefetch as u64) <= spec.http.max_range_bytes
@@ -414,10 +522,6 @@ fn open_source_with_band_limit(
         }
         format_probe_bytes = probe_length;
         if prefix.as_slice() == crate::skv::MAGIC {
-            ensure!(
-                spec.http.metadata_prefetch_bytes == 0 && spec.http.small_read_page_bytes == 0,
-                "metadata prefetch is only supported for original TIFF sources"
-            );
             return Ok(Box::new(crate::skv::SkvSource::open_registered(
                 spec, cancel, source,
             )?));
@@ -473,10 +577,7 @@ fn open_source_with_band_limit(
             metadata_prefix_seed_bytes = length;
         }
         let id = source.source_id.clone();
-        if spec.format == SourceFormat::Geotiff
-            && spec.variable.is_none()
-            && (spec.overview.is_none() || !cfg!(feature = "gdal"))
-        {
+        let source = if spec.format == SourceFormat::Geotiff && itself {
             let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
             match geotiff_native::NativeGeoTiff::try_open_remote(
                 spec,
@@ -486,70 +587,44 @@ fn open_source_with_band_limit(
                 verification_ms,
                 format_probe_bytes,
                 metadata_prefix_seed_bytes,
-                max_bands,
                 cancel,
             )? {
                 Ok(native) => return Ok(Box::new(native)),
-                Err(returned) => {
-                    #[cfg(feature = "gdal")]
-                    {
-                        let registration = source_vsi::Registration::new(
-                            returned,
-                            spec.http.small_read_page_bytes,
-                        )?;
-                        let path = registration.path.clone();
-                        return open_gdal_fallback(
-                            spec,
-                            Some(registration),
-                            None,
-                            path,
-                            id,
-                            verified_bytes,
-                            verification_started.elapsed().as_secs_f64() * 1000.,
-                            format_probe_bytes,
-                            metadata_prefix_seed_bytes,
-                            max_bands,
-                            cancel,
-                        );
-                    }
-                    #[cfg(not(feature = "gdal"))]
-                    {
-                        let _ = returned;
-                        bail!("remote GeoTIFF requires the 'gdal' feature for non-standard TIFFs");
-                    }
-                }
+                Err(source) => source,
             }
         } else {
-            #[cfg(feature = "gdal")]
-            {
-                let registration =
-                    source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
-                let path = registration.path.clone();
-                return open_gdal_fallback(
-                    spec,
-                    Some(registration),
-                    None,
-                    path,
-                    id,
-                    verified_bytes,
-                    verification_started.elapsed().as_secs_f64() * 1000.,
-                    format_probe_bytes,
-                    metadata_prefix_seed_bytes,
-                    max_bands,
-                    cancel,
-                );
-            }
-            #[cfg(not(feature = "gdal"))]
-            {
-                bail!("remote source configuration requires the 'gdal' feature");
-            }
+            source
+        };
+        #[cfg(feature = "gdal")]
+        {
+            let registration =
+                source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
+            let path = registration.path.clone();
+            open_gdal_fallback(
+                spec,
+                Some(registration),
+                None,
+                path,
+                id,
+                verified_bytes,
+                verification_started.elapsed().as_secs_f64() * 1000.,
+                format_probe_bytes,
+                metadata_prefix_seed_bytes,
+                cancel,
+            )
+        }
+        #[cfg(not(feature = "gdal"))]
+        {
+            drop(source);
+            bail!(ONLY_WITH_GDAL)
         }
     } else {
         ensure!(
             !spec.location.contains("://") && !spec.location.starts_with("/vsi"),
             "unsupported source transport"
         );
-        let path = fs::canonicalize(&spec.location).context("source path is unavailable")?;
+        let path = fs::canonicalize(&spec.location)
+            .with_context(|| format!("cannot open {}", spec.location))?;
         let sig = fingerprint(&path)?;
         if spec.format == SourceFormat::Geotiff && !tiff_suffix {
             let length = fs::metadata(&path)?.len().min(8) as usize;
@@ -600,10 +675,7 @@ fn open_source_with_band_limit(
                 );
             }
         }
-        if spec.format == SourceFormat::Geotiff
-            && spec.variable.is_none()
-            && (spec.overview.is_none() || !cfg!(feature = "gdal"))
-        {
+        if spec.format == SourceFormat::Geotiff && itself {
             let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
             if let Some(native) = geotiff_native::NativeGeoTiff::try_open_local(
                 spec,
@@ -613,7 +685,6 @@ fn open_source_with_band_limit(
                 verified_bytes,
                 verification_ms,
                 format_probe_bytes,
-                max_bands,
                 cancel,
             )? {
                 return Ok(Box::new(native));
@@ -625,7 +696,7 @@ fn open_source_with_band_limit(
                 .to_str()
                 .context("source path must be UTF-8")?
                 .to_owned();
-            return open_gdal_fallback(
+            open_gdal_fallback(
                 spec,
                 None,
                 Some((path, sig.clone())),
@@ -635,20 +706,29 @@ fn open_source_with_band_limit(
                 verification_started.elapsed().as_secs_f64() * 1000.,
                 format_probe_bytes,
                 metadata_prefix_seed_bytes,
-                max_bands,
                 cancel,
-            );
+            )
         }
         #[cfg(not(feature = "gdal"))]
-        {
-            if spec.format == SourceFormat::Netcdf {
-                bail!("NetCDF sources require the 'gdal' feature");
-            }
-            bail!(
-                "GeoTIFF layout/codec requires the 'gdal' feature (non-standard TIFF or external sidecar)"
-            );
-        }
+        bail!(ONLY_WITH_GDAL)
     }
+}
+#[cfg(not(feature = "gdal"))]
+const ONLY_WITH_GDAL: &str = "the raster is a NetCDF file, which needs a build of Skarve with GDAL";
+/// Conversion may inspect an entire supported dataset. Reads remain grouped
+/// into at most twenty bands and retain the same decoder/transport admission.
+pub fn open_source_for_compile(
+    spec: &SourceSpec,
+    cancel: &AtomicBool,
+) -> Result<Box<dyn WindowSource>> {
+    ensure!(
+        matches!(
+            spec.format,
+            SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
+        ),
+        "lossless compilation currently requires a supported GeoTIFF/COG/Zarr/Mosaic source"
+    );
+    open_source(spec, cancel)
 }
 
 #[cfg(feature = "gdal")]
@@ -663,9 +743,8 @@ fn open_gdal_fallback(
     verification_ms: f64,
     format_probe_bytes: u64,
     metadata_prefix_seed_bytes: u64,
-    max_bands: usize,
     cancel: &AtomicBool,
-) -> Result<Box<dyn WindowSource>> {
+) -> Result<Box<SharedSource>> {
     if spec.overview.is_some() && local.is_some() {
         for suffix in [".ovr", ".msk.ovr", ".aux"] {
             ensure!(
@@ -675,21 +754,13 @@ fn open_gdal_fallback(
         }
     }
     let _operation = remote.as_ref().map(|r| r.operation(cancel)).transpose()?;
-    let _options = if remote.is_some() {
-        Some(GdalOptions::remote()?)
-    } else {
-        None
+    let _options = match remote {
+        Some(_) => GdalOptions::remote()?,
+        None => GdalOptions::local()?,
     };
-    // Thread-local settings are restored on scope exit. No nested decoder pool.
-    let prior_threads = gdal::config::get_thread_local_config_option("GDAL_NUM_THREADS", "")?;
-    gdal::config::set_thread_local_config_option("GDAL_NUM_THREADS", "1")?;
     let mut overview_parent = None;
-    let opened = (|| {
-        if spec.format == SourceFormat::Geotiff {
-            ensure!(
-                spec.variable.is_none(),
-                "GeoTIFF source does not accept a variable selector"
-            );
+    let opened: Result<_> = (|| {
+        let kind = if spec.format == SourceFormat::Geotiff {
             if let Some(level) = spec.overview {
                 // GDAL's overview proxy does not inherit optional band scale,
                 // offset, unit or description. Capture the parent interpretation
@@ -705,7 +776,7 @@ fn open_gdal_fallback(
                     base_id.clone(),
                     &parent_mapping,
                     spec.crs.as_deref(),
-                    max_bands,
+                    MAX_BANDS,
                     spec.allow_rotated,
                 )?;
                 let parent_raw = raw_metadata(
@@ -720,21 +791,11 @@ fn open_gdal_fallback(
                 overview_parent = Some((parent_metadata, parent_raw));
                 drop(parent);
                 // GDAL's existing-overview dataset exposes the original reduced
-                // pixels and their affine. `only` forbids further sub-levels.
-                // No RasterIO size conversion or overview generation is used.
-                let option = format!("OVERVIEW_LEVEL={level}only");
-                Dataset::open_ex(
-                    &source_path,
-                    DatasetOptions {
-                        open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
-                        allowed_drivers: Some(&["GTiff"]),
-                        open_options: Some(&[option.as_str()]),
-                        ..Default::default()
-                    },
-                )
-                .map_err(|_| anyhow!("cannot open explicitly selected TIFF overview"))
+                // pixels and their affine. No RasterIO size conversion or
+                // overview generation is used.
+                Kind::Overview(level)
             } else {
-                open_gtiff(&source_path)
+                Kind::Tiff
             }
         } else {
             let variable = spec
@@ -753,45 +814,31 @@ fn open_gdal_fallback(
                 !source_path.contains('"'),
                 "NetCDF path contains unsupported quoting"
             );
-            let nc_path = gdal_local_path(&source_path);
-            Dataset::open_ex(
-                format!("NETCDF:\"{nc_path}\":{variable}"),
-                DatasetOptions {
-                    open_flags: GdalOpenFlags::GDAL_OF_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
-                    allowed_drivers: Some(&["netCDF"]),
-                    ..Default::default()
-                },
-            )
-            .map_err(|err| anyhow!("cannot open selected NetCDF variable: {err}"))
-        }
+            let variable = variable.clone();
+            Kind::NetCdf { variable }
+        };
+        let path = source_path.clone();
+        let opening = Opening { path, kind };
+        Ok((opening.open()?, opening))
     })();
-    if prior_threads.is_empty() {
-        gdal::config::clear_thread_local_config_option("GDAL_NUM_THREADS")?;
-    } else {
-        gdal::config::set_thread_local_config_option("GDAL_NUM_THREADS", &prior_threads)?;
-    }
     if let Some(r) = &remote {
         r.check_error()?;
     }
-    let dataset = opened?;
-    ensure!(
-        spec.bands.is_some() || dataset.raster_count() <= max_bands,
-        "select1..{max_bands} native bands explicitly for this source slice"
-    );
+    let (dataset, opening) = opened?;
     let mapping = spec
         .bands
         .clone()
         .unwrap_or_else(|| (0..dataset.raster_count()).collect());
     ensure!(
-        !mapping.is_empty() && mapping.len() <= max_bands,
-        "select1..{max_bands} native bands explicitly for this source slice"
+        (1..=MAX_BANDS).contains(&mapping.len()),
+        "a raster needs 1 to {MAX_BANDS} bands"
     );
     let mut metadata = metadata_selected_with_crs_limit_rot(
         &dataset,
         base_id.clone(),
         &mapping,
         spec.crs.as_deref(),
-        max_bands,
+        MAX_BANDS,
         spec.allow_rotated,
     )?;
     if let Some((parent, _)) = &overview_parent {
@@ -959,7 +1006,8 @@ fn open_gdal_fallback(
     }
     drop(_operation);
     let result = SourceAdapter {
-        dataset,
+        dataset: Mutex::new(Own::new(dataset)),
+        opening,
         remote,
         local,
         metadata,
@@ -971,13 +1019,14 @@ fn open_gdal_fallback(
         verification_ms,
         format_probe_bytes,
         metadata_prefix_seed_bytes,
+        own_bytes: crate::source::NATIVE_SOURCE_RETAINED_BYTES,
         extra_encoded_cache_bytes,
         decode_band_factor,
         cog_framed_tiles,
         mask_blocks,
         pixel_admission,
-        decoder_cache_flushes: std::cell::Cell::new(0),
-        decoder_cache_reused_chunks: std::cell::Cell::new(0),
+        decoder_cache_flushes: AtomicU64::new(0),
+        decoder_cache_reused_chunks: AtomicU64::new(0),
     };
     // Local files lack per-read validators; re-stat after GDAL open.
     // Remote sources already validated registration and conditional If-Match
@@ -989,17 +1038,18 @@ fn open_gdal_fallback(
     Ok(Box::new(result))
 }
 
+/// The path of a NetCDF file for GDAL, which has only one open file for each name. A forked process
+/// needs one of its own, so it uses another name.
 #[cfg(feature = "gdal")]
-fn gdal_local_path(path: &str) -> &str {
-    #[cfg(windows)]
-    {
-        if let Some(rest) = path.strip_prefix(r"\\?\") {
-            if !rest.starts_with("UNC\\") {
-                return rest;
-            }
-        }
+fn netcdf_path(path: &str) -> String {
+    let usual = path.strip_prefix(r"\\?\");
+    let path = usual
+        .filter(|rest| cfg!(windows) && !rest.starts_with(r"UNC\"))
+        .unwrap_or(path);
+    match (path.rsplit_once('/'), generation() as usize) {
+        (Some((folder, file)), forks @ 1..) => format!("{folder}/{}{file}", "./".repeat(forks)),
+        _ => path.to_owned(),
     }
-    path
 }
 
 /// Validate coordinate vectors themselves; a GDAL-fitted affine alone would
@@ -1014,7 +1064,7 @@ fn verify_netcdf_coordinates(
 ) -> Result<Value> {
     use std::ffi::CString;
     let md = Dataset::open_ex(
-        gdal_local_path(path),
+        netcdf_path(path),
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER | GdalOpenFlags::GDAL_OF_READONLY,
             allowed_drivers: Some(&["netCDF"]),
@@ -1162,8 +1212,32 @@ impl SourceAdapter {
             .and_then(|r| r.state.source.lock().ok().map(|s| s.max_concurrency()))
             .unwrap_or(1)
     }
+    fn dataset(&self) -> Result<MutexGuard<'_, Own<Dataset>>> {
+        let mut dataset = self.dataset.lock().unwrap_or_else(PoisonError::into_inner);
+        dataset.renew(|| {
+            let _options = match &self.remote {
+                Some(remote) => {
+                    remote.register()?;
+                    GdalOptions::remote()?
+                }
+                None => GdalOptions::local()?,
+            };
+            self.opening.open()
+        })?;
+        Ok(dataset)
+    }
+    fn count_decoder_cache_use(&self, metrics: &ReadMetrics) {
+        self.decoder_cache_flushes
+            .fetch_add(metrics.decoder_cache_flushes as u64, Ordering::Relaxed);
+        self.decoder_cache_reused_chunks.fetch_add(
+            metrics.decoder_cache_reused_chunks as u64,
+            Ordering::Relaxed,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
     fn prepare_remote_blocks(
         &self,
+        dataset: &Dataset,
         x: usize,
         y: usize,
         width: usize,
@@ -1171,30 +1245,28 @@ impl SourceAdapter {
         indices: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        self.prepare_remote_windows(&[[x, y, width, height]], indices, cancel)
+        self.prepare_remote_windows(dataset, &[[x, y, width, height]], indices, cancel)
     }
     fn prepare_remote_windows(
         &self,
+        dataset: &Dataset,
         windows: &[[usize; 4]],
         indices: &[usize],
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if windows.is_empty() || indices.is_empty() || self.dataset.driver().short_name() != "GTiff"
-        {
+        if windows.is_empty() || indices.is_empty() || dataset.driver().short_name() != "GTiff" {
             return Ok(());
         }
         let Some(remote) = &self.remote else {
             return Ok(());
         };
-        let is_cog = self
-            .dataset
+        let is_cog = dataset
             .metadata_item("LAYOUT", "IMAGE_STRUCTURE")
             .as_deref()
             == Some("COG");
         let is_band_interleaved_multi = gdal_at_least_3_8()
-            && self.dataset.raster_count() > 1
-            && self
-                .dataset
+            && dataset.raster_count() > 1
+            && dataset
                 .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
                 .as_deref()
                 == Some("BAND");
@@ -1214,14 +1286,13 @@ impl SourceAdapter {
             (
                 source.cache_byte_capacity(),
                 source.length,
-                source.limits.max_range_bytes,
+                source.max_range_bytes(),
             )
         };
         if cache_capacity == 0 {
             return Ok(());
         }
-        let pixel_interleaved = self
-            .dataset
+        let pixel_interleaved = dataset
             .metadata_item("INTERLEAVE", "IMAGE_STRUCTURE")
             .as_deref()
             == Some("PIXEL");
@@ -1258,7 +1329,7 @@ impl SourceAdapter {
                     .mapping
                     .get(index)
                     .context("source band out of bounds")?;
-                let band = self.dataset.rasterband(mapping + 1)?;
+                let band = dataset.rasterband(mapping + 1)?;
                 let (bw, bh) = band.block_size();
                 ensure!(bw > 0 && bh > 0, "invalid TIFF block dimensions");
                 for by in y / bh..=(y + height - 1) / bh {
@@ -1325,7 +1396,7 @@ impl SourceAdapter {
             .source
             .lock()
             .map_err(|_| anyhow!("source lock poisoned"))?;
-        let scratch = (source.limits.max_range_bytes as usize + HTTP_SCRATCH_BYTES)
+        let scratch = (source.max_range_bytes() as usize + HTTP_SCRATCH_BYTES)
             .saturating_sub(128 * 16 + 4096);
         source.prefetch_exact_ranges(&demands, scratch, cancel)?;
         Ok(())
@@ -1509,6 +1580,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()
@@ -1519,11 +1591,12 @@ impl WindowSource for SourceAdapter {
         } else {
             None
         };
-        let _mask_guard = QualifiedMaskGuard(self);
+        let _mask_guard = QualifiedMaskGuard(self, &dataset);
         let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
             if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
+                    &dataset,
                     x,
                     y + row,
                     w,
@@ -1536,7 +1609,7 @@ impl WindowSource for SourceAdapter {
             }
         };
         let result = read_raw_window_mapped(
-            &self.dataset,
+            &dataset,
             &self.metadata,
             self.raw_metadata
                 .as_ref()
@@ -1558,16 +1631,7 @@ impl WindowSource for SourceAdapter {
         }
         check_cancel(cancel)?;
         if let Ok((_, metrics)) = &result {
-            self.decoder_cache_flushes.set(
-                self.decoder_cache_flushes
-                    .get()
-                    .saturating_add(metrics.decoder_cache_flushes as u64),
-            );
-            self.decoder_cache_reused_chunks.set(
-                self.decoder_cache_reused_chunks
-                    .get()
-                    .saturating_add(metrics.decoder_cache_reused_chunks as u64),
-            );
+            self.count_decoder_cache_use(metrics);
         }
         result
     }
@@ -1585,6 +1649,12 @@ impl WindowSource for SourceAdapter {
     }
     fn identity_descriptor(&self) -> Option<Value> {
         self.descriptor.clone()
+    }
+    fn verify_before_query(&self) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            remote.begin_query()?;
+        }
+        self.verify_immutable()
     }
     fn begin_query_budget(&self) -> Result<()> {
         if let Some(remote) = &self.remote {
@@ -1608,15 +1678,19 @@ impl WindowSource for SourceAdapter {
         }
     }
     fn diagnostics(&self) -> Value {
-        json!({"kind":if self.remote.is_some(){"http_original"}else{"local_original"},"content_verification_bytes":self.verified_bytes,"content_verification_ms":self.verification_ms,"format_probe_bytes":self.format_probe_bytes,"metadata_prefix_seed_bytes":self.metadata_prefix_seed_bytes,"identity_policy":if self.descriptor.is_some(){if self.verified_bytes>0{"verified_registration"}else{"trusted_manifest"}}else{"session_stat_or_object_validator"},"remote":self.remote.as_ref().map(|r|r.metrics()),"adapter_retained_capacity_bytes":self.retained_memory_bound(),"physical_bytes_known":self.remote.is_some(),"gdal_block_cache":"shared_only_for_identical_data_and_mask_block_footprints_then_flushed_on_transition_or_window_exit","decode_band_factor":self.decode_band_factor,"decoder_cache_flushes":self.decoder_cache_flushes.get(),"decoder_cache_reused_chunks":self.decoder_cache_reused_chunks.get()})
+        json!({"kind":if self.remote.is_some(){"http_original"}else{"local_original"},"content_verification_bytes":self.verified_bytes,"content_verification_ms":self.verification_ms,"format_probe_bytes":self.format_probe_bytes,"metadata_prefix_seed_bytes":self.metadata_prefix_seed_bytes,"identity_policy":if self.descriptor.is_some(){if self.verified_bytes>0{"verified_registration"}else{"trusted_manifest"}}else{"session_stat_or_object_validator"},"remote":self.remote.as_ref().map(|r|r.metrics()),"adapter_retained_capacity_bytes":self.retained_memory_bound(),"physical_bytes_known":self.remote.is_some(),"gdal_block_cache":"shared_only_for_identical_data_and_mask_block_footprints_then_flushed_on_transition_or_window_exit","decode_band_factor":self.decode_band_factor,"decoder_cache_flushes":self.decoder_cache_flushes.load(Ordering::Relaxed),"decoder_cache_reused_chunks":self.decoder_cache_reused_chunks.load(Ordering::Relaxed)})
     }
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
         self.remote
             .as_ref()
             .and_then(|source| source.registered_identity())
     }
+    fn join(&mut self, _others: &Together) {
+        // GDAL has one cache for all of its files.
+        self.own_bytes = 256 << 10;
+    }
     fn retained_memory_bound(&self) -> usize {
-        crate::source::NATIVE_SOURCE_RETAINED_BYTES
+        self.own_bytes
             + self.extra_encoded_cache_bytes
             + self
                 .pixel_admission
@@ -1671,6 +1745,7 @@ impl WindowSource for SourceAdapter {
                 "source changed since registration"
             );
         }
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()
@@ -1681,11 +1756,12 @@ impl WindowSource for SourceAdapter {
         } else {
             None
         };
-        let _mask_guard = QualifiedMaskGuard(self);
+        let _mask_guard = QualifiedMaskGuard(self, &dataset);
         let band_step = self.remote_concurrency().max(2);
         let prepare = |selected: usize, row: usize, rows: usize| {
             if self.remote.is_some() && selected % band_step == 0 {
                 self.prepare_remote_blocks(
+                    &dataset,
                     x,
                     y + row,
                     w,
@@ -1698,7 +1774,7 @@ impl WindowSource for SourceAdapter {
             }
         };
         let result = read_selected_window_mapped(
-            &self.dataset,
+            &dataset,
             &self.metadata,
             x,
             y,
@@ -1718,16 +1794,7 @@ impl WindowSource for SourceAdapter {
         }
         check_cancel(cancel)?;
         if let Ok((_, metrics)) = &result {
-            self.decoder_cache_flushes.set(
-                self.decoder_cache_flushes
-                    .get()
-                    .saturating_add(metrics.decoder_cache_flushes as u64),
-            );
-            self.decoder_cache_reused_chunks.set(
-                self.decoder_cache_reused_chunks
-                    .get()
-                    .saturating_add(metrics.decoder_cache_reused_chunks as u64),
-            );
+            self.count_decoder_cache_use(metrics);
         }
         result
     }
@@ -1741,13 +1808,14 @@ impl WindowSource for SourceAdapter {
         if self.remote.is_none() || windows.is_empty() || bands.is_empty() {
             return Ok(());
         }
+        let dataset = self.dataset()?;
         let _operation = self
             .remote
             .as_ref()
             .map(|r| r.operation(cancel))
             .transpose()?;
         let _options = Some(GdalOptions::remote()?);
-        self.prepare_remote_windows(windows, bands, cancel)?;
+        self.prepare_remote_windows(&dataset, windows, bands, cancel)?;
         if let Some(remote) = &self.remote {
             remote.check_error()?;
         }

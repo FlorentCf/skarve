@@ -1,4 +1,6 @@
-name: Publish tested source package to PyPI
+# PyPI knows this workflow by the name of its file, so it keeps the name although it also publishes
+# wheels.
+name: Publish tested packages to PyPI
 
 on:
   workflow_dispatch:
@@ -59,8 +61,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  wheels:
+    uses: ./.github/workflows/build-wheels.yml
+    with:
+      ref: refs/tags/${{ inputs.tag }}
+
   publish:
-    needs: build
+    needs: [build, wheels]
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
@@ -70,6 +77,16 @@ jobs:
         with:
           name: pypi-source
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Check that nothing is missing
+        run: |
+          ls -l dist
+          test "$(ls dist/*.tar.gz | wc -l)" = 1
+          test "$(ls dist/*.whl | wc -l)" = 7
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/

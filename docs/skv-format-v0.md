@@ -65,7 +65,8 @@ portable identity. The bootstrap checksum is not a Merkle proof for unread pages
 
 For a known remote SKV (`.skv` suffix or explicit format selector), registration
 uses one `Range: bytes=0-16383` GET and consumes that validated bootstrap once.
-The response must be206 with a strong ETag, exact Content-Range and Content-Length,
+The response must be 206 with a strong ETag (or without `require_strong_etag` another
+[mark of the version](sources-and-caching.md#if-the-file-changes)), exact Content-Range and Content-Length,
 and identity content encoding. A declared expected ETag is sent as If-Match from
 the first request. A source shorter than the range may return its exact clipped
 range, but an incomplete SKV bootstrap rejects. Range/download caps below16 KiB
@@ -107,7 +108,10 @@ Each band has `scalar_type` (`byte`, `int8`, `u_int16`, `int16`, `u_int32`,
 `int32`, `float32`, or `float64`), nullable `nodata_f64_bits`, exact unsigned
 `scale_f64_bits` and `offset_f64_bits`, nullable `unit`, `mask_flags`,
 `original_band_index`, and `description`. Scale/offset bits must represent finite
-binary64 values. NoData bits may represent a NaN. `mask_flags` retains GDAL's
+binary64 values. NoData bits may represent a NaN. For `float32`, they hold the value
+after rounding to Float32, which is what the samples contain. Readers refuse other
+values, because the versions that wrote them counted the NoData cells as data.
+`mask_flags` retains GDAL's
 four low bits; actual mask bytes are stored separately even for all-valid masks.
 Original indices must be distinct and below `source_band_count` (at most 65,536).
 Units are at most 1,024 UTF-8 bytes, descriptions 4,096 bytes. Pixel convention is
@@ -322,10 +326,10 @@ descriptors. Complete verification checks every adjacency; partial reads retain
 a bounded cross-visited overlap check and fail closed when its capacity is
 exhausted. It records at most 4,096 typed trace events. There is no decoded payload cache in
 this first version. The configured transport cache remains bounded separately;
-the reader's aggregate retained bound includes both. A source handle admits at
-most 65,536 lifetime logical reads and the existing configured HTTP request/byte
-limits. Explicit query renewal resets transport allowances, not this separate
-SKV lifetime limit. Full local verification uses a finite record/page-derived
+the reader's aggregate retained bound includes both. A query admits at
+most 65,536 logical reads and the existing configured HTTP request/byte
+limits. The count starts again with each query. A query of `zonal_stats` reads each
+part of the file a few times at most and has no such limit. Full local verification uses a finite record/page-derived
 allowance and restores the serving limit afterward, including on failure.
 Remote verification retains ordinary limits.
 
@@ -405,10 +409,11 @@ Performance and promotion depend on complete cold-query evidence.
 
 ## Decoder implementation and resource contract
 
-Linux serving uses system libdeflate with the per-context allocation API,
-qualified at1.19. Other platforms retain flate2/miniz_oxide decoding. This is an
-implementation choice, not a new wire codec or required-feature bit. Encoder
-bytes, grouped layout, predictors and numerical order are unchanged.
+Builds with the Cargo feature `fast-codecs`, which is on by default, contain
+libdeflate and use its per-context allocation API. Other builds decode with flate2
+and zlib-rs. This is an implementation choice, not a new wire codec or
+required-feature bit. Encoder bytes, grouped layout, predictors and numerical order
+are unchanged.
 
 Each native decoder context has a separate, thread-scoped allocator with an
 aggregate65,536-byte ceiling including aligned allocation headers. No global
@@ -434,5 +439,3 @@ still satisfy all SKV checksum, size, wrapper and logical validation contracts.
 The reviewed primary sources are the [v1.19 C API](https://github.com/ebiggers/libdeflate/blob/v1.19/libdeflate.h),
 [context allocation and decoding](https://github.com/ebiggers/libdeflate/blob/v1.19/lib/deflate_decompress.c),
 and [zlib wrapper checks](https://github.com/ebiggers/libdeflate/blob/v1.19/lib/zlib_decompress.c).
-The qualified Linux soname and package are explicit installation dependencies;
-there is no silent Linux fallback when that runtime is absent.

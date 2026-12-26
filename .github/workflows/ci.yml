@@ -35,7 +35,7 @@ jobs:
       - name: Install declared build and test prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgdal-dev gdal-data libdeflate-dev
+          sudo apt-get install -y libgdal-dev gdal-data
           python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt -r benchmarks/requirements.txt
           npm ci --ignore-scripts --prefix bindings/node
       - name: Install optional native bridge prerequisites and verified source
@@ -52,15 +52,18 @@ jobs:
           else
             python scripts/build.py --test
           fi
-      - name: Portable SIMD zlib-rs deflate fallback check
+      - name: Tests with nothing but Rust, and the wheel without GDAL
         if: matrix.backend == 'native'
         run: |
-          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --lib skv --target-dir target/no-libdeflate
-      - name: Pure-Rust zero-C-dependency (--no-default-features) unit & wheel verification
-        if: matrix.backend == 'native'
-        run: |
-          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
+          cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
           python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal --skip-node
+      # These run everywhere, unlike the other tests in the folder.
+      - name: Python tests of sources and results without GDAL
+        if: matrix.backend == 'native'
+        env:
+          PYTHONPATH: bindings/python
+          SKARVE_LIBRARY: ${{ github.workspace }}/target/no-gdal/release/libraster_engine.so
+        run: python -m pytest -q '@tests/portable.txt'
       - name: HTTP transport configuration matrix
         env:
           OPTIONAL_BACKEND: ${{ matrix.backend }}
@@ -148,6 +151,13 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -I include -include skarve_source_buffer.h -include skarve_v05.h -c tests/support/bulk_layout.c -o target/bulk-layout.o
           PYTHONPATH=bindings/python python3 -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
           node --test bindings/node/*.test.mjs bindings/node/test.mjs
+      - name: Python tests of sources and results
+        shell: bash
+        env:
+          PYTHONPATH: bindings/python
+        run: |
+          python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt
+          python -m pytest -q '@tests/portable.txt'
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -210,8 +220,18 @@ jobs:
           $env:PYTHONPATH = "bindings\python"
           python -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test bindings/node/bulk.test.mjs bindings/node/v05.test.mjs bindings/node/test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Node tests
+        shell: bash
+        run: node --test bindings/node/*.test.mjs bindings/node/test.mjs
+      - name: Python tests of sources and results
+        shell: bash
+        env:
+          PYTHONPATH: bindings/python
+          # These plugins belong to the GDAL of conda. The one in rasterio must not load them.
+          GDAL_DRIVER_PATH: disable
+        run: |
+          python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt
+          python -m pytest -q '@tests/portable.txt'
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

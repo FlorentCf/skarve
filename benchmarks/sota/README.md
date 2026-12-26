@@ -18,7 +18,7 @@ Every run uploads compact machine-readable artifacts (`host_info.json`, `dataset
 ### Locally
 
 Prerequisites:
-- Skarve built in release mode (`cargo build --locked --release`) against system GDAL 3.8+ (and optional `libdeflate`).
+- Skarve built in release mode (`cargo build --locked --release`) against system GDAL 3.8+.
 - Isolated competitor environment (e.g. `micromamba` / `conda-forge`) providing:
   - `gdal>=3.12`, `libgdal`, `geos>=3.14` (for `gdal raster zonal-stats --pixels fractional`)
   - Python 3.12: `exactextract`, `rasterio`, `rasterstats`, `shapely`, `pyproj`, `numpy`

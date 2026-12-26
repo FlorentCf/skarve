@@ -1,0 +1,1068 @@
+//! Is the area of a zone clear?
+//!
+//! A point belongs to a zone if the outer ring of a part goes around it and no hole of that part
+//! does. Coverage is computed as the area of the outer rings minus the area of the holes. Both
+//! agree if no ring goes around a point twice or in the wrong direction, and if outer rings minus
+//! holes add up to 1 or, with each part adding 0, to 0. [`Checker::check`] adds up the area where
+//! this is not so, in `O(n log n)` for outlines that do not cross.
+//!
+//! This is less strict than the validity rules of OGC. Parts that share an edge, rings that touch
+//! themselves, spikes and repeated points all enclose a clear area and are accepted. So are zones
+//! whose parts overlap by less than [`NEGLIGIBLE`] of their area, or by less than rounding the
+//! corners can explain: published boundaries often do. [`repair`] resolves all others.
+//!
+//! The check sweeps a vertical line over the zone from left to right (Bentley and Ottmann, 1979).
+//! It keeps the edges that touch the line in order from bottom to top, and for each gap between
+//! two of them how often it is enclosed. The order changes only at corners and where neighbors
+//! cross. It is always exact: whether a point lies above an edge is decided with adaptive
+//! precision, and crossings are fractions of integers.
+//!
+//! A ring that neither crosses nor touches itself goes around the points inside it once. Other
+//! rings are swept a second time, alone.
+use crate::{
+    model::check_cancel,
+    shape::{Ring, Shape, orientation},
+};
+use anyhow::Result;
+use geo::{
+    Coord, LineString, MultiPolygon, Polygon,
+    algorithm::bool_ops::{BooleanOps, FillRule, OpType},
+};
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{Float, Signed, ToPrimitive, Zero};
+use robust::orient2d;
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    mem::size_of,
+    sync::atomic::AtomicBool,
+};
+
+/// The part of its area that may be unclear before a zone is refused.
+pub(crate) const NEGLIGIBLE: f64 = 1e-9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    CrossesItself,
+    PartsOverlap,
+    HoleOutside,
+    HolesOverlap,
+}
+
+/// A place where the area of a zone is not clear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fault {
+    pub problem: Problem,
+    pub at: Coord<f64>,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self.problem {
+            Problem::CrossesItself => "an outline crosses itself",
+            Problem::PartsOverlap => "two parts overlap",
+            Problem::HoleOutside => "a hole reaches outside its outline",
+            Problem::HolesOverlap => "two holes overlap",
+        };
+        // Seven decimals are about a centimeter in degrees.
+        let round = |v: f64| {
+            let rounded = (v * 1e7).round() / 1e7;
+            if rounded.is_finite() { rounded } else { v }
+        };
+        let (x, y) = (round(self.at.x), round(self.at.y));
+        write!(f, "{what} near ({x}, {y})")
+    }
+}
+
+/// Twice the signed area of the triangle: positive if `p` lies above the edge from `a` to `b`,
+/// where `a` is left of `b`. The sign is exact.
+#[inline]
+fn above(a: Coord<f64>, b: Coord<f64>, p: Coord<f64>) -> f64 {
+    let c = |p: Coord<f64>| robust::Coord { x: p.x, y: p.y };
+    orient2d(c(a), c(b), c(p))
+}
+
+/// The order in which the sweep meets points: from left to right, then from bottom to top.
+#[inline]
+fn sweep_order(a: Coord<f64>, b: Coord<f64>) -> Ordering {
+    if a.x < b.x {
+        Ordering::Less
+    } else if a.x > b.x {
+        Ordering::Greater
+    } else if a.y < b.y {
+        Ordering::Less
+    } else if a.y > b.y {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Corner {
+    at: Coord<f64>,
+    vertex: u32,
+    ring: u32,
+}
+
+/// An edge that touches the sweep line, and the gap directly above it.
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    left: Coord<f64>,
+    right: Coord<f64>,
+    ring: u32,
+    /// Change of `enclosed` from below to above this edge: 1 or -1.
+    rise: i32,
+    /// Outer rings around the gap, minus holes around it.
+    enclosed: i32,
+    /// Sum of the marks of the parts behind `enclosed`. It is 0 if each part adds nothing.
+    marks: u64,
+    /// Where on the x axis the gap began.
+    since: f64,
+}
+
+impl Edge {
+    #[inline]
+    fn side(&self, p: Coord<f64>) -> f64 {
+        above(self.left, self.right, p)
+    }
+
+    /// Whether the gap is enclosed by exactly one part or by none.
+    #[inline]
+    fn is_clear(&self) -> bool {
+        self.enclosed == 1 || (self.enclosed == 0 && self.marks == 0)
+    }
+
+    /// Whether this edge crosses its upper neighbor further to the right. Their order is right
+    /// now, so they cross if it is wrong where the first of them ends.
+    #[inline]
+    fn crosses(&self, upper: &Edge) -> bool {
+        match sweep_order(self.right, upper.right) {
+            Ordering::Less => upper.side(self.right) > 0.,
+            Ordering::Equal => false,
+            Ordering::Greater => self.side(upper.right) < 0.,
+        }
+    }
+
+    /// Area of the gap below `upper` up to `x`, and a point in the middle of it.
+    #[cold]
+    fn gap(&self, upper: &Edge, x: f64) -> (f64, Coord<f64>) {
+        let slope = |e: &Edge| (e.right.y - e.left.y) / (e.right.x - e.left.x);
+        let (a, b) = (slope(self), slope(upper));
+        let middle = self.since + (x - self.since) * 0.5;
+        // Relative to the ends of the edges, so that large coordinates do not cost precision.
+        let height =
+            (upper.left.y - self.left.y) + b * (middle - upper.left.x) - a * (middle - self.left.x);
+        let area = height.abs() * (x - self.since);
+        let at = Coord {
+            x: middle,
+            y: self.left.y + a * (middle - self.left.x) + height * 0.5,
+        };
+        // An edge straight up has no gap above it.
+        if area > 0. && area.is_finite() {
+            (area, at)
+        } else {
+            (0., self.left)
+        }
+    }
+}
+
+/// A point where edges cross, in units of `2^unit`: `(x / w, y / w)` with `w > 0`.
+#[derive(Clone, Debug)]
+struct Crossing {
+    x: BigInt,
+    y: BigInt,
+    w: BigInt,
+    near: Coord<f64>,
+}
+
+fn exact(v: f64, unit: i32) -> BigInt {
+    let (mantissa, exponent, sign) = v.integer_decode();
+    if mantissa == 0 {
+        return BigInt::zero();
+    }
+    (BigInt::from(mantissa) << (i32::from(exponent) - unit)) * sign
+}
+
+/// The largest power of two of which all coordinates are multiples.
+fn unit_of(shape: &Shape) -> i32 {
+    let exponents = shape.points.iter().flat_map(|p| [p.x, p.y]);
+    exponents
+        .filter(|v| *v != 0.)
+        .map(|v| i32::from(v.integer_decode().1))
+        .min()
+        .unwrap_or(0)
+}
+
+impl Crossing {
+    fn new(a: &Edge, b: &Edge, unit: i32) -> Self {
+        let point = |p: Coord<f64>| [exact(p.x, unit), exact(p.y, unit)];
+        let ([ax, ay], [bx, by]) = (point(a.left), point(b.left));
+        let ([ux, uy], [vx, vy]) = (point(a.right), point(b.right));
+        let (ux, uy, vx, vy) = (ux - &ax, uy - &ay, vx - &bx, vy - &by);
+        let mut w = &ux * &vy - &uy * &vx;
+        let mut t = (bx - &ax) * vy - (by - &ay) * vx;
+        if w.is_negative() {
+            (w, t) = (-w, -t);
+        }
+        let (x, y) = (ax * &w + ux * &t, ay * &w + uy * &t);
+        let near = |v: &BigInt| {
+            let v = BigRational::new_raw(v.clone(), w.clone());
+            // In two steps, because 2^unit alone can be too small for binary64.
+            let half = unit / 2;
+            v.to_f64().unwrap_or(f64::NAN) * 2_f64.powi(half) * 2_f64.powi(unit - half)
+        };
+        let near = Coord {
+            x: near(&x),
+            y: near(&y),
+        };
+        Self { x, y, w, near }
+    }
+
+    /// Whether this point comes before or after a corner.
+    fn compare(&self, p: Coord<f64>, unit: i32) -> Ordering {
+        let order = |near: f64, v: &BigInt, p: f64| {
+            let gap = near - p;
+            if gap.abs() > 4. * f64::EPSILON * p.abs().max(near.abs()) {
+                gap.total_cmp(&0.)
+            } else {
+                v.cmp(&(exact(p, unit) * &self.w))
+            }
+        };
+        order(self.near.x, &self.x, p.x).then_with(|| order(self.near.y, &self.y, p.y))
+    }
+
+    /// Whether this point lies above, on or below an edge.
+    fn side(&self, e: &Edge, unit: i32) -> Ordering {
+        let (dx, dy) = (e.right.x - e.left.x, e.right.y - e.left.y);
+        let near = e.side(self.near);
+        let doubt = (dx.abs() + dy.abs()) * (self.near.x.abs() + self.near.y.abs());
+        if near.abs() > 4. * f64::EPSILON * doubt {
+            return near.total_cmp(&0.);
+        }
+        let [lx, ly] = [exact(e.left.x, unit), exact(e.left.y, unit)];
+        let dx = exact(e.right.x, unit) - &lx;
+        let dy = exact(e.right.y, unit) - &ly;
+        (dx * (&self.y - ly * &self.w)).cmp(&(dy * (&self.x - lx * &self.w)))
+    }
+}
+
+impl Ord for Crossing {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let order = |a: f64, b: f64, x: &BigInt, y: &BigInt| {
+            if (a - b).abs() > 4. * f64::EPSILON * a.abs().max(b.abs()) {
+                a.total_cmp(&b)
+            } else {
+                (x * &other.w).cmp(&(y * &self.w))
+            }
+        };
+        order(self.near.x, other.near.x, &self.x, &other.x)
+            .then_with(|| order(self.near.y, other.near.y, &self.y, &other.y))
+    }
+}
+impl PartialOrd for Crossing {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for Crossing {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for Crossing {}
+
+/// A number per part whose sums and differences only cancel if the parts do.
+fn mark(part: u32) -> u64 {
+    let mut z = (u64::from(part) + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The edges at the sweep line from bottom to top, in chunks so that insertion stays cheap when
+/// there are many. No chunk is empty.
+#[derive(Default)]
+struct Line {
+    chunks: Vec<Vec<Edge>>,
+}
+
+type Place = (usize, usize);
+const CHUNK: usize = 128;
+
+impl Line {
+    /// Place of the first edge for which `below` is false.
+    fn find(&self, mut below: impl FnMut(&Edge) -> bool) -> Place {
+        let c = self
+            .chunks
+            .partition_point(|chunk| below(chunk.last().expect("no chunk is empty")));
+        match self.chunks.get(c) {
+            Some(chunk) => (c, chunk.partition_point(below)),
+            None => (c, 0),
+        }
+    }
+
+    fn get(&self, (c, i): Place) -> Option<&Edge> {
+        self.chunks.get(c)?.get(i)
+    }
+
+    fn next(&self, (c, i): Place) -> Place {
+        if i + 1 < self.chunks[c].len() {
+            (c, i + 1)
+        } else {
+            (c + 1, 0)
+        }
+    }
+
+    fn before(&self, (c, i): Place) -> Option<Place> {
+        if i > 0 {
+            Some((c, i - 1))
+        } else {
+            let c = c.checked_sub(1)?;
+            Some((c, self.chunks[c].len() - 1))
+        }
+    }
+
+    /// Replace the `old` edges from `at` on by `new`.
+    fn replace(&mut self, (mut c, mut i): Place, mut old: usize, new: &[Edge]) {
+        if old == new.len() && self.chunks.get(c).is_some_and(|k| i + old <= k.len()) {
+            self.chunks[c][i..i + old].copy_from_slice(new);
+            return;
+        }
+        while old > 0 {
+            if i == self.chunks[c].len() {
+                (c, i) = (c + 1, 0);
+            }
+            let chunk = &mut self.chunks[c];
+            let n = old.min(chunk.len() - i);
+            chunk.drain(i..i + n);
+            old -= n;
+            if chunk.is_empty() {
+                self.chunks.remove(c);
+                i = 0;
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        if c == self.chunks.len() {
+            match self.chunks.last() {
+                Some(last) => (c, i) = (c - 1, last.len()),
+                None => self.chunks.push(Vec::with_capacity(new.len())),
+            }
+        }
+        self.chunks[c].splice(i..i, new.iter().copied());
+        // One corner can start more edges than a chunk should hold.
+        while self.chunks[c].len() > CHUNK {
+            let half = self.chunks[c].len() / 2;
+            let rest = self.chunks[c].split_off(half.min(CHUNK));
+            c += 1;
+            self.chunks.insert(c, rest);
+        }
+    }
+}
+
+/// Checks zones one after the other, reusing its memory.
+#[derive(Default)]
+pub(crate) struct Checker {
+    corners: Vec<Corner>,
+    /// For each ring what it adds to `enclosed` where it goes around a point, and its mark.
+    rings: Vec<(i32, u64)>,
+    line: Line,
+    crossings: BTreeSet<Crossing>,
+    unit: Option<i32>,
+    /// Edges through the current point, and rings with a corner there.
+    group: Vec<Edge>,
+    visits: Vec<u32>,
+    /// Rings that touch or cross themselves.
+    touching: Vec<u32>,
+    /// Area that is not clear so far, and how much is allowed.
+    unclear: f64,
+    limit: f64,
+}
+
+impl Checker {
+    /// Memory for a zone with this many points: corners and edges at the sweep line.
+    pub fn bytes(points: usize) -> usize {
+        points.saturating_mul(size_of::<Corner>() + size_of::<Edge>())
+    }
+
+    /// Find out whether the area is clear, except for a part that does not matter.
+    pub fn check(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<Result<(), Fault>> {
+        let area = self.start(shape, cancel)?;
+        self.limit = area.max(0.) * NEGLIGIBLE + resolution(shape);
+        if let Some(fault) = self.sweep(shape, cancel)? {
+            return Ok(Err(fault));
+        }
+        if shape.rings.len() > 1 && !self.touching.is_empty() {
+            let mut rings = std::mem::take(&mut self.touching);
+            rings.sort_unstable();
+            rings.dedup();
+            let mut alone = Shape::default();
+            for ring in rings {
+                alone.clear();
+                let points = shape.ring(&shape.rings[ring as usize]);
+                alone.push_ring(points.iter().copied(), 0, false);
+                self.start(&alone, cancel)?;
+                if let Some(fault) = self.sweep(&alone, cancel)? {
+                    return Ok(Err(fault));
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// Prepare a sweep. Returns the area of the outer rings minus that of the holes.
+    fn start(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<f64> {
+        check_cancel(cancel)?;
+        self.rings.clear();
+        self.corners.clear();
+        self.line.chunks.clear();
+        self.crossings.clear();
+        self.unit = None;
+        self.touching.clear();
+        self.unclear = 0.;
+        let mut area = 0.;
+        for (index, ring) in shape.rings.iter().enumerate() {
+            let points = shape.ring(ring);
+            // A ring that encloses nothing in total may still cross itself. Any sign shows that.
+            let (sign, size) = orientation(points, cancel)?;
+            area += if ring.hole { -size } else { size };
+            let sign = if (sign < 0) != ring.hole { -1 } else { 1 };
+            self.rings.push((sign, mark(ring.part)));
+            let corners = (ring.start..ring.end - 1).map(|vertex| Corner {
+                at: shape.points[vertex],
+                vertex: vertex as u32,
+                ring: index as u32,
+            });
+            self.corners.extend(corners);
+        }
+        self.corners
+            .sort_unstable_by(|a, b| sweep_order(a.at, b.at));
+        Ok(area)
+    }
+
+    /// Move the sweep line over the zone until too much of the area is not clear.
+    fn sweep(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<Option<Fault>> {
+        let mut next = 0;
+        let mut steps = 0_usize;
+        loop {
+            steps += 1;
+            if steps % 1024 == 0 {
+                check_cancel(cancel)?;
+            }
+            let corner = self.corners.get(next).map(|c| c.at);
+            let mut first = Ordering::Greater;
+            if let Some(crossing) = self.crossings.first() {
+                let unit = self.unit.expect("known since the first crossing");
+                first = corner.map_or(Ordering::Less, |at| crossing.compare(at, unit));
+            }
+            let stuck = if first.is_lt() {
+                let crossing = self.crossings.pop_first().expect("there is one");
+                self.pass_crossing(shape, &crossing)
+            } else if let Some(at) = corner {
+                if first.is_eq() {
+                    self.crossings.pop_first();
+                }
+                self.pass_corner(shape, at, &mut next)
+            } else {
+                return Ok(None);
+            };
+            if let Some((place, at)) = stuck {
+                let problem = self.name_problem(shape, place);
+                return Ok(Some(Fault { problem, at }));
+            }
+        }
+    }
+
+    /// Move the line over a corner: remove edges that end there and add those that start there.
+    fn pass_corner(
+        &mut self,
+        shape: &Shape,
+        at: Coord<f64>,
+        next: &mut usize,
+    ) -> Option<(Place, Coord<f64>)> {
+        let place = self.line.find(|e| e.side(at) > 0.);
+        let old = self.take_group(place, |e| e.side(at) == 0.);
+        let stuck = self.close_gaps(place, old, at.x);
+        if stuck.is_some() {
+            return stuck;
+        }
+        self.group.retain(|e| e.right != at);
+        self.visits.clear();
+        self.visits.extend(self.group.iter().map(|e| e.ring));
+        while let Some(corner) = self.corners.get(*next).filter(|c| c.at == at) {
+            let ring = &shape.rings[corner.ring as usize];
+            let vertex = corner.vertex as usize;
+            // The first and last points of a ring are the same corner.
+            let previous = if vertex == ring.start {
+                ring.end - 2
+            } else {
+                vertex - 1
+            };
+            // A repeated point is one corner.
+            if shape.points[previous] != at {
+                self.visits.push(corner.ring);
+            }
+            let sign = self.rings[corner.ring as usize].0;
+            for (other, rise) in [(previous, -sign), (vertex + 1, sign)] {
+                let right = shape.points[other];
+                if sweep_order(at, right).is_lt() {
+                    self.group.push(Edge {
+                        left: at,
+                        right,
+                        ring: corner.ring,
+                        rise,
+                        enclosed: 0,
+                        marks: 0,
+                        since: at.x,
+                    });
+                }
+            }
+            *next += 1;
+        }
+        if self.group.len() > 1 {
+            self.group.sort_unstable_by(|a, b| {
+                let side = above(at, a.right, b.right);
+                if side > 0. {
+                    Ordering::Less
+                } else if side < 0. {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                }
+            });
+        }
+        self.put_group(shape, place, old, at.x);
+        None
+    }
+
+    /// Move the line over a point where edges cross: turn their order around.
+    #[cold]
+    fn pass_crossing(&mut self, shape: &Shape, at: &Crossing) -> Option<(Place, Coord<f64>)> {
+        let unit = self.unit.expect("known since the first crossing");
+        let place = self.line.find(|e| at.side(e, unit).is_gt());
+        let old = self.take_group(place, |e| at.side(e, unit).is_eq());
+        let stuck = self.close_gaps(place, old, at.near.x);
+        if stuck.is_some() {
+            return stuck;
+        }
+        self.group.reverse();
+        self.visits.clear();
+        self.visits.extend(self.group.iter().map(|e| e.ring));
+        self.put_group(shape, place, old, at.near.x);
+        None
+    }
+
+    /// Copy the edges through the current point. They are neighbors from `place` on.
+    #[inline]
+    fn take_group(&mut self, place: Place, through: impl Fn(&Edge) -> bool) -> usize {
+        self.group.clear();
+        let mut upper = place;
+        while let Some(edge) = self.line.get(upper).filter(|e| through(e)) {
+            self.group.push(*edge);
+            upper = self.line.next(upper);
+        }
+        self.group.len()
+    }
+
+    /// Add up the area of the gaps that end at `x` and are not clear. Returns the largest of them
+    /// if that is too much.
+    #[inline]
+    fn close_gaps(&mut self, place: Place, old: usize, x: f64) -> Option<(Place, Coord<f64>)> {
+        let below = self.line.before(place);
+        let is_clear = |p: Place| self.line.get(p).is_none_or(Edge::is_clear);
+        if below.is_none_or(is_clear) && self.group.iter().all(Edge::is_clear) {
+            return None;
+        }
+        self.add_unclear(
+            below.unwrap_or(place),
+            old + usize::from(below.is_some()),
+            x,
+        )
+    }
+
+    #[cold]
+    fn add_unclear(&mut self, from: Place, count: usize, x: f64) -> Option<(Place, Coord<f64>)> {
+        let mut largest = (0., None);
+        let mut place = from;
+        for _ in 0..count {
+            let next = self.line.next(place);
+            if let (Some(edge), Some(upper)) = (self.line.get(place), self.line.get(next))
+                && !edge.is_clear()
+            {
+                let (area, at) = edge.gap(upper, x);
+                self.unclear += area;
+                if area > largest.0 {
+                    largest = (area, Some((place, at)));
+                }
+            }
+            place = next;
+        }
+        largest.1.filter(|_| self.unclear > self.limit)
+    }
+
+    /// Replace the `old` edges from `place` on by the group, whose order is now that to the right
+    /// of the current point.
+    #[inline]
+    fn put_group(&mut self, shape: &Shape, place: Place, old: usize, x: f64) {
+        if self.visits.len() > 1 {
+            self.visits.sort_unstable();
+            let twice = self.visits.windows(2).filter(|w| w[0] == w[1]);
+            self.touching.extend(twice.map(|w| w[0]));
+        }
+        let mut upper = place;
+        for _ in 0..old {
+            upper = self.line.next(upper);
+        }
+        let upper = self.line.get(upper).copied();
+        let (mut enclosed, mut marks) = (0, 0);
+        let mut lower = None;
+        if let Some((c, i)) = self.line.before(place) {
+            let edge = &mut self.line.chunks[c][i];
+            edge.since = x;
+            (enclosed, marks) = (edge.enclosed, edge.marks);
+            lower = Some(*edge);
+        }
+        for edge in &mut self.group {
+            enclosed += edge.rise;
+            let mark = self.rings[edge.ring as usize].1;
+            marks = if edge.rise > 0 {
+                marks.wrapping_add(mark)
+            } else {
+                marks.wrapping_sub(mark)
+            };
+            edge.enclosed = enclosed;
+            edge.marks = marks;
+            edge.since = x;
+        }
+        // Only edges that have become neighbors here can cross further on. Those in the group
+        // have just met.
+        let pairs = match (self.group.first(), self.group.last()) {
+            (Some(first), Some(last)) => [lower.zip(Some(*first)), Some(*last).zip(upper)],
+            _ => [lower.zip(upper), None],
+        };
+        for (a, b) in pairs.into_iter().flatten() {
+            if a.crosses(&b) {
+                let unit = *self.unit.get_or_insert_with(|| unit_of(shape));
+                self.crossings.insert(Crossing::new(&a, &b, unit));
+            }
+        }
+        self.line.replace(place, old, &self.group);
+    }
+
+    /// What is wrong with the gap above the edge at this place?
+    #[cold]
+    fn name_problem(&self, shape: &Shape, (c, i): Place) -> Problem {
+        let ring = |r: &u32| -> &Ring { &shape.rings[*r as usize] };
+        // How often does each ring go around the gap?
+        let mut around = BTreeMap::<u32, i32>::new();
+        let below = self.line.chunks[..c].iter().flatten();
+        for edge in below.chain(&self.line.chunks[c][..=i]) {
+            *around.entry(edge.ring).or_default() += edge.rise;
+        }
+        around.retain(|_, n| *n != 0);
+        let parts = |hole: bool| {
+            let rings = around.keys().map(ring).filter(|r| r.hole == hole);
+            let mut parts: Vec<u32> = rings.map(|r| r.part).collect();
+            parts.sort_unstable();
+            parts
+        };
+        let (outer, holes) = (parts(false), parts(true));
+        let twice = |(r, &n): (&u32, &i32)| n != if ring(r).hole { -1 } else { 1 };
+        if around.iter().any(twice) {
+            Problem::CrossesItself
+        } else if holes.windows(2).any(|w| w[0] == w[1]) {
+            Problem::HolesOverlap
+        } else if holes.iter().any(|p| !outer.contains(p)) {
+            Problem::HoleOutside
+        } else {
+            Problem::PartsOverlap
+        }
+    }
+}
+
+/// The area that rounding the corners to binary64 can move.
+fn resolution(shape: &Shape) -> f64 {
+    let (mut length, mut largest) = (0., 0_f64);
+    for ring in &shape.rings {
+        for edge in shape.ring(ring).windows(2) {
+            length += (edge[1].x - edge[0].x).abs() + (edge[1].y - edge[0].y).abs();
+            largest = largest.max(edge[0].x.abs()).max(edge[0].y.abs());
+        }
+    }
+    length * largest * f64::EPSILON
+}
+
+fn from_geo(polygons: &MultiPolygon<f64>) -> Shape {
+    let mut shape = Shape::default();
+    for (part, polygon) in polygons.0.iter().enumerate() {
+        shape.push_ring(polygon.exterior().0.iter().copied(), part as u32, false);
+        for hole in polygon.interiors() {
+            shape.push_ring(hole.0.iter().copied(), part as u32, true);
+        }
+    }
+    shape
+}
+
+/// Each ring as a polygon of its own. Outer rings run counterclockwise and holes clockwise, so
+/// that the sum over all rings is how many parts cover a point.
+fn directed(shape: &Shape, cancel: &AtomicBool) -> Result<MultiPolygon<f64>> {
+    let mut rings = Vec::with_capacity(shape.rings.len());
+    for ring in &shape.rings {
+        let mut points = shape.ring(ring).to_vec();
+        if (orientation(&points, cancel)?.0 < 0) != ring.hole {
+            points.reverse();
+        }
+        rings.push(Polygon::new(LineString(points), vec![]));
+    }
+    Ok(MultiPolygon(rings))
+}
+
+/// All points that a ring goes around, as parts that do not overlap.
+fn enclosed(ring: &[Coord<f64>], checker: &mut Checker, cancel: &AtomicBool) -> Result<Shape> {
+    let mut alone = Shape::default();
+    alone.push_ring(ring.iter().copied(), 0, false);
+    if checker.check(&alone, cancel)?.is_err() {
+        alone = union(&alone, cancel)?;
+    }
+    Ok(alone)
+}
+
+/// All points that at least one part covers.
+fn union(shape: &Shape, cancel: &AtomicBool) -> Result<Shape> {
+    let nothing = MultiPolygon::<f64>(vec![]);
+    let rings = directed(shape, cancel)?;
+    Ok(from_geo(&rings.boolean_op_with_fill_rule(
+        &nothing,
+        OpType::Union,
+        FillRule::NonZero,
+    )))
+}
+
+/// A shape with a clear area for the same zone: a point belongs to it if the outer ring of a part
+/// goes around the point and no hole of that part does. New corners are rounded to about a
+/// billionth of the size of the zone.
+pub(crate) fn repair(shape: &Shape, checker: &mut Checker, cancel: &AtomicBool) -> Result<Shape> {
+    let mut fixed = Shape::default();
+    let mut first = 0;
+    while first < shape.rings.len() {
+        check_cancel(cancel)?;
+        let part = shape.rings[first].part;
+        let mut alone = Shape::default();
+        for ring in shape.rings[first..].iter().take_while(|r| r.part == part) {
+            alone.push_ring(shape.ring(ring).iter().copied(), 0, ring.hole);
+            first += 1;
+        }
+        // Without an outer ring there is nothing that holes could be cut from.
+        if alone.rings[0].hole {
+            continue;
+        }
+        if checker.check(&alone, cancel)?.is_err() {
+            let outer = enclosed(alone.ring(&alone.rings[0]), checker, cancel)?;
+            let mut holes = Shape::default();
+            for hole in &alone.rings[1..] {
+                holes.append(&enclosed(alone.ring(hole), checker, cancel)?);
+            }
+            alone = from_geo(&directed(&outer, cancel)?.boolean_op_with_fill_rule(
+                &directed(&holes, cancel)?,
+                OpType::Difference,
+                FillRule::NonZero,
+            ));
+        }
+        fixed.append(&alone);
+    }
+    if checker.check(&fixed, cancel)?.is_err() {
+        fixed = union(&fixed, cancel)?;
+    }
+    Ok(fixed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn idle() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    /// Parts, each a list of rings, whose corners are pairs. Closes the rings.
+    fn shape(mut parts: Value) -> Shape {
+        for ring in
+            (parts.as_array_mut().unwrap().iter_mut()).flat_map(|part| part.as_array_mut().unwrap())
+        {
+            let first = ring[0].clone();
+            ring.as_array_mut().unwrap().push(first);
+        }
+        let input = json!({"type": "MultiPolygon", "coordinates": parts});
+        Shape::from_value(&input, &idle()).unwrap()
+    }
+
+    fn check(shape: &Shape) -> Result<(), Fault> {
+        Checker::default().check(shape, &idle()).unwrap()
+    }
+
+    fn repaired(shape: &Shape) -> Shape {
+        let fixed = repair(shape, &mut Checker::default(), &idle()).unwrap();
+        check(&fixed).unwrap_or_else(|fault| panic!("{fault} after the repair of {shape:?}"));
+        fixed
+    }
+
+    #[test]
+    fn harmless_flaws_are_accepted() {
+        let square = json!([[0, 0], [4, 0], [4, 4], [0, 4]]);
+        for (name, parts, area) in [
+            (
+                "clockwise",
+                json!([[[[0, 0], [0, 4], [4, 4], [4, 0]]]]),
+                16.,
+            ),
+            (
+                "repeated corners",
+                json!([[[[0, 0], [4, 0], [4, 0], [4, 4], [0, 4], [0, 4]]]]),
+                16.,
+            ),
+            (
+                "parts that share an edge",
+                json!([[square], [[[4, 1], [8, 1], [8, 4], [4, 4]]]]),
+                28.,
+            ),
+            (
+                "a hole in the direction of its outline",
+                json!([[square, [[1, 1], [3, 1], [3, 3], [1, 3]]]]),
+                12.,
+            ),
+            (
+                "a hole along the outline",
+                json!([[square, [[0, 1], [2, 1], [2, 3], [0, 3]]]]),
+                12.,
+            ),
+            (
+                "an island in a hole",
+                json!([
+                    [square, [[1, 1], [3, 1], [3, 3], [1, 3]]],
+                    [[[1, 1], [3, 1], [3, 3]]]
+                ]),
+                14.,
+            ),
+            (
+                "an outline that touches itself",
+                json!([[[[0, 0], [2, 2], [4, 0], [4, 4], [2, 2], [0, 4]]]]),
+                8.,
+            ),
+            (
+                "spikes across the outline",
+                json!([[
+                    [[0, 0], [1, 0], [1, 3], [0, 3]],
+                    [[1, 1], [1, 2], [0, 1], [3, 0], [0, 1], [3, 1]]
+                ]]),
+                2.5,
+            ),
+            (
+                "a part without area across another",
+                json!([
+                    [[[0, 1], [1, 2], [2, 3], [3, 4]]],
+                    [[[1, 3], [1, 4], [4, 1], [1, 2]]]
+                ]),
+                3.,
+            ),
+            (
+                "a hole as large as its part",
+                json!([
+                    [
+                        [[0, 0], [2, 0], [2, 1], [0, 1]],
+                        [[0, 0], [2, 0], [2, 1], [0, 1]]
+                    ],
+                    [[[3, 0], [3, 0], [2, 3], [0, 1]]]
+                ]),
+                4.,
+            ),
+        ] {
+            let shape = shape(parts);
+            assert!(check(&shape).is_ok(), "{name}");
+            assert_eq!(shape.area(), area, "{name}");
+        }
+        // Neighbors whose common corners differ in the last digits, as after a reprojection.
+        let neighbors = shape(json!([
+            [[
+                [-0.6491158739728327, 0.35592523631295986],
+                [-0.7029770685606489, 0.5671994511200358],
+                [-0.6002777234709169, 0.47221541557362673],
+                [-0.49266860116848415, 0.31856870996762643]
+            ]],
+            [[
+                [-0.7029770685606188, 0.5671994511200256],
+                [-0.6491158739727896, 0.3559252363129261],
+                [-0.649917967555901, 0.34909589725714685],
+                [-1.003765175730202, 0.10873380382315986],
+                [-1.0526724970907515, 0.11484701913725767],
+                [-1.1598635286907095, 0.5535250219200983],
+                [-0.7559416837433911, 0.6522233814708082]
+            ]]
+        ]));
+        assert!(check(&neighbors).is_ok());
+    }
+
+    #[test]
+    fn unclear_areas_are_named_and_repaired() {
+        let square = json!([[0, 0], [4, 0], [4, 4], [0, 4]]);
+        for (parts, message, area) in [
+            (
+                json!([[[[0, 0], [4, 4], [4, 0], [0, 4]]]]),
+                "an outline crosses itself near (3, 2)",
+                8.,
+            ),
+            (
+                json!([[square], [[[2, 2], [6, 2], [6, 6], [2, 6]]]]),
+                "two parts overlap near",
+                28.,
+            ),
+            (json!([[square], [square]]), "two parts overlap near", 16.),
+            (
+                json!([[[
+                    [0, 0],
+                    [2, 0],
+                    [2, 2],
+                    [0, 2],
+                    [0, 0],
+                    [2, 0],
+                    [2, 2],
+                    [0, 2]
+                ]]]),
+                "an outline crosses itself near",
+                4.,
+            ),
+            (
+                json!([[square, [[3, 1], [6, 1], [6, 3], [3, 3]]]]),
+                "a hole reaches outside its outline near",
+                14.,
+            ),
+            (
+                json!([[square, [[5, 1], [6, 1], [6, 3], [5, 3]]]]),
+                "a hole reaches outside its outline near",
+                16.,
+            ),
+            (
+                json!([[
+                    square,
+                    [[1, 1], [3, 1], [3, 3], [1, 3]],
+                    [[2, 1], [4, 1], [4, 3], [2, 3]]
+                ]]),
+                "two holes overlap near",
+                10.,
+            ),
+            // The hole crosses itself, and only its second half is inside.
+            (
+                json!([[
+                    [[0, 0], [1, 1], [1, 0], [3, 1], [3, 2], [1, 3], [0, 2]],
+                    [[0, 3], [2, 2], [1, 3], [0, 2]]
+                ]]),
+                "near",
+                17. / 3.,
+            ),
+            (
+                json!([[
+                    [[6, 6], [0, 5], [5, 4], [3, 4], [2, 6], [2, 4], [4, 2]],
+                    [[0, 2], [1, 2], [1, 4], [0, 4]]
+                ]]),
+                "near",
+                9.0581197,
+            ),
+        ] {
+            let shape = shape(parts);
+            let fault = check(&shape).unwrap_err().to_string();
+            assert!(fault.contains(message), "{fault}");
+            let found = repaired(&shape).area();
+            assert!((found - area).abs() < 1e-7, "{fault}: {found}");
+        }
+    }
+
+    /// How often a ring goes around a point.
+    fn winding(ring: &[Coord<f64>], p: Coord<f64>) -> i32 {
+        let turn = |e: &[Coord<f64>]| match (e[0].y <= p.y, e[1].y <= p.y) {
+            (true, false) if orient(e[0], e[1], p) > 0. => 1,
+            (false, true) if orient(e[0], e[1], p) < 0. => -1,
+            _ => 0,
+        };
+        ring.windows(2).map(turn).sum()
+    }
+
+    fn orient(a: Coord<f64>, b: Coord<f64>, p: Coord<f64>) -> f64 {
+        (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    }
+
+    /// The rule of [`repair`].
+    fn covers(shape: &Shape, part: u32, p: Coord<f64>) -> bool {
+        let around = |hole| {
+            (shape.rings.iter())
+                .filter(move |r| r.part == part && r.hole == hole)
+                .any(|r| winding(shape.ring(r), p) != 0)
+        };
+        around(false) && !around(true)
+    }
+
+    /// Random shapes with corners on a small grid, where nearly everything touches or crosses.
+    #[test]
+    fn decisions_and_repairs_agree_with_single_points() {
+        let mut state = 5_u64;
+        let mut random = |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) % below
+        };
+        let (mut accepted, mut refused) = (0, 0);
+        for number in 0..3000 {
+            let size = 3 + random(4);
+            let mut ring = |_| {
+                let corners = 3 + random(5);
+                let corner = |_| json!([random(size), random(size)]);
+                Value::from((0..corners).map(corner).collect::<Vec<_>>())
+            };
+            let parts: Vec<Value> = (0..1 + number % 3)
+                .map(|part| (0..1 + (number / 3 + part) % 3).map(&mut ring).collect())
+                .collect();
+            let shape = shape(parts.into());
+            let points: Vec<_> = (0..40)
+                .map(|i| Coord {
+                    x: (i as f64 * 0.754_877_666 + 0.013_7).fract() * (size - 1) as f64,
+                    y: (i as f64 * 0.569_840_291 + 0.004_9).fract() * (size - 1) as f64,
+                })
+                .collect();
+            let parts = shape.rings.last().map_or(0, |r| r.part + 1);
+            let around = |p| (0..parts).filter(|&part| covers(&shape, part, p)).count();
+            let clear = check(&shape).is_ok();
+            if clear {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+            let result = if clear {
+                shape.clone()
+            } else {
+                repaired(&shape)
+            };
+            for &p in &points {
+                // With a clear area, the rings around a point add up to 1 inside the zone.
+                let sum: i32 = (result.rings.iter())
+                    .map(|r| {
+                        let ring = result.ring(r);
+                        let (sign, _) = orientation(ring, &idle()).unwrap();
+                        let sign = if r.hole { -sign } else { sign };
+                        sign * winding(ring, p)
+                    })
+                    .sum();
+                let expected = around(p);
+                assert!(!clear || expected < 2, "shape {number}: {p:?} {shape:?}");
+                assert_eq!(
+                    sum,
+                    i32::from(expected > 0),
+                    "shape {number}: {p:?} {shape:?}"
+                );
+            }
+        }
+        assert!(accepted > 200 && refused > 200, "{accepted} {refused}");
+    }
+}

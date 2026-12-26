@@ -1,15 +1,18 @@
 # Rust consumer guide
 
 Rust is a first-class consumer of the same native engine as Python,
-Node.js/TypeScript, and CLI across **Linux, macOS, and Windows** with GDAL 3.8+.
+Node.js/TypeScript, and CLI across **Linux, macOS, and Windows**, with GDAL 3.8+
+or without GDAL.
 
 ## Install
 
-Install the Rust toolchain declared in `rust-toolchain.toml`, a C/C++ linker, and
-GDAL 3.8+ development headers (see [INSTALL.md](INSTALL.md) for Ubuntu/Debian,
-macOS Homebrew, and Windows conda-forge setup). On Linux, `libdeflate-dev` is
-optional and auto-detected; when absent (or on macOS/Windows), Skarve uses its
-built-in pure-Rust SIMD `zlib-rs` (`flate2`) decoder.
+Install the Rust toolchain declared in `rust-toolchain.toml` and a C compiler.
+There are two features, and both are on by default:
+
+- `gdal` links GDAL 3.8 or later, whose headers you need to
+  [install](INSTALL.md#builds-from-source). See [what it adds](INSTALL.md#what-gdal-adds).
+- `fast-codecs` compiles two C libraries in, libdeflate and zstd. They decompress
+  2 to 5 times as fast as their Rust counterparts.
 
 ```toml
 # Your application's Cargo.toml
@@ -18,6 +21,9 @@ skarve = "0.5.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
+
+Without GDAL, that is
+`skarve = { version = "0.5.0", default-features = false, features = ["fast-codecs"] }`.
 
 When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.5.0" }`.
 
@@ -53,7 +59,7 @@ fn main() -> Result<()> {
 
 By default, coordinates must already use the source CRS and an explicit
 conflicting CRS is rejected; set `CarveOptions { crs: Some("EPSG:4326".into()), reproject: true, .. }`
-to opt into GDAL/PROJ polygon reprojection. Zones may be GeoJSON or 2D WKB
+to have the zone moved into the CRS of the source. Zones may be GeoJSON or WKB
 (`skarve::geometry::wkb_to_value(&bytes)`). Bands are zero-based exposed source
 bands; omitted bands select all. `carve` preserves the strict
 `native_grid_planar_fractional` default, masks/NoData, normalization and existing
@@ -74,6 +80,38 @@ Both output directories must be new. The example verifies sums **36** and **72**
 TIFF/SKV result equality and complete batch consumption. Its use of GDAL to
 create demonstration data is separate from ordinary consumers, which only pass
 source references and polygons to Skarve.
+
+## Statistics of many zones
+
+`ZonalStats` measures the pixels in every zone of a file with one call, as
+[`zonal_stats` in Python](zonal-stats.md) does:
+
+```rust,no_run
+use raster_engine::{Include, TableFormat, Weights, ZonalStats};
+use std::{fs::File, sync::atomic::AtomicBool};
+
+# fn main() -> anyhow::Result<()> {
+let table = ZonalStats {
+    statistics: vec!["weighted_mean".into(), "weights".into()],
+    weights: Some(Weights::Raster("population.tif".into(), None)),
+    include: Include::These(vec!["name".into()]),
+    ..ZonalStats::new("counties.geojson", ["temperature.tif"])
+}
+.run(&AtomicBool::new(false))?;
+table.write(TableFormat::Csv, &mut File::create("result.csv")?)?;
+# Ok(())
+# }
+```
+
+The zones are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON or WKB
+file, also [in a ZIP file](zonal-stats.md#files-with-zones). A raster is a path, an address such as
+`https://example.com/dem.tif` or [`s3://bucket/dem.tif`](sources-and-caching.md#files-in-buckets), a
+pattern such as `tiles/*.tif` for [files side by side](zonal-stats.md#files-side-by-side), or a
+[source specification](sources-and-caching.md) as JSON.
+
+The table has the columns themselves, too: `columns` holds the statistics as numbers, with NaN for
+missing ones, and `properties` the properties of the zones as JSON texts. Your program should show its
+`warnings`.
 
 ## Genuine bounded batch execution
 

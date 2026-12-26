@@ -4,8 +4,8 @@ import argparse, gzip, hashlib, io, json, os, platform, re, shutil, subprocess, 
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-RUNTIME = "Ubuntu 24.04 x86-64; libgdal34t64 and gdal-data 3.8.4+dfsg-3ubuntu3; libdeflate0 1.19-1build1.1; system glibc. Linux SKV decoding directly requires libdeflate.so.0 and its per-context allocation API. No Windows/macOS execution claimed."
-RECIPE = "sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3 libdeflate0=1.19-1build1.1"
+RUNTIME = "Ubuntu 24.04 x86-64; libgdal34t64 and gdal-data 3.8.4+dfsg-3ubuntu3; system glibc. No Windows/macOS execution claimed."
+RECIPE = "sudo apt-get update && sudo apt-get install libgdal34t64=3.8.4+dfsg-3ubuntu3 gdal-data=3.8.4+dfsg-3ubuntu3"
 
 def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
@@ -101,8 +101,10 @@ def notice_inventory(destination,binary,exactextract=False):
         record=approved.get((ecosystem,name,version))
         if not record or record['license_expression']!=license_expression:
             raise RuntimeError(f'Unreviewed dependency version or license: {ecosystem} {name} {version}; regenerate the reviewed third_party inventory before packaging.')
+        return copy(name,record['notices'])
+    def copy(name,entries):
         notices=[]
-        for entry in record['notices']:
+        for entry in entries:
             relative=Path(entry['path'])
             if relative.is_absolute() or '..' in relative.parts or relative.parts[:2]!=('third_party','notices'):
                 raise RuntimeError('Invalid reviewed notice path')
@@ -137,13 +139,14 @@ def notice_inventory(destination,binary,exactextract=False):
             if path.is_file():
                 target='external-'+name+'-'+label+'.txt';shutil.copy2(path,destination/target);copied.append({'file':target,'sha256':sha(path)})
         records.append({'ecosystem':'External Ubuntu runtime','name':name,'version':run(['dpkg-query','-W','-f=${Version}',name]).strip(),'bundled':False,'notices':copied})
+    data=[{**item,'notices':copy(item['name'],item['notices'])} for item in reviewed['data']]
     dependencies=[]
     for line in run(['ldd',binary]).splitlines():
         if 'not found' in line:raise RuntimeError('Build host has a missing native dependency: '+line.strip())
         match=re.search(r'^\s*(\S+) => (/\S+)',line)
         if match:
             soname,path=match.groups();dependencies.append({'soname':soname,'system_path':path,'sha256':sha(path),'bundled':False})
-    return {'dependencies':records,'native_external_libraries':dependencies,'runtime':RUNTIME,'runtime_recipe':RECIPE,'project_license':'Apache-2.0; third-party components retain the license expressions and notices listed here.'}
+    return {'dependencies':records,'data':data,'native_external_libraries':dependencies,'runtime':RUNTIME,'runtime_recipe':RECIPE,'project_license':'Apache-2.0; third-party components retain the license expressions and notices listed here.'}
 
 def local_system_runtime_inventory(binary, inventory, destination):
     """Capture this host for local tests; never claim distribution qualification."""
@@ -155,7 +158,7 @@ def local_system_runtime_inventory(binary, inventory, destination):
         for candidate in dict.fromkeys((str(path), str(path.resolve()), str(path).replace('/lib/', '/usr/lib/', 1))):
             try:
                 owners = [line for line in run(['dpkg-query', '-S', candidate]).strip().splitlines()
-                          if ': ' in line and not line.startswith('diversion ')]
+                          if ': ' in line and not line.startswith(('diversion ','local diversion '))]
                 if owners:
                     break
             except RuntimeError:
@@ -163,7 +166,7 @@ def local_system_runtime_inventory(binary, inventory, destination):
         if not owners:
             raise RuntimeError('Cannot identify installed system library package: ' + library['soname'])
         names = sorted({line.rsplit(': ', 1)[0] for line in owners
-                        if ': ' in line and not line.startswith('diversion ')})
+                        if ': ' in line and not line.startswith(('diversion ','local diversion '))})
         if not names:
             raise RuntimeError('Cannot identify installed system library package: ' + library['soname'])
         libraries.append(dict(library, packages=names))
@@ -242,7 +245,7 @@ def main():
         inventory_path=out/'DEPENDENCIES.json';inventory_path.write_text(json.dumps(inventory,indent=2)+'\n')
         manifest={'product':'Skarve','publication_control':'Owner approval required before initial distribution','version':VERSION,'source_commit':head,'label':args.label,'library_sha256':library_sha,'cli_sha256':binary_sha,'runtime':RUNTIME,'python_distribution':'skarve-engine','python_import':'skarve','npm_package':'@skarve/engine','distribution':'GitHub Release assets; no npm or PyPI registry publication implied.','project_license':'Apache-2.0','dependency_inventory_sha256':sha(inventory_path),
                   'source_worktree_clean':True,'source_provenance':'clean_git_checkout' if checkout else 'verified_source_distribution',
-                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted((ROOT/'src').glob('*.rs'))+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
+                  'native_source_sha256':{str(f.relative_to(ROOT)):sha(f) for f in sorted(f for f in (ROOT/'src').rglob('*') if f.is_file())+[ROOT/'Cargo.toml',ROOT/'Cargo.lock']},'source_files_sha256':source_hashes}
         manifest['local_use_only']=args.local_use_only
         manifest['distribution_qualified']=False
         if args.local_use_only:
@@ -257,27 +260,24 @@ def main():
             manifest['policies'].extend(['exactextract_fractional_v030', 'exactextract_rasterio_v030'])
             manifest['optional_source_interpretations']=['skarve_normalized_f64_v1','rasterio_unscaled_raw_v030']
             manifest['optional_exactextract']=json.loads((ROOT/'native/exactextract/upstream.json').read_text())
-        def native_files(destination,include_cli=False):
+        def native_files(destination):
             destination.mkdir(parents=True);shutil.copy2(library,destination/'libraster_engine.so')
             if sha(destination/'libraster_engine.so')!=library_sha:raise SystemExit('Native library changed while copying.')
             copy_verified('include/skarve_bulk.h',destination/'skarve_bulk.h',source_hashes)
             copy_verified('include/skarve_source_buffer.h',destination/'skarve_source_buffer.h',source_hashes)
             copy_verified('include/skarve_v05.h',destination/'skarve_v05.h',source_hashes)
-            if include_cli:
-                shutil.copy2(binary,destination/'skarve')
-                if sha(destination/'skarve')!=binary_sha:raise SystemExit('Native CLI changed while copying.')
             (destination/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n');shutil.copy2(inventory_path,destination/'DEPENDENCIES.json');shutil.copytree(notice_dir,destination/'notices')
             for name in ['LICENSE','NOTICE']:copy_verified(name,destination/name,source_hashes)
             (destination/'SYSTEM_RUNTIME.json').write_text(json.dumps(system_inventory,indent=2)+'\n')
             copy_verified_tree('third_party/notices/system',destination/'notices/system',source_hashes)
         python=stage/'python';python.mkdir()
-        for name in ['pyproject.toml','setup.py']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
+        for name in ['pyproject.toml','setup.py','README.md']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,python/name,source_hashes)
         (python/'MANIFEST.in').write_text('recursive-include skarve/_native *\n')
-        copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native',True)
+        copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native')
         run([sys.executable,'-m','build','--wheel','--no-isolation','--outdir',out,python],env=os.environ|{'SOURCE_DATE_EPOCH':'1789171200'})
         node=stage/'node';node.mkdir()
-        for name in ['index.mjs','bulk.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
+        for name in ['index.mjs','bulk.mjs','cli.mjs','library.mjs','platform.mjs','zonal.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,node/name,source_hashes)
         node_pkg=json.loads((node/'package.json').read_text())
         koffi_version=node_pkg['dependencies']['koffi']
@@ -294,7 +294,7 @@ def main():
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if ldd "$root/libexec/skarve-native" 2>&1 | grep -q 'not found'; then
-  printf '%s\\n' 'Skarve native runtime is incomplete.' 'Supported: Ubuntu 24.04 x86-64, GDAL 3.8.4, libdeflate 1.19.' '''+repr(RECIPE)+''' >&2
+  printf '%s\\n' 'Skarve native runtime is incomplete.' 'Supported: Ubuntu 24.04 x86-64, GDAL 3.8.4.' '''+repr(RECIPE)+''' >&2
   exit 1
 fi
 exec "$root/libexec/skarve-native" "$@"

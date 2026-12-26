@@ -36,7 +36,7 @@ jobs:
       - name: Build and validate
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgdal-dev gdal-data libdeflate-dev
+          sudo apt-get install -y libgdal-dev gdal-data
           python -m pip install -r scripts/packaging-requirements.txt -r scripts/test-requirements.txt
           npm ci --ignore-scripts --prefix bindings/node
           python scripts/build.py --test

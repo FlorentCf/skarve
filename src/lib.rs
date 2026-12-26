@@ -14,47 +14,86 @@
 
 pub mod api;
 pub use api::{Batch, Cancellation, CarveOptions, Skarve, Source};
+pub use features::{Include, JsonColumn};
+pub use zonal::files::{Weights, ZonalStats};
+pub use zonal::table::{TableFormat, ZonalTable};
 
 pub mod aggregate;
+mod alignment;
 pub mod arrow_abi;
 pub mod backend;
 pub mod batch;
+mod blosc;
+mod buckets;
 pub mod bulk;
+mod calendar;
+pub mod caller_source;
+#[doc(hidden)]
+pub mod cli;
 pub mod coverage;
+mod crs;
 pub mod cumulative;
+mod decompress;
+mod downloads;
 pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
+mod features;
+#[cfg(feature = "gdal")]
+mod gdal_errors;
+mod gdal_metadata;
 pub mod geometry;
+mod geotiff_crs;
+mod geotiff_wkt;
+mod ground;
 pub mod hierarchy;
+mod http;
 pub mod io;
 pub mod joint_plan;
+mod longitudes;
+mod lz;
 pub mod memory_source;
 pub mod model;
 pub mod mosaic_source;
+mod open_files;
 pub mod ordered_source;
+mod packed_samples;
 pub mod parallel;
 pub mod partial;
+mod patterns;
+mod per_process;
 pub mod persistent;
 mod precise;
-pub mod proj_native;
+mod projection;
+mod quantile_select;
 mod range_schedule;
 pub mod reducers;
+mod reproject;
+mod rounding;
 pub mod serving_profile;
 pub mod session;
+mod shape;
+mod shape_check;
+mod shared_chunks;
 pub mod shared_rows;
 pub mod skv;
 pub mod source;
 pub mod source_buffer;
 pub mod spherical;
+pub mod stack_source;
 pub mod stored_summary;
 pub mod streaming;
 pub mod tile_cache;
+#[doc(hidden)]
+pub mod together;
 pub(crate) mod typed_reduce;
+mod vectors;
+mod xml;
 pub mod zarr_native;
+mod zonal;
 
 use std::{
-    ffi::{CStr, CString, c_char},
+    ffi::{CStr, CString, OsString, c_char, c_int},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -145,6 +184,66 @@ pub unsafe extern "C" fn re_register_memory_source(
     CString::new(envelope.to_string())
         .expect("JSON contains no NUL")
         .into_raw()
+}
+
+/// Open a raster that the program reads itself under `id`. `description_json` holds its size,
+/// transform, CRS, bands and blocks. Returns a JSON envelope that must be freed with
+/// `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `id` and `description_json` valid NUL-terminated
+/// strings. Until the source is closed or the handle is dropped, `read` must be a function that can
+/// be called with `context` from several threads at the same time, and that writes nothing but the
+/// memory of its block.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_register_reader(
+    handle: *mut Handle,
+    id: *const c_char,
+    description_json: *const c_char,
+    read: Option<caller_source::ReadBlock>,
+    context: *mut std::ffi::c_void,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let read =
+                read.filter(|_| !handle.is_null() && !id.is_null() && !description_json.is_null());
+            let read =
+                read.ok_or_else(|| anyhow::anyhow!("null handle, id, description or read"))?;
+            let h = unsafe { &*handle };
+            let mut session = h
+                .session
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+            h.cancel.store(false, Ordering::Relaxed);
+            let id = unsafe { CStr::from_ptr(id) }.to_str()?.to_owned();
+            let description = unsafe { CStr::from_ptr(description_json) }.to_bytes();
+            let description = serde_json::from_slice(description)?;
+            let source = unsafe { caller_source::CallerSource::new(description, read, context) }?;
+            session.register(id, Box::new(source))
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Ask the program when zones have to be moved to the CRS of a raster, but the engine does not know
+/// one of both, or the program may have grids that tell more about the difference between their
+/// datums. That holds for all engines. NULL ends it.
+///
+/// # Safety
+/// `move_points` must be a function that several threads can call with `context` at the same time
+/// until the program ends, and that writes nothing but the coordinates and the text of its points.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_set_projection(
+    move_points: Option<projection::MovePoints>,
+    context: *mut std::ffi::c_void,
+) {
+    unsafe { projection::set_caller(move_points, context) }
 }
 
 /// Execute a batch `cleave` job and export the results directly into Apache Arrow C Data Interface
@@ -250,6 +349,133 @@ pub unsafe extern "C" fn re_cleave_arrow_wkb(
     CString::new(envelope.to_string())
         .expect("JSON contains no NUL")
         .into_raw()
+}
+
+/// Compute statistics of many zones at once. `request_json` holds the options, and also the zones
+/// if `zones_array` and `zones_schema` are null. The result is an Arrow struct array with one row
+/// per zone and one column of numbers per band and statistic. Returns a JSON envelope that must be
+/// freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `request_json` a valid NUL-terminated UTF-8
+/// string. `zones_array` and `zones_schema` must be null, or point to a valid Arrow array of type
+/// binary or large_binary that does not change during the call. `out_array` and `out_schema` must
+/// point to writable structures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_zonal_stats(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    zones_array: *const arrow_abi::ArrowArray,
+    zones_schema: *const arrow_abi::ArrowSchema,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let work = |session: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        anyhow::ensure!(
+            zones_array.is_null() == zones_schema.is_null(),
+            "zones_array and zones_schema must both be null or both be non-null"
+        );
+        let zones = if zones_array.is_null() {
+            None
+        } else {
+            Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
+        };
+        let zones = zones.as_ref().map(|zones| zones as &dyn zonal::Zones);
+        let answer = zonal::request::run(session, request, zones, cancel)?;
+        arrow_abi::export_columns(answer.columns, answer.zones, out_array, out_schema)?;
+        Ok(serde_json::json!({
+            "rows": answer.zones, "touching": answer.touching, "invalid": answer.invalid,
+            "faults": answer.faults, "warnings": answer.warnings,
+        })
+        .to_string())
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
+/// Read the zones of a file, for `re_zonal_stats`. `request_json` says which file and what else is
+/// wanted of it. The result is an Arrow array of type large_binary with an outline for each zone.
+/// Returns a JSON envelope with their properties that must be freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `request_json` a valid NUL-terminated UTF-8
+/// string. `out_array` and `out_schema` must point to writable structures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_read_zones(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let work = |_: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        let (found, outlines) = features::request::run(request, cancel)?;
+        let (bytes, offsets) = outlines.joined();
+        arrow_abi::export_binary(bytes, offsets, out_array, out_schema)?;
+        Ok(found)
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
+/// Let a session do some work, and put the JSON that this returns, or an error, into an envelope.
+///
+/// # Safety
+/// `handle` must be null or a live `re_new` handle, and `request` null or a valid NUL-terminated
+/// string.
+unsafe fn answer(
+    handle: *mut Handle,
+    request: *const c_char,
+    work: impl FnOnce(&mut session::Session, &str, &AtomicBool) -> anyhow::Result<String>,
+) -> *mut c_char {
+    let work = || {
+        anyhow::ensure!(
+            !handle.is_null() && !request.is_null(),
+            "null handle or request"
+        );
+        let h = unsafe { &*handle };
+        let mut session = h
+            .session
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+        h.cancel.store(false, Ordering::Relaxed);
+        let request = unsafe { CStr::from_ptr(request) }.to_str()?;
+        work(&mut session, request, &h.cancel)
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(found) => format!(r#"{{"ok":true,"result":{found}}}"#),
+        Err(e) => serde_json::json!({
+            "ok": false, "error": format!("{e:#}"),
+            "refused": e.is::<zonal::request::Refused>(),
+            "unsupported": e.is::<features::Unsupported>(),
+        })
+        .to_string(),
+    };
+    CString::new(envelope)
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Run the command line in this process, and return its exit code. The arguments do not include the
+/// name of the program.
+///
+/// # Safety
+/// `arguments` must point to `count` valid NUL-terminated strings. It can be null if there are none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_main(count: usize, arguments: *const *const c_char) -> c_int {
+    let run = || {
+        let argument = |at| unsafe { os_string(CStr::from_ptr(*arguments.add(at))) };
+        cli::run((0..count).map(argument))
+    };
+    // What went wrong is written already.
+    std::panic::catch_unwind(run).unwrap_or(101).into()
+}
+
+/// The bytes that a program gets from the shell, or UTF-8 on Windows.
+fn os_string(text: &CStr) -> OsString {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::from_vec(text.to_bytes().to_vec());
+    #[cfg(not(unix))]
+    return text.to_string_lossy().into_owned().into();
 }
 
 /// # Safety

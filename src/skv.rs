@@ -4,18 +4,21 @@
 mod boundary_prefetch;
 #[path = "skv_group.rs"]
 mod group;
-#[cfg(all(target_os = "linux", skarve_has_libdeflate))]
+#[cfg(feature = "fast-codecs")]
 #[path = "skv_deflate.rs"]
 mod native_deflate;
 #[path = "skv_native.rs"]
 mod native_window;
 use crate::{
-    io::{RangeSource, RegistrationPrefix, RemoteLimits},
+    downloads::{Bytes, Downloads},
+    io::{RangeSource, RegistrationPrefix, RemoteLimits, read_exact_at},
     model::{Grid, Raster, Sum, check_cancel},
+    open_files::OpenFile,
     persistent::TileSummary,
     source::{
-        BandMetadata, RasterMetadata, RawBandWindow, RawRasterMetadata, RawWindow, ReadMetrics,
-        SourceSpec, VerificationPolicy, WindowSource,
+        Ahead, BandMetadata, Counted, Held, RasterMetadata, RawBandWindow, RawRasterMetadata,
+        RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted, WindowSource,
+        nodata_as_stored,
     },
     stored_summary::{StoredSummarySource, SummaryLayout, validated_state},
 };
@@ -25,13 +28,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::{Cell, RefCell},
+    any::Any,
+    cell::RefCell,
     collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -46,6 +50,10 @@ pub const MAX_OBJECT: u64 = 128 * 1024 * 1024 * 1024;
 const MAX_METADATA: usize = 65_536;
 const PAGE_CACHE: usize = 64;
 const DIRECTORY_RANGE_PAGES: usize = 8;
+/// Most bytes that a file on a server keeps for later.
+const CACHE_BYTES: usize = 8 << 20;
+/// Most bytes of the directory to hold during a scan, beyond what is needed at the moment.
+const DIRECTORY_BYTES: usize = 32 << 20;
 const MAX_READS: usize = 65_536;
 const MAX_LEAF_RECORDS: usize = 131_072;
 // Previously inadmissible large objects use the existing writer's contiguous
@@ -471,26 +479,26 @@ fn decode_report_into(
         return Ok(0);
     }
     ensure!(codec == 1, "unsupported SKV codec");
-    #[cfg(all(target_os = "linux", skarve_has_libdeflate))]
+    #[cfg(feature = "fast-codecs")]
     {
         native_deflate::decode_zlib_into(input, expected, output, cancel)
     }
-    #[cfg(not(all(target_os = "linux", skarve_has_libdeflate)))]
+    #[cfg(not(feature = "fast-codecs"))]
     {
-        decode_miniz_into(input, expected, output, cancel)?;
+        decode_in_rust_into(input, expected, output, cancel)?;
         Ok(0)
     }
 }
-// Retain the existing decoder for other platforms and a differential test control.
+// To compare the decoders with each other in tests.
 #[cfg(test)]
 #[allow(dead_code)]
-fn decode_miniz(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
+fn decode_in_rust(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let mut output = Vec::new();
-    decode_miniz_into(input, expected, &mut output, cancel)?;
+    decode_in_rust_into(input, expected, &mut output, cancel)?;
     Ok(output)
 }
-#[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
-fn decode_miniz_into(
+#[cfg(any(not(feature = "fast-codecs"), test))]
+fn decode_in_rust_into(
     input: &[u8],
     expected: usize,
     output: &mut Vec<u8>,
@@ -582,7 +590,7 @@ thread_local! {
     static TL_DELTA_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static TL_SKV_IO_SCRATCH: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     static TL_ZLIB_COMPRESS: RefCell<Option<(u32, flate2::Compress)>> = const { RefCell::new(None) };
-    #[cfg(any(not(all(target_os = "linux", skarve_has_libdeflate)), test))]
+    #[cfg(any(not(feature = "fast-codecs"), test))]
     static TL_ZLIB_DECOMPRESS: RefCell<flate2::Decompress> = RefCell::new(flate2::Decompress::new(true));
 }
 
@@ -811,12 +819,62 @@ fn decode_header(bytes: &[u8], length: u64, cancel: &AtomicBool) -> Result<Heade
 
 enum Store {
     Local {
-        file: File,
+        file: OpenFile,
         path: PathBuf,
         signature: String,
         length: u64,
     },
-    Remote(RangeSource),
+    Remote(Arc<Remote>),
+}
+/// A file on a server.
+struct Remote {
+    source: Mutex<RangeSource>,
+    /// What a scan reads next, by its place in the file.
+    ahead: Downloads<Bytes, Vec<u8>>,
+    /// Parts of the directory that a scan needs again and again.
+    directory: Mutex<VecDeque<Arc<dyn Any + Send + Sync>>>,
+}
+impl Remote {
+    fn new(mut source: RangeSource) -> Self {
+        source.limit_cache(CACHE_BYTES);
+        Self {
+            ahead: Downloads::new(source.permits()),
+            source: Mutex::new(source),
+            directory: Mutex::new(VecDeque::new()),
+        }
+    }
+    fn source(&self) -> MutexGuard<'_, RangeSource> {
+        self.source.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn directory(&self) -> MutexGuard<'_, VecDeque<Arc<dyn Any + Send + Sync>>> {
+        self.directory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Hold parts of the directory instead of those that nobody needed for the longest time.
+    fn keep_directory(&self, held: &Held) {
+        let mut directory = self.directory();
+        for answer in held {
+            directory.retain(|kept| !std::ptr::addr_eq(Arc::as_ptr(kept), Arc::as_ptr(answer)));
+            directory.push_back(Arc::clone(answer));
+        }
+        let size = |answer: &Arc<dyn Any + Send + Sync>| {
+            answer.downcast_ref::<Vec<u8>>().map_or(0, Vec::len)
+        };
+        let mut all: usize = directory.iter().map(size).sum();
+        while all > DIRECTORY_BYTES
+            && let Some(answer) = directory.pop_front()
+        {
+            all -= size(&answer);
+        }
+    }
+    fn read(&self, offset: u64, length: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        if let Some((bytes, place)) = self.ahead.find(&(offset, length)) {
+            self.source().check_valid()?;
+            return Ok(bytes[place].to_vec());
+        }
+        self.source().read_range_cancellable(offset, length, cancel)
+    }
 }
 // SKV serving is self-contained. GeoTIFF mask/PAM siblings do not participate
 // in this generation pin, and neither source paths nor credentials are exposed.
@@ -850,7 +908,7 @@ impl Store {
             "SKV object length exceeds limit"
         );
         let store = Self::Local {
-            file,
+            file: OpenFile::new(&path, file),
             path,
             signature,
             length,
@@ -861,7 +919,7 @@ impl Store {
     fn length(&self) -> u64 {
         match self {
             Self::Local { length, .. } => *length,
-            Self::Remote(s) => s.length,
+            Self::Remote(remote) => remote.source().length,
         }
     }
     fn verify_local(&self) -> Result<()> {
@@ -872,7 +930,7 @@ impl Store {
             length,
         } = self
         {
-            let opened = file.metadata()?;
+            let opened = file.get()?.metadata()?;
             ensure!(
                 local_signature(path)? == *signature
                     && local_signature_for(path, &opened)? == *signature
@@ -885,7 +943,7 @@ impl Store {
     fn verify(&mut self) -> Result<()> {
         match self {
             Self::Local { .. } => self.verify_local(),
-            Self::Remote(s) => s.verify_remote(),
+            Self::Remote(remote) => remote.source().verify_remote(),
         }
     }
     fn read(&mut self, offset: u64, length: usize, cancel: &AtomicBool) -> Result<Vec<u8>> {
@@ -901,15 +959,14 @@ impl Store {
         self.verify_local()?;
         let bytes = match self {
             Self::Local { file, .. } => {
-                file.seek(SeekFrom::Start(offset))?;
-                let mut v = vec![0; length];
-                for chunk in v.chunks_mut(65_536) {
+                let (mut v, file) = (vec![0; length], file.get()?);
+                for (i, chunk) in v.chunks_mut(65_536).enumerate() {
                     check_cancel(cancel)?;
-                    file.read_exact(chunk)?;
+                    read_exact_at(&file, offset + 65_536 * i as u64, chunk)?;
                 }
                 v
             }
-            Self::Remote(source) => source.read_range_cancellable(offset, length as u64, cancel)?,
+            Self::Remote(remote) => remote.read(offset, length as u64, cancel)?,
         };
         check_cancel(cancel)?;
         self.verify_local()?;
@@ -918,34 +975,33 @@ impl Store {
     fn diagnostics(&self) -> Value {
         match self {
             Self::Local { .. } => json!({"kind":"local","authority":"pinned_file_stat"}),
-            Self::Remote(s) => {
-                json!({"kind":"http","authority":"strong_etag_conditional_ranges","metrics":s.metrics})
-            }
+            Self::Remote(_) => json!({"kind":"http","authority":"strong_etag_conditional_ranges",
+                "metrics":self.remote_metrics()}),
         }
     }
-    fn generation(&self) -> &str {
+    fn generation(&self) -> String {
         match self {
-            Self::Local { signature, .. } => signature,
-            Self::Remote(source) => &source.source_id,
+            Self::Local { signature, .. } => signature.clone(),
+            Self::Remote(remote) => remote.source().source_id.clone(),
         }
     }
-    fn remote_metrics(&self) -> Option<&crate::io::RemoteMetrics> {
+    fn remote_metrics(&self) -> Option<crate::io::RemoteMetrics> {
         match self {
-            Self::Remote(source) => Some(&source.metrics),
+            Self::Remote(remote) => Some(remote.source().metrics.clone()),
             _ => None,
         }
     }
     fn raw_range_limit(&self) -> usize {
         match self {
             Self::Local { .. } => 4 << 20,
-            Self::Remote(source) => source.range_byte_limit().min(4 << 20) as usize,
+            Self::Remote(remote) => remote.source().range_byte_limit().min(4 << 20) as usize,
         }
     }
     fn directory_range_pages(&self) -> usize {
         match self {
             Self::Local { .. } => 1,
-            Self::Remote(source) => {
-                (source.range_byte_limit() as usize / PAGE).min(DIRECTORY_RANGE_PAGES)
+            Self::Remote(remote) => {
+                (remote.source().range_byte_limit() as usize / PAGE).min(DIRECTORY_RANGE_PAGES)
             }
         }
     }
@@ -1017,10 +1073,26 @@ struct ReaderState {
     /// insertion; the payload layout itself is unchanged.
     intervals: Vec<(u64, u64, usize)>,
     started: Instant,
+    /// How many reads a query can make. A scan reads each part of the file a few times at most, so
+    /// it needs no limit.
     logical_read_limit: usize,
+    /// How many reads there were before this query.
+    earlier_reads: usize,
+    scans: usize,
     exhaustive_ordered_verify: bool,
 }
 impl ReaderState {
+    fn begin_query(&mut self) {
+        self.earlier_reads = self.metrics.logical_reads;
+    }
+    /// How many reads this query has made.
+    fn reads(&self) -> usize {
+        self.metrics.logical_reads - self.earlier_reads
+    }
+    /// Whether so many more reads are within the limit.
+    fn admits(&self, reads: usize) -> bool {
+        self.scans > 0 || self.reads().saturating_add(reads) <= self.logical_read_limit
+    }
     fn read(
         &mut self,
         kind: &'static str,
@@ -1028,19 +1100,10 @@ impl ReaderState {
         length: usize,
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>> {
-        ensure!(
-            self.metrics.logical_reads < self.logical_read_limit,
-            "SKV logical read budget exceeded"
-        );
+        ensure!(self.admits(1), "SKV logical read budget exceeded");
         let start = Instant::now();
         let begin_ms = self.started.elapsed().as_secs_f64() * 1000.;
         let value = self.store.read(offset, length, cancel)?;
-        ensure!(
-            self.store
-                .remote_metrics()
-                .is_none_or(|m| m.ranges.capacity() <= MAX_READS),
-            "SKV remote request log capacity exceeds admission"
-        );
         let elapsed = start.elapsed().as_secs_f64() * 1000.;
         self.metrics.logical_reads += 1;
         self.metrics.logical_bytes += length as u64;
@@ -1102,8 +1165,8 @@ pub struct SkvSource {
     raw_metadata: RawRasterMetadata,
     mapping: Vec<usize>,
     layout: SummaryLayout,
-    state: RefCell<ReaderState>,
-    invalidated: Cell<bool>,
+    state: Mutex<ReaderState>,
+    invalidated: AtomicBool,
     summaries: bool,
     boundary_read_ahead: bool,
     root_digest: String,
@@ -1116,15 +1179,10 @@ impl SkvSource {
     pub fn open(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Self> {
         check_cancel(cancel)?;
         crate::source::validate_source_spec(spec)?;
-        if spec.location.starts_with("http://") || spec.location.starts_with("https://") {
+        if crate::http::is_url(&spec.location) {
             let (source, prefix) = RangeSource::register_configured_prefix(
                 &spec.location,
-                RemoteLimits {
-                    max_requests: spec.http.max_requests,
-                    max_download_bytes: spec.http.max_download_bytes,
-                    max_range_bytes: spec.http.max_range_bytes,
-                    timeout_seconds: spec.http.timeout_seconds,
-                },
+                RemoteLimits::from(&spec.http),
                 Arc::new(AtomicBool::new(false)),
                 Some(&spec.http),
                 BOOTSTRAP,
@@ -1133,7 +1191,8 @@ impl SkvSource {
                     .and_then(|identity| identity.etag.as_deref()),
                 cancel,
             )?;
-            Self::from_store_with_prefix(spec, Store::Remote(source), cancel, Some(prefix))
+            let store = Store::Remote(Arc::new(Remote::new(source)));
+            Self::from_store_with_prefix(spec, store, cancel, Some(prefix))
         } else {
             Self::from_store(spec, Store::local(&spec.location)?, cancel)
         }
@@ -1143,7 +1202,8 @@ impl SkvSource {
         cancel: &AtomicBool,
         source: RangeSource,
     ) -> Result<Self> {
-        Self::from_store(spec, Store::Remote(source), cancel)
+        let store = Store::Remote(Arc::new(Remote::new(source)));
+        Self::from_store(spec, store, cancel)
     }
     fn from_store(spec: &SourceSpec, store: Store, cancel: &AtomicBool) -> Result<Self> {
         Self::from_store_with_prefix(spec, store, cancel, None)
@@ -1160,14 +1220,6 @@ impl SkvSource {
             spec.variable.is_none() && spec.overview.is_none() && spec.longitude_shift == 0,
             "SKV does not support source reinterpretation selectors"
         );
-        ensure!(
-            spec.http.cache_bytes <= 8 << 20
-                && spec.http.max_range_bytes <= 4 << 20
-                && spec.http.max_requests <= 65_536
-                && spec.http.max_download_bytes <= 768 << 20
-                && spec.http.timeout_seconds <= 30,
-            "SKV transport options exceed source limits"
-        );
         let length = store.length();
         let mut state = ReaderState {
             store,
@@ -1178,6 +1230,8 @@ impl SkvSource {
             pages: VecDeque::with_capacity(PAGE_CACHE),
             intervals: Vec::new(),
             logical_read_limit: MAX_READS,
+            earlier_reads: 0,
+            scans: 0,
             exhaustive_ordered_verify: false,
             started: prefix.as_ref().map_or_else(Instant::now, |p| p.started),
         };
@@ -1220,9 +1274,9 @@ impl SkvSource {
                     && identity.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
                 "SKV content identity mismatch"
             );
-            if let Store::Remote(source) = &state.store {
+            if let Store::Remote(remote) = &state.store {
                 if let Some(etag) = &identity.etag {
-                    ensure!(etag == &source.etag, "SKV expected ETag mismatch");
+                    ensure!(*etag == remote.source().etag, "SKV expected ETag mismatch");
                 }
                 if identity.policy == VerificationPolicy::TrustedManifest {
                     ensure!(
@@ -1269,6 +1323,16 @@ impl SkvSource {
             source_band_count: header.raw_metadata.source_band_count,
             source_overview: header.raw_metadata.source_overview,
         };
+        // Versions before the rounding in `nodata_as_stored` counted these cells as data, in the
+        // masks and in the summaries. Later versions never write such a NoData value.
+        for (band, info) in mapping.iter().zip(&raw_metadata.bands) {
+            if let Some(nodata) = info.nodata_f64_bits.map(f64::from_bits) {
+                ensure!(
+                    nodata.is_nan() || nodata == nodata_as_stored(nodata, info.scalar_type),
+                    "SKV band {band} was compiled with its NoData value {nodata} counted as data; compile the snapshot again from the original raster"
+                );
+            }
+        }
         let (serving_identity, identity_authority) = if let Some(identity) = &spec.identity {
             (
                 json!({"content_sha256":identity.sha256.to_ascii_lowercase(),"byte_length":length}),
@@ -1316,9 +1380,10 @@ impl SkvSource {
         } else {
             header.leaves() * header.groups_per_tile()?
         };
-        let retained = spec
-            .http
-            .cache_bytes
+        let is_remote = matches!(state.store, Store::Remote(_));
+        let downloads = if is_remote { spec.http.cache_bytes } else { 0 };
+        let retained = downloads
+            .min(CACHE_BYTES)
             .saturating_add(PAGE_CACHE * (PAGE + std::mem::size_of::<(usize, Vec<u8>)>()))
             .saturating_add(interval_capacity * std::mem::size_of::<(u64, u64, usize)>())
             .saturating_add(4096 * std::mem::size_of::<ReadRecord>())
@@ -1329,15 +1394,14 @@ impl SkvSource {
             "SKV retained source capacity exceeds admission"
         );
         state.intervals = Vec::with_capacity(interval_capacity);
-        let is_remote = matches!(state.store, Store::Remote(_));
         Ok(Self {
             header,
             metadata,
             raw_metadata,
             mapping,
             layout,
-            state: RefCell::new(state),
-            invalidated: Cell::new(false),
+            state: Mutex::new(state),
+            invalidated: AtomicBool::new(false),
             summaries,
             boundary_read_ahead: spec.http.boundary_read_ahead,
             root_digest,
@@ -1347,14 +1411,26 @@ impl SkvSource {
             fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
         })
     }
+    /// The file and what is known about it. Only one thread has it at a time, so a caller must not
+    /// call this again before it has dropped the guard.
+    fn state(&self) -> MutexGuard<'_, ReaderState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// The file, if it is on a server.
+    fn remote(&self) -> Option<Arc<Remote>> {
+        match &self.state().store {
+            Store::Remote(remote) => Some(Arc::clone(remote)),
+            Store::Local { .. } => None,
+        }
+    }
     fn guarded<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         ensure!(
-            !self.invalidated.get(),
+            !self.invalidated.load(Ordering::Relaxed),
             "SKV reader invalidated; close and reopen"
         );
         let result = operation();
         if result.is_err() {
-            self.invalidated.set(true);
+            self.invalidated.store(true, Ordering::Relaxed);
         }
         result
     }
@@ -1368,7 +1444,7 @@ impl SkvSource {
             "SKV record index out of bounds"
         );
         let page_id = id / RECORDS_PER_PAGE;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         let page = if let Some(position) = state.pages.iter().position(|(n, _)| *n == page_id) {
             state.metrics.page_cache_hits += 1;
             state.pages.remove(position).expect("checked page position")
@@ -1429,7 +1505,7 @@ impl SkvSource {
     }
     fn record(&self, id: usize, cancel: &AtomicBool) -> Result<[u8; RECORD]> {
         let bytes = self.descriptor(id, cancel)?;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         if id / self.header.bands() < self.header.leaves() {
             let (leader, _) = self.header.canonical_group(id)?;
             if self.header.grouped() && id != leader {
@@ -1471,7 +1547,7 @@ impl SkvSource {
                     begin == expected_begin && end == expected_end,
                     "SKV ordered payload gap or overlap"
                 );
-                state = self.state.borrow_mut();
+                state = self.state();
                 // A complete audit checks every adjacency, which proves global
                 // contiguity. Partial serving also retains the historical
                 // cross-visited overlap check in a fixed-capacity set; exhaustion
@@ -1497,6 +1573,15 @@ impl SkvSource {
                         position == state.intervals.len() || end <= state.intervals[position].0,
                         "overlapping SKV payload records"
                     );
+                    if state.intervals.len() == state.intervals.capacity()
+                        && self.header.ordered_large_payloads()
+                    {
+                        // The neighbors of each payload are checked as well, and so is its content,
+                        // which goes with its number. That goes on without the ones from before.
+                        state.intervals.clear();
+                        state.intervals.push((begin, end, id));
+                        return Ok(bytes);
+                    }
                     ensure!(
                         state.intervals.len() < state.intervals.capacity(),
                         "SKV visited interval budget exceeded"
@@ -1512,12 +1597,9 @@ impl SkvSource {
         Ok(bytes)
     }
     fn payload(&self, id: usize, record: &[u8; RECORD], cancel: &AtomicBool) -> Result<Vec<u8>> {
-        let encoded = self.state.borrow_mut().read(
-            "raw",
-            u64_at(record, 0),
-            u32_at(record, 8) as usize,
-            cancel,
-        )?;
+        let encoded =
+            self.state()
+                .read("raw", u64_at(record, 0), u32_at(record, 8) as usize, cancel)?;
         self.decode_payload(id, record, &encoded, cancel)
     }
     fn decode_payload(
@@ -1556,7 +1638,7 @@ impl SkvSource {
         )?;
         let decode_ms = start.elapsed().as_secs_f64() * 1000.;
         let count = self.header.canonical_group(id)?.1;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         state.metrics.decode_ms += decode_ms;
         state.metrics.libdeflate_context_peak_bytes = state
             .metrics
@@ -1592,7 +1674,7 @@ impl SkvSource {
             self.header.predictor == "byte_delta_v1",
             cancel,
         )?;
-        self.state.borrow_mut().metrics.group_unpack_ms += start.elapsed().as_secs_f64() * 1000.;
+        self.state().metrics.group_unpack_ms += start.elapsed().as_secs_f64() * 1000.;
         self.inverse_band(id, record, &mut decoded, cancel)?;
         Ok(decoded)
     }
@@ -1623,7 +1705,7 @@ impl SkvSource {
             )?;
             predictor_ms = start.elapsed().as_secs_f64() * 1000.;
         }
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         state.metrics.predictor_decode_ms += predictor_ms;
         state.metrics.predictor_scratch_peak_bytes = state
             .metrics
@@ -1816,7 +1898,7 @@ impl SkvSource {
     ) -> Result<(WindowOutput, ReadMetrics)> {
         self.guarded(|| {
             check_cancel(cancel)?;
-            self.state.borrow().store.verify_local()?;
+            self.state().store.verify_local()?;
             let cells = self.validate_window(x, y, w, h, bands)?;
             ensure!(
                 self.raw_read_buffer_bound(w, h, bands)? <= max_bytes,
@@ -1880,7 +1962,7 @@ impl SkvSource {
                 2 * group::MAX_BYTES + 256 * 256 * 9 + MAX_PREDICTOR_SCRATCH + (512 << 10)
                     <= 8 << 20
             );
-            let mut limit = self.state.borrow().store.raw_range_limit();
+            let mut limit = self.state().store.raw_range_limit();
             if self.header.grouped() {
                 limit = limit.min(group::MAX_BYTES);
             }
@@ -1892,10 +1974,7 @@ impl SkvSource {
                     return Ok(());
                 }
                 check_cancel(cancel)?;
-                let encoded = self
-                    .state
-                    .borrow_mut()
-                    .read("raw", offset, length, cancel)?;
+                let encoded = self.state().read("raw", offset, length, cancel)?;
                 calls += 1;
                 let physical_count = pending
                     .iter()
@@ -1905,7 +1984,7 @@ impl SkvSource {
                     })
                     .count();
                 if physical_count > 1 {
-                    let mut state = self.state.borrow_mut();
+                    let mut state = self.state();
                     state.metrics.coalesced_raw_ranges += 1;
                     state.metrics.coalesced_raw_chunks += physical_count;
                 }
@@ -1931,7 +2010,7 @@ impl SkvSource {
                                     out.samples_le[target * scalar..(target + count) * scalar]
                                         .copy_from_slice(samples);
                                     out.mask[target..target + count].copy_from_slice(mask);
-                                    self.state.borrow_mut().metrics.copied_bytes +=
+                                    self.state().metrics.copied_bytes +=
                                         (count * (scalar + 1)) as u64;
                                 }
                                 WindowOutput::Native(out) => {
@@ -2004,7 +2083,7 @@ impl SkvSource {
                                 &mut out.bands,
                                 cancel,
                             )?;
-                            let mut state = self.state.borrow_mut();
+                            let mut state = self.state();
                             state.metrics.group_restore_ms += time.elapsed().as_secs_f64() * 1000.;
                             state.metrics.copied_bytes += copied as u64;
                         } else {
@@ -2049,14 +2128,12 @@ impl SkvSource {
                                             cancel,
                                         )?;
                                         normalization_ms += time.elapsed().as_secs_f64() * 1000.;
-                                        self.state
-                                            .borrow_mut()
-                                            .metrics
-                                            .native_row_scratch_peak_bytes = 256 * 9;
+                                        self.state().metrics.native_row_scratch_peak_bytes =
+                                            256 * 9;
                                         copied
                                     }
                                 };
-                                let mut state = self.state.borrow_mut();
+                                let mut state = self.state();
                                 state.metrics.group_restore_ms +=
                                     time.elapsed().as_secs_f64() * 1000.;
                                 state.metrics.copied_bytes += copied as u64;
@@ -2134,7 +2211,7 @@ impl SkvSource {
             }
             flush(&mut pending, offset, length)?;
             check_cancel(cancel)?;
-            self.state.borrow().store.verify_local()?;
+            self.state().store.verify_local()?;
             Ok((
                 output,
                 ReadMetrics {
@@ -2152,10 +2229,9 @@ impl WindowSource for SkvSource {
     fn boundary_prefetch_enabled(&self) -> bool {
         self.boundary_read_ahead
             && self.summaries
-            && matches!(
-                &self.state.borrow().store,
-                Store::Remote(source) if source.cache_byte_capacity() >= 4096
-            )
+            && self
+                .remote()
+                .is_some_and(|remote| remote.source().cache_byte_capacity() >= 4096)
     }
     fn boundary_prefetch_batch_size(&self, bands: &[usize]) -> usize {
         if !self.boundary_prefetch_enabled() {
@@ -2194,12 +2270,8 @@ impl WindowSource for SkvSource {
         max_bytes: usize,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if self.boundary_read_ahead
-            && matches!(
-                &self.state.borrow().store,
-                Store::Remote(source) if source.cache_byte_capacity() >= 4096
-            )
-        {
+        let can_keep = |remote: Arc<Remote>| remote.source().cache_byte_capacity() >= 4096;
+        if self.boundary_read_ahead && self.remote().is_some_and(can_keep) {
             self.prepare_boundary_wave(windows, bands, max_bytes, cancel)?;
         }
         Ok(())
@@ -2214,29 +2286,35 @@ impl WindowSource for SkvSource {
         Some(&self.raw_metadata)
     }
     fn verify_immutable(&self) -> Result<()> {
-        self.guarded(|| self.state.borrow_mut().store.verify())
+        self.guarded(|| self.state().store.verify())
     }
     fn verify_before_query(&self) -> Result<()> {
+        self.state().begin_query();
+        if let Some(remote) = self.remote() {
+            remote.source().begin_query();
+        }
         if self.fused_open && self.fresh_remote_open.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
         self.verify_immutable()
     }
     fn begin_query_budget(&self) -> Result<()> {
-        self.guarded(|| match &mut self.state.borrow_mut().store {
-            Store::Remote(source) => source.begin_query_budget(),
+        self.state().begin_query();
+        self.guarded(|| match &mut self.state().store {
+            Store::Remote(remote) => remote.source().begin_query_budget(),
             store => store.verify_local(),
         })
     }
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        self.guarded(|| match &mut self.state.borrow_mut().store {
-            Store::Remote(source) => source.begin_verified_query(renew),
+        self.state().begin_query();
+        self.guarded(|| match &mut self.state().store {
+            Store::Remote(remote) => remote.source().begin_verified_query(renew),
             store => store.verify_local(),
         })
     }
     fn end_verified_query(&self) -> Result<()> {
-        self.guarded(|| match &mut self.state.borrow_mut().store {
-            Store::Remote(source) => source.end_verified_query(),
+        self.guarded(|| match &mut self.state().store {
+            Store::Remote(remote) => remote.source().end_verified_query(),
             store => store.verify_local(),
         })
     }
@@ -2244,9 +2322,67 @@ impl WindowSource for SkvSource {
         self.summaries.then_some(self)
     }
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
-        match &self.state.borrow().store {
-            Store::Remote(source) => Some(source.registered_identity()),
-            _ => None,
+        let remote = self.remote()?;
+        Some(remote.source().registered_identity())
+    }
+    fn join(&mut self, others: &crate::together::Together) {
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let remote = match &mut state.store {
+            Store::Local { file, .. } => return file.join(&others.files),
+            Store::Remote(remote) => Arc::get_mut(remote),
+        };
+        if let Some(remote) = remote {
+            let mut source = remote.source();
+            source.share_requests(&others.requests);
+            let before = source.cache_byte_capacity();
+            self.retained -= before - source.limit_cache(others.downloads_kept);
+            drop(source);
+            remote.ahead.share(&others.requests);
+        }
+    }
+    fn requests_at_once(&self) -> usize {
+        let remote = self.remote();
+        remote.map_or(0, |remote| remote.source().max_concurrency())
+    }
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        match self.remote() {
+            Some(remote) => self.guarded(|| self.download_from(&remote, wanted, max_bytes, cancel)),
+            None => Ok(Ahead::nothing_for(wanted.len())),
+        }
+    }
+    /// The directory, which says how small they are, is not here yet.
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        if self.remote().is_none() {
+            return 0;
+        }
+        let edge = self.header.chunk_edge;
+        let [x, y, width, height] = part.window;
+        let mut bytes = 0;
+        for tile_y in y / edge..(y + height).div_ceil(edge) {
+            for tile_x in x / edge..(x + width).div_ceil(edge) {
+                for &band in part.bands {
+                    if counted.add(self, [tile_y, tile_x, band]) {
+                        let sample = self.raw_metadata.bands[band].scalar_type.byte_width();
+                        bytes += edge * edge * (sample + 1);
+                    }
+                }
+            }
+        }
+        bytes
+    }
+    fn begin_scan(&self) {
+        self.state().scans += 1;
+    }
+    fn end_scan(&self) {
+        let mut state = self.state();
+        state.scans = state.scans.saturating_sub(1);
+        if let (0, Store::Remote(remote)) = (state.scans, &state.store) {
+            remote.directory().clear();
         }
     }
     fn retained_memory_bound(&self) -> usize {
@@ -2260,16 +2396,17 @@ impl WindowSource for SkvSource {
         "chunk_edge":self.header.chunk_edge,"band_group":self.header.band_group,"payload_layout":self.header.payload_layout,
         "maximum_group_bytes":if self.header.grouped(){Some(group::MAX_BYTES)}else{None},
         "codec":self.header.codec,"predictor":self.header.predictor,
-        "deflate_decoder":if cfg!(all(target_os="linux", skarve_has_libdeflate)){"system_libdeflate"}else{"miniz_oxide"},
-        "libdeflate_context_bound_bytes":if cfg!(all(target_os="linux", skarve_has_libdeflate)){65_536}else{0},
+        "deflate_decoder":if cfg!(feature="fast-codecs"){"libdeflate"}else{"zlib-rs"},
+        "libdeflate_context_bound_bytes":if cfg!(feature="fast-codecs"){65_536}else{0},
         "source_overview":self.raw_metadata.source_overview,"max_read_bands":self.max_read_bands(),
         "summaries_available":self.summaries,"boundary_read_ahead_enabled":self.boundary_prefetch_enabled(),"self_contained":true,"summary_disabled_reason":self.header.summary_disabled_reason})
     }
     fn diagnostics(&self) -> Value {
-        let state = self.state.borrow();
+        let read_ahead = self.boundary_prefetch_enabled();
+        let state = self.state();
         json!({"format":"skv","metrics":state.metrics,"transport":state.store.diagnostics(),
             "remote":state.store.remote_metrics(),
-            "metrics_scope":"source_handle_lifetime","boundary_read_ahead_enabled":self.boundary_prefetch_enabled(),"retained_bound_bytes":self.retained,"invalidated":self.invalidated.get(),
+            "metrics_scope":"source_handle_lifetime","boundary_read_ahead_enabled":read_ahead,"retained_bound_bytes":self.retained,"invalidated":self.invalidated.load(Ordering::Relaxed),
             "trace_truncated":state.metrics.logical_reads>state.metrics.records.len(),"original_source_opened":false})
     }
     fn raw_read_buffer_bound(&self, w: usize, h: usize, bands: &[usize]) -> Result<usize> {
@@ -2331,7 +2468,7 @@ impl WindowSource for SkvSource {
         cancel: &AtomicBool,
     ) -> Result<(Raster, ReadMetrics)> {
         self.guarded(|| {
-            self.state.borrow_mut().metrics.native_window_calls += 1;
+            self.state().metrics.native_window_calls += 1;
             ensure!(
                 self.read_buffer_bound(w, h, bands)? <= max_bytes,
                 "SKV normalized window exceeds memory budget"
@@ -2341,7 +2478,7 @@ impl WindowSource for SkvSource {
                 unreachable!("native output requested")
             };
             {
-                let mut state = self.state.borrow_mut();
+                let mut state = self.state();
                 let cells = normalized
                     .bands
                     .iter()
@@ -2361,7 +2498,7 @@ impl WindowSource for SkvSource {
                 bands,
             );
             let validation_ms = validation_start.elapsed().as_secs_f64() * 1000.;
-            self.state.borrow_mut().metrics.native_window_validation_ms += validation_ms;
+            self.state().metrics.native_window_validation_ms += validation_ms;
             validation?;
             Ok((normalized, metrics))
         })
@@ -2388,21 +2525,17 @@ impl WindowSource for SkvSource {
         let direct_local = bands.len() == 1
             && !self.header.grouped()
             && max_bytes >= (8 << 20)
-            && matches!(self.state.borrow().store, Store::Local { .. });
+            && matches!(self.state().store, Store::Local { .. });
         if direct_local {
             self.guarded(|| {
                 check_cancel(cancel)?;
-                self.state.borrow().store.verify_local()?;
+                self.state().store.verify_local()?;
                 let bi = bands[0];
                 let nx = self.header.grid.width.div_ceil(edge);
                 let id = (tile_y * nx + tile_x) * self.header.bands() + self.mapping[bi];
                 let rec = self.record(id, cancel)?;
                 {
-                    let state = self.state.borrow();
-                    ensure!(
-                        state.metrics.logical_reads < state.logical_read_limit,
-                        "SKV read budget exceeded"
-                    );
+                    ensure!(self.state().admits(1), "SKV read budget exceeded");
                 }
                 let info = &self.raw_metadata.bands[bi];
                 let scalar = info.scalar_type.byte_width();
@@ -2419,31 +2552,11 @@ impl WindowSource for SkvSource {
                         let (encoded, decoded) = &mut *scratch;
                         encoded.resize(enc_len, 0);
                         {
-                            let mut state = self.state.borrow_mut();
+                            let mut state = self.state();
                             let Store::Local { file, .. } = &mut state.store else {
                                 unreachable!()
                             };
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
-                            #[cfg(not(any(unix, windows)))]
-                            {
-                                file.seek(SeekFrom::Start(off))?;
-                                file.read_exact(encoded)?;
-                            }
+                            file.read_exact_at(off, encoded)?;
                         }
                         let hash = payload_hash(&self.header, id, &rec, encoded)?;
                         ensure!(
@@ -2473,9 +2586,9 @@ impl WindowSource for SkvSource {
                         let mat_cells = decoded.len().saturating_sub(sample_bytes) as u64;
                         Ok((rms, ctx_peak, decoded.len(), mat_cells))
                     })?;
-                self.state.borrow().store.verify_local()?;
+                self.state().store.verify_local()?;
                 {
-                    let mut state = self.state.borrow_mut();
+                    let mut state = self.state();
                     state.metrics.logical_reads += 1;
                     state.metrics.logical_bytes += enc_len as u64;
                     state.metrics.raw_encoded_bytes += enc_len as u64;
@@ -2531,19 +2644,14 @@ impl WindowSource for SkvSource {
         cancel: &AtomicBool,
     ) -> Result<Option<crate::source::NativeTileReduction>> {
         use crate::{
-            aggregate::Acc,
+            aggregate::{Acc, Recipe},
             parallel,
             typed_reduce::{TypedBandView, reduce_typed_tile_into},
         };
-        use std::sync::Arc;
         check_cancel(cancel)?;
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let accumulators = bands.iter().map(|_| Acc::new(&recipe)).collect();
             return Ok(Some(crate::source::NativeTileReduction {
                 accumulators,
                 tiles_read: 0,
@@ -2560,16 +2668,16 @@ impl WindowSource for SkvSource {
         // Zero-alloc direct local SKV path (both 1-thread and multi-core, non-grouped,
         // unweighted): resolves validated directory records on main thread, then pread +
         // BLAKE3 verify + thread-local libdeflate/zlib-rs decode + SIMD byte_delta + AVX2 SIMD!
-        let local_file = match &self.state.borrow().store {
+        let local_file = match &self.state().store {
             Store::Local { file, .. }
                 if !self.header.grouped() && weight_band.is_none() && max_bytes >= (8 << 20) =>
             {
-                Some(file.try_clone()?)
+                Some(file.get()?)
             }
             _ => None,
         };
         if let Some(file) = local_file {
-            self.guarded(|| self.state.borrow().store.verify_local())?;
+            self.guarded(|| self.state().store.verify_local())?;
             let edge = self.header.chunk_edge;
             let nx = self.header.grid.width.div_ceil(edge);
             let total_bands = self.header.bands();
@@ -2584,20 +2692,15 @@ impl WindowSource for SkvSource {
                 }
             }
             {
-                let state = self.state.borrow();
                 ensure!(
-                    state.metrics.logical_reads.saturating_add(records.len())
-                        <= state.logical_read_limit,
+                    self.state().admits(records.len()),
                     "SKV read budget exceeded"
                 );
             }
             let header = &self.header;
             let raw_bands = &self.raw_metadata.bands;
             let is_delta = header.predictor == "byte_delta_v1";
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_decode_ms = 0.0;
             let mut aggregation_ms = 0.0;
             let mut decoded_bytes = 0u64;
@@ -2623,22 +2726,7 @@ impl WindowSource for SkvSource {
                             let (encoded, decoded) = &mut *scratch;
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -2672,13 +2760,12 @@ impl WindowSource for SkvSource {
                                 scale: f64::from_bits(info.scale_f64_bits),
                                 offset: f64::from_bits(info.offset_f64_bits),
                             };
-                            let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                            let mut acc = Acc::new(&recipe);
                             reduce_typed_tile_into(
                                 &mut acc,
                                 &view,
                                 &task.spans,
                                 &task.cells,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -2698,7 +2785,7 @@ impl WindowSource for SkvSource {
                         })
                     })
                 })?;
-                let mut state = self.state.borrow_mut();
+                let mut state = self.state();
                 for (bp, acc, rms, ams, elen, dlen, ctx_peak, dec_calls, mat_cells) in partial {
                     accumulators[bp].merge_acc(acc)?;
                     read_decode_ms += rms;
@@ -2739,22 +2826,7 @@ impl WindowSource for SkvSource {
                             let codec = u32_at(&rec, 24);
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -2793,7 +2865,6 @@ impl WindowSource for SkvSource {
                                 &view,
                                 &task.spans,
                                 &task.cells,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -2810,7 +2881,7 @@ impl WindowSource for SkvSource {
                         Ok(())
                     })
                 })?;
-                let mut state = self.state.borrow_mut();
+                let mut state = self.state();
                 state.metrics.logical_reads += records.len();
                 state.metrics.logical_bytes += total_enc_bytes;
                 state.metrics.raw_encoded_bytes += total_enc_bytes;
@@ -2823,7 +2894,7 @@ impl WindowSource for SkvSource {
                 state.metrics.raw_decoded_bytes += decoded_bytes;
                 state.metrics.materialized_cells += total_mat_cells;
             }
-            self.guarded(|| self.state.borrow().store.verify_local())?;
+            self.guarded(|| self.state().store.verify_local())?;
             return Ok(Some(crate::source::NativeTileReduction {
                 accumulators,
                 tiles_read: tasks.len(),
@@ -2850,10 +2921,7 @@ impl WindowSource for SkvSource {
         } else {
             None
         };
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut read_decode_ms = 0.0;
         let mut aggregation_ms = 0.0;
         let mut decoded_bytes = 0u64;
@@ -2913,7 +2981,6 @@ impl WindowSource for SkvSource {
                         view,
                         &task.spans,
                         &task.cells,
-                        options,
                         weight_view,
                         cancel,
                     )?;
@@ -2946,11 +3013,10 @@ impl WindowSource for SkvSource {
         cancel: &AtomicBool,
     ) -> Result<Option<crate::source::NativeBatchReduction>> {
         use crate::{
-            aggregate::Acc,
+            aggregate::{Acc, Recipe},
             parallel,
             typed_reduce::{TypedBandView, reduce_typed_tile_into_offset},
         };
-        use std::sync::Arc;
         check_cancel(cancel)?;
         if tiles.is_empty() || bands.is_empty() {
             return Ok(Some(crate::source::NativeBatchReduction::default()));
@@ -2979,16 +3045,15 @@ impl WindowSource for SkvSource {
         // Zero-alloc local non-grouped SKV path (both 1-thread and multi-core):
         // pre-validate records on main thread, then pread + BLAKE3 verify + thread-local
         // libdeflate/zlib-rs decode + SIMD byte_delta + AVX2 SIMD!
-        let local_file = match &self.state.borrow().store {
+        let local_file = match &self.state().store {
             Store::Local { file, .. } if !self.header.grouped() && max_bytes >= (8 << 20) => {
-                Some(file.try_clone()?)
+                Some(file.get()?)
             }
             _ => None,
         };
         if let Some(file) = local_file {
-            self.guarded(|| self.state.borrow().store.verify_local())?;
-            let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-            let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+            self.guarded(|| self.state().store.verify_local())?;
+            let recipe = Recipe::new(options);
             let mut records: Vec<(usize, usize, usize, [u8; RECORD], usize, usize)> =
                 Vec::with_capacity(groups.len() * bands.len());
             for (gi, &((pty, ptx), _)) in groups.iter().enumerate() {
@@ -3002,10 +3067,8 @@ impl WindowSource for SkvSource {
                 }
             }
             {
-                let state = self.state.borrow();
                 ensure!(
-                    state.metrics.logical_reads.saturating_add(records.len())
-                        <= state.logical_read_limit,
+                    self.state().admits(records.len()),
                     "SKV read budget exceeded"
                 );
             }
@@ -3039,22 +3102,7 @@ impl WindowSource for SkvSource {
                                 let (encoded, decoded) = &mut *scratch;
                                 let t0 = Instant::now();
                                 encoded.resize(enc_len, 0);
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::FileExt;
-                                    file.read_exact_at(encoded, off)?;
-                                }
-                                #[cfg(windows)]
-                                {
-                                    use std::os::windows::fs::FileExt;
-                                    let mut pos = 0usize;
-                                    while pos < enc_len {
-                                        let n =
-                                            file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                        ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                        pos += n;
-                                    }
-                                }
+                                read_exact_at(&file, off, encoded)?;
                                 let hash = payload_hash(header, id, &rec, encoded)?;
                                 ensure!(
                                     hash.as_bytes() == &rec[32..64],
@@ -3096,11 +3144,10 @@ impl WindowSource for SkvSource {
                                 for &wi in win_indices {
                                     let w = &tiles[wi];
                                     for sel in &w.selections {
-                                        let mut acc =
-                                            Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                                        let mut acc = Acc::new(&recipe);
                                         reduce_typed_tile_into_offset(
                                             &mut acc, &view, sel.spans, sel.cells, w.local_y,
-                                            w.local_x, options, None, cancel,
+                                            w.local_x, None, cancel,
                                         )?;
                                         zone_accs.push((sel.zone, acc));
                                     }
@@ -3122,7 +3169,7 @@ impl WindowSource for SkvSource {
                         })
                     })?;
                     {
-                        let mut state = self.state.borrow_mut();
+                        let mut state = self.state();
                         for (bp, zone_accs, rms, ams, elen, dlen, ctx_peak, dec_calls, mat_cells) in
                             partial
                         {
@@ -3169,22 +3216,7 @@ impl WindowSource for SkvSource {
                             let codec = u32_at(&rec, 24);
                             let t0 = Instant::now();
                             encoded.resize(enc_len, 0);
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::FileExt;
-                                file.read_exact_at(encoded, off)?;
-                            }
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::fs::FileExt;
-                                let mut pos = 0usize;
-                                while pos < enc_len {
-                                    let n =
-                                        file.seek_read(&mut encoded[pos..], off + pos as u64)?;
-                                    ensure!(n > 0, "unexpected EOF reading SKV chunk");
-                                    pos += n;
-                                }
-                            }
+                            read_exact_at(&file, off, encoded)?;
                             let hash = payload_hash(header, id, &rec, encoded)?;
                             ensure!(
                                 hash.as_bytes() == &rec[32..64],
@@ -3220,7 +3252,6 @@ impl WindowSource for SkvSource {
                                         sel.cells,
                                         w.local_y,
                                         w.local_x,
-                                        options,
                                         None,
                                         cancel,
                                     )?;
@@ -3238,7 +3269,7 @@ impl WindowSource for SkvSource {
                         Ok(())
                     })
                 })?;
-                let mut state = self.state.borrow_mut();
+                let mut state = self.state();
                 state.metrics.logical_reads += records.len();
                 state.metrics.logical_bytes += total_enc_bytes;
                 state.metrics.raw_encoded_bytes += total_enc_bytes;
@@ -3251,7 +3282,7 @@ impl WindowSource for SkvSource {
                 state.metrics.raw_decoded_bytes += total_dec_bytes;
                 state.metrics.materialized_cells += total_mat_cells;
             }
-            self.guarded(|| self.state.borrow().store.verify_local())?;
+            self.guarded(|| self.state().store.verify_local())?;
             return Ok(Some(crate::source::NativeBatchReduction {
                 raster_io_calls: records.len(),
                 read_decode_ms: total_read_ms,
@@ -3297,7 +3328,6 @@ impl WindowSource for SkvSource {
                                         sel.cells,
                                         w.local_y,
                                         w.local_x,
-                                        options,
                                         None,
                                         cancel,
                                     )?;
@@ -3338,7 +3368,7 @@ impl StoredSummarySource for SkvSource {
         );
         // Up to8 remote pages plus one page copy; retained cache capacity is
         // charged separately. Include record/state and HTTP transport scratch.
-        let pages = self.state.borrow().store.directory_range_pages().max(1);
+        let pages = self.state().store.directory_range_pages().max(1);
         Ok(PAGE * (pages + 1)
             + crate::io::HTTP_SCRATCH_BYTES
             + RECORD
@@ -3353,7 +3383,7 @@ impl StoredSummarySource for SkvSource {
         self.guarded(|| {
             ensure!(self.summaries, "SKV stored summaries unavailable");
             check_cancel(cancel)?;
-            self.state.borrow().store.verify_local()?;
+            self.state().store.verify_local()?;
             self.summary_read_buffer_bound(bands)?;
             let [x0, y0, x1, y1] = self.bounds(node)?;
             let cells = (x1 - x0) * (y1 - y0);
@@ -3375,9 +3405,9 @@ impl StoredSummarySource for SkvSource {
                     cells,
                 )?);
             }
-            self.state.borrow_mut().metrics.summary_states_read += bands.len();
+            self.state().metrics.summary_states_read += bands.len();
             check_cancel(cancel)?;
-            self.state.borrow().store.verify_local()?;
+            self.state().store.verify_local()?;
             Ok(result)
         })
     }
@@ -3599,32 +3629,6 @@ impl RecordStore {
         }
     }
 }
-fn read_exact_local_at(file: &File, dst: &mut [u8], offset: u64) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_exact_at(dst, offset)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file.seek_read(&mut dst[pos..], offset + pos as u64)?;
-            ensure!(n > 0, "unexpected EOF reading SKV chunk");
-            pos += n;
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let mut cloned = file.try_clone()?;
-        cloned.seek(SeekFrom::Start(offset))?;
-        cloned.read_exact(dst)?;
-        Ok(())
-    }
-}
 fn verify_leaf_summary_record(
     header: &Header,
     id: usize,
@@ -3680,8 +3684,8 @@ fn verify_complete(source: &SkvSource, check_logical: bool, cancel: &AtomicBool)
     // A local exhaustive audit is a finite preparation operation, not ordinary
     // serving. It may visit every descriptor/payload, while retaining the same
     // bounded trace/page caches. Remote verification keeps all transport limits.
-    let prior_limit = source.state.borrow().logical_read_limit;
-    if matches!(source.state.borrow().store, Store::Local { .. }) {
+    let prior_limit = source.state().logical_read_limit;
+    if matches!(source.state().store, Store::Local { .. }) {
         // Each record can read itself, its canonical group leader, and four
         // children (each possibly resolving a leader). Reserve ten descriptor
         // calls, each loading at most DIRECTORY_RANGE_PAGES pages, plus payload.
@@ -3691,19 +3695,18 @@ fn verify_complete(source: &SkvSource, check_logical: bool, cancel: &AtomicBool)
             .checked_mul(10 * DIRECTORY_RANGE_PAGES + 1)
             .and_then(|n| n.checked_add(source.header.pages().ok()?))
             .context("SKV verification read budget overflow")?;
-        let mut state = source.state.borrow_mut();
+        let mut state = source.state();
         state.logical_read_limit = state
-            .metrics
-            .logical_reads
+            .reads()
             .checked_add(extra)
             .context("SKV verification read budget overflow")?
             .max(prior_limit);
     }
-    let prior_exhaustive = source.state.borrow().exhaustive_ordered_verify;
-    source.state.borrow_mut().exhaustive_ordered_verify = source.header.ordered_large_payloads();
+    let prior_exhaustive = source.state().exhaustive_ordered_verify;
+    source.state().exhaustive_ordered_verify = source.header.ordered_large_payloads();
     let result = verify_complete_inner(source, check_logical, cancel);
-    source.state.borrow_mut().exhaustive_ordered_verify = prior_exhaustive;
-    source.state.borrow_mut().logical_read_limit = prior_limit;
+    source.state().exhaustive_ordered_verify = prior_exhaustive;
+    source.state().logical_read_limit = prior_limit;
     result
 }
 fn verify_complete_inner(
@@ -3721,12 +3724,12 @@ fn verify_complete_inner(
     let mut directory = blake3::Hasher::new();
     let mut page_id = 0usize;
     while page_id < total_pages {
-        let batch_pages = if matches!(source.state.borrow().store, Store::Local { .. }) {
+        let batch_pages = if matches!(source.state().store, Store::Local { .. }) {
             (total_pages - page_id).min(64)
         } else {
             1
         };
-        let bytes = source.state.borrow_mut().read(
+        let bytes = source.state().read(
             "directory",
             BOOTSTRAP as u64 + page_id as u64 * PAGE as u64,
             batch_pages * PAGE,
@@ -3746,11 +3749,11 @@ fn verify_complete_inner(
     // Parallel multi-core verification fast path for local non-grouped SKV files:
     // preserves 100% of `source.record(id)` validation, overlap interval checks,
     // BLAKE3 payload hashes, decompressed bytes, summary checks, and metrics!
-    let local_parallel_file = match &source.state.borrow().store {
+    let local_parallel_file = match &source.state().store {
         Store::Local { file, .. }
             if !header.grouped() && header.leaves() * header.bands() >= 16 =>
         {
-            Some(file.try_clone()?)
+            Some(file.get()?)
         }
         _ => None,
     };
@@ -3800,7 +3803,7 @@ fn verify_complete_inner(
                         let mut scratch = cell.borrow_mut();
                         let (encoded, _) = &mut *scratch;
                         encoded.resize(enc_len, 0);
-                        read_exact_local_at(&file, encoded, off)?;
+                        read_exact_at(&file, off, encoded)?;
                         let hash = payload_hash(header, id, &rec, encoded)?;
                         ensure!(
                             hash.as_bytes() == &rec[32..64],
@@ -3852,7 +3855,7 @@ fn verify_complete_inner(
                     })
                 })?;
             {
-                let mut state = source.state.borrow_mut();
+                let mut state = source.state();
                 for (
                     id,
                     decoded,
@@ -3919,7 +3922,7 @@ fn verify_complete_inner(
             );
         }
         {
-            let state = source.state.borrow();
+            let state = source.state();
             let mut position = header.data_offset()?;
             if !header.ordered_large_payloads() {
                 ensure!(
@@ -3973,7 +3976,7 @@ fn verify_complete_inner(
                 {
                     // Drop the preceding packet before reading its successor.
                     drop(verified_group.take());
-                    let encoded = source.state.borrow_mut().read(
+                    let encoded = source.state().read(
                         "raw",
                         u64_at(&record, 0),
                         u32_at(&record, 8) as usize,
@@ -4037,7 +4040,7 @@ fn verify_complete_inner(
         );
     }
     {
-        let state = source.state.borrow();
+        let state = source.state();
         let mut position = header.data_offset()?;
         if !header.ordered_large_payloads() {
             ensure!(
@@ -4115,7 +4118,7 @@ pub fn compile(
     let started = Instant::now();
     check_cancel(cancel)?;
     options.validate()?;
-    source.verify_immutable()?;
+    source.verify_before_query()?;
     let raw_metadata = source
         .raw_metadata()
         .context("source does not support lossless typed SKV compilation")?
@@ -5061,6 +5064,7 @@ pub fn compile(
 mod tests {
     use super::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    use std::cell::Cell;
     fn set_sparse_len(file: &File, length: u64) {
         #[cfg(windows)]
         {
@@ -5173,7 +5177,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (path, _) = built(dir.path(), false);
         let old = SkvSource::open(&spec(&path), &AtomicBool::new(false)).unwrap();
-        assert_eq!(old.state.borrow().intervals.capacity(), 9);
+        assert_eq!(old.state().intervals.capacity(), 9);
         let mut header = old.header.clone();
         header.grid.width = 17643;
         header.grid.height = 11708;
@@ -5206,7 +5210,7 @@ mod tests {
         set_sparse_len(&f, length);
         drop(f);
         let opened = SkvSource::open(&spec(&large), &AtomicBool::new(false)).unwrap();
-        assert_eq!(opened.state.borrow().intervals.capacity(), 12696);
+        assert_eq!(opened.state().intervals.capacity(), 12696);
         assert!(opened.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
         // Capacity extension changes no header version or byte interpretation.
         assert_eq!(opened.header.version, 0);
@@ -5218,7 +5222,7 @@ mod tests {
         set_sparse_len(&f, length);
         drop(f);
         let band_source = SkvSource::open(&spec(&independent), &AtomicBool::new(false)).unwrap();
-        assert_eq!(band_source.state.borrow().intervals.capacity(), 114264);
+        assert_eq!(band_source.state().intervals.capacity(), 114264);
         assert!(band_source.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
         header.chunk_edge = 128;
         header.hierarchy = HierarchyDescription {
@@ -5307,8 +5311,8 @@ mod tests {
         source.record(0, &cancel).unwrap();
         source.record(1, &cancel).unwrap();
         source.record(36, &cancel).unwrap();
-        assert_eq!(source.state.borrow().intervals.len(), 2);
-        assert!(source.state.borrow().metrics.logical_bytes < 1 << 20);
+        assert_eq!(source.state().intervals.len(), 2);
+        assert!(source.state().metrics.logical_bytes < 1 << 20);
         let dir = tempfile::tempdir().unwrap();
         let path = sparse_ordered_fixture(dir.path(), |id, r| {
             if id == 36 {
@@ -5459,7 +5463,7 @@ mod tests {
         assert_eq!(window.bands.len(), 36);
         assert!(window.bands.iter().all(|b| b.valid == vec![false; 4]));
         assert!(source.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
-        assert!(source.state.borrow().metrics.logical_bytes < 1 << 20);
+        assert!(source.state().metrics.logical_bytes < 1 << 20);
         // Optional export for the installed controlled-HTTP test; sparse holes
         // outside touched pages are intentional and must not be called a full audit.
         if let Ok(target) = std::env::var("SKARVE_LARGE_SKV_FIXTURE") {
@@ -5521,7 +5525,7 @@ mod tests {
         set_sparse_len(&f, length);
         drop(f);
         let opened = SkvSource::open(&spec(&target), &AtomicBool::new(false)).unwrap();
-        assert_eq!(opened.state.borrow().intervals.capacity(), MAX_LEAF_RECORDS);
+        assert_eq!(opened.state().intervals.capacity(), MAX_LEAF_RECORDS);
         assert!(opened.retained <= crate::source::NATIVE_SOURCE_RETAINED_BYTES);
         assert_eq!(opened.header.version, 0);
         assert!(opened.record(0, &AtomicBool::new(false)).is_err()); // absent page never accepted
@@ -5571,10 +5575,10 @@ mod tests {
         let stored = SkvSource::open(&spec(&output), &cancel).unwrap();
         assert_eq!(stored.header.leaves() * stored.header.bands(), 131136);
         assert!(stored.header.ordered_large_payloads());
-        let before = stored.state.borrow().intervals.len();
+        let before = stored.state().intervals.len();
         verify_complete(&stored, true, &cancel).unwrap();
-        assert_eq!(stored.state.borrow().intervals.len(), before);
-        assert!(!stored.state.borrow().exhaustive_ordered_verify);
+        assert_eq!(stored.state().intervals.len(), before);
+        assert!(!stored.state().exhaustive_ordered_verify);
         let (window, _) = stored
             .read_selected_window_cancellable(0, 131130, 1, 6, &[63, 0], 128 << 20, &cancel)
             .unwrap();
@@ -5630,7 +5634,7 @@ mod tests {
             .read_raw_selected_window_cancellable(0, height - 1, 1, 1, &[0], 32 << 20, &cancel)
             .unwrap();
         assert_eq!(raw.bands[0].samples_le, vec![197u8]);
-        assert_eq!(opened.state.borrow().logical_read_limit, MAX_READS);
+        assert_eq!(opened.state().logical_read_limit, MAX_READS);
         assert!(receipt["verification"]["verified"].as_bool().unwrap());
     }
     #[test]
@@ -5639,26 +5643,41 @@ mod tests {
         let (path, _) = built(dir.path(), false);
         let cancel = AtomicBool::new(false);
         let source = SkvSource::open(&spec(&path), &cancel).unwrap();
-        source.state.borrow_mut().metrics.logical_reads = MAX_READS;
-        assert!(
-            source
-                .state
-                .borrow_mut()
-                .read("raw", 0, 1, &cancel)
-                .is_err()
-        );
+        source.state().metrics.logical_reads = MAX_READS;
+        assert!(source.state().read("raw", 0, 1, &cancel).is_err());
         verify_complete(&source, true, &cancel).unwrap();
-        assert_eq!(source.state.borrow().logical_read_limit, MAX_READS);
-        assert!(
-            source
-                .state
-                .borrow_mut()
-                .read("raw", 0, 1, &cancel)
-                .is_err()
-        );
+        assert_eq!(source.state().logical_read_limit, MAX_READS);
+        assert!(source.state().read("raw", 0, 1, &cancel).is_err());
         cancel.store(true, Ordering::Relaxed);
         assert!(verify_complete(&source, true, &cancel).is_err());
-        assert_eq!(source.state.borrow().logical_read_limit, MAX_READS);
+        assert_eq!(source.state().logical_read_limit, MAX_READS);
+    }
+    #[test]
+    fn each_query_has_its_own_reads_and_a_scan_has_no_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+        let can_read = || source.state().read("raw", 0, 1, &cancel).is_ok();
+        let read_a_lot = || source.state().metrics.logical_reads += MAX_READS;
+        read_a_lot();
+        assert!(!can_read());
+        let begin: [fn(&SkvSource) -> Result<()>; 3] = [
+            |source| source.verify_before_query(),
+            |source| source.begin_query_budget(),
+            |source| source.begin_verified_query(true),
+        ];
+        for begin in begin {
+            begin(&source).unwrap();
+            assert!(can_read());
+            read_a_lot();
+            assert!(!can_read());
+        }
+        source.begin_scan();
+        read_a_lot();
+        assert!(can_read());
+        source.end_scan();
+        assert!(!can_read());
     }
     #[test]
     fn full_verification_and_parser_reject_coherent_corruption() {

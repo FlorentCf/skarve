@@ -147,8 +147,8 @@ impl Skarve {
         })
     }
 
-    /// Merge BLAKE3-authenticated distributed partial accumulators (`carve_partial`)
-    /// into an algebraically exact final `carve` result (`0.00e+00` bit-exactness).
+    /// Merge the partial results of one zone (`carve_partial`) into its measurement; see
+    /// [`crate::partial::merge_partials`] for what is refused and what `complete` means.
     pub fn merge_partials(&mut self, partials: &[Value]) -> Result<Value> {
         crate::partial::merge_partials(partials, &self.cancellation.0)
     }
@@ -161,6 +161,17 @@ impl Skarve {
     ) -> Result<(crate::arrow_abi::ColumnarBatchTable, Value)> {
         self.session
             .cleave_columnar(job, None, &self.cancellation.0)
+    }
+
+    /// Execute a multi-zone `zonal_stats` query on sources registered in this engine, optionally
+    /// passing zones as a contiguous WKB byte buffer plus `i64` byte offsets (empty = missing).
+    pub fn zonal_stats(
+        &mut self,
+        request: Value,
+        wkb_zones: Option<(&[u8], &[i64])>,
+    ) -> Result<crate::session::ZonalResult> {
+        self.session
+            .zonal_stats(request, wkb_zones, &self.cancellation.0)
     }
 
     /// Execute a shared-scan batch `cleave` job and return compact columnar JSON arrays.
@@ -259,8 +270,11 @@ impl Source<'_> {
         self.carve_with_options(zone, request)
     }
 
-    /// Compute a BLAKE3-authenticated distributed partial accumulator (`skarve_partial_carve_v1`)
-    /// over this source (or an explicit `[x, y, w, h]` sub-window) for `Skarve::merge_partials`.
+    /// Measure one part of a zone, the whole of this source or an `[x, y, w, h]` window of it,
+    /// for `Skarve::merge_partials`.
+    ///
+    /// Workers that read separate copies of one raster also need a common `dataset_id`. Pass it
+    /// with the other fields of the `carve_partial` operation through `Skarve::request`.
     pub fn carve_partial(
         &mut self,
         zone: &Value,

@@ -1,64 +1,91 @@
-# Source-built registry packages
+# Registry packages
 
-Skarve **0.5.0** publishes three source-only registry packages:
-- **Rust crate**: `skarve` on crates.io (library name `raster_engine`, CLI binary `raster-engine`)
-- **Python sdist**: `skarve-engine` on PyPI (module `skarve`, CLI binary `skarve`)
-- **Node.js tarball**: `@skarve/engine` on npm (ESM + TypeScript declarations)
+Skarve **0.5.0** has a package for each of three registries:
 
-The archives contain **no prebuilt native binaries**. Installing the Python or npm package compiles the included locked Rust crate on your machine using `cargo build --locked --release`.
+- **PyPI**: `skarve-engine` (module `skarve`, command `skarve`), as source and as wheels
+- **npm**: `@skarve/engine` (ESM, TypeScript declarations and the command `skarve`), with the source, and
+  packages such as `@skarve/engine-linux-x64` with a finished library, which it depends on
+- **crates.io**: `skarve` (library `raster_engine`, command `skarve`), as source
 
-## Supported platforms & prerequisites
+The source packages contain **no native binaries**. If there is no finished package for a system,
+installing one compiles the included Rust crate with its locked dependencies. See
+[Install Skarve](INSTALL.md) for what this needs.
 
-Source builds are tested in CI on **Linux (`x86_64`)**, **macOS (`arm64`)**, and **Windows (`x64`)**.
+## Finished packages
 
-Prerequisites on the installing machine:
-- **Rust** (toolchain declared in `rust-toolchain.toml`, installed via `rustup`)
-- **GDAL 3.8+ development headers** and C linker:
-  - **Ubuntu / Debian**: `sudo apt-get install --no-install-recommends build-essential pkg-config libgdal-dev gdal-data libdeflate-dev python3-venv python3-dev` (`libdeflate-dev` is optional; falls back to pure-Rust SIMD `zlib-rs`)
-  - **macOS**: `brew install gdal pkg-config` (Homebrew GDAL 3.13+ is handled automatically by `setup.py` and `install.mjs`)
-  - **Windows**: `conda-forge` `libgdal>=3.8,<3.13` with `GDAL_HOME`, `GDAL_INCLUDE_DIR`, `GDAL_LIB_DIR`, `GDAL_DATA`, `GDAL_DRIVER_PATH`, `PROJ_DATA` set and `%GDAL_HOME%\bin` on `PATH` (see [INSTALL.md](INSTALL.md))
-- **Python 3.10+** (for `skarve-engine`) and/or **Node.js 20+** (for `@skarve/engine`)
+The [workflow for wheels](../.github/workflows/build-wheels.yml) builds a wheel for Python and a package for
+npm for each of
 
-## Installing published packages
+- Linux with glibc 2.17 or later, on x86-64 and ARM;
+- Alpine Linux and others with musl 1.2, on x86-64 and ARM;
+- macOS on Apple silicon and Intel;
+- Windows on x86-64.
+
+It installs each wheel on such a system and runs the Python tests of [this list](../tests/portable.txt)
+with it. It also tries the ones for Linux on CentOS 7 and Alpine, with the oldest and the newest
+Python they support. For npm, [`check_npm_packages.py`](../scripts/check_npm_packages.py) is the registry
+for all packages of Skarve, lets npm install the main one, and checks the results of the library and
+of the command.
+
+They work without GDAL. They contain the notices of everything that is compiled in, and nothing
+under the GPL or LGPL. [`package_wheel.py`](../scripts/package_wheel.py) refuses binaries that need
+a library which is not on every system of this kind, and names the wheel after the oldest system
+that its library runs on. For the machine it runs on:
 
 ```sh
-# Python + `skarve` CLI
-python3 -m venv skarve-env
-skarve-env/bin/python -m pip install skarve-engine==0.5.0
-skarve-env/bin/skarve --version
-
-# Node.js / TypeScript (do NOT pass --ignore-scripts; install.mjs compiles the native core)
-npm install @skarve/engine@0.5.0
-
-# Rust CLI
-cargo install skarve --version 0.5.0 --locked
-raster-engine --version
+python3 -m pip install -r scripts/packaging-requirements.txt
+python3 scripts/package_wheel.py --output-dir dist/finished
 ```
 
-Rust library consumers add `skarve = "0.5.0"` to `Cargo.toml`.
+On Linux, the result needs the glibc of your machine or a later one. For older systems:
+
+```sh
+python3 -m pip install -r scripts/wheel-requirements.txt
+python3 scripts/package_wheel.py --output-dir dist/finished --target x86_64-unknown-linux-gnu.2.17
+```
+
+Besides the wheel and the npm package, it makes an archive with the program `skarve`, the library and
+the headers for C. `--skip-node` leaves out the package for npm, which needs npm.
 
 ## Testing local candidate archives
 
-Build all three source-only archives from a clean Git checkout:
+Build all three source packages from a clean Git checkout:
+
 ```sh
 python3 scripts/package_registry_source.py --output-dir dist/registry-source
 ```
 
-Verify checksums and install locally into fresh environments:
+Verify checksums and install them into fresh environments:
+
 ```sh
 (cd dist/registry-source && sha256sum -c SHA256SUMS)
+python3 -m venv skarve-env
 skarve-env/bin/python -m pip install ./dist/registry-source/skarve_engine-0.5.0.tar.gz
 npm install ./dist/registry-source/skarve-engine-0.5.0.tgz
 ```
 
-For Cargo, extract `skarve-0.5.0.crate` and run `cargo install --path ./skarve-0.5.0 --locked`. Both Python and npm installers limit Cargo to `CARGO_BUILD_JOBS=2` by default (override via `CARGO_BUILD_JOBS`) and check for `cargo` and GDAL headers before compiling.
+As long as the finished packages of this version are not on npm, the script `install.mjs` compiles the
+library, so don't pass `--ignore-scripts`. With finished packages in the same folder,
+
+```sh
+python3 scripts/check_npm_packages.py dist/npm
+```
+
+installs and checks them. For Cargo, extract `skarve-0.5.0.crate` and run
+`cargo install --path ./skarve-0.5.0 --locked`.
 
 ## Publishing workflow (maintainers)
 
 1. Tag a verified clean commit on `main` matching `Cargo.toml` (for example `v0.5.0`).
 2. Validate the tag on Linux, macOS, and Windows via GitHub Actions workflow `.github/workflows/release.yml` (`workflow_dispatch`, `tag: v0.5.0`).
-3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.5.0`. It rebuilds and verifies the sdist in an unprivileged build job, then publishes via PyPI Trusted Publishing in the `pypi` environment.
+3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.5.0`. It builds and tests the source package and all wheels in unprivileged jobs, then publishes them together via PyPI Trusted Publishing in the `pypi` environment.
 4. **crates.io (`skarve`)**: From the clean tagged checkout, run `cargo publish --locked`.
-5. **npm (`@skarve/engine`)**: Build the verified candidate tarball with `python3 scripts/package_registry_source.py --output-dir dist/registry-source` and publish with `npm publish dist/registry-source/skarve-engine-0.5.0.tgz --access public`.
+5. **npm (`@skarve/engine`)**: Take the packages from the same run as the wheels, which has installed and checked them on all systems. The one that depends on the others comes last. If one of the others is missing, Yarn cannot install it:
+
+   ```sh
+   gh run download RUN_ID --pattern 'npm-*' --dir dist/npm
+   ls dist/npm/*/*.tgz   # 8 files
+   for package in dist/npm/npm-*-*/*.tgz dist/npm/npm-engine/*.tgz; do npm publish "$package" --access public; done
+   ```
 
 Historical release receipts remain immutable under [`release/`](../release/).

@@ -51,34 +51,62 @@ fn elongated_thin_polygon_uses_precision_path_above_absolute_area_threshold() {
 }
 
 #[test]
-fn precision_bbox_work_guard_rejects_before_clipping() {
-    let error = compile_with_budget(
-        &grid(40_000, 4),
-        &strip(40_000., 1e-9, 0.),
-        "LOCAL",
-        "scanline",
-        &AtomicBool::new(false),
-        MAX_BYTES,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("precision fallback work budget"));
+fn precision_work_follows_the_outline_not_the_bounding_box() {
+    let width = 40_000;
+    let compile = |geometry: &Value| {
+        compile_with_budget(
+            &grid(width, 4),
+            geometry,
+            "LOCAL",
+            "scanline",
+            &AtomicBool::new(false),
+            MAX_BYTES,
+        )
+        .unwrap()
+    };
+    // Two corners per 320 pixels along each side of a strip that is 1e-9 pixels high.
+    let mut ring = Vec::new();
+    for i in 0..=125 {
+        ring.push(json!([320. * i as f64, 1.]));
+    }
+    for i in (0..=125).rev() {
+        ring.push(json!([320. * i as f64, 1. + 1e-9]));
+    }
+    ring.push(ring[0].clone());
+    let height = (1. + 1e-9) - 1.;
+    for geometry in [
+        strip(width as f64, 1e-9, 0.),
+        json!({"type":"Polygon","coordinates":[ring]}),
+    ] {
+        let plan = compile(&geometry);
+        assert_eq!(plan.strategy, "exact_rational_small_support");
+        assert_eq!((plan.spans.len(), plan.cells.len()), (0, width));
+        assert!(
+            plan.cells[1..width - 1]
+                .iter()
+                .all(|c| c.fraction == height)
+        );
+    }
 }
 
 #[test]
-fn precision_vertex_times_cell_work_guard_is_separate_from_bbox_limit() {
-    let mut ring = Vec::new();
-    for i in 0..128 {
-        ring.push(json!([0.25 + 1999.5 * i as f64 / 127., 1.]));
-    }
-    for i in (0..128).rev() {
-        ring.push(json!([0.25 + 1999.5 * i as f64 / 127., 1. + 1e-9]));
-    }
-    ring.push(ring[0].clone());
-    let geometry = json!({"type":"Polygon","coordinates":[ring]});
-    // Expanded bbox has 6000 cells, below100k, but6000×257 exceeds1m.
+fn precision_work_guard_rejects_before_any_exact_scan() {
+    // 200 strips, each 1e-12 pixels high and 20,000 pixels wide.
+    let parts: Vec<_> = (0..200)
+        .map(|i| {
+            let (y, h) = (i as f64, i as f64 + 1e-12);
+            json!([[
+                [0.25, y],
+                [19_999.75, y],
+                [19_999.75, h],
+                [0.25, h],
+                [0.25, y]
+            ]])
+        })
+        .collect();
     let error = compile_with_budget(
-        &grid(2000, 4),
-        &geometry,
+        &grid(20_000, 200),
+        &json!({"type":"MultiPolygon","coordinates":parts}),
         "LOCAL",
         "scanline",
         &AtomicBool::new(false),
@@ -96,7 +124,7 @@ fn precision_memory_guard_rejects_before_rational_allocation() {
         "LOCAL",
         "scanline",
         &AtomicBool::new(false),
-        128,
+        4096,
     )
     .unwrap_err();
     assert!(

@@ -1,30 +1,19 @@
-//! Bounded WKB geometry decoding and explicit opt-in CRS reprojection.
+//! How zones arrive: GeoJSON or WKB in a request, and opt-in reprojection to the CRS of a raster.
 //!
-//! Geometry inputs default to strict native-grid CRS matching with zero
-//! implicit coordinate transformation. Callers may supply GeoJSON
-//! `Polygon`/`MultiPolygon` objects or explicit 2D WKB objects
-//! `{"type": "WKB", "hex": "..."}`, and may opt into explicit CRS
-//! reprojection (`reproject: true`) using GDAL/PROJ with traditional GIS
-//! `(x, y)` / `(lon, lat)` axis order.
-use crate::model::{MAX_VERTICES, check_cancel};
+//! Zones must be in the CRS of the raster unless a caller passes `reproject: true`. Then
+//! [`crate::reproject`] moves them.
+use crate::{
+    model::{Grid, check_cancel},
+    reproject::Reprojector,
+    shape::Shape,
+    shape_check::Checker,
+};
 use anyhow::{Context, Result, bail, ensure};
-#[cfg(feature = "gdal")]
-use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::atomic::AtomicBool};
 
-/// Maximum raw WKB payload accepted per geometry (16 MiB, <= 32 MiB hex).
-pub const MAX_WKB_BYTES: usize = 16 * 1024 * 1024;
-const MAX_COMPONENTS: usize = 128;
-const MAX_RINGS_PER_POLYGON: usize = 129;
-const MAX_TOTAL_HOLES: usize = 128;
-const TRANSFORM_CHUNK: usize = 4096;
-
-const WKB_POLYGON: u32 = 3;
-const WKB_MULTIPOLYGON: u32 = 6;
-const EWKB_Z_FLAG: u32 = 0x8000_0000;
-const EWKB_M_FLAG: u32 = 0x4000_0000;
-const EWKB_SRID_FLAG: u32 = 0x2000_0000;
+/// Largest WKB of one zone: `MAX_VERTICES` vertices with Z and M values, or 512 MiB.
+pub const MAX_WKB_BYTES: usize = 512 << 20;
 
 /// Encode raw WKB bytes into the JSON wire representation accepted by Skarve.
 pub fn wkb_to_value(bytes: &[u8]) -> Value {
@@ -58,7 +47,7 @@ fn decode_hex(hex: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let byte_len = s.len() / 2;
     ensure!(
         byte_len <= MAX_WKB_BYTES,
-        "WKB payload exceeds 16 MiB budget"
+        "WKB payload exceeds the {MAX_WKB_BYTES}-byte budget"
     );
     let raw = s.as_bytes();
     let mut out = Vec::with_capacity(byte_len);
@@ -71,7 +60,7 @@ fn decode_hex(hex: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
+pub(crate) fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let raw = input.as_bytes();
     ensure!(
         !raw.is_empty() && raw.len() % 4 == 0,
@@ -80,7 +69,7 @@ fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let max_out = (raw.len() / 4) * 3;
     ensure!(
         max_out <= MAX_WKB_BYTES + 2,
-        "WKB payload exceeds 16 MiB budget"
+        "WKB payload exceeds the {MAX_WKB_BYTES}-byte budget"
     );
     #[inline]
     fn val(b: u8) -> Option<u8> {
@@ -125,12 +114,13 @@ fn decode_base64(input: &str, cancel: &AtomicBool) -> Result<Vec<u8>> {
     }
     ensure!(
         !out.is_empty() && out.len() <= MAX_WKB_BYTES,
-        "WKB payload must be 1..=16 MiB"
+        "WKB payload must have 1..={MAX_WKB_BYTES} bytes"
     );
     Ok(out)
 }
 
-fn decode_wkb_object(input: &Value, cancel: &AtomicBool) -> Result<Option<Vec<u8>>> {
+/// The payload of a `{"type": "WKB", "hex" or "base64": "..."}` object, or `None` for GeoJSON.
+pub(crate) fn decode_wkb_object(input: &Value, cancel: &AtomicBool) -> Result<Option<Vec<u8>>> {
     if input.get("type").and_then(Value::as_str) != Some("WKB") {
         return Ok(None);
     }
@@ -159,319 +149,18 @@ fn decode_wkb_object(input: &Value, cancel: &AtomicBool) -> Result<Option<Vec<u8
     }
 }
 
-struct WkbCursor<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    vertices: usize,
-    total_holes: usize,
-}
-
-impl<'a> WkbCursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            bytes,
-            pos: 0,
-            vertices: 0,
-            total_holes: 0,
-        }
-    }
-
-    fn read_exact(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).context("WKB length overflow")?;
-        ensure!(end <= self.bytes.len(), "unexpected end of WKB payload");
-        let slice = &self.bytes[self.pos..end];
-        self.pos = end;
-        Ok(slice)
-    }
-
-    fn read_byte_order(&mut self) -> Result<bool> {
-        match self.read_exact(1)?[0] {
-            0 => Ok(false), // big-endian (XDR)
-            1 => Ok(true),  // little-endian (NDR)
-            _ => bail!("invalid WKB byte order marker"),
-        }
-    }
-
-    fn read_u32(&mut self, le: bool) -> Result<u32> {
-        let b: [u8; 4] = self.read_exact(4)?.try_into().unwrap();
-        Ok(if le {
-            u32::from_le_bytes(b)
-        } else {
-            u32::from_be_bytes(b)
-        })
-    }
-
-    fn read_f64(&mut self, le: bool) -> Result<f64> {
-        let b: [u8; 8] = self.read_exact(8)?.try_into().unwrap();
-        Ok(if le {
-            f64::from_le_bytes(b)
-        } else {
-            f64::from_be_bytes(b)
-        })
-    }
-
-    fn read_header(&mut self) -> Result<(bool, u32)> {
-        let le = self.read_byte_order()?;
-        let raw_type = self.read_u32(le)?;
-        ensure!(
-            raw_type & (EWKB_Z_FLAG | EWKB_M_FLAG) == 0,
-            "only 2D WKB Polygon/MultiPolygon supported"
-        );
-        let has_srid = raw_type & EWKB_SRID_FLAG != 0;
-        let base_type = raw_type & !EWKB_SRID_FLAG;
-        ensure!(
-            base_type < 1000,
-            "only 2D WKB Polygon/MultiPolygon supported"
-        );
-        if has_srid {
-            // Skip explicit EWKB SRID; Skarve requires an explicit request CRS
-            // rather than inferring CRS silently from embedded geometry metadata.
-            let _ = self.read_u32(le)?;
-        }
-        Ok((le, base_type))
-    }
-
-    fn read_polygon_rings(&mut self, le: bool, cancel: &AtomicBool) -> Result<Vec<Value>> {
-        let ring_count = self.read_u32(le)? as usize;
-        ensure!(
-            ring_count <= MAX_RINGS_PER_POLYGON,
-            "hole-count budget exceeded"
-        );
-        if ring_count > 1 {
-            self.total_holes = self
-                .total_holes
-                .checked_add(ring_count - 1)
-                .context("hole-count overflow")?;
-            ensure!(
-                self.total_holes <= MAX_TOTAL_HOLES,
-                "total hole-count budget exceeded"
-            );
-        }
-        let mut rings = Vec::with_capacity(ring_count);
-        for _ in 0..ring_count {
-            let point_count = self.read_u32(le)? as usize;
-            ensure!(point_count >= 4, "closed ring requires >=4 coordinates");
-            self.vertices = self
-                .vertices
-                .checked_add(point_count)
-                .context("vertex count overflow")?;
-            ensure!(self.vertices <= MAX_VERTICES, "vertex budget exceeded");
-            let needed = point_count
-                .checked_mul(16)
-                .context("WKB ring byte size overflow")?;
-            ensure!(
-                self.pos
-                    .checked_add(needed)
-                    .is_some_and(|end| end <= self.bytes.len()),
-                "unexpected end of WKB ring"
-            );
-            let mut coords = Vec::with_capacity(point_count);
-            for i in 0..point_count {
-                if i % 1024 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let x = self.read_f64(le)?;
-                let y = self.read_f64(le)?;
-                ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
-                coords.push(json!([x, y]));
-            }
-            ensure!(
-                coords.first() == coords.last(),
-                "rings must be explicitly closed"
-            );
-            rings.push(Value::Array(coords));
-        }
-        Ok(rings)
-    }
-
-    fn read_polygon_grid(
-        &mut self,
-        le: bool,
-        grid: &crate::model::Grid,
-        cancel: &AtomicBool,
-    ) -> Result<Option<geo::Polygon<f64>>> {
-        use geo::{Coord, LineString, Polygon};
-        let ring_count = self.read_u32(le)? as usize;
-        ensure!(
-            ring_count <= MAX_RINGS_PER_POLYGON,
-            "hole-count budget exceeded"
-        );
-        if ring_count == 0 {
-            return Ok(None);
-        }
-        if ring_count > 1 {
-            self.total_holes = self
-                .total_holes
-                .checked_add(ring_count - 1)
-                .context("hole-count overflow")?;
-            ensure!(
-                self.total_holes <= MAX_TOTAL_HOLES,
-                "total hole-count budget exceeded"
-            );
-        }
-        let is_4326 = grid.crs.eq_ignore_ascii_case("EPSG:4326");
-        let mut rings = Vec::with_capacity(ring_count);
-        for _ in 0..ring_count {
-            check_cancel(cancel)?;
-            let point_count = self.read_u32(le)? as usize;
-            ensure!(point_count >= 4, "closed ring requires >=4 coordinates");
-            self.vertices = self
-                .vertices
-                .checked_add(point_count)
-                .context("vertex count overflow")?;
-            ensure!(self.vertices <= MAX_VERTICES, "vertex budget exceeded");
-            let needed = point_count
-                .checked_mul(16)
-                .context("WKB ring byte size overflow")?;
-            ensure!(
-                self.pos
-                    .checked_add(needed)
-                    .is_some_and(|end| end <= self.bytes.len()),
-                "unexpected end of WKB ring"
-            );
-            let mut coords = Vec::with_capacity(point_count);
-            let mut max_dlon = 0.0_f64;
-            let mut prev_wx: Option<f64> = None;
-            for i in 0..point_count {
-                if i % 1024 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let x = self.read_f64(le)?;
-                let y = self.read_f64(le)?;
-                ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
-                if is_4326 {
-                    ensure!(
-                        (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
-                        "geographic polar/longitude bounds unsupported"
-                    );
-                    if let Some(px0) = prev_wx {
-                        max_dlon = max_dlon.max((x - px0).abs());
-                    }
-                    prev_wx = Some(x);
-                }
-                let (px, py) = grid.world_to_pixel(x, y);
-                ensure!(
-                    px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
-                    "coordinate precision budget exceeded"
-                );
-                coords.push(Coord { x: px, y: py });
-            }
-            ensure!(
-                coords.first() == coords.last(),
-                "rings must be explicitly closed"
-            );
-            if is_4326 {
-                ensure!(max_dlon <= 180., "antimeridian edge unsupported");
-            }
-            ensure!(
-                crate::coverage::ring_signed_area(&coords) != 0.,
-                "invalid polygon: degenerate zero-area ring"
-            );
-            rings.push(LineString(coords));
-        }
-        let mut iter = rings.into_iter();
-        let exterior = iter.next().expect("non-empty rings");
-        let holes: Vec<_> = iter.collect();
-        Ok(Some(Polygon::new(exterior, holes)))
-    }
-}
-
-/// Fast zero-DOM direct parser from a `{"type": "WKB", "hex"|"base64": ...}` object
-/// straight into grid-space `MultiPolygon<f64>`, bypassing intermediate GeoJSON `Value` trees.
-pub(crate) fn try_parse_wkb_to_grid(
-    input: &Value,
-    grid: &crate::model::Grid,
-    cancel: &AtomicBool,
-) -> Result<Option<(geo::MultiPolygon<f64>, usize)>> {
-    let Some(bytes) = decode_wkb_object(input, cancel)? else {
-        return Ok(None);
-    };
-    check_cancel(cancel)?;
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= MAX_WKB_BYTES,
-        "WKB payload must be 1..=16 MiB"
-    );
-    let mut cursor = WkbCursor::new(&bytes);
-    let (le, geom_type) = cursor.read_header()?;
-    let mut polys = Vec::new();
-    match geom_type {
-        WKB_POLYGON => {
-            if let Some(p) = cursor.read_polygon_grid(le, grid, cancel)? {
-                polys.push(p);
-            }
-        }
-        WKB_MULTIPOLYGON => {
-            let part_count = cursor.read_u32(le)? as usize;
-            ensure!(
-                part_count <= MAX_COMPONENTS,
-                "component-count budget exceeded"
-            );
-            polys.reserve(part_count);
-            for _ in 0..part_count {
-                check_cancel(cancel)?;
-                let (part_le, part_type) = cursor.read_header()?;
-                ensure!(
-                    part_type == WKB_POLYGON,
-                    "WKB MultiPolygon elements must be 2D Polygons"
-                );
-                if let Some(p) = cursor.read_polygon_grid(part_le, grid, cancel)? {
-                    polys.push(p);
-                }
-            }
-        }
-        _ => bail!("only 2D WKB Polygon/MultiPolygon supported"),
-    }
-    ensure!(
-        cursor.pos == cursor.bytes.len(),
-        "unexpected trailing bytes in WKB payload"
-    );
-    Ok(Some((geo::MultiPolygon(polys), cursor.vertices)))
-}
-
-/// Parse 2D ISO WKB or PostGIS EWKB (`Polygon` or `MultiPolygon`) into GeoJSON.
+/// Read WKB or EWKB as a GeoJSON `Polygon` or `MultiPolygon`.
 pub fn wkb_bytes_to_geojson(bytes: &[u8], cancel: &AtomicBool) -> Result<Value> {
-    check_cancel(cancel)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_WKB_BYTES,
-        "WKB payload must be 1..=16 MiB"
+        "WKB payload must have 1..={MAX_WKB_BYTES} bytes"
     );
-    let mut cursor = WkbCursor::new(bytes);
-    let (le, geom_type) = cursor.read_header()?;
-    let value = match geom_type {
-        WKB_POLYGON => {
-            let rings = cursor.read_polygon_rings(le, cancel)?;
-            json!({"type": "Polygon", "coordinates": rings})
-        }
-        WKB_MULTIPOLYGON => {
-            let part_count = cursor.read_u32(le)? as usize;
-            ensure!(
-                part_count <= MAX_COMPONENTS,
-                "component-count budget exceeded"
-            );
-            let mut parts = Vec::with_capacity(part_count);
-            for _ in 0..part_count {
-                check_cancel(cancel)?;
-                let (part_le, part_type) = cursor.read_header()?;
-                ensure!(
-                    part_type == WKB_POLYGON,
-                    "WKB MultiPolygon elements must be 2D Polygons"
-                );
-                let rings = cursor.read_polygon_rings(part_le, cancel)?;
-                parts.push(Value::Array(rings));
-            }
-            json!({"type": "MultiPolygon", "coordinates": parts})
-        }
-        _ => bail!("only 2D WKB Polygon/MultiPolygon supported"),
-    };
-    ensure!(
-        cursor.pos == cursor.bytes.len(),
-        "unexpected trailing bytes in WKB payload"
-    );
-    Ok(value)
+    let mut shape = Shape::default();
+    shape.read_wkb(bytes, cancel)?;
+    Ok(shape.to_geojson(!Shape::is_wkb_polygon(bytes)?))
 }
 
-/// Normalize a geometry value: GeoJSON passes through borrowed (zero-copy),
-/// while `{"type": "WKB", "hex"|"base64": "..."}` is decoded into GeoJSON.
+/// Return GeoJSON as it is, and decode a `{"type": "WKB", ...}` object to GeoJSON.
 pub fn normalize_geometry<'a>(input: &'a Value, cancel: &AtomicBool) -> Result<Cow<'a, Value>> {
     if let Some(bytes) = decode_wkb_object(input, cancel)? {
         return Ok(Cow::Owned(wkb_bytes_to_geojson(&bytes, cancel)?));
@@ -479,201 +168,61 @@ pub fn normalize_geometry<'a>(input: &'a Value, cancel: &AtomicBool) -> Result<C
     Ok(Cow::Borrowed(input))
 }
 
-enum Reprojector<'a> {
-    #[cfg(not(feature = "gdal"))]
-    Native { src_crs: &'a str, dst_crs: &'a str },
-    #[cfg(feature = "gdal")]
-    Gdal(CoordTransform, std::marker::PhantomData<&'a str>),
-}
-
-fn transform_ring(
-    ring: &Value,
-    reprojector: &Reprojector<'_>,
-    count: &mut usize,
-    cancel: &AtomicBool,
-) -> Result<Value> {
-    let values = ring.as_array().context("ring must be array")?;
-    ensure!(values.len() >= 4, "closed ring requires >=4 coordinates");
-    *count = count
-        .checked_add(values.len())
-        .context("vertex count overflow")?;
-    ensure!(*count <= MAX_VERTICES, "vertex budget exceeded");
-    let mut xs = Vec::with_capacity(values.len());
-    let mut ys = Vec::with_capacity(values.len());
-    for (i, p) in values.iter().enumerate() {
-        if i % 1024 == 0 {
-            check_cancel(cancel)?;
-        }
-        let xy = p.as_array().context("coordinate must be array")?;
-        ensure!(xy.len() == 2, "only 2D coordinates supported");
-        let x = xy[0].as_f64().context("nonfinite coordinate")?;
-        let y = xy[1].as_f64().context("nonfinite coordinate")?;
-        ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
-        xs.push(x);
-        ys.push(y);
-    }
-    ensure!(
-        xs.first() == xs.last() && ys.first() == ys.last(),
-        "rings must be explicitly closed"
-    );
-    // Transform interior unique vertices (0..len-1) in bounded chunks and mirror
-    // vertex 0 to the closing vertex so closure stays exact after reprojection.
-    let unique = xs.len() - 1;
-    let mut offset = 0;
-    while offset < unique {
-        check_cancel(cancel)?;
-        let end = (offset + TRANSFORM_CHUNK).min(unique);
-        match reprojector {
-            #[cfg(not(feature = "gdal"))]
-            Reprojector::Native { src_crs, dst_crs } => {
-                crate::proj_native::transform_coords_in_place(
-                    src_crs,
-                    dst_crs,
-                    &mut xs[offset..end],
-                    &mut ys[offset..end],
-                )
-                .context("CRS coordinate reprojection failed")?;
-            }
-            #[cfg(feature = "gdal")]
-            Reprojector::Gdal(transform, _) => {
-                transform
-                    .transform_coords(&mut xs[offset..end], &mut ys[offset..end], &mut [])
-                    .context("CRS coordinate reprojection failed")?;
-            }
-        }
-        offset = end;
-    }
-    if !xs.is_empty() {
-        let last = xs.len() - 1;
-        xs[last] = xs[0];
-        ys[last] = ys[0];
-    }
-    let mut out = Vec::with_capacity(xs.len());
-    for (&x, &y) in xs.iter().zip(ys.iter()) {
-        ensure!(
-            x.is_finite() && y.is_finite(),
-            "reprojected coordinate is nonfinite"
-        );
-        out.push(json!([x, y]));
-    }
-    Ok(Value::Array(out))
-}
-
-fn transform_polygon(
-    poly: &Value,
-    reprojector: &Reprojector<'_>,
-    count: &mut usize,
-    total_holes: &mut usize,
-    cancel: &AtomicBool,
-) -> Result<Value> {
-    let rings = poly
-        .as_array()
-        .context("polygon coordinates must be array")?;
-    ensure!(
-        rings.len() <= MAX_RINGS_PER_POLYGON,
-        "hole-count budget exceeded"
-    );
-    if rings.len() > 1 {
-        *total_holes = total_holes
-            .checked_add(rings.len() - 1)
-            .context("hole-count overflow")?;
-        ensure!(
-            *total_holes <= MAX_TOTAL_HOLES,
-            "total hole-count budget exceeded"
-        );
-    }
-    let mut out = Vec::with_capacity(rings.len());
-    for ring in rings {
-        out.push(transform_ring(ring, reprojector, count, cancel)?);
-    }
-    Ok(Value::Array(out))
-}
-
-/// Normalize geometry (GeoJSON or WKB) and optionally reproject coordinates
-/// from `src_crs` into `dst_crs` when `reproject == true`.
+/// Move a zone to the CRS of a raster if it has another one, which `reproject` must allow.
 ///
-/// Returns `(geometry_in_dst_crs, did_reproject)`. When `reproject == false`
-/// and `src_crs != dst_crs`, fails closed with an explicit CRS mismatch error.
+/// Returns the zone and whether it was moved. Of parts far away from the raster only the size is
+/// right.
 pub fn prepare_geometry<'a>(
     input: &'a Value,
-    src_crs: &str,
-    dst_crs: &str,
+    crs: &str,
+    grid: &Grid,
     reproject: bool,
     cancel: &AtomicBool,
 ) -> Result<(Cow<'a, Value>, bool)> {
+    move_zone(input, crs, grid, reproject, false, cancel)
+}
+
+/// Like [`prepare_geometry`], but also move parts far away from the raster if they have a place
+/// on its map. For a raster that is one of several with the same CRS and pixel size.
+pub(crate) fn prepare_whole_geometry<'a>(
+    input: &'a Value,
+    crs: &str,
+    grid: &Grid,
+    reproject: bool,
+    cancel: &AtomicBool,
+) -> Result<(Cow<'a, Value>, bool)> {
+    move_zone(input, crs, grid, reproject, true, cancel)
+}
+
+fn move_zone<'a>(
+    input: &'a Value,
+    crs: &str,
+    grid: &Grid,
+    reproject: bool,
+    all_parts: bool,
+    cancel: &AtomicBool,
+) -> Result<(Cow<'a, Value>, bool)> {
     check_cancel(cancel)?;
-    let normalized = normalize_geometry(input, cancel)?;
-    if src_crs == dst_crs {
-        return Ok((normalized, false));
+    if crs == grid.crs {
+        return Ok((Cow::Borrowed(input), false));
     }
     ensure!(
         reproject,
         "query CRS must exactly match source CRS; reprojection is not implicit (pass reproject=true to explicitly reproject)"
     );
-    ensure!(
-        !src_crs.trim().is_empty() && !dst_crs.trim().is_empty(),
-        "explicit source and target CRS definitions are required for reprojection"
-    );
-    #[cfg(feature = "gdal")]
-    let reprojector = {
-        let mut src_sr = SpatialRef::from_definition(src_crs)
-            .with_context(|| format!("invalid query CRS for reprojection: {src_crs}"))?;
-        let mut dst_sr = SpatialRef::from_definition(dst_crs)
-            .with_context(|| format!("invalid source raster CRS for reprojection: {dst_crs}"))?;
-        src_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-        dst_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-        if src_sr == dst_sr {
-            return Ok((normalized, false));
+    let moved = Reprojector::with(crs, grid, |reprojector| {
+        let mut shape = Shape::from_value(input, cancel)?;
+        if let Err(fault) = Checker::default().check(&shape, cancel)? {
+            bail!("invalid polygon: {fault}");
         }
-        let transform = CoordTransform::new(&src_sr, &dst_sr).with_context(|| {
-            format!("cannot build coordinate transform from {src_crs} to {dst_crs}")
-        })?;
-        Reprojector::Gdal(transform, std::marker::PhantomData)
-    };
-    #[cfg(not(feature = "gdal"))]
-    let reprojector = match crate::proj_native::crs_equivalent(src_crs, dst_crs) {
-        Some(true) => return Ok((normalized, false)),
-        Some(false) => Reprojector::Native { src_crs, dst_crs },
-        None => {
-            bail!(
-                "CRS transformation requires the 'gdal' feature for CRS outside WGS84 / WebMercator / WGS84 UTM Zones 1-60 ({src_crs} -> {dst_crs})"
-            );
+        let faults = reprojector.apply(std::slice::from_mut(&mut shape), all_parts, cancel)?;
+        if let Some(fault) = faults.into_iter().flatten().next() {
+            return Err(fault);
         }
-    };
-    let mut count = 0usize;
-    let mut total_holes = 0usize;
-    let reprojected = match normalized.get("type").and_then(Value::as_str) {
-        Some("Polygon") => {
-            let coords = transform_polygon(
-                &normalized["coordinates"],
-                &reprojector,
-                &mut count,
-                &mut total_holes,
-                cancel,
-            )?;
-            json!({"type": "Polygon", "coordinates": coords})
-        }
-        Some("MultiPolygon") => {
-            let parts = normalized["coordinates"]
-                .as_array()
-                .context("multipolygon coordinates must be array")?;
-            ensure!(
-                parts.len() <= MAX_COMPONENTS,
-                "component-count budget exceeded"
-            );
-            let mut out = Vec::with_capacity(parts.len());
-            for part in parts {
-                out.push(transform_polygon(
-                    part,
-                    &reprojector,
-                    &mut count,
-                    &mut total_holes,
-                    cancel,
-                )?);
-            }
-            json!({"type": "MultiPolygon", "coordinates": out})
-        }
-        _ => bail!("only GeoJSON/WKB Polygon/MultiPolygon supported"),
-    };
-    Ok((Cow::Owned(reprojected), true))
+        Ok(wkb_to_value(&shape.to_wkb()))
+    })?;
+    Ok(match moved {
+        Some(zone) => (Cow::Owned(zone), true),
+        None => (Cow::Borrowed(input), false),
+    })
 }

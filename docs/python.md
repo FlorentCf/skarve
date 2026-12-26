@@ -1,5 +1,20 @@
 # Python
 
+## Many zones at once
+
+```python
+from skarve import zonal_stats
+
+table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
+```
+
+This is the call for most work. It takes GeoDataFrames, vector files, Shapely
+geometries, Arrow tables and more as zones, and files, rasterio, xarray and NumPy as
+raster. Files can also be on a server or in a [bucket](sources-and-caching.md#files-in-buckets).
+See [Statistics of many zones](zonal-stats.md).
+
+## One zone, with all details
+
 ```python
 from skarve import Skarve
 
@@ -9,7 +24,7 @@ with Skarve() as sk:
         print(result['bands'][0]['fractional_sum'])
 ```
 
-`zone` accepts GeoJSON `Polygon`/`MultiPolygon` dicts, raw 2D WKB `bytes`, or
+`zone` accepts GeoJSON `Polygon`/`MultiPolygon` dicts, raw WKB `bytes`, or
 Shapely/GeoPandas geometry objects (`.wkb` / `.__geo_interface__`). By default,
 coordinates must already use the source CRS: provide `crs='EPSG:3857'` to assert
 a match, or pass `crs='EPSG:4326', reproject=True` to explicitly reproject the

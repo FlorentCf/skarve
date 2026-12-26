@@ -94,6 +94,17 @@ fn write_projected_tiff(
     ds.flush_cache().unwrap();
 }
 
+/// Divide each edge into so many of the same length.
+fn with_more_corners(ring: &[[f64; 2]], count: usize) -> Vec<[f64; 2]> {
+    let edges = ring.windows(2).flat_map(|edge| {
+        (0..count).map(|i| {
+            let part = i as f64 / count as f64;
+            [0, 1].map(|axis| edge[0][axis] + (edge[1][axis] - edge[0][axis]) * part)
+        })
+    });
+    edges.chain(ring.last().copied()).collect()
+}
+
 fn manual_reproject_ring(ring: &[[f64; 2]], src_epsg: u32, dst_epsg: u32) -> Vec<[f64; 2]> {
     let mut src = SpatialRef::from_epsg(src_epsg).unwrap();
     let mut dst = SpatialRef::from_epsg(dst_epsg).unwrap();
@@ -464,9 +475,11 @@ fn opt_in_crs_reprojection_matches_preprojected_bit_for_bit_across_apis() {
     let hole_3857 = manual_reproject_ring(&hole_4326, 4326, 3857);
     let poly_3857 = json!({"type": "Polygon", "coordinates": [outer_3857, hole_3857]});
 
-    let outer_utm = manual_reproject_ring(&outer_4326, 4326, 32631);
-    let hole_utm = manual_reproject_ring(&hole_4326, 4326, 32631);
-    let poly_utm = json!({"type": "Polygon", "coordinates": [outer_utm, hole_utm]});
+    let in_utm = |corners: usize| {
+        let rings = [&outer_4326, &hole_4326]
+            .map(|ring| manual_reproject_ring(&with_more_corners(ring, corners), 4326, 32631));
+        json!({"type": "Polygon", "coordinates": rings})
+    };
 
     let mut session = Session::default();
     call_ok(
@@ -521,18 +534,23 @@ fn opt_in_crs_reprojection_matches_preprojected_bit_for_bit_across_apis() {
     assert_eq!(got_3857_wkb["bands"], ref_3857["bands"]);
     assert!(ref_3857["bands"][0]["fractional_sum"].as_f64().unwrap() > 0.0);
 
-    // 3. Opt-in reprojection on UTM 31N (EPSG:32631) matches pre-projected polygon bit-for-bit
-    let ref_utm = call_ok(
-        &mut session,
-        json!({"op": "measure_source", "source": "sutm", "geometry": poly_utm, "crs": "EPSG:32631", "statistics": stats}),
-    );
+    // 3. On UTM 31N (EPSG:32631), a line between two longitudes and latitudes is a curve
+    let [straight, ref_utm] = [1, 200].map(|corners| {
+        call_ok(
+            &mut session,
+            json!({"op": "measure_source", "source": "sutm", "geometry": in_utm(corners), "crs": "EPSG:32631", "statistics": stats}),
+        )
+    });
     let got_utm = call_ok(
         &mut session,
         json!({"op": "measure_source", "source": "sutm", "geometry": wkb_4326, "crs": "EPSG:4326", "reproject": true, "statistics": stats}),
     );
     assert_eq!(got_utm["reprojected_from_crs"], "EPSG:4326");
-    assert_eq!(got_utm["bands"], ref_utm["bands"]);
-    assert!(ref_utm["bands"][0]["fractional_sum"].as_f64().unwrap() > 0.0);
+    let sum = |result: &Value| result["bands"][0]["fractional_sum"].as_f64().unwrap();
+    let [got, curved, straight] = [&got_utm, &ref_utm, &straight].map(sum);
+    // An edge that bends by less than 1/10,000 of a pixel stays straight.
+    assert!((got - curved).abs() < 1e-5 * curved, "{got} {curved}");
+    assert!((got - straight).abs() > 1e-4 * curved, "{got} {straight}");
 
     // 4. Resident raster open + compile + measure(plan) + measure(geometry)
     call_ok(

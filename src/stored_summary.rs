@@ -192,6 +192,36 @@ struct BoundaryLeaf {
     full_read_bound: usize,
 }
 impl BoundaryLeaf {
+    /// The same leaf in coordinates of its `tile_w` x `tile_h` tile.
+    fn task(&self, tile_w: usize, tile_h: usize) -> crate::source::NativeTileTask {
+        let [x0, y0, x1, y1] = self.bounds;
+        crate::source::NativeTileTask {
+            tile_y: y0 / tile_h,
+            tile_x: x0 / tile_w,
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+            spans: self
+                .spans
+                .iter()
+                .map(|s| crate::coverage::Span {
+                    row: s.row - y0,
+                    start: s.start - x0,
+                    end: s.end - x0,
+                })
+                .collect(),
+            cells: self
+                .cells
+                .iter()
+                .map(|c| crate::coverage::Cell {
+                    row: c.row - y0,
+                    col: c.col - x0,
+                    fraction: c.fraction,
+                })
+                .collect(),
+        }
+    }
     fn cell_bytes(&self) -> usize {
         self.cells
             .capacity()
@@ -219,6 +249,13 @@ struct BoundaryReadState {
     decoded: u64,
     read_decode_ms: f64,
     normalization_ms: f64,
+}
+impl BoundaryReadState {
+    fn add_reads(&mut self, reads: &crate::quantile_select::Reads) {
+        self.raw_reads += reads.tiles;
+        self.decoded = self.decoded.saturating_add(reads.pixels.saturating_mul(8));
+        self.read_decode_ms += reads.metrics.read_decode_ms;
+    }
 }
 fn full_boundary_read_bound(
     source: &dyn crate::source::WindowSource,
@@ -263,7 +300,6 @@ fn boundary_pair_quota_fits(
 fn consume_boundary(
     source: &dyn crate::source::WindowSource,
     bands: &[usize],
-    options: &Options,
     leaf: BoundaryLeaf,
     cache_identity: &str,
     cache: &mut crate::tile_cache::TileCache,
@@ -379,7 +415,6 @@ fn consume_boundary(
                             view,
                             local_spans,
                             local_cells,
-                            options,
                             None,
                             cancel,
                         )?;
@@ -429,7 +464,7 @@ fn consume_boundary(
             for col in span.start..span.end {
                 let pos = row_base + col - bounds[0];
                 for (offset, band) in raster.bands.iter().enumerate() {
-                    accumulators[group_start + offset].cell(band, pos, 1.0, None, None);
+                    accumulators[group_start + offset].cell(band, pos, 1.0, None);
                 }
             }
         }
@@ -439,7 +474,7 @@ fn consume_boundary(
             }
             let pos = (cell.row - bounds[1]) * width + cell.col - bounds[0];
             for (offset, band) in raster.bands.iter().enumerate() {
-                accumulators[group_start + offset].cell(band, pos, cell.fraction, None, None);
+                accumulators[group_start + offset].cell(band, pos, cell.fraction, None);
             }
         }
         group_start = group_end;
@@ -527,7 +562,6 @@ fn flush_local_parallel_leaves(
             consume_boundary(
                 source,
                 bands,
-                options,
                 leaf,
                 cache_identity,
                 cache,
@@ -550,7 +584,6 @@ fn flush_local_parallel_leaves(
             consume_boundary(
                 source,
                 bands,
-                options,
                 leaf,
                 cache_identity,
                 cache,
@@ -564,7 +597,6 @@ fn flush_local_parallel_leaves(
         return Ok(());
     }
     let mut projected_decoded = metrics.decoded;
-    let mut tasks = Vec::with_capacity(batch.len());
     let mut total_cells = 0usize;
     for l in &batch {
         let (w, h) = (l.bounds[2] - l.bounds[0], l.bounds[3] - l.bounds[1]);
@@ -581,35 +613,7 @@ fn flush_local_parallel_leaves(
         projected_decoded <= 2 << 30 && metrics.raw_reads + batch.len() <= 16384,
         "source summary read budget exceeded"
     );
-    for l in &batch {
-        let [x0, y0, x1, y1] = l.bounds;
-        tasks.push(crate::source::NativeTileTask {
-            tile_y: y0 / th,
-            tile_x: x0 / tw,
-            x: x0,
-            y: y0,
-            width: x1 - x0,
-            height: y1 - y0,
-            spans: l
-                .spans
-                .iter()
-                .map(|s| crate::coverage::Span {
-                    row: s.row - y0,
-                    start: s.start - x0,
-                    end: s.end - x0,
-                })
-                .collect(),
-            cells: l
-                .cells
-                .iter()
-                .map(|c| crate::coverage::Cell {
-                    row: c.row - y0,
-                    col: c.col - x0,
-                    fraction: c.fraction,
-                })
-                .collect(),
-        });
-    }
+    let tasks: Vec<_> = batch.iter().map(|l| l.task(tw, th)).collect();
     if let Some(reduction) = source.reduce_native_tiles(
         &tasks,
         bands,
@@ -645,7 +649,6 @@ fn flush_local_parallel_leaves(
         consume_boundary(
             source,
             bands,
-            options,
             leaf,
             cache_identity,
             cache,
@@ -665,7 +668,6 @@ fn flush_boundary_wave(
     provider: &dyn StoredSummarySource,
     layout: &SummaryLayout,
     bands: &[usize],
-    options: &Options,
     wave_steps: &mut Vec<WaveStep>,
     wave_leaves: &mut Vec<BoundaryLeaf>,
     wave_cell_bytes: &mut usize,
@@ -780,7 +782,6 @@ fn flush_boundary_wave(
                 consume_boundary(
                     source,
                     bands,
-                    options,
                     leaf,
                     cache_identity,
                     cache,
@@ -808,7 +809,7 @@ pub(crate) fn measure(
     open_ms: f64,
 ) -> Result<serde_json::Value> {
     use crate::{
-        aggregate::Acc,
+        aggregate::{Acc, Recipe},
         hierarchy::{GeometryPredicate, Relation},
         model::check_cancel,
     };
@@ -842,14 +843,15 @@ pub(crate) fn measure(
                 .saturating_mul(std::mem::size_of::<crate::coverage::Cell>() * 2),
         )
         .saturating_add(2 << 20)
-        .saturating_add(predicate.vertices().saturating_mul(8192))
+        .saturating_add(predicate.bytes())
         .saturating_add(source.retained_memory_bound())
         .saturating_add(cache.limit());
     ensure!(
         memory_bound <= crate::model::MAX_BYTES,
         "source summary query memory budget exceeded"
     );
-    let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(0, options)).collect();
+    let recipe = Recipe::new(options);
+    let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(&recipe)).collect();
     let mut pending = if layout.levels.len() == 1 {
         let [x0, y0, x1, y1] = predicate.bounds();
         let count = (x1.div_ceil(layout.tile_edge) - x0 / layout.tile_edge)
@@ -937,7 +939,6 @@ pub(crate) fn measure(
                         provider,
                         layout,
                         &bands,
-                        options,
                         &mut wave_steps,
                         &mut wave_leaves,
                         &mut wave_cell_bytes,
@@ -962,7 +963,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -1028,7 +1028,6 @@ pub(crate) fn measure(
                         provider,
                         layout,
                         &bands,
-                        options,
                         &mut wave_steps,
                         &mut wave_leaves,
                         &mut wave_cell_bytes,
@@ -1061,7 +1060,6 @@ pub(crate) fn measure(
                         consume_boundary(
                             source,
                             &bands,
-                            options,
                             first,
                             &cache_identity,
                             cache,
@@ -1111,7 +1109,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     leaf,
                     &cache_identity,
                     cache,
@@ -1144,7 +1141,6 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
-                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -1165,7 +1161,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     leaf,
                     &cache_identity,
                     cache,
@@ -1190,7 +1185,6 @@ pub(crate) fn measure(
                     provider,
                     layout,
                     &bands,
-                    options,
                     &mut wave_steps,
                     &mut wave_leaves,
                     &mut wave_cell_bytes,
@@ -1233,7 +1227,6 @@ pub(crate) fn measure(
                 consume_boundary(
                     source,
                     &bands,
-                    options,
                     first,
                     &cache_identity,
                     cache,
@@ -1247,7 +1240,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -1286,7 +1278,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 first,
                 &cache_identity,
                 cache,
@@ -1299,7 +1290,6 @@ pub(crate) fn measure(
             consume_boundary(
                 source,
                 &bands,
-                options,
                 leaf,
                 &cache_identity,
                 cache,
@@ -1337,7 +1327,6 @@ pub(crate) fn measure(
             provider,
             layout,
             &bands,
-            options,
             &mut wave_steps,
             &mut wave_leaves,
             &mut wave_cell_bytes,
@@ -1360,7 +1349,6 @@ pub(crate) fn measure(
         consume_boundary(
             source,
             &bands,
-            options,
             first,
             &cache_identity,
             cache,
@@ -1417,74 +1405,17 @@ pub(crate) fn measure_order_stats(
     open_ms: f64,
 ) -> Result<serde_json::Value> {
     use crate::{
-        aggregate::Acc,
-        coverage::Span,
+        aggregate::{Acc, Recipe},
+        coverage::{Cell, Span},
         hierarchy::{GeometryPredicate, Relation},
         model::check_cancel,
+        quantile_select::{self, Extent, Selection, Share, Survey, key_of},
+        rounding::{add_hi, add_lo, mul_hi, mul_lo},
+        source::NativeTileTask,
     };
     use serde_json::json;
     use std::time::Instant;
 
-    #[inline]
-    fn two_sum_f64(a: f64, b: f64) -> (f64, f64) {
-        let s = a + b;
-        let bb = s - a;
-        (s, (a - (s - bb)) + (b - bb))
-    }
-    #[inline]
-    fn next_up_nonneg(x: f64) -> f64 {
-        if x == 0.0 {
-            f64::from_bits(1)
-        } else {
-            f64::from_bits(x.to_bits() + 1)
-        }
-    }
-    #[inline]
-    fn next_down_nonneg(x: f64) -> f64 {
-        if x == 0.0 {
-            0.0
-        } else {
-            f64::from_bits(x.to_bits() - 1)
-        }
-    }
-    #[inline]
-    fn add_lo(a: f64, b: f64) -> f64 {
-        let (s, err) = two_sum_f64(a, b);
-        if err < 0.0 { next_down_nonneg(s) } else { s }
-    }
-    #[inline]
-    fn add_hi(a: f64, b: f64) -> f64 {
-        let (s, err) = two_sum_f64(a, b);
-        if err > 0.0 { next_up_nonneg(s) } else { s }
-    }
-    #[inline]
-    fn mul_lo(a: f64, b: f64) -> f64 {
-        let p = a * b;
-        if !p.is_finite() {
-            return p;
-        }
-        if p < 1e-290 {
-            return next_down_nonneg(p);
-        }
-        let err = a.mul_add(b, -p);
-        if err < 0.0 { next_down_nonneg(p) } else { p }
-    }
-    #[inline]
-    fn mul_hi(a: f64, b: f64) -> f64 {
-        let p = a * b;
-        if !p.is_finite() {
-            return p;
-        }
-        if p < 1e-290 {
-            return if p == 0.0 && (a == 0.0 || b == 0.0) {
-                0.0
-            } else {
-                next_up_nonneg(p)
-            };
-        }
-        let err = a.mul_add(b, -p);
-        if err > 0.0 { next_up_nonneg(p) } else { p }
-    }
     #[inline]
     fn canon_zero(x: f64) -> f64 {
         if x == 0.0 { 0.0 } else { x }
@@ -1500,7 +1431,16 @@ pub(crate) fn measure_order_stats(
         count: usize,
     }
 
+    /// Level-0 leaves that may hold a requested quantile of one band.
+    struct Undecided {
+        targets: Vec<(f64, u64, u64)>,
+        leaves: Vec<UncertainBox>,
+        fixed: Vec<(u64, f64)>,
+    }
+
     const READ_BYTES: usize = BOUNDARY_READ_BYTES;
+    /// Row spans and partial cells kept for all boundary leaves.
+    const BOUNDARY_PLAN_BYTES: usize = 256 << 20;
     let started = Instant::now();
     check_cancel(cancel)?;
     source.verify_before_query()?;
@@ -1520,9 +1460,10 @@ pub(crate) fn measure_order_stats(
         .checked_mul(bands.len())
         .context("summary accumulator bound overflow")?;
     let memory_bound = accumulator_bound
+        .saturating_add(quantile_select::STATE_BYTES)
         .saturating_add(READ_BYTES)
         .saturating_add(4 << 20)
-        .saturating_add(predicate.vertices().saturating_mul(8192))
+        .saturating_add(predicate.bytes())
         .saturating_add(source.retained_memory_bound())
         .saturating_add(cache.limit());
     ensure!(
@@ -1530,7 +1471,6 @@ pub(crate) fn measure_order_stats(
         "source summary query memory budget exceeded"
     );
 
-    let mut accumulators: Vec<_> = bands.iter().map(|_| Acc::new(0, options)).collect();
     let mut pending = if layout.levels.len() == 1 {
         let [x0, y0, x1, y1] = predicate.bounds();
         let count = (x1.div_ceil(layout.tile_edge) - x0 / layout.tile_edge)
@@ -1560,8 +1500,8 @@ pub(crate) fn measure_order_stats(
     let mut boundary = BoundaryReadState::default();
     let cache_identity = crate::tile_cache::source_key(source)?;
     let threads = crate::parallel::effective_threads(None);
-    let use_local_parallel = threads > 1 && source.native_tile_grid().is_some();
-    let mut local_parallel_leaves: Vec<BoundaryLeaf> = Vec::new();
+    let mut boundary_leaves: Vec<BoundaryLeaf> = Vec::new();
+    let (mut boundary_pixels, mut boundary_plan) = (0usize, 0usize);
     let mut inside_roots: Vec<(usize, usize, usize, usize, [usize; 4])> = Vec::new();
 
     while let Some((level, tx, ty)) = pending.pop() {
@@ -1594,28 +1534,90 @@ pub(crate) fn measure_order_stats(
         let height = bounds[3] - bounds[1];
         boundary_work = boundary_work.saturating_add(height.saturating_mul(predicate.vertices()));
         ensure!(
-            boundary_work <= 500_000_000
-                && boundary.raw_tiles + local_parallel_leaves.len() < 16384,
+            boundary_work <= 500_000_000 && boundary_leaves.len() < 16384,
             "source summary boundary work budget exceeded"
         );
         let (spans, cells) = predicate.boundary_parts(bounds, cancel)?;
         if spans.is_empty() && cells.is_empty() {
             continue;
         }
-        let leaf = BoundaryLeaf {
+        boundary_pixels += spans.iter().map(|s| s.end - s.start).sum::<usize>();
+        boundary_plan += spans.capacity() * std::mem::size_of::<Span>()
+            + cells.capacity() * std::mem::size_of::<Cell>();
+        ensure!(
+            boundary_plan <= BOUNDARY_PLAN_BYTES,
+            "source summary boundary plan budget exceeded"
+        );
+        boundary_leaves.push(BoundaryLeaf {
             bounds,
             spans,
             cells,
             full_read_bound: 0,
-        };
-        if use_local_parallel {
-            local_parallel_leaves.push(leaf);
-            if local_parallel_leaves.len() >= 64 {
+        });
+    }
+
+    // Whole pixels of boundary leaves are kept while they are few. Otherwise only their extrema
+    // are kept, and those leaves take part in the selection like interior ones.
+    const KEPT_BOUNDARY_PIXELS: usize = 2_000_000;
+    let native_edge = source.native_tile_grid();
+    let probs = options.target_unweighted_probabilities();
+    let interior_probs: Vec<f64> = probs.into_iter().filter(|&p| p > 0.0 && p < 1.0).collect();
+    let share = Share::new(source, interior_probs.len(), bands.len());
+    let survey_boundary = boundary_pixels > share.distinct.min(KEPT_BOUNDARY_PIXELS)
+        && native_edge == Some((layout.tile_edge, layout.tile_edge));
+    let mut boundary_tasks: Vec<NativeTileTask> = Vec::new();
+    let mut surveys: Vec<Survey> = bands.iter().map(|_| Survey::default()).collect();
+    let mut accumulators: Vec<Acc>;
+    if survey_boundary {
+        let edge = layout.tile_edge;
+        boundary_tasks.extend(boundary_leaves.iter().map(|l| l.task(edge, edge)));
+        for l in &boundary_leaves {
+            for s in &l.spans {
+                selected.add((s.end - s.start) as f64);
+                intersecting += s.end - s.start;
+            }
+            for c in &l.cells {
+                selected.add(c.fraction);
+                intersecting += 1;
+            }
+            boundary.raw_cells +=
+                l.cells.len() + l.spans.iter().map(|s| s.end - s.start).sum::<usize>();
+        }
+        boundary.raw_tiles += boundary_leaves.len();
+        drop(boundary_leaves);
+
+        let other_options = options.without_unweighted_quantiles();
+        let others = Recipe::new(&other_options);
+        accumulators = bands.iter().map(|_| Acc::new(&others)).collect();
+        let reads;
+        (surveys, reads) = quantile_select::survey(
+            source,
+            &boundary_tasks,
+            &bands,
+            &mut accumulators,
+            READ_BYTES,
+            cancel,
+        )?;
+        boundary.add_reads(&reads);
+        let recipe = Recipe::new(options);
+        for (acc, survey) in accumulators.iter_mut().zip(&surveys) {
+            let reducers = acc.add_unweighted_quantiles(&recipe);
+            for &(value, fraction) in &survey.cells {
+                reducers.push_quantile_sample(value, fraction, None)?;
+            }
+        }
+    } else {
+        let recipe = Recipe::new(options);
+        accumulators = bands.iter().map(|_| Acc::new(&recipe)).collect();
+        let mut leaves = boundary_leaves.into_iter();
+        while leaves.len() > 0 {
+            let mut batch: Vec<BoundaryLeaf> = leaves.by_ref().take(64).collect();
+            if threads > 1 && native_edge.is_some() {
                 flush_local_parallel_leaves(
                     source,
                     &bands,
                     options,
-                    &mut local_parallel_leaves,
+                    &mut batch,
                     threads,
                     &cache_identity,
                     cache,
@@ -1625,38 +1627,23 @@ pub(crate) fn measure_order_stats(
                     &mut intersecting,
                     &mut boundary,
                 )?;
+            } else {
+                for leaf in batch {
+                    consume_boundary(
+                        source,
+                        &bands,
+                        leaf,
+                        &cache_identity,
+                        cache,
+                        cancel,
+                        &mut accumulators,
+                        &mut selected,
+                        &mut intersecting,
+                        &mut boundary,
+                    )?;
+                }
             }
-        } else {
-            consume_boundary(
-                source,
-                &bands,
-                options,
-                leaf,
-                &cache_identity,
-                cache,
-                cancel,
-                &mut accumulators,
-                &mut selected,
-                &mut intersecting,
-                &mut boundary,
-            )?;
         }
-    }
-    if use_local_parallel && !local_parallel_leaves.is_empty() {
-        flush_local_parallel_leaves(
-            source,
-            &bands,
-            options,
-            &mut local_parallel_leaves,
-            threads,
-            &cache_identity,
-            cache,
-            cancel,
-            &mut accumulators,
-            &mut selected,
-            &mut intersecting,
-            &mut boundary,
-        )?;
     }
     let boundary_only_tiles = boundary.raw_tiles;
 
@@ -1711,141 +1698,127 @@ pub(crate) fn measure_order_stats(
         }
     }
 
-    let probs = options.target_unweighted_probabilities();
-    let interior_probs: Vec<f64> = probs.into_iter().filter(|&p| p > 0.0 && p < 1.0).collect();
-
     // Hierarchical order-statistic pruning per band.
-    let mut straddling_leaves_per_band: Vec<Vec<(usize, usize)>> = vec![Vec::new(); bands.len()];
+    let mut undecided: Vec<(usize, Undecided)> = Vec::new();
     for bi in 0..bands.len() {
         check_cancel(cancel)?;
-        if band_boxes[bi].is_empty() {
+        let boundary_blocks: Vec<(f64, f64, u64)> = surveys[bi]
+            .tiles
+            .iter()
+            .filter_map(Extent::bounds)
+            .collect();
+        if band_boxes[bi].is_empty() && boundary_blocks.is_empty() {
             continue;
         }
         // If only p=0.0 and/or p=1.0 were requested, every uncertain box can be pruned immediately!
         if interior_probs.is_empty() {
-            let boxes = std::mem::take(&mut band_boxes[bi]);
             if let Some(ext) = &mut accumulators[bi].extensions {
-                for b in boxes {
-                    ext.push_pruned_quantile_mass(b.min_v, 1)?;
-                    ext.push_pruned_quantile_mass(b.max_v, (b.count - 1) as u64)?;
+                for b in &band_boxes[bi] {
+                    ext.push_pruned_quantile_block(b.min_v, b.max_v, b.count as u64)?;
+                }
+                for &(min, max, count) in &boundary_blocks {
+                    ext.push_pruned_quantile_block(min, max, count)?;
                 }
             }
             continue;
         }
 
-        // Fixed known masses: (value, mass_lo, mass_hi).
-        let mut fixed: Vec<(f64, f64, f64)> = match &accumulators[bi].extensions {
-            Some(ext) => ext
-                .samples
-                .iter()
-                .map(|s| (canon_zero(s.value), s.coverage, s.coverage))
-                .collect(),
+        // Masses known exactly, sorted once. Later ones are few and join each sweep separately.
+        let mut fixed: Vec<(f64, f64)> = match &accumulators[bi].extensions {
+            Some(ext) => {
+                let areas = ext.areas();
+                areas
+                    .map(|(value, area)| (canon_zero(value), area))
+                    .collect()
+            }
             None => Vec::new(),
         };
+        fixed.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut resolved: Vec<(f64, f64)> = Vec::new();
         let mut total_lo = 0.0_f64;
         let mut total_hi = 0.0_f64;
-        for &(_, lo, hi) in &fixed {
-            total_lo = add_lo(total_lo, lo);
-            total_hi = add_hi(total_hi, hi);
+        for &(_, mass) in &fixed {
+            total_lo = add_lo(total_lo, mass);
+            total_hi = add_hi(total_hi, mass);
         }
-        for b in &band_boxes[bi] {
-            let cf = b.count as f64;
+        let interior_counts = band_boxes[bi].iter().map(|b| b.count as f64);
+        for cf in interior_counts.chain(boundary_blocks.iter().map(|b| b.2 as f64)) {
             total_lo = add_lo(total_lo, cf);
             total_hi = add_hi(total_hi, cf);
         }
+        let thresholds: Vec<(f64, f64)> = interior_probs
+            .iter()
+            .map(|&p| {
+                let p = crate::reducers::Probability::new(p);
+                (mul_lo(p.below, total_lo), mul_hi(p.above, total_hi))
+            })
+            .collect();
 
         let mut active = std::mem::take(&mut band_boxes[bi]);
         let mut events: Vec<(f64, f64, f64)> = Vec::new();
-        while !active.is_empty() {
+        let mut brackets: Vec<(Option<f64>, Option<f64>)> = Vec::new();
+        // Level-0 straddlers leave `active`, but their mass must stay in every later sweep.
+        let mut leaves: Vec<UncertainBox> = Vec::new();
+        loop {
             check_cancel(cancel)?;
-            if !total_lo.is_finite() || !total_hi.is_finite() || total_hi <= 0.0 {
-                // Overflow safety: descend all remaining boxes to leaves without pruning.
-                let mut next = Vec::new();
-                for b in active {
-                    if b.level == 0 {
-                        straddling_leaves_per_band[bi].push((b.tx, b.ty));
-                    } else {
-                        let (nx, ny, base) = layout.levels[b.level - 1];
-                        for cy in b.ty * 2..(b.ty * 2 + 2).min(ny) {
-                            for cx in b.tx * 2..(b.tx * 2 + 2).min(nx) {
-                                let rec = base + cy * nx + cx;
-                                let summaries = provider.read_summary(rec, &[bands[bi]], cancel)?;
-                                let st = &summaries[0];
-                                summary_reads += 1;
-                                if st.valid_count > 0 {
-                                    let lv = canon_zero(st.min);
-                                    let uv = canon_zero(st.max);
-                                    if st.valid_count == 1 || lv.to_bits() == uv.to_bits() {
-                                        if let Some(ext) = &mut accumulators[bi].extensions {
-                                            ext.push_pruned_quantile_mass(
-                                                lv,
-                                                st.valid_count as u64,
-                                            )?;
-                                        }
-                                    } else {
-                                        next.push(UncertainBox {
-                                            level: b.level - 1,
-                                            tx: cx,
-                                            ty: cy,
-                                            min_v: lv,
-                                            max_v: uv,
-                                            count: st.valid_count,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                active = next;
-                continue;
-            }
-
             // Build event sweep: (val, +upper_hi_delta, +lower_lo_delta).
             events.clear();
-            events.reserve(fixed.len() + active.len() * 2);
-            for &(v, lo, hi) in &fixed {
-                events.push((v, hi, lo));
+            events.reserve(
+                resolved.len() + (active.len() + leaves.len() + boundary_blocks.len()) * 2,
+            );
+            for &(v, mass) in &resolved {
+                events.push((v, mass, mass));
             }
-            for b in &active {
-                let cf = b.count as f64;
-                events.push((b.min_v, cf, 0.0));
-                events.push((b.max_v, 0.0, cf));
+            let uncertain = active.iter().chain(&leaves);
+            for (min, max, count) in uncertain
+                .map(|b| (b.min_v, b.max_v, b.count as u64))
+                .chain(boundary_blocks.iter().copied())
+            {
+                events.push((min, count as f64, 0.0));
+                events.push((max, 0.0, count as f64));
             }
             events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
             // Compute certified (last_below, first_above) bracket for each p in interior_probs.
-            let thresholds: Vec<(f64, f64)> = interior_probs
-                .iter()
-                .map(|&p| (mul_lo(p, total_lo), mul_hi(p, total_hi)))
-                .collect();
-            let mut brackets: Vec<(Option<f64>, Option<f64>)> =
-                vec![(None, None); thresholds.len()];
+            brackets.clear();
+            brackets.resize(thresholds.len(), (None, None));
             let mut cum_upper = 0.0_f64;
             let mut cum_lower = 0.0_f64;
-            let mut idx = 0usize;
-            while idx < events.len() {
-                let val = events[idx].0;
-                let vbits = val.to_bits();
+            let (mut fi, mut ei) = (0usize, 0usize);
+            loop {
+                let val = match (fixed.get(fi), events.get(ei)) {
+                    (Some(f), Some(e)) => f.0.min(e.0),
+                    (Some(f), None) => f.0,
+                    (None, Some(e)) => e.0,
+                    (None, None) => break,
+                };
                 let mut du = 0.0_f64;
                 let mut dl = 0.0_f64;
-                while idx < events.len() && events[idx].0.to_bits() == vbits {
-                    du = add_hi(du, events[idx].1);
-                    dl = add_lo(dl, events[idx].2);
-                    idx += 1;
+                while let Some(&(_, mass)) = fixed.get(fi).filter(|f| f.0 == val) {
+                    du = add_hi(du, mass);
+                    dl = add_lo(dl, mass);
+                    fi += 1;
+                }
+                while let Some(&(_, upper, lower)) = events.get(ei).filter(|e| e.0 == val) {
+                    du = add_hi(du, upper);
+                    dl = add_lo(dl, lower);
+                    ei += 1;
                 }
                 cum_upper = add_hi(cum_upper, du);
                 cum_lower = add_lo(cum_lower, dl);
-                for (pi, &(t_lo, t_hi)) in thresholds.iter().enumerate() {
+                for (bracket, &(t_lo, t_hi)) in brackets.iter_mut().zip(&thresholds) {
                     if cum_upper < t_lo {
-                        brackets[pi].0 = Some(val);
+                        bracket.0 = Some(val);
                     }
-                    if brackets[pi].1.is_none() && cum_lower >= t_hi {
-                        brackets[pi].1 = Some(val);
+                    if bracket.1.is_none() && cum_lower >= t_hi {
+                        bracket.1 = Some(val);
                     }
                 }
             }
 
+            if active.is_empty() {
+                break;
+            }
             let mut next_level_boxes = Vec::new();
             for b in active {
                 let straddles = brackets.iter().any(|&(last_below, first_above)| {
@@ -1855,15 +1828,13 @@ pub(crate) fn measure_order_stats(
                 });
                 if !straddles {
                     // Certified pruned! Record exact (min_v, 1) and (max_v, count - 1) witnesses.
-                    let c_rem = (b.count - 1) as f64;
-                    fixed.push((b.min_v, 1.0, 1.0));
-                    fixed.push((b.max_v, c_rem, c_rem));
+                    resolved.push((b.min_v, 1.0));
+                    resolved.push((b.max_v, (b.count - 1) as f64));
                     if let Some(ext) = &mut accumulators[bi].extensions {
-                        ext.push_pruned_quantile_mass(b.min_v, 1)?;
-                        ext.push_pruned_quantile_mass(b.max_v, (b.count - 1) as u64)?;
+                        ext.push_pruned_quantile_block(b.min_v, b.max_v, b.count as u64)?;
                     }
                 } else if b.level == 0 {
-                    straddling_leaves_per_band[bi].push((b.tx, b.ty));
+                    leaves.push(b);
                 } else {
                     let (nx, ny, base) = layout.levels[b.level - 1];
                     for cy in b.ty * 2..(b.ty * 2 + 2).min(ny) {
@@ -1878,8 +1849,7 @@ pub(crate) fn measure_order_stats(
                             let lv = canon_zero(st.min);
                             let uv = canon_zero(st.max);
                             if st.valid_count == 1 || lv.to_bits() == uv.to_bits() {
-                                let cf = st.valid_count as f64;
-                                fixed.push((lv, cf, cf));
+                                resolved.push((lv, st.valid_count as f64));
                                 if let Some(ext) = &mut accumulators[bi].extensions {
                                     ext.push_pruned_quantile_mass(lv, st.valid_count as u64)?;
                                 }
@@ -1899,110 +1869,110 @@ pub(crate) fn measure_order_stats(
             }
             active = next_level_boxes;
         }
+        let targets = interior_probs
+            .iter()
+            .zip(&brackets)
+            .map(|(&p, &(last_below, first_above))| {
+                let lo = last_below.map_or(0, |v| key_of(v) + 1);
+                (p, lo, first_above.map_or(u64::MAX, key_of))
+            })
+            .collect();
+        let fixed = fixed
+            .into_iter()
+            .chain(resolved)
+            .map(|(v, mass)| (key_of(v), mass))
+            .collect();
+        undecided.push((
+            bi,
+            Undecided {
+                targets,
+                leaves,
+                fixed,
+            },
+        ));
     }
 
-    // Read ONLY straddling non-constant level-0 interior leaves for quantile samples
-    // (scalar summaries sum/count/min/max were already folded from Inside roots above).
-    let mut interior_leaves_read = 0usize;
-    let mut unique_straddling_tiles = std::collections::BTreeSet::new();
-    let q_only_opts = Options {
-        statistics: Some(vec!["median".into()]),
-        bands: vec![0],
-        ..Options::default()
-    };
-    for (bi, &band_id) in bands.iter().enumerate() {
-        let mut leaves = std::mem::take(&mut straddling_leaves_per_band[bi]);
-        if leaves.is_empty() {
-            continue;
-        }
-        leaves.sort_unstable_by_key(|&(tx, ty)| (ty, tx));
-        leaves.dedup();
-        ensure!(
-            boundary.raw_reads + leaves.len() <= 16384,
-            "source summary read budget exceeded"
-        );
-        interior_leaves_read += leaves.len();
-        for &coord in &leaves {
-            unique_straddling_tiles.insert(coord);
-        }
-
-        let mut tasks = Vec::with_capacity(leaves.len());
-        let (nx0, _, base0) = layout.levels[0];
-        for &(tx, ty) in &leaves {
-            let rec = base0 + ty * nx0 + tx;
-            let [x0, y0, x1, y1] = layout.bounds(&meta.grid, rec)?;
-            let (w, h) = (x1 - x0, y1 - y0);
-            let spans = (0..h)
-                .map(|r| Span {
-                    row: r,
+    // Read only the tiles that may hold a requested quantile, once per pass for all bands. The
+    // scalar summaries (sum/count/min/max) of interior leaves were already folded above.
+    let mut coords: Vec<(usize, usize)> = undecided
+        .iter()
+        .flat_map(|(_, u)| u.leaves.iter().map(|b| (b.ty, b.tx)))
+        .collect();
+    coords.sort_unstable();
+    coords.dedup();
+    let mut tasks = Vec::with_capacity(coords.len());
+    let (nx0, _, base0) = layout.levels[0];
+    for &(ty, tx) in &coords {
+        let [x0, y0, x1, y1] = layout.bounds(&meta.grid, base0 + ty * nx0 + tx)?;
+        let (w, h) = (x1 - x0, y1 - y0);
+        tasks.push(NativeTileTask {
+            tile_y: ty,
+            tile_x: tx,
+            x: x0,
+            y: y0,
+            width: w,
+            height: h,
+            spans: (0..h)
+                .map(|row| Span {
+                    row,
                     start: 0,
                     end: w,
                 })
-                .collect();
-            tasks.push(crate::source::NativeTileTask {
-                tile_y: ty,
-                tile_x: tx,
-                x: x0,
-                y: y0,
-                width: w,
-                height: h,
-                spans,
-                cells: Vec::new(),
-            });
-        }
-        if let Some(mut reduction) = source.reduce_native_tiles(
-            &tasks,
-            &[band_id],
-            None,
-            &q_only_opts,
-            READ_BYTES,
-            0,
-            threads,
-            cancel,
-        )? {
-            boundary.raw_reads += reduction.tiles_read;
-            boundary.raw_tiles += reduction.tiles_read;
-            boundary.decoded = boundary.decoded.saturating_add(reduction.decoded_bytes);
-            boundary.read_decode_ms += reduction.read_decode_ms;
-            if let Some(mut q_acc) = reduction.accumulators.pop() {
-                q_acc.check_error()?;
-                if let (Some(dst_ext), Some(src_ext)) =
-                    (&mut accumulators[bi].extensions, q_acc.extensions.take())
-                {
-                    dst_ext.samples.extend(src_ext.samples);
-                    if dst_ext.samples.len() >= 131_072 {
-                        dst_ext.compact_unweighted_samples();
-                    }
+                .collect(),
+            cells: Vec::new(),
+        });
+    }
+    let mut tasks: Vec<&NativeTileTask> = tasks.iter().collect();
+    let interior_tasks = tasks.len();
+    tasks.extend(&boundary_tasks);
+
+    let mut interior_leaves_read = 0usize;
+    let mut straddling = vec![false; interior_tasks];
+    while !undecided.is_empty() {
+        let mut selected_bands = Vec::with_capacity(share.bands);
+        let mut selections = Vec::with_capacity(share.bands);
+        for (bi, band) in undecided.drain(..share.bands.min(undecided.len())) {
+            let mut tiles = vec![Extent::default(); interior_tasks];
+            for b in &band.leaves {
+                if let Ok(i) = coords.binary_search(&(b.ty, b.tx)) {
+                    tiles[i] = Extent::new(b.count as u64, b.min_v, b.max_v);
                 }
             }
-        } else {
-            for t in &tasks {
-                check_cancel(cancel)?;
-                let (raster, m) = source.read_selected_window_cancellable(
-                    t.x,
-                    t.y,
-                    t.width,
-                    t.height,
-                    &[band_id],
-                    READ_BYTES,
-                    cancel,
-                )?;
-                boundary.raw_reads += 1;
-                boundary.raw_tiles += 1;
-                boundary.read_decode_ms += m.read_decode_ms;
-                if let Some(ext) = &mut accumulators[bi].extensions {
-                    let b = &raster.bands[0];
-                    for (&v, &ok) in b.values.iter().zip(&b.valid) {
-                        if ok {
-                            ext.add_unweighted_count(v, 1);
-                        }
-                    }
-                    ext.check_error()?;
-                }
+            if survey_boundary {
+                tiles.append(&mut surveys[bi].tiles);
+            }
+            selected_bands.push(bi);
+            selections.push(Selection::resume(band.targets, tiles, band.fixed, share));
+        }
+        let mut needed = 0;
+        for (i, straddles) in straddling.iter_mut().enumerate() {
+            let bands = selections.iter().filter(|s| s.needs(i)).count();
+            *straddles |= bands > 0;
+            needed += bands;
+        }
+        ensure!(
+            boundary.raw_reads + needed <= 16384,
+            "source summary read budget exceeded"
+        );
+        interior_leaves_read += needed;
+        let source_bands: Vec<usize> = selected_bands.iter().map(|&bi| bands[bi]).collect();
+        let reads = quantile_select::run(
+            source,
+            &tasks,
+            &source_bands,
+            &mut selections,
+            READ_BYTES,
+            cancel,
+        )?;
+        boundary.add_reads(&reads);
+        for (bi, selection) in selected_bands.into_iter().zip(selections) {
+            if let Some(ext) = &mut accumulators[bi].extensions {
+                selection.finish(ext)?;
             }
         }
     }
-    let straddling_spatial_tiles = unique_straddling_tiles.len();
+    boundary.raw_tiles += interior_leaves_read;
+    let straddling_spatial_tiles = straddling.iter().filter(|s| **s).count();
     let avoided_leaves = total_inside_leaves.saturating_sub(straddling_spatial_tiles);
     let avoided_band_leaves = total_inside_leaves
         .saturating_mul(bands.len())

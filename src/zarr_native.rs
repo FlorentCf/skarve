@@ -1,7 +1,7 @@
 //! Pure-Rust native Zarr v2 & Zarr v3 reader and zero-copy native-tile executor.
 //!
 //! Supports both local filesystem Zarr directories and remote `http://` / `https://`
-//! object-storage prefix URLs without GDAL or C codec dependencies:
+//! object-storage prefix URLs without GDAL:
 //! - **Zarr v2**: consolidated `.zmetadata` (single HTTP GET) or `.zarray` / `.zgroup` + `.zattrs`,
 //!   2D `[H, W]` and 3D `[B, H, W]` arrays, C/F memory order, `.` / `/` dimension separators,
 //!   little-endian and big-endian numeric dtypes, `fill_value` (including `"NaN"` and sparse
@@ -13,60 +13,62 @@
 //!   shard-index table lookup at shard start or end).
 //! - **Strict contracts**: GeoZarr / rioxarray / GDAL / STAC `proj:*` / CF 1D coordinate array
 //!   georeferencing, explicit CRS conflict detection, bounded HTTP budgets with strong `ETag` /
-//!   conditional `If-Match` shard reads, local directory metadata fingerprinting, `<= 16 MiB`
-//!   bounded LRU caches, and deterministic multi-core `WindowSource` native-tile reduction.
+//!   conditional `If-Match` shard reads, change detection for every file of a local array,
+//!   `<= 16 MiB` bounded LRU caches, and deterministic multi-core `WindowSource` native-tile
+//!   reduction. `docs/sources-and-caching.md` has the rules for transforms, NoData and changes.
 
 use crate::{
-    aggregate::{Acc, Options},
-    io::{
-        RemoteIdentity, RemoteLimits, RemoteMetrics, RemoteRange, env_http_concurrency,
-        geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
-    },
+    aggregate::{Acc, Options, Recipe},
+    blosc, buckets,
+    crs::{Crs, Unit},
+    decompress::{Codec, fill_exactly},
+    downloads::{Bytes, Downloads, Order, at_once, join},
+    http::{Account, Server, Task, Version, Whole, is_url},
+    io::{RemoteIdentity, RemoteLimits, RemoteMetrics, env_http_concurrency, read_exact_at},
     model::{Grid, Raster, check_cancel},
-    parallel,
-    proj_native::{canonical_crs, crs_equivalent},
+    parallel::{self, Permits},
+    projection::is_same,
+    shared_chunks::{LARGE_CHUNK_BYTES, MAX_CHUNK_BYTES, SharedChunks, part_rows},
     source::{
-        BandMetadata, HttpOptions, NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction,
-        NativeBatchTile, NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata,
-        RawBandWindow, RawRasterMetadata, RawScalarType, RawWindow, ReadMetrics, SourceSpec,
-        VerificationPolicy, WindowSource, source_window_overhead,
+        Ahead, BandMetadata, Chunks, Counted, Held, HttpOptions, MAX_BANDS, MISSING_CRS,
+        NATIVE_SOURCE_RETAINED_BYTES, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
+        NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
+        RawScalarType, RawWindow, ReadMetrics, SourceSpec, VerificationPolicy, Wanted,
+        WindowSource, are_distinct, described_bytes, enough_for, nodata_as_stored,
+        source_window_overhead,
     },
-    typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
+    together::Together,
+    typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use flate2::read::{GzDecoder, ZlibDecoder};
-use reqwest::{blocking::Client, header};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Read,
+    ops::Range,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Instant, SystemTime},
 };
 
-/// Maximum uncompressed byte size admitted for a single Zarr chunk (`64 MiB`).
-const MAX_DECODED_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum uncompressed byte size admitted for a single Zarr chunk (`1 GiB`).
+const MAX_DECODED_CHUNK_BYTES: usize = MAX_CHUNK_BYTES;
 /// Maximum byte size admitted for a Zarr metadata JSON document (`16 MiB`).
 const MAX_METADATA_JSON_BYTES: usize = 16 * 1024 * 1024;
-/// Decoded chunk cache budget (`14 MiB`) + shard index cache budget (`2 MiB`) <= `16 MiB`.
+/// Decoded chunk cache budget (`14 MiB`), next to `2 MiB` for shard indexes and file stamps.
 const MAX_DECODED_CACHE_BYTES: usize = 14 * 1024 * 1024;
-/// Maximum retained byte budget for parsed Zarr v3 shard index tables (`2 MiB`).
+/// Maximum retained byte budget for parsed Zarr v3 shard index tables (`2 MiB`, or `1 MiB` for a
+/// local array, whose file stamps take the rest).
 const MAX_SHARD_INDEX_CACHE_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum number of directory entries stat-fingerprinted per local Zarr array directory.
-const MAX_LOCAL_FINGERPRINT_ENTRIES: usize = 2048;
-
-// Blosc v1 header flag bits (`blosc.h` / `blosc-common.h`).
-const BLOSC_DOSHUFFLE: u8 = 0x01;
-const BLOSC_MEMCPYED: u8 = 0x02;
-const BLOSC_DOBITSHUFFLE: u8 = 0x04;
-const BLOSC_DODELTA: u8 = 0x08;
-const BLOSC_NOSPLIT: u8 = 0x10;
+/// Largest local array, in files, whose files are all recorded on opening (16 bytes each, `1 MiB`).
+const MAX_STAMPED_FILES: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Endian {
@@ -196,203 +198,6 @@ fn verify_and_strip_crc32c(src: &[u8]) -> Result<&[u8]> {
     Ok(payload)
 }
 
-/// Safe, bounds-checked pure-Rust LZ4 raw block decompressor.
-pub(crate) fn lz4_decompress_block(src: &[u8], dst: &mut [u8]) -> Result<usize> {
-    let mut ip = 0usize;
-    let mut op = 0usize;
-    while ip < src.len() {
-        let token = src[ip];
-        ip += 1;
-
-        let mut literal_len = (token >> 4) as usize;
-        if literal_len == 15 {
-            loop {
-                ensure!(ip < src.len(), "truncated LZ4 literal length");
-                let extra = src[ip] as usize;
-                ip += 1;
-                literal_len = literal_len
-                    .checked_add(extra)
-                    .context("LZ4 literal length overflow")?;
-                if extra != 255 {
-                    break;
-                }
-            }
-        }
-
-        let ip_end = ip
-            .checked_add(literal_len)
-            .context("LZ4 input offset overflow")?;
-        let op_end = op
-            .checked_add(literal_len)
-            .context("LZ4 output offset overflow")?;
-        ensure!(
-            ip_end <= src.len() && op_end <= dst.len(),
-            "LZ4 literal run exceeds bounds"
-        );
-        dst[op..op_end].copy_from_slice(&src[ip..ip_end]);
-        ip = ip_end;
-        op = op_end;
-
-        // Per LZ4 block specification, the final sequence terminates right after literals.
-        if ip == src.len() {
-            break;
-        }
-
-        ensure!(ip + 2 <= src.len(), "truncated LZ4 match offset");
-        let offset = u16::from_le_bytes([src[ip], src[ip + 1]]) as usize;
-        ip += 2;
-        ensure!(
-            offset > 0 && offset <= op,
-            "invalid LZ4 match offset {offset} at output position {op}"
-        );
-
-        let match_base = (token & 0x0F) as usize;
-        let mut match_len = match_base + 4;
-        if match_base == 15 {
-            loop {
-                ensure!(ip < src.len(), "truncated LZ4 match length");
-                let extra = src[ip] as usize;
-                ip += 1;
-                match_len = match_len
-                    .checked_add(extra)
-                    .context("LZ4 match length overflow")?;
-                if extra != 255 {
-                    break;
-                }
-            }
-        }
-
-        let match_end = op
-            .checked_add(match_len)
-            .context("LZ4 match output overflow")?;
-        ensure!(match_end <= dst.len(), "LZ4 match exceeds output buffer");
-
-        if offset >= match_len {
-            let src_start = op - offset;
-            dst.copy_within(src_start..src_start + match_len, op);
-            op = match_end;
-        } else if offset == 1 {
-            let repeated = dst[op - 1];
-            dst[op..match_end].fill(repeated);
-            op = match_end;
-        } else {
-            let mut mpos = op - offset;
-            while op < match_end {
-                dst[op] = dst[mpos];
-                op += 1;
-                mpos += 1;
-            }
-        }
-    }
-    Ok(op)
-}
-
-/// Byte-unshuffle `typesize` planes back into interleaved scalar elements, reusing
-/// Skarve's SIMD `unshuffle_2_planes` / `unshuffle_4_planes` kernels for 16-bit and 32-bit types.
-fn byte_unshuffle(shuf: &[u8], dst: &mut [u8], typesize: usize) {
-    debug_assert_eq!(shuf.len(), dst.len());
-    if typesize <= 1 || shuf.len() < typesize {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let nelems = shuf.len() / typesize;
-    let shaped = nelems * typesize;
-    match typesize {
-        2 => {
-            let (b0, rest) = shuf[..shaped].split_at(nelems);
-            unshuffle_2_planes(b0, rest, &mut dst[..shaped]);
-        }
-        4 => {
-            let (b0, rest) = shuf[..shaped].split_at(nelems);
-            let (b1, rest) = rest.split_at(nelems);
-            let (b2, b3) = rest.split_at(nelems);
-            unshuffle_4_planes(b0, b1, b2, b3, &mut dst[..shaped]);
-        }
-        _ => {
-            for k in 0..nelems {
-                let base = k * typesize;
-                for p in 0..typesize {
-                    dst[base + p] = shuf[p * nelems + k];
-                }
-            }
-        }
-    }
-    if shaped < shuf.len() {
-        dst[shaped..].copy_from_slice(&shuf[shaped..]);
-    }
-}
-
-/// Bit-unshuffle a C-Blosc v1 block (`bshuf_untrans_bit_elem` layout).
-fn bit_unshuffle_blosc1(shuf: &[u8], dst: &mut [u8], typesize: usize) {
-    debug_assert_eq!(shuf.len(), dst.len());
-    if typesize == 0 {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let nelems = shuf.len() / typesize;
-    // C-Blosc v1 `bshuf_trans_bit_elem` requires `nelems` to be a positive multiple of 8;
-    // when `nelems % 8 != 0`, C-Blosc leaves the block unshuffled.
-    if nelems == 0 || (nelems & 7) != 0 {
-        dst.copy_from_slice(shuf);
-        return;
-    }
-    let shaped = nelems * typesize;
-    let bytes_per_plane = nelems / 8;
-    dst[..shaped].fill(0);
-
-    for byte_in_elem in 0..typesize {
-        for bit_in_byte in 0..8usize {
-            let plane = byte_in_elem * 8 + bit_in_byte;
-            let plane_slice = &shuf[plane * bytes_per_plane..(plane + 1) * bytes_per_plane];
-            let bit_mask = 1u8 << bit_in_byte;
-            for (grp, &packed) in plane_slice.iter().enumerate() {
-                if packed == 0 {
-                    continue;
-                }
-                let base_elem = grp * 8;
-                for b in 0..8usize {
-                    if ((packed >> b) & 1) != 0 {
-                        dst[(base_elem + b) * typesize + byte_in_elem] |= bit_mask;
-                    }
-                }
-            }
-        }
-    }
-    if shaped < shuf.len() {
-        dst[shaped..].copy_from_slice(&shuf[shaped..]);
-    }
-}
-
-fn decompress_zlib_exact(src: &[u8], dst: &mut [u8]) -> Result<()> {
-    let mut dec = ZlibDecoder::new(src);
-    dec.read_exact(dst)
-        .context("Zarr zlib decompression failed or truncated")?;
-    let mut extra = [0u8; 1];
-    ensure!(
-        dec.read(&mut extra)
-            .context("Zarr zlib trailing read failed")?
-            == 0,
-        "Zarr zlib stream produced more bytes than expected"
-    );
-    Ok(())
-}
-
-fn decompress_zstd_exact(src: &[u8], dst: &mut [u8]) -> Result<()> {
-    let mut dec = ruzstd::decoding::StreamingDecoder::new(src)
-        .map_err(|e| anyhow!("Zarr zstd header invalid: {e}"))?;
-    dec.read_exact(dst)
-        .map_err(|e| anyhow!("Zarr zstd decompression failed or truncated: {e}"))?;
-    let mut extra = [0u8; 1];
-    let trailing = dec
-        .read(&mut extra)
-        .map_err(|e| anyhow!("Zarr zstd trailing read failed: {e}"))?;
-    ensure!(
-        trailing == 0,
-        "Zarr zstd stream produced more bytes than expected"
-    );
-    Ok(())
-}
-
 fn decompress_bounded_reader(mut reader: impl Read, hint: usize) -> Result<Vec<u8>> {
     let cap = hint.min(MAX_DECODED_CHUNK_BYTES);
     let mut out = Vec::with_capacity(cap);
@@ -402,167 +207,9 @@ fn decompress_bounded_reader(mut reader: impl Read, hint: usize) -> Result<Vec<u
         .context("Zarr stream decompression failed")?;
     ensure!(
         out.len() <= MAX_DECODED_CHUNK_BYTES,
-        "decoded Zarr chunk exceeds 64 MiB safety limit"
+        "decoded Zarr chunk exceeds the limit of 1 GiB"
     );
     Ok(out)
-}
-
-/// Pure-Rust C-Blosc v1 container decompressor supporting multi-block streams, split & non-split
-/// blocks, `BLOSC_MEMCPYED`, `lz4`/`lz4hc`, `zlib`, `zstd`, byte-shuffle, and bit-shuffle.
-pub(crate) fn blosc_decompress(src: &[u8], out: &mut [u8]) -> Result<()> {
-    ensure!(
-        src.len() >= 16,
-        "Blosc container shorter than 16-byte header"
-    );
-    let version = src[0];
-    let _versionlz = src[1];
-    let flags = src[2];
-    let typesize = src[3] as usize;
-    let nbytes = u32::from_le_bytes([src[4], src[5], src[6], src[7]]) as usize;
-    let blocksize = u32::from_le_bytes([src[8], src[9], src[10], src[11]]) as usize;
-    let ctbytes = u32::from_le_bytes([src[12], src[13], src[14], src[15]]) as usize;
-
-    ensure!(
-        (1..=2).contains(&version),
-        "unsupported Blosc container format version {version}"
-    );
-    ensure!(typesize >= 1, "invalid Blosc typesize 0");
-    ensure!(
-        nbytes <= MAX_DECODED_CHUNK_BYTES,
-        "Blosc uncompressed size {nbytes} exceeds 64 MiB budget"
-    );
-    ensure!(
-        nbytes == out.len(),
-        "Blosc uncompressed size mismatch (header {nbytes} vs expected {})",
-        out.len()
-    );
-    ensure!(
-        ctbytes >= 16 && ctbytes <= src.len(),
-        "Blosc ctbytes {ctbytes} out of bounds for input length {}",
-        src.len()
-    );
-    ensure!(
-        (flags & BLOSC_DODELTA) == 0,
-        "Blosc delta filter is unsupported"
-    );
-
-    if nbytes == 0 {
-        return Ok(());
-    }
-
-    if (flags & BLOSC_MEMCPYED) != 0 {
-        let end = 16usize
-            .checked_add(nbytes)
-            .context("Blosc memcpy offset overflow")?;
-        ensure!(end <= ctbytes, "truncated Blosc memcpy payload");
-        out.copy_from_slice(&src[16..end]);
-        return Ok(());
-    }
-
-    ensure!(blocksize > 0, "invalid Blosc blocksize 0");
-    let compcode = (flags >> 5) & 0x07;
-    let do_shuffle = (flags & BLOSC_DOSHUFFLE) != 0;
-    let do_bitshuffle = (flags & BLOSC_DOBITSHUFFLE) != 0;
-    ensure!(
-        !(do_shuffle && do_bitshuffle),
-        "Blosc header sets both byte-shuffle and bit-shuffle"
-    );
-    let dont_split = (flags & BLOSC_NOSPLIT) != 0;
-
-    let nblocks = nbytes.div_ceil(blocksize);
-    let bstarts_end = 16usize
-        .checked_add(nblocks.checked_mul(4).context("Blosc bstarts overflow")?)
-        .context("Blosc header overflow")?;
-    ensure!(bstarts_end <= ctbytes, "truncated Blosc block offset table");
-
-    let leftover_block = (nbytes % blocksize) != 0;
-    let mut block_scratch = if do_shuffle || do_bitshuffle {
-        vec![0u8; blocksize.min(nbytes)]
-    } else {
-        Vec::new()
-    };
-
-    for j in 0..nblocks {
-        let out_offset = j * blocksize;
-        let bsize = blocksize.min(nbytes - out_offset);
-        let bstart_pos = 16 + j * 4;
-        let mut pos = u32::from_le_bytes([
-            src[bstart_pos],
-            src[bstart_pos + 1],
-            src[bstart_pos + 2],
-            src[bstart_pos + 3],
-        ]) as usize;
-        ensure!(
-            pos >= bstarts_end && pos <= ctbytes,
-            "invalid Blosc block start offset {pos}"
-        );
-
-        let is_leftover = leftover_block && j + 1 == nblocks;
-        let nstreams = if !dont_split && typesize > 1 && bsize >= typesize && !is_leftover {
-            ensure!(
-                bsize % typesize == 0,
-                "Blosc split block size {bsize} is not divisible by typesize {typesize}"
-            );
-            typesize
-        } else {
-            1
-        };
-        let neblock = bsize / nstreams;
-
-        let decode_target: &mut [u8] = if do_shuffle || do_bitshuffle {
-            if block_scratch.len() < bsize {
-                block_scratch.resize(bsize, 0);
-            }
-            &mut block_scratch[..bsize]
-        } else {
-            &mut out[out_offset..out_offset + bsize]
-        };
-
-        for s in 0..nstreams {
-            ensure!(pos + 4 <= ctbytes, "truncated Blosc sub-stream length");
-            let cbytes =
-                u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]) as usize;
-            pos += 4;
-            let cend = pos
-                .checked_add(cbytes)
-                .context("Blosc sub-stream offset overflow")?;
-            ensure!(cend <= ctbytes, "truncated Blosc sub-stream payload");
-
-            let dst_slice = &mut decode_target[s * neblock..(s + 1) * neblock];
-            let cslice = &src[pos..cend];
-            pos = cend;
-
-            if cbytes == neblock {
-                // C-Blosc stores uncompressible individual sub-streams verbatim.
-                dst_slice.copy_from_slice(cslice);
-            } else {
-                ensure!(cbytes > 0, "empty compressed Blosc sub-stream");
-                match compcode {
-                    1 => {
-                        let written = lz4_decompress_block(cslice, dst_slice)?;
-                        ensure!(
-                            written == neblock,
-                            "Blosc LZ4 sub-stream decoded {written} bytes, expected {neblock}"
-                        );
-                    }
-                    3 => decompress_zlib_exact(cslice, dst_slice)?,
-                    4 => decompress_zstd_exact(cslice, dst_slice)?,
-                    0 => bail!("Blosc BloscLZ inner codec is unsupported; use lz4, zlib, or zstd"),
-                    2 => bail!("Blosc Snappy inner codec is unsupported; use lz4, zlib, or zstd"),
-                    other => bail!("unknown Blosc inner compressor format code {other}"),
-                }
-            }
-        }
-
-        let final_dst = &mut out[out_offset..out_offset + bsize];
-        if do_shuffle {
-            byte_unshuffle(&block_scratch[..bsize], final_dst, typesize);
-        } else if do_bitshuffle {
-            bit_unshuffle_blosc1(&block_scratch[..bsize], final_dst, typesize);
-        }
-    }
-
-    Ok(())
 }
 
 fn swap_endian_inplace(buf: &mut [u8], bps: usize) {
@@ -607,29 +254,23 @@ fn decode_bytes_codecs_reverse(
         let next = match codec {
             BytesCodec::Crc32c => verify_and_strip_crc32c(input)?.to_vec(),
             BytesCodec::Blosc => {
+                let bytes = blosc::size(input)?;
                 ensure!(
-                    input.len() >= 16,
-                    "Blosc stream shorter than 16-byte header"
+                    !is_last || bytes == expected_bytes,
+                    "a chunk has {bytes} bytes instead of {expected_bytes}"
                 );
-                let nbytes = u32::from_le_bytes([input[4], input[5], input[6], input[7]]) as usize;
-                if is_last {
-                    ensure!(
-                        nbytes == expected_bytes,
-                        "Blosc chunk uncompressed size {nbytes} != expected {expected_bytes}"
-                    );
-                }
                 ensure!(
-                    nbytes <= MAX_DECODED_CHUNK_BYTES,
-                    "Blosc chunk exceeds 64 MiB limit"
+                    bytes <= MAX_DECODED_CHUNK_BYTES,
+                    "a chunk exceeds the limit of 1 GiB"
                 );
-                let mut out = vec![0u8; nbytes];
-                blosc_decompress(input, &mut out)?;
+                let mut out = vec![0u8; bytes];
+                blosc::decompress(input, &mut out)?;
                 out
             }
             BytesCodec::Zstd => {
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    decompress_zstd_exact(input, &mut out)?;
+                    fill_exactly(Codec::Zstd, input, &mut out)?;
                     out
                 } else {
                     let dec = ruzstd::decoding::StreamingDecoder::new(input)
@@ -640,28 +281,19 @@ fn decode_bytes_codecs_reverse(
             BytesCodec::Zlib => {
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    decompress_zlib_exact(input, &mut out)?;
+                    fill_exactly(Codec::Zlib, input, &mut out)?;
                     out
                 } else {
                     decompress_bounded_reader(ZlibDecoder::new(input), expected_bytes)?
                 }
             }
             BytesCodec::Gzip => {
-                let mut dec = GzDecoder::new(input);
                 if is_last {
                     let mut out = vec![0u8; expected_bytes];
-                    dec.read_exact(&mut out)
-                        .context("Zarr gzip decompression failed or truncated")?;
-                    let mut extra = [0u8; 1];
-                    ensure!(
-                        dec.read(&mut extra)
-                            .context("Zarr gzip trailing read failed")?
-                            == 0,
-                        "Zarr gzip stream produced more bytes than expected"
-                    );
+                    fill_exactly(Codec::Gzip, input, &mut out)?;
                     out
                 } else {
-                    decompress_bounded_reader(dec, expected_bytes)?
+                    decompress_bounded_reader(GzDecoder::new(input), expected_bytes)?
                 }
             }
         };
@@ -693,7 +325,7 @@ fn decode_leaf_chunk(
         .context("Zarr chunk byte size overflow")?;
     ensure!(
         expected_bytes <= MAX_DECODED_CHUNK_BYTES,
-        "decoded Zarr chunk ({expected_bytes} bytes) exceeds 64 MiB budget"
+        "decoded Zarr chunk ({expected_bytes} bytes) exceeds the limit of 1 GiB"
     );
 
     let mut raw = decode_bytes_codecs_reverse(encoded, &pipeline.bytes_codecs, expected_bytes)?;
@@ -701,7 +333,7 @@ fn decode_leaf_chunk(
     if let Some(elem_size) = pipeline.byte_shuffle_elem_size {
         if elem_size > 1 {
             let mut unshuffled = vec![0u8; expected_bytes];
-            byte_unshuffle(&raw, &mut unshuffled, elem_size);
+            blosc::join_bytes(elem_size, &raw, &mut unshuffled);
             raw = unshuffled;
         }
     }
@@ -802,40 +434,6 @@ fn join_prefix_key(prefix: &str, key: &str) -> String {
     }
 }
 
-fn read_exact_at_file(file: &File, offset: u64, dst: &mut [u8]) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-        file.read_exact_at(dst, offset)
-            .with_context(|| format!("Zarr pread failed at offset {offset} len {}", dst.len()))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileExt;
-        let mut pos = 0usize;
-        while pos < dst.len() {
-            let n = file
-                .seek_read(&mut dst[pos..], offset + pos as u64)
-                .with_context(|| {
-                    format!("Zarr seek_read failed at offset {offset} len {}", dst.len())
-                })?;
-            ensure!(n > 0, "unexpected EOF reading Zarr shard");
-            pos += n;
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        use std::io::{Seek, SeekFrom};
-        let mut clone = file
-            .try_clone()
-            .context("failed to clone Zarr shard file")?;
-        clone.seek(SeekFrom::Start(offset))?;
-        clone.read_exact(dst)?;
-        Ok(())
-    }
-}
-
 fn update_stat_digest(digest: &mut Sha256, tag: &str, meta: &fs::Metadata) -> Result<()> {
     let is_dir = meta.is_dir();
     digest.update(tag.as_bytes());
@@ -858,8 +456,8 @@ fn update_stat_digest(digest: &mut Sha256, tag: &str, meta: &fs::Metadata) -> Re
     Ok(())
 }
 
-/// Deterministic metadata + bounded directory stat fingerprint for local Zarr immutability.
-fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<String> {
+/// Digest of the directories and metadata files that define how a local array is read.
+fn digest_zarr_metadata(root_dir: &Path, array_prefix: &str) -> Result<String> {
     let mut digest = Sha256::new();
     let root_meta = fs::metadata(root_dir).context("Zarr root directory unavailable")?;
     ensure!(root_meta.is_dir(), "local Zarr path must be a directory");
@@ -872,9 +470,7 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
         }
     }
 
-    let array_dir = if array_prefix.is_empty() {
-        root_dir.to_path_buf()
-    } else {
+    if !array_prefix.is_empty() {
         validate_rel_key(array_prefix)?;
         let sub = root_dir.join(array_prefix);
         let sub_meta = fs::metadata(&sub).context("Zarr variable directory unavailable")?;
@@ -885,92 +481,188 @@ fn fingerprint_zarr_directory(root_dir: &Path, array_prefix: &str) -> Result<Str
                 update_stat_digest(&mut digest, &format!("{array_prefix}/{name}"), &m)?;
             }
         }
-        sub
-    };
-
-    // Include sorted immediate entries of the array directory (up to MAX_LOCAL_FINGERPRINT_ENTRIES)
-    // so in-place chunk overwrites that do not alter directory mtime are detected deterministically.
-    // Query `fs::metadata(entry.path())` directly so Windows NTFS reads the authoritative MFT record
-    // rather than a stale `$I30` `FindNextFileW` directory index cache entry.
-    let mut entries = BTreeMap::new();
-    let mut total_entries = 0usize;
-    for entry_res in fs::read_dir(&array_dir).context("cannot read Zarr array directory")? {
-        let entry = entry_res?;
-        total_entries += 1;
-        if entries.len() < MAX_LOCAL_FINGERPRINT_ENTRIES {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let meta = fs::metadata(entry.path())?;
-            entries.insert(name, meta);
-        }
     }
-    digest.update((total_entries as u64).to_le_bytes());
-    if total_entries <= MAX_LOCAL_FINGERPRINT_ENTRIES {
-        for (name, meta) in &entries {
-            update_stat_digest(&mut digest, &format!("entry:{name}"), meta)?;
-            // If shards/chunks live inside a `c/` subdirectory (Zarr v3 default chunk key encoding),
-            // also stat up to the remaining budget inside `c/`.
-            if name == "c" && meta.is_dir() {
-                let mut sub_entries = BTreeMap::new();
-                filter_dir_tree_bounded(
-                    &array_dir.join("c"),
-                    "c",
-                    MAX_LOCAL_FINGERPRINT_ENTRIES - entries.len(),
-                    &mut sub_entries,
-                )?;
-                for (sname, smeta) in &sub_entries {
-                    update_stat_digest(&mut digest, &format!("sub:{sname}"), smeta)?;
-                }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Everything the file system reports that changes when a file is rewritten or replaced.
+fn file_stamp(meta: &fs::Metadata) -> Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    update_stat_digest(&mut digest, "file", meta)?;
+    Ok(digest.finalize().into())
+}
+
+/// Stamp every file below the array's directory, in order of its key, or return `None` if there are
+/// more than `max_files`. Directories count too.
+fn stamp_array_files(
+    root_dir: &Path,
+    array_prefix: &str,
+    max_files: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<(String, [u8; 32])>>> {
+    let mut keys = Vec::new();
+    let mut directories = vec![array_prefix.to_owned()];
+    let mut entries = 0usize;
+    while let Some(directory) = directories.pop() {
+        check_cancel(cancel)?;
+        let listing =
+            fs::read_dir(root_dir.join(&directory)).context("cannot read Zarr array directory")?;
+        for entry in listing {
+            let entry = entry?;
+            entries += 1;
+            if entries > max_files {
+                return Ok(None);
+            }
+            let key = join_prefix_key(&directory, &entry.file_name().to_string_lossy());
+            let kind = entry.file_type()?;
+            if kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()) {
+                directories.push(key);
+            } else {
+                keys.push(key);
             }
         }
     }
-
-    Ok(format!("local-zarr-stat-sha256:{:x}", digest.finalize()))
+    keys.sort_unstable();
+    let mut files = Vec::with_capacity(keys.len());
+    for key in keys {
+        if files.len() % 256 == 0 {
+            check_cancel(cancel)?;
+        }
+        // The listing has these details as well, but on Windows they can be out of date.
+        match fs::metadata(root_dir.join(&key)) {
+            Ok(meta) => {
+                let stamp = file_stamp(&meta)?;
+                files.push((key, stamp));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("cannot stat Zarr array file"),
+        }
+    }
+    Ok(Some(files))
 }
 
-fn filter_dir_tree_bounded(
-    dir: &Path,
-    prefix: &str,
-    budget: usize,
-    out: &mut BTreeMap<String, fs::Metadata>,
-) -> Result<()> {
-    if out.len() >= budget {
-        return Ok(());
+/// When a file last changed. Programs can set a file's modification time, but not the change time
+/// that Unix keeps next to it.
+fn changed_at(meta: &fs::Metadata) -> Result<SystemTime> {
+    #[cfg(unix)]
+    {
+        use std::{
+            os::unix::fs::MetadataExt,
+            time::{Duration, UNIX_EPOCH},
+        };
+        let seconds = u64::try_from(meta.ctime()).unwrap_or(0);
+        let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+        Ok(UNIX_EPOCH + Duration::new(seconds, nanos))
     }
-    let mut local = Vec::new();
-    for entry_res in fs::read_dir(dir)? {
-        let entry = entry_res?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let meta = fs::metadata(&path)?;
-        local.push((name, path, meta));
+    #[cfg(not(unix))]
+    {
+        Ok(meta.modified()?)
     }
-    local.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, path, meta) in local {
-        if out.len() >= budget {
-            break;
-        }
-        let rel = format!("{prefix}/{name}");
-        let is_dir = meta.is_dir();
-        out.insert(rel.clone(), meta);
-        if is_dir && out.len() < budget {
-            filter_dir_tree_bounded(&path, &rel, budget, out)?;
-        }
-    }
-    Ok(())
+}
+
+/// How to tell that a chunk file is the one that was there when the source was opened.
+enum ChunkFiles {
+    /// `(path hash, stamp)` of every file of the array, sorted.
+    Stamped(Vec<(u64, u64)>),
+    /// The array has too many files to record. None may have changed after this time.
+    OpenedAt(SystemTime),
+}
+
+fn path_hash(rel_key: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    rel_key.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn short_stamp(stamp: &[u8; 32]) -> u64 {
+    u64::from_le_bytes(stamp[..8].try_into().expect("a stamp has 32 bytes"))
 }
 
 struct LocalZarrStore {
     root_dir: PathBuf,
     array_prefix: String,
-    signature: String,
+    metadata_digest: String,
+    chunk_files: ChunkFiles,
 }
 
 impl LocalZarrStore {
+    fn new(root_dir: PathBuf) -> Self {
+        Self {
+            root_dir,
+            array_prefix: String::new(),
+            metadata_digest: String::new(),
+            chunk_files: ChunkFiles::Stamped(Vec::new()),
+        }
+    }
+
+    /// Record the files that later reads must still find, and return the identity they give.
+    fn pin(&mut self, array_prefix: &str, max_files: usize, cancel: &AtomicBool) -> Result<String> {
+        let opened_at = SystemTime::now();
+        self.array_prefix = array_prefix.to_owned();
+        self.metadata_digest = digest_zarr_metadata(&self.root_dir, array_prefix)?;
+        let mut identity = Sha256::new();
+        identity.update(&self.metadata_digest);
+        self.chunk_files = match stamp_array_files(&self.root_dir, array_prefix, max_files, cancel)?
+        {
+            Some(files) => {
+                let mut stamps = Vec::with_capacity(files.len());
+                for (key, stamp) in &files {
+                    identity.update((key.len() as u64).to_le_bytes());
+                    identity.update(key);
+                    identity.update(stamp);
+                    stamps.push((path_hash(key), short_stamp(stamp)));
+                }
+                stamps.sort_unstable();
+                ChunkFiles::Stamped(stamps)
+            }
+            None => {
+                // Nothing here tells whether a chunk was rewritten between two openings, so they
+                // must not share an identity: a saved index could be out of date.
+                identity.update(format!("{opened_at:?}"));
+                ChunkFiles::OpenedAt(opened_at)
+            }
+        };
+        Ok(format!("local-zarr-stat-sha256:{:x}", identity.finalize()))
+    }
+
+    /// Fail if the metadata changed. Chunks are checked one by one, as they are used.
     fn verify_unchanged(&self) -> Result<()> {
-        let current = fingerprint_zarr_directory(&self.root_dir, &self.array_prefix)?;
         ensure!(
-            current == self.signature,
+            digest_zarr_metadata(&self.root_dir, &self.array_prefix)? == self.metadata_digest,
             "local Zarr source changed since registration"
+        );
+        Ok(())
+    }
+
+    /// Fail unless this chunk file is, or is missing, as it was when the source was opened. Call it
+    /// after reading the file, so that a change during the read is noticed too.
+    fn ensure_chunk_unchanged(&self, rel_key: &str) -> Result<()> {
+        let path = self.root_dir.join(rel_key);
+        let current = match fs::metadata(&path) {
+            Ok(meta) => Some(meta).filter(fs::Metadata::is_file),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("failed to stat Zarr key {rel_key}")),
+        };
+        let unchanged = match &self.chunk_files {
+            ChunkFiles::Stamped(files) => {
+                let recorded = files
+                    .binary_search_by_key(&path_hash(rel_key), |file| file.0)
+                    .ok()
+                    .map(|i| files[i].1);
+                let current = current.map(|meta| file_stamp(&meta)).transpose()?;
+                recorded == current.as_ref().map(short_stamp)
+            }
+            ChunkFiles::OpenedAt(opened_at) => {
+                // Creating or deleting a file changes the directory that holds it.
+                let meta = current
+                    .or_else(|| path.ancestors().skip(1).find_map(|p| fs::metadata(p).ok()))
+                    .context("Zarr root directory unavailable")?;
+                changed_at(&meta)? <= *opened_at
+            }
+        };
+        ensure!(
+            unchanged,
+            "local Zarr source changed since registration: {rel_key}"
         );
         Ok(())
     }
@@ -1053,155 +745,75 @@ impl LocalZarrStore {
             "Zarr shard range [{offset}..{end}] exceeds shard length {file_len}"
         );
         let mut out = vec![0u8; len];
-        read_exact_at_file(&file, offset, &mut out)?;
+        read_exact_at(&file, offset, &mut out)?;
         Ok(Some(out))
     }
+}
+
+/// A file or a part of it, or `None` if the server has no such file.
+type Answer = Option<Vec<u8>>;
+
+/// What to ask the server for.
+enum Question {
+    /// Nothing, because these chunks are not stored.
+    Nothing,
+    File(String),
+    /// Some bytes of a shard.
+    Part(String, Version, Bytes),
 }
 
 struct RemoteStoreState {
     metrics: RemoteMetrics,
     invalidated: bool,
     verified_query: bool,
-    range_cache: VecDeque<((String, u64, u64), Vec<u8>)>,
-    /// Pinned `(strong_etag, byte_length)` per shard key for conditional `If-Match` range reads.
-    shard_validators: HashMap<String, Option<(String, u64)>>,
+    /// The last answers with chunks. As long as they are here, `chunks` finds them.
+    kept: VecDeque<Arc<Answer>>,
+    /// The version of each shard, or `None` if there is no such file.
+    shards: HashMap<ChunkKey, Option<Version>>,
+}
+
+impl Account for Mutex<RemoteStoreState> {
+    fn change(&self, change: &mut dyn FnMut(&mut RemoteMetrics)) {
+        change(&mut self.lock().unwrap().metrics);
+    }
 }
 
 struct RemoteZarrStore {
-    client: Client,
+    server: Server,
     base_url: reqwest::Url,
-    headers: header::HeaderMap,
-    limits: RemoteLimits,
     cache_capacity: usize,
     max_concurrency: usize,
+    /// Bytes between two chunks of a shard that may be downloaded with them.
+    gap: u64,
+    /// For requests at the same time.
+    permits: Arc<Permits>,
+    chunks: Downloads<ChunkKey, Answer>,
+    indexes: Downloads<ChunkKey, Option<ShardIndex>>,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
-    root_meta_key: String,
-    root_etag: String,
-    root_byte_length: u64,
+    /// The file with the metadata, which is checked before and after each query.
+    root: Option<(String, Version)>,
     source_id: String,
     state: Mutex<RemoteStoreState>,
 }
 
-fn parse_strong_etag(headers: &header::HeaderMap) -> Result<String> {
-    let val = headers
-        .get(header::ETAG)
-        .context("remote Zarr resource missing required ETag header")?
-        .to_str()
-        .context("remote Zarr ETag header is not valid ASCII/UTF-8")?;
-    ensure!(
-        val.starts_with('"') && val.ends_with('"') && val.len() >= 2 && !val.starts_with("W/"),
-        "remote Zarr resource requires a strong ETag (got {val})"
-    );
-    Ok(val.to_owned())
-}
-
-fn build_http_headers(config: &HttpOptions) -> Result<header::HeaderMap> {
-    ensure!(
-        config.headers.len() + config.header_env.len() <= 32,
-        "too many HTTP authentication headers"
-    );
-    let mut headers = header::HeaderMap::new();
-    let mut insert = |name: &str, value: &str| -> Result<()> {
-        ensure!(
-            name.len() <= 128 && value.len() <= 8192,
-            "HTTP header exceeds budget"
-        );
-        ensure!(
-            ![
-                "range",
-                "if-match",
-                "accept-encoding",
-                "host",
-                "content-length",
-            ]
-            .contains(&name.to_ascii_lowercase().as_str()),
-            "reserved HTTP header cannot be overridden"
-        );
-        let hname =
-            header::HeaderName::from_bytes(name.as_bytes()).context("invalid HTTP header name")?;
-        let hval = header::HeaderValue::from_str(value)
-            .map_err(|_| anyhow!("invalid HTTP header value"))?;
-        ensure!(!headers.contains_key(&hname), "duplicate HTTP header");
-        headers.insert(hname, hval);
-        Ok(())
-    };
-    for (name, value) in &config.headers {
-        insert(name, value)?;
-    }
-    for (name, env_var) in &config.header_env {
-        ensure!(
-            !env_var.is_empty()
-                && env_var.len() <= 128
-                && env_var
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-            "invalid HTTP header environment variable name"
-        );
-        let resolved =
-            std::env::var(env_var).map_err(|_| anyhow!("required HTTP header env var missing"))?;
-        insert(name, &resolved)?;
-    }
-    Ok(headers)
-}
-
 impl RemoteZarrStore {
-    fn open_unpinned(location: &str, http: &HttpOptions) -> Result<Self> {
-        ensure!(
-            http.max_requests > 0
-                && http.max_requests <= 65_536
-                && http.max_download_bytes > 0
-                && http.max_download_bytes <= 768 * 1024 * 1024
-                && http.max_range_bytes > 0
-                && http.max_range_bytes <= 8 * 1024 * 1024
-                && http.timeout_seconds > 0
-                && http.timeout_seconds <= 30
-                && (1..=8).contains(&http.max_concurrency)
-                && http.cache_bytes <= 16 * 1024 * 1024,
-            "Zarr HTTP transport limits exceed supported budget"
-        );
-        let url = reqwest::Url::parse(location).context("invalid remote Zarr URL")?;
-        ensure!(
-            matches!(url.scheme(), "http" | "https"),
-            "remote Zarr source must use HTTP(S)"
-        );
-        ensure!(
-            url.scheme() == "https" || http.allow_http,
-            "plain HTTP Zarr source requires explicit allow_http"
-        );
-        ensure!(
-            url.username().is_empty() && url.password().is_none() && url.fragment().is_none(),
-            "credential-bearing or fragment Zarr URLs are unsupported"
-        );
-        let headers = build_http_headers(http)?;
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .tcp_nodelay(true)
-            .timeout(Duration::from_secs(http.timeout_seconds))
-            .pool_max_idle_per_host(8)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .build()
-            .context("failed to initialize Zarr HTTP client")?;
-        let limits = RemoteLimits {
-            max_requests: http.max_requests,
-            max_download_bytes: http.max_download_bytes,
-            max_range_bytes: http.max_range_bytes,
-            timeout_seconds: http.timeout_seconds,
-        };
-        let max_concurrency = http.max_concurrency.max(env_http_concurrency()).clamp(1, 8);
+    fn new(location: &str, http: &HttpOptions) -> Result<Self> {
+        let server = Server::new(RemoteLimits::from(http), Some(http))?;
+        let max_concurrency = http.max_concurrency.max(env_http_concurrency());
+        let permits = Arc::new(Permits::new(max_concurrency));
         Ok(Self {
-            client,
-            base_url: url,
-            headers,
-            limits,
+            base_url: server.address(location)?,
+            server,
             cache_capacity: http.cache_bytes,
             max_concurrency,
+            gap: http.coalesce_gap_bytes as u64,
+            chunks: Downloads::new(Arc::clone(&permits)),
+            indexes: Downloads::new(Arc::clone(&permits)),
+            permits,
             fused_open: http.fused_open,
             fresh_remote_open: AtomicBool::new(http.fused_open),
-            root_meta_key: String::new(),
-            root_etag: String::new(),
-            root_byte_length: 0,
+            root: None,
             source_id: String::new(),
             state: Mutex::new(RemoteStoreState {
                 metrics: RemoteMetrics {
@@ -1210,8 +822,8 @@ impl RemoteZarrStore {
                 },
                 invalidated: false,
                 verified_query: false,
-                range_cache: VecDeque::new(),
-                shard_validators: HashMap::new(),
+                kept: VecDeque::new(),
+                shards: HashMap::new(),
             }),
         })
     }
@@ -1219,6 +831,11 @@ impl RemoteZarrStore {
     fn key_url(&self, rel_key: &str) -> Result<reqwest::Url> {
         validate_rel_key(rel_key)?;
         let mut url = self.base_url.clone();
+        // In a bucket, every character of a name stands for itself.
+        let rel_key = match url.scheme() {
+            "http" | "https" => rel_key.to_owned(),
+            _ => buckets::encode_path(rel_key),
+        };
         let base_path = url.path().trim_end_matches('/');
         let new_path = if base_path.is_empty() {
             format!("/{rel_key}")
@@ -1229,642 +846,230 @@ impl RemoteZarrStore {
         Ok(url)
     }
 
-    fn registered_identity(&self) -> RemoteIdentity {
-        RemoteIdentity {
-            source_id: self.source_id.clone(),
-            etag: self.root_etag.clone(),
-            byte_length: self.root_byte_length,
-        }
+    /// The state of an array that can be used.
+    fn valid_state(&self) -> Result<MutexGuard<'_, RemoteStoreState>> {
+        let state = self.state.lock().unwrap();
+        ensure!(
+            !state.invalidated,
+            "remote Zarr handle invalidated by an earlier failure"
+        );
+        Ok(state)
     }
 
-    fn begin_query_budget(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        let mut st = self.state.lock().unwrap();
+    /// Ask the server for something about a file. If that fails, the array cannot be used any more.
+    /// One of the flags in `stops` can end it.
+    fn ask<T>(
+        &self,
+        key: &str,
+        stops: &[&AtomicBool],
+        question: impl FnOnce(&reqwest::Url, &Task) -> Result<T>,
+    ) -> Result<T> {
+        drop(self.valid_state()?);
+        let url = self.key_url(key)?;
+        let task = Task {
+            account: &self.state,
+            stops,
+        };
+        question(&url, &task).map_err(|error| {
+            self.state.lock().unwrap().invalidated = true;
+            match stops.iter().try_for_each(|stop| check_cancel(stop)) {
+                Ok(()) => error.context(format!("cannot read `{key}` of the remote Zarr array")),
+                Err(cancelled) => cancelled,
+            }
+        })
+    }
+
+    /// Remember which array this is, and give it an identity.
+    fn pin(&mut self, key: String, version: Version) -> String {
+        // Two arrays can have the same metadata. A signature in the address is left out, since it
+        // changes while the array stays the same.
+        let mut place = self.base_url.clone();
+        place.set_query(None);
+        let id = format!(
+            "remote-zarr-{}:{}:{}",
+            version.kind(),
+            sha256_hex(&version.digest_input(&place)),
+            version.length
+        );
+        self.root = Some((key, version));
+        self.source_id = id.clone();
+        id
+    }
+
+    fn registered_identity(&self) -> Option<RemoteIdentity> {
+        let (_, version) = self.root.as_ref()?;
+        Some(RemoteIdentity {
+            source_id: self.source_id.clone(),
+            etag: version.etag.clone(),
+            byte_length: version.length,
+        })
+    }
+
+    fn begin_query_budget(&self) -> Result<()> {
+        let mut st = self.valid_state()?;
         ensure!(
             !st.verified_query,
             "cannot renew a budget inside a verified query"
-        );
-        ensure!(
-            !st.invalidated,
-            "remote Zarr handle invalidated by an earlier failure"
         );
         st.metrics.budget_epoch = st
             .metrics
             .budget_epoch
             .checked_add(1)
             .context("query budget epoch overflow")?;
-        st.metrics.budget_requests_base = st.metrics.requests;
-        st.metrics.budget_received_bytes_base = st.metrics.received_bytes;
         st.metrics.ranges.clear();
+        st.metrics.begin_query();
         Ok(())
     }
 
-    fn begin_verified_query(&self, renew: bool, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        if renew {
-            self.begin_query_budget(cancel)?;
+    /// Count the requests and bytes of a query from here, if it is not a part of a verified query.
+    fn begin_query(&self) -> Result<()> {
+        let mut state = self.valid_state()?;
+        if !state.verified_query {
+            state.metrics.begin_query();
         }
-        let mut st = self.state.lock().unwrap();
+        Ok(())
+    }
+
+    fn begin_verified_query(&self, renew: bool) -> Result<()> {
+        if renew {
+            self.begin_query_budget()?;
+        }
+        let mut st = self.valid_state()?;
         ensure!(!st.verified_query, "source already has a verified query");
-        ensure!(
-            !st.invalidated,
-            "remote Zarr handle invalidated by an earlier failure"
-        );
         st.verified_query = true;
         Ok(())
     }
 
-    fn end_verified_query(&self, cancel: &AtomicBool) -> Result<()> {
+    fn end_verified_query(&self) -> Result<()> {
         {
             let mut st = self.state.lock().unwrap();
             ensure!(st.verified_query, "source has no verified query");
             st.verified_query = false;
         }
-        self.verify_remote_now(cancel)
+        self.verify_immutable()
     }
 
-    fn verify_immutable(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        {
-            let st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            if st.verified_query {
-                return Ok(());
-            }
+    fn verify_immutable(&self) -> Result<()> {
+        if self.valid_state()?.verified_query {
+            return Ok(());
         }
-        self.verify_remote_now(cancel)
+        let Some((key, version)) = &self.root else {
+            return Ok(());
+        };
+        self.ask(key, &[], |url, task| self.server.verify(url, version, task))
     }
 
-    fn verify_remote_now(&self, cancel: &AtomicBool) -> Result<()> {
-        check_cancel(cancel)?;
-        let url = self.key_url(&self.root_meta_key)?;
-        let use_get = url.query().is_some() && self.root_byte_length > 0;
-        {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr request budget exceeded");
-            }
-            st.metrics.requests += 1;
-            if use_get {
-                st.metrics.get_requests += 1;
-            } else {
-                st.metrics.head_requests += 1;
-            }
-        }
-
-        let started = Instant::now();
-        let mut req = if use_get {
-            self.client
-                .get(url)
-                .header(header::RANGE, "bytes=0-0")
-                .header(header::IF_MATCH, &self.root_etag)
-        } else {
-            self.client.head(url)
-        };
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-        req = req.header(header::ACCEPT_ENCODING, "identity");
-
-        let resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).context("remote Zarr verification request failed");
-            }
-        };
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let status = resp.status();
-        let expected_code = if use_get { 206 } else { 200 };
-        if status.as_u16() != expected_code {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr changed or failed verification (HTTP {status})");
-        }
-        let etag = match parse_strong_etag(resp.headers()) {
-            Ok(e) => e,
-            Err(err) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += elapsed_ms;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(err);
-            }
-        };
-        if etag != self.root_etag {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr root ETag changed since registration ({} -> {etag})",
-                self.root_etag
-            );
-        }
-        if use_get {
-            let mut body = [0u8; 2];
-            let n = resp.take(2).read(&mut body).unwrap_or(0);
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += n as u64;
-            if n == 1 {
-                st.metrics.accepted_bytes += 1;
-            } else {
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr verification range response length mismatch");
-            }
-        } else {
-            if let Some(cl) = resp
-                .headers()
-                .get(header::CONTENT_LENGTH)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.parse::<u64>().ok())
-            {
-                if cl != self.root_byte_length {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.request_ms += elapsed_ms;
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    bail!("remote Zarr root Content-Length changed since registration");
-                }
-            }
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-        }
-        Ok(())
-    }
-
-    fn get_key_with_etag(
+    fn get_key(
         &self,
         rel_key: &str,
         max_len: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<(Vec<u8>, Option<String>)>> {
-        check_cancel(cancel)?;
-        let url = self.key_url(rel_key)?;
-        let remaining_dl = {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            let qbytes = st
-                .metrics
-                .received_bytes
-                .saturating_sub(st.metrics.budget_received_bytes_base);
-            if qbytes >= self.limits.max_download_bytes {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP download budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.get_requests += 1;
-            self.limits.max_download_bytes - qbytes
-        };
-
-        let started = Instant::now();
-        let mut req = self
-            .client
-            .get(url)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-
-        let mut resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).with_context(|| format!("HTTP GET failed for Zarr key {rel_key}"));
-            }
-        };
-        let status = resp.status();
-        if status.as_u16() == 404 {
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            return Ok(None);
-        }
-        if status.as_u16() != 200 {
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("HTTP GET for Zarr key {rel_key} returned unexpected status {status}");
-        }
-
-        let etag = parse_strong_etag(resp.headers()).ok();
-        let cap_bytes = (max_len as u64).min(remaining_dl);
-        if let Some(cl) = resp
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            if cl > cap_bytes {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr object {rel_key} ({cl} bytes) exceeds download budget");
-            }
-        }
-
-        let mut body = Vec::new();
-        let mut scratch = [0u8; 65_536];
-        loop {
-            if let Err(cancel_err) = check_cancel(cancel) {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(cancel_err);
-            }
-            let n = match resp.read(&mut scratch) {
-                Ok(n) => n,
-                Err(e) => {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    return Err(e).context("HTTP body read error");
-                }
-            };
-            if n == 0 {
-                break;
-            }
-            if (body.len() + n) as u64 > cap_bytes {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.received_bytes += (body.len() + n) as u64;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr object {rel_key} exceeded download budget during read");
-            }
-            body.extend_from_slice(&scratch[..n]);
-        }
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let received = body.len() as u64;
-        {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += received;
-            st.metrics.accepted_bytes += received;
-            if st.metrics.ranges.len() < 1024 {
-                st.metrics.ranges.push(RemoteRange {
-                    offset: 0,
-                    length: received,
-                    accepted: true,
-                });
-            }
-        }
-        Ok(Some((body, etag)))
-    }
-
-    fn ensure_shard_validator(
-        &self,
-        rel_key: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Option<(String, u64)>> {
-        check_cancel(cancel)?;
-        {
-            let st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            if let Some(cached) = st.shard_validators.get(rel_key) {
-                return Ok(cached.clone());
-            }
-        }
-
-        let url = self.key_url(rel_key)?;
-        {
-            let mut st = self.state.lock().unwrap();
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.head_requests += 1;
-        }
-
-        let started = Instant::now();
-        let mut req = self
-            .client
-            .head(url)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-        let resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e)
-                    .with_context(|| format!("HTTP HEAD failed for Zarr shard {rel_key}"));
-            }
-        };
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let status = resp.status();
-        if status.as_u16() == 404 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.shard_validators.insert(rel_key.to_owned(), None);
-            return Ok(None);
-        }
-        if status.as_u16() != 200 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("HTTP HEAD for Zarr shard {rel_key} returned {status}");
-        }
-        let etag = match parse_strong_etag(resp.headers()) {
-            Ok(e) => e,
-            Err(err) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += elapsed_ms;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(err);
-            }
-        };
-        let Some(byte_len) = resp
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-        else {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr shard {rel_key} HEAD missing Content-Length");
-        };
-
-        let mut st = self.state.lock().unwrap();
-        st.metrics.request_ms += elapsed_ms;
-        if st.shard_validators.len() < 4096 {
-            st.shard_validators
-                .insert(rel_key.to_owned(), Some((etag.clone(), byte_len)));
-        }
-        Ok(Some((etag, byte_len)))
-    }
-
-    fn get_key_range(
-        &self,
-        rel_key: &str,
-        offset: u64,
-        len: usize,
-        cancel: &AtomicBool,
+        stops: &[&AtomicBool],
     ) -> Result<Option<Vec<u8>>> {
-        check_cancel(cancel)?;
-        if len == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let Some((etag, shard_len)) = self.ensure_shard_validator(rel_key, cancel)? else {
-            return Ok(None);
-        };
-        let end = offset
-            .checked_add(len as u64)
-            .context("Zarr HTTP shard range overflow")?;
-        ensure!(
-            end <= shard_len,
-            "Zarr HTTP shard range [{offset}..{end}] exceeds shard length {shard_len}"
-        );
-
-        let mut out = Vec::with_capacity(len);
-        let mut cur = offset;
-        let mut rem = len as u64;
-        while rem > 0 {
-            let step = rem.min(self.limits.max_range_bytes);
-            let piece =
-                self.fetch_conditional_range(rel_key, &etag, shard_len, cur, step, cancel)?;
-            out.extend_from_slice(&piece);
-            cur += step;
-            rem -= step;
-        }
-        Ok(Some(out))
+        self.ask(rel_key, stops, |url, task| {
+            match self.server.whole(url, max_len, task)? {
+                Whole::File(bytes, _) => Ok(Some(bytes)),
+                Whole::Missing => Ok(None),
+                Whole::Hidden(why) => Err(why),
+            }
+        })
     }
 
-    fn fetch_conditional_range(
+    /// Where the chunks of a shard are, or `None` if there is no such file.
+    fn shard_index(
         &self,
-        rel_key: &str,
-        etag: &str,
-        total_len: u64,
-        offset: u64,
-        len: u64,
-        cancel: &AtomicBool,
-    ) -> Result<Vec<u8>> {
-        check_cancel(cancel)?;
-        // Check bounded range cache (exact or contained hit).
-        {
-            let mut st = self.state.lock().unwrap();
-            ensure!(
-                !st.invalidated,
-                "remote Zarr handle invalidated by an earlier failure"
-            );
-            if let Some(pos) = st.range_cache.iter().position(|((k, co, cl), _)| {
-                k == rel_key && *co <= offset && offset + len <= *co + *cl
-            }) {
-                let entry = st.range_cache.remove(pos).unwrap();
-                let start = (offset - entry.0.1) as usize;
-                let slice = entry.1[start..start + (len as usize)].to_vec();
-                let exact = entry.0.1 == offset && entry.0.2 == len;
-                st.range_cache.push_back(entry);
-                st.metrics.cache_hits += 1;
-                if !exact {
-                    st.metrics.cache_contained_hits += 1;
-                }
-                st.metrics.cache_hit_bytes += len;
-                return Ok(slice);
-            }
-            st.metrics.cache_misses += 1;
-            let qreq = st
-                .metrics
-                .requests
-                .saturating_sub(st.metrics.budget_requests_base);
-            if qreq >= self.limits.max_requests {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP request budget exceeded");
-            }
-            let qbytes = st
-                .metrics
-                .received_bytes
-                .saturating_sub(st.metrics.budget_received_bytes_base);
-            if qbytes.saturating_add(len) > self.limits.max_download_bytes {
-                st.invalidated = true;
-                bail!("remote Zarr HTTP download budget exceeded");
-            }
-            st.metrics.requests += 1;
-            st.metrics.get_requests += 1;
+        shard: ChunkKey,
+        file: &str,
+        sharding: &ShardingPlan,
+        stops: &[&AtomicBool],
+    ) -> Result<Option<ShardIndex>> {
+        let known = self.valid_state()?.shards.get(&shard).cloned();
+        if let Some(None) = known {
+            return Ok(None);
         }
-
-        let url = self.key_url(rel_key)?;
-        let last_byte = offset + len - 1;
-        let expected_content_range = format!("bytes {offset}-{last_byte}/{total_len}");
-        let started = Instant::now();
-        let mut req = self
-            .client
-            .get(url)
-            .header(header::RANGE, format!("bytes={offset}-{last_byte}"))
-            .header(header::IF_MATCH, etag)
-            .header(header::ACCEPT_ENCODING, "identity");
-        for (k, v) in &self.headers {
-            req = req.header(k, v);
-        }
-
-        let mut resp = match req.send() {
-            Ok(r) => r,
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(e).context("HTTP range GET failed for Zarr shard");
-            }
-        };
-        let status = resp.status();
-        if status.as_u16() != 206 {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!("remote Zarr shard range GET expected 206 Partial Content, got {status}");
-        }
-        let cr = resp
-            .headers()
-            .get(header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if cr != expected_content_range {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr shard Content-Range mismatch (expected {expected_content_range}, got {cr})"
-            );
-        }
-        if let Ok(resp_etag) = parse_strong_etag(resp.headers()) {
-            if resp_etag != etag {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.request_ms += started.elapsed().as_secs_f64() * 1000.0;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr shard ETag changed mid-query");
-            }
-        }
-
-        let target_len = len as usize;
-        let mut buf = Vec::with_capacity(target_len);
-        let mut scratch = [0u8; 65_536];
-        loop {
-            if let Err(cancel_err) = check_cancel(cancel) {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                return Err(cancel_err);
-            }
-            let n = match resp.read(&mut scratch) {
-                Ok(n) => n,
-                Err(e) => {
-                    let mut st = self.state.lock().unwrap();
-                    st.metrics.failed_requests += 1;
-                    st.invalidated = true;
-                    return Err(e).context("HTTP range body read failed");
-                }
+        let bytes = sharding.index_encoded_bytes;
+        let index = self.ask(file, stops, |url, task| {
+            let found = if sharding.index_at_start {
+                self.server.start(url, bytes, None, task)?
+            } else {
+                self.server.end(url, bytes, task)?
             };
-            if n == 0 {
-                break;
-            }
-            if buf.len() + n > target_len {
-                let mut st = self.state.lock().unwrap();
-                st.metrics.received_bytes += (buf.len() + n) as u64;
-                st.metrics.failed_requests += 1;
-                st.invalidated = true;
-                bail!("remote Zarr shard range returned more bytes than requested");
-            }
-            buf.extend_from_slice(&scratch[..n]);
-        }
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if buf.len() != target_len {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += buf.len() as u64;
-            st.metrics.failed_requests += 1;
-            st.invalidated = true;
-            bail!(
-                "remote Zarr shard range truncated (got {}, expected {target_len})",
-                buf.len()
+            let Some((version, encoded)) = found else {
+                return Ok(None);
+            };
+            ensure!(
+                encoded.len() == bytes,
+                "the shard has only {} bytes, and its index alone {bytes}",
+                version.length
             );
+            if let Some(Some(known)) = &known {
+                ensure!(*known == version, "the remote source changed");
+            }
+            Ok(Some(ShardIndex {
+                chunks: parse_shard_index_table(sharding, &encoded)?,
+                version: Some(version),
+            }))
+        })?;
+        let mut state = self.state.lock().unwrap();
+        if known.is_none() && state.shards.len() < MAX_STAMPED_FILES {
+            let version = index.as_ref().and_then(|index| index.version.clone());
+            state.shards.insert(shard, version);
         }
+        Ok(index)
+    }
 
-        {
-            let mut st = self.state.lock().unwrap();
-            st.metrics.request_ms += elapsed_ms;
-            st.metrics.received_bytes += len;
-            st.metrics.accepted_bytes += len;
-            if st.metrics.ranges.len() < 1024 {
-                st.metrics.ranges.push(RemoteRange {
-                    offset,
-                    length: len,
-                    accepted: true,
-                });
-            }
-            let charge = target_len.saturating_add(rel_key.len()).saturating_add(128);
-            if charge <= self.cache_capacity {
-                while st.metrics.cache_resident_bytes + charge > self.cache_capacity {
-                    let Some((old_k, old_v)) = st.range_cache.pop_front() else {
-                        break;
-                    };
-                    let old_charge = old_v
-                        .len()
-                        .saturating_add(old_k.0.len())
-                        .saturating_add(128);
-                    st.metrics.cache_resident_bytes =
-                        st.metrics.cache_resident_bytes.saturating_sub(old_charge);
-                    st.metrics.cache_evictions += 1;
+    /// The answer to a question about chunks.
+    fn answer(&self, question: &Question, stops: &[&AtomicBool]) -> Result<Arc<Answer>> {
+        let answer = Arc::new(match question {
+            Question::Nothing => return Ok(Arc::new(None)),
+            Question::File(file) => self.get_key(file, MAX_DECODED_CHUNK_BYTES, stops)?,
+            Question::Part(file, version, (offset, length)) => {
+                let step = self.server.limits.max_range_bytes;
+                let mut bytes = Vec::new();
+                while (bytes.len() as u64) < *length {
+                    let (first, left) = (offset + bytes.len() as u64, length - bytes.len() as u64);
+                    let mut part = self.ask(file, stops, |url, task| {
+                        (self.server).read(url, version, first, left.min(step), task)
+                    })?;
+                    if bytes.is_empty() {
+                        bytes = part;
+                    } else {
+                        bytes.append(&mut part);
+                    }
                 }
-                st.range_cache
-                    .push_back(((rel_key.to_owned(), offset, len), buf.clone()));
-                st.metrics.cache_resident_bytes += charge;
-                st.metrics.cache_peak_bytes = st
-                    .metrics
-                    .cache_peak_bytes
-                    .max(st.metrics.cache_resident_bytes);
+                Some(bytes)
             }
+        });
+        self.keep(&answer);
+        Ok(answer)
+    }
+
+    /// Keep at most so many bytes for the next reads.
+    fn limit_cache(&mut self, most: usize) {
+        self.cache_capacity = self.cache_capacity.min(most);
+        let state = self.state.get_mut().unwrap();
+        state.kept.clear();
+        state.metrics.cache_resident_bytes = 0;
+        state.metrics.cache_capacity_bytes = self.cache_capacity;
+    }
+
+    /// Keep an answer for the next reads, in the place of the oldest ones.
+    fn keep(&self, answer: &Arc<Answer>) {
+        let size = |answer: &Answer| answer.as_ref().map_or(0, Vec::len) + 128;
+        let state = &mut *self.state.lock().unwrap();
+        let metrics = &mut state.metrics;
+        if size(answer) > self.cache_capacity {
+            return;
         }
-        Ok(buf)
+        while metrics.cache_resident_bytes + size(answer) > self.cache_capacity {
+            let Some(oldest) = state.kept.pop_front() else {
+                break;
+            };
+            metrics.cache_resident_bytes -= size(&oldest);
+            metrics.cache_evictions += 1;
+        }
+        metrics.cache_resident_bytes += size(answer);
+        metrics.cache_peak_bytes = metrics.cache_peak_bytes.max(metrics.cache_resident_bytes);
+        state.kept.push_back(Arc::clone(answer));
     }
 }
 
@@ -1882,29 +1087,7 @@ impl ZarrBackend {
     ) -> Result<Option<Vec<u8>>> {
         match self {
             Self::Local(s) => s.get_key(rel_key, max_len, cancel),
-            Self::Remote(s) => Ok(s
-                .get_key_with_etag(rel_key, max_len, cancel)?
-                .map(|(b, _)| b)),
-        }
-    }
-
-    fn key_len(&self, rel_key: &str, cancel: &AtomicBool) -> Result<Option<u64>> {
-        match self {
-            Self::Local(s) => s.key_len(rel_key),
-            Self::Remote(s) => Ok(s.ensure_shard_validator(rel_key, cancel)?.map(|(_, l)| l)),
-        }
-    }
-
-    fn get_key_range(
-        &self,
-        rel_key: &str,
-        offset: u64,
-        len: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Vec<u8>>> {
-        match self {
-            Self::Local(s) => s.get_key_range(rel_key, offset, len, cancel),
-            Self::Remote(s) => s.get_key_range(rel_key, offset, len, cancel),
+            Self::Remote(s) => s.get_key(rel_key, max_len, &[cancel]),
         }
     }
 }
@@ -1914,6 +1097,37 @@ impl ZarrBackend {
 // ============================================================================
 
 type ChunkKey = (usize, usize, usize);
+
+/// Where the chunks of a shard are in its file.
+struct ShardIndex {
+    /// Which file that is, if it is on a server.
+    version: Option<Version>,
+    /// The first byte of each chunk, and how many.
+    chunks: Vec<Bytes>,
+}
+
+impl ShardIndex {
+    /// The place of a chunk, unless it is not stored.
+    fn place(&self, chunk: usize) -> Result<Option<Bytes>> {
+        let place = self.chunks.get(chunk);
+        let place = *place.context("shard inner chunk index out of bounds")?;
+        if place == (u64::MAX, u64::MAX) {
+            return Ok(None);
+        }
+        let (offset, bytes) = place;
+        ensure!(
+            bytes <= MAX_DECODED_CHUNK_BYTES as u64,
+            "encoded shard inner chunk ({bytes} bytes) exceeds the limit of 1 GiB"
+        );
+        let end = offset.checked_add(bytes);
+        let length = self.version.as_ref().map_or(u64::MAX, |v| v.length);
+        ensure!(
+            end.is_some_and(|end| end <= length),
+            "shard inner chunk range exceeds shard size"
+        );
+        Ok(Some(place))
+    }
+}
 
 struct ChunkLruCache {
     entries: VecDeque<(ChunkKey, Arc<Vec<u8>>)>,
@@ -1926,6 +1140,10 @@ impl ChunkLruCache {
             entries: VecDeque::new(),
             resident_bytes: 0,
         }
+    }
+
+    fn has(&self, key: ChunkKey) -> bool {
+        self.entries.iter().any(|(k, _)| *k == key)
     }
 
     fn get(&mut self, key: ChunkKey) -> Option<Arc<Vec<u8>>> {
@@ -1960,20 +1178,28 @@ impl ChunkLruCache {
     }
 }
 
+/// The indexes of the shards that were used last, or `None` for those that do not exist.
 struct ShardIndexLruCache {
-    entries: VecDeque<(ChunkKey, Arc<Vec<(u64, u64)>>)>,
+    entries: VecDeque<(ChunkKey, Arc<Option<ShardIndex>>)>,
     resident_bytes: usize,
+    limit: usize,
 }
 
 impl ShardIndexLruCache {
-    fn new() -> Self {
+    fn new(limit: usize) -> Self {
         Self {
             entries: VecDeque::new(),
             resident_bytes: 0,
+            limit,
         }
     }
 
-    fn get(&mut self, key: ChunkKey) -> Option<Arc<Vec<(u64, u64)>>> {
+    fn bytes(index: &Option<ShardIndex>) -> usize {
+        let chunks = index.as_ref().map_or(0, |index| index.chunks.len());
+        chunks.saturating_mul(16).saturating_add(256)
+    }
+
+    fn get(&mut self, key: ChunkKey) -> Option<Arc<Option<ShardIndex>>> {
         let pos = self.entries.iter().position(|(k, _)| *k == key)?;
         let entry = self.entries.remove(pos).unwrap();
         let arc = Arc::clone(&entry.1);
@@ -1981,24 +1207,20 @@ impl ShardIndexLruCache {
         Some(arc)
     }
 
-    fn insert(&mut self, key: ChunkKey, val: Arc<Vec<(u64, u64)>>) {
-        let charge = val.len().saturating_mul(16).saturating_add(128);
-        if charge > MAX_SHARD_INDEX_CACHE_BYTES {
+    fn insert(&mut self, key: ChunkKey, val: Arc<Option<ShardIndex>>) {
+        let charge = Self::bytes(&val);
+        if charge > self.limit {
             return;
         }
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             let removed = self.entries.remove(pos).unwrap();
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(removed.1.len().saturating_mul(16).saturating_add(128));
+            self.resident_bytes -= Self::bytes(&removed.1);
         }
-        while self.resident_bytes + charge > MAX_SHARD_INDEX_CACHE_BYTES {
+        while self.resident_bytes + charge > self.limit {
             let Some(evicted) = self.entries.pop_front() else {
                 break;
             };
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(evicted.1.len().saturating_mul(16).saturating_add(128));
+            self.resident_bytes -= Self::bytes(&evicted.1);
         }
         self.resident_bytes += charge;
         self.entries.push_back((key, val));
@@ -2127,15 +1349,11 @@ fn parse_json_number_or_special_float(val: &Value) -> Result<Option<f64>> {
     }
 }
 
-fn encode_fill_le_bytes(
-    scalar_type: RawScalarType,
-    fill_val: Option<f64>,
-) -> Result<(Vec<u8>, bool)> {
+fn encode_fill_le_bytes(scalar_type: RawScalarType, fill_val: Option<f64>) -> Result<Vec<u8>> {
     let Some(v) = fill_val else {
-        return Ok((vec![0u8; scalar_type.byte_width()], false));
+        return Ok(vec![0u8; scalar_type.byte_width()]);
     };
-    let is_nan = v.is_nan();
-    let bytes = match scalar_type {
+    Ok(match scalar_type {
         RawScalarType::Byte => {
             ensure!(
                 v.is_finite() && (0.0..=255.0).contains(&v),
@@ -2180,8 +1398,7 @@ fn encode_fill_le_bytes(
         }
         RawScalarType::Float32 => (v as f32).to_le_bytes().to_vec(),
         RawScalarType::Float64 => v.to_le_bytes().to_vec(),
-    };
-    Ok((bytes, is_nan))
+    })
 }
 
 fn parse_usize_vec(val: &Value, field: &str) -> Result<Vec<usize>> {
@@ -2199,26 +1416,54 @@ fn parse_usize_vec(val: &Value, field: &str) -> Result<Vec<usize>> {
     Ok(out)
 }
 
-fn extract_band_interpretation(
-    attrs: &Map<String, Value>,
-    fill_is_nan: bool,
-) -> Result<(Option<f64>, f64, f64, Option<String>)> {
-    let mut nodata: Option<f64> = None;
-    for key in ["_FillValue", "missing_value", "nodata"] {
-        if let Some(v) = attrs.get(key) {
-            if !v.is_null() {
-                let parsed = parse_json_number_or_special_float(v)?;
-                if let (Some(existing), Some(new_nd)) = (nodata, parsed) {
-                    let same = existing == new_nd || (existing.is_nan() && new_nd.is_nan());
-                    ensure!(same, "conflicting Zarr NoData / _FillValue attributes");
-                }
-                nodata = parsed.or(nodata);
+/// A NoData attribute: a number, a name such as `"NaN"`, or the Base64 text of a little-endian
+/// Float64, which is how xarray writes a floating-point `_FillValue` in Zarr v3.
+fn parse_nodata_attribute(value: &Value) -> Result<Option<f64>> {
+    // Eight bytes always give eleven characters and one `=`, so no number looks like this.
+    if let Some(text) = value.as_str().filter(|t| t.len() == 12 && t.ends_with('=')) {
+        if let Ok(bytes) = crate::geometry::decode_base64(text, &AtomicBool::new(false)) {
+            if let Ok(bytes) = <[u8; 8]>::try_from(bytes) {
+                return Ok(Some(f64::from_le_bytes(bytes)));
             }
         }
     }
-    if nodata.is_none() && fill_is_nan {
-        nodata = Some(f64::NAN);
+    parse_json_number_or_special_float(value)
+}
+
+/// The NoData value that `fill_value` stands for when no attribute names one.
+///
+/// xarray (in Zarr v2) and GDAL store a raster's NoData value only there. Zero is ambiguous, because
+/// it is also what other writers put there by default. xarray and GDAL write `null` instead, so
+/// their zero is a NoData value. Any other zero stays data.
+fn nodata_from_fill_value(
+    zarr_format: u8,
+    fill_value: Option<f64>,
+    attrs: &Map<String, Value>,
+) -> Option<f64> {
+    let null_without_nodata =
+        attrs.contains_key("_CRS") || (zarr_format == 2 && attrs.contains_key("_ARRAY_DIMENSIONS"));
+    fill_value.filter(|&value| value != 0.0 || null_without_nodata)
+}
+
+fn extract_band_interpretation(
+    attrs: &Map<String, Value>,
+    scalar_type: RawScalarType,
+    fill_nodata: Option<f64>,
+) -> Result<(Option<f64>, f64, f64, Option<String>)> {
+    let mut nodata: Option<f64> = None;
+    for key in ["_FillValue", "missing_value", "nodata"] {
+        let parsed = attrs.get(key).map(parse_nodata_attribute).transpose()?;
+        let Some(new_nd) = parsed.flatten() else {
+            continue;
+        };
+        let new_nd = nodata_as_stored(new_nd, scalar_type);
+        if let Some(existing) = nodata {
+            let same = existing == new_nd || (existing.is_nan() && new_nd.is_nan());
+            ensure!(same, "conflicting Zarr NoData / _FillValue attributes");
+        }
+        nodata = Some(new_nd);
     }
+    let nodata = nodata.or(fill_nodata.map(|value| nodata_as_stored(value, scalar_type)));
 
     let scale = match attrs.get("scale_factor") {
         Some(v) if !v.is_null() => v
@@ -2306,7 +1551,7 @@ fn parse_zarr_v2_array(
         .map(parse_json_number_or_special_float)
         .transpose()?
         .flatten();
-    let (fill_le_bytes, fill_is_nan) = encode_fill_le_bytes(scalar_type, fill_raw)?;
+    let fill_le_bytes = encode_fill_le_bytes(scalar_type, fill_raw)?;
 
     let sep_str = obj
         .get("dimension_separator")
@@ -2380,7 +1625,9 @@ fn parse_zarr_v2_array(
                 .collect::<Option<Vec<_>>>()
         });
 
-    let (nodata, scale, offset, unit) = extract_band_interpretation(&array_attrs, fill_is_nan)?;
+    let fill_nodata = nodata_from_fill_value(2, fill_raw, &array_attrs);
+    let (nodata, scale, offset, unit) =
+        extract_band_interpretation(&array_attrs, scalar_type, fill_nodata)?;
 
     Ok(ParsedZarrArray {
         zarr_format: 2,
@@ -2560,7 +1807,7 @@ fn parse_zarr_v3_array(
         .map(parse_json_number_or_special_float)
         .transpose()?
         .flatten();
-    let (fill_le_bytes, fill_is_nan) = encode_fill_le_bytes(scalar_type, fill_raw)?;
+    let fill_le_bytes = encode_fill_le_bytes(scalar_type, fill_raw)?;
 
     let cke = obj
         .get("chunk_key_encoding")
@@ -2751,7 +1998,9 @@ fn parse_zarr_v3_array(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let (nodata, scale, offset, unit) = extract_band_interpretation(&array_attrs, fill_is_nan)?;
+    let fill_nodata = nodata_from_fill_value(3, fill_raw, &array_attrs);
+    let (nodata, scale, offset, unit) =
+        extract_band_interpretation(&array_attrs, scalar_type, fill_nodata)?;
 
     Ok(ParsedZarrArray {
         zarr_format: 3,
@@ -2843,81 +2092,46 @@ fn parse_proj_transform_value(val: &Value) -> Result<Option<[f64; 6]>> {
     Ok(Some([nums[2], nums[0], nums[1], nums[5], nums[3], nums[4]]))
 }
 
-fn extract_crs_from_attrs(attrs: &Map<String, Value>) -> Result<Option<String>> {
-    if let Some(crs_obj) = attrs.get("_CRS").and_then(Value::as_object) {
-        if let Some(wkt) = crs_obj.get("wkt").and_then(Value::as_str) {
-            if !wkt.trim().is_empty() {
-                return Ok(Some(normalize_crs_label(wkt)));
-            }
+/// What some attributes say about the CRS, the usual ones first.
+fn crs_texts(attrs: &Map<String, Value>) -> Vec<String> {
+    // Notes of GDAL, of the GeoZarr conventions and of rioxarray, and names that satellite
+    // products have used before there were any.
+    const NAMES: [&str; 17] = [
+        "proj:epsg",
+        "epsg",
+        "proj:code",
+        "crs_wkt",
+        "proj:wkt2",
+        "wkt",
+        "crs",
+        "proj:projjson",
+        "spatial_ref",
+        "proj4",
+        "proj4_string",
+        "proj4string",
+        "proj4text",
+        "proj4_params",
+        "srid",
+        "epsg_code",
+        "spatial_epsg",
+    ];
+    let of_gdal = attrs.get("_CRS").into_iter().flat_map(|crs| {
+        let names = ["wkt", "url", "projjson", "epsg"];
+        names.into_iter().filter_map(|name| crs.get(name))
+    });
+    let others = NAMES.iter().filter_map(|name| attrs.get(*name));
+    let texts = of_gdal.chain(others).filter_map(|value| match value {
+        Value::String(text) => {
+            let text = text.trim();
+            let is_code = text.bytes().all(|byte| byte.is_ascii_digit());
+            let code = is_code.then(|| format!("EPSG:{text}"));
+            (!text.is_empty()).then(|| code.unwrap_or_else(|| text.to_owned()))
         }
-        if let Some(url) = crs_obj.get("url").and_then(Value::as_str) {
-            if !url.trim().is_empty() {
-                return Ok(Some(normalize_crs_label(url)));
-            }
-        }
-        if let Some(pjson) = crs_obj.get("projjson") {
-            if pjson.is_object() {
-                let s = serde_json::to_string(pjson)?;
-                return Ok(Some(normalize_crs_label(&s)));
-            } else if let Some(s) = pjson.as_str() {
-                if !s.trim().is_empty() {
-                    return Ok(Some(normalize_crs_label(s)));
-                }
-            }
-        }
-        if let Some(code) = crs_obj.get("epsg").and_then(Value::as_u64) {
-            return Ok(Some(normalize_crs_label(&format!("EPSG:{code}"))));
-        }
-    }
-
-    if let Some(epsg_val) = attrs.get("proj:epsg").or_else(|| attrs.get("epsg")) {
-        if let Some(code) = epsg_val.as_u64() {
-            return Ok(Some(normalize_crs_label(&format!("EPSG:{code}"))));
-        }
-        if let Some(s) = epsg_val.as_str() {
-            let t = s.trim();
-            if !t.is_empty() {
-                let label = if t.bytes().all(|b| b.is_ascii_digit()) {
-                    format!("EPSG:{t}")
-                } else {
-                    t.to_owned()
-                };
-                return Ok(Some(normalize_crs_label(&label)));
-            }
-        }
-    }
-
-    if let Some(code_str) = attrs.get("proj:code").and_then(Value::as_str) {
-        if !code_str.trim().is_empty() {
-            return Ok(Some(normalize_crs_label(code_str)));
-        }
-    }
-
-    for key in ["crs_wkt", "proj:wkt2", "wkt", "crs"] {
-        if let Some(s) = attrs.get(key).and_then(Value::as_str) {
-            let t = s.trim();
-            if !t.is_empty() {
-                return Ok(Some(normalize_crs_label(t)));
-            }
-        }
-    }
-
-    if let Some(pjson) = attrs.get("proj:projjson") {
-        if pjson.is_object() {
-            let s = serde_json::to_string(pjson)?;
-            return Ok(Some(normalize_crs_label(&s)));
-        }
-    }
-
-    // `spatial_ref` in `.zattrs`: string WKT/EPSG when inline (as opposed to `"grid_mapping": "spatial_ref"`).
-    if let Some(sr) = attrs.get("spatial_ref").and_then(Value::as_str) {
-        let t = sr.trim();
-        if t.contains('[') || t.contains(':') || t.starts_with('+') {
-            return Ok(Some(normalize_crs_label(t)));
-        }
-    }
-
-    Ok(None)
+        Value::Object(_) => Some(value.to_string()),
+        Value::Number(code) => Some(format!("EPSG:{code}")),
+        _ => None,
+    });
+    texts.collect()
 }
 
 fn extract_transform_from_attrs(attrs: &Map<String, Value>) -> Result<Option<[f64; 6]>> {
@@ -2940,7 +2154,7 @@ fn extract_transform_from_attrs(attrs: &Map<String, Value>) -> Result<Option<[f6
 
 fn normalize_crs_label(raw: &str) -> String {
     let trimmed = raw.trim();
-    canonical_crs(trimmed).unwrap_or_else(|| trimmed.to_owned())
+    crate::crs::code(trimmed).unwrap_or_else(|| trimmed.to_owned())
 }
 
 fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Result<String> {
@@ -2951,19 +2165,11 @@ fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Resul
                 !exp_norm.is_empty() && exp_norm.len() <= 4096,
                 "explicit source CRS exceeds budget"
             );
-            match crs_equivalent(&emb, &exp_norm) {
-                Some(true) => Ok(emb),
-                Some(false) => bail!(
-                    "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
-                ),
-                None => {
-                    ensure!(
-                        emb == exp_norm,
-                        "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
-                    );
-                    Ok(emb)
-                }
-            }
+            ensure!(
+                is_same(&emb, &exp_norm).unwrap_or(false),
+                "explicit source CRS ({exp_norm}) conflicts with embedded Zarr CRS ({emb})"
+            );
+            Ok(emb)
         }
         (Some(emb), None) => Ok(emb),
         (None, Some(exp)) => {
@@ -2974,105 +2180,164 @@ fn merge_resolved_crs(embedded: Option<String>, explicit: Option<&str>) -> Resul
             );
             Ok(exp_norm)
         }
-        (None, None) => bail!(
-            "Zarr dataset lacks embedded CRS metadata; supply an explicit source CRS via spec.crs"
-        ),
+        (None, None) => bail!(MISSING_CRS),
     }
 }
 
-/// Decode a 1D coordinate sub-array (`x`/`lon` or `y`/`lat`) into `Vec<f64>` and verify
-/// uniform finite pixel-center spacing.
-fn read_1d_coordinate_array(
+/// Sample type of a coordinate variable. xarray often writes whole-number coordinates as 64-bit
+/// integers, a type that rasters do not support.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CoordinateType {
+    Raster(RawScalarType),
+    Int64,
+    UInt64,
+}
+
+impl CoordinateType {
+    /// The raster type with the same width, which is all that decoding needs.
+    fn layout(self) -> RawScalarType {
+        match self {
+            Self::Raster(scalar_type) => scalar_type,
+            Self::Int64 | Self::UInt64 => RawScalarType::Float64,
+        }
+    }
+
+    fn read(self, bytes: &[u8]) -> f64 {
+        let word = || bytes.try_into().expect("64-bit coordinates have 8 bytes");
+        match self {
+            Self::Raster(scalar_type) => read_le_scalar_as_f64(bytes, scalar_type),
+            Self::Int64 => i64::from_le_bytes(word()) as f64,
+            Self::UInt64 => u64::from_le_bytes(word()) as f64,
+        }
+    }
+}
+
+/// A 1D coordinate variable (`x`/`lon` or `y`/`lat`), read one chunk at a time.
+struct CoordinateArray {
+    name: String,
+    len: usize,
+    chunk_len: usize,
+    value_type: CoordinateType,
+    fill: f64,
+    scale: f64,
+    offset: f64,
+    key_encoding: ChunkKeyEncoding,
+    pipeline: LeafCodecPipeline,
+}
+
+/// Array document and attributes of a coordinate variable, if the store has it.
+fn load_coordinate_metadata(
     backend: &ZarrBackend,
     consolidated_v2: Option<&Map<String, Value>>,
     consolidated_v3: Option<&Map<String, Value>>,
     zarr_format: u8,
-    coord_name: &str,
-    expected_len: usize,
+    name: &str,
     cancel: &AtomicBool,
-) -> Result<Option<Vec<f64>>> {
+) -> Result<Option<(Value, Map<String, Value>)>> {
     check_cancel(cancel)?;
-    if expected_len > 10_000_000 {
-        bail!("1D coordinate array length exceeds 10,000,000 budget");
+    let load = |key: &str| backend.get_key(key, MAX_METADATA_JSON_BYTES, cancel);
+    if zarr_format == 2 {
+        if let Some(cons) = consolidated_v2 {
+            let attrs = cons
+                .get(&format!("{name}/.zattrs"))
+                .and_then(Value::as_object);
+            return Ok(cons
+                .get(&format!("{name}/.zarray"))
+                .map(|doc| (doc.clone(), attrs.cloned().unwrap_or_default())));
+        }
+        let Some(doc) = load(&format!("{name}/.zarray"))? else {
+            return Ok(None);
+        };
+        let doc = serde_json::from_slice(&doc).context("invalid 1D coordinate .zarray JSON")?;
+        let attrs = load(&format!("{name}/.zattrs"))?
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|v| v.as_object().cloned());
+        return Ok(Some((doc, attrs.unwrap_or_default())));
     }
-
-    let (chunk_len, scalar_type, fill_val, scale, offset, key_enc, pipeline) = if zarr_format == 2 {
-        let zarray_val = if let Some(cons) = consolidated_v2 {
-            let Some(v) = cons.get(&format!("{coord_name}/.zarray")) else {
-                return Ok(None);
-            };
-            v.clone()
-        } else {
-            let Some(bytes) = backend.get_key(
-                &format!("{coord_name}/.zarray"),
-                MAX_METADATA_JSON_BYTES,
-                cancel,
-            )?
-            else {
-                return Ok(None);
-            };
-            serde_json::from_slice(&bytes).context("invalid 1D coordinate .zarray JSON")?
+    let doc: Value = if let Some(cons) = consolidated_v3 {
+        let Some(doc) = cons.get(name) else {
+            return Ok(None);
         };
-        let zattrs_map = if let Some(cons) = consolidated_v2 {
-            cons.get(&format!("{coord_name}/.zattrs"))
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default()
-        } else if let Some(bytes) = backend.get_key(
-            &format!("{coord_name}/.zattrs"),
-            MAX_METADATA_JSON_BYTES,
-            cancel,
-        )? {
-            serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default()
-        } else {
-            Map::new()
+        doc.clone()
+    } else {
+        let Some(doc) = load(&format!("{name}/zarr.json"))? else {
+            return Ok(None);
         };
+        serde_json::from_slice(&doc).context("invalid 1D coordinate zarr.json")?
+    };
+    let attrs = doc.get("attributes").and_then(Value::as_object).cloned();
+    Ok(Some((doc, attrs.unwrap_or_default())))
+}
 
-        let obj = zarray_val
+impl CoordinateArray {
+    /// Interpret the metadata, or return `None` for a variable that does not label `len` cells.
+    fn parse(
+        zarr_format: u8,
+        name: &str,
+        doc: &Value,
+        attrs: &Map<String, Value>,
+        len: usize,
+    ) -> Result<Option<Self>> {
+        let obj = doc
             .as_object()
-            .context("1D .zarray must be object")?;
-        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
-        if shape.len() != 1 || shape[0] != expected_len {
+            .context("1D coordinate metadata must be a JSON object")?;
+        if zarr_format == 3 && obj.get("node_type").and_then(Value::as_str) != Some("array") {
             return Ok(None);
         }
-        let chunks = parse_usize_vec(
-            obj.get("chunks").context("1D coord missing chunks")?,
-            "chunks",
-        )?;
+        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
+        if shape.len() != 1 || shape[0] != len || len == 0 {
+            return Ok(None);
+        }
+        let chunks = if zarr_format == 2 {
+            obj.get("chunks")
+        } else {
+            obj.get("chunk_grid")
+                .and_then(|g| g.get("configuration"))
+                .and_then(|c| c.get("chunk_shape"))
+        };
+        let chunks = parse_usize_vec(chunks.context("1D coord missing chunks")?, "chunks")?;
         ensure!(
             chunks.len() == 1 && chunks[0] > 0,
             "invalid 1D coordinate chunks"
         );
-        let (st, endian) = parse_v2_dtype(
-            obj.get("dtype")
-                .and_then(Value::as_str)
-                .context("invalid 1D coord dtype")?,
-        )?;
         let fill = obj
             .get("fill_value")
             .map(parse_json_number_or_special_float)
             .transpose()?
             .flatten()
             .unwrap_or(0.0);
-        let sep = match obj
-            .get("dimension_separator")
-            .and_then(Value::as_str)
-            .unwrap_or(".")
-        {
-            "/" => '/',
-            _ => '.',
-        };
-        let mut bcodecs = Vec::new();
-        if let Some(comp) = obj.get("compressor") {
-            if !comp.is_null() {
+
+        let (value_type, key_encoding, pipeline) = if zarr_format == 2 {
+            let dtype = obj
+                .get("dtype")
+                .and_then(Value::as_str)
+                .context("invalid 1D coord dtype")?;
+            let (value_type, endian) = match dtype {
+                "<i8" => (CoordinateType::Int64, Endian::Little),
+                ">i8" => (CoordinateType::Int64, Endian::Big),
+                "<u8" => (CoordinateType::UInt64, Endian::Little),
+                ">u8" => (CoordinateType::UInt64, Endian::Big),
+                _ => {
+                    let (scalar_type, endian) = parse_v2_dtype(dtype)?;
+                    (CoordinateType::Raster(scalar_type), endian)
+                }
+            };
+            let sep = match obj.get("dimension_separator").and_then(Value::as_str) {
+                Some("/") => '/',
+                _ => '.',
+            };
+            let filters = obj.get("filters").filter(|f| !f.is_null());
+            ensure!(
+                filters.is_none_or(|f| f.as_array().is_some_and(Vec::is_empty)),
+                "unsupported 1D coord filters"
+            );
+            let mut bytes_codecs = Vec::new();
+            if let Some(comp) = obj.get("compressor").filter(|c| !c.is_null()) {
                 let cid = comp
                     .get("id")
                     .and_then(Value::as_str)
                     .context("1D coord compressor missing id")?;
-                bcodecs.push(match cid {
+                bytes_codecs.push(match cid {
                     "blosc" => BytesCodec::Blosc,
                     "zstd" => BytesCodec::Zstd,
                     "zlib" => BytesCodec::Zlib,
@@ -3080,121 +2345,288 @@ fn read_1d_coordinate_array(
                     other => bail!("unsupported 1D coord compressor '{other}'"),
                 });
             }
-        }
-        let (_, sc, off, _) = extract_band_interpretation(&zattrs_map, false)?;
-        (
-            chunks[0],
-            st,
-            fill,
-            sc,
-            off,
-            ChunkKeyEncoding::V2 { sep },
-            LeafCodecPipeline {
+            let pipeline = LeafCodecPipeline {
                 transpose_order: None,
                 endian,
                 byte_shuffle_elem_size: None,
-                bytes_codecs: bcodecs,
-            },
-        )
-    } else {
-        let zjson = if let Some(cons) = consolidated_v3 {
-            let Some(v) = cons.get(coord_name) else {
-                return Ok(None);
+                bytes_codecs,
             };
-            v.clone()
+            (value_type, ChunkKeyEncoding::V2 { sep }, pipeline)
         } else {
-            let Some(bytes) = backend.get_key(
-                &format!("{coord_name}/zarr.json"),
-                MAX_METADATA_JSON_BYTES,
-                cancel,
-            )?
-            else {
-                return Ok(None);
+            let value_type = match obj.get("data_type").and_then(Value::as_str) {
+                Some("int64") => CoordinateType::Int64,
+                Some("uint64") => CoordinateType::UInt64,
+                Some(other) => CoordinateType::Raster(parse_v3_data_type(other)?),
+                None => bail!("1D coord missing data_type"),
             };
-            serde_json::from_slice(&bytes).context("invalid 1D coordinate zarr.json")?
+            let cke = obj.get("chunk_key_encoding");
+            let separator = cke
+                .and_then(|c| c.get("configuration"))
+                .and_then(|c| c.get("separator"))
+                .and_then(Value::as_str);
+            let key_encoding = match cke.and_then(|c| c.get("name")).and_then(Value::as_str) {
+                Some("v2") => ChunkKeyEncoding::V2 {
+                    sep: if separator == Some("/") { '/' } else { '.' },
+                },
+                _ => ChunkKeyEncoding::V3Default {
+                    sep: if separator == Some(".") { '.' } else { '/' },
+                },
+            };
+            let codecs = obj
+                .get("codecs")
+                .and_then(Value::as_array)
+                .context("1D coord missing codecs")?;
+            let pipeline = parse_v3_leaf_codecs(codecs, 1, value_type.layout())?;
+            (value_type, key_encoding, pipeline)
         };
-        let obj = zjson.as_object().context("1D zarr.json must be object")?;
-        if obj.get("node_type").and_then(Value::as_str) != Some("array") {
-            return Ok(None);
-        }
-        let shape = parse_usize_vec(obj.get("shape").context("1D coord missing shape")?, "shape")?;
-        if shape.len() != 1 || shape[0] != expected_len {
-            return Ok(None);
-        }
-        let chunks = parse_usize_vec(
-            obj.get("chunk_grid")
-                .and_then(|g| g.get("configuration"))
-                .and_then(|c| c.get("chunk_shape"))
-                .context("1D coord missing chunk_shape")?,
-            "chunk_shape",
-        )?;
-        ensure!(
-            chunks.len() == 1 && chunks[0] > 0,
-            "invalid 1D coord chunk_shape"
-        );
-        let st = parse_v3_data_type(
-            obj.get("data_type")
-                .and_then(Value::as_str)
-                .context("1D coord missing data_type")?,
-        )?;
-        let fill = obj
-            .get("fill_value")
-            .map(parse_json_number_or_special_float)
-            .transpose()?
-            .flatten()
-            .unwrap_or(0.0);
-        let cke = obj.get("chunk_key_encoding").and_then(Value::as_object);
-        let cke_name = cke
-            .and_then(|c| c.get("name"))
-            .and_then(Value::as_str)
-            .unwrap_or("default");
-        let sep_s = cke
-            .and_then(|c| c.get("configuration"))
-            .and_then(|c| c.get("separator"))
-            .and_then(Value::as_str);
-        let key_enc = if cke_name == "v2" {
-            ChunkKeyEncoding::V2 {
-                sep: if sep_s == Some("/") { '/' } else { '.' },
-            }
-        } else {
-            ChunkKeyEncoding::V3Default {
-                sep: if sep_s == Some(".") { '.' } else { '/' },
-            }
-        };
-        let codecs_arr = obj
-            .get("codecs")
-            .and_then(Value::as_array)
-            .context("1D coord missing codecs")?;
-        let pipe = parse_v3_leaf_codecs(codecs_arr, 1, st)?;
-        let attrs = obj
-            .get("attributes")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let (_, sc, off, _) = extract_band_interpretation(&attrs, false)?;
-        (chunks[0], st, fill, sc, off, key_enc, pipe)
-    };
+        let (_, scale, offset, _) = extract_band_interpretation(attrs, value_type.layout(), None)?;
+        Ok(Some(Self {
+            name: name.to_owned(),
+            len,
+            chunk_len: chunks[0],
+            value_type,
+            fill,
+            scale,
+            offset,
+            key_encoding,
+            pipeline,
+        }))
+    }
 
-    let n_chunks = expected_len.div_ceil(chunk_len);
-    let bw = scalar_type.byte_width();
-    let mut coords = Vec::with_capacity(expected_len);
-    for ci in 0..n_chunks {
+    fn read_chunk(
+        &self,
+        backend: &ZarrBackend,
+        index: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f64>> {
         check_cancel(cancel)?;
-        let ckey = join_prefix_key(coord_name, &key_enc.encode(&[ci]));
-        let take = chunk_len.min(expected_len - ci * chunk_len);
-        if let Some(enc) = backend.get_key(&ckey, MAX_DECODED_CHUNK_BYTES, cancel)? {
-            let dec = decode_leaf_chunk(&enc, &[chunk_len], scalar_type, &pipeline)?;
-            for i in 0..take {
-                let raw = read_le_scalar_as_f64(&dec[i * bw..(i + 1) * bw], scalar_type);
-                coords.push(raw * scale + offset);
+        let cells = self.chunk_len.min(self.len - index * self.chunk_len);
+        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
+        let Some(encoded) = backend.get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)? else {
+            return Ok(vec![self.fill * self.scale + self.offset; cells]);
+        };
+        let layout = self.value_type.layout();
+        let decoded = decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline)?;
+        Ok(decoded
+            .chunks_exact(layout.byte_width())
+            .take(cells)
+            .map(|bytes| self.value_type.read(bytes) * self.scale + self.offset)
+            .collect())
+    }
+
+    fn read_all(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<Vec<f64>> {
+        ensure!(
+            self.len <= 10_000_000,
+            "1D coordinate array length exceeds 10,000,000 budget"
+        );
+        let mut values = Vec::with_capacity(self.len);
+        for index in 0..self.len.div_ceil(self.chunk_len) {
+            values.extend(self.read_chunk(backend, index, cancel)?);
+        }
+        Ok(values)
+    }
+
+    /// The first and the last coordinate.
+    fn read_ends(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<(f64, f64)> {
+        let first = self.read_chunk(backend, 0, cancel)?;
+        let last_index = (self.len - 1) / self.chunk_len;
+        let end = |values: &[f64]| *values.last().expect("a coordinate chunk has values");
+        if last_index == 0 {
+            return Ok((first[0], end(&first)));
+        }
+        Ok((
+            first[0],
+            end(&self.read_chunk(backend, last_index, cancel)?),
+        ))
+    }
+}
+
+/// What the attributes of a coordinate variable say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Meaning {
+    unit: Option<Unit>,
+    /// Whether the coordinates are longitudes or latitudes between the poles of the Earth.
+    is_global: bool,
+}
+
+impl Meaning {
+    /// `data_arrays.py` does the same for those of xarray.
+    fn read(variable: &str, attrs: &Map<String, Value>) -> Self {
+        let text = |name| attrs.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (units, standard_name) = (text("units"), text("standard_name"));
+        let variable = variable.rsplit('/').next().unwrap_or(variable);
+        let variable = variable.to_ascii_lowercase();
+        let is_global = match standard_name {
+            "" => {
+                let starts = ["degrees_e", "degrees_n"];
+                let names = ["longitude", "latitude", "lon", "lat"];
+                starts.iter().any(|start| units.starts_with(start))
+                    || names.contains(&variable.as_str())
             }
-        } else {
-            for _ in 0..take {
-                coords.push(fill_val * scale + offset);
-            }
+            name => ["longitude", "latitude"].contains(&name),
+        };
+        Self {
+            unit: Unit::read(units),
+            is_global,
         }
     }
-    Ok(Some(coords))
+}
+
+/// The first and the last coordinate along a dimension, as a variable has them.
+struct Ends {
+    variable: String,
+    values: [f64; 2],
+    /// By which part of itself a coordinate can be rounded.
+    rounding: f64,
+    meaning: Meaning,
+}
+
+/// The coordinates along both dimensions of a raster, if its own group has variables for them.
+fn read_ends(
+    backend: &ZarrBackend,
+    parsed: &ParsedZarrArray,
+    cons_v2: Option<&Map<String, Value>>,
+    cons_v3: Option<&Map<String, Value>>,
+    cancel: &AtomicBool,
+) -> Result<[Option<Ends>; 2]> {
+    let mut found = [None, None];
+    let Some([.., y_dim, x_dim]) = parsed.dim_names.as_deref() else {
+        return Ok(found);
+    };
+    if parsed.array_prefix.is_empty() {
+        return Ok(found);
+    }
+    let group = parsed.array_prefix.rsplit_once('/').map_or("", |g| g.0);
+    let cells = [parsed.width, parsed.height];
+    for ((dim, cells), found) in [x_dim, y_dim].into_iter().zip(cells).zip(&mut found) {
+        let name = join_prefix_key(group, dim);
+        if validate_rel_key(&name).is_err() {
+            continue;
+        }
+        let Some((doc, attrs)) =
+            load_coordinate_metadata(backend, cons_v2, cons_v3, parsed.zarr_format, &name, cancel)?
+        else {
+            continue;
+        };
+        // A variable that is not readable here, such as text, cannot contradict the transform.
+        let array = CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells);
+        let Ok(Some(array)) = array else {
+            continue;
+        };
+        let (first, last) = array.read_ends(backend, cancel)?;
+        if first.is_finite() && last.is_finite() {
+            *found = Some(Ends {
+                variable: name,
+                values: [first, last],
+                rounding: match array.value_type {
+                    CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
+                    _ => f64::EPSILON,
+                },
+                meaning: Meaning::read(dim, &attrs),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Check a stored transform against the coordinates, and return it in the units of the CRS with
+/// the names of the variables that confirm it. `factors` has how many of these units those of the
+/// coordinates are. The transform can be in either.
+///
+/// xarray carries attributes along when it slices, flips or coarsens, so a stored `GeoTransform` can
+/// describe another raster, while coordinates always follow the data. They may name the centers of
+/// the cells or their first corners, so this only settles which cells they belong to.
+fn check_transform(
+    transform: [f64; 6],
+    size: [usize; 2],
+    ends: &[Option<Ends>; 2],
+    factors: [f64; 2],
+) -> Result<([f64; 6], Vec<String>)> {
+    // A rotated grid cannot have coordinates along its dimensions.
+    let north_up = transform[2] == 0.0 && transform[4] == 0.0;
+    if !north_up || transform[1] * transform[5] == 0.0 {
+        return Ok((transform, Vec::new()));
+    }
+    /// The coordinate that names one cell, and where it lies in that cell according to the
+    /// transform: 0 for the first corner, 0.5 for the center.
+    struct Label<'a> {
+        variable: &'a str,
+        cell: String,
+        coordinate: f64,
+        center: f64,
+        position: f64,
+        tolerance: f64,
+    }
+    let axes = [
+        ("column", transform[0], transform[1]),
+        ("row", transform[3], transform[5]),
+    ];
+    let labels = |factors: [f64; 2]| {
+        let mut labels = Vec::new();
+        for (at, (axis, origin, step)) in axes.into_iter().enumerate() {
+            let Some(ends) = &ends[at] else { continue };
+            for (index, coordinate) in [0, size[at] - 1].into_iter().zip(ends.values) {
+                let coordinate = coordinate * factors[at];
+                let rounded = coordinate.abs().max(origin.abs()) * ends.rounding;
+                labels.push(Label {
+                    variable: &ends.variable,
+                    cell: format!("{axis} {index}"),
+                    coordinate,
+                    center: origin + (index as f64 + 0.5) * step,
+                    position: (coordinate - origin) / step - index as f64,
+                    tolerance: 0.1 + (rounded / step).abs(),
+                });
+            }
+        }
+        labels
+    };
+    let fits = |labels: &[Label]| {
+        [0.5, 0.0].iter().any(|position| {
+            let is_there = |label: &Label| (label.position - position).abs() <= label.tolerance;
+            labels.iter().all(is_there)
+        })
+    };
+    // Cells that are simply numbered have no location to compare.
+    let is_numbered = |(at, ends): (usize, &Option<Ends>)| {
+        let numbers = [0., (size[at] - 1) as f64];
+        ends.as_ref().is_none_or(|ends| ends.values == numbers)
+    };
+    if ends.iter().enumerate().all(is_numbered) {
+        return Ok((transform, Vec::new()));
+    }
+    let names = || {
+        ends.iter()
+            .flatten()
+            .map(|ends| ends.variable.clone())
+            .collect()
+    };
+    let own = labels(factors);
+    if fits(&own) {
+        return Ok((transform, names()));
+    }
+    if fits(&labels([1.; 2])) {
+        return Ok((scaled(transform, factors), names()));
+    }
+    let distance = |label: &&Label| (label.position - 0.5).abs();
+    let worst = own
+        .iter()
+        .max_by(|a, b| distance(a).total_cmp(&distance(b)));
+    let worst = worst.expect("without labels all cells count as numbered");
+    bail!(
+        "Zarr transform does not match the coordinates: it puts the center of {} at {}, but '{}' \
+         says {}. The transform probably describes another raster, as it does after slicing with \
+         xarray. Write it again (rioxarray: `ds.rio.write_transform()`) or remove it to use the \
+         coordinates",
+        worst.cell,
+        worst.center,
+        worst.variable,
+        worst.coordinate
+    )
+}
+
+/// The transform of a grid without rotation in other units.
+fn scaled([x, dx, a, y, b, dy]: [f64; 6], [fx, fy]: [f64; 2]) -> [f64; 6] {
+    [x * fx, dx * fx, a, y * fy, b, dy * fy]
 }
 
 fn affine_from_1d_centers(xs: &[f64], ys: &[f64]) -> Result<[f64; 6]> {
@@ -3292,7 +2724,9 @@ pub struct ZarrSource {
     tiles_x: usize,
     tiles_y: usize,
     scalar_type: RawScalarType,
-    fill_chunk_template: Arc<Vec<u8>>,
+    /// A chunk without data, for all chunks that are not stored.
+    fill_chunk: OnceLock<Arc<Vec<u8>>>,
+    fill_value: Vec<u8>,
     nodata: Option<f64>,
     scale: f64,
     offset: f64,
@@ -3307,6 +2741,12 @@ pub struct ZarrSource {
     verified_bytes: u64,
     verification_ms: f64,
     chunk_cache: Mutex<ChunkLruCache>,
+    /// Most bytes for this cache, or 0 if it was joined with others.
+    chunk_cache_cap: usize,
+    /// If it was joined with others, most bytes for its indexes of shards, and what it counts for
+    /// the chunks that they keep together.
+    kept_with_others: Option<[usize; 2]>,
+    shared_chunks: SharedChunks,
     shard_index_cache: Mutex<ShardIndexLruCache>,
 }
 
@@ -3327,22 +2767,17 @@ impl ZarrSource {
 
     /// Open a local directory or remote `http(s)://` Zarr v2 / Zarr v3 dataset under default north-up rules.
     pub fn open(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Self> {
-        Self::open_with_options(spec, false, 64, cancel)
+        Self::open_with_options(spec, false, cancel)
     }
 
     /// Open a local directory or remote `http(s)://` Zarr v2 / Zarr v3 dataset with explicit
-    /// `allow_rotated` planar grid admission and `max_bands` slice limit (`1..=64`).
+    /// `allow_rotated` planar grid admission.
     pub fn open_with_options(
         spec: &SourceSpec,
         allow_rotated: bool,
-        max_bands: usize,
         cancel: &AtomicBool,
     ) -> Result<Self> {
         check_cancel(cancel)?;
-        ensure!(
-            (1..=64).contains(&max_bands),
-            "Zarr max_bands must be in 1..=64"
-        );
         ensure!(
             !spec.location.is_empty()
                 && spec.location.len() <= 16_384
@@ -3359,13 +2794,8 @@ impl ZarrSource {
         );
         if let Some(ids) = &spec.bands {
             ensure!(
-                !ids.is_empty()
-                    && ids.len() <= max_bands
-                    && ids
-                        .iter()
-                        .enumerate()
-                        .all(|(i, band)| !ids[..i].contains(band)),
-                "source band mapping must contain 1..{max_bands} distinct indices"
+                (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
+                "a selection of bands needs 1 to {MAX_BANDS} different ones"
             );
         }
         if let Some(crs) = &spec.crs {
@@ -3379,11 +2809,10 @@ impl ZarrSource {
         }
 
         let started = Instant::now();
-        let is_remote =
-            spec.location.starts_with("https://") || spec.location.starts_with("http://");
+        let is_remote = is_url(&spec.location);
 
         let (mut backend, mut root_meta_bytes) = if is_remote {
-            let remote = RemoteZarrStore::open_unpinned(&spec.location, &spec.http)?;
+            let remote = RemoteZarrStore::new(&spec.location, &spec.http)?;
             (ZarrBackend::Remote(remote), Vec::new())
         } else {
             ensure!(
@@ -3394,16 +2823,14 @@ impl ZarrSource {
                 fs::canonicalize(&spec.location).context("local Zarr path is unavailable")?;
             let meta = fs::metadata(&root_dir).context("cannot stat local Zarr path")?;
             ensure!(meta.is_dir(), "local Zarr source must be a directory");
-            let store = LocalZarrStore {
-                root_dir,
-                array_prefix: String::new(),
-                signature: String::new(),
-            };
-            (ZarrBackend::Local(store), Vec::new())
+            (
+                ZarrBackend::Local(LocalZarrStore::new(root_dir)),
+                Vec::new(),
+            )
         };
 
         // Discover Zarr v2 / v3 metadata with minimum I/O (1 GET for consolidated `.zmetadata` or `zarr.json`).
-        let (parsed, consolidated_v2, consolidated_v3, pinned_key, pinned_etag) =
+        let (parsed, consolidated_v2, consolidated_v3, pinned_key, version) =
             discover_and_parse_zarr_metadata(
                 &backend,
                 spec.variable.as_deref(),
@@ -3419,15 +2846,13 @@ impl ZarrSource {
                     spec.identity.is_none(),
                     "single-file SHA-256 ContentIdentity manifest is unsupported for multi-file local Zarr directories"
                 );
-                store.array_prefix = parsed.array_prefix.clone();
-                let sig = fingerprint_zarr_directory(&store.root_dir, &store.array_prefix)?;
-                store.signature = sig.clone();
-                sig
+                store.pin(&parsed.array_prefix, MAX_STAMPED_FILES, cancel)?
             }
             ZarrBackend::Remote(remote) => {
-                let etag = pinned_etag.ok_or_else(|| {
-                    anyhow!("remote Zarr metadata key '{pinned_key}' requires a strong ETag")
-                })?;
+                let version = version
+                    .context("a remote Zarr array has a version")?
+                    .with_context(|| format!("cannot use `{pinned_key}`"))?;
+                let etag = &version.etag;
                 let meta_len = root_meta_bytes.len() as u64;
                 if let Some(id) = &spec.identity {
                     ensure!(
@@ -3437,7 +2862,7 @@ impl ZarrSource {
                     );
                     if let Some(exp_etag) = &id.etag {
                         ensure!(
-                            &etag == exp_etag,
+                            etag == exp_etag,
                             "remote Zarr ETag ({etag}) does not match manifest ({exp_etag})"
                         );
                     }
@@ -3454,29 +2879,20 @@ impl ZarrSource {
                         verified_bytes = meta_len;
                     }
                 }
-                remote.root_meta_key = pinned_key;
-                remote.root_etag = etag.clone();
-                remote.root_byte_length = meta_len;
-                let id = format!(
-                    "remote-zarr-etag:{}:{}",
-                    sha256_hex(etag.as_bytes()),
-                    meta_len
-                );
-                remote.source_id = id.clone();
-                id
+                remote.pin(pinned_key, version)
             }
         };
 
         // Resolve CRS and affine geotransform (from array attrs, grid_mapping `spatial_ref` node,
         // root group attrs, or 1D uniform coordinate arrays `x`/`lon` and `y`/`lat`).
-        let (transform, embedded_crs, coord_receipt) = resolve_georeferencing(
+        let (transform, crs, coord_receipt) = resolve_georeferencing(
             &backend,
             &parsed,
             consolidated_v2.as_ref(),
             consolidated_v3.as_ref(),
+            spec.crs.as_deref(),
             cancel,
         )?;
-        let crs = merge_resolved_crs(embedded_crs, spec.crs.as_deref())?;
 
         let grid = Grid {
             width: parsed.width,
@@ -3485,28 +2901,19 @@ impl ZarrSource {
             crs,
         };
         grid.validate_with_rotation(allow_rotated)?;
-        if let Some(parsed_crs) = crate::proj_native::parse_crs(&grid.crs) {
-            if parsed_crs.is_geographic() {
-                ensure!(
-                    grid.crs == "EPSG:4326",
-                    "only EPSG:4326 is supported for geographic raster coordinates"
-                );
-            }
-        }
 
         // Resolve band mapping.
         ensure!(
-            spec.bands.is_some() || parsed.source_bands <= max_bands,
-            "select 1..{max_bands} native bands explicitly for this Zarr source"
+            spec.bands.is_some() || parsed.source_bands <= MAX_BANDS,
+            "the Zarr array has {} bands; select up to {MAX_BANDS} of them",
+            parsed.source_bands
         );
         let mapping: Vec<usize> = spec
             .bands
             .clone()
             .unwrap_or_else(|| (0..parsed.source_bands).collect());
         ensure!(
-            !mapping.is_empty()
-                && mapping.len() <= max_bands
-                && mapping.iter().all(|&b| b < parsed.source_bands),
+            !mapping.is_empty() && mapping.iter().all(|&b| b < parsed.source_bands),
             "Zarr source band index out of range"
         );
 
@@ -3581,8 +2988,6 @@ impl ZarrSource {
             remote.source_id = source_id.clone();
         }
 
-        // Pre-build a shared immutable fill_value leaf chunk template so sparse missing chunks
-        // require zero per-miss heap allocations.
         let chunk_cells = parsed
             .chunk_b
             .checked_mul(parsed.chunk_h)
@@ -3593,12 +2998,8 @@ impl ZarrSource {
             .context("Zarr chunk byte size overflow")?;
         ensure!(
             chunk_bytes <= MAX_DECODED_CHUNK_BYTES,
-            "Zarr decoded chunk ({chunk_bytes} bytes) exceeds 64 MiB budget"
+            "Zarr decoded chunk ({chunk_bytes} bytes) exceeds the limit of 1 GiB"
         );
-        let mut fill_template = Vec::with_capacity(chunk_bytes);
-        for _ in 0..chunk_cells {
-            fill_template.extend_from_slice(&parsed.fill_le_bytes);
-        }
 
         let tiles_x = parsed.width.div_ceil(parsed.chunk_w);
         let tiles_y = parsed.height.div_ceil(parsed.chunk_h);
@@ -3616,6 +3017,10 @@ impl ZarrSource {
             source_overview: None,
         };
 
+        let shard_index_bytes = match &backend {
+            ZarrBackend::Local(_) => MAX_SHARD_INDEX_CACHE_BYTES / 2,
+            ZarrBackend::Remote(_) => MAX_SHARD_INDEX_CACHE_BYTES,
+        };
         let result = Self {
             backend,
             zarr_format: parsed.zarr_format,
@@ -3629,7 +3034,8 @@ impl ZarrSource {
             tiles_x,
             tiles_y,
             scalar_type: parsed.scalar_type,
-            fill_chunk_template: Arc::new(fill_template),
+            fill_chunk: OnceLock::new(),
+            fill_value: parsed.fill_le_bytes,
             nodata: parsed.nodata,
             scale: parsed.scale,
             offset: parsed.offset,
@@ -3644,7 +3050,10 @@ impl ZarrSource {
             verified_bytes,
             verification_ms,
             chunk_cache: Mutex::new(ChunkLruCache::new()),
-            shard_index_cache: Mutex::new(ShardIndexLruCache::new()),
+            chunk_cache_cap: MAX_DECODED_CACHE_BYTES,
+            kept_with_others: None,
+            shared_chunks: SharedChunks::default(),
+            shard_index_cache: Mutex::new(ShardIndexLruCache::new(shard_index_bytes)),
         };
 
         if matches!(result.backend, ZarrBackend::Local(_)) {
@@ -3668,32 +3077,126 @@ impl ZarrSource {
 
     fn remote_transport_bound(&self) -> usize {
         match &self.backend {
-            ZarrBackend::Remote(r) => (r.limits.max_range_bytes as usize).saturating_add(65_536),
+            ZarrBackend::Remote(r) => {
+                (r.server.limits.max_range_bytes as usize).saturating_add(65_536)
+            }
             ZarrBackend::Local(_) => 0,
         }
     }
 
     #[inline]
     fn make_view<'a>(&self, chunk_buf: &'a [u8], phys_band: usize) -> TypedBandView<'a> {
+        self.view_rows(chunk_buf, phys_band, 0..self.tile_h)
+    }
+
+    fn view_rows<'a>(
+        &self,
+        chunk_buf: &'a [u8],
+        phys_band: usize,
+        rows: Range<usize>,
+    ) -> TypedBandView<'a> {
         let bw = self.scalar_type.byte_width();
         let band_in_chunk = if self.is_3d {
             phys_band % self.chunk_b
         } else {
             0
         };
-        let plane_bytes = self.tile_h * self.tile_w * bw;
-        let start = band_in_chunk * plane_bytes;
+        let row_bytes = self.tile_w * bw;
+        let start = (band_in_chunk * self.tile_h + rows.start) * row_bytes;
         TypedBandView {
-            samples_le: &chunk_buf[start..start + plane_bytes],
+            samples_le: &chunk_buf[start..start + rows.len() * row_bytes],
             mask: None,
             width: self.tile_w,
-            height: self.tile_h,
+            height: rows.len(),
             scalar_type: self.scalar_type,
             pixel_stride_bytes: bw,
             band_offset_bytes: 0,
             nodata: self.nodata,
             scale: self.scale,
             offset: self.offset,
+        }
+    }
+
+    /// Rows of the tiles that a scan uses. Large chunks are used in parts.
+    fn scan_rows(&self) -> usize {
+        if self.decoded_chunk_bytes() <= LARGE_CHUNK_BYTES {
+            return self.tile_h;
+        }
+        part_rows(self.tile_w, self.tile_h, false)
+    }
+
+    /// Pass some rows of the chunks at one place to `visitor`.
+    fn visit_rows(
+        &self,
+        [tile_x, tile_y]: [usize; 2],
+        rows: Range<usize>,
+        bands: &[usize],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        check_cancel(cancel)?;
+        ensure!(
+            tile_x < self.tiles_x && tile_y < self.tiles_y,
+            "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
+        );
+        let started = Instant::now();
+        let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
+        let mut io_calls = 0usize;
+        let mut reused = 0usize;
+        let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
+
+        for &bi in bands {
+            ensure!(bi < self.mapping.len(), "band index out of range");
+            let phys_band = self.mapping[bi];
+            let bchunk = if self.is_3d {
+                phys_band / self.chunk_b
+            } else {
+                0
+            };
+            let (arc, hit, calls) =
+                self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
+            io_calls += calls;
+            if hit {
+                reused += 1;
+            }
+            arcs.push(arc);
+        }
+        let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let views: Vec<TypedBandView<'_>> = bands
+            .iter()
+            .zip(&arcs)
+            .map(|(&bi, arc)| self.view_rows(arc, self.mapping[bi], rows.clone()))
+            .collect();
+        visitor(&views)?;
+        Ok(Some(ReadMetrics {
+            read_decode_ms: decode_ms,
+            normalization_ms: 0.0,
+            raster_io_calls: io_calls,
+            decoder_cache_flushes: 0,
+            decoder_cache_reused_chunks: reused,
+        }))
+    }
+
+    /// Key of the file that holds a leaf chunk: its own, or the shard it is part of.
+    fn chunk_file_key(&self, (band, ty, tx): ChunkKey) -> String {
+        let mut coords = if self.is_3d {
+            vec![band, ty, tx]
+        } else {
+            vec![ty, tx]
+        };
+        if let Some(sharding) = &self.sharding {
+            for (coord, chunks) in coords.iter_mut().zip(&sharding.chunks_per_shard) {
+                *coord /= chunks;
+            }
+        }
+        join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&coords))
+    }
+
+    fn ensure_chunk_unchanged(&self, key: ChunkKey) -> Result<()> {
+        match &self.backend {
+            ZarrBackend::Local(store) => store.ensure_chunk_unchanged(&self.chunk_file_key(key)),
+            ZarrBackend::Remote(_) => Ok(()),
         }
     }
 
@@ -3706,42 +3209,33 @@ impl ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<(Arc<Vec<u8>>, bool, usize)> {
         check_cancel(cancel)?;
-        let effective_limit = cache_limit.min(MAX_DECODED_CACHE_BYTES);
+        let effective_limit = cache_limit.min(self.chunk_cache_cap);
         let key = (band_chunk_idx, ty, tx);
+        let bytes = self.decoded_chunk_bytes();
+        if self.shared_chunks.are_shared(bytes) {
+            let mut calls = 0;
+            let (chunk, decoded) = self.shared_chunks.get(key.into(), bytes, cancel, || {
+                let (chunk, io_calls) = self.decode_chunk(key, cancel)?;
+                calls = io_calls;
+                Ok(chunk.unwrap_or_else(|| self.empty_chunk()))
+            })?;
+            self.ensure_chunk_unchanged(key)?;
+            return Ok((chunk, !decoded, calls));
+        }
         if effective_limit > 0 {
-            if let Some(hit) = self.chunk_cache.lock().unwrap().get(key) {
+            let hit = self.chunk_cache.lock().unwrap().get(key);
+            if let Some(hit) = hit {
+                self.ensure_chunk_unchanged(key)?;
                 return Ok((hit, true, 0));
             }
         }
 
-        let (decoded, io_calls) = if let Some(sharding) = &self.sharding {
-            self.decode_sharded_inner_chunk(sharding, band_chunk_idx, ty, tx, cancel)?
-        } else {
-            let coords = if self.is_3d {
-                vec![band_chunk_idx, ty, tx]
-            } else {
-                vec![ty, tx]
-            };
-            let rel_key = join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&coords));
-            match self
-                .backend
-                .get_key(&rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
-            {
-                Some(encoded) => {
-                    let shape = if self.is_3d {
-                        vec![self.chunk_b, self.tile_h, self.tile_w]
-                    } else {
-                        vec![self.tile_h, self.tile_w]
-                    };
-                    let buf =
-                        decode_leaf_chunk(&encoded, &shape, self.scalar_type, &self.leaf_pipeline)?;
-                    (Arc::new(buf), 1)
-                }
-                None => (Arc::clone(&self.fill_chunk_template), 0),
-            }
+        let (decoded, io_calls) = self.decode_chunk(key, cancel)?;
+        self.ensure_chunk_unchanged(key)?;
+        let Some(decoded) = decoded else {
+            return Ok((self.empty_chunk(), false, io_calls));
         };
-
-        if effective_limit > 0 && !Arc::ptr_eq(&decoded, &self.fill_chunk_template) {
+        if effective_limit > 0 {
             self.chunk_cache
                 .lock()
                 .unwrap()
@@ -3750,179 +3244,373 @@ impl ZarrSource {
         Ok((decoded, false, io_calls))
     }
 
-    fn decode_sharded_inner_chunk(
+    fn empty_chunk(&self) -> Arc<Vec<u8>> {
+        let bytes = self.decoded_chunk_bytes();
+        let make = || Arc::new(self.fill_value.repeat(bytes / self.fill_value.len()));
+        if bytes > LARGE_CHUNK_BYTES {
+            return make();
+        }
+        Arc::clone(self.fill_chunk.get_or_init(make))
+    }
+
+    /// The files of the array, if they are on a server and [`download`](WindowSource::download) can
+    /// get chunks from them.
+    fn store_for_downloads(&self) -> Option<&RemoteZarrStore> {
+        let sharding = self.sharding.as_ref();
+        let has_packed_shards = sharding.is_some_and(|s| !s.outer_bytes_codecs.is_empty());
+        match &self.backend {
+            ZarrBackend::Remote(store) if !has_packed_shards => Some(store),
+            _ => None,
+        }
+    }
+
+    /// The chunks that a part needs, without those that are decoded at the moment.
+    fn chunks_to_download(&self, part: Wanted<'_>) -> BTreeSet<ChunkKey> {
+        let mut chunks = self.chunks_in(part.window, part.bands);
+        let decoded = self.chunk_cache.lock().unwrap();
+        chunks.retain(|&chunk| !decoded.has(chunk) && !self.shared_chunks.has(chunk.into()));
+        chunks
+    }
+
+    /// The chunks that a window needs, each once.
+    fn chunks_in(&self, [x, y, width, height]: [usize; 4], bands: &[usize]) -> BTreeSet<ChunkKey> {
+        if width == 0 || height == 0 {
+            return BTreeSet::new();
+        }
+        let bands = bands.iter().map(|&band| self.mapping[band] / self.chunk_b);
+        let bands: BTreeSet<usize> = bands
+            .map(|band| if self.is_3d { band } else { 0 })
+            .collect();
+        let rows = y / self.tile_h..=(y + height - 1) / self.tile_h;
+        let columns = x / self.tile_w..=(x + width - 1) / self.tile_w;
+        bands
+            .iter()
+            .flat_map(|&band| rows.clone().map(move |row| (band, row)))
+            .flat_map(|(band, row)| columns.clone().map(move |column| (band, row, column)))
+            .collect()
+    }
+
+    /// The shard that holds a chunk, and the position of the chunk in it.
+    fn shard_of(&self, sharding: &ShardingPlan, (band, ty, tx): ChunkKey) -> (ChunkKey, usize) {
+        let [bands, rows, columns] = match sharding.chunks_per_shard[..] {
+            [bands, rows, columns] => [bands, rows, columns],
+            [rows, columns] => [1, rows, columns],
+            _ => unreachable!("arrays have two or three dimensions"),
+        };
+        let place = (band % bands * rows + ty % rows) * columns + tx % columns;
+        ((band / bands, ty / rows, tx / columns), place)
+    }
+
+    /// The name of the file with a shard.
+    fn shard_file(&self, (band, row, column): ChunkKey) -> String {
+        let all = [band, row, column];
+        let coords = &all[usize::from(!self.is_3d)..];
+        join_prefix_key(&self.array_prefix, &self.key_encoding.encode(coords))
+    }
+
+    fn decode_stored(&self, encoded: &[u8]) -> Result<Option<Arc<Vec<u8>>>> {
+        let shape = [self.chunk_b, self.tile_h, self.tile_w];
+        let (shape, pipeline) = match &self.sharding {
+            Some(sharding) => (&sharding.inner_chunk_shape[..], &sharding.inner_pipeline),
+            None => (&shape[usize::from(!self.is_3d)..], &self.leaf_pipeline),
+        };
+        let chunk = decode_leaf_chunk(encoded, shape, self.scalar_type, pipeline)?;
+        Ok(Some(Arc::new(chunk)))
+    }
+
+    /// Read and decode a chunk, which is `None` if it is not stored. Also returns the number of
+    /// reads.
+    fn decode_chunk(
         &self,
-        sharding: &ShardingPlan,
-        band_chunk_idx: usize,
-        ty: usize,
-        tx: usize,
+        key: ChunkKey,
         cancel: &AtomicBool,
-    ) -> Result<(Arc<Vec<u8>>, usize)> {
-        let (shard_key_tuple, shard_coords, inner_linear_idx) = if self.is_3d {
-            let cps_b = sharding.chunks_per_shard[0];
-            let cps_y = sharding.chunks_per_shard[1];
-            let cps_x = sharding.chunks_per_shard[2];
-            let sb = band_chunk_idx / cps_b;
-            let sy = ty / cps_y;
-            let sx = tx / cps_x;
-            let ib = band_chunk_idx % cps_b;
-            let iy = ty % cps_y;
-            let ix = tx % cps_x;
-            let lin = (ib * cps_y + iy) * cps_x + ix;
-            ((sb, sy, sx), vec![sb, sy, sx], lin)
-        } else {
-            let cps_y = sharding.chunks_per_shard[0];
-            let cps_x = sharding.chunks_per_shard[1];
-            let sy = ty / cps_y;
-            let sx = tx / cps_x;
-            let iy = ty % cps_y;
-            let ix = tx % cps_x;
-            let lin = iy * cps_x + ix;
-            ((0, sy, sx), vec![sy, sx], lin)
-        };
-
-        let shard_rel_key =
-            join_prefix_key(&self.array_prefix, &self.key_encoding.encode(&shard_coords));
-
-        let inner_shape = &sharding.inner_chunk_shape;
-
-        // If the entire shard is wrapped in an outer bytes->bytes codec (rare), decode the outer
-        // shard once and slice the inner chunk directly.
-        if !sharding.outer_bytes_codecs.is_empty() {
-            let Some(outer_enc) =
-                self.backend
-                    .get_key(&shard_rel_key, MAX_DECODED_CHUNK_BYTES, cancel)?
-            else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
-            };
-            let mut shard_bytes = outer_enc;
-            for &bc in sharding.outer_bytes_codecs.iter().rev() {
-                shard_bytes = match bc {
-                    BytesCodec::Crc32c => verify_and_strip_crc32c(&shard_bytes)?.to_vec(),
-                    BytesCodec::Zstd => decompress_bounded_reader(
-                        ruzstd::decoding::StreamingDecoder::new(shard_bytes.as_slice())
-                            .map_err(|e| anyhow!("shard outer zstd invalid: {e}"))?,
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Gzip => decompress_bounded_reader(
-                        GzDecoder::new(shard_bytes.as_slice()),
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Zlib => decompress_bounded_reader(
-                        ZlibDecoder::new(shard_bytes.as_slice()),
-                        shard_bytes.len() * 2,
-                    )?,
-                    BytesCodec::Blosc => {
-                        ensure!(shard_bytes.len() >= 16, "truncated outer Blosc shard");
-                        let nb = u32::from_le_bytes([
-                            shard_bytes[4],
-                            shard_bytes[5],
-                            shard_bytes[6],
-                            shard_bytes[7],
-                        ]) as usize;
-                        ensure!(nb <= MAX_DECODED_CHUNK_BYTES, "outer Blosc shard too large");
-                        let mut out = vec![0u8; nb];
-                        blosc_decompress(&shard_bytes, &mut out)?;
-                        out
-                    }
+    ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
+        let outer = self.sharding.as_ref().map(|s| &s.outer_bytes_codecs[..]);
+        if let Some([_, ..]) = outer {
+            return self.decode_chunk_of_packed_shard(key, cancel);
+        }
+        let store = match &self.backend {
+            ZarrBackend::Local(store) => store,
+            ZarrBackend::Remote(store) => {
+                let mut reads = 0;
+                let mut found = store.chunks.find(&key);
+                if found.is_none() {
+                    let _held;
+                    (_held, reads) = self.download_chunks(store, vec![key], cancel)?;
+                    found = store.chunks.find(&key);
+                }
+                let (answer, place) = found.context("a chunk of the array got lost")?;
+                let Some(bytes) = &*answer else {
+                    return Ok((None, reads));
                 };
+                let encoded = &bytes[place.start..place.end.min(bytes.len())];
+                return Ok((self.decode_stored(encoded)?, reads));
             }
-            ensure!(
-                shard_bytes.len() >= sharding.index_encoded_bytes,
-                "Zarr v3 shard shorter than index table"
-            );
-            let idx_slice = if sharding.index_at_start {
-                &shard_bytes[..sharding.index_encoded_bytes]
-            } else {
-                &shard_bytes[shard_bytes.len() - sharding.index_encoded_bytes..]
-            };
-            let table = parse_shard_index_table(sharding, idx_slice)?;
-            let (off, nbytes) = table[inner_linear_idx];
-            if off == u64::MAX && nbytes == u64::MAX {
-                return Ok((Arc::clone(&self.fill_chunk_template), 1));
-            }
-            let end = off
-                .checked_add(nbytes)
-                .context("shard inner chunk range overflow")?;
-            ensure!(
-                end <= shard_bytes.len() as u64,
-                "shard inner chunk range exceeds shard size"
-            );
-            let inner_enc = &shard_bytes[off as usize..end as usize];
-            let decoded = decode_leaf_chunk(
-                inner_enc,
-                inner_shape,
-                self.scalar_type,
-                &sharding.inner_pipeline,
-            )?;
-            return Ok((Arc::new(decoded), 1));
-        }
-
-        // Fast random-access shard path: cache the compact `(offset, nbytes)` table and fetch
-        // ONLY the requested inner chunk's exact byte range!
-        let mut io_calls = 0usize;
-        let index_table = if let Some(cached) =
-            self.shard_index_cache.lock().unwrap().get(shard_key_tuple)
-        {
-            cached
-        } else {
-            let Some(shard_len) = self.backend.key_len(&shard_rel_key, cancel)? else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
-            };
-            ensure!(
-                shard_len >= sharding.index_encoded_bytes as u64,
-                "Zarr v3 shard {shard_rel_key} ({shard_len} bytes) shorter than index ({} bytes)",
-                sharding.index_encoded_bytes
-            );
-            let idx_offset = if sharding.index_at_start {
-                0
-            } else {
-                shard_len - (sharding.index_encoded_bytes as u64)
-            };
-            let Some(idx_bytes) = self.backend.get_key_range(
-                &shard_rel_key,
-                idx_offset,
-                sharding.index_encoded_bytes,
-                cancel,
-            )?
-            else {
-                return Ok((Arc::clone(&self.fill_chunk_template), 0));
-            };
-            io_calls += 1;
-            let parsed_table = Arc::new(parse_shard_index_table(sharding, &idx_bytes)?);
-            self.shard_index_cache
-                .lock()
-                .unwrap()
-                .insert(shard_key_tuple, Arc::clone(&parsed_table));
-            parsed_table
         };
+        let Some(sharding) = &self.sharding else {
+            let file = self.chunk_file_key(key);
+            let encoded = store.get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?;
+            return match encoded {
+                Some(encoded) => Ok((self.decode_stored(&encoded)?, 1)),
+                None => Ok((None, 0)),
+            };
+        };
+        let (shard, place) = self.shard_of(sharding, key);
+        let file = self.shard_file(shard);
+        let (index, reads) = self.local_shard_index(store, sharding, shard, &file, cancel)?;
+        let Some(index) = &*index else {
+            return Ok((None, reads));
+        };
+        let Some((offset, bytes)) = index.place(place)? else {
+            return Ok((None, reads));
+        };
+        let encoded = store.get_key_range(&file, offset, bytes as usize, cancel)?;
+        let encoded = encoded
+            .with_context(|| format!("Zarr v3 shard {file} disappeared during inner chunk read"))?;
+        Ok((self.decode_stored(&encoded)?, reads + 1))
+    }
 
-        let (offset, nbytes) = *index_table
-            .get(inner_linear_idx)
-            .context("shard inner chunk index out of bounds")?;
-        if offset == u64::MAX && nbytes == u64::MAX {
-            return Ok((Arc::clone(&self.fill_chunk_template), io_calls));
+    /// Where the chunks of a local shard are, and the number of reads.
+    fn local_shard_index(
+        &self,
+        store: &LocalZarrStore,
+        sharding: &ShardingPlan,
+        shard: ChunkKey,
+        file: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(Arc<Option<ShardIndex>>, usize)> {
+        let known = self.shard_index_cache.lock().unwrap().get(shard);
+        if let Some(index) = known {
+            return Ok((index, 0));
         }
-        let nbytes_usize =
-            usize::try_from(nbytes).context("shard inner chunk byte count overflow")?;
+        let bytes = sharding.index_encoded_bytes;
+        let Some(length) = store.key_len(file)? else {
+            return Ok((Arc::new(None), 0));
+        };
         ensure!(
-            nbytes_usize <= MAX_DECODED_CHUNK_BYTES,
-            "encoded shard inner chunk ({nbytes_usize} bytes) exceeds 64 MiB budget"
+            length >= bytes as u64,
+            "Zarr v3 shard {file} ({length} bytes) shorter than index ({bytes} bytes)"
         );
-        let Some(inner_enc) =
-            self.backend
-                .get_key_range(&shard_rel_key, offset, nbytes_usize, cancel)?
-        else {
-            bail!("Zarr v3 shard {shard_rel_key} disappeared during inner chunk read");
+        let first = if sharding.index_at_start {
+            0
+        } else {
+            length - bytes as u64
         };
-        io_calls += 1;
-        let decoded = decode_leaf_chunk(
-            &inner_enc,
-            inner_shape,
-            self.scalar_type,
-            &sharding.inner_pipeline,
+        let Some(encoded) = store.get_key_range(file, first, bytes, cancel)? else {
+            return Ok((Arc::new(None), 0));
+        };
+        let index = Arc::new(Some(ShardIndex {
+            version: None,
+            chunks: parse_shard_index_table(sharding, &encoded)?,
+        }));
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        cache.insert(shard, Arc::clone(&index));
+        Ok((index, 1))
+    }
+
+    /// Where the chunks of some shards on a server are, and the number of requests.
+    fn remote_shard_indexes(
+        &self,
+        store: &RemoteZarrStore,
+        sharding: &ShardingPlan,
+        shards: impl IntoIterator<Item = ChunkKey>,
+        cancel: &AtomicBool,
+    ) -> Result<(HashMap<ChunkKey, Arc<Option<ShardIndex>>>, usize)> {
+        let (mut found, mut missing) = (HashMap::new(), Vec::new());
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        for shard in shards {
+            match cache.get(shard) {
+                Some(index) => drop(found.insert(shard, index)),
+                None => missing.push(shard),
+            }
+        }
+        drop(cache);
+        let requests = AtomicUsize::new(0);
+        let order = |shard| Order {
+            request: shard,
+            parts: vec![(shard, 0..0)],
+        };
+        let _held = store.indexes.get(
+            missing.clone(),
+            cancel,
+            |missing| Ok(missing.into_iter().map(order).collect()),
+            |&shard, failed| {
+                requests.fetch_add(1, Ordering::Relaxed);
+                let file = self.shard_file(shard);
+                let index = store.shard_index(shard, &file, sharding, &[cancel, failed])?;
+                Ok(Arc::new(index))
+            },
         )?;
-        Ok((Arc::new(decoded), io_calls))
+        let mut cache = self.shard_index_cache.lock().unwrap();
+        for shard in missing {
+            let (index, _) = store.indexes.find(&shard).context("an index got lost")?;
+            cache.insert(shard, Arc::clone(&index));
+            found.insert(shard, index);
+        }
+        Ok((found, requests.into_inner()))
+    }
+
+    /// Download chunks, which stay in memory as long as the result exists. Also returns the number
+    /// of requests.
+    fn download_chunks(
+        &self,
+        store: &RemoteZarrStore,
+        chunks: Vec<ChunkKey>,
+        cancel: &AtomicBool,
+    ) -> Result<(Held, usize)> {
+        let here = chunks.iter().filter_map(|chunk| store.chunks.find(chunk));
+        let (mut hits, mut hit_bytes) = (0, 0);
+        for (answer, place) in here {
+            let bytes = answer.as_ref().as_ref().map_or(0, Vec::len);
+            hits += 1;
+            hit_bytes += (place.end.min(bytes) - place.start.min(bytes)) as u64;
+        }
+        let indexes = |chunks: &[ChunkKey]| match &self.sharding {
+            Some(sharding) => {
+                let shards = chunks.iter().map(|&chunk| self.shard_of(sharding, chunk).0);
+                let shards: BTreeSet<ChunkKey> = shards.collect();
+                self.remote_shard_indexes(store, sharding, shards, cancel)
+            }
+            None => Ok(Default::default()),
+        };
+        let requests = AtomicUsize::new(0);
+        let plan = |missing: Vec<ChunkKey>| {
+            let (indexes, sent) = indexes(&missing)?;
+            requests.fetch_add(sent, Ordering::Relaxed);
+            let orders = self.orders(store, missing, &indexes)?;
+            let mut state = store.state.lock().unwrap();
+            state.metrics.cache_misses += orders.len() as u64;
+            if orders.len() > 1 {
+                state.metrics.parallel_batches += 1;
+                state.metrics.parallel_requests += orders.len() as u64;
+            }
+            Ok(orders)
+        };
+        let held = store.chunks.get(chunks, cancel, plan, |question, failed| {
+            if !matches!(question, Question::Nothing) {
+                requests.fetch_add(1, Ordering::Relaxed);
+            }
+            store.answer(question, &[cancel, failed])
+        })?;
+        let mut state = store.state.lock().unwrap();
+        state.metrics.cache_hits += hits;
+        state.metrics.cache_hit_bytes += hit_bytes;
+        Ok((held, requests.into_inner()))
+    }
+
+    /// What to ask the server for to get some chunks.
+    fn orders(
+        &self,
+        store: &RemoteZarrStore,
+        chunks: Vec<ChunkKey>,
+        indexes: &HashMap<ChunkKey, Arc<Option<ShardIndex>>>,
+    ) -> Result<Vec<Order<ChunkKey, Question>>> {
+        let Some(sharding) = &self.sharding else {
+            let file = |chunk| Order {
+                request: Question::File(self.chunk_file_key(chunk)),
+                parts: vec![(chunk, 0..usize::MAX)],
+            };
+            return Ok(chunks.into_iter().map(file).collect());
+        };
+        let mut nothing = Vec::new();
+        let mut shards: BTreeMap<ChunkKey, Vec<(Bytes, ChunkKey)>> = BTreeMap::new();
+        for chunk in chunks {
+            let (shard, place) = self.shard_of(sharding, chunk);
+            let index = indexes.get(&shard).context("an index got lost")?;
+            match index.as_ref().as_ref().map(|index| index.place(place)) {
+                Some(place) => match place? {
+                    Some(bytes) => shards.entry(shard).or_default().push((bytes, chunk)),
+                    None => nothing.push((chunk, 0..0)),
+                },
+                None => nothing.push((chunk, 0..0)),
+            }
+        }
+        let mut orders = Vec::new();
+        if !nothing.is_empty() {
+            orders.push(Order {
+                request: Question::Nothing,
+                parts: nothing,
+            });
+        }
+        for (shard, parts) in shards {
+            let index = indexes[&shard].as_ref().as_ref();
+            let version = index.and_then(|index| index.version.as_ref());
+            let version = version.context("a shard has no version")?;
+            let file = self.shard_file(shard);
+            let most = store.server.limits.max_range_bytes;
+            let joined = join(parts, store.gap, most).into_iter();
+            orders.extend(joined.map(|order| Order {
+                request: Question::Part(file.clone(), version.clone(), order.request),
+                parts: order.parts,
+            }));
+        }
+        Ok(orders)
+    }
+
+    /// Like [`decode_chunk`](Self::decode_chunk), if the shards are compressed as a whole (rare).
+    fn decode_chunk_of_packed_shard(
+        &self,
+        key: ChunkKey,
+        cancel: &AtomicBool,
+    ) -> Result<(Option<Arc<Vec<u8>>>, usize)> {
+        let sharding = self.sharding.as_ref().context("the array has no shards")?;
+        let (shard, place) = self.shard_of(sharding, key);
+        let file = self.shard_file(shard);
+        let encoded = self
+            .backend
+            .get_key(&file, MAX_DECODED_CHUNK_BYTES, cancel)?;
+        let Some(mut shard_bytes) = encoded else {
+            return Ok((None, 0));
+        };
+        for &bc in sharding.outer_bytes_codecs.iter().rev() {
+            shard_bytes = match bc {
+                BytesCodec::Crc32c => verify_and_strip_crc32c(&shard_bytes)?.to_vec(),
+                BytesCodec::Zstd => decompress_bounded_reader(
+                    ruzstd::decoding::StreamingDecoder::new(shard_bytes.as_slice())
+                        .map_err(|e| anyhow!("shard outer zstd invalid: {e}"))?,
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Gzip => decompress_bounded_reader(
+                    GzDecoder::new(shard_bytes.as_slice()),
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Zlib => decompress_bounded_reader(
+                    ZlibDecoder::new(shard_bytes.as_slice()),
+                    shard_bytes.len() * 2,
+                )?,
+                BytesCodec::Blosc => {
+                    let bytes = blosc::size(&shard_bytes)?;
+                    ensure!(
+                        bytes <= MAX_DECODED_CHUNK_BYTES,
+                        "a shard exceeds the limit of 1 GiB"
+                    );
+                    let mut out = vec![0u8; bytes];
+                    blosc::decompress(&shard_bytes, &mut out)?;
+                    out
+                }
+            };
+        }
+        let index_bytes = sharding.index_encoded_bytes;
+        ensure!(
+            shard_bytes.len() >= index_bytes,
+            "Zarr v3 shard shorter than index table"
+        );
+        let encoded = if sharding.index_at_start {
+            &shard_bytes[..index_bytes]
+        } else {
+            &shard_bytes[shard_bytes.len() - index_bytes..]
+        };
+        let index = ShardIndex {
+            version: None,
+            chunks: parse_shard_index_table(sharding, encoded)?,
+        };
+        let Some((offset, bytes)) = index.place(place)? else {
+            return Ok((None, 1));
+        };
+        let encoded = shard_bytes
+            .get(offset as usize..(offset + bytes) as usize)
+            .context("shard inner chunk range exceeds shard size")?;
+        Ok((self.decode_stored(encoded)?, 1))
     }
 }
 
@@ -3947,17 +3635,54 @@ fn parse_shard_index_table(sharding: &ShardingPlan, encoded_idx: &[u8]) -> Resul
     Ok(out)
 }
 
+/// The content of a file that may have the metadata of an array, and its version if it is remote.
+type Candidate = (Vec<u8>, Option<Result<Version>>);
+
 fn read_metadata_candidate(
     backend: &ZarrBackend,
     rel_key: &str,
     cancel: &AtomicBool,
-) -> Result<Option<(Vec<u8>, Option<String>)>> {
+) -> Result<Option<Candidate>> {
     match backend {
         ZarrBackend::Local(s) => Ok(s
             .get_key(rel_key, MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| (b, None))),
-        ZarrBackend::Remote(r) => r.get_key_with_etag(rel_key, MAX_METADATA_JSON_BYTES, cancel),
+        ZarrBackend::Remote(r) => r.ask(rel_key, &[cancel], |url, task| {
+            Ok(match r.server.whole(url, MAX_METADATA_JSON_BYTES, task)? {
+                Whole::File(bytes, version) => Some((bytes, Some(version))),
+                // Many servers do not say whether a file exists that they do not show. If it
+                // does, the next one says the same or nothing.
+                Whole::Missing | Whole::Hidden(_) => None,
+            })
+        }),
     }
+}
+
+/// Look for the metadata of an array in some files. On a server, all of them are asked for at the
+/// same time.
+fn read_metadata_candidates<const N: usize>(
+    backend: &ZarrBackend,
+    names: [&str; N],
+    cancel: &AtomicBool,
+) -> Result<[Option<Candidate>; N]> {
+    let ZarrBackend::Remote(store) = backend else {
+        let mut found = [const { None }; N];
+        for (found, name) in found.iter_mut().zip(names) {
+            *found = read_metadata_candidate(backend, name, cancel)?;
+            if found.is_some() {
+                break;
+            }
+        }
+        return Ok(found);
+    };
+    let all = at_once(&store.permits, N, cancel, |i, _| {
+        read_metadata_candidate(backend, names[i], cancel).map(Mutex::new)
+    })?;
+    let mut all = all.into_iter();
+    Ok(names.map(|_| {
+        all.next()
+            .and_then(|found| found.into_inner().ok().flatten())
+    }))
 }
 
 #[allow(clippy::type_complexity)]
@@ -3971,10 +3696,13 @@ fn discover_and_parse_zarr_metadata(
     Option<Map<String, Value>>,
     Option<Map<String, Value>>,
     String,
-    Option<String>,
+    Option<Result<Version>>,
 )> {
+    let [consolidated, v3] =
+        read_metadata_candidates(backend, [".zmetadata", "zarr.json"], cancel)?;
+
     // 1. Try Zarr v2 consolidated `.zmetadata` first (1 HTTP GET for entire hierarchy!).
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zmetadata", cancel)? {
+    if let Some((bytes, version)) = consolidated {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr .zmetadata")?;
         let meta_map = doc
@@ -4036,11 +3764,17 @@ fn discover_and_parse_zarr_metadata(
         };
         let parsed = parse_zarr_v2_array(prefix, &zarray_val, array_attrs, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, Some(meta_map), None, ".zmetadata".to_owned(), etag));
+        return Ok((
+            parsed,
+            Some(meta_map),
+            None,
+            ".zmetadata".to_owned(),
+            version,
+        ));
     }
 
     // 2. Try Zarr v3 `zarr.json` at root.
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, "zarr.json", cancel)? {
+    if let Some((bytes, version)) = v3 {
         let doc: Value =
             serde_json::from_slice(&bytes).context("invalid JSON in Zarr v3 zarr.json")?;
         let obj = doc.as_object().context("zarr.json must be JSON object")?;
@@ -4062,7 +3796,7 @@ fn discover_and_parse_zarr_metadata(
                 .unwrap_or_default();
             let parsed = parse_zarr_v3_array(String::new(), &doc, root_attrs)?;
             *out_pinned_bytes = bytes;
-            return Ok((parsed, None, None, "zarr.json".to_owned(), etag));
+            return Ok((parsed, None, None, "zarr.json".to_owned(), version));
         }
         ensure!(
             node_type == "group",
@@ -4135,11 +3869,13 @@ fn discover_and_parse_zarr_metadata(
 
         let parsed = parse_zarr_v3_array(prefix, &arr_doc, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), etag));
+        return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), version));
     }
 
+    let [array, group] = read_metadata_candidates(backend, [".zarray", ".zgroup"], cancel)?;
+
     // 3. Try Zarr v2 `.zarray` directly at root.
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zarray", cancel)? {
+    if let Some((bytes, version)) = array {
         ensure!(
             variable.is_none(),
             "Zarr v2 root is already an array; variable selector '{}' is invalid",
@@ -4156,11 +3892,11 @@ fn discover_and_parse_zarr_metadata(
             .unwrap_or_default();
         let parsed = parse_zarr_v2_array(String::new(), &zarray_val, attrs.clone(), attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, None, ".zarray".to_owned(), etag));
+        return Ok((parsed, None, None, ".zarray".to_owned(), version));
     }
 
     // 4. Try Zarr v2 `.zgroup` at root + `variable` (or local auto-discovery).
-    if let Some((bytes, etag)) = read_metadata_candidate(backend, ".zgroup", cancel)? {
+    if let Some((bytes, version)) = group {
         let root_attrs = backend
             .get_key(".zattrs", MAX_METADATA_JSON_BYTES, cancel)?
             .map(|b| serde_json::from_slice::<Value>(&b))
@@ -4200,7 +3936,7 @@ fn discover_and_parse_zarr_metadata(
             .unwrap_or_default();
         let parsed = parse_zarr_v2_array(prefix, &zarray_val, array_attrs, root_attrs)?;
         *out_pinned_bytes = bytes;
-        return Ok((parsed, None, None, ".zgroup".to_owned(), etag));
+        return Ok((parsed, None, None, ".zgroup".to_owned(), version));
     }
 
     bail!(
@@ -4258,6 +3994,25 @@ fn discover_single_local_subarray(
     Ok(candidates.into_iter().next().unwrap())
 }
 
+/// Do two things that read a few files. If these are on a server, do both at the same time.
+fn both<T: Send + Sync>(
+    backend: &ZarrBackend,
+    cancel: &AtomicBool,
+    first: impl Fn() -> Result<T> + Sync,
+    second: impl Fn() -> Result<T> + Sync,
+) -> Result<(T, T)> {
+    let ZarrBackend::Remote(store) = backend else {
+        return Ok((first()?, second()?));
+    };
+    let work = |i: usize, _: &AtomicBool| if i == 0 { first() } else { second() };
+    let results = at_once(&store.permits, 2, cancel, work)?;
+    let mut results = results.into_iter();
+    results
+        .next()
+        .zip(results.next())
+        .context("two things have two results")
+}
+
 fn load_auxiliary_node_attrs(
     backend: &ZarrBackend,
     zarr_format: u8,
@@ -4304,129 +4059,172 @@ fn load_auxiliary_node_attrs(
     Ok(None)
 }
 
+/// The transform of a raster, its CRS, and which variables were used for them. `explicit` is the
+/// CRS that the caller has named.
 fn resolve_georeferencing(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
+    explicit: Option<&str>,
     cancel: &AtomicBool,
-) -> Result<([f64; 6], Option<String>, Value)> {
-    let mut transform = extract_transform_from_attrs(&parsed.array_attrs)?;
-    let mut crs = extract_crs_from_attrs(&parsed.array_attrs)?;
-
-    // Inspect CF `grid_mapping` target node (e.g. `"spatial_ref"` or `"crs"`), plus standard
-    // `"spatial_ref"` node when the array lives inside a Zarr group.
-    let mut gm_candidates = Vec::new();
-    if let Some(gm) = parsed
+) -> Result<([f64; 6], String, Value)> {
+    let is_nested = !parsed.array_prefix.is_empty();
+    // The variable that describes the CRS has a name in the attributes, or the usual one.
+    let named = parsed
         .array_attrs
         .get("grid_mapping")
-        .and_then(Value::as_str)
-    {
-        let gm_clean = gm.split(':').next().unwrap_or(gm).trim();
-        if !gm_clean.is_empty() {
-            gm_candidates.push(gm_clean.to_owned());
-        }
-    }
-    if !parsed.array_prefix.is_empty() && !gm_candidates.iter().any(|c| c == "spatial_ref") {
-        gm_candidates.push("spatial_ref".to_owned());
+        .and_then(Value::as_str);
+    let named = named.map(|name| name.split(':').next().unwrap_or(name).trim());
+    let named = named.filter(|name| !name.is_empty());
+    let mut variables: Vec<_> = named.into_iter().collect();
+    if is_nested && named != Some("spatial_ref") {
+        variables.push("spatial_ref");
     }
 
-    for gm_name in gm_candidates {
-        if let Some(gm_attrs) = load_auxiliary_node_attrs(
-            backend,
-            parsed.zarr_format,
-            &gm_name,
-            cons_v2,
-            cons_v3,
-            cancel,
-        )? {
-            if transform.is_none() {
-                transform = extract_transform_from_attrs(&gm_attrs)?;
-            }
-            if crs.is_none() {
-                crs = extract_crs_from_attrs(&gm_attrs)?;
-            }
+    let mut holders = vec![parsed.array_attrs.clone()];
+    let mut transform = extract_transform_from_attrs(&parsed.array_attrs)?;
+    for name in variables {
+        if transform.is_some() && known_text(&holders).is_some() {
+            break;
+        }
+        let attrs =
+            load_auxiliary_node_attrs(backend, parsed.zarr_format, name, cons_v2, cons_v3, cancel)?;
+        if let Some(attrs) = attrs {
+            transform = match transform {
+                None => extract_transform_from_attrs(&attrs)?,
+                known => known,
+            };
+            holders.push(attrs);
         }
     }
-
-    // Also inspect root group attributes when the array is nested inside a group.
-    if !parsed.array_prefix.is_empty() {
-        if transform.is_none() {
-            transform = extract_transform_from_attrs(&parsed.root_attrs)?;
-        }
-        if crs.is_none() {
-            crs = extract_crs_from_attrs(&parsed.root_attrs)?;
-        }
+    if is_nested {
+        transform = match transform {
+            None => extract_transform_from_attrs(&parsed.root_attrs)?,
+            known => known,
+        };
+        holders.push(parsed.root_attrs.clone());
     }
 
-    let mut coord_receipt = Value::Null;
-    if transform.is_none() && !parsed.array_prefix.is_empty() {
-        // Attempt 1D coordinate array discovery (`x`/`lon`/`longitude` and `y`/`lat`/`latitude`).
-        let mut y_names = Vec::new();
-        let mut x_names = Vec::new();
-        if let Some(dims) = &parsed.dim_names {
-            if dims.len() >= 2 {
-                y_names.push(dims[dims.len() - 2].clone());
-                x_names.push(dims[dims.len() - 1].clone());
-            }
-        }
-        for fallback_y in ["y", "lat", "latitude", "Y"] {
-            if !y_names.iter().any(|s| s == fallback_y) {
-                y_names.push(fallback_y.to_owned());
-            }
-        }
-        for fallback_x in ["x", "lon", "longitude", "X"] {
-            if !x_names.iter().any(|s| s == fallback_x) {
-                x_names.push(fallback_x.to_owned());
-            }
-        }
-
-        let mut xs_found = None;
-        for xn in &x_names {
-            if let Some(vals) = read_1d_coordinate_array(
-                backend,
-                cons_v2,
-                cons_v3,
-                parsed.zarr_format,
-                xn,
-                parsed.width,
-                cancel,
-            )? {
-                xs_found = Some((xn.clone(), vals));
-                break;
-            }
-        }
-        let mut ys_found = None;
-        for yn in &y_names {
-            if let Some(vals) = read_1d_coordinate_array(
-                backend,
-                cons_v2,
-                cons_v3,
-                parsed.zarr_format,
-                yn,
-                parsed.height,
-                cancel,
-            )? {
-                ys_found = Some((yn.clone(), vals));
-                break;
-            }
-        }
-
-        if let (Some((x_axis, xs)), Some((y_axis, ys))) = (xs_found, ys_found) {
-            let derived = affine_from_1d_centers(&xs, &ys)?;
-            transform = Some(derived);
-            coord_receipt = json!({
-                "x_coordinate": x_axis,
-                "y_coordinate": y_axis,
-                "uniform_centers_verified": true,
-            });
-        }
+    /// Where the pixels are.
+    enum Places {
+        Stored([f64; 6], [Option<Ends>; 2]),
+        /// The coordinates of all columns and rows.
+        Centers([(String, Meaning, Vec<f64>); 2]),
     }
-
-    let final_transform = transform.context(
+    let places = match transform {
+        Some(transform) => Some(Places::Stored(
+            transform,
+            read_ends(backend, parsed, cons_v2, cons_v3, cancel)?,
+        )),
+        None if is_nested => {
+            read_centers(backend, parsed, cons_v2, cons_v3, cancel)?.map(Places::Centers)
+        }
+        None => None,
+    };
+    let places = places.context(
         "Zarr dataset lacks affine geotransform metadata (GeoTransform, proj:transform, or uniform 1D x/y coordinate arrays)",
     )?;
-    Ok((final_transform, crs, coord_receipt))
+    let meanings = match &places {
+        Places::Stored(_, ends) => ends.each_ref().map(|ends| {
+            let meaning = ends.as_ref().map(|ends| ends.meaning);
+            meaning.unwrap_or_default()
+        }),
+        Places::Centers(centers) => centers.each_ref().map(|center| center.1),
+    };
+
+    let crs = merge_resolved_crs(crs_of(&holders, meanings)?, explicit)?;
+    let mut factors = [1.; 2];
+    for (factor, meaning) in factors.iter_mut().zip(meanings) {
+        *factor = crate::crs::factor(&crs, meaning.unit)?;
+    }
+    let (transform, receipt) = match places {
+        Places::Stored(transform, ends) => {
+            let size = [parsed.width, parsed.height];
+            let (transform, names) = check_transform(transform, size, &ends, factors)?;
+            let receipt = (!names.is_empty()).then(|| json!({"transform_confirmed_by": names}));
+            (transform, receipt.unwrap_or_default())
+        }
+        Places::Centers([(x, _, xs), (y, _, ys)]) => {
+            let transform = scaled(affine_from_1d_centers(&xs, &ys)?, factors);
+            let receipt = json!({
+                "x_coordinate": x,
+                "y_coordinate": y,
+                "uniform_centers_verified": true,
+            });
+            (transform, receipt)
+        }
+    };
+    Ok((transform, crs, receipt))
+}
+
+/// The first definition or name of a CRS in some attributes that is understood.
+fn known_text(holders: &[Map<String, Value>]) -> Option<String> {
+    let mut texts = holders.iter().flat_map(crs_texts);
+    texts.find(|text| Crs::read(text).is_ok())
+}
+
+/// The CRS that the attributes of a store describe. `meanings` belong to its coordinates.
+fn crs_of(holders: &[Map<String, Value>], meanings: [Meaning; 2]) -> Result<Option<String>> {
+    if let Some(text) = known_text(holders) {
+        return Ok(Some(normalize_crs_label(&text)));
+    }
+    let mut mappings = holders
+        .iter()
+        .filter_map(|attrs| crate::crs::from_grid_mapping(attrs, meanings[0].unit));
+    match (mappings.next(), holders.iter().flat_map(crs_texts).next()) {
+        (Some(Ok(mapping)), _) => Ok(Some(mapping)),
+        // Somebody else may know it.
+        (_, Some(text)) => Ok(Some(text)),
+        (Some(Err(fault)), None) => Err(fault),
+        // As everybody takes them.
+        (None, None) if meanings.iter().all(|meaning| meaning.is_global) => {
+            Ok(Some("EPSG:4326".to_owned()))
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+/// The coordinates of all columns and rows with the names of their variables.
+fn read_centers(
+    backend: &ZarrBackend,
+    parsed: &ParsedZarrArray,
+    cons_v2: Option<&Map<String, Value>>,
+    cons_v3: Option<&Map<String, Value>>,
+    cancel: &AtomicBool,
+) -> Result<Option<[(String, Meaning, Vec<f64>); 2]>> {
+    let own = match parsed.dim_names.as_deref() {
+        Some([.., y, x]) => [Some(y.as_str()), Some(x.as_str())],
+        _ => [None, None],
+    };
+    let names = |own: Option<&str>, usual: [&str; 4]| {
+        let others = usual.into_iter().filter(|name| Some(*name) != own);
+        let names = own.into_iter().chain(others).map(str::to_owned);
+        names.collect::<Vec<_>>()
+    };
+    let y_names = names(own[0], ["y", "lat", "latitude", "Y"]);
+    let x_names = names(own[1], ["x", "lon", "longitude", "X"]);
+    let find = |names: &[String], cells: usize| {
+        for name in names {
+            let format = parsed.zarr_format;
+            let found = load_coordinate_metadata(backend, cons_v2, cons_v3, format, name, cancel)?;
+            let Some((doc, attrs)) = found else {
+                continue;
+            };
+            if let Some(array) = CoordinateArray::parse(format, name, &doc, &attrs, cells)? {
+                let values = array.read_all(backend, cancel)?;
+                return Ok(Some((name.clone(), Meaning::read(name, &attrs), values)));
+            }
+        }
+        Ok(None)
+    };
+    let (xs, ys) = both(
+        backend,
+        cancel,
+        || find(&x_names, parsed.width),
+        || find(&y_names, parsed.height),
+    )?;
+    Ok(xs.zip(ys).map(|(xs, ys)| [xs, ys]))
 }
 
 // ============================================================================
@@ -4450,16 +4248,57 @@ impl WindowSource for ZarrSource {
         64
     }
 
+    fn scan_chunks(&self) -> Chunks {
+        Chunks {
+            bands: self.chunk_b,
+            bytes: self.decoded_chunk_bytes(),
+        }
+    }
+
     fn verify_immutable(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.verify_immutable(&uncancelled),
+            ZarrBackend::Remote(r) => r.verify_immutable(),
         }
+    }
+
+    fn verify_window(
+        &self,
+        [x, y, width, height]: [usize; 4],
+        bands: &[usize],
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if matches!(self.backend, ZarrBackend::Remote(_)) || width == 0 || height == 0 {
+            return Ok(());
+        }
+        // Leaf chunks per file along each axis.
+        let (file_b, file_y, file_x) = match &self.sharding {
+            None => (1, 1, 1),
+            Some(sharding) => match sharding.chunks_per_shard[..] {
+                [b, y, x] => (b, y, x),
+                [y, x] => (1, y, x),
+                _ => bail!("unsupported Zarr shard rank"),
+            },
+        };
+        let (file_h, file_w) = (file_y * self.tile_h, file_x * self.tile_w);
+        let file_bands: BTreeSet<usize> = bands
+            .iter()
+            .map(|&band| self.mapping[band] / (file_b * self.chunk_b))
+            .collect();
+        for b in file_bands {
+            for row in y / file_h..=(y + height - 1) / file_h {
+                check_cancel(cancel)?;
+                for column in x / file_w..=(x + width - 1) / file_w {
+                    self.ensure_chunk_unchanged((b * file_b, row * file_y, column * file_x))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn verify_before_query(&self) -> Result<()> {
         if let ZarrBackend::Remote(r) = &self.backend {
+            r.begin_query()?;
             if r.fused_open && r.fresh_remote_open.swap(false, Ordering::AcqRel) {
                 return Ok(());
             }
@@ -4468,32 +4307,29 @@ impl WindowSource for ZarrSource {
     }
 
     fn begin_query_budget(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.begin_query_budget(&uncancelled),
+            ZarrBackend::Remote(r) => r.begin_query_budget(),
         }
     }
 
     fn begin_verified_query(&self, renew: bool) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.begin_verified_query(renew, &uncancelled),
+            ZarrBackend::Remote(r) => r.begin_verified_query(renew),
         }
     }
 
     fn end_verified_query(&self) -> Result<()> {
-        let uncancelled = AtomicBool::new(false);
         match &self.backend {
             ZarrBackend::Local(s) => s.verify_unchanged(),
-            ZarrBackend::Remote(r) => r.end_verified_query(&uncancelled),
+            ZarrBackend::Remote(r) => r.end_verified_query(),
         }
     }
 
     fn registered_http_identity(&self) -> Option<RemoteIdentity> {
         match &self.backend {
-            ZarrBackend::Remote(r) => Some(r.registered_identity()),
+            ZarrBackend::Remote(r) => r.registered_identity(),
             ZarrBackend::Local(_) => None,
         }
     }
@@ -4538,11 +4374,15 @@ impl WindowSource for ZarrSource {
     }
 
     fn retained_memory_bound(&self) -> usize {
-        let extra_remote_cache = match &self.backend {
-            ZarrBackend::Remote(r) => r.cache_capacity.saturating_sub(8 * 1024 * 1024),
+        let downloads = match &self.backend {
+            ZarrBackend::Remote(r) => r.cache_capacity,
             ZarrBackend::Local(_) => 0,
         };
-        NATIVE_SOURCE_RETAINED_BYTES.saturating_add(extra_remote_cache)
+        if let Some([indexes, chunks]) = self.kept_with_others {
+            let known = 2 * described_bytes(&self.metadata, &self.raw_metadata);
+            return size_of::<Self>() + known + indexes + downloads + chunks + (8 << 10);
+        }
+        NATIVE_SOURCE_RETAINED_BYTES.saturating_add(downloads.saturating_sub(8 << 20))
     }
 
     fn read_buffer_bound(&self, width: usize, height: usize, indices: &[usize]) -> Result<usize> {
@@ -4598,7 +4438,6 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<(RawWindow, ReadMetrics)> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         ensure!(
             width > 0
                 && height > 0
@@ -4680,7 +4519,6 @@ impl WindowSource for ZarrSource {
             }
         }
 
-        self.verify_local_unchanged()?;
         Ok((
             RawWindow {
                 width,
@@ -4726,8 +4564,81 @@ impl WindowSource for ZarrSource {
         Ok((raster, metrics))
     }
 
+    fn join(&mut self, others: &Together) {
+        // Its chunks are kept with those of the others.
+        self.shared_chunks = SharedChunks::of(&others.chunks);
+        self.chunk_cache_cap = 0;
+        let is_local = matches!(self.backend, ZarrBackend::Local(_));
+        let most = MAX_SHARD_INDEX_CACHE_BYTES / if is_local { 2 } else { 1 };
+        let indexes = most.min(others.downloads_kept).max(64 << 10);
+        *self.shard_index_cache.get_mut().unwrap() = ShardIndexLruCache::new(indexes);
+        self.kept_with_others = Some([indexes, others.chunks_kept]);
+        if let ZarrBackend::Remote(store) = &mut self.backend {
+            store.permits = Arc::clone(&others.requests);
+            store.chunks.share(&others.requests);
+            store.indexes.share(&others.requests);
+            store.limit_cache(others.downloads_kept);
+        }
+    }
+
+    fn requests_at_once(&self) -> usize {
+        match &self.backend {
+            ZarrBackend::Remote(store) => store.max_concurrency,
+            ZarrBackend::Local(_) => 0,
+        }
+    }
+
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        let Some(store) = self.store_for_downloads() else {
+            return Ok(Ahead::nothing_for(wanted.len()));
+        };
+        let size = |part: Wanted<'_>, counted: &mut Counted| self.bytes_to_download(part, counted);
+        let (enough_for, _) = enough_for(wanted, max_bytes, size);
+        let parts = wanted[..enough_for].iter();
+        let all: BTreeSet<ChunkKey> = parts
+            .flat_map(|&part| self.chunks_to_download(part))
+            .collect();
+        let (held, _) = self.download_chunks(store, all.iter().copied().collect(), cancel)?;
+        let bytes = |chunk: &ChunkKey| {
+            let (answer, place) = store.chunks.find(chunk)?;
+            Some(place.end.min(answer.as_ref().as_ref()?.len()) - place.start)
+        };
+        Ok(Ahead {
+            enough_for,
+            bytes: all.iter().filter_map(bytes).sum(),
+            held,
+        })
+    }
+
+    fn bytes_to_download(&self, part: Wanted<'_>, counted: &mut Counted) -> usize {
+        if self.store_for_downloads().is_none() {
+            return 0;
+        }
+        let chunks = self.chunks_to_download(part).into_iter();
+        // Nobody knows yet how small they are.
+        let new = chunks.filter(|&chunk| counted.add(self, chunk.into()));
+        new.count().saturating_mul(self.decoded_chunk_bytes())
+    }
+
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
         Some((self.tile_w, self.tile_h))
+    }
+
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        Some((self.tile_w, self.scan_rows()))
+    }
+
+    fn begin_scan(&self) {
+        self.shared_chunks.begin_query();
+    }
+
+    fn end_scan(&self) {
+        self.shared_chunks.end_query();
     }
 
     fn visit_native_tile(
@@ -4739,48 +4650,25 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
-        ensure!(
-            tile_x < self.tiles_x && tile_y < self.tiles_y,
-            "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
-        );
-        let started = Instant::now();
-        let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
-        let mut io_calls = 0usize;
-        let mut reused = 0usize;
-        let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
+        let rows = 0..self.tile_h;
+        self.visit_rows([tile_x, tile_y], rows, bands, max_bytes, cancel, visitor)
+    }
 
-        for &bi in bands {
-            ensure!(bi < self.mapping.len(), "band index out of range");
-            let phys_band = self.mapping[bi];
-            let bchunk = if self.is_3d {
-                phys_band / self.chunk_b
-            } else {
-                0
-            };
-            let (arc, hit, calls) =
-                self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
-            io_calls += calls;
-            if hit {
-                reused += 1;
-            }
-            arcs.push(arc);
-        }
-        let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let views: Vec<TypedBandView<'_>> = bands
-            .iter()
-            .zip(&arcs)
-            .map(|(&bi, arc)| self.make_view(arc, self.mapping[bi]))
-            .collect();
-        visitor(&views)?;
-        Ok(Some(ReadMetrics {
-            read_decode_ms: decode_ms,
-            normalization_ms: 0.0,
-            raster_io_calls: io_calls,
-            decoder_cache_flushes: 0,
-            decoder_cache_reused_chunks: reused,
-        }))
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: Wanted<'_>,
+        nodata: &[f64],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let visitor = &mut hiding(nodata, visitor);
+        let rows = self.scan_rows();
+        let (ty, first) = (tile_y * rows / self.tile_h, tile_y * rows % self.tile_h);
+        let rows = first..first + rows;
+        self.visit_rows([tile_x, ty], rows, wanted.bands, max_bytes, cancel, visitor)
     }
 
     fn reduce_native_tiles(
@@ -4795,21 +4683,9 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let per_chunk_bytes = self.decoded_chunk_bytes();
@@ -4826,7 +4702,6 @@ impl WindowSource for ZarrSource {
             MAX_DECODED_CACHE_BYTES
         }
         .min(max_bytes);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
         // Maximum parallelism across `(task_idx, band_pos)` when unweighted and band-planar (`chunk_b == 1`).
         if weight_band.is_none() && self.chunk_b == 1 {
@@ -4850,24 +4725,13 @@ impl WindowSource for ZarrSource {
 
                 let t1 = Instant::now();
                 let view = self.make_view(&arc, phys_band);
-                let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
-                reduce_typed_tile_into(
-                    &mut acc,
-                    &view,
-                    &task.spans,
-                    &task.cells,
-                    options,
-                    None,
-                    cancel,
-                )?;
+                let mut acc = Acc::new(&recipe);
+                reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, read_ms, agg_ms, hit, calls, arc.len()))
             })?;
 
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut cache_hits = 0usize;
             let mut cache_misses = 0usize;
             let mut io_calls = 0usize;
@@ -4890,7 +4754,6 @@ impl WindowSource for ZarrSource {
                 aggregation_ms += ams;
                 max_res = max_res.max(dlen);
             }
-            self.verify_local_unchanged()?;
             return Ok(Some(NativeTileReduction {
                 accumulators,
                 tiles_read: cache_misses,
@@ -4907,10 +4770,7 @@ impl WindowSource for ZarrSource {
         // Multi-band 3D chunks (`chunk_b > 1`) or weighted reductions: parallelize across tile tasks.
         let partial = parallel::map_indexed(effective_workers, tasks.len(), cancel, |task_idx| {
             let task = &tasks[task_idx];
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_ms = 0.0f64;
             let mut agg_ms = 0.0f64;
             let mut hits = 0usize;
@@ -4996,7 +4856,6 @@ impl WindowSource for ZarrSource {
                     &view,
                     &task.spans,
                     &task.cells,
-                    options,
                     w_view.as_ref(),
                     cancel,
                 )?;
@@ -5008,10 +4867,7 @@ impl WindowSource for ZarrSource {
             ))
         })?;
 
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut cache_hits = 0usize;
         let mut cache_misses = 0usize;
         let mut io_calls = 0usize;
@@ -5033,7 +4889,6 @@ impl WindowSource for ZarrSource {
             max_res = max_res.max(mr);
         }
 
-        self.verify_local_unchanged()?;
         Ok(Some(NativeTileReduction {
             accumulators,
             tiles_read: cache_misses,
@@ -5059,7 +4914,6 @@ impl WindowSource for ZarrSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeBatchReduction>> {
         check_cancel(cancel)?;
-        self.verify_local_unchanged()?;
         if tiles.is_empty() || bands.is_empty() {
             return Ok(Some(NativeBatchReduction::default()));
         }
@@ -5131,7 +4985,6 @@ impl WindowSource for ZarrSource {
                                 sel.cells,
                                 w.local_y,
                                 w.local_x,
-                                options,
                                 None,
                                 cancel,
                             )?;
@@ -5140,7 +4993,6 @@ impl WindowSource for ZarrSource {
                     total_red_ms += t1.elapsed().as_secs_f64() * 1000.0;
                 }
             }
-            self.verify_local_unchanged()?;
             return Ok(Some(NativeBatchReduction {
                 raster_io_calls: total_io_calls,
                 read_decode_ms: total_read_ms,
@@ -5150,18 +5002,15 @@ impl WindowSource for ZarrSource {
         }
 
         // Parallel multi-core batch execution with canonical group-order merge (`0.00e+00` parity).
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
         let partial = parallel::map_indexed(effective_workers, groups.len(), cancel, |gi| {
             let &((pty, ptx), ref win_indices) = &groups[gi];
             let mut zone_accs: BTreeMap<usize, Vec<Acc>> = BTreeMap::new();
             for &wi in win_indices {
                 for sel in &tiles[wi].selections {
-                    zone_accs.entry(sel.zone).or_insert_with(|| {
-                        (0..bands.len())
-                            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                            .collect()
-                    });
+                    zone_accs
+                        .entry(sel.zone)
+                        .or_insert_with(|| (0..bands.len()).map(|_| Acc::new(&recipe)).collect());
                 }
             }
 
@@ -5205,7 +5054,6 @@ impl WindowSource for ZarrSource {
                             sel.cells,
                             w.local_y,
                             w.local_x,
-                            options,
                             None,
                             cancel,
                         )?;
@@ -5227,7 +5075,6 @@ impl WindowSource for ZarrSource {
             }
         }
 
-        self.verify_local_unchanged()?;
         Ok(Some(NativeBatchReduction {
             raster_io_calls: total_io_calls,
             read_decode_ms: total_read_ms,
@@ -5246,38 +5093,7 @@ mod tests {
     use super::*;
     use crate::coverage::{Cell, Span};
     use flate2::{Compression, write::GzEncoder};
-    use std::{io::Write, net::TcpListener, thread};
-
-    /// Real C-Blosc 1.21.5 compressed test vectors for `[f32; 64]` (`i * 1.5 - 10.0` for `i in 0..64`):
-    /// 1) `NOSPLIT` + LZ4 + byte-shuffle (`flags = 0x31`)
-    const CBLOSC_LZ4_SHUF_64F: &[u8] = &[
-        2, 1, 49, 4, 0, 1, 0, 0, 0, 1, 0, 0, 125, 0, 0, 0, 20, 0, 0, 0, 101, 0, 0, 0, 31, 0, 1, 0,
-        108, 247, 66, 32, 8, 224, 176, 128, 32, 128, 0, 0, 96, 160, 208, 0, 24, 48, 72, 96, 120,
-        136, 148, 160, 172, 184, 196, 208, 220, 232, 244, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60,
-        66, 72, 78, 84, 90, 96, 102, 108, 114, 120, 126, 130, 133, 136, 139, 142, 145, 148, 151,
-        154, 157, 160, 163, 166, 169, 193, 193, 192, 192, 192, 192, 191, 63, 64, 64, 64, 64, 65,
-        65, 65, 65, 65, 5, 0, 31, 66, 1, 0, 11, 80, 66, 66, 66, 66, 66,
-    ];
-    /// 2) `SPLIT` + LZ4 + byte-shuffle (`flags = 0x21`, 4 split sub-streams including per-stream memcpy!)
-    const CBLOSC_LZ4_SPLIT_SHUF_64F: &[u8] = &[
-        2, 1, 33, 4, 0, 1, 0, 0, 0, 1, 0, 0, 154, 0, 0, 0, 20, 0, 0, 0, 11, 0, 0, 0, 31, 0, 1, 0,
-        39, 80, 0, 0, 0, 0, 0, 11, 0, 0, 0, 31, 0, 1, 0, 39, 80, 0, 0, 0, 0, 0, 64, 0, 0, 0, 32, 8,
-        224, 176, 128, 32, 128, 0, 0, 96, 160, 208, 0, 24, 48, 72, 96, 120, 136, 148, 160, 172,
-        184, 196, 208, 220, 232, 244, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90,
-        96, 102, 108, 114, 120, 126, 130, 133, 136, 139, 142, 145, 148, 151, 154, 157, 160, 163,
-        166, 169, 32, 0, 0, 0, 247, 2, 193, 193, 192, 192, 192, 192, 191, 63, 64, 64, 64, 64, 65,
-        65, 65, 65, 65, 5, 0, 31, 66, 1, 0, 11, 80, 66, 66, 66, 66, 66,
-    ];
-    /// 3) `NOSPLIT` + LZ4 + bit-shuffle (`flags = 0x34`)
-    const CBLOSC_LZ4_BITSHUF_64F: &[u8] = &[
-        2, 1, 52, 4, 0, 1, 0, 0, 0, 1, 0, 0, 138, 0, 0, 0, 20, 0, 0, 0, 114, 0, 0, 0, 31, 0, 1, 0,
-        114, 240, 47, 168, 170, 0, 0, 0, 160, 170, 170, 102, 102, 0, 0, 168, 106, 102, 102, 74, 75,
-        2, 160, 102, 70, 75, 75, 115, 140, 8, 104, 74, 139, 115, 140, 131, 15, 45, 70, 115, 12,
-        124, 240, 3, 240, 4, 138, 131, 15, 128, 255, 3, 0, 92, 12, 252, 15, 0, 0, 252, 255, 195,
-        240, 255, 15, 195, 0, 195, 192, 0, 0, 240, 255, 255, 255, 255, 192, 0, 0, 0, 16, 0, 1, 2,
-        0, 17, 192, 6, 0, 6, 8, 0, 240, 1, 63, 255, 255, 255, 255, 255, 255, 255, 127, 0, 0, 0, 0,
-        0, 0, 0,
-    ];
+    use std::{io::Write, net::TcpListener, thread, time::Duration};
 
     /// Minimal valid LZ4 block encoder (RLE match when possible + literal tail) for synthetic fixtures.
     fn encode_lz4_block(raw: &[u8]) -> Vec<u8> {
@@ -5317,7 +5133,7 @@ mod tests {
         out
     }
 
-    /// Encode a C-Blosc v1 container with byte-shuffle + split LZ4 streams.
+    /// A chunk of Blosc with one block: LZ4, with the bytes sorted by their place in the numbers.
     fn encode_blosc_lz4_shuffled(raw: &[u8], typesize: usize) -> Vec<u8> {
         assert!(raw.len() % typesize == 0);
         let nelems = raw.len() / typesize;
@@ -5327,28 +5143,13 @@ mod tests {
                 shuffled[p * nelems + k] = raw[k * typesize + p];
             }
         }
-        let mut body = Vec::new();
-        for p in 0..typesize {
-            let plane = &shuffled[p * nelems..(p + 1) * nelems];
-            let lz4 = encode_lz4_block(plane);
-            if lz4.len() < nelems {
-                body.extend_from_slice(&(lz4.len() as u32).to_le_bytes());
-                body.extend_from_slice(&lz4);
-            } else {
-                body.extend_from_slice(&(nelems as u32).to_le_bytes());
-                body.extend_from_slice(plane);
-            }
+        let lz4 = encode_lz4_block(&shuffled);
+        let body = if lz4.len() < raw.len() { lz4 } else { shuffled };
+        // The versions, the flags (LZ4, one stream, sorted bytes) and the size of a number.
+        let mut out = vec![2, 1, 1 << 5 | 1 << 4 | 1, typesize as u8];
+        for number in [raw.len(), raw.len(), 24 + body.len(), 20, body.len()] {
+            out.extend_from_slice(&(number as u32).to_le_bytes());
         }
-        let ctbytes = 20 + body.len();
-        let mut out = Vec::with_capacity(ctbytes);
-        out.push(2); // version
-        out.push(1); // versionlz
-        out.push((1u8 << 5) | BLOSC_DOSHUFFLE); // compcode=1 (LZ4), split, byte-shuffle
-        out.push(typesize as u8);
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(ctbytes as u32).to_le_bytes());
-        out.extend_from_slice(&20u32.to_le_bytes()); // bstarts[0] = 20
         out.extend_from_slice(&body);
         out
     }
@@ -5373,23 +5174,6 @@ mod tests {
 
     fn make_spec(val: Value) -> SourceSpec {
         serde_json::from_value(val).expect("valid SourceSpec JSON")
-    }
-
-    #[test]
-    fn blosc_v1_matches_upstream_cblosc_vectors_across_split_nosplit_and_bitshuffle() {
-        let expected: Vec<u8> = (0..64)
-            .flat_map(|i| ((i as f32) * 1.5 - 10.0).to_le_bytes())
-            .collect();
-
-        for (label, payload) in [
-            ("nosplit_byteshuffle", CBLOSC_LZ4_SHUF_64F),
-            ("split_byteshuffle", CBLOSC_LZ4_SPLIT_SHUF_64F),
-            ("nosplit_bitshuffle", CBLOSC_LZ4_BITSHUF_64F),
-        ] {
-            let mut decoded = vec![0u8; expected.len()];
-            blosc_decompress(payload, &mut decoded).expect(label);
-            assert_eq!(decoded, expected, "Blosc mismatch for {label}");
-        }
     }
 
     #[test]
@@ -5603,7 +5387,608 @@ mod tests {
 
         // Verify local directory immutability fails closed if a chunk is added or modified!
         fs::write(root.join("dem/1.1"), [0u8; 4]).unwrap();
-        assert!(dem_src.verify_immutable().is_err());
+        assert!(dem_src.verify_window([0, 0, 8, 8], &[0], &cancel).is_err());
+        let read = dem_src.read_selected_window_cancellable(0, 0, 8, 8, &[0], 16 << 20, &cancel);
+        assert!(read.is_err());
+    }
+
+    /// Write a store from its metadata documents and chunks. The root is a group.
+    fn write_store(files: &[(&str, Value)], chunks: &[(&str, Vec<u8>)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = if files.iter().any(|(key, _)| key.ends_with("zarr.json")) {
+            let group = json!({"zarr_format": 3, "node_type": "group", "attributes": {}});
+            ("zarr.json", group)
+        } else {
+            (".zgroup", json!({"zarr_format": 2}))
+        };
+        let documents = files
+            .iter()
+            .chain([&root])
+            .map(|(key, doc)| (*key, serde_json::to_vec(doc).unwrap()));
+        for (key, bytes) in documents.chain(chunks.iter().cloned()) {
+            let path = dir.path().join(key);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        dir
+    }
+
+    fn open(dir: &tempfile::TempDir) -> Result<ZarrSource> {
+        let location = dir.path().to_str().unwrap();
+        let spec = json!({"location": location, "variable": "v", "crs": "EPSG:32631"});
+        ZarrSource::open(&make_spec(spec), &AtomicBool::new(false))
+    }
+
+    fn array_v2(shape: &[usize], chunks: &[usize], dtype: &str, fill: Value) -> Value {
+        json!({
+            "zarr_format": 2, "shape": shape, "chunks": chunks, "dtype": dtype, "fill_value": fill,
+            "order": "C", "filters": null, "dimension_separator": ".", "compressor": null
+        })
+    }
+
+    fn array_v3(
+        shape: &[usize],
+        chunks: &[usize],
+        dtype: &str,
+        fill: Value,
+        dims: Value,
+        attributes: Value,
+    ) -> Value {
+        json!({
+            "zarr_format": 3, "node_type": "array", "shape": shape, "data_type": dtype,
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": chunks}},
+            "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+            "fill_value": fill, "attributes": attributes, "dimension_names": dims,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+            "storage_transformers": []
+        })
+    }
+
+    fn le<const N: usize, T: Copy>(values: &[T], bytes: fn(T) -> [u8; N]) -> Vec<u8> {
+        values.iter().flat_map(|&value| bytes(value)).collect()
+    }
+
+    const TRANSFORM: &str = "500000 10 0 6000000 0 -10";
+
+    #[test]
+    fn nodata_is_found_where_each_writer_puts_it() {
+        let xarray = json!({"_ARRAY_DIMENSIONS": ["y", "x"], "GeoTransform": TRANSFORM});
+        let gdal = json!({
+            "_CRS": {"url": "http://www.opengis.net/def/crs/EPSG/0/32631"},
+            "_ARRAY_DIMENSIONS": ["Y", "X"], "GeoTransform": TRANSFORM
+        });
+        let bare = json!({"GeoTransform": TRANSFORM});
+        let with = |base: &Value, name: &str, value: Value| {
+            let mut attributes = base.clone();
+            attributes[name] = value;
+            attributes
+        };
+        let float = f64::from(-9999.9_f32);
+        for (format, dtype, fill, attributes, expected) in [
+            // xarray and GDAL keep a v2 NoData value in `fill_value`, and write null without one.
+            (2, "<i2", json!(-9999), &xarray, Some(-9999.0)),
+            (2, "<i2", json!(0), &xarray, Some(0.0)),
+            (2, "<i2", json!(null), &xarray, None),
+            (2, "<f4", json!(-9999.9), &gdal, Some(float)),
+            // zarr-python fills with zero unless it is told otherwise.
+            (2, "<i2", json!(0), &bare, None),
+            (2, "<i2", json!(-1), &bare, Some(-1.0)),
+            // GDAL does the same in v3.
+            (3, "int16", json!(-9999), &gdal, Some(-9999.0)),
+            (3, "int16", json!(0), &gdal, Some(0.0)),
+            (3, "int16", json!(null), &gdal, None),
+            // xarray v3 has an attribute, in Base64 for floats. Its `fill_value` means nothing.
+            (3, "int16", json!(0), &bare, None),
+            (
+                3,
+                "int16",
+                json!(0),
+                &with(&bare, "_FillValue", json!(-9999)),
+                Some(-9999.0),
+            ),
+            (
+                3,
+                "float32",
+                json!("NaN"),
+                &with(&bare, "_FillValue", json!("AAAAAICHw8A=")),
+                Some(-9999.0),
+            ),
+            (
+                3,
+                "float64",
+                json!(0.0),
+                &with(&bare, "_FillValue", json!("AAAAAAAAAAA=")),
+                Some(0.0),
+            ),
+            // An attribute wins over `fill_value`.
+            (
+                2,
+                "<i2",
+                json!(0),
+                &with(&xarray, "missing_value", json!(5)),
+                Some(5.0),
+            ),
+        ] {
+            let what = format!("v{format} {dtype} fill_value {fill} {attributes}");
+            let metadata = if format == 2 {
+                vec![
+                    ("v/.zarray", array_v2(&[2, 2], &[2, 2], dtype, fill)),
+                    ("v/.zattrs", attributes.clone()),
+                ]
+            } else {
+                let dims = json!(["y", "x"]);
+                let array = array_v3(&[2, 2], &[2, 2], dtype, fill, dims, attributes.clone());
+                vec![("v/zarr.json", array)]
+            };
+            // One NoData cell, or a plain -9999 where there is none.
+            let cells = [expected.unwrap_or(-9999.0), 7.0, 8.0, 9.0];
+            let samples = match &dtype[dtype.len() - 2..] {
+                "i2" | "16" => le(&cells.map(|v| v as i16), i16::to_le_bytes),
+                "f4" | "32" => le(&cells.map(|v| v as f32), f32::to_le_bytes),
+                _ => le(&cells, f64::to_le_bytes),
+            };
+            let key = if format == 2 { "v/0.0" } else { "v/c/0/0" };
+            let store = write_store(&metadata, &[(key, samples)]);
+            let source = open(&store).expect(&what);
+            let band = &source.metadata().bands[0];
+            assert_eq!(band.nodata, expected, "{what}");
+            let (read, _) = source
+                .read_selected_window_cancellable(
+                    0,
+                    0,
+                    2,
+                    2,
+                    &[0],
+                    1 << 20,
+                    &AtomicBool::new(false),
+                )
+                .expect(&what);
+            assert_eq!(
+                read.bands[0].valid,
+                [expected.is_none(), true, true, true],
+                "{what}"
+            );
+        }
+
+        // NaN is not equal to itself, so it needs its own check.
+        let attributes = with(&bare, "_FillValue", json!("AAAAAAAA+H8="));
+        let array = array_v3(
+            &[2, 2],
+            &[2, 2],
+            "float32",
+            json!(0),
+            json!(null),
+            attributes,
+        );
+        let source = open(&write_store(&[("v/zarr.json", array)], &[])).unwrap();
+        assert!(source.metadata().bands[0].nodata.unwrap().is_nan());
+
+        let mut conflict = with(&bare, "_FillValue", json!(1));
+        conflict["missing_value"] = json!(2);
+        for attributes in [conflict, with(&bare, "_FillValue", json!("no number"))] {
+            let array = array_v2(&[2, 2], &[2, 2], "<i2", json!(null));
+            let store = write_store(&[("v/.zarray", array), ("v/.zattrs", attributes)], &[]);
+            assert!(open(&store).is_err());
+        }
+    }
+
+    #[test]
+    fn a_stored_transform_must_match_the_coordinates() {
+        let store = |transform: Option<&str>, x: (&str, Vec<u8>), y: (&str, Vec<u8>)| {
+            let dims = json!({"_ARRAY_DIMENSIONS": ["y", "x"], "grid_mapping": "spatial_ref"});
+            let mut grid_mapping = json!({"crs_wkt": "EPSG:32631"});
+            if let Some(transform) = transform {
+                grid_mapping["GeoTransform"] = json!(transform);
+            }
+            write_store(
+                &[
+                    ("v/.zarray", array_v2(&[2, 3], &[2, 3], "|u1", json!(null))),
+                    ("v/.zattrs", dims),
+                    (
+                        "spatial_ref/.zarray",
+                        array_v2(&[], &[], "<i8", json!(null)),
+                    ),
+                    ("spatial_ref/.zattrs", grid_mapping),
+                    ("x/.zarray", array_v2(&[3], &[2], x.0, json!(null))),
+                    ("x/.zattrs", json!({"_ARRAY_DIMENSIONS": ["x"]})),
+                    ("y/.zarray", array_v2(&[2], &[2], y.0, json!(null))),
+                    ("y/.zattrs", json!({"_ARRAY_DIMENSIONS": ["y"]})),
+                ],
+                &[
+                    ("x/0", x.1[..x.1.len() / 3 * 2].to_vec()),
+                    // The last chunk is written in full, with a cell that does not exist.
+                    ("x/1", x.1[x.1.len() / 3 * 2..].repeat(2)),
+                    ("y/0", y.1),
+                    ("v/0.0", vec![1, 2, 3, 4, 5, 6]),
+                ],
+            )
+        };
+        let ints = |values: &[i64]| ("<i8", le(values, i64::to_le_bytes));
+        let floats = |values: &[f32]| ("<f4", le(values, f32::to_le_bytes));
+        let grid = [500_000.0, 10.0, 0.0, 6_000_000.0, 0.0, -10.0];
+        let centers_x = [500_005, 500_015, 500_025];
+        let centers_y = [5_999_995, 5_999_985];
+
+        let matching = open(&store(Some(TRANSFORM), ints(&centers_x), ints(&centers_y))).unwrap();
+        assert_eq!(matching.metadata().grid.transform, grid);
+        assert_eq!(
+            matching.access_layout()["coordinate_validation"],
+            json!({"transform_confirmed_by": ["x", "y"]})
+        );
+        // 64-bit integers are what xarray writes for whole numbers.
+        let derived = open(&store(None, ints(&centers_x), ints(&centers_y))).unwrap();
+        assert_eq!(derived.metadata().grid.transform, grid);
+
+        for (what, transform, x, y) in [
+            (
+                "labels at the first corner",
+                TRANSFORM,
+                ints(&[500_000, 500_010, 500_020]),
+                ints(&[6_000_000, 5_999_990]),
+            ),
+            ("numbered cells", TRANSFORM, ints(&[0, 1, 2]), ints(&[0, 1])),
+            (
+                "Float32 coordinates that cannot hold the northing",
+                "500000 0.25 0 6000000 0 -0.25",
+                floats(&[500_000.12, 500_000.38, 500_000.62]),
+                floats(&[5_999_999.9, 5_999_999.6]),
+            ),
+            (
+                "text",
+                TRANSFORM,
+                ("|S1", b"abc".to_vec()),
+                ("|S1", b"ab".to_vec()),
+            ),
+        ] {
+            assert!(open(&store(Some(transform), x, y)).is_ok(), "{what}");
+        }
+        for (what, x, y) in [
+            (
+                "one column sliced off",
+                ints(&[500_015, 500_025, 500_035]),
+                ints(&centers_y),
+            ),
+            (
+                "one row sliced off",
+                ints(&centers_x),
+                ints(&[5_999_985, 5_999_975]),
+            ),
+            (
+                "every second column kept",
+                ints(&[500_005, 500_025, 500_045]),
+                ints(&centers_y),
+            ),
+            (
+                "rows flipped",
+                ints(&centers_x),
+                ints(&[5_999_985, 5_999_995]),
+            ),
+            (
+                "coarsened",
+                ints(&[500_010, 500_030, 500_050]),
+                ints(&[5_999_990, 5_999_970]),
+            ),
+        ] {
+            let error = open(&store(Some(TRANSFORM), x, y)).err().expect(what);
+            assert!(
+                error.to_string().contains("does not match the coordinates"),
+                "{what}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn climate_data_have_their_own_ways_to_say_where_they_are() {
+        // Three columns and two rows, with the attributes of the data, of the variable `crs`, and
+        // of both coordinates.
+        let store = |array: Value, mapping: Value, x: (&[f64], &str), y: (&[f64], &str)| {
+            let mut array = array;
+            array["_ARRAY_DIMENSIONS"] = json!(["y", "x"]);
+            let coordinates =
+                |dim: &str, units: &str| json!({"_ARRAY_DIMENSIONS": [dim], "units": units});
+            write_store(
+                &[
+                    ("v/.zarray", array_v2(&[2, 3], &[2, 3], "|u1", json!(null))),
+                    ("v/.zattrs", array),
+                    ("crs/.zarray", array_v2(&[], &[], "<i4", json!(null))),
+                    ("crs/.zattrs", mapping),
+                    ("x/.zarray", array_v2(&[3], &[3], "<f8", json!(null))),
+                    ("x/.zattrs", coordinates("x", x.1)),
+                    ("y/.zarray", array_v2(&[2], &[2], "<f8", json!(null))),
+                    ("y/.zattrs", coordinates("y", y.1)),
+                ],
+                &[
+                    ("x/0", le(x.0, f64::to_le_bytes)),
+                    ("y/0", le(y.0, f64::to_le_bytes)),
+                    ("v/0.0", vec![1, 2, 3, 4, 5, 6]),
+                ],
+            )
+        };
+        let mapped = || json!({"grid_mapping": "crs"});
+        let ice = || {
+            json!({
+                "grid_mapping_name": "polar_stereographic", "latitude_of_projection_origin": 90.,
+                "straight_vertical_longitude_from_pole": -45., "standard_parallel": 70.,
+            })
+        };
+        // Nobody else says what the CRS is.
+        let open = |store: &tempfile::TempDir| {
+            let spec = json!({"location": store.path().to_str().unwrap(), "variable": "v"});
+            ZarrSource::open(&make_spec(spec), &AtomicBool::new(false))
+        };
+        let grid = |store: &tempfile::TempDir| {
+            let source = open(store).unwrap();
+            let Grid { crs, transform, .. } = source.metadata().grid.clone();
+            (crs, transform)
+        };
+        let (x, y): (&[f64], &[f64]) = (&[5., 15., 25.], &[95., 85.]);
+
+        // In metres, and in kilometres.
+        let metres = store(mapped(), ice(), (x, "m"), (y, "m"));
+        assert_eq!(
+            grid(&metres),
+            ("EPSG:3413".into(), [0., 10., 0., 100., 0., -10.])
+        );
+        let expected = ("EPSG:3413".to_owned(), [0., 1e4, 0., 1e5, 0., -1e4]);
+        assert_eq!(
+            grid(&store(mapped(), ice(), (x, "km"), (y, "km"))),
+            expected
+        );
+        // The CRS can be a text of any kind, and what is no CRS does not count.
+        let mapping = json!({"crs": "polar stereographic", "proj4_string": "EPSG:3413"});
+        assert_eq!(
+            grid(&store(mapped(), mapping, (x, "km"), (y, "km"))),
+            expected
+        );
+        // A stored transform can be in either unit.
+        for transform in ["0 10 0 100 0 -10", "0 10000 0 100000 0 -10000"] {
+            let array = json!({"grid_mapping": "crs", "GeoTransform": transform});
+            assert_eq!(grid(&store(array, ice(), (x, "km"), (y, "km"))), expected);
+        }
+        let array = json!({"grid_mapping": "crs", "GeoTransform": "0 1 0 10 0 -1"});
+        let error = open(&store(array, ice(), (x, "km"), (y, "km")))
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("does not match the coordinates"),
+            "{error}"
+        );
+        let error = open(&store(mapped(), ice(), (x, "degrees"), (y, "degrees")))
+            .err()
+            .unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "the units of the coordinates do not match the CRS EPSG:3413: coordinates in degrees \
+             do not belong to this map"
+        );
+
+        // A satellite measures angles in radians.
+        let goes = json!({
+            "grid_mapping_name": "geostationary", "perspective_point_height": 1000.,
+            "longitude_of_projection_origin": -75., "sweep_angle_axis": "x",
+        });
+        let (crs, transform) = grid(&store(mapped(), goes, (x, "rad"), (y, "rad")));
+        assert!(crs.contains("Geostationary Satellite (Sweep X)"), "{crs}");
+        let expected = [0., 1e4, 0., 1e5, 0., -1e4];
+        let is_near = |(one, other): (&f64, f64)| (one - other).abs() < 1e-6;
+        assert!(transform.iter().zip(expected).all(is_near), "{transform:?}");
+
+        // Longitudes and latitudes need no description, but others do.
+        let nothing = || json!({});
+        let (east, north) = ((x, "degrees_east"), (y, "degrees_north"));
+        let global = store(
+            nothing(),
+            nothing(),
+            (&[4., 5., 6.], "degrees_east"),
+            (&[51., 50.], "degrees_north"),
+        );
+        assert_eq!(
+            grid(&global),
+            ("EPSG:4326".into(), [3.5, 1., 0., 51.5, 0., -1.])
+        );
+        for (x, y) in [
+            ((x, "degrees"), (y, "degrees")),
+            (east, (y, "m")),
+            ((x, "m"), north),
+        ] {
+            let error = open(&store(nothing(), nothing(), x, y)).err().unwrap();
+            assert!(error.to_string().contains(MISSING_CRS), "{error}");
+        }
+        let unclear = json!({"grid_mapping_name": "polar_stereographic", "standard_parallel": 70.});
+        let error = open(&store(mapped(), unclear, (x, "m"), (y, "m")))
+            .err()
+            .unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "the grid mapping polar_stereographic is not understood: its \
+             longitude_of_projection_origin is missing"
+        );
+    }
+
+    /// Rewrite a file, with a time that differs on file systems with coarse clocks too.
+    fn rewrite(path: &Path, bytes: &[u8]) {
+        fs::write(path, bytes).unwrap();
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(10))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_changed_chunk_fails_where_it_is_used_and_nowhere_else() {
+        let cancel = AtomicBool::new(false);
+        let attributes = json!({"GeoTransform": TRANSFORM, "_FillValue": 0});
+        let dims = json!(["y", "x"]);
+        let flat = [
+            ("v/.zarray", array_v2(&[2, 8], &[2, 2], "|u1", json!(0))),
+            ("v/.zattrs", attributes.clone()),
+        ];
+        let nested = [(
+            "v/zarr.json",
+            array_v3(&[2, 8], &[2, 2], "uint8", json!(0), dims, attributes),
+        )];
+        for (metadata, keys) in [
+            (&flat[..], ["v/0.0", "v/0.1", "v/0.2", "v/0.3"]),
+            (&nested[..], ["v/c/0/0", "v/c/0/1", "v/c/0/2", "v/c/0/3"]),
+        ] {
+            // The last chunk is missing, which stands for NoData.
+            let chunks: Vec<_> = keys[..3].iter().map(|key| (*key, vec![7; 4])).collect();
+            let store = write_store(metadata, &chunks);
+            let path = |column: usize| store.path().join(keys[column]);
+            let read = |source: &ZarrSource, column: usize| {
+                source
+                    .read_selected_window_cancellable(column * 2, 0, 2, 2, &[0], 1 << 20, &cancel)
+                    .map(|(raster, _)| raster.bands[0].valid[0].then(|| raster.bands[0].values[0]))
+            };
+            let check = |source: &ZarrSource, changed: usize| {
+                for column in 0..4 {
+                    let window = [column * 2, 0, 2, 2];
+                    let kept = source.verify_window(window, &[0], &cancel);
+                    let result = read(source, column);
+                    if column == changed {
+                        let error = result.expect_err(keys[column]).to_string();
+                        assert!(error.contains("changed since registration"), "{error}");
+                        assert!(kept.is_err());
+                    } else {
+                        let expected = (column < 3).then_some(7.0);
+                        assert_eq!(result.unwrap(), expected, "{}", keys[column]);
+                        kept.unwrap();
+                    }
+                }
+                assert!(source.verify_window([0, 0, 8, 2], &[0], &cancel).is_err());
+            };
+
+            // Overwritten, both before its first use and after it was decoded and kept.
+            let (fresh, used) = (open(&store).unwrap(), open(&store).unwrap());
+            for column in 0..4 {
+                read(&used, column).unwrap();
+            }
+            used.verify_window([0, 0, 8, 2], &[0], &cancel).unwrap();
+            rewrite(&path(1), &[8; 4]);
+            check(&fresh, 1);
+            check(&used, 1);
+            rewrite(&path(1), &[7; 4]);
+
+            // Deleted. A missing chunk would otherwise read as NoData.
+            let source = open(&store).unwrap();
+            fs::remove_file(path(1)).unwrap();
+            check(&source, 1);
+
+            // Replaced by renaming another file over it.
+            rewrite(&path(1), &[7; 4]);
+            let source = open(&store).unwrap();
+            let elsewhere = tempfile::tempdir().unwrap();
+            rewrite(&elsewhere.path().join("new"), &[8; 4]);
+            fs::rename(elsewhere.path().join("new"), path(1)).unwrap();
+            check(&source, 1);
+            rewrite(&path(1), &[7; 4]);
+
+            // Written where there was none.
+            let source = open(&store).unwrap();
+            rewrite(&path(3), &[8; 4]);
+            check(&source, 3);
+        }
+    }
+
+    #[test]
+    fn a_shard_is_checked_as_one_file() {
+        let cancel = AtomicBool::new(false);
+        let attributes = json!({"GeoTransform": TRANSFORM});
+        let mut array = array_v3(
+            &[3, 4, 8],
+            &[2, 4, 4],
+            "uint8",
+            json!(0),
+            json!(["t", "y", "x"]),
+            attributes,
+        );
+        let codec = json!({"name": "bytes", "configuration": {"endian": "little"}});
+        array["codecs"] = json!([{"name": "sharding_indexed", "configuration": {
+            "chunk_shape": [1, 2, 2], "codecs": [codec], "index_codecs": [codec],
+            "index_location": "end"
+        }}]);
+        // Eight chunks of four cells, then an offset and a length for each.
+        let shard = |value: u8| {
+            let index = (0..8_u64).flat_map(|i| [i * 4, 4]).collect::<Vec<_>>();
+            [vec![value; 32], le(&index, u64::to_le_bytes)].concat()
+        };
+        let keys = ["v/c/0/0/0", "v/c/0/0/1", "v/c/1/0/0", "v/c/1/0/1"];
+        let chunks: Vec<_> = keys.iter().map(|key| (*key, shard(7))).collect();
+        let store = write_store(&[("v/zarr.json", array)], &chunks);
+        let source = open(&store).unwrap();
+        let read = |x: usize, band: usize| {
+            source
+                .read_selected_window_cancellable(x, 1, 2, 2, &[band], 1 << 20, &cancel)
+                .map(|(raster, _)| raster.bands[0].values.clone())
+        };
+        for (x, band) in [(0, 0), (4, 0), (0, 2), (4, 2)] {
+            assert_eq!(read(x, band).unwrap(), [7.0; 4]);
+        }
+        rewrite(&store.path().join(keys[1]), &shard(8));
+        for band in 0..3 {
+            for x in 0..7 {
+                let touched = band < 2 && x + 2 > 4;
+                let kept = source.verify_window([x, 1, 2, 2], &[band], &cancel);
+                assert_eq!(read(x, band).is_err(), touched, "x {x}, band {band}");
+                assert_eq!(kept.is_err(), touched, "x {x}, band {band}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_chunk_counts_for_the_identity_of_a_large_array() {
+        // The files were once counted instead of examined when there were more than 2,048.
+        let array = array_v2(&[2100, 1], &[1, 1], "|u1", json!(null));
+        let attributes = json!({"GeoTransform": TRANSFORM});
+        let store = write_store(&[("v/.zarray", array), ("v/.zattrs", attributes)], &[]);
+        for row in 0..2100 {
+            fs::write(store.path().join(format!("v/{row}.0")), [7]).unwrap();
+        }
+        let identity = || open(&store).unwrap().metadata().source_id.clone();
+        let before = identity();
+        assert_eq!(identity(), before);
+        rewrite(&store.path().join("v/2099.0"), &[8]);
+        assert_ne!(identity(), before);
+    }
+
+    #[test]
+    fn too_many_files_to_record_are_checked_by_their_time() {
+        let cancel = AtomicBool::new(false);
+        let chunks: Vec<_> = ["v/0/0", "v/0/1", "v/1/0"]
+            .iter()
+            .map(|key| (*key, vec![7; 4]))
+            .collect();
+        let store = write_store(&[], &chunks);
+        let pin = |max_files| {
+            let mut local = LocalZarrStore::new(store.path().to_owned());
+            let identity = local.pin("v", max_files, &cancel).unwrap();
+            (local, identity)
+        };
+        // Two directories and three files.
+        assert!(matches!(pin(5).0.chunk_files, ChunkFiles::Stamped(files) if files.len() == 3));
+        assert_eq!(pin(5).1, pin(5).1);
+
+        let (local, identity) = pin(4);
+        assert!(matches!(local.chunk_files, ChunkFiles::OpenedAt(_)));
+        assert_ne!(
+            identity,
+            pin(4).1,
+            "nothing proves that no chunk was rewritten"
+        );
+        let changed = |key: &str| local.ensure_chunk_unchanged(key).is_err();
+        for key in ["v/0/0", "v/0/1", "v/1/0", "v/1/1", "v/9/9"] {
+            assert!(!changed(key), "{key}");
+        }
+        // The clock behind file times can lag a little.
+        thread::sleep(Duration::from_millis(50));
+        rewrite(&store.path().join("v/0/0"), &[8; 4]);
+        assert!(changed("v/0/0") && !changed("v/0/1") && !changed("v/1/1"));
+        rewrite(&store.path().join("v/1/1"), &[8; 4]);
+        assert!(changed("v/1/1") && !changed("v/1/0"));
+        #[cfg(unix)]
+        {
+            fs::remove_file(store.path().join("v/1/0")).unwrap();
+            assert!(changed("v/1/0") && !changed("v/0/1"));
+        }
     }
 
     #[test]
@@ -5815,8 +6200,13 @@ mod tests {
                     let _ = stream.write_all(hdr.as_bytes());
                 } else if let Some(r) = range_hdr {
                     let (s_str, e_str) = r.split_once('-').unwrap();
-                    let start: usize = s_str.parse().unwrap();
+                    let last = payload.len() - 1;
                     let end: usize = e_str.parse().unwrap();
+                    let (start, end) = match s_str.parse() {
+                        Ok(start) => (start, end),
+                        // The last bytes of the file.
+                        Err(_) => (last + 1 - end, last),
+                    };
                     let slice = &payload[start..=end];
                     let hdr = format!(
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nETag: {etag}\r\nConnection: close\r\n\r\n",
@@ -5846,7 +6236,7 @@ mod tests {
         .unwrap();
 
         remote_src.verify_before_query().unwrap();
-        let mut accs = vec![vec![Acc::new(0, &Options::default())]];
+        let mut accs = vec![vec![Acc::new(&Recipe::new(&Options::default()))]];
         let batch_spans = [Span {
             row: 0,
             start: 0,

@@ -5,23 +5,25 @@ linked runtime are separate questions. This document records a finite review
 of the Ubuntu 24.04 x86-64 development configuration. It does not certify that
 every resulting binary combination can be distributed under Apache-2.0 alone.
 
-The inspected experimental library directly links `libdeflate.so.0` for SKV
-decoding and `libgdal.so.34`, `libgcc_s.so.1`, `libm.so.6`, `libc.so.6` and the
-Linux dynamic loader. The exactextract-enabled build also directly links
+This is about builds with GDAL. The [wheels](REGISTRY_PACKAGES.md#finished-packages) are
+built without it, and link only the C library and other parts of the system.
+
+The inspected library directly links `libgdal.so.34`, `libgcc_s.so.1`,
+`libm.so.6`, `libc.so.6` and the Linux dynamic loader. It is older than the
+present source and also links `libdeflate.so.0`, which GDAL needs as well. The
+exactextract-enabled build also directly links
 `libgeos_c.so.1` and `libstdc++.so.6`. On the inspected host, these dependencies
 and their transitive dependencies resolve to 107 libraries from 94 Ubuntu
 packages. Library bytes are not bundled. Exact package/source versions, the
 inspected native hash, direct versus transitive relationships and copyright
 records are in [SYSTEM_RUNTIME.json](../third_party/SYSTEM_RUNTIME.json).
 
-The qualified decoder runtime is Ubuntu `libdeflate0:amd64` version
-`1.19-1build1.1`. Its existing distribution copyright record remains in the
-inventory; the change makes its direct use by Skarve explicit. The independently
-authored Rust wrapper calls the upstream library and does not copy its decoder.
-Each assembled artifact records its own inspected binary hash and actual ELF
-dependencies, including when exactextract is absent. The Linux loader requires
-the libdeflate runtime and the per-context API symbols; there is no silent
-Linux decoder fallback when those are missing.
+Builds now contain their own copies of two C libraries that decompress: libdeflate
+(MIT) and zstd (BSD-3-Clause, which its authors offer as an alternative to
+GPL-2.0). Their notices are under `third_party/notices/rust` with those of the
+Rust dependencies, and go into each package. Each assembled artifact records its
+own inspected binary hash and actual ELF dependencies, including when
+exactextract is absent.
 
 Some dependencies support GDAL formats that the ordinary Skarve workflow does
 not use, but they are still dependencies of this system GDAL build. In

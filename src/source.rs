@@ -1,11 +1,18 @@
 //! Native-grid reader contract. Mathematical kernels do not depend on a file
 //! format, compression, overviews, tiling, or a prepared value representation.
-use crate::model::{Band, Grid, Raster, check_cancel};
+use crate::{
+    http,
+    model::{Band, Grid, Raster, check_cancel},
+    mosaic_source::MAX_MOSAIC_SHARDS,
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
+use std::{
+    any::Any,
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, atomic::AtomicBool},
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct BandMetadata {
@@ -31,8 +38,10 @@ pub struct RasterMetadata {
 pub enum RawScalarType {
     Byte,
     Int8,
+    #[serde(alias = "uint16")]
     UInt16,
     Int16,
+    #[serde(alias = "uint32")]
     UInt32,
     Int32,
     Float32,
@@ -114,6 +123,18 @@ pub(crate) fn normalize_raw_sample(
     let decoded = raw * scale + offset;
     let valid = present && decoded.is_finite();
     (if valid { decoded } else { 0.0 }, valid)
+}
+/// The value a sample holds when it is NoData. Sources often declare `-9999.9` or `-3.4028235e+38`
+/// for Float32 samples, which hold the nearest Float32 instead. Like GDAL, round once on opening so
+/// that every later comparison can be exact.
+pub(crate) fn nodata_as_stored(nodata: f64, scalar_type: RawScalarType) -> f64 {
+    let stored = nodata as f32;
+    // A finite value beyond the Float32 range would round to infinity and hide infinite samples.
+    if scalar_type == RawScalarType::Float32 && (stored.is_finite() || !nodata.is_finite()) {
+        f64::from(stored)
+    } else {
+        nodata
+    }
 }
 /// The existing32KiB reserve covers grid/identity and the first20 band records.
 /// Wider source windows additionally reserve each cloned unit string and band
@@ -242,6 +263,88 @@ pub struct ReadMetrics {
     pub decoder_cache_reused_chunks: usize,
 }
 
+impl ReadMetrics {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.read_decode_ms += other.read_decode_ms;
+        self.normalization_ms += other.normalization_ms;
+        self.raster_io_calls += other.raster_io_calls;
+        self.decoder_cache_flushes += other.decoder_cache_flushes;
+        self.decoder_cache_reused_chunks += other.decoder_cache_reused_chunks;
+    }
+}
+
+/// A source that several threads can read at the same time, as every built-in one is.
+pub type SharedSource = dyn WindowSource + Send + Sync;
+
+/// Something that a query is going to read.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted<'a> {
+    /// `[x, y, width, height]`
+    pub window: [usize; 4],
+    pub bands: &'a [usize],
+}
+
+/// Keeps what was downloaded in memory.
+pub type Held = Vec<Arc<dyn Any + Send + Sync>>;
+
+/// Chunks that somebody is going to download, so that each of them counts once.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Counted(HashSet<(usize, [usize; 3])>);
+
+impl Counted {
+    /// Returns `false` for a chunk of a raster that is there already.
+    pub(crate) fn add<S>(&mut self, raster: &S, chunk: [usize; 3]) -> bool {
+        self.0.insert((std::ptr::from_ref(raster).addr(), chunk))
+    }
+}
+
+/// How many of some parts to download at once, so that they have less than `max_bytes` bytes
+/// together, and how many these are. The first part is always one of them.
+pub(crate) fn enough_for(
+    wanted: &[Wanted<'_>],
+    max_bytes: usize,
+    size: impl Fn(Wanted<'_>, &mut Counted) -> usize,
+) -> (usize, usize) {
+    let (mut counted, mut bytes) = (Counted::default(), 0usize);
+    for (i, &part) in wanted.iter().enumerate() {
+        let new = size(part, &mut counted);
+        if i > 0 && new > 0 && bytes.saturating_add(new) > max_bytes {
+            return (i, bytes);
+        }
+        bytes = bytes.saturating_add(new);
+    }
+    (wanted.len(), bytes)
+}
+
+/// What was downloaded for the first of some wanted parts.
+#[derive(Default)]
+pub struct Ahead {
+    /// How many of them can be read without more downloads.
+    pub enough_for: usize,
+    pub bytes: usize,
+    pub held: Held,
+}
+
+impl Ahead {
+    /// So many parts need no downloads.
+    pub fn nothing_for(parts: usize) -> Self {
+        Self {
+            enough_for: parts,
+            ..Self::default()
+        }
+    }
+
+    /// What was downloaded from several sources for the same parts.
+    pub(crate) fn of_all(parts: usize, downloads: Vec<Self>) -> Self {
+        Self {
+            enough_for: parts,
+            bytes: downloads.iter().map(|ahead| ahead.bytes).sum(),
+            held: downloads.into_iter().flat_map(|ahead| ahead.held).collect(),
+        }
+    }
+}
+
 /// A stable declared source grid with independently normalized band masks.
 /// Return bands in requested order, never resample, and reject changes/cancel.
 /// `max_bytes` bounds returned values/masks; adapter caches must be separately
@@ -254,6 +357,8 @@ pub trait WindowSource {
     /// opened with explicit `http.fused_open: true` may skip the duplicate
     /// pre-query HEAD on the very first query after open while retaining
     /// `If-Match` on every payload GET and mandatory post-query `verify_immutable()`.
+    /// HTTP readers also count the traffic of the query from here, unless it is a
+    /// part of a verified query.
     fn verify_before_query(&self) -> Result<()> {
         self.verify_immutable()
     }
@@ -274,6 +379,17 @@ pub trait WindowSource {
     fn end_verified_query(&self) -> Result<()> {
         self.verify_immutable()
     }
+    /// Check what holds these bands in `[x, y, width, height]`, for a caller that uses values kept
+    /// from an earlier read, such as a saved summary, instead of reading the window again. Sources
+    /// whose `verify_immutable` covers every sample have nothing left to check.
+    fn verify_window(
+        &self,
+        _window: [usize; 4],
+        _bands: &[usize],
+        _cancel: &AtomicBool,
+    ) -> Result<()> {
+        Ok(())
+    }
     /// Optional HTTP registration identity. It never asserts freshness alone.
     /// Only successful end_verified_query followed by this record can supply
     /// a final verification receipt for this exact owned source handle.
@@ -290,6 +406,10 @@ pub trait WindowSource {
     /// typed output and decoder footprint must fit the unchanged read budget.
     fn max_raw_read_bands(&self) -> usize {
         self.max_read_bands()
+    }
+    /// What [`scan_native_tile`](Self::scan_native_tile) has to decode for a tile.
+    fn scan_chunks(&self) -> Chunks {
+        Chunks { bands: 1, bytes: 0 }
     }
     /// Optional original typed access for lossless derived-format compilation.
     /// Absence is explicit: normalized values cannot reconstruct invalid bits.
@@ -417,6 +537,40 @@ pub trait WindowSource {
     ) -> Result<()> {
         Ok(())
     }
+    /// How many requests this source can send to a server at the same time, or 0 if it does not need
+    /// one.
+    fn requests_at_once(&self) -> usize {
+        usize::from(self.registered_http_identity().is_some())
+    }
+    /// Share memory, open files and the limit for requests at the same time with other sources that
+    /// are read together with this one. It is called once, before the source is used.
+    #[doc(hidden)]
+    fn join(&mut self, _others: &crate::together::Together) {}
+    /// How many bytes a [`download`](Self::download) of a part brings at most, without those chunks
+    /// that are here already or were `counted` before.
+    #[doc(hidden)]
+    fn bytes_to_download(&self, _part: Wanted<'_>, _counted: &mut Counted) -> usize {
+        0
+    }
+    /// Download what a query reads next, with several requests at the same time: the first of the
+    /// `wanted` parts, and more if they have less than `max_bytes` bytes together. Several threads
+    /// can do this, and what two of them need is downloaded once.
+    ///
+    /// It is there as long as the result exists. Reads also work without it, but take longer.
+    fn download(
+        &self,
+        wanted: &[Wanted<'_>],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Ahead> {
+        let mut windows: Vec<[usize; 4]> = wanted.iter().map(|part| part.window).collect();
+        windows.dedup();
+        let mut bands: Vec<usize> = wanted.iter().flat_map(|part| part.bands).copied().collect();
+        bands.sort_unstable();
+        bands.dedup();
+        self.prepare_windows(&windows, &bands, max_bytes, cancel)?;
+        Ok(Ahead::nothing_for(wanted.len()))
+    }
     /// Physical native tile dimensions `(tile_w, tile_h)` when the source supports
     /// direct zero-copy typed tile execution via `reduce_native_tiles` / `visit_native_tile`.
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
@@ -453,6 +607,35 @@ pub trait WindowSource {
     ) -> Result<Option<ReadMetrics>> {
         Ok(None)
     }
+    /// Size of the tiles of [`scan_native_tile`](Self::scan_native_tile). They can be parts of the
+    /// physical ones, if these are very large.
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        self.native_tile_grid()
+    }
+    /// Like [`visit_native_tile`](Self::visit_native_tile), for a query that reads many tiles from
+    /// several threads. It calls `verify_before_query` before the first tile and
+    /// `verify_immutable` after the last one, so sources need not check every tile again. In
+    /// between it calls `begin_scan` and, also if it fails, `end_scan`.
+    ///
+    /// The visitor gets the whole tile, but only the pixels in the `wanted` window of the raster
+    /// have to be right. Those with one of the stored values in `nodata` are missing as well.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: Wanted<'_>,
+        nodata: &[f64],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let visitor = &mut crate::typed_reduce::hiding(nodata, visitor);
+        self.visit_native_tile(tile_y, tile_x, wanted.bands, max_bytes, cancel, visitor)
+    }
+    /// From now on, keep what is useful for other tiles of the same query.
+    fn begin_scan(&self) {}
+    fn end_scan(&self) {}
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact
@@ -496,6 +679,24 @@ pub struct NativeTileReduction {
     pub read_decode_ms: f64,
     pub aggregation_ms: f64,
     pub max_tile_resident_bytes: usize,
+}
+impl NativeTileReduction {
+    /// The result without any tiles.
+    pub(crate) fn empty(recipe: &std::sync::Arc<crate::aggregate::Recipe>, bands: usize) -> Self {
+        Self {
+            accumulators: (0..bands)
+                .map(|_| crate::aggregate::Acc::new(recipe))
+                .collect(),
+            tiles_read: 0,
+            cache_hits: 0,
+            cache_misses: 0,
+            decoded_bytes: 0,
+            raster_io_calls: 0,
+            read_decode_ms: 0.0,
+            aggregation_ms: 0.0,
+            max_tile_resident_bytes: 0,
+        }
+    }
 }
 
 /// Borrowed per-zone spans and boundary cells within one batch window.
@@ -681,9 +882,13 @@ pub const NATIVE_SOURCE_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSpec {
+    /// A path, or an address such as `https://example.com/dem.tif` or `s3://bucket/dem.tif`. A pattern
+    /// such as `tiles/*.tif` stands for a mosaic of the files that match.
     #[serde(default)]
     pub location: String,
-    /// Multi-shard locations for `format: "mosaic"` (`1..=4096` phase-aligned shards).
+    /// The files of a mosaic, which are on the same pixel grid. The first ones come first where
+    /// several have the same pixel. With `format: "stack"`, the rasters whose bands follow each
+    /// other.
     #[serde(default)]
     pub locations: Option<Vec<String>>,
     #[serde(default)]
@@ -732,19 +937,68 @@ pub enum SourceFormat {
     Skv,
     Zarr,
     Mosaic,
+    Stack,
+}
+
+/// The chunks in which a raster is stored.
+#[derive(Clone, Copy, Debug)]
+pub struct Chunks {
+    /// Bands in a chunk, so bands `n * bands..(n + 1) * bands` are decoded together.
+    pub bands: usize,
+    /// Decoded bytes, or 0 if nothing has to be decoded.
+    pub bytes: usize,
+}
+
+/// Most bands of a raster, which is what a GeoTIFF can have. One read returns up to 64 of them.
+pub const MAX_BANDS: usize = 65_535;
+
+/// CRS of coordinates that belong to no known place on Earth. It equals only itself.
+pub(crate) const LOCAL_CRS: &str = "LOCAL";
+pub(crate) const MISSING_POSITION: &str = "the raster does not say where its pixels are";
+pub(crate) const MISSING_CRS: &str =
+    "the raster does not say its CRS; pass it as `crs` in the source specification";
+
+/// The largest limits that a caller can set for reading a raster over HTTP.
+pub(crate) const MAX_HTTP_REQUESTS: u64 = 1 << 32;
+pub(crate) const MAX_HTTP_DOWNLOAD_BYTES: u64 = 1 << 50;
+
+/// Memory for what is known about a raster.
+pub(crate) fn described_bytes(metadata: &RasterMetadata, raw: &RawRasterMetadata) -> usize {
+    let unit = |unit: &Option<String>| unit.as_ref().map_or(0, String::len);
+    let bands = metadata.bands.iter();
+    let bands = bands.map(|band| band.data_type.len() + unit(&band.unit));
+    let raw_bands = raw.bands.iter();
+    let raw_bands = raw_bands.map(|band| band.description.len() + unit(&band.unit));
+    let texts = bands.chain(raw_bands).sum::<usize>();
+    let texts = texts + metadata.grid.crs.len() + metadata.source_id.len();
+    texts
+        + metadata.bands.len() * size_of::<BandMetadata>()
+        + raw.bands.len() * size_of::<RawBandMetadata>()
+}
+
+/// Whether no band is there twice.
+pub(crate) fn are_distinct(bands: &[usize]) -> bool {
+    let mut sorted = bands.to_vec();
+    sorted.sort_unstable();
+    sorted.windows(2).all(|pair| pair[0] != pair[1])
 }
 
 /// Shared source admission, including callers that open SKV directly for full
 /// verification instead of registering an ordinary source handle first.
 pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
-    let remote = if spec.format == SourceFormat::Mosaic {
+    let remote = if matches!(spec.format, SourceFormat::Mosaic | SourceFormat::Stack) {
+        let (label, most) = if spec.format == SourceFormat::Mosaic {
+            ("mosaic", MAX_MOSAIC_SHARDS)
+        } else {
+            ("stack", crate::stack_source::MAX_STACK_SOURCES)
+        };
         let locs = spec
             .locations
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("mosaic source requires 'locations' array"))?;
+            .ok_or_else(|| anyhow::anyhow!("{label} source requires 'locations' array"))?;
         ensure!(
-            (1..=4096).contains(&locs.len()) && spec.location.is_empty(),
-            "mosaic requires 1..=4096 entries in 'locations' and empty 'location'"
+            (1..=most).contains(&locs.len()) && spec.location.is_empty(),
+            "{label} requires 1..={most} entries in 'locations' and empty 'location'"
         );
         let mut any_remote = false;
         for loc in locs {
@@ -753,7 +1007,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
                 "source location exceeds budget"
             );
             ensure!(!loc.contains(['\0', '\n', '\r']), "invalid source location");
-            let r = loc.starts_with("https://") || loc.starts_with("http://");
+            let r = http::is_url(loc);
             ensure!(
                 r || (!loc.contains("://") && !loc.starts_with("/vsi")),
                 "unsupported source transport"
@@ -764,7 +1018,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     } else {
         ensure!(
             spec.locations.is_none(),
-            "locations list requires format 'mosaic'"
+            "locations list requires format 'mosaic' or 'stack'"
         );
         ensure!(
             !spec.location.is_empty() && spec.location.len() <= 16384,
@@ -774,7 +1028,7 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             !spec.location.contains(['\0', '\n', '\r']),
             "invalid source location"
         );
-        let r = spec.location.starts_with("https://") || spec.location.starts_with("http://");
+        let r = http::is_url(&spec.location);
         ensure!(
             r || (!spec.location.contains("://") && !spec.location.starts_with("/vsi")),
             "unsupported source transport"
@@ -795,44 +1049,38 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             && (spec.longitude_shift == 0 || spec.format == SourceFormat::Netcdf),
         "longitude shift requires NetCDF and0 or plus/minus360 degrees"
     );
-    let allows_large_http = matches!(
-        spec.format,
-        SourceFormat::Geotiff | SourceFormat::Zarr | SourceFormat::Mosaic
-    );
+    let is_remote = remote && spec.format != SourceFormat::Netcdf;
     ensure!(
-        spec.http.max_requests > 0
-            && spec.http.max_requests <= 65536
-            && spec.http.max_download_bytes > 0
-            && spec.http.max_download_bytes <= 768 * 1024 * 1024
+        (1..=MAX_HTTP_REQUESTS).contains(&spec.http.max_requests)
+            && (1..=MAX_HTTP_DOWNLOAD_BYTES).contains(&spec.http.max_download_bytes)
             && spec.http.max_range_bytes > 0
             && (spec.http.max_range_bytes <= 4 * 1024 * 1024
-                || (remote && allows_large_http && spec.http.max_range_bytes <= 8 * 1024 * 1024))
+                || (is_remote && spec.http.max_range_bytes <= 8 * 1024 * 1024))
             && spec.http.timeout_seconds > 0
             && spec.http.timeout_seconds <= 30
-            && (1..=8).contains(&spec.http.max_concurrency)
+            && spec.http.retries <= http::MAX_RETRIES
+            && spec.http.redirects <= http::MAX_REDIRECTS
+            && (1..=http::MAX_CONCURRENCY).contains(&spec.http.max_concurrency)
             && (spec.http.cache_bytes <= 8 * 1024 * 1024
-                || (remote && allows_large_http && spec.http.cache_bytes <= 16 * 1024 * 1024))
-            && (!spec.http.fused_open
-                || (remote
-                    && matches!(
-                        spec.format,
-                        SourceFormat::Geotiff
-                            | SourceFormat::Skv
-                            | SourceFormat::Zarr
-                            | SourceFormat::Mosaic
-                    ))),
+                || (is_remote && spec.http.cache_bytes <= 16 * 1024 * 1024))
+            && (!spec.http.fused_open || is_remote),
         "source transport limits exceed supported budget"
     );
     ensure!(
         spec.http.metadata_prefetch_bytes <= 512 * 1024
             && (spec.http.metadata_prefetch_bytes == 0
-                || (remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Mosaic))),
+                || (remote
+                    && matches!(
+                        spec.format,
+                        SourceFormat::Geotiff | SourceFormat::Mosaic | SourceFormat::Stack
+                    ))),
         "metadata prefetch requires an HTTP original TIFF source and at most512KiB"
     );
     ensure!(
         spec.http.coalesce_gap_bytes <= 256 * 1024
-            && (spec.http.coalesce_gap_bytes == 0 || (remote && allows_large_http)),
-        "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic and at most 256KiB (strictly 0 on SKV)"
+            && (spec.http.coalesce_gap_bytes == 0
+                || (is_remote && spec.format != SourceFormat::Skv)),
+        "HTTP gap coalescing requires remote GeoTIFF/Zarr/Mosaic/Stack and at most 256KiB (strictly 0 on SKV)"
     );
     ensure!(
         spec.http.small_read_page_bytes == 0
@@ -846,13 +1094,8 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
     );
     if let Some(ids) = &spec.bands {
         ensure!(
-            !ids.is_empty()
-                && ids.len() <= 64
-                && ids
-                    .iter()
-                    .enumerate()
-                    .all(|(i, band)| !ids[..i].contains(band)),
-            "source band mapping must contain1..64 distinct indices"
+            (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
+            "a selection of bands needs 1 to {MAX_BANDS} different ones"
         );
     }
     if let Some(identity) = &spec.identity {
@@ -909,8 +1152,8 @@ pub struct HttpOptions {
     pub small_read_page_bytes: usize,
     /// Enable eligible SKV summary-HTTP boundary preparation; false is an eager ablation.
     pub boundary_read_ahead: bool,
-    /// Bounded parallel HTTP range requests (1..=8). Default 1 preserves serial
-    /// transport unless SKARVE_HTTP_CONCURRENCY overrides it.
+    /// How many requests to send at the same time (1 to 64). With 1, `SKARVE_HTTP_CONCURRENCY`
+    /// can name another number.
     pub max_concurrency: usize,
     /// Opt-in single-request fused open (GET 0..metadata_prefetch_bytes) for
     /// public HTTP/HTTPS COGs without a separate opening HEAD roundtrip.
@@ -920,6 +1163,16 @@ pub struct HttpOptions {
     /// Opt-in maximum byte gap bridged when coalescing adjacent remote COG/Zarr
     /// tile HTTP range requests (0..=262144; default 0; strictly 0 on SKV).
     pub coalesce_gap_bytes: usize,
+    /// How often to try again after a failure that can pass (0 to 10): a lost connection, no
+    /// answer in time, or a server that is busy. The pauses in between grow up to 8 seconds, or
+    /// to what the server asks for. Each try counts as a request.
+    pub retries: u32,
+    /// How many redirects to follow (0 to 10). The headers above are only sent to the server in
+    /// the location, and nothing goes to plain HTTP without `allow_http`.
+    pub redirects: usize,
+    /// Refuse a file without a strong ETag. Otherwise, a weak one or the time of the last change
+    /// has to stay the same, which may not tell two changes within a second apart.
+    pub require_strong_etag: bool,
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -938,6 +1191,9 @@ impl Default for HttpOptions {
             max_concurrency: 1,
             fused_open: false,
             coalesce_gap_bytes: 0,
+            retries: http::RETRIES,
+            redirects: 0,
+            require_strong_etag: true,
         }
     }
 }
@@ -1012,6 +1268,26 @@ fn validate_window_with(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod nodata_tests {
+    use super::{RawScalarType::*, nodata_as_stored};
+
+    #[test]
+    fn nodata_is_rounded_to_the_stored_type_once() {
+        assert_eq!(nodata_as_stored(-9999.9, Float32), f64::from(-9999.9f32));
+        assert_eq!(
+            nodata_as_stored(-3.4028235e38, Float32),
+            f64::from(f32::MIN)
+        );
+        assert_eq!(nodata_as_stored(-9999.9, Float64), -9999.9);
+        assert_eq!(nodata_as_stored(-32768.0, Int16), -32768.0);
+        // No Float32 sample can hold this value. It must not turn into "infinite samples".
+        assert_eq!(nodata_as_stored(1e39, Float32), 1e39);
+        assert_eq!(nodata_as_stored(f64::INFINITY, Float32), f64::INFINITY);
+        assert!(nodata_as_stored(f64::NAN, Float32).is_nan());
+    }
 }
 
 #[cfg(test)]

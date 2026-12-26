@@ -2,15 +2,16 @@
 //! plus C ABI descriptor structures for NumPy `ndarray`, Xarray `DataArray`,
 //! Node.js `TypedArray`/`Buffer`, and native Rust callers.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::{Acc, Options, Recipe},
     model::{Band, Grid, MAX_BYTES, Raster, check_cancel},
     parallel,
     source::{
-        BandMetadata, NativeBatchReduction, NativeBatchTile, NativeTileReduction, NativeTileTask,
-        RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata, RawScalarType,
-        RawWindow, ReadMetrics, WindowSource, normalize_raw_sample, source_window_overhead,
+        BandMetadata, MAX_BANDS, NativeBatchReduction, NativeBatchTile, NativeTileReduction,
+        NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow, RawRasterMetadata,
+        RawScalarType, RawWindow, ReadMetrics, Wanted, WindowSource, nodata_as_stored,
+        normalize_raw_sample, source_window_overhead,
     },
-    typed_reduce::{TypedBandView, reduce_typed_tile_into, reduce_typed_tile_into_offset},
+    typed_reduce::{TypedBandView, hiding, reduce_typed_tile_into, reduce_typed_tile_into_offset},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -100,13 +101,86 @@ fn validate_raw_slice_bounds(ptr: *const u8, len: usize) -> Result<()> {
     Ok(())
 }
 
+const PARALLEL_HASH_STRIPE_BYTES: usize = 1 << 20;
+const PARALLEL_HASH_THRESHOLD_BYTES: usize = 4 << 20;
+
 fn hash_slice_cancellable(bytes: &[u8], cancel: &AtomicBool) -> Result<blake3::Hash> {
-    let mut hasher = blake3::Hasher::new();
-    for chunk in bytes.chunks(HASH_CHUNK_BYTES) {
-        check_cancel(cancel)?;
-        hasher.update(chunk);
+    if bytes.len() < PARALLEL_HASH_THRESHOLD_BYTES {
+        let mut hasher = blake3::Hasher::new();
+        for chunk in bytes.chunks(HASH_CHUNK_BYTES) {
+            check_cancel(cancel)?;
+            hasher.update(chunk);
+        }
+        return Ok(hasher.finalize());
     }
-    Ok(hasher.finalize())
+    let threads = crate::parallel::effective_threads(None);
+    let stripes = bytes.len().div_ceil(PARALLEL_HASH_STRIPE_BYTES);
+    let digests: Vec<[u8; 32]> =
+        crate::parallel::map_indexed(threads, stripes, cancel, |stripe| {
+            let start = stripe * PARALLEL_HASH_STRIPE_BYTES;
+            let end = (start + PARALLEL_HASH_STRIPE_BYTES).min(bytes.len());
+            Ok(*blake3::hash(&bytes[start..end]).as_bytes())
+        })?;
+    let mut root = blake3::Hasher::new();
+    root.update(b"skarve-parallel-blake3-v1\0");
+    root.update(&(bytes.len() as u64).to_le_bytes());
+    for d in &digests {
+        root.update(d);
+    }
+    Ok(root.finalize())
+}
+
+/// Deterministic logical-pixel BLAKE3 digest over `height` rows of `row_bytes` separated by
+/// `stride_bytes`, producing the exact same digest for packed and strided buffers regardless
+/// of thread count.
+fn hash_logical_2d_cancellable(
+    bytes: &[u8],
+    row_bytes: usize,
+    height: usize,
+    stride_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<blake3::Hash> {
+    let total = row_bytes
+        .checked_mul(height)
+        .context("logical 2D hash size overflow")?;
+    if stride_bytes == row_bytes {
+        return hash_slice_cancellable(&bytes[..total], cancel);
+    }
+    if total < PARALLEL_HASH_THRESHOLD_BYTES {
+        let mut hasher = blake3::Hasher::new();
+        for row in 0..height {
+            if row & 255 == 0 {
+                check_cancel(cancel)?;
+            }
+            let off = row * stride_bytes;
+            hasher.update(&bytes[off..off + row_bytes]);
+        }
+        return Ok(hasher.finalize());
+    }
+    let threads = crate::parallel::effective_threads(None);
+    let stripes = total.div_ceil(PARALLEL_HASH_STRIPE_BYTES);
+    let digests: Vec<[u8; 32]> =
+        crate::parallel::map_indexed(threads, stripes, cancel, |stripe| {
+            let mut logical = stripe * PARALLEL_HASH_STRIPE_BYTES;
+            let end = (logical + PARALLEL_HASH_STRIPE_BYTES).min(total);
+            let mut h = blake3::Hasher::new();
+            while logical < end {
+                let row = logical / row_bytes;
+                let col = logical % row_bytes;
+                let take = (row_bytes - col).min(end - logical);
+                let off = row * stride_bytes + col;
+                h.update(&bytes[off..off + take]);
+                logical += take;
+            }
+            Ok(*h.finalize().as_bytes())
+        })?;
+    let mut root = blake3::Hasher::new();
+    root.update(b"skarve-parallel-blake3-v1\0");
+    root.update(&(total as u64).to_le_bytes());
+    for d in &digests {
+        root.update(d);
+    }
+    Ok(root.finalize())
 }
 
 /// Backing byte storage for an in-memory raster band or mask plane.
@@ -310,7 +384,7 @@ impl MemoryStorage {
             } => {
                 validate_raw_slice_bounds(*ptr, *len)?;
                 let slice = unsafe { std::slice::from_raw_parts(*ptr, *len) };
-                let current = blake3::hash(slice);
+                let current = hash_slice_cancellable(slice, &AtomicBool::new(false))?;
                 ensure!(
                     current == *initial_blake3,
                     "pinned external memory source changed since registration"
@@ -420,7 +494,7 @@ pub struct SkarveMemoryRasterC {
     pub crs: *const c_char,
     /// Required non-null pointer to `band_count` band descriptors.
     pub bands: *const SkarveMemoryBandC,
-    /// Number of bands (`1..=64`).
+    /// Number of bands (`1..=65535`).
     pub band_count: usize,
     /// `0` = snapshot copy (`SKARVE_MEMORY_MODE_COPY`),
     /// `1` = pinned zero-copy with BLAKE3 immutability guard (`SKARVE_MEMORY_MODE_PINNED`).
@@ -508,12 +582,22 @@ impl MemoryRasterSource {
         allow_rotated: bool,
         cancel: &AtomicBool,
     ) -> Result<Self> {
+        Self::new_cancellable_inner(grid, bands, allow_rotated, false, cancel)
+    }
+
+    fn new_cancellable_inner(
+        grid: Grid,
+        bands: Vec<MemoryBandInput>,
+        allow_rotated: bool,
+        freshly_hashed: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
         check_cancel(cancel)?;
         validate_memory_grid(&grid, allow_rotated)?;
         let cells = grid.cells()?;
         ensure!(
-            (1..=64).contains(&bands.len()),
-            "memory raster requires 1..=64 bands"
+            (1..=MAX_BANDS).contains(&bands.len()),
+            "memory raster requires 1..={MAX_BANDS} bands"
         );
 
         let mut total_referenced_bytes: usize = 0;
@@ -528,7 +612,10 @@ impl MemoryRasterSource {
         id_hasher.update(&serde_json::to_vec(&grid)?);
         id_hasher.update(&[u8::from(allow_rotated)]);
 
-        for (bi, band) in bands.into_iter().enumerate() {
+        for (bi, mut band) in bands.into_iter().enumerate() {
+            band.nodata = band
+                .nodata
+                .map(|value| nodata_as_stored(value, band.scalar_type));
             check_cancel(cancel)?;
             ensure!(
                 band.scale.is_finite() && band.offset.is_finite(),
@@ -552,6 +639,7 @@ impl MemoryRasterSource {
                 .checked_mul(bw)
                 .context("memory band sample total byte overflow")?;
 
+            let mut precomputed_sample_digest: Option<blake3::Hash> = None;
             let sample_row_stride_bytes = match &band.samples_le {
                 MemoryStorage::Owned(bytes) => {
                     ensure!(
@@ -568,7 +656,7 @@ impl MemoryRasterSource {
                     ptr,
                     len,
                     row_stride_bytes,
-                    ..
+                    initial_blake3,
                 } => {
                     has_pinned_external = true;
                     validate_raw_slice_bounds(*ptr, *len)?;
@@ -586,7 +674,12 @@ impl MemoryRasterSource {
                         *len >= min_len,
                         "memory band {bi} pinned sample length {len} < required span {min_len}"
                     );
-                    band.samples_le.verify_immutable()?;
+                    if !freshly_hashed {
+                        band.samples_le.verify_immutable()?;
+                    }
+                    if *row_stride_bytes == packed_sample_row && *len == packed_sample_total {
+                        precomputed_sample_digest = Some(*initial_blake3);
+                    }
                     *row_stride_bytes
                 }
             };
@@ -601,6 +694,7 @@ impl MemoryRasterSource {
             owned_retained_bytes =
                 owned_retained_bytes.saturating_add(band.samples_le.owned_bytes());
 
+            let mut precomputed_mask_digest: Option<blake3::Hash> = None;
             let mask_row_stride_bytes = if let Some(mask) = &band.mask {
                 let stride = match mask {
                     MemoryStorage::Owned(bytes) => {
@@ -615,7 +709,7 @@ impl MemoryRasterSource {
                         ptr,
                         len,
                         row_stride_bytes,
-                        ..
+                        initial_blake3,
                     } => {
                         has_pinned_external = true;
                         validate_raw_slice_bounds(*ptr, *len)?;
@@ -634,7 +728,12 @@ impl MemoryRasterSource {
                             *len >= min_len,
                             "memory band {bi} pinned mask length {len} < required span {min_len}"
                         );
-                        mask.verify_immutable()?;
+                        if !freshly_hashed {
+                            mask.verify_immutable()?;
+                        }
+                        if *row_stride_bytes == grid.width && *len == cells {
+                            precomputed_mask_digest = Some(*initial_blake3);
+                        }
                         *row_stride_bytes
                     }
                 };
@@ -661,38 +760,30 @@ impl MemoryRasterSource {
             id_hasher.update(&band.scale.to_bits().to_le_bytes());
             id_hasher.update(&band.offset.to_bits().to_le_bytes());
             id_hasher.update(serde_json::to_string(&band.unit)?.as_bytes());
-            let sample_bytes = band.samples_le.as_slice()?;
-            if sample_row_stride_bytes == packed_sample_row {
-                for chunk in sample_bytes[..packed_sample_total].chunks(HASH_CHUNK_BYTES) {
-                    check_cancel(cancel)?;
-                    id_hasher.update(chunk);
-                }
-            } else {
-                for row in 0..grid.height {
-                    if row & 255 == 0 {
-                        check_cancel(cancel)?;
-                    }
-                    let off = row * sample_row_stride_bytes;
-                    id_hasher.update(&sample_bytes[off..off + packed_sample_row]);
-                }
-            }
+            let sample_digest = match precomputed_sample_digest {
+                Some(digest) => digest,
+                None => hash_logical_2d_cancellable(
+                    band.samples_le.as_slice()?,
+                    packed_sample_row,
+                    grid.height,
+                    sample_row_stride_bytes,
+                    cancel,
+                )?,
+            };
+            id_hasher.update(sample_digest.as_bytes());
             if let Some(mask) = &band.mask {
                 id_hasher.update(&[1u8]);
-                let mask_bytes = mask.as_slice()?;
-                if mask_row_stride_bytes == grid.width {
-                    for chunk in mask_bytes[..cells].chunks(HASH_CHUNK_BYTES) {
-                        check_cancel(cancel)?;
-                        id_hasher.update(chunk);
-                    }
-                } else {
-                    for row in 0..grid.height {
-                        if row & 255 == 0 {
-                            check_cancel(cancel)?;
-                        }
-                        let off = row * mask_row_stride_bytes;
-                        id_hasher.update(&mask_bytes[off..off + grid.width]);
-                    }
-                }
+                let mask_digest = match precomputed_mask_digest {
+                    Some(digest) => digest,
+                    None => hash_logical_2d_cancellable(
+                        mask.as_slice()?,
+                        grid.width,
+                        grid.height,
+                        mask_row_stride_bytes,
+                        cancel,
+                    )?,
+                };
+                id_hasher.update(mask_digest.as_bytes());
             } else {
                 id_hasher.update(&[0u8]);
             }
@@ -805,8 +896,8 @@ impl MemoryRasterSource {
         validate_memory_grid(&grid, allow_rotated)?;
         let cells = grid.cells()?;
         ensure!(
-            (1..=64).contains(&raw.band_count) && !raw.bands.is_null(),
-            "SkarveMemoryRasterC requires 1..=64 non-null bands"
+            (1..=MAX_BANDS).contains(&raw.band_count) && !raw.bands.is_null(),
+            "SkarveMemoryRasterC requires 1..={MAX_BANDS} non-null bands"
         );
         let c_bands = unsafe { std::slice::from_raw_parts(raw.bands, raw.band_count) };
 
@@ -944,7 +1035,7 @@ impl MemoryRasterSource {
             });
         }
 
-        Self::new_cancellable(grid, bands, allow_rotated, cancel)
+        Self::new_cancellable_inner(grid, bands, allow_rotated, true, cancel)
     }
 
     pub fn allow_rotated(&self) -> bool {
@@ -1428,8 +1519,30 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        check_cancel(cancel)?;
         self.verify_immutable()?;
+        let grid = &self.metadata.grid;
+        let wanted = Wanted {
+            window: [0, 0, grid.width, grid.height],
+            bands,
+        };
+        let metrics =
+            self.scan_native_tile(tile_y, tile_x, wanted, &[], max_bytes, cancel, visitor)?;
+        self.verify_immutable()?;
+        Ok(metrics)
+    }
+
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: Wanted<'_>,
+        nodata: &[f64],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        let bands = wanted.bands;
+        check_cancel(cancel)?;
         ensure!(
             !bands.is_empty() && bands.len() <= 64 && bands.iter().all(|&b| b < self.bands.len()),
             "band index out of range"
@@ -1461,8 +1574,7 @@ impl WindowSource for MemoryRasterSource {
             views.push(self.make_tile_view(bi, x0, y0, tw, th, sc)?);
         }
         let prep_ms = started.elapsed().as_secs_f64() * 1000.0;
-        visitor(&views)?;
-        self.verify_immutable()?;
+        hiding(nodata, visitor)(&views)?;
         Ok(Some(ReadMetrics {
             read_decode_ms: prep_ms,
             normalization_ms: 0.0,
@@ -1493,20 +1605,9 @@ impl WindowSource for MemoryRasterSource {
             "band index out of range"
         );
 
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
+        let recipe = Recipe::new(options);
         if tasks.is_empty() {
-            let accumulators = bands.iter().map(|_| Acc::new(bins, options)).collect();
-            return Ok(Some(NativeTileReduction {
-                accumulators,
-                tiles_read: 0,
-                cache_hits: 0,
-                cache_misses: 0,
-                decoded_bytes: 0,
-                raster_io_calls: 0,
-                read_decode_ms: 0.0,
-                aggregation_ms: 0.0,
-                max_tile_resident_bytes: 0,
-            }));
+            return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
         let mut check_indices = bands.to_vec();
@@ -1518,7 +1619,6 @@ impl WindowSource for MemoryRasterSource {
         let worker_scratch = self.per_worker_scratch_bound(&check_indices, options);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
 
         if weight_band.is_none() {
             let total_jobs = tasks.len() * bands.len();
@@ -1539,24 +1639,13 @@ impl WindowSource for MemoryRasterSource {
                 let view = self.make_tile_view(bi, x0, y0, tw, th, &scratch)?;
                 let prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let t1 = Instant::now();
-                let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
-                reduce_typed_tile_into(
-                    &mut acc,
-                    &view,
-                    &task.spans,
-                    &task.cells,
-                    options,
-                    None,
-                    cancel,
-                )?;
+                let mut acc = Acc::new(&recipe);
+                reduce_typed_tile_into(&mut acc, &view, &task.spans, &task.cells, None, cancel)?;
                 let agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                 Ok((band_pos, acc, prep_ms, agg_ms, resident))
             })?;
 
-            let mut accumulators: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
             let mut read_decode_ms = 0.0f64;
             let mut aggregation_ms = 0.0f64;
             let mut decoded_bytes = 0u64;
@@ -1597,10 +1686,7 @@ impl WindowSource for MemoryRasterSource {
             let w_view = self.make_tile_view(wb, x0, y0, tw, th, &w_scratch)?;
             let mut prep_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let mut agg_ms = 0.0f64;
-            let mut band_accs: Vec<Acc> = bands
-                .iter()
-                .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-                .collect();
+            let mut band_accs: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
 
             for (pos, &bi) in bands.iter().enumerate() {
                 if bi == wb {
@@ -1610,7 +1696,6 @@ impl WindowSource for MemoryRasterSource {
                         &w_view,
                         &task.spans,
                         &task.cells,
-                        options,
                         Some(&w_view),
                         cancel,
                     )?;
@@ -1633,7 +1718,6 @@ impl WindowSource for MemoryRasterSource {
                         &b_view,
                         &task.spans,
                         &task.cells,
-                        options,
                         Some(&w_view),
                         cancel,
                     )?;
@@ -1643,10 +1727,7 @@ impl WindowSource for MemoryRasterSource {
             Ok((band_accs, prep_ms, agg_ms, resident))
         })?;
 
-        let mut accumulators: Vec<Acc> = bands
-            .iter()
-            .map(|_| Acc::new_shared(bins, options, Arc::clone(&merge_key)))
-            .collect();
+        let mut accumulators: Vec<Acc> = bands.iter().map(|_| Acc::new(&recipe)).collect();
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut decoded_bytes = 0u64;
@@ -1714,8 +1795,7 @@ impl WindowSource for MemoryRasterSource {
         let worker_scratch = self.per_worker_scratch_bound(bands, options);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let effective_workers = threads.min(max_workers).max(1);
-        let bins = options.histogram_edges.as_ref().map_or(0, |e| e.len() - 1);
-        let merge_key: Arc<str> = Arc::from(options.reducer_identity());
+        let recipe = Recipe::new(options);
 
         let total_jobs = groups.len() * bands.len();
         let mut total_read_ms = 0.0f64;
@@ -1747,10 +1827,10 @@ impl WindowSource for MemoryRasterSource {
                 for &wi in win_indices {
                     let w = &tiles[wi];
                     for sel in &w.selections {
-                        let mut acc = Acc::new_shared(bins, options, Arc::clone(&merge_key));
+                        let mut acc = Acc::new(&recipe);
                         reduce_typed_tile_into_offset(
-                            &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, options,
-                            None, cancel,
+                            &mut acc, &view, sel.spans, sel.cells, w.local_y, w.local_x, None,
+                            cancel,
                         )?;
                         zone_accs.push((sel.zone, acc));
                     }
@@ -2167,20 +2247,12 @@ mod tests {
             }
         }
 
-        let mk: Arc<str> = Arc::from(opts.reducer_identity());
+        let recipe = Recipe::new(&opts);
         let mut accs_1: Vec<Vec<Acc>> = (0..2)
-            .map(|_| {
-                (0..2)
-                    .map(|_| Acc::new_shared(0, &opts, Arc::clone(&mk)))
-                    .collect()
-            })
+            .map(|_| (0..2).map(|_| Acc::new(&recipe)).collect())
             .collect();
         let mut accs_8: Vec<Vec<Acc>> = (0..2)
-            .map(|_| {
-                (0..2)
-                    .map(|_| Acc::new_shared(0, &opts, Arc::clone(&mk)))
-                    .collect()
-            })
+            .map(|_| (0..2).map(|_| Acc::new(&recipe)).collect())
             .collect();
 
         src.reduce_native_batch_tiles(
@@ -2296,5 +2368,101 @@ mod tests {
         data[0] = 99;
         copied_src.verify_immutable().unwrap();
         assert!(pinned_src.verify_immutable().is_err());
+    }
+
+    #[test]
+    fn parallel_blake3_hashing_matches_owned_packed_and_strided_over_4mib() {
+        // 1024 x 1200 Float32 = 4.9152 MiB (> 4 MiB parallel stripe threshold).
+        let (w, h) = (1024usize, 1200usize);
+        let row_bytes = w * 4;
+        let mut packed = vec![0u8; row_bytes * h];
+        for (i, chunk) in packed.chunks_exact_mut(4).enumerate() {
+            let v = ((i as u32).wrapping_mul(2654435761) >> 8) as f32 * 0.01;
+            chunk.copy_from_slice(&v.to_le_bytes());
+        }
+
+        // Build a strided copy with 16 bytes of non-zero padding at the end of every row.
+        let pad = 16usize;
+        let strided_stride = row_bytes + pad;
+        let mut strided = vec![0x5Au8; strided_stride * h];
+        for r in 0..h {
+            strided[r * strided_stride..r * strided_stride + row_bytes]
+                .copy_from_slice(&packed[r * row_bytes..(r + 1) * row_bytes]);
+        }
+
+        let grid = sample_grid(w, h);
+        let cancel = AtomicBool::new(false);
+
+        let owned = MemoryRasterSource::new_cancellable(
+            grid.clone(),
+            vec![MemoryBandInput::new(
+                RawScalarType::Float32,
+                MemoryStorage::copy_from_slice(&packed).unwrap(),
+            )],
+            false,
+            &cancel,
+        )
+        .unwrap();
+
+        let crs_c = CString::new(grid.crs.as_str()).unwrap();
+        let band_packed = SkarveMemoryBandC {
+            data: packed.as_ptr(),
+            data_len: packed.len(),
+            row_stride_bytes: 0,
+            mask: std::ptr::null(),
+            mask_len: 0,
+            mask_row_stride_bytes: 0,
+            scalar_type: SKARVE_SCALAR_FLOAT32,
+            has_nodata: 0,
+            nodata: 0.0,
+            scale: 1.0,
+            offset: 0.0,
+            unit: std::ptr::null(),
+            description: std::ptr::null(),
+        };
+        let desc_packed = SkarveMemoryRasterC {
+            width: w,
+            height: h,
+            transform: grid.transform,
+            crs: crs_c.as_ptr(),
+            bands: &band_packed,
+            band_count: 1,
+            mode: SKARVE_MEMORY_MODE_PINNED,
+            allow_rotated: 0,
+        };
+        let pinned_packed =
+            unsafe { MemoryRasterSource::from_c_descriptor(&desc_packed, &cancel) }.unwrap();
+
+        let band_strided = SkarveMemoryBandC {
+            data: strided.as_ptr(),
+            data_len: strided.len(),
+            row_stride_bytes: strided_stride,
+            ..band_packed
+        };
+        let desc_strided = SkarveMemoryRasterC {
+            bands: &band_strided,
+            ..desc_packed
+        };
+        let pinned_strided =
+            unsafe { MemoryRasterSource::from_c_descriptor(&desc_strided, &cancel) }.unwrap();
+
+        assert_eq!(
+            owned.metadata().source_id,
+            pinned_packed.metadata().source_id
+        );
+        assert_eq!(
+            owned.metadata().source_id,
+            pinned_strided.metadata().source_id
+        );
+        pinned_packed.verify_immutable().unwrap();
+        pinned_strided.verify_immutable().unwrap();
+
+        // Mutating a byte deep inside a later stripe (> 3 MiB in) must fail verify_immutable!
+        packed[3 * 1024 * 1024 + 17] ^= 0x01;
+        assert!(pinned_packed.verify_immutable().is_err());
+
+        // Mutating a logical pixel deep inside the strided buffer must fail verify_immutable!
+        strided[900 * strided_stride + 12] ^= 0x01;
+        assert!(pinned_strided.verify_immutable().is_err());
     }
 }

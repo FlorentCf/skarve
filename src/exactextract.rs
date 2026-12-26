@@ -81,34 +81,11 @@ pub fn statistics(options: &Options) -> Result<Vec<String>> {
 /// Validate using the ordinary geometry contract, then encode the ORIGINAL world
 /// coordinates once. Round-tripping through pixel coordinates would change them.
 fn geometry_wkb(v: &Value, grid: &Grid, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    crate::coverage::geometry(v, grid, cancel)?;
-    fn polygon(v: &Value, out: &mut Vec<u8>) {
-        out.push(1);
-        out.extend(3_u32.to_le_bytes());
-        let rings = v.as_array().expect("validated rings");
-        out.extend((rings.len() as u32).to_le_bytes());
-        for ring in rings {
-            let points = ring.as_array().expect("validated points");
-            out.extend((points.len() as u32).to_le_bytes());
-            for p in points {
-                out.extend(p[0].as_f64().expect("validated x").to_le_bytes());
-                out.extend(p[1].as_f64().expect("validated y").to_le_bytes());
-            }
-        }
-    }
-    let mut bytes = Vec::new();
-    if v["type"] == "Polygon" {
-        polygon(&v["coordinates"], &mut bytes)
-    } else {
-        bytes.push(1);
-        bytes.extend(6_u32.to_le_bytes());
-        let parts = v["coordinates"].as_array().expect("validated parts");
-        bytes.extend((parts.len() as u32).to_le_bytes());
-        for part in parts {
-            polygon(part, &mut bytes);
-        }
-    }
-    Ok(bytes)
+    Ok(
+        crate::coverage::Zone::read(v, grid, crate::model::MAX_BYTES, cancel)?
+            .world
+            .to_wkb(),
+    )
 }
 
 /// This deliberately bounded contract matches unscaled Rasterio arrays. It does
@@ -372,7 +349,7 @@ pub fn execute(
             rasterio_metadata(input.source)?;
             coverage_grid(&meta.grid, true)?;
         }
-        input.source.verify_immutable()?;
+        input.source.verify_before_query()?;
         descriptors.push(Descriptor {
             source_id: meta.source_id.clone(),
             grid: meta.grid.clone(),
@@ -601,6 +578,7 @@ mod ffi {
             );
             let key = window_key(&self.keys[group], [x, y, w, h], &[band]);
             let raster = if let Some(cached) = self.cache.get(&key) {
+                source.verify_window([x, y, w, h], &[band], self.cancel)?;
                 cached
             } else {
                 let required = if self.limits.rasterio_compatible {

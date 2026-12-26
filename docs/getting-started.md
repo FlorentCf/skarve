@@ -2,6 +2,18 @@
 
 Install Skarve using [INSTALL.md](INSTALL.md) (works on Linux, macOS, and Windows for Python, Node.js/TypeScript, Rust, and CLI).
 
+## Measure many zones with one call
+
+```python
+from skarve import zonal_stats
+
+table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max"], include="name")
+```
+
+This is all that most work in Python needs. See [Statistics of many zones](zonal-stats.md)
+for the zones, rasters and statistics it takes. The rest of this page is about single
+zones, with full control and all details in the result.
+
 ## 1. Query any GeoTIFF or Cloud Optimized GeoTIFF directly
 
 You do **not** need to preprocess your rasters to use Skarve. Pass any local GeoTIFF/COG path or remote HTTP/HTTPS COG URL directly to `infuse`:
@@ -9,7 +21,7 @@ You do **not** need to preprocess your rasters to use Skarve. Pass any local Geo
 ```python
 from skarve import Skarve
 
-# Works with GeoJSON dicts, Shapely geometries, or raw 2D WKB bytes
+# Works with GeoJSON dicts, Shapely geometries, or raw WKB bytes
 polygon = {
     "type": "Polygon",
     "coordinates": [[[4.30, 50.80], [4.45, 50.80], [4.45, 50.90], [4.30, 50.90], [4.30, 50.80]]],
@@ -27,16 +39,18 @@ with Skarve() as engine:
         print(result["bands"][0])
 ```
 
-For remote HTTP/HTTPS Cloud Optimized GeoTIFFs (e.g., S3, Cloudflare R2, GCS), configure cold-start HTTP options explicitly:
+For Cloud Optimized GeoTIFFs on a server or in a [bucket](sources-and-caching.md#files-in-buckets)
+(e.g., S3, Cloudflare R2, GCS), some [HTTP options](sources-and-caching.md#rasters-on-a-server) make a
+big difference:
 
 ```python
 spec = {
     "location": "https://example.com/elevation_cog.tif",
     "http": {
-        "max_concurrency": 4,
+        "max_concurrency": 16,
         "cache_bytes": 16 << 20,
-        "metadata_prefetch_bytes": 262144,
-        "small_read_page_bytes": 32768,
+        "fused_open": True,
+        "metadata_prefetch_bytes": 1 << 16,
     },
 }
 with Skarve() as engine:

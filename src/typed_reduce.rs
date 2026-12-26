@@ -13,12 +13,13 @@
 //! - Non-finite samples (`NaN` / `±Inf`), mask zeros, and NoData values follow the exact
 //!   same validity contract as `crate::source::normalize_raw_sample`.
 use crate::{
-    aggregate::{Acc, Options},
+    aggregate::Acc,
     coverage::{Cell, Span},
-    model::{Sum, check_cancel},
-    source::{RawScalarType, normalize_raw_sample},
+    model::{Band, Raster, Sum, check_cancel},
+    source::{RasterMetadata, RawScalarType, nodata_as_stored, normalize_raw_sample},
+    vectors::wide_vectors,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::sync::atomic::AtomicBool;
 
 /// Borrowed raw little-endian view of one raster band inside a decoded tile buffer.
@@ -40,6 +41,71 @@ pub struct TypedBandView<'a> {
     pub offset: f64,
 }
 
+/// Bands that [`separate_bands`] copies at once. Their values are mostly in one cache line.
+pub(crate) const SEPARATED: usize = 16;
+
+/// Whether these bands of a tile are stored pixel by pixel, with so many bytes for each pixel that
+/// reading one band after the other would load most of the tile for each of them.
+pub(crate) fn are_far_apart(views: &[TypedBandView<'_>]) -> bool {
+    let first = &views[0];
+    views.len() >= 4
+        && first.pixel_stride_bytes >= 64
+        && views.iter().all(|view| {
+            view.samples_le.as_ptr() == first.samples_le.as_ptr()
+                && view.pixel_stride_bytes == first.pixel_stride_bytes
+                && view.scalar_type == first.scalar_type
+                && (view.width, view.height) == (first.width, first.height)
+        })
+}
+
+/// Copy up to [`SEPARATED`] bands for which [`are_far_apart`] is true, so that the values of each
+/// follow each other.
+pub(crate) fn separate_bands<'a>(
+    views: &[TypedBandView<'a>],
+    buffer: &'a mut Vec<u8>,
+) -> Vec<TypedBandView<'a>> {
+    /// A few pixels at a time, because the places of one pixel in all bands often compete for the
+    /// same lines of the processor's cache.
+    fn copy<const N: usize>(views: &[TypedBandView<'_>], pixels: usize, buffer: &mut [u8]) {
+        const PIXELS: usize = 16;
+        let (samples, stride) = (views[0].samples_le, views[0].pixel_stride_bytes);
+        let mut block = [[[0; N]; PIXELS]; SEPARATED];
+        for first in (0..pixels).step_by(PIXELS) {
+            let count = PIXELS.min(pixels - first);
+            let samples = &samples[first * stride..];
+            for i in 0..count {
+                let pixel = &samples[i * stride..];
+                for (view, values) in views.iter().zip(&mut block) {
+                    values[i].copy_from_slice(&pixel[view.band_offset_bytes..][..N]);
+                }
+            }
+            for (band, values) in block[..views.len()].iter().enumerate() {
+                let to = &mut buffer[(band * pixels + first) * N..][..count * N];
+                to.copy_from_slice(values[..count].as_flattened());
+            }
+        }
+    }
+    assert!(views.len() <= SEPARATED);
+    let (first, bytes) = (views[0], views[0].scalar_type.byte_width());
+    let pixels = first.width * first.height;
+    buffer.resize(views.len() * pixels * bytes, 0);
+    match bytes {
+        1 => copy::<1>(views, pixels, buffer),
+        2 => copy::<2>(views, pixels, buffer),
+        4 => copy::<4>(views, pixels, buffer),
+        _ => copy::<8>(views, pixels, buffer),
+    }
+    let bands = views.iter().zip(buffer.chunks_exact(pixels * bytes));
+    bands
+        .map(|(view, samples_le)| TypedBandView {
+            samples_le,
+            pixel_stride_bytes: bytes,
+            band_offset_bytes: 0,
+            ..*view
+        })
+        .collect()
+}
+
 impl<'a> TypedBandView<'a> {
     #[inline]
     pub fn is_contiguous(&self) -> bool {
@@ -49,6 +115,63 @@ impl<'a> TypedBandView<'a> {
     #[inline]
     pub fn is_identity_affine(&self) -> bool {
         self.scale == 1.0 && self.offset == 0.0
+    }
+
+    /// The same band, in which pixels with one of `values` are missing as well. `mask` is used if
+    /// the band has more such values than one.
+    pub(crate) fn without<'b>(&self, values: &[f64], mask: &'b mut Vec<u8>) -> TypedBandView<'b>
+    where
+        'a: 'b,
+    {
+        let mut view: TypedBandView<'b> = *self;
+        let stored = |&value: &f64| nodata_as_stored(value, self.scalar_type);
+        // Values that are not finite are always missing.
+        let mut values = (values.iter().map(stored))
+            .filter(|value| value.is_finite() && self.nodata != Some(*value));
+        if view.nodata.is_none_or(|value| !value.is_finite()) {
+            view.nodata = values.next().or(view.nodata);
+        }
+        let values: Vec<f64> = values.collect();
+        if values.is_empty() {
+            return view;
+        }
+        let missing = |pixel: usize| {
+            let place = pixel * self.pixel_stride_bytes + self.band_offset_bytes;
+            values.contains(&decode_scalar_le(self.samples_le, place, self.scalar_type))
+        };
+        // The last row ends with the last pixel, if this is a part of a wider raster in memory.
+        let pixels =
+            (self.samples_le.len() - self.band_offset_bytes).div_ceil(self.pixel_stride_bytes);
+        mask.clear();
+        mask.extend((0..pixels.min(self.width * self.height)).map(|pixel| {
+            let kept = self.mask.map_or(255, |mask| mask[pixel]);
+            if missing(pixel) { 0 } else { kept }
+        }));
+        view.mask = Some(mask);
+        view
+    }
+
+    /// Look at numbers in the memory of a little-endian computer as if they were a stored tile.
+    pub fn of(values: &'a [f64], mask: Option<&'a [bool]>, width: usize, height: usize) -> Self {
+        // SAFETY: any initialized `f64` and `bool` can be read as bytes, and the slices cover
+        // exactly the memory that is borrowed.
+        let (samples_le, mask) = unsafe {
+            let bytes = std::slice::from_raw_parts(values.as_ptr().cast(), size_of_val(values));
+            let mask = mask.map(|m| std::slice::from_raw_parts(m.as_ptr().cast(), m.len()));
+            (bytes, mask)
+        };
+        Self {
+            samples_le,
+            mask,
+            width,
+            height,
+            scalar_type: RawScalarType::Float64,
+            pixel_stride_bytes: 8,
+            band_offset_bytes: 0,
+            nodata: None,
+            scale: 1.,
+            offset: 0.,
+        }
     }
 
     /// Decode a single pixel at `(row, col)` following the exact `normalize_raw_sample` contract.
@@ -62,6 +185,123 @@ impl<'a> TypedBandView<'a> {
         let off = idx * self.pixel_stride_bytes + self.band_offset_bytes;
         let raw = decode_scalar_le(self.samples_le, off, self.scalar_type);
         normalize_raw_sample(raw, mask_byte, self.nodata, self.scale, self.offset)
+    }
+}
+
+/// Pass bands on to a visitor in which pixels with one of some stored values are missing as well.
+pub(crate) fn hiding<'a>(
+    nodata: &'a [f64],
+    visitor: &'a mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+) -> impl FnMut(&[TypedBandView<'_>]) -> Result<()> + 'a {
+    move |views| {
+        if nodata.is_empty() {
+            return visitor(views);
+        }
+        let mut masks = vec![Vec::new(); views.len()];
+        let views = views.iter().zip(&mut masks);
+        let views: Vec<_> = views
+            .map(|(view, mask)| view.without(nodata, mask))
+            .collect();
+        visitor(&views)
+    }
+}
+
+/// Look at decoded bands of a source as if they were a stored tile. Pixels with one of the stored
+/// values in `nodata` are missing as well.
+pub(crate) fn raster_views<'a>(
+    raster: &'a mut Raster,
+    metadata: &RasterMetadata,
+    bands: &[usize],
+    nodata: &[f64],
+) -> Result<Vec<TypedBandView<'a>>> {
+    let (width, height) = (raster.grid.width, raster.grid.height);
+    for (band, &index) in raster.bands.iter_mut().zip(bands) {
+        ensure!(
+            [band.values.len(), band.valid.len()] == [width * height; 2],
+            "source returned a window of the wrong size"
+        );
+        let meta = &metadata.bands[index];
+        let stored = RawScalarType::from_gdal_name(&meta.data_type).ok();
+        for &value in nodata {
+            let value = stored.map_or(value, |t| nodata_as_stored(value, t));
+            let missing = value * meta.scale + meta.offset;
+            let pixels = band.valid.iter_mut().zip(&band.values);
+            pixels.for_each(|(valid, value)| *valid &= *value != missing);
+        }
+    }
+    let view = |band: &'a Band| {
+        let mask = band.valid.contains(&false).then_some(&band.valid[..]);
+        TypedBandView::of(&band.values, mask, width, height)
+    };
+    Ok(raster.bands.iter().map(view).collect())
+}
+
+wide_vectors! {
+    /// Write the values of some pixels in a row to `out`. A pixel without data becomes NaN.
+    pub(crate) fn read_row(view: &TypedBandView<'_>, row: usize, start: usize, out: &mut [f64]) {
+        let first = row * view.width + start;
+        match view.scalar_type {
+            RawScalarType::Byte => read_numbers(view, first, out, |[v]: [u8; 1]| v.into()),
+            RawScalarType::Int8 => read_numbers(view, first, out, |v| i8::from_le_bytes(v).into()),
+            RawScalarType::UInt16 => {
+                read_numbers(view, first, out, |v| u16::from_le_bytes(v).into());
+            }
+            RawScalarType::Int16 => {
+                read_numbers(view, first, out, |v| i16::from_le_bytes(v).into());
+            }
+            RawScalarType::UInt32 => {
+                read_numbers(view, first, out, |v| u32::from_le_bytes(v).into());
+            }
+            RawScalarType::Int32 => {
+                read_numbers(view, first, out, |v| i32::from_le_bytes(v).into());
+            }
+            RawScalarType::Float32 => {
+                read_numbers(view, first, out, |v| f32::from_le_bytes(v).into());
+            }
+            RawScalarType::Float64 => read_numbers(view, first, out, f64::from_le_bytes),
+        }
+        if let Some(mask) = view.mask {
+            for (value, &mask) in out.iter_mut().zip(&mask[first..]) {
+                *value = if mask == 0 { f64::NAN } else { *value };
+            }
+        }
+    }
+}
+
+/// Decode pixels that follow each other, as [`normalize_raw_sample`] does.
+#[inline(always)]
+fn read_numbers<const BYTES: usize>(
+    view: &TypedBandView<'_>,
+    first: usize,
+    out: &mut [f64],
+    number: impl Fn([u8; BYTES]) -> f64,
+) {
+    let (scale, offset) = (view.scale, view.offset);
+    // NaN is not equal to any number.
+    let nodata = view.nodata.unwrap_or(f64::NAN);
+    let decode = |stored: [u8; BYTES]| {
+        let stored = number(stored);
+        let value = stored * scale + offset;
+        // A number that is not finite does not become finite by this.
+        if (stored != nodata) & (value.abs() < f64::INFINITY) {
+            value
+        } else {
+            f64::NAN
+        }
+    };
+    if view.is_contiguous() {
+        let bytes = &view.samples_le[first * BYTES..][..out.len() * BYTES];
+        let stored = bytes.as_chunks::<BYTES>().0;
+        for (out, stored) in out.iter_mut().zip(stored) {
+            *out = decode(*stored);
+        }
+    } else {
+        let step = view.pixel_stride_bytes;
+        for (i, out) in out.iter_mut().enumerate() {
+            let place = (first + i) * step + view.band_offset_bytes;
+            let stored = view.samples_le[place..].first_chunk::<BYTES>();
+            *out = stored.map_or(f64::NAN, |stored| decode(*stored));
+        }
     }
 }
 
@@ -1716,6 +1956,215 @@ pub(crate) fn summarize_raw_contiguous(
     reduce_span_fast_dispatch::<true, true, true>(&view, 0, 0, count_cells)
 }
 
+/// Add the count, and the sum, minimum and maximum if they are wanted, of whole pixels.
+fn reduce_spans(
+    acc: &mut Acc,
+    view: &TypedBandView<'_>,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    // Dispatch once per tile on the exact requested stat mask so inner loops have zero branches.
+    macro_rules! run_spans {
+        ($ns:expr, $nmin:expr, $nmax:expr) => {{
+            let mut total = SpanStats::default();
+            for (si, s) in spans.iter().enumerate() {
+                if si & 63 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let st = reduce_span_fast_dispatch::<$ns, $nmin, $nmax>(
+                    view,
+                    s.row + row_offset,
+                    s.start + col_offset,
+                    s.end + col_offset,
+                );
+                if st.count > 0 {
+                    if $ns {
+                        total.sum.merge(st.sum);
+                    }
+                    total.count += st.count;
+                    if $nmin {
+                        total.min = total.min.min(st.min);
+                    }
+                    if $nmax {
+                        total.max = total.max.max(st.max);
+                    }
+                }
+            }
+            if total.count > 0 {
+                acc.merge_summary(total.sum, total.count, total.min, total.max);
+            }
+        }};
+    }
+    match (acc.recipe.sum, acc.recipe.min, acc.recipe.max) {
+        (true, true, true) => run_spans!(true, true, true),
+        (true, false, false) => run_spans!(true, false, false),
+        (false, false, false) => run_spans!(false, false, false),
+        (true, true, false) => run_spans!(true, true, false),
+        (true, false, true) => run_spans!(true, false, true),
+        (false, true, true) => run_spans!(false, true, true),
+        (false, true, false) => run_spans!(false, true, false),
+        (false, false, true) => run_spans!(false, false, true),
+    }
+    Ok(())
+}
+
+/// Add whole pixels of a band with only 256 different values, without weights.
+fn reduce_bytes(
+    acc: &mut Acc,
+    view: &TypedBandView<'_>,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    // 4-way interleaved 256-bin histogram collapses arbitrary-length u8/i8 spans
+    // into <= 256 exact counts in O(N) without store-to-load stalls or per-pixel branches!
+    let mut h0 = [0u64; 256];
+    let mut h1 = [0u64; 256];
+    let mut h2 = [0u64; 256];
+    let mut h3 = [0u64; 256];
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let idx0 = (s.row + row_offset) * view.width + (s.start + col_offset);
+        let idx1 = (s.row + row_offset) * view.width + (s.end + col_offset);
+        let slice = &view.samples_le[idx0..idx1];
+        if let Some(m) = view.mask.map(|m| &m[idx0..idx1]) {
+            for (&b, &mb) in slice.iter().zip(m) {
+                if mb != 0 {
+                    h0[b as usize] += 1;
+                }
+            }
+        } else {
+            let mut i = 0usize;
+            while i + 4 <= slice.len() {
+                h0[slice[i] as usize] += 1;
+                h1[slice[i + 1] as usize] += 1;
+                h2[slice[i + 2] as usize] += 1;
+                h3[slice[i + 3] as usize] += 1;
+                i += 4;
+            }
+            while i < slice.len() {
+                h0[slice[i] as usize] += 1;
+                i += 1;
+            }
+        }
+    }
+    let mut sum = Sum::default();
+    let mut total_count = 0usize;
+    let mut vmin = f64::INFINITY;
+    let mut vmax = f64::NEG_INFINITY;
+    for code in 0..256usize {
+        let cnt = h0[code] + h1[code] + h2[code] + h3[code];
+        if cnt == 0 {
+            continue;
+        }
+        let raw = if view.scalar_type == RawScalarType::Byte {
+            code as f64
+        } else {
+            (code as u8 as i8) as f64
+        };
+        let (v, valid) = normalize_raw_sample(raw, 255, view.nodata, view.scale, view.offset);
+        if !valid {
+            continue;
+        }
+        total_count += cnt as usize;
+        if acc.recipe.sum {
+            sum.add(v * (cnt as f64));
+        }
+        if acc.recipe.min {
+            vmin = vmin.min(v);
+        }
+        if acc.recipe.max {
+            vmax = vmax.max(v);
+        }
+        if let Some(reducers) = &mut acc.extensions {
+            reducers.add_unweighted_count(v, cnt);
+        }
+    }
+    if total_count > 0 {
+        acc.merge_summary(sum, total_count, vmin, vmax);
+    }
+    Ok(())
+}
+
+/// Give the values of whole pixels without weights to the statistics that need each of them.
+fn pass_on_spans(
+    acc: &mut Acc,
+    view: &TypedBandView<'_>,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let Some(reducers) = &mut acc.extensions else {
+        return Ok(());
+    };
+    reducers.reserve_whole(spans.iter().map(|s| s.end - s.start).sum())?;
+    let mut last_row = usize::MAX;
+    let read = |row: usize, start: usize, out: &mut [f64]| {
+        if row != last_row {
+            check_cancel(cancel)?;
+            last_row = row;
+        }
+        read_row(view, row + row_offset, start + col_offset, out);
+        Ok(())
+    };
+    each_block(spans, read, |values| {
+        reducers.add_unweighted_unit_slice(values);
+        Ok(())
+    })
+}
+
+/// Pixels that are looked at together.
+pub(crate) const BLOCK: usize = 1024;
+
+/// Visit the values of whole pixels, up to [`BLOCK`] at a time. `read` gets a row, the first column,
+/// and where to write the values. It writes NaN for pixels without data, which are left out.
+pub(crate) fn each_block(
+    spans: &[Span],
+    mut read: impl FnMut(usize, usize, &mut [f64]) -> Result<()>,
+    mut each: impl FnMut(&[f64]) -> Result<()>,
+) -> Result<()> {
+    let (mut values, mut held) = ([0.; BLOCK], 0);
+    for span in spans {
+        let mut start = span.start;
+        while start < span.end {
+            let count = (span.end - start).min(BLOCK - held);
+            let next = &mut values[held..][..count];
+            read(span.row, start, next)?;
+            held += keep_numbers(next);
+            start += count;
+            if held == BLOCK {
+                each(&values)?;
+                held = 0;
+            }
+        }
+    }
+    if held > 0 {
+        each(&values[..held])?;
+    }
+    Ok(())
+}
+
+/// Move everything that is not NaN to the front, and count it.
+fn keep_numbers(values: &mut [f64]) -> usize {
+    let missing: usize = values.iter().map(|value| usize::from(value.is_nan())).sum();
+    if missing == 0 {
+        return values.len();
+    }
+    let mut kept = 0;
+    for i in 0..values.len() {
+        let value = values[i];
+        values[kept] = value;
+        kept += usize::from(!value.is_nan());
+    }
+    kept
+}
+
 /// Reduce a tile's interior full-weight `spans` and boundary fractional `cells` directly
 /// from a borrowed raw typed band buffer into an existing `Acc` with zero full-tile copies.
 pub(crate) fn reduce_typed_tile_into(
@@ -1723,11 +2172,10 @@ pub(crate) fn reduce_typed_tile_into(
     view: &TypedBandView<'_>,
     spans: &[Span],
     cells: &[Cell],
-    options: &Options,
     weights: Option<&TypedBandView<'_>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    reduce_typed_tile_into_offset(acc, view, spans, cells, 0, 0, options, weights, cancel)
+    reduce_typed_tile_into_offset(acc, view, spans, cells, 0, 0, weights, cancel)
 }
 
 /// Reduce `spans` and `cells` whose coordinates are local to a sub-window starting at
@@ -1740,232 +2188,54 @@ pub(crate) fn reduce_typed_tile_into_offset(
     cells: &[Cell],
     row_offset: usize,
     col_offset: usize,
-    options: &Options,
     weights: Option<&TypedBandView<'_>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let edges = options.histogram_edges.as_deref();
-    if options.summaries_eligible() {
-        let need_sum = options.needs_sum();
-        let need_min = options.needs_min();
-        let need_max = options.needs_max();
-
-        // Dispatch once per tile on the exact requested stat mask so inner loops have zero branches.
-        macro_rules! run_spans {
-            ($ns:expr, $nmin:expr, $nmax:expr) => {{
-                let mut total_sum = Sum::default();
-                let mut total_count = 0usize;
-                let mut total_min = f64::INFINITY;
-                let mut total_max = f64::NEG_INFINITY;
-                for (si, s) in spans.iter().enumerate() {
-                    if si & 63 == 0 {
-                        check_cancel(cancel)?;
-                    }
-                    let st = reduce_span_fast_dispatch::<$ns, $nmin, $nmax>(
-                        view,
-                        s.row + row_offset,
-                        s.start + col_offset,
-                        s.end + col_offset,
-                    );
-                    if st.count > 0 {
-                        if $ns {
-                            total_sum.merge(st.sum);
-                        }
-                        total_count += st.count;
-                        if $nmin {
-                            total_min = total_min.min(st.min);
-                        }
-                        if $nmax {
-                            total_max = total_max.max(st.max);
-                        }
-                    }
-                }
-                if total_count > 0 {
-                    acc.merge_summary(total_sum, total_count, total_min, total_max);
-                }
-            }};
-        }
-
-        match (need_sum, need_min, need_max) {
-            (true, true, true) => run_spans!(true, true, true),
-            (true, false, false) => run_spans!(true, false, false),
-            (false, false, false) => run_spans!(false, false, false),
-            (true, true, false) => run_spans!(true, true, false),
-            (true, false, true) => run_spans!(true, false, true),
-            (false, true, true) => run_spans!(false, true, true),
-            (false, true, false) => run_spans!(false, true, false),
-            (false, false, true) => run_spans!(false, false, true),
-        }
-
+    let cell_value = |cell: &Cell| {
+        let (value, valid) = view.sample_normalized(cell.row + row_offset, cell.col + col_offset);
+        valid.then_some(value)
+    };
+    if acc.recipe.simple {
+        reduce_spans(acc, view, spans, row_offset, col_offset, cancel)?;
         for (n, c) in cells.iter().enumerate() {
             if n & 4095 == 0 {
                 check_cancel(cancel)?;
             }
-            let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
-            if valid {
-                acc.add_valid_sample(v, c.fraction, None, None);
+            if let Some(v) = cell_value(c) {
+                acc.add_valid_sample(v, c.fraction, None);
             }
         }
         return Ok(());
     }
 
-    // Fast path for unweighted extended reducers (median, quantiles, variance, stddev,
-    // categories, majority, variety) without fixed-bin histogram_edges:
-    if weights.is_none() && edges.is_none() && !spans.is_empty() {
-        if matches!(view.scalar_type, RawScalarType::Byte | RawScalarType::Int8)
-            && view.is_contiguous()
-            && options.quantile_max_samples.is_none()
-        {
-            // 4-way interleaved 256-bin histogram collapses arbitrary-length u8/i8 spans
-            // into <= 256 exact counts in O(N) without store-to-load stalls or per-pixel branches!
-            let mut h0 = [0u64; 256];
-            let mut h1 = [0u64; 256];
-            let mut h2 = [0u64; 256];
-            let mut h3 = [0u64; 256];
-            for (si, s) in spans.iter().enumerate() {
-                if si & 63 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let idx0 = (s.row + row_offset) * view.width + (s.start + col_offset);
-                let idx1 = (s.row + row_offset) * view.width + (s.end + col_offset);
-                let slice = &view.samples_le[idx0..idx1];
-                if let Some(m) = view.mask.map(|m| &m[idx0..idx1]) {
-                    for (&b, &mb) in slice.iter().zip(m) {
-                        if mb != 0 {
-                            h0[b as usize] += 1;
-                        }
-                    }
-                } else {
-                    let mut i = 0usize;
-                    while i + 4 <= slice.len() {
-                        h0[slice[i] as usize] += 1;
-                        h1[slice[i + 1] as usize] += 1;
-                        h2[slice[i + 2] as usize] += 1;
-                        h3[slice[i + 3] as usize] += 1;
-                        i += 4;
-                    }
-                    while i < slice.len() {
-                        h0[slice[i] as usize] += 1;
-                        i += 1;
-                    }
-                }
-            }
-            let mut sum = Sum::default();
-            let mut total_count = 0usize;
-            let mut vmin = f64::INFINITY;
-            let mut vmax = f64::NEG_INFINITY;
-            for code in 0..256usize {
-                let cnt = h0[code] + h1[code] + h2[code] + h3[code];
-                if cnt == 0 {
-                    continue;
-                }
-                let raw = if view.scalar_type == RawScalarType::Byte {
-                    code as f64
-                } else {
-                    (code as u8 as i8) as f64
-                };
-                let (v, valid) =
-                    normalize_raw_sample(raw, 255, view.nodata, view.scale, view.offset);
-                if !valid {
-                    continue;
-                }
-                total_count += cnt as usize;
-                if options.needs_sum() {
-                    sum.add(v * (cnt as f64));
-                }
-                if options.needs_min() {
-                    vmin = vmin.min(v);
-                }
-                if options.needs_max() {
-                    vmax = vmax.max(v);
-                }
-                if let Some(reducers) = &mut acc.extensions {
-                    reducers.add_unweighted_count(v, cnt);
-                }
-            }
-            if total_count > 0 {
-                acc.merge_summary(sum, total_count, vmin, vmax);
-            }
-            for (n, c) in cells.iter().enumerate() {
-                if n & 4095 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
-                if valid {
-                    acc.add_valid_sample(v, c.fraction, None, None);
-                }
-            }
-            return Ok(());
+    if weights.is_none() && acc.hist.is_empty() {
+        let is_byte = matches!(view.scalar_type, RawScalarType::Byte | RawScalarType::Int8);
+        let counts =
+            is_byte && view.is_contiguous() && acc.recipe.options.quantile_max_samples.is_none();
+        if spans.is_empty() {
+            // Most small zones have no whole pixels.
+        } else if counts {
+            reduce_bytes(acc, view, spans, row_offset, col_offset, cancel)?;
+        } else {
+            // These statistics do not depend on whether others are wanted as well.
+            reduce_spans(acc, view, spans, row_offset, col_offset, cancel)?;
+            pass_on_spans(acc, view, spans, row_offset, col_offset, cancel)?;
         }
-
-        // Block-buffered 256-sample interior span reduction for f32/f64/u16/i16/u32/i32:
-        // uses 4-lane compensated sum + 2-pass block Moments (eliminating per-pixel fdiv+fsqrt).
-        let mut buf = [0.0f64; 256];
-        let mut buf_len = 0usize;
-        let mut s_lanes = [0.0f64; 4];
-        let mut c_lanes = [0.0f64; 4];
-        let mut vmin = f64::INFINITY;
-        let mut vmax = f64::NEG_INFINITY;
-        let mut total_count = 0usize;
-        let need_sum = options.needs_sum();
-        let need_min = options.needs_min();
-        let need_max = options.needs_max();
-
-        for s in spans {
-            check_cancel(cancel)?;
-            let row = s.row + row_offset;
-            for col in s.start..s.end {
-                if (col - s.start) & 4095 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let (v, valid) = view.sample_normalized(row, col + col_offset);
-                if valid {
-                    let lane = total_count & 3;
-                    if need_sum {
-                        two_sum_step(&mut s_lanes[lane], &mut c_lanes[lane], v);
-                    }
-                    if need_min {
-                        vmin = vmin.min(v);
-                    }
-                    if need_max {
-                        vmax = vmax.max(v);
-                    }
-                    total_count += 1;
-                    buf[buf_len] = v;
-                    buf_len += 1;
-                    if buf_len == 256 {
-                        if let Some(reducers) = &mut acc.extensions {
-                            reducers.add_unweighted_unit_slice(&buf);
-                        }
-                        buf_len = 0;
-                    }
-                }
-            }
-        }
-        if buf_len > 0 {
-            if let Some(reducers) = &mut acc.extensions {
-                reducers.add_unweighted_unit_slice(&buf[..buf_len]);
-            }
-        }
-        if total_count > 0 {
-            let mut sum = Sum::default();
-            if need_sum {
-                for k in 0..4 {
-                    sum.add(s_lanes[k]);
-                    sum.add(c_lanes[k]);
-                }
-            }
-            acc.merge_summary(sum, total_count, vmin, vmax);
-        }
+        let (mut values, mut fractions, mut held) = ([0.; 64], [0.; 64], 0);
         for (n, c) in cells.iter().enumerate() {
             if n & 4095 == 0 {
                 check_cancel(cancel)?;
             }
-            let (v, valid) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
-            if valid {
-                acc.add_valid_sample(v, c.fraction, None, None);
+            if let Some(v) = cell_value(c) {
+                (values[held], fractions[held]) = (v, c.fraction);
+                held += 1;
+                if held == values.len() {
+                    acc.add_cells(&values, &fractions);
+                    held = 0;
+                }
             }
         }
+        acc.add_cells(&values[..held], &fractions[..held]);
         return Ok(());
     }
 
@@ -1984,7 +2254,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
                     let (wval, wok) = wv.sample_normalized(row, ccol);
                     (wok && wval >= 0.0).then_some(wval)
                 });
-                acc.add_valid_sample(v, 1.0, w, edges);
+                acc.add_valid_sample(v, 1.0, w);
             }
         }
     }
@@ -2000,7 +2270,7 @@ pub(crate) fn reduce_typed_tile_into_offset(
                 let (wval, wok) = wv.sample_normalized(row, col);
                 (wok && wval >= 0.0).then_some(wval)
             });
-            acc.add_valid_sample(v, c.fraction, w, edges);
+            acc.add_valid_sample(v, c.fraction, w);
         }
     }
     Ok(())
@@ -2009,8 +2279,46 @@ pub(crate) fn reduce_typed_tile_into_offset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_values_can_be_missing() {
+        // Three pixels of two bands, stored pixel by pixel.
+        let stored = [7f32, 0., 0.1, 1., -9999., 2.].map(f32::to_le_bytes);
+        let mut view = TypedBandView {
+            samples_le: stored.as_flattened(),
+            mask: None,
+            width: 3,
+            height: 1,
+            scalar_type: RawScalarType::Float32,
+            pixel_stride_bytes: 8,
+            band_offset_bytes: 0,
+            nodata: None,
+            scale: 2.,
+            offset: 1.,
+        };
+        let valid = |view: &TypedBandView<'_>, values: &[f64]| {
+            let mut mask = Vec::new();
+            let view = view.without(values, &mut mask);
+            [0, 1, 2].map(|pixel| view.sample_normalized(0, pixel).1)
+        };
+        for nodata in [None, Some(f64::NAN), Some(-9999.), Some(5.)] {
+            view.nodata = nodata;
+            let last = nodata != Some(-9999.);
+            assert_eq!(valid(&view, &[]), [true, true, last]);
+            assert_eq!(valid(&view, &[f64::NAN, 0.]), [true, true, last]);
+            // The nearest Float32 counts, as for a value that the raster names.
+            assert_eq!(valid(&view, &[0.1]), [true, false, last]);
+            assert_eq!(valid(&view, &[0.1, 7., 3.]), [false, false, last]);
+            assert_eq!(valid(&view, &[-9999., 7.]), [false, true, false]);
+        }
+        view.mask = Some(&[255, 0, 255]);
+        assert_eq!(valid(&view, &[7.]), [false, false, true]);
+        assert_eq!(valid(&view, &[7., 8.]), [false, false, true]);
+        view.band_offset_bytes = 4;
+        assert_eq!(valid(&view, &[-0., 5.]), [false, false, true]);
+    }
     use crate::{
-        aggregate::measure_states,
+        aggregate::{Options, Recipe, measure_states},
         coverage::Plan,
         model::Grid,
         source::{RawBandMetadata, RawBandWindow, RawRasterMetadata, RawWindow},
@@ -2111,17 +2419,8 @@ mod tests {
             scale,
             offset,
         };
-        let mut fast_acc = Acc::new(0, &options);
-        reduce_typed_tile_into(
-            &mut fast_acc,
-            &view,
-            &spans,
-            &cells,
-            &options,
-            None,
-            &cancel,
-        )
-        .unwrap();
+        let mut fast_acc = Acc::new(&Recipe::new(&options));
+        reduce_typed_tile_into(&mut fast_acc, &view, &spans, &cells, None, &cancel).unwrap();
         let fast_res = fast_acc
             .finish_cancellable(0, 100.0, 100.0, 100, None, &options, &cancel)
             .unwrap();

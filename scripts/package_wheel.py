@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Build zero-C-dependency pure-Rust Python wheels, Node prebuilts, and standalone CLI archives.
+"""Build the Python wheel, the npm package and the archive with the program for one system.
 
-Builds Skarve with `--no-default-features` and `SKARVE_LIBDEFLATE=0`, producing
-100% permissive (Apache-2.0 / MIT / BSD / Unicode-3.0) self-contained binaries
-with zero `libgdal`, `libproj`, `libgeos`, `libdeflate`, or GPL/LGPL linkage.
-Never uploads to any external registry.
+They work without GDAL, PROJ and GEOS, and contain no code under the GPL or LGPL. libdeflate and
+zstd are compiled in. Never uploads to any external registry.
+
+The wheel names the oldest system that its binaries run on, as they say it themselves.
+On Linux, that is the glibc of this machine, unless `--target` asks for an older one:
+
+    pip install -r scripts/wheel-requirements.txt
+    python scripts/package_wheel.py --target x86_64-unknown-linux-gnu.2.17 --output-dir dist
 """
 from __future__ import annotations
 
@@ -25,7 +29,13 @@ import tempfile
 import tomllib
 import zipfile
 
+import npm_packages
+
 ROOT = Path(__file__).resolve().parents[1]
+
+# No GDAL, but the fast decoders for DEFLATE and ZSTD, which are C libraries.
+FEATURES = ("--no-default-features", "--features", "fast-codecs")
+COMPILED_IN = ["libdeflate (MIT)", "zstd (BSD-3-Clause)"]
 
 FORBIDDEN_LINK_PATTERNS = (
     "gdal",
@@ -55,116 +65,175 @@ def run_capture(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | N
     return res.stdout
 
 
-def native_names() -> tuple[str, str, str]:
+def native_names() -> tuple[str, str]:
+    """The names of the library and of the program."""
     if sys.platform == "win32":
-        return "raster_engine.dll", "raster-engine.exe", "skarve.exe"
+        return "raster_engine.dll", "skarve.exe"
     if sys.platform == "darwin":
-        return "libraster_engine.dylib", "raster-engine", "skarve"
-    return "libraster_engine.so", "raster-engine", "skarve"
+        return "libraster_engine.dylib", "skarve"
+    return "libraster_engine.so", "skarve"
 
 
-def parse_pe_imports(raw: bytes) -> list[str]:
-    """Parse Windows PE32/PE32+ IMAGE_DIRECTORY_ENTRY_IMPORT DLL names without dumpbin."""
-    if len(raw) < 0x40 or raw[:2] != b"MZ":
-        raise RuntimeError("Invalid Windows PE header (missing MZ signature)")
-    pe_off = struct.unpack_from("<I", raw, 0x3C)[0]
-    if pe_off + 24 > len(raw) or raw[pe_off : pe_off + 4] != b"PE\x00\x00":
-        raise RuntimeError("Invalid Windows PE header (missing PE\\0\\0 signature)")
-    coff_off = pe_off + 4
-    _, num_sections, _, _, _, opt_size, _ = struct.unpack_from("<HHIIIHH", raw, coff_off)
-    opt_off = coff_off + 20
-    magic = struct.unpack_from("<H", raw, opt_off)[0]
-    if magic == 0x20B:
-        num_rva = struct.unpack_from("<I", raw, opt_off + 108)[0]
-        dd_off = opt_off + 112
-    elif magic == 0x10B:
-        num_rva = struct.unpack_from("<I", raw, opt_off + 92)[0]
-        dd_off = opt_off + 96
-    else:
-        raise RuntimeError(f"Unsupported PE optional header magic: 0x{magic:x}")
+def pe_imports(binary: Path) -> list[str]:
+    """DLL names in the import and delay-load tables of a Windows DLL or EXE."""
+    data = binary.read_bytes()
 
-    sec_off = opt_off + opt_size
-    sections: list[tuple[int, int, int, int]] = []
-    for idx in range(num_sections):
-        base = sec_off + idx * 40
-        vsize, vrva, raw_size, raw_ptr = struct.unpack_from("<IIII", raw, base + 8)
-        sections.append((vrva, max(vsize, raw_size), raw_size, raw_ptr))
+    def u16(at: int) -> int:
+        return struct.unpack_from("<H", data, at)[0]
 
-    def rva_to_off(rva: int) -> int | None:
-        for vrva, span, raw_size, raw_ptr in sections:
-            if vrva <= rva < vrva + span:
-                delta = rva - vrva
-                return (raw_ptr + delta) if delta < raw_size else None
-        return None
+    def u32(at: int) -> int:
+        return struct.unpack_from("<I", data, at)[0]
 
-    if num_rva < 2:
-        return []
-    imp_rva, _ = struct.unpack_from("<II", raw, dd_off + 8)
-    if imp_rva == 0:
-        return []
-    desc_off = rva_to_off(imp_rva)
-    if desc_off is None:
-        return []
+    header = u32(0x3C) if data[:2] == b"MZ" else 0
+    if data[header : header + 4] != b"PE\0\0":
+        raise RuntimeError(f"{binary.name} is not a Windows binary")
+    section_count, optional_size = u16(header + 6), u16(header + 20)
+    optional = header + 24
+    # The data directories come after 96 bytes in 32-bit binaries and 112 in 64-bit ones.
+    directories = optional + {0x10B: 96, 0x20B: 112}[u16(optional)]
+    directory_count = u32(directories - 4)
 
-    dlls: list[str] = []
-    while desc_off + 20 <= len(raw):
-        orig_thunk, _, _, name_rva, first_thunk = struct.unpack_from("<IIIII", raw, desc_off)
-        if (orig_thunk | name_rva | first_thunk) == 0:
-            break
-        name_off = rva_to_off(name_rva)
-        if name_off is not None and name_off < len(raw):
-            end = raw.find(b"\x00", name_off)
-            if end != -1:
-                dlls.append(raw[name_off:end].decode("ascii", errors="replace"))
-        desc_off += 20
-    return dlls
+    def file_offset(address: int) -> int:
+        for section in range(section_count):
+            at = optional + optional_size + 40 * section
+            start, size, offset = struct.unpack_from("<3I", data, at + 12)
+            if start <= address < start + size:
+                return offset + address - start
+        raise RuntimeError(f"{binary.name} has an import table outside its sections")
+
+    names: list[str] = []
+    # Directory number, size of one entry, and where the entry holds the address of the name.
+    for directory, entry_size, name_field in ((1, 20, 12), (13, 32, 4)):
+        address = u32(directories + 8 * directory) if directory < directory_count else 0
+        if address:
+            entry = file_offset(address)
+            while name := u32(entry + name_field):
+                start = file_offset(name)
+                names.append(data[start : data.index(b"\0", start)].decode("ascii"))
+                entry += entry_size
+    return names
 
 
-def inspect_dynamic_links(binary: Path) -> list[str]:
-    """Return linked shared-library names and assert zero GDAL/PROJ/GEOS/libdeflate linkage."""
-    linked: list[str] = []
-    if sys.platform.startswith("linux"):
-        out = run_capture(["ldd", str(binary)])
-        for line in out.splitlines():
-            if "not found" in line:
-                raise RuntimeError(f"Missing dynamic library in {binary.name}: {line.strip()}")
-            m = re.search(r"^\s*(\S+)", line)
-            if m:
-                linked.append(m.group(1))
-    elif sys.platform == "darwin":
-        out = run_capture(["otool", "-L", str(binary)])
-        for line in out.splitlines()[1:]:
-            part = line.strip().split(" (", 1)[0].strip()
-            if part and Path(part).name != binary.name:
-                linked.append(part)
-    elif sys.platform == "win32":
-        dumpbin = shutil.which("dumpbin")
-        if dumpbin:
-            out = run_capture([dumpbin, "/dependents", str(binary)])
-            for line in out.splitlines():
-                s = line.strip()
-                if s.lower().endswith(".dll"):
-                    linked.append(s)
-        else:
-            linked.extend(parse_pe_imports(binary.read_bytes()))
+def elf_libraries(binary: Path) -> list[str]:
+    """Names of the libraries that a Linux binary needs. A static one needs none."""
+    dynamic = run_capture(["readelf", "--dynamic", "--wide", str(binary)])
+    return re.findall(r"\(NEEDED\).*\[(.+)\]", dynamic)
 
+
+def linked_libraries(binary: Path) -> list[str]:
+    """Names of the shared libraries that a binary asks its system for."""
+    if sys.platform == "win32":
+        return pe_imports(binary)
+    if sys.platform == "darwin":
+        lines = run_capture(["otool", "-L", str(binary)]).splitlines()[1:]
+        names = [line.strip().split(" (", 1)[0] for line in lines]
+        # A library also names itself.
+        return [name for name in names if name and Path(name).name != binary.name]
+    return elf_libraries(binary)
+
+
+def is_everywhere(library: str) -> bool:
+    """Whether each system of this kind has the library, also a fresh one."""
+    if sys.platform == "win32":
+        # Visual C++ has to be installed for these.
+        return not library.lower().startswith(("vcruntime", "msvcp", "concrt", "vcomp"))
+    if sys.platform == "darwin":
+        return library.startswith(("/usr/lib/", "/System/"))
+    # See https://peps.python.org/pep-0600. The last two are the names of musl.
+    common = r"lib(c|m|rt)\.so\.6|lib(dl|util)\.so\.2|lib(rt|pthread|gcc_s)\.so\.[01]|ld-linux.*"
+    return re.fullmatch(rf"{common}|libc\.so|libc\.musl-.*", library) is not None
+
+
+def inspect_dynamic_links(binary: Path, may_be_static: bool = False) -> list[str]:
+    """The names of the linked libraries. Each of them has to be on every system of this kind."""
+    linked = linked_libraries(binary)
+    if not linked and not may_be_static:
+        raise RuntimeError(f"Found no linked libraries in {binary.name}, so the check proves nothing")
     for entry in linked:
         lower = Path(entry).name.lower()
         for forbidden in FORBIDDEN_LINK_PATTERNS:
             if forbidden in lower:
                 raise RuntimeError(
-                    f"Pure-Rust binary {binary.name} unexpectedly linked against '{entry}' (matched '{forbidden}')"
+                    f"{binary.name} unexpectedly linked against '{entry}' (matched '{forbidden}')"
                 )
+    foreign = [name for name in linked if not is_everywhere(name)]
+    if foreign:
+        raise RuntimeError(f"Not every system has {', '.join(foreign)}, which {binary.name} needs")
     return linked
 
 
+def linux_platform(*binaries: Path) -> str:
+    """The wheel platform for Linux binaries, by the newest version of glibc that they need."""
+    archs = {struct.unpack_from("<H", binary.read_bytes()[:20], 18)[0] for binary in binaries}
+    arch = {62: "x86_64", 183: "aarch64"}[archs.pop()]
+    if archs:
+        raise RuntimeError("The binaries are not for one kind of processor")
+    if any(re.match(r"libc\.(so$|musl)", name) for binary in binaries for name in elf_libraries(binary)):
+        return f"musllinux_1_2_{arch}"
+    symbols = "".join(run_capture(["readelf", "--version-info", "--wide", str(b)]) for b in binaries)
+    versions = re.findall(r"\bGLIBC_(\d+)\.(\d+)", symbols)
+    # pip knows no tag for glibc before 2.17 on most processors.
+    major, minor = max([(2, 17), *((int(major), int(minor)) for major, minor in versions)])
+    return f"manylinux_{major}_{minor}_{arch}"
+
+
+def mac_platform(*binaries: Path) -> str:
+    """The wheel platform for macOS binaries, by the oldest version that they say they run on."""
+    versions, archs = [], set()
+    for binary in binaries:
+        commands = run_capture(["otool", "-l", str(binary)])
+        # `LC_BUILD_VERSION` has `minos`, and `LC_VERSION_MIN_MACOSX` of older linkers `version`.
+        found = re.findall(r"^\s*minos (\d+)\.(\d+)", commands, re.MULTILINE)
+        found += re.findall(r"LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version (\d+)\.(\d+)", commands)
+        versions += [(int(major), int(minor)) for major, minor in found]
+        archs |= set(run_capture(["lipo", "-archs", str(binary)]).split())
+    if not versions or len(archs) != 1:
+        raise RuntimeError("The binaries do not say for which macOS or for which processor they are")
+    major, minor = max(versions)
+    # From macOS 11 on, only the first number counts.
+    return f"macosx_{major}_{0 if major >= 11 else minor}_{archs.pop()}"
+
+
+def find_wheel_platform(*binaries: Path) -> str:
+    """The platform tag of a wheel with these binaries, for the oldest system that can load all of them."""
+    if sys.platform.startswith("linux"):
+        return linux_platform(*binaries)
+    if sys.platform == "darwin":
+        return mac_platform(*binaries)
+    return sysconfig.get_platform().replace("-", "_").replace(".", "_")
+
+
+def copy_verified_notices(entries: list[dict], notices_dest: Path) -> list[dict]:
+    """Copy the notices of a component in third_party/DEPENDENCIES.json, if they are the reviewed ones."""
+    copied = []
+    for entry in entries:
+        rel = Path(entry["path"])
+        src = ROOT / rel
+        if not src.is_file() or sha256_file(src) != entry["sha256"]:
+            raise RuntimeError(f"Missing or modified notice file: {rel}")
+        dst = notices_dest / Path(*rel.parts[2:])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append({"file": dst.relative_to(notices_dest).as_posix(), "sha256": entry["sha256"]})
+    return copied
+
+
+def collect_data_notices(notices_dest: Path) -> list[dict]:
+    """The data that is compiled in, such as the tables of coordinate systems, with its notices."""
+    reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
+    return [
+        {**item, "notices": copy_verified_notices(item["notices"], notices_dest)}
+        for item in reviewed["data"]
+    ]
+
+
 def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
-    """Verify `--no-default-features` Cargo graph against third_party/DEPENDENCIES.json and copy notices."""
+    """Verify the Cargo graph of the build against third_party/DEPENDENCIES.json and copy notices."""
     notices_dest.mkdir(parents=True, exist_ok=True)
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     meta = json.loads(
         run_capture(
-            [cargo, "metadata", "--locked", "--no-default-features", "--format-version=1"]
+            [cargo, "metadata", "--locked", *FEATURES, "--format-version=1"]
         )
     )
     reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
@@ -197,7 +266,7 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
             continue
         name, version, lic = pkg["name"], pkg["version"], pkg.get("license") or ""
         if name in ("gdal", "gdal-sys"):
-            raise RuntimeError(f"Pure-Rust --no-default-features graph must not resolve {name}")
+            raise RuntimeError(f"A build without GDAL must not resolve {name}")
         or_branches = [b.strip() for b in re.split(r"\s+OR\s+", lic) if b.strip()]
         has_permissive_branch = bool(or_branches) and any(
             not any(copyleft in branch.upper() for copyleft in ("GPL", "LGPL", "AGPL"))
@@ -209,18 +278,7 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
         if rec is not None:
             if rec["license_expression"] != lic:
                 raise RuntimeError(f"License mismatch for {name} {version}: {lic} != {rec['license_expression']}")
-            copied_notices = []
-            for entry in rec["notices"]:
-                rel = Path(entry["path"])
-                src = ROOT / rel
-                if not src.is_file() or sha256_file(src) != entry["sha256"]:
-                    raise RuntimeError(f"Missing or modified notice file: {rel}")
-                dst = notices_dest / Path(*rel.parts[2:])
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-                copied_notices.append(
-                    {"file": dst.relative_to(notices_dest).as_posix(), "sha256": entry["sha256"]}
-                )
+            copied_notices = copy_verified_notices(rec["notices"], notices_dest)
             records.append(
                 {
                     "ecosystem": "Rust",
@@ -265,11 +323,28 @@ def main() -> None:
         help="Optional Cargo target directory for caching incremental release builds",
     )
     parser.add_argument(
+        "--target",
+        default=None,
+        metavar="TRIPLE",
+        help="Linux to build for with cargo-zigbuild, such as x86_64-unknown-linux-gnu.2.17 for "
+        "glibc 2.17 or later, or x86_64-unknown-linux-musl (default: this machine)",
+    )
+    parser.add_argument(
         "--skip-node",
         action="store_true",
-        help="Skip building the prebuilt Node.js tarball",
+        help="Do not make the npm package, which needs npm",
     )
     args = parser.parse_args()
+    machine = platform.machine().lower()
+    musl = False
+    if args.target:
+        parts = re.fullmatch(r"(x86_64|aarch64)-unknown-linux-(gnu|musl)(\.\d+\.\d+)?", args.target)
+        if not parts or not sys.platform.startswith("linux"):
+            parser.error("--target names a Linux to build for on Linux")
+        machine, musl = parts[1], parts[2] == "musl"
+
+    if not args.skip_node:
+        npm_packages.find_npm()
 
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -283,25 +358,34 @@ def main() -> None:
         )
 
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    lib_name, built_bin_name, cli_name = native_names()
+    lib_name, bin_name = native_names()
 
     with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
         cargo_target = args.target_dir.resolve() if args.target_dir else (work / "cargo-target")
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(cargo_target)
-        env["SKARVE_LIBDEFLATE"] = "0"
         env.setdefault("CARGO_BUILD_JOBS", "2")
-        remap = f"--remap-path-prefix={ROOT}=skarve"
-        env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
+        flags = [env.get("RUSTFLAGS", ""), f"--remap-path-prefix={ROOT}=skarve"]
+        if sys.platform == "win32":
+            # Windows itself does not have the runtime library of Visual C++.
+            flags.append("-Ctarget-feature=+crt-static")
+        elif musl:
+            # Without this, Rust makes no shared libraries for musl.
+            flags.append("-Ctarget-feature=-crt-static")
+        env["RUSTFLAGS"] = " ".join(flags).strip()
 
+        build = ["build"] if args.target is None else ["zigbuild", "--target", args.target]
         subprocess.run(
             [
                 cargo,
-                "build",
+                *build,
                 "--locked",
                 "--release",
-                "--no-default-features",
+                "--lib",
+                "--bin",
+                "skarve",
+                *FEATURES,
                 "-j",
                 env["CARGO_BUILD_JOBS"],
             ],
@@ -310,56 +394,68 @@ def main() -> None:
             check=True,
         )
 
-        built_lib = cargo_target / "release" / lib_name
-        built_bin = cargo_target / "release" / built_bin_name
+        folder = "" if args.target is None else re.sub(r"\.\d+\.\d+$", "", args.target)
+        built_lib = cargo_target / folder / "release" / lib_name
+        built_bin = cargo_target / folder / "release" / bin_name
         if not built_lib.is_file() or not built_bin.is_file():
-            raise RuntimeError("Cargo build did not produce pure-Rust library and CLI binary")
+            raise RuntimeError("Cargo build did not produce the library and CLI binary")
 
         lib_links = inspect_dynamic_links(built_lib)
-        bin_links = inspect_dynamic_links(built_bin)
+        # Programs for musl contain it.
+        bin_links = inspect_dynamic_links(built_bin, may_be_static=musl)
+        wheel_platform = find_wheel_platform(built_lib, built_bin)
 
-        ver_out = run_capture([str(built_bin), "--version"]).strip()
-        if not ver_out.startswith(f"skarve {version} "):
-            raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
+        if not musl and machine == platform.machine().lower():
+            ver_out = run_capture([str(built_bin), "--version"]).strip()
+            if not ver_out.startswith(f"skarve {version} "):
+                raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
 
         notices_staging = work / "notices"
         rust_notices = collect_verified_rust_notices(notices_staging)
         notice_manifest = {
-            "schema": "skarve_pure_rust_binary_notices_v1",
+            "schema": "skarve_binary_notices_v1",
             "version": version,
-            "features": [],
             "gdal_linked": False,
-            "libdeflate_linked": False,
+            "compiled_in": COMPILED_IN,
             "gpl_lgpl_dependencies": 0,
             "library_dynamic_links": lib_links,
             "cli_dynamic_links": bin_links,
             "rust_dependencies": rust_notices,
+            "data": collect_data_notices(notices_staging),
         }
 
         # 1. Build Python universal-ABI platform wheel (`py3-none-<platform>`)
         py_stage = work / "python"
         py_stage.mkdir()
-        for fname in ("pyproject.toml", "setup.py"):
+        for fname in ("pyproject.toml", "setup.py", "README.md"):
             shutil.copy2(ROOT / "bindings/python" / fname, py_stage / fname)
         shutil.copytree(
             ROOT / "bindings/python/skarve",
             py_stage / "skarve",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "_native"),
         )
-        for fname in ("LICENSE", "NOTICE", "README.md", "THIRD_PARTY.md"):
+        for fname in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
             shutil.copy2(ROOT / fname, py_stage / fname)
 
         native_dir = py_stage / "skarve" / "_native"
         native_dir.mkdir(parents=True, exist_ok=True)
+        # The command `skarve` is a part of it.
         shutil.copy2(built_lib, native_dir / lib_name)
-        shutil.copy2(built_bin, native_dir / cli_name)
         shutil.copytree(notices_staging, native_dir / "notices")
         (native_dir / "THIRD_PARTY_NOTICES.json").write_text(
             json.dumps(notice_manifest, indent=2) + "\n", encoding="utf-8"
         )
 
         subprocess.run(
-            [sys.executable, "setup.py", "bdist_wheel", "--dist-dir", str(output)],
+            [
+                sys.executable,
+                "setup.py",
+                "bdist_wheel",
+                "--dist-dir",
+                str(output),
+                "--plat-name",
+                wheel_platform,
+            ],
             cwd=py_stage,
             check=True,
         )
@@ -367,8 +463,7 @@ def main() -> None:
         # 2. Build standalone CLI + C-ABI archive
         plat_os = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(
             sys.platform, sys.platform
-        )
-        machine = platform.machine().lower()
+        ) + ("-musl" if musl else "")
         arch = {"amd64": "x86_64", "x86_64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}.get(
             machine, machine
         )
@@ -376,8 +471,7 @@ def main() -> None:
         cli_stage = work / cli_stem
         (cli_stage / "bin").mkdir(parents=True)
         (cli_stage / "lib").mkdir(parents=True)
-        shutil.copy2(built_bin, cli_stage / "bin" / cli_name)
-        shutil.copy2(built_bin, cli_stage / "bin" / built_bin_name)
+        shutil.copy2(built_bin, cli_stage / "bin" / bin_name)
         shutil.copy2(built_lib, cli_stage / "lib" / lib_name)
         shutil.copytree(ROOT / "include", cli_stage / "include")
         for fname in ("LICENSE", "NOTICE", "README.md", "THIRD_PARTY.md"):
@@ -389,11 +483,9 @@ def main() -> None:
 
         if sys.platform == "win32":
             cli_archive = output / f"{cli_stem}.zip"
+            # Files from Cargo packages can be dated before 1980, which ZIP cannot store.
             with zipfile.ZipFile(
-                cli_archive,
-                "w",
-                compression=zipfile.ZIP_DEFLATED,
-                strict_timestamps=False,
+                cli_archive, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False
             ) as zf:
                 for item in sorted(cli_stage.rglob("*")):
                     if item.is_file():
@@ -403,62 +495,14 @@ def main() -> None:
             with tarfile.open(cli_archive, "w:gz") as tf:
                 tf.add(cli_stage, arcname=cli_stem)
 
-        # 3. Optional prebuilt Node.js tarball
-        npm = shutil.which("npm.cmd" if sys.platform == "win32" else "npm") or shutil.which("npm")
-        if not args.skip_node and npm:
+        # 3. Build the npm package with the library, which `@skarve/engine` depends on
+        if not args.skip_node:
+            processor = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64"}.get(machine, machine)
+            system = f"{sys.platform}-{processor}{'-musl' if musl else ''}"
             node_stage = work / "node"
             node_stage.mkdir()
-            for fname in ("index.mjs", "bulk.mjs", "index.d.ts", "README.md", "install.mjs"):
-                shutil.copy2(ROOT / "bindings/node" / fname, node_stage / fname)
-            for fname in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
-                shutil.copy2(ROOT / fname, node_stage / fname)
-            node_plat = {"linux": "linux", "darwin": "darwin", "win32": "win32"}.get(
-                sys.platform, sys.platform
-            )
-            node_arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-                machine, machine
-            )
-            node_native = node_stage / "native" / f"{node_plat}-{node_arch}"
-            node_native.mkdir(parents=True)
-            shutil.copy2(built_lib, node_native / lib_name)
-            shutil.copytree(notices_staging, node_stage / "notices")
-            (node_stage / "THIRD_PARTY_NOTICES.json").write_text(
-                json.dumps(notice_manifest, indent=2) + "\n", encoding="utf-8"
-            )
-            node_pkg = json.loads((ROOT / "bindings/node/package.json").read_text(encoding="utf-8"))
-            node_pkg["private"] = False
-            node_pkg.pop("bundledDependencies", None)
-            node_pkg["os"] = [node_plat]
-            node_pkg["cpu"] = [node_arch]
-            node_pkg["files"] = [
-                "index.mjs",
-                "bulk.mjs",
-                "index.d.ts",
-                "install.mjs",
-                "native",
-                "notices",
-                "THIRD_PARTY_NOTICES.json",
-                "README.md",
-                "LICENSE",
-                "NOTICE",
-                "THIRD_PARTY.md",
-            ]
-            (node_stage / "package.json").write_text(
-                json.dumps(node_pkg, indent=2) + "\n", encoding="utf-8"
-            )
-            pack_dir = work / "npm-pack"
-            pack_dir.mkdir()
-            subprocess.run(
-                [npm, "pack", "--ignore-scripts", "--pack-destination", str(pack_dir)],
-                cwd=node_stage,
-                check=True,
-            )
-            packed = list(pack_dir.glob("*.tgz"))
-            if len(packed) == 1:
-                shutil.copy2(
-                    packed[0],
-                    output / f"skarve-engine-prebuilt-{version}-{node_plat}-{node_arch}.tgz",
-                )
+            npm_packages.write_finished(node_stage, system, built_lib, notices_staging, notice_manifest)
+            npm_packages.pack(node_stage, output)
 
     artifacts = sorted(
         p
@@ -469,8 +513,9 @@ def main() -> None:
         "schema": "skarve_prebuilt_artifacts_v1",
         "version": version,
         "platform": sysconfig.get_platform(),
+        "wheel_platform": wheel_platform,
         "gdal_linked": False,
-        "libdeflate_linked": False,
+        "compiled_in": COMPILED_IN,
         "gpl_lgpl_dependencies": 0,
         "library_dynamic_links": lib_links,
         "artifacts": [

@@ -1,35 +1,138 @@
 # Install Skarve
 
-Skarve **0.5.0** builds and runs on **Linux, macOS, and Windows** either in **100% pure-Rust zero-C-dependency mode** (`--no-default-features` / `SKARVE_PURE_RUST=1` / prebuilt wheels via `scripts/package_wheel.py`) or with **GDAL 3.8+** development headers and a pinned Rust toolchain ([`rust-toolchain.toml`](../rust-toolchain.toml)).
+| For | Install | You get |
+|---|---|---|
+| Python 3.10 or later | `pip install skarve-engine==0.5.0` | `import skarve` and the command `skarve` |
+| Node.js 20 or later | `npm install @skarve/engine@0.5.0` | `import { zonalStats } from '@skarve/engine'`, with types, and the command `skarve` |
+| Rust | `cargo add skarve@0.5.0` | the library `raster_engine`, see the [Rust guide](rust.md) |
+| Command line only | `uv tool install skarve-engine==0.5.0` or `pipx install skarve-engine==0.5.0` | the command `skarve` |
+| C | a build of the library, see [below](#build-and-test-from-source) | [`skarve_v05.h`](../include/skarve_v05.h), [`skarve_bulk.h`](../include/skarve_bulk.h), [`skarve_source_buffer.h`](../include/skarve_source_buffer.h) |
 
-- **Python (`skarve-engine`)**: Python 3.10+ (`import skarve`, plus installs the `skarve` CLI)
-- **Node.js / TypeScript (`@skarve/engine`)**: Node 20+ (default export and named `Skarve`/`RasterEngine` exports, bundled `.d.ts` types)
-- **Rust (`skarve` crate / `raster_engine` library + `raster-engine` CLI)**: Rust edition 2024
-- **C ABI**: [`include/skarve_v05.h`](../include/skarve_v05.h), [`include/skarve_bulk.h`](../include/skarve_bulk.h), [`include/skarve_source_buffer.h`](../include/skarve_source_buffer.h)
+If a registry doesn't offer this version yet, [install it from a checkout](#from-a-checkout).
 
-> **Source-built & prebuilt options**: Published registry source packages on PyPI, npm, and crates.io compile the locked Rust core locally (`SKARVE_PURE_RUST=1` compiles without GDAL/PROJ; default mode links system GDAL 3.8+). Zero-C-dependency prebuilt wheels, Node prebuilts, and standalone CLI archives can also be built directly via `python3 scripts/package_wheel.py --output-dir dist/prebuilt` (or `.github/workflows/build-wheels.yml`). See [registry package details](REGISTRY_PACKAGES.md) and [external runtime licenses](RUNTIME_LICENSES.md).
+## Finished packages
 
-## 1. Install system prerequisites
+`pip` and `npm` find a finished package for these systems. It needs no compiler and no GDAL:
 
-### Pure-Rust zero-C-dependency mode (no GDAL required)
-If your workloads use GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, virtual Mosaics, in-memory arrays, and WGS84 / WebMercator / UTM Zones 1–60 N/S reprojection, you only need [Rust (`rustup`)](https://rustup.rs/) — set `SKARVE_PURE_RUST=1` when installing Python/Node from source or pass `--no-default-features` to Cargo.
+| System | Processor | Oldest version |
+|---|---|---|
+| Linux | x86-64, ARM | glibc 2.17, such as CentOS 7, Debian 8 or Ubuntu 14.04 |
+| Alpine Linux | x86-64, ARM | musl 1.2, such as Alpine 3.13 |
+| macOS | Apple silicon | macOS 11 |
+| macOS | Intel | macOS 10.12 |
+| Windows | x86-64 | Windows 10 |
 
-### Linux (Ubuntu / Debian, with optional GDAL 3.8+ fallback)
+On other systems, `pip` and `npm` build Skarve [from source](#builds-from-source).
+
+## Python
+
+Skarve needs no other package. Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
+NumPy or a list. Zones can be GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, in
+any [coordinate system](coordinate-systems.md). For the other formats that GDAL knows, there is
+
+```sh
+pip install "skarve-engine[geo]==0.5.0"
+```
+
+which also installs [GeoPandas](https://geopandas.org/), PyArrow and
+[rasterio](https://rasterio.readthedocs.io/). With them, Skarve reads all vector files and all
+rasters.
+
+The command `skarve` is also `python -m skarve`.
+
+## Node.js
+
+npm, pnpm, Yarn and Bun install the library for your system as an optional dependency of
+`@skarve/engine`, such as `@skarve/engine-linux-x64`. No script has to run for that, so
+`--ignore-scripts` works as well. If Skarve says that it has no library:
+
+- `npm install --omit=optional` leaves it out. Install without that option.
+- `node_modules` or `package-lock.json` may come from another system. Remove both, and install again.
+
+Programs that bundle JavaScript cannot put a library into a bundle. Tell them to leave the package
+where it is, for example with `--external:@skarve/engine` for esbuild, or with
+`serverExternalPackages: ['@skarve/engine']` in the configuration of Next.js.
+
+In a project with the package, `npx skarve` is the command.
+
+## What GDAL adds
+
+Skarve reads GeoTIFF, COG, Zarr, SKV and arrays without GDAL. A build with GDAL 3.8 or later also
+reads
+
+- NetCDF files;
+- [some TIFF files](sources-and-caching.md#tiff-files), such as those with JPEG or LERC compression.
+  Without GDAL, `zonal_stats` in Python reads them through `rasterio` if that is installed;
+- zones in all vector formats of GDAL. Without it, Node, Rust and the command line read GeoPackage,
+  Shapefile, FlatGeobuf, GeoParquet, GeoJSON and WKB files;
+- the grids of PROJ, if they are installed, for
+  [changes of datum](coordinate-systems.md#how-exact-it-is) that are right to centimeters.
+
+The finished packages are built without GDAL. To build one with GDAL, install
+[GDAL and Rust](#builds-from-source) first:
+
+```sh
+SKARVE_GDAL=1 pip install --no-binary skarve-engine skarve-engine==0.5.0
+SKARVE_GDAL=1 npm install @skarve/engine@0.5.0
+```
+
+`sk.call({"op": "backends"})["gdal"]` tells whether a build has GDAL.
+
+## Builds from source
+
+`cargo`, and `pip` and `npm` on a system without a finished package, compile Skarve on your machine.
+This takes a few minutes and needs
+
+- [Rust](https://rustup.rs/), in the version that [`rust-toolchain.toml`](../rust-toolchain.toml)
+  names or a later one;
+- a C compiler: `build-essential` on Debian and Ubuntu, `xcode-select --install` on macOS, or the
+  Build Tools for Visual Studio on Windows;
+- GDAL 3.8 or later with its headers, if you want what [it adds](#what-gdal-adds).
+
+`pip` and `npm` use GDAL if they find it, and otherwise build without it. These variables decide
+instead:
+
+| Variable | Effect |
+|---|---|
+| `SKARVE_GDAL=1` | Stop with an error if there is no GDAL. `npm` also builds if there is a finished package |
+| `SKARVE_GDAL=0` | Build without GDAL, even if there is one |
+| `SKARVE_PURE_RUST=1` | Also build without the C libraries for DEFLATE and ZSTD. Their Rust counterparts are 2 to 5 times as slow. `npm` also builds if there is a finished package |
+| `CARGO_BUILD_JOBS=8` | Compile up to 8 files at once, instead of 2 |
+
+`cargo install skarve --version 0.5.0 --locked` installs the command `skarve`, also by its older name
+`raster-engine`. It doesn't look for GDAL but expects it. Tell it to build without, or without both:
+
+```sh
+cargo install skarve --version 0.5.0 --locked --no-default-features --features fast-codecs
+cargo install skarve --version 0.5.0 --locked --no-default-features
+```
+
+### GDAL on Linux
+
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
-  build-essential pkg-config libgdal-dev gdal-data libdeflate-dev
+sudo apt-get install -y --no-install-recommends build-essential pkg-config libgdal-dev gdal-data
 ```
-`libdeflate-dev` is optional and auto-detected on Linux to accelerate GeoTIFF and SKV deflate decoding; when absent, Skarve falls back cleanly to its built-in pure-Rust SIMD `zlib-rs` decoder.
 
-### macOS (Apple Silicon or Intel)
+### GDAL on macOS
+
 ```sh
 brew install gdal pkg-config
 ```
-The Python (`setup.py`) and Node (`install.mjs`) source installers automatically detect Homebrew GDAL 3.13+ and set `GDAL_VERSION=3.12.0` for `gdal-sys` ABI compatibility. If building directly with `cargo` against Homebrew GDAL 3.13+, export `GDAL_VERSION=3.12.0`.
+
+The Rust bindings know GDAL up to version 3.12 and also work with later ones, if told that it is
+3.12. `pip` and `npm` do that. For `cargo`, set `GDAL_VERSION=3.12.0` yourself.
+
+GDAL from Homebrew has its own copy of Apache Arrow. After Skarve has loaded it, `pyarrow` in the
+same process may refuse to open files by name
+(`Attempted to register factory for scheme 'file'`). Give it an open file, as in
+`pyarrow.parquet.read_table(open(path, "rb"))`. Builds of Skarve without GDAL don't have this
+problem.
 
 ### Windows (x64)
-Install GDAL 3.8–3.12 (for example via Conda/Micromamba `conda-forge`):
+
+Install GDAL 3.8–3.12, for example from conda-forge:
+
 ```powershell
 conda create -y -p C:\skarve-gdal -c conda-forge "libgdal>=3.8,<3.13" "gdal>=3.8,<3.13"
 $gdalHome = "C:\skarve-gdal\Library"
@@ -44,30 +147,30 @@ $env:GDAL_DRIVER_PATH = "$gdalHome\lib\gdalplugins"
 $env:PROJ_DATA = "$gdalHome\share\proj"
 $env:PATH = "$gdalHome\bin;$env:PATH"
 ```
-Also install the Rust toolchain via [rustup](https://rustup.rs/) (MSVC toolchain on Windows).
 
-## 2. Install Skarve
+### From a checkout
+
+This builds the packages for the registries, in a clean Git checkout:
 
 ```sh
-# Python + `skarve` CLI (use a fresh virtual environment; prefix SKARVE_PURE_RUST=1 for zero-GDAL build)
 python3 -m venv .venv
-.venv/bin/python -m pip install skarve-engine==0.5.0
-.venv/bin/skarve --version
-
-# Node.js / TypeScript
-npm install @skarve/engine@0.5.0
-
-# Rust CLI (append --no-default-features for zero-GDAL build)
-cargo install skarve --version 0.5.0 --locked
+.venv/bin/python -m pip install -r scripts/packaging-requirements.txt
+.venv/bin/python scripts/package_registry_source.py --output-dir dist/registry-source
 ```
 
-Rust library consumers add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{Skarve, CarveOptions, ...}`. See [the Rust guide](rust.md).
+Then install the one you need:
 
-Normal source operations require neither NumPy nor rasterio. Python bulk typed-buffer operations additionally require NumPy; original source-window reads return Python `memoryview` objects without NumPy.
+```sh
+python3 -m pip install dist/registry-source/skarve_engine-0.5.0.tar.gz
+npm install /path/to/skarve/dist/registry-source/skarve-engine-0.5.0.tgz
+cargo install --path . --locked
+```
 
-Leave `SKARVE_LIBRARY`, `RASTER_ENGINE_LIB`, `RASTER_ENGINE_LIBRARY`, and custom native-library overrides unset for ordinary installed use. A missing GDAL runtime raises an explicit loader error.
+The [workflow for wheels](../.github/workflows/build-wheels.yml) also keeps its wheels and npm packages
+for 14 days, as files of each run on GitHub. [This](REGISTRY_PACKAGES.md#finished-packages) is how to
+build one yourself.
 
-## 3. Try generated data
+## Try generated data
 
 From a source checkout with Skarve installed, generate a self-contained mathematical fixture (no external downloads or credentials required):
 
@@ -84,7 +187,11 @@ node examples/node_bulk.mjs
 
 See [Getting started](getting-started.md) and [WORKFLOWS.md](WORKFLOWS.md) for direct COG/GeoTIFF, remote HTTP/S3/R2, SKV snapshot, and batch `cleave` examples.
 
-## 4. Build and test from source
+Skarve itself needs neither NumPy nor rasterio. Python bulk typed-buffer operations additionally require NumPy; original source-window reads return Python `memoryview` objects without NumPy.
+
+Leave `SKARVE_LIBRARY`, `RASTER_ENGINE_LIB`, `RASTER_ENGINE_LIBRARY`, and custom native-library overrides unset for ordinary installed use. A missing GDAL runtime raises an explicit loader error.
+
+## Build and test from source
 
 ```sh
 git clone https://github.com/FlorentCf/skarve.git
@@ -104,7 +211,7 @@ npm ci --ignore-scripts --prefix bindings/node
 node --test bindings/node/*.test.mjs bindings/node/test.mjs
 ```
 
-## 5. Build the optional `exactextract` C++ backend
+## Build the optional `exactextract` C++ backend
 
 The default native build requires no C++ or GEOS headers. To additionally enable the pinned upstream `exactextract` 0.3.0 C++ backend, install `cmake`, a C++17 compiler (`g++`), and `libgeos-dev` matching your GDAL/GEOS runtime, then run:
 
@@ -115,7 +222,7 @@ python3 scripts/build.py --exactextract --target target/exactextract --test
 
 `skarve backends` reports which backends are compiled into the active binary. See [`native/exactextract/README.md`](../native/exactextract/README.md) for offline and custom-header builds.
 
-## 6. Build source-only registry archives & audit
+## Build source-only registry archives & audit
 
 From a clean Git checkout:
 ```sh

@@ -1,4 +1,4 @@
-use crate::{coverage::Plan, model::*};
+use crate::{coverage::Plan, model::*, reducers::Probability};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -150,6 +150,20 @@ impl Options {
         }
         probs.sort_by(f64::total_cmp);
         probs
+    }
+    /// The same request without unweighted medians and quantiles, for callers that select those
+    /// separately.
+    pub(crate) fn without_unweighted_quantiles(&self) -> Self {
+        let mut statistics = self.statistics.clone().unwrap_or_default();
+        statistics.retain(|s| s != "median" && s != "quantiles");
+        if statistics.is_empty() {
+            statistics.push("count".into());
+        }
+        Self {
+            statistics: Some(statistics),
+            quantiles: None,
+            ..self.clone()
+        }
     }
     pub fn needs_unweighted_quantiles(&self) -> bool {
         self.wants_new("median") || self.wants_new("quantiles")
@@ -337,6 +351,69 @@ impl Options {
         result["reduction_dependencies"] = serde_json::json!({"sum":self.needs_sum(),"support":true,"count":true,"min":self.needs_min(),"max":self.needs_max(),"histogram":self.histogram_edges.is_some(),"joint_weighted_fields":self.weight_band.is_some(),"central_moments":self.wants_new("variance")||self.wants_new("stddev")||self.wants_new("weighted_variance")||self.wants_new("weighted_stddev"),"exact_categories":self.category_values.is_some(),"exact_quantiles":self.needs_quantiles()});
     }
 }
+/// What has to be computed, worked out once from [`Options`] and shared by all states of a query.
+#[derive(Clone, Debug)]
+pub(crate) struct Recipe {
+    pub options: Options,
+    /// States can be merged if this is the same for both.
+    identity: String,
+    pub sum: bool,
+    pub min: bool,
+    pub max: bool,
+    pub weighted_sum: bool,
+    pub weight_sum: bool,
+    pub moments: bool,
+    pub weighted_moments: bool,
+    /// Whether every value is kept with its area, for unweighted quantiles and for classes.
+    pub quantiles: bool,
+    pub probabilities: Vec<Probability>,
+    /// Whether the area of every distinct value is wanted.
+    pub classes: bool,
+    /// Medians and quantiles by covered area times weight.
+    pub weighted_quantiles: bool,
+    /// Nothing but what a stored summary holds: sum, area, count, minimum and maximum.
+    pub simple: bool,
+    /// Whether a state needs [`Reducers`](crate::reducers::Reducers).
+    pub extended: bool,
+}
+impl Recipe {
+    pub fn new(options: &Options) -> Arc<Self> {
+        Self::with_classes(options, false)
+    }
+    /// A recipe that also keeps the area of every distinct value if `classes` is set.
+    pub fn with_classes(options: &Options, classes: bool) -> Arc<Self> {
+        let any = |names: &[&str]| names.iter().any(|name| options.wants_new(name));
+        Arc::new(Self {
+            identity: format!("{classes} {}", options.reducer_identity()),
+            sum: options.needs_sum(),
+            min: options.needs_min(),
+            max: options.needs_max(),
+            weighted_sum: options.needs_weighted_sum(),
+            weight_sum: options.needs_weight_sum(),
+            moments: any(&["variance", "stddev"]),
+            weighted_moments: any(&["weighted_variance", "weighted_stddev"]),
+            quantiles: classes || options.needs_unweighted_quantiles(),
+            probabilities: (options.quantiles.iter().flatten())
+                .map(|&p| Probability::new(p))
+                .collect(),
+            classes,
+            weighted_quantiles: any(&["weighted_median", "weighted_quantiles"]),
+            simple: !classes && options.summaries_eligible(),
+            extended: classes || options.has_new_reducers(),
+            options: options.clone(),
+        })
+    }
+    /// The same recipe for another thread, so that the two need not wait for each other to count
+    /// the users.
+    pub fn copy(&self) -> Arc<Self> {
+        Arc::new(self.clone())
+    }
+    /// Whether states of the two can be merged.
+    pub fn same_as(self: &Arc<Self>, other: &Arc<Self>) -> bool {
+        Arc::ptr_eq(self, other) || self.identity == other.identity
+    }
+}
+
 #[derive(Serialize)]
 pub struct Histogram {
     pub edges: Vec<f64>,
@@ -372,6 +449,25 @@ pub struct BandResult {
     #[serde(flatten)]
     pub extensions: crate::reducers::ReducerResult,
 }
+/// Every status that a band can have.
+pub(crate) const BAND_STATUSES: [&str; 5] = ["ok", "partial", "no_valid_data", "outside", "empty"];
+
+/// Status of a band from areas in cells: the zone, its part inside the raster, and the part of
+/// that with valid data.
+pub(crate) fn band_status(area: f64, selected: f64, valid: f64) -> &'static str {
+    if area == 0. {
+        "empty"
+    } else if selected == 0. {
+        "outside"
+    } else if valid == 0. {
+        "no_valid_data"
+    } else if selected - valid > 1e-9 || area - selected > 1e-9 {
+        "partial"
+    } else {
+        "ok"
+    }
+}
+
 /// Shared numeric batch presentation; strict accumulation is unchanged.
 #[derive(Serialize)]
 pub(crate) struct NumericBand {
@@ -397,13 +493,8 @@ pub struct Acc {
     pub(crate) weighted: Sum,
     pub(crate) weights: Sum,
     pub(crate) weighted_valid: Sum,
-    pub(crate) reduce_sum: bool,
-    pub(crate) reduce_min: bool,
-    pub(crate) reduce_max: bool,
-    pub(crate) reduce_weighted: bool,
-    pub(crate) reduce_weights: bool,
-    pub(crate) extensions: Option<crate::reducers::Reducers>,
-    pub(crate) merge_key: Arc<str>,
+    pub(crate) extensions: Option<Box<crate::reducers::Reducers>>,
+    pub(crate) recipe: Arc<Recipe>,
 }
 impl Acc {
     /// Retained state for one output band and polygon, including rare states.
@@ -437,35 +528,38 @@ impl Acc {
             .checked_add(Self::transient_bytes(options))
             .ok_or_else(|| anyhow::anyhow!("accumulator memory estimate overflow"))
     }
-    pub(crate) fn new(bins: usize, options: &Options) -> Self {
-        Self::new_shared(bins, options, Arc::from(options.reducer_identity()))
-    }
-    /// Batch and parallel callers serialize the immutable reducer identity once.
-    /// Pointer sharing changes allocation only; merge still falls back to content comparison.
-    pub(crate) fn new_shared(bins: usize, options: &Options, merge_key: Arc<str>) -> Self {
-        let extensions = options
-            .has_new_reducers()
-            .then(|| crate::reducers::Reducers::new_with_identity(options, merge_key.clone()));
+    pub(crate) fn new(recipe: &Arc<Recipe>) -> Self {
+        let edges = recipe.options.histogram_edges.as_ref();
         Self {
             sum: Sum::default(),
             valid: Sum::default(),
             count: 0,
             min: f64::INFINITY,
             max: f64::NEG_INFINITY,
-            hist: vec![Sum::default(); bins],
+            hist: vec![Sum::default(); edges.map_or(0, |e| e.len().saturating_sub(1))],
             under: Sum::default(),
             over: Sum::default(),
             weighted: Sum::default(),
             weights: Sum::default(),
             weighted_valid: Sum::default(),
-            reduce_sum: options.needs_sum(),
-            reduce_min: options.needs_min(),
-            reduce_max: options.needs_max(),
-            reduce_weighted: options.needs_weighted_sum(),
-            reduce_weights: options.needs_weight_sum(),
-            extensions,
-            merge_key,
+            extensions: recipe
+                .extended
+                .then(|| Box::new(crate::reducers::Reducers::new(recipe))),
+            recipe: Arc::clone(recipe),
         }
+    }
+    /// Turn a state built with [`Options::without_unweighted_quantiles`] into one for `recipe`.
+    /// The caller still has to add the quantile samples to the returned reducers.
+    pub(crate) fn add_unweighted_quantiles(
+        &mut self,
+        recipe: &Arc<Recipe>,
+    ) -> &mut crate::reducers::Reducers {
+        self.recipe = Arc::clone(recipe);
+        let reducers = self
+            .extensions
+            .get_or_insert_with(|| Box::new(crate::reducers::Reducers::new(recipe)));
+        reducers.recipe = Arc::clone(recipe);
+        reducers
     }
     /// Finish the existing six-field numeric lane without constructing and
     /// discarding rich status/unit/extension output. Same finite checks as full.
@@ -474,11 +568,11 @@ impl Acc {
         ensure!(
             self.hist.is_empty()
                 && self.extensions.is_none()
-                && self.reduce_sum
-                && self.reduce_min
-                && self.reduce_max
-                && !self.reduce_weighted
-                && !self.reduce_weights,
+                && self.recipe.sum
+                && self.recipe.min
+                && self.recipe.max
+                && !self.recipe.weighted_sum
+                && !self.recipe.weight_sum,
             "numeric output requires the six-statistic accumulator"
         );
         let sum = self.sum.value();
@@ -507,14 +601,7 @@ impl Acc {
     pub(crate) fn check_error(&self) -> Result<()> {
         self.extensions.as_ref().map_or(Ok(()), |r| r.check_error())
     }
-    pub(crate) fn cell(
-        &mut self,
-        band: &Band,
-        i: usize,
-        f: f64,
-        weights: Option<&Band>,
-        edges: Option<&[f64]>,
-    ) {
+    pub(crate) fn cell(&mut self, band: &Band, i: usize, f: f64, weights: Option<&Band>) {
         if !band.valid[i] {
             return;
         }
@@ -526,30 +613,30 @@ impl Acc {
                 weights.and_then(|w| (w.valid[i] && w.values[i] >= 0.).then_some(w.values[i])),
             );
         }
-        if self.reduce_sum {
+        if self.recipe.sum {
             self.sum.add(v * f);
         }
         self.valid.add(f);
         self.count += 1;
-        if self.reduce_min {
+        if self.recipe.min {
             self.min = self.min.min(v);
         }
-        if self.reduce_max {
+        if self.recipe.max {
             self.max = self.max.max(v);
         }
         if let Some(w) = weights {
             if w.valid[i] && w.values[i] >= 0. {
                 let weight = w.values[i];
-                if self.reduce_weighted {
+                if self.recipe.weighted_sum {
                     self.weighted.add(v * weight * f);
                 }
-                if self.reduce_weights {
+                if self.recipe.weight_sum {
                     self.weights.add(weight * f);
                 }
                 self.weighted_valid.add(f);
             }
         }
-        if let Some(e) = edges {
+        if let Some(e) = &self.recipe.options.histogram_edges {
             if v < e[0] {
                 self.under.add(f)
             } else if v > *e.last().unwrap() {
@@ -563,40 +650,34 @@ impl Acc {
             }
         }
     }
+    /// Add partly covered pixels without weights. There must be no histogram.
+    pub(crate) fn add_cells(&mut self, values: &[f64], fractions: &[f64]) {
+        if let Some(reducers) = &mut self.extensions {
+            reducers.add_cells(values, fractions);
+        }
+        for (&value, &fraction) in values.iter().zip(fractions) {
+            self.add_plain(value, fraction);
+        }
+    }
+
     /// Accumulate an already-validated finite scalar sample directly from a typed tile
     /// without allocating a normalized `Band` buffer.
     #[inline]
-    pub(crate) fn add_valid_sample(
-        &mut self,
-        v: f64,
-        f: f64,
-        weight: Option<f64>,
-        edges: Option<&[f64]>,
-    ) {
+    pub(crate) fn add_valid_sample(&mut self, v: f64, f: f64, weight: Option<f64>) {
         if let Some(reducers) = &mut self.extensions {
             reducers.cell(v, f, weight);
         }
-        if self.reduce_sum {
-            self.sum.add(v * f);
-        }
-        self.valid.add(f);
-        self.count += 1;
-        if self.reduce_min {
-            self.min = self.min.min(v);
-        }
-        if self.reduce_max {
-            self.max = self.max.max(v);
-        }
+        self.add_plain(v, f);
         if let Some(weight) = weight {
-            if self.reduce_weighted {
+            if self.recipe.weighted_sum {
                 self.weighted.add(v * weight * f);
             }
-            if self.reduce_weights {
+            if self.recipe.weight_sum {
                 self.weights.add(weight * f);
             }
             self.weighted_valid.add(f);
         }
-        if let Some(e) = edges {
+        if let Some(e) = &self.recipe.options.histogram_edges {
             if v < e[0] {
                 self.under.add(f)
             } else if v > *e.last().unwrap() {
@@ -610,16 +691,32 @@ impl Acc {
             }
         }
     }
+
+    /// Add a pixel to the statistics that need neither its weight nor the values of others.
+    #[inline]
+    fn add_plain(&mut self, v: f64, f: f64) {
+        if self.recipe.sum {
+            self.sum.add(v * f);
+        }
+        self.valid.add(f);
+        self.count += 1;
+        if self.recipe.min {
+            self.min = self.min.min(v);
+        }
+        if self.recipe.max {
+            self.max = self.max.max(v);
+        }
+    }
     fn block(&mut self, b: &Block) {
-        if self.reduce_sum {
+        if self.recipe.sum {
             self.sum.merge(b.sum);
         }
         self.valid.add(b.count as f64);
         self.count += b.count;
-        if self.reduce_min {
+        if self.recipe.min {
             self.min = self.min.min(b.min);
         }
-        if self.reduce_max {
+        if self.recipe.max {
             self.max = self.max.max(b.max);
         }
     }
@@ -635,12 +732,11 @@ impl Acc {
     /// The job owns source/geometry identity and exactly-once task accounting.
     pub(crate) fn merge_acc(&mut self, rhs: Self) -> Result<()> {
         ensure!(
-            (Arc::ptr_eq(&self.merge_key, &rhs.merge_key) || self.merge_key == rhs.merge_key)
-                && self.hist.len() == rhs.hist.len(),
+            self.recipe.same_as(&rhs.recipe),
             "accumulator configurations differ"
         );
         match (&mut self.extensions, rhs.extensions) {
-            (Some(a), Some(b)) => a.merge(b)?,
+            (Some(a), Some(b)) => a.merge(*b)?,
             (None, None) => (),
             _ => anyhow::bail!("accumulator capabilities differ"),
         }
@@ -707,17 +803,6 @@ impl Acc {
         );
         let missing = (selected - valid).max(0.);
         let outside = (area - selected).max(0.);
-        let status = if area == 0. {
-            "empty"
-        } else if selected == 0. {
-            "outside"
-        } else if valid == 0. {
-            "no_valid_data"
-        } else if missing > 1e-9 || outside > 1e-9 {
-            "partial"
-        } else {
-            "ok"
-        };
         Ok(BandResult {
             band: bi,
             fractional_sum: sum,
@@ -738,7 +823,7 @@ impl Acc {
             } else {
                 None
             },
-            status: status.to_owned(),
+            status: band_status(area, selected, valid).to_owned(),
             unit,
             histogram: options.histogram_edges.as_ref().map(|e| Histogram {
                 edges: e.clone(),
@@ -778,14 +863,14 @@ impl Acc {
                 .zip(&band.valid[begin..stop])
             {
                 if valid {
-                    if self.reduce_sum {
+                    if self.recipe.sum {
                         self.sum.add(value);
                     }
                     count += 1;
-                    if self.reduce_min {
+                    if self.recipe.min {
                         self.min = self.min.min(value);
                     }
-                    if self.reduce_max {
+                    if self.recipe.max {
                         self.max = self.max.max(value);
                     }
                 }
@@ -867,7 +952,6 @@ pub(crate) fn measure_states(
         );
     }
     let mut results = Vec::new();
-    let edges = options.histogram_edges.as_deref();
     let weights = options.weight_band.map(|b| &r.bands[b]);
     let can_index = options.summaries_eligible();
     let accumulator_bytes = Acc::retained_bytes(options)?
@@ -879,9 +963,10 @@ pub(crate) fn measure_states(
         "raster and reducer memory budget exceeded"
     );
     let per_row = r.grid.width.div_ceil(BLOCK);
+    let recipe = Recipe::new(options);
     for &bi in &bands {
         let b = &r.bands[bi];
-        let mut acc = Acc::new(edges.map_or(0, |e| e.len() - 1), options);
+        let mut acc = Acc::new(&recipe);
         for s in &p.spans {
             check_cancel(cancel)?;
             if can_index {
@@ -908,7 +993,7 @@ pub(crate) fn measure_states(
                 if col % 4096 == 0 {
                     check_cancel(cancel)?;
                 }
-                acc.cell(b, s.row * r.grid.width + col, 1., weights, edges);
+                acc.cell(b, s.row * r.grid.width + col, 1., weights);
                 col += 1;
             }
         }
@@ -916,7 +1001,7 @@ pub(crate) fn measure_states(
             if n % 4096 == 0 {
                 check_cancel(cancel)?;
             }
-            acc.cell(b, c.row * r.grid.width + c.col, c.fraction, weights, edges);
+            acc.cell(b, c.row * r.grid.width + c.col, c.fraction, weights);
         }
         results.push(acc);
     }
@@ -945,11 +1030,11 @@ mod continuation_merge_tests {
             valid: vec![true; 3],
             unit: None,
         };
-        let mut a = Acc::new(0, &o);
-        let mut c = Acc::new(0, &o);
-        a.cell(&b, 0, 1., None, None);
-        a.cell(&b, 1, 1., None, None);
-        c.cell(&b, 2, 1., None, None);
+        let mut a = Acc::new(&Recipe::new(&o));
+        let mut c = Acc::new(&Recipe::new(&o));
+        a.cell(&b, 0, 1., None);
+        a.cell(&b, 1, 1., None);
+        c.cell(&b, 2, 1., None);
         a.merge_acc(c).unwrap();
         assert_eq!(result(a, &o)["fractional_sum"], 1.);
 
@@ -960,15 +1045,15 @@ mod continuation_merge_tests {
             unit: None,
         };
         let f = [1., 0.5, 0.25, 0.125];
-        let mut whole = Acc::new(0, &o);
-        let mut left = Acc::new(0, &o);
-        let mut right = Acc::new(0, &o);
+        let mut whole = Acc::new(&Recipe::new(&o));
+        let mut left = Acc::new(&Recipe::new(&o));
+        let mut right = Acc::new(&Recipe::new(&o));
         for i in 0..4 {
-            whole.cell(&b, i, f[i], None, None);
+            whole.cell(&b, i, f[i], None);
             if i < 2 {
-                left.cell(&b, i, f[i], None, None)
+                left.cell(&b, i, f[i], None)
             } else {
-                right.cell(&b, i, f[i], None, None)
+                right.cell(&b, i, f[i], None)
             }
         }
         left.merge_acc(right).unwrap();
@@ -984,11 +1069,11 @@ mod continuation_merge_tests {
             valid: vec![true; 3],
             unit: None,
         };
-        let mut a = Acc::new(0, &o);
-        let mut c = Acc::new(0, &o);
-        a.cell(&b, 0, 0.5, None, None);
-        c.cell(&b, 1, 0.5, None, None);
-        c.cell(&b, 2, 2f64.powi(-54), None, None);
+        let mut a = Acc::new(&Recipe::new(&o));
+        let mut c = Acc::new(&Recipe::new(&o));
+        a.cell(&b, 0, 0.5, None);
+        c.cell(&b, 1, 0.5, None);
+        c.cell(&b, 2, 2f64.powi(-54), None);
         a.merge_acc(c).unwrap();
         let r = result(a, &o);
         assert_eq!(r["majority"], 20.);
@@ -1011,11 +1096,11 @@ mod continuation_merge_tests {
             valid: vec![true; 3],
             unit: None,
         };
-        let mut left = Acc::new(0, &o);
-        let mut right = Acc::new(0, &o);
-        left.cell(&band, 0, 1., Some(&weights), None);
-        right.cell(&band, 1, 0.3, Some(&weights), None);
-        right.cell(&band, 2, 0.7, Some(&weights), None);
+        let mut left = Acc::new(&Recipe::new(&o));
+        let mut right = Acc::new(&Recipe::new(&o));
+        left.cell(&band, 0, 1., Some(&weights));
+        right.cell(&band, 1, 0.3, Some(&weights));
+        right.cell(&band, 2, 0.7, Some(&weights));
         left.merge_acc(right).unwrap();
         let r = result(left, &o);
         let weight = BigRational::from_float(1e-320).unwrap()
@@ -1030,8 +1115,8 @@ mod continuation_merge_tests {
     }
     #[test]
     fn merge_rejects_mismatched_state_and_global_quantile_limit() {
-        let mut a = Acc::new(0, &opts(&["sum"]));
-        let b = Acc::new(0, &opts(&["mean"]));
+        let mut a = Acc::new(&Recipe::new(&opts(&["sum"])));
+        let b = Acc::new(&Recipe::new(&opts(&["mean"])));
         assert!(a.merge_acc(b).is_err());
         let mut o = opts(&["median"]);
         o.quantile_max_samples = Some(1);
@@ -1040,10 +1125,10 @@ mod continuation_merge_tests {
             valid: vec![true],
             unit: None,
         };
-        let mut a = Acc::new(0, &o);
-        let mut c = Acc::new(0, &o);
-        a.cell(&b, 0, 1., None, None);
-        c.cell(&b, 0, 1., None, None);
+        let mut a = Acc::new(&Recipe::new(&o));
+        let mut c = Acc::new(&Recipe::new(&o));
+        a.cell(&b, 0, 1., None);
+        c.cell(&b, 0, 1., None);
         assert!(
             a.merge_acc(c)
                 .unwrap_err()

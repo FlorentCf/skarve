@@ -6,7 +6,6 @@ JSON registration and serialization/copy costs remain explicit.
 """
 from __future__ import annotations
 
-import asyncio
 import base64
 import ctypes
 import json
@@ -16,14 +15,19 @@ import sys
 import threading
 import time
 
+from skarve import projection
+
 
 class EngineError(RuntimeError):
     pass
 
 
-RUNTIME_HELP = ("Skarve requires the native library and a compatible GDAL 3.8+ runtime "
-                "(e.g., libgdal on Linux, `brew install gdal` on macOS, or GDAL DLLs on PATH on Windows). "
-                "The Skarve core can be built from source with Rust and GDAL development files.")
+class RequestError(EngineError, ValueError):
+    """The request itself cannot be fulfilled, whatever the values of the pixels are."""
+
+
+RUNTIME_HELP = ("If it was built with GDAL, it also needs GDAL 3.8 or later at run time (libgdal on Linux, "
+                "`brew install gdal` on macOS, or the DLLs of GDAL on PATH on Windows).")
 
 
 def _native_library_name():
@@ -51,6 +55,8 @@ def resolve_library(library=None):
 _LOADED_LIBS: dict[str, ctypes.CDLL] = {}
 _LOADED_LIBS_LOCK = threading.Lock()
 
+# Most bands of one raster.
+MAX_BANDS = 65_535
 SKARVE_MEMORY_MODE_COPY = 0
 SKARVE_MEMORY_MODE_PINNED = 1
 
@@ -185,15 +191,17 @@ def load_library(library=None):
                     raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
             else:
                 raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
+        projection.help_engine(lib)
         _LOADED_LIBS[key] = lib
         return lib
 
 
 class Source:
     """An explicitly owned registered reader; the containing Engine must stay open."""
-    def __init__(self, engine, source_id, metadata, *, _pinned=None):
+    def __init__(self, engine, source_id, metadata):
         self.engine, self.id, self.metadata = engine, source_id, metadata
-        self._pinned = _pinned
+        # Reads the raster, if that is Python.
+        self.reader = None
         self.closed = False
 
     def _ensure_open(self):
@@ -286,14 +294,24 @@ class Source:
             op="measure_source", source=self.id, geometry=_normalize_geometry(zone),
             crs=self._carve_crs(crs), **opts))
 
+    def zonal_stats(self, zones, stats=("count", "min", "max", "mean"), **options):
+        """Statistics of the pixels in every zone; see `skarve.zonal_stats`."""
+        from skarve.zonal import zonal_stats
+        return zonal_stats(zones, self, stats, **options)
+
     def _carve_crs(self, crs):
         if crs is not None:
             return crs
         return self.metadata["metadata"]["grid"]["crs"]
 
     def carve_partial(self, zone, *, bands=None, metrics=None, crs=None, reproject=False,
-                      shard_window=None, **options):
-        """Compute a BLAKE3-authenticated distributed partial accumulator on this source."""
+                      shard_window=None, dataset_id=None, **options):
+        """Measure one part of a zone; `Skarve.merge_partials` combines the parts.
+
+        Give every worker the same zone and options, and either its own `shard_window`
+        (`x, y, width, height` in pixels) or its own file. Workers that read separate copies of
+        one raster must also pass the same `dataset_id`, a name of your choice.
+        """
         self._ensure_open()
         if not isinstance(reproject, bool):
             raise TypeError("reproject must be a bool")
@@ -304,6 +322,8 @@ class Source:
             opts["reproject"] = True
         if shard_window is not None:
             opts["shard_window"] = list(shard_window)
+        if dataset_id is not None:
+            opts["dataset_id"] = dataset_id
         return self.engine.call(dict(
             op="carve_partial",
             source=self.id,
@@ -341,11 +361,8 @@ class Source:
 
     def close(self):
         if not self.closed:
-            try:
-                self.engine.close_source(self.id)
-            finally:
-                self._pinned = None
-                self.closed = True
+            self.engine.close_source(self.id)
+            self.closed = True
 
     def __enter__(self):
         return self
@@ -399,6 +416,9 @@ class Engine:
         self._active_async_request = None
         self.last_call_profile = None
         self._source_sequence = 0
+        # Arrays that native sources read in place, by source ID. The native engine keeps plain
+        # pointers to them, so they stay here until it has closed the source or itself.
+        self._pinned_arrays = {}
         if not self._handle:
             raise EngineError("native allocation failed")
 
@@ -451,6 +471,8 @@ class Engine:
                 response_bytes=len(raw), native=response.get("native_timing"), native_request_ms=response.get("request_ms"))
             if not response["ok"]:
                 raise EngineError(response["error"])
+            if request.get("op") == "close_source":
+                self._pinned_arrays.pop(request.get("source"), None)
             if binary is not None:
                 formats = dict(byte="B", int8="b", uint16="H", int16="h", uint32="I", int32="i", float32="f", float64="d")
                 for band in response["result"]["bands"]:
@@ -464,7 +486,39 @@ class Engine:
                 self._active_async_request = None
             self._guard.release()
 
+    def _ask(self, function, request, *pointers):
+        """What a function answers that takes a request as JSON, and addresses of Arrow structures."""
+        function = getattr(self._lib, function)
+        function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * len(pointers)]
+        function.restype = ctypes.c_void_p
+        encoded = json.dumps(request).encode()
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            pointer = function(handle, encoded, *pointers)
+            if not pointer:
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+        finally:
+            self._guard.release()
+        if not response["ok"]:
+            error = (RequestError if response["refused"] else EngineError)(response["error"])
+            # Whether other programs may be able to read a file that the engine cannot.
+            error.is_unsupported = response["unsupported"]
+            raise error
+        return response["result"]
+
     async def call_async(self, request, *, _binary=None):
+        # Loading it takes longer than all of Skarve, and most programs don't need it.
+        import asyncio
+
         # Shield preserves the worker task so native work finishes before callers
         # can safely destroy its handle after a cancellation.
         abort, native_started = threading.Event(), threading.Event()
@@ -516,6 +570,7 @@ class Engine:
                 if self._handle:
                     self._lib.re_drop(self._handle)
                     self._handle = None
+                self._pinned_arrays.clear()
         finally:
             self._guard.release()
 
@@ -570,8 +625,9 @@ class Engine:
         """Register a 2D (H, W) or 3D (B, H, W) NumPy array directly as a native WindowSource.
 
         When ``copy=False`` (default), row-contiguous little-endian arrays are
-        pinned zero-copy with a BLAKE3 immutability guard for the lifetime of
-        the returned ``Source`` handle. Accepts 6-tuple GDAL geotransforms
+        read in place with a BLAKE3 immutability guard. The engine keeps them
+        alive until the source or the engine is closed, even if the returned
+        ``Source`` handle is dropped. Accepts 6-tuple GDAL geotransforms
         ``(x0, dx, rx, y0, ry, dy)`` or ``rasterio.Affine`` objects.
         """
         import numpy as np
@@ -596,8 +652,8 @@ class Engine:
             band_arrays = [arr[b] for b in range(arr.shape[0])]
         else:
             raise ValueError("infuse_array requires a 2D (H, W) or 3D (B, H, W) array")
-        if not (1 <= len(band_arrays) <= 64):
-            raise ValueError("infuse_array supports 1..=64 bands")
+        if not (1 <= len(band_arrays) <= MAX_BANDS):
+            raise ValueError(f"infuse_array supports 1..={MAX_BANDS} bands")
         height, width = int(band_arrays[0].shape[0]), int(band_arrays[0].shape[1])
         if height <= 0 or width <= 0:
             raise ValueError("array height and width must be positive")
@@ -715,6 +771,10 @@ class Engine:
                 ctypes.POINTER(_SkarveMemoryRasterC),
             ]
             fn.restype = ctypes.c_void_p
+            # Pin first: an interrupt can be raised as soon as the native call returns.
+            pins = self._pinned_arrays.setdefault(id, [])
+            if not copy:
+                pins.append(pinned_refs)
             pointer = fn(handle, id_bytes, ctypes.byref(c_raster))
             if not pointer:
                 raise EngineError("native returned null")
@@ -723,99 +783,39 @@ class Engine:
             finally:
                 self._lib.re_free_string(pointer)
             if not response["ok"]:
+                if not copy:
+                    pins.pop()  # Another source may still use this ID and its own arrays.
                 raise EngineError(response["error"])
-            return Source(
-                self,
-                id,
-                response["result"],
-                _pinned=None if copy else pinned_refs,
-            )
+            return Source(self, id, response["result"])
         finally:
             self._guard.release()
 
     def infuse_xarray(self, data_array, *, id=None, allow_rotated=False, copy=False):
-        """Register an ``xarray.DataArray`` (2D ``(y, x)`` or 3D ``(band, y, x)``) directly in memory."""
-        import numpy as np
+        """Register an ``xarray.DataArray`` directly in memory.
 
-        crs_str = None
-        transform = None
-        nodata = None
+        It has rows and columns, and can have one more dimension for bands, in any order. The CRS is
+        that of rioxarray, or what the attributes say in one of the usual ways.
+        """
+        from skarve import data_arrays
 
-        rio = getattr(data_array, "rio", None)
-        if rio is not None:
-            try:
-                if rio.crs is not None:
-                    crs_str = str(rio.crs)
-            except Exception:
-                pass
-            try:
-                transform = rio.transform().to_gdal()
-            except Exception:
-                pass
-            try:
-                nodata = rio.nodata
-            except Exception:
-                pass
+        raster = data_arrays.in_memory(data_array, self._read_crs)
+        return self.infuse_array(**raster, id=id, allow_rotated=allow_rotated, copy=copy)
 
-        attrs = getattr(data_array, "attrs", {}) or {}
-        if crs_str is None:
-            for key in ("crs", "crs_wkt", "spatial_ref"):
-                val = attrs.get(key)
-                if isinstance(val, str) and val.strip():
-                    crs_str = val
-                    break
-        if crs_str is None and hasattr(data_array, "coords") and "spatial_ref" in data_array.coords:
-            sr_attrs = getattr(data_array.coords["spatial_ref"], "attrs", {}) or {}
-            for key in ("crs_wkt", "spatial_ref", "proj4"):
-                val = sr_attrs.get(key)
-                if isinstance(val, str) and val.strip():
-                    crs_str = val
-                    break
-        if crs_str is None:
-            raise ValueError("Could not determine explicit CRS from DataArray (.rio.crs, .attrs['crs'], or coords['spatial_ref'])")
+    def _read_crs(self, crs, units=()):
+        """A CRS as the engine writes it, and by what coordinates in some units are to be multiplied.
 
-        if nodata is None:
-            for key in ("_FillValue", "nodata", "missing_value"):
-                if key in attrs and attrs[key] is not None:
-                    nodata = float(attrs[key])
-                    break
-
-        if transform is None:
-            dims = list(data_array.dims)
-            if len(dims) not in (2, 3):
-                raise ValueError(f"Expected 2D or 3D DataArray, got dims={dims}")
-            y_dim, x_dim = dims[-2], dims[-1]
-            xs = np.asarray(data_array.coords[x_dim].values, dtype=np.float64)
-            ys = np.asarray(data_array.coords[y_dim].values, dtype=np.float64)
-            if xs.ndim != 1 or ys.ndim != 1 or len(xs) < 1 or len(ys) < 1:
-                raise ValueError("DataArray requires 1D x and y coordinates")
-            dx = float(xs[1] - xs[0]) if len(xs) > 1 else 1.0
-            dy = float(ys[1] - ys[0]) if len(ys) > 1 else -1.0
-            if len(xs) > 2 and not np.allclose(np.diff(xs), dx, rtol=1e-9, atol=abs(dx) * 1e-9):
-                raise ValueError("DataArray x coordinate spacing is non-uniform")
-            if len(ys) > 2 and not np.allclose(np.diff(ys), dy, rtol=1e-9, atol=abs(dy) * 1e-9):
-                raise ValueError("DataArray y coordinate spacing is non-uniform")
-            transform = (float(xs[0]) - 0.5 * dx, dx, 0.0, float(ys[0]) - 0.5 * dy, 0.0, dy)
-
-        scale = float(attrs.get("scale_factor", 1.0))
-        offset = float(attrs.get("add_offset", 0.0))
-        unit = attrs.get("units")
-        return self.infuse_array(
-            data_array.values,
-            transform,
-            crs_str,
-            id=id,
-            nodata=nodata,
-            scale=scale,
-            offset=offset,
-            unit=unit,
-            allow_rotated=allow_rotated,
-            copy=copy,
-        )
+        `crs` is a name, a definition, or a dictionary with the attributes of a CF grid mapping.
+        """
+        units = [unit if isinstance(unit, str) else "" for unit in units]
+        found = self.call(dict(op="read_crs", crs=crs, units=units))
+        return found["crs"], found["factors"]
 
     def carve_partial(self, zone, *, source=None, spec=None, bands=None, metrics=None,
-                      crs=None, reproject=False, shard_window=None, **options):
-        """Compute a BLAKE3-authenticated distributed partial accumulator on a source or spec."""
+                      crs=None, reproject=False, shard_window=None, dataset_id=None, **options):
+        """Measure one part of a zone on a registered `source` or a source `spec`.
+
+        See `Source.carve_partial` for the arguments and `merge_partials` for the next step.
+        """
         if (source is None) == (spec is None):
             raise ValueError("Provide exactly one of source or spec")
         if not isinstance(reproject, bool):
@@ -829,6 +829,8 @@ class Engine:
             opts["crs"] = crs
         if shard_window is not None:
             opts["shard_window"] = list(shard_window)
+        if dataset_id is not None:
+            opts["dataset_id"] = dataset_id
         req = dict(op="carve_partial", geometry=_normalize_geometry(zone), **opts)
         if source is not None:
             req["source"] = source
@@ -837,7 +839,13 @@ class Engine:
         return self.call(req)
 
     def merge_partials(self, partials):
-        """Merge BLAKE3-authenticated distributed partial accumulators with 0.00e+00 bit-exactness."""
+        """Merge the `carve_partial` results of one zone into its measurement.
+
+        The order of the partials does not matter. Partials of another zone, dataset or pixel
+        grid are refused, and so are overlapping windows. `result["complete"]` is `False` if part
+        of the zone was not measured, and `None` if part of it lies outside all of the rasters:
+        that is either the edge of the dataset or a missing file.
+        """
         return self.call(dict(op="merge_partials", partials=list(partials)))
 
     def cleave_columns(self, job):
@@ -849,8 +857,13 @@ class Engine:
 
         Returns a ``pyarrow.RecordBatch`` when ``pyarrow`` is installed and
         ``as_capsule=False``, or an ``ArrowCResult`` holder otherwise.
-        ``job['zones']`` may also be a ``geopandas.GeoDataFrame`` or a
-        ``pyarrow.Array`` of WKB binary geometries!
+        With ``pyarrow``, ``job['zones']`` may also be a ``geopandas.GeoDataFrame``,
+        whose CRS must be the job's ``crs``, or a ``pyarrow.Array`` of WKB binary
+        geometries.
+
+        The columns of sum, support, mean, min, max and count are always filled.
+        Those of variance, stddev and median are null unless requested. Other
+        statistics have no column and are refused: use ``cleave`` for them.
         """
         job_dict = dict(_cleave_job(job))
         zones = job_dict.get("zones")
@@ -864,6 +877,13 @@ class Engine:
             except ImportError:
                 pa = None
             geom_series = getattr(zones, "geometry", None)
+            zones_crs = getattr(geom_series, "crs", None)
+            # GeoPandas always keeps x before y, so the axis order of a CRS is no difference.
+            if zones_crs is not None and not zones_crs.equals(job_dict.get("crs"), ignore_axis_order=True):
+                raise ValueError(
+                    f"the zones use {zones_crs.to_string()}, but the job's crs is {job_dict.get('crs')!r}: "
+                    "convert the zones with to_crs(), or set the job's crs to theirs"
+                )
             if geom_series is not None and hasattr(geom_series, "to_wkb") and pa is not None:
                 wkb_values = geom_series.to_wkb()
                 wkb_pa_array = pa.array(wkb_values, type=pa.binary())
@@ -972,20 +992,25 @@ class Engine:
         """Execute a shared-scan batch job and return a ``pandas.DataFrame`` or ``polars.DataFrame``."""
         if backend not in ("auto", "pandas", "polars"):
             raise ValueError("backend must be 'auto', 'pandas', or 'polars'")
-        batch = self.cleave_arrow(job)
-        if not isinstance(batch, ArrowCResult):
-            if backend == "polars":
-                import polars as pl
-                return pl.from_arrow(batch)
-            if backend == "pandas":
-                return batch.to_pandas()
-            try:
-                return batch.to_pandas()
-            except ImportError:
-                import polars as pl
-                return pl.from_arrow(batch)
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            pyarrow = None
+        if pyarrow is not None:
+            batch = self.cleave_arrow(job)
+            if not isinstance(batch, ArrowCResult):
+                if backend == "polars":
+                    import polars as pl
+                    return pl.from_arrow(batch)
+                if backend == "pandas":
+                    return batch.to_pandas()
+                try:
+                    return batch.to_pandas()
+                except ImportError:
+                    import polars as pl
+                    return pl.from_arrow(batch)
+            batch.close()
         # Fallback when pyarrow is not installed: construct DataFrame from cleave_columns
-        batch.close()
         cols = self.cleave_columns(job)["columns"]
         if backend == "polars":
             import polars as pl

@@ -7,7 +7,6 @@ retained by the native engine, and transient labels are not source verification.
 """
 from __future__ import annotations
 
-import asyncio
 import ctypes as C
 import threading
 import time
@@ -377,6 +376,8 @@ def reduce(engine, windows, *, policy="strict_selected_v1", reducers=("sum",),
 
 async def reduce_async(engine, windows, **options):
     """Off-thread snapshot and FFI. Cancellation drains before releasing owners."""
+    import asyncio
+
     abort, native_started = threading.Event(), threading.Event()
     pending = asyncio.create_task(asyncio.to_thread(
         reduce, engine, windows, _abort=abort, _native_started=native_started, **options))

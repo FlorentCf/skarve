@@ -209,7 +209,21 @@ def test_nonfinite_arithmetic_fails(native):
         assert not native.raw({"op": "measure", "source": "r", "geometry": mapping(box(0, 0, 8, 8)), "crs": "LOCAL", "strategy": strategy})["ok"]
 
 
-@pytest.mark.parametrize("geometry", [box(179, 0, 181, 1), box(0, 84, 1, 86), Polygon([(179, 0), (-179, 0), (-179, 1), (179, 1)])])
+@pytest.mark.parametrize("west", [0, 176])
+def test_zones_across_the_180th_meridian(native, west):
+    data = raster()
+    data["grid"].update(transform=[west, 1, 0, 8, 0, -1], crs="EPSG:4326")
+    run_case(native, data, mapping(box(179.3, 0.2, 181.1, 5)))
+    # The same place with other longitudes.
+    zone = mapping(box(-180.7, 0.2, -178.9, 5))
+    expected = oracle(data, mapping(box(179.3, 0.2, 181.1, 5)))
+    for strategy in ("direct", "scanline"):
+        answer = native.call({"op": "measure", "source": "r", "geometry": zone, "crs": "EPSG:4326", "strategy": strategy})
+        for got, want in zip(answer["bands"], expected, strict=True):
+            assert_close(got, want)
+
+
+@pytest.mark.parametrize("geometry", [box(0, 89, 1, 91), Polygon([(179, 0), (-179, 0), (-179, 1), (179, 1)])])
 def test_unsupported_geographic_queries_fail(native, geometry):
     data = raster(count=1)
     data["grid"].update(transform=[0, 1, 0, 8, 0, -1], crs="EPSG:4326")
