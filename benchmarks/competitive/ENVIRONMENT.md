@@ -33,7 +33,9 @@ Allow substantial disk space. The main Python environment occupied about 1.6 GiB
 | WhiteboxTools | 2.4.0. [Core-only resolution](env/whitebox-core.lock) from the unchanged common, LiDAR, raster, tools and vector crates. The original workspace could not verify a transitive package for a plugin. No GUI or plugins were built. See the [decision record](DECISIONS.md). |
 | Other boundaries | [Separate sampling environment](env/wheels/sampling.lock) for rio-tiler and regionmask. [GeoArrow packages](env/wheels/geoarrow.lock) for SedonaDB 0.5.0. [GeoTrellis 3.8.1](env/geo-jvm/pom.xml) uses Scala 2.13.18, OpenJDK 21.0.13, Maven 3.9.16, [56 JAR digests](env/geo-jvm/jars.json) and a 2 GiB maximum heap. This tests single-node GeoTrellis. |
 
-The optional `geo-jvm` component requires Java and Maven on PATH. The optional CLI installer needs access to a GitHub release asset. Building from vendor sources executes upstream build code. Use a disposable user environment with no unrelated credentials.
+The `geo-jvm` and `spark` components require Java and Maven on PATH. [Sedona 1.9.1](env/sedona/pom.xml) uses local Spark 3.5.10 and GeoTools wrapper 1.9.1-33.5. [Raptor 0.10.1](env/raptor/pom.xml) uses its single-node Java iterator with Spark dependencies available and GeoTools wrapper 1.7.2-28.5. The latter is a compatibility configuration. Maven Central supplied the wrapper after the pinned OSGeo GeoTools 26.1 download failed. Each runtime has a separate classpath and 2 GiB maximum heap. The driver requires the exact [149 Sedona](env/sedona/jars.json) or [166 Raptor](env/raptor/jars.json) JAR digests.
+
+The optional CLI installer needs access to a GitHub release asset. Building from vendor sources executes upstream build code. Use a disposable user environment with no unrelated credentials.
 
 ## Remote jobs
 

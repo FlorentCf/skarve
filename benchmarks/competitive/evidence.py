@@ -325,9 +325,11 @@ def database_builds(folder,meta):
     return result
 
 
-def cog_builds(folder, meta):
-    """Require the retained COG to come from the full registered build ledger."""
+def cog_builds(folder, meta, *, repacked=REPACKED, settings=None):
+    """Require the retained TIFF to come from the full registered build ledger."""
     info = read_json(folder/"host.json")
+    if settings is not None:
+        must(info.get("settings")==settings, "Different repack settings")
     for key in ("holdout", "cpu_ids"):
         must(info[key] == meta[key], f"Different {key} for the COG")
     must(meta["scripts"]["retile.py"] == info["program"], "Different repacking script")
@@ -343,7 +345,7 @@ def cog_builds(folder, meta):
              and batch[-1]["sha256"]==digest, "Missing or inconsistent COG build")
         result[int(cpu),grid] = dict(costs=[r["ms"] for r in batch], bytes=batch[-1]["bytes"],
                                     original=data["bytes"])
-    return {key:result for key in meta["engines"] if key in REPACKED}
+    return {key:result for key in meta["engines"] if key in repacked}
 
 
 def crossovers(group, competitors, builds, folder, name, cpu, meta, *, raster=None):

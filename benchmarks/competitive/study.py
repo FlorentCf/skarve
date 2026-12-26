@@ -99,7 +99,7 @@ def flag(step, name):
 
 def validate_launch(tag, meta, candidate=CANDIDATE):
     step = SERIES[tag]["steps"][-1]
-    if tag not in ("center","touch","hybrid"):
+    if tag not in ("center","touch","hybrid","spark-center","spark-touch"):
         must(meta["commit"]==candidate, f"Candidate changed for {tag}")
         must(meta["library_sha256"]==LOCAL_LIBRARY, f"Different candidate build for {tag}")
     must(meta["cpu_ids"]==[0,1,2,3,4], f"Host CPU allocation changed for {tag}")
@@ -128,7 +128,8 @@ def local(tag, folder, builds):
     meta = read_json(folder/"host.json")
     validate_launch(tag,meta)
     if meta.get("category")=="discrete":
-        report = analyze_discrete(folder,meta,builds/"build-labels" if tag=="center" else None)
+        cost_input = {"center":"build-labels", "spark-center":"build-flat"}.get(tag)
+        report = analyze_discrete(folder,meta,builds/cost_input if cost_input else None)
     else:
         costs = {}
         if tag in EXTRA_COSTS:

@@ -2224,7 +2224,7 @@
       "formats": "GeoTIFF, ArcGrid and geometry readers",
       "remote": "Hadoop and cloud filesystems",
       "install": "Compatible Spark artifacts, JVM, geospatial dependencies and driver",
-      "assessment": "Cluster performance requires matched provisioning. SedonaDB measurements cannot speak for Spark.",
+      "assessment": "Local Spark RDD with the RS_ZonalStats implementation, center and touched sums on two grids. Separate from SedonaDB. No claim about multiple nodes, shuffles at scale or cloud performance.",
       "group": "Spatial SQL, indexed joins and distributed computing",
       "url": "https://github.com/apache/sedona",
       "development": "aca62a9419861639e2322be4e7388782ed985d75",
@@ -2232,7 +2232,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/apache/sedona/blob/aca62a9419861639e2322be4e7388782ed985d75/docs/api/sql/Raster-Band-Accessors/RS_ZonalStats.md",
       "release_url": "https://pypi.org/project/apache-sedona/1.9.1/",
-      "status": "Untested"
+      "status": "Study"
     },
     {
       "name": "RasterFrames",
@@ -2279,13 +2279,13 @@
       "formats": "GeoTIFF, HDF and vector formats",
       "remote": "Hadoop file systems",
       "install": "Maven, Spark and GeoTools",
-      "assessment": "Source checked. OSGeo dependency retrieval failed on the study host. No cluster or surrogate rank.",
+      "assessment": "Local Java iterator with explicit NoData omission. The original GeoTools distribution was inaccessible. A separate GeoTools wrapper and lossless tiled copies let us check all sums. The cluster path is unmeasured.",
       "group": "Spatial SQL, indexed joins and distributed computing",
       "url": "https://bitbucket.org/bdlabucr/beast/",
       "source_url": "https://repo.maven.apache.org/maven2/edu/ucr/cs/bdlab/raptor/0.10.1/",
       "development": null,
       "maintenance": "Service or external distribution. No development snapshot verified.",
-      "status": "Untested"
+      "status": "Study"
     },
     {
       "name": "Raven raster-vector join",

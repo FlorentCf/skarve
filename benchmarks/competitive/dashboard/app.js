@@ -42,6 +42,8 @@
     "prefix-map":"Row prefixes · mapped", "prefix-direct":"Row prefixes · direct",
     "geos-grid":"GEOS grid", "terra-latest-grid":"terra · current planar",
     "terra-latest":"terra · current", "sedonadb":"SedonaDB", "rasterio":"Rasterio",
+    "raptor":"Beast Raptor", "raptor-flat":"Beast Raptor · repacked", "sedona-spark":"Sedona · local Spark",
+    "sedonadb-flat":"SedonaDB · repacked", "rasterio-flat":"Rasterio · repacked",
     "numpy-integral":"NumPy · integral image","numpy-direct":"NumPy · on demand"
   };
   const engineName = e => labels[e] || e;

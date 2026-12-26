@@ -7,7 +7,7 @@ import unittest
 from agreement import MANIFEST, ROOT
 from clip_probe import BOXES, EXPECTED
 from evidence import cog_builds
-from retile import extensions
+from retile import PIXEL_SETTINGS, extensions
 
 
 class Retiling(unittest.TestCase):
@@ -28,6 +28,12 @@ class Retiling(unittest.TestCase):
             result = cog_builds(path, meta)
             self.assertEqual(set(result), {"skarve-cog", "eider-cog"})
             self.assertEqual(result["eider-cog"][1,grid]["costs"], [11,12,13])
+            # A different preprocessing recipe cannot inherit the COG bill.
+            discrete = dict(meta, engines=["raptor","raptor-flat"])
+            options = dict(repacked=["raptor-flat"],settings=PIXEL_SETTINGS)
+            self.assertRaises(ValueError,cog_builds,path,discrete,**options)
+            (path/"host.json").write_text(json.dumps(dict(**common, program="p",settings=PIXEL_SETTINGS)))
+            self.assertEqual(set(cog_builds(path,discrete,**options)),{"raptor-flat"})
             for edit in (dict(source="bad"), dict(cpus=4), dict(status="failed"), dict(sha256="wrong")):
                 bad = deepcopy(builds)
                 bad[0].update(edit)

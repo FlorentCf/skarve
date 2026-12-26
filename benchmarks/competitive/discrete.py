@@ -8,24 +8,57 @@ import json
 import os
 from pathlib import Path
 import platform
+import subprocess
 
 from agreement import CASES, REG, ROOT
-from evidence import contrast, must, read_json, rows, summarize, validate
+from evidence import cog_builds, contrast, must, read_json, rows, summarize, validate
 from inference import crossover
+from retile import PIXEL_SETTINGS
 from run import config, register_geotrellis, rounds, runtime, sha
 
 COMMANDS = ["grass-label","whitebox-label"]
 LABELS = ["numpy-label","xrspatial","flox","dask-flox","duck-group",*COMMANDS]
 DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb","julia","geotrellis"]
-ROSTERS = dict(center=[*DIRECT,"terrio-center","numpy-rasterize",*LABELS],
-               touch=[*DIRECT,"duck-raster"],hybrid=["qgis","qgis4"])
+JVM = {"sedona-spark":("sedona","SedonaBatch"), "raptor":("raptor","RaptorBatch")}
+FLAT = ("sedonadb-flat","rasterio-flat","raptor-flat")
+ROSTERS = dict(center=[*DIRECT,"terrio-center","numpy-rasterize",*LABELS,*JVM,*FLAT],
+               touch=[*DIRECT,"duck-raster","sedona-spark"],hybrid=["qgis","qgis4"])
 SEMANTICS = dict(center="Pixel center",touch="All touched",hybrid="QGIS center / fractional fallback")
+
+
+def register_jvm(meta, base, names):
+    meta["java"] = subprocess.check_output(["java","--version"],text=True).splitlines()[0]
+    meta["scripts"]["env/Batch.java"] = sha(ROOT/"env/Batch.java")
+    meta["jvm_classes"] = {}
+    for engine in sorted(names):
+        project, main = JVM[engine]
+        artifact = base/project
+        for key in ("pom.xml","jars.json",main+".java"):
+            path = "env/"+project+"/"+key
+            meta["scripts"][path] = sha(ROOT/path)
+        paths = (artifact/"classpath").read_text().strip().split(os.pathsep)
+        actual = {p.name:sha(p) for p in map(Path,paths)}
+        must(len(actual)==len(paths) and actual==read_json(ROOT/"env"/project/"jars.json"),
+             f"Different {engine} classpath")
+        compiled = {p.name:sha(p) for p in (artifact/"classes").glob("*.class")}
+        must(main+".class" in compiled and "Batch.class" in compiled,"Missing adapter")
+        meta["jvm_classes"][engine] = compiled
 
 
 def launch(args,cfg):
     command, env = runtime(args,cfg)
     engine = cfg["engine"]
-    if engine in ("qgis","qgis4"):
+    if engine in JVM:
+        project, main = JVM[engine]
+        prefix = args.jvm/project
+        jars = (prefix/"classpath").read_text().strip()
+        env["SPARK_LOCAL_IP"] = "127.0.0.1"
+        opens = ["--add-opens=java.base/"+p+"=ALL-UNNAMED"
+                 for p in ("sun.nio.ch","java.nio","java.lang","java.util")]
+        command = ["java",f"-XX:ActiveProcessorCount={cfg['cpus']}","-Xmx2g","-Xms64m",
+                   "-Djava.awt.headless=true",f"-Djava.io.tmpdir={args.logs}",*opens,
+                   "-cp",f"{prefix}/classes:{jars}",main,cfg["rule"],cfg["raster"],cfg["zones"],str(cfg["cpus"])]
+    elif engine in ("qgis","qgis4"):
         home = args.logs/engine
         home.mkdir(mode=0o700,parents=True,exist_ok=True)
         env.update(QT_QPA_PLATFORM="offscreen",XDG_RUNTIME_DIR=str(home),HOME=str(home))
@@ -80,6 +113,8 @@ def analyze_discrete(folder,meta=None,build=None):
          "Incompatible operations")
     must(set(meta["cases"])<=set(REG["secondary"]["cases"]["label_map"]),"Unknown discrete case")
     indexed = checked_costs(meta,build) if build else {}
+    copies = (cog_builds(build,meta,repacked=FLAT,settings=PIXEL_SETTINGS)
+              if build and "cog_files" in meta else {})
     records = defaultdict(list)
     for row in rows(folder/"trials.jsonl"):
         key = row["workload"],row["cpus"],row["engine"]
@@ -92,10 +127,10 @@ def analyze_discrete(folder,meta=None,build=None):
             for engine in meta["engines"]:
                 key = name,cpu,engine
                 item,times = summarize(folder.name,meta,*key,records[key])
-                item.update(semantics=SEMANTICS[rule],index=engine in LABELS,stage="discrete")
+                item.update(semantics=SEMANTICS[rule],index=engine in LABELS or engine in FLAT,stage="discrete")
                 report["cells"].append(item)
                 group[engine] = (item,times)
-            direct = [k for k in group if k not in LABELS and group[k][1]]
+            direct = [k for k in group if not group[k][0]["index"] and group[k][1]]
             if not direct:
                 continue
             anchor = "rasterio" if "rasterio" in group else direct[0]
@@ -103,14 +138,18 @@ def analyze_discrete(folder,meta=None,build=None):
             for engine in group:
                 if engine!=anchor:
                     report["pairs"].append(contrast(group[anchor],group[engine],"discrete"))
-                if engine in LABELS and name in indexed and group[engine][1]:
-                    b = indexed[name]
-                    for baseline in dict.fromkeys(["numpy-rasterize",fastest]):
+                b = (copies[engine][cpu,CASES[name]["raster"]] if engine in copies else
+                     indexed.get(name) if engine in LABELS else None)
+                if b and group[engine][1]:
+                    scope = ("lossless tiled TIFF, metadata tags omitted" if engine in copies else
+                             "one label map, original bytes refer to source polygons")
+                    standard = engine.removesuffix("-flat") if engine in copies else "numpy-rasterize"
+                    for baseline in dict.fromkeys([standard,fastest]):
                         if baseline not in direct:
                             continue
                         report["costs"].append(dict(series=folder.name,stage="discrete",case=name,cpus=cpu,
                             target=engine,alternative=baseline,boundary=meta["boundary"],bytes=b["bytes"],
-                            original=b["original"],cost_scope="one label map, original bytes refer to source polygons",
+                            original=b["original"],cost_scope=scope,
                             **crossover(b["costs"],group[engine][1],group[baseline][1])))
     return report
 
@@ -120,7 +159,7 @@ def main():
     for key in ("work","output","logs","reference"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
     for key in ("bench","geoarrow","labels","build","qgis","grass","whitebox","meter",
-                "julia","julia-project","geotrellis"):
+                "julia","julia-project","geotrellis","jvm","flat"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--cpus",type=int,default=4)
     parser.add_argument("--rule",choices=ROSTERS,required=True)
@@ -130,7 +169,13 @@ def main():
     parser.add_argument("--diagnostic",action="store_true")
     args = parser.parse_args()
     args.reference = args.reference/args.rule
-    args.engines = args.engines or [k for k in ROSTERS[args.rule] if k not in ("julia","geotrellis")]
+    args.engines = args.engines or [k for k in ROSTERS[args.rule] if k not in ("julia","geotrellis",*JVM,*FLAT)]
+    extra = {k.removesuffix("-flat") for k in args.engines} & set(JVM)
+    if extra and not args.jvm:
+        parser.error("Provide --jvm for Sedona or Raptor")
+    flat = set(args.engines)&set(FLAT)
+    if flat and (not args.flat or not args.build or set(args.engines)&set(LABELS)):
+        parser.error("Supply --flat and its separate --build, without label maps")
     if "geotrellis" in args.engines and not args.geotrellis:
         parser.error("Provide --geotrellis for the JVM worker")
     if "julia" in args.engines and not (args.julia and args.julia_project):
@@ -179,6 +224,13 @@ def main():
             meta["scripts"]["env/julia/"+key] = sha(args.julia_project/key)
     if "geotrellis" in args.engines:
         register_geotrellis(args,meta)
+    if extra:
+        register_jvm(meta,args.jvm,extra)
+    if flat:
+        meta["scripts"]["retile.py"] = sha(ROOT/"retile.py")
+        meta["cog_files"] = {f"{n}/{grid}":sha(args.flat/str(n)/grid)
+                             for grid in {CASES[c]["raster"] for c in args.cases}}
+        cog_builds(args.build,meta,repacked=FLAT,settings=PIXEL_SETTINGS)
     if indexed.intersection(COMMANDS):
         meta["scripts"]["label_commands.py"] = sha(ROOT/"label_commands.py")
         meta["scripts"]["cli_meter.c"] = sha(ROOT/"cli_meter.c")
@@ -202,6 +254,9 @@ def main():
             for key in args.engines:
                 cfg = config(args,key,case,n,boundary)
                 cfg["rule"] = args.rule
+                if key in FLAT:
+                    cfg["engine"] = key.removesuffix("-flat")
+                    cfg["raster"] = str(args.flat/str(n)/CASES[case]["raster"])
                 if key in LABELS:
                     cfg["labels"] = str(args.labels/f"{case}-{REG['secondary']['compile_reps']}.tif")
                 if key in COMMANDS:

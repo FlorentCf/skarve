@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 36 supplemental studies or components and 72 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 38 supplemental studies or components and 70 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -1330,7 +1330,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** Install sedonadb with raster support
 * **Comparison** Matched both binary rules. This independently installed engine is distinct from the Spark extension.
 
-### [Apache Sedona on Spark](https://github.com/apache/sedona) · C E · Untested
+### [Apache Sedona on Spark](https://github.com/apache/sedona) · C E · Study
 
 [Source](https://github.com/apache/sedona/blob/aca62a9419861639e2322be4e7388782ed985d75/docs/api/sql/Raster-Band-Accessors/RS_ZonalStats.md) · [development aca62a941](https://github.com/apache/sedona/tree/aca62a9419861639e2322be4e7388782ed985d75) · 2026-12-25 · Activity in 2026
 
@@ -1343,7 +1343,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Spark cluster or local JVM
 * **Inputs** GeoTIFF, ArcGrid and geometry readers · **Remote** Hadoop and cloud filesystems
 * **Install** Compatible Spark artifacts, JVM, geospatial dependencies and driver
-* **Comparison** Cluster performance requires matched provisioning. SedonaDB measurements cannot speak for Spark.
+* **Comparison** Local Spark RDD with the RS_ZonalStats implementation, center and touched sums on two grids. Separate from SedonaDB. No claim about multiple nodes, shuffles at scale or cloud performance.
 
 ### [RasterFrames](https://github.com/locationtech/rasterframes) · C D E · Distinct
 
@@ -1360,7 +1360,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** Compatible Spark, Scala, RasterFrames jars and optionally PySpark
 * **Comparison** Reference zonal algebra computes masked tile summaries. Cluster and preprocessing costs unpriced.
 
-### [Beast Raptor](https://bitbucket.org/bdlabucr/beast/) · C E · Untested
+### [Beast Raptor](https://bitbucket.org/bdlabucr/beast/) · C E · Study
 
 [Source](https://repo.maven.apache.org/maven2/edu/ucr/cs/bdlab/raptor/0.10.1/) · Service or external distribution. No development snapshot verified.
 
@@ -1373,7 +1373,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Apache Spark
 * **Inputs** GeoTIFF, HDF and vector formats · **Remote** Hadoop file systems
 * **Install** Maven, Spark and GeoTools
-* **Comparison** Source checked. OSGeo dependency retrieval failed on the study host. No cluster or surrogate rank.
+* **Comparison** Local Java iterator with explicit NoData omission. The original GeoTools distribution was inaccessible. A separate GeoTools wrapper and lossless tiled copies let us check all sums. The cluster path is unmeasured.
 
 ### [Raven raster-vector join](https://github.com/bitknox/Raven) · C D · Distinct
 

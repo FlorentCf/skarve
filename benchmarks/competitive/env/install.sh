@@ -186,6 +186,16 @@ function component() (
         java -cp "$(cat "$gt/classpath")" scala.tools.nsc.Main -deprecation \
              -classpath "$(cat "$gt/classpath")" -d "$gt/classes" "$bench/GeoTile.scala"
         ;;
+      spark)
+        for item in sedona raptor; do
+            project="$work/spark/$item"
+            mkdir -p "$project/classes"
+            mvn -B -f "$root/$item/pom.xml" -Dmaven.repo.local="$work/geo-jvm/repository" \
+                org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath -Dmdep.outputFile="$project/classpath"
+            java -XX:ActiveProcessorCount=1 -m jdk.compiler/com.sun.tools.javac.Main -proc:none \
+                -cp "$(cat "$project/classpath")" -d "$project/classes" "$root/Batch.java" "$root/$item/"*Batch.java
+        done
+        ;;
       discrete)
         install_wheels geoarrow --target "$work/geoarrow"
         build_prefix grass86 grass86

@@ -112,6 +112,7 @@ The table gives additional components beyond the registered install. Install eac
 | `dev` | `dev` |
 | `cog` | `eider` |
 | `geotrellis` | `geo-jvm` |
+| `spark-center`, `spark-touch` | `spark`, GeoArrow and discrete answer keys. The first includes the lossless TIFF conversion |
 | `labels` | Discrete answer keys below |
 | `center` | `cli geo-jvm discrete whitebox` and `labels` |
 | `touch` | `geo-jvm discrete` and discrete answer keys |
@@ -127,7 +128,7 @@ bash env/install.sh "$work" cli coverage planar
     --integral-build "$work/raw/build-prefix" --out "$work/planar.json"
 ```
 
-The input generators below never time a candidate. The scale command will create a 100-million-pixel TIFF and two GeoPackages if absent. For this comparison allow space for the transient million-row CSV files and several GiB of RAM.
+The input generators below never time a candidate. The scale command will create a 100-million-pixel TIFF and two GeoPackages if absent. For this comparison allow space for the transient million-row CSV files and several GiB of RAM. GeoArrow comes with the `discrete` component. To install it separately, use `"$py" -m pip install --no-deps --only-binary=:all: --require-hashes --target "$work/geoarrow" -r env/wheels/geoarrow.lock`.
 
 ```bash
 "$py" discrete_reference.py --work "$work/frozen" --out "$work/discrete" --fractional "$work/ref"

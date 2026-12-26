@@ -21,6 +21,8 @@ REPACKED = tuple(engine + "-cog" for engine in DRIVERS)
 GRIDS = ("pop.tif", "rwanda_pop.tif", "night.tif")
 SETTINGS = dict(driver="COG", blocksize=256, overviews="NONE", compress="DEFLATE",
                 predictor="NO", bigtiff="NO")
+PIXEL_SETTINGS = dict(driver="GTiff", tiled=True, blockxsize=256, blockysize=256,
+                      compress="DEFLATE", predictor=1, bigtiff="NO")
 # Release asset 449429383. Eider distributes this as a local build for the
 # 1.5.2 ABI. Only this file and the matching Spatial wheel are loaded here.
 EIDER = "4db965b0fef6c4e192ceec346c613b04caabe7b467d849908e3da14038f2e330"
@@ -64,7 +66,7 @@ def check_copy(source, path):
             raise ValueError("Repacking changed the raster or did not use the requested layout")
 
 
-def replicate(work, dest, grid, cpus, rep):
+def replicate(work, dest, grid, cpus, rep, pixels_only=False):
     import rasterio.shutil
     from worker import counters, peak_mib
 
@@ -75,7 +77,16 @@ def replicate(work, dest, grid, cpus, rep):
     path.parent.mkdir(exist_ok=True, parents=True)
     io0 = counters()
     cpu0, start = time.process_time_ns(), time.perf_counter_ns()
-    rasterio.shutil.copy(source, path, num_threads=cpus, **SETTINGS)
+    if pixels_only:
+        # Retain grid, mask, CRS and values but omit incidental tags such as
+        # TIFFTAG_DATETIME. Verify the resulting raster before accepting it.
+        with rasterio.open(source) as src:
+            profile = dict(src.profile)
+            profile.update(PIXEL_SETTINGS, num_threads=cpus)
+            with rasterio.open(path,"w",**profile) as out:
+                out.write(src.read())
+    else:
+        rasterio.shutil.copy(source, path, num_threads=cpus, **SETTINGS)
     elapsed, cpu = time.perf_counter_ns()-start, time.process_time_ns()-cpu0
     io1, rss = counters(), peak_mib()
     check_copy(source, path)
@@ -95,23 +106,25 @@ def main():
     parser.add_argument("--cpus", type=int, required=True)
     parser.add_argument("--one", choices=GRIDS)
     parser.add_argument("--rep", type=int)
+    parser.add_argument("--pixels-only", action="store_true", help="Plain TIFF for discrete JVM controls")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
     if args.cpus < 1 or args.cpus > len(cpus):
         parser.error("Unavailable CPU budget")
     os.sched_setaffinity(0, cpus[:args.cpus])
     if args.one:
-        return replicate(args.work, args.cog, args.one, args.cpus, args.rep)
+        return replicate(args.work, args.cog, args.one, args.cpus, args.rep, args.pixels_only)
     if not args.output or args.cog.exists():
         parser.error("Supply --output and a fresh --cog directory")
     args.output.mkdir(exist_ok=False, parents=True)
     import rasterio
-    meta = dict(cpu_ids=cpus, program=sha(__file__), holdout=sha(ROOT/"holdout.json"), settings=SETTINGS,
+    meta = dict(cpu_ids=cpus, program=sha(__file__), holdout=sha(ROOT/"holdout.json"),
+                settings=PIXEL_SETTINGS if args.pixels_only else SETTINGS,
                 started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 rasterio=rasterio.__version__, gdal=rasterio.__gdal_version__)
     (args.output/"host.json").write_text(json.dumps(meta,indent=2)+"\n")
     with (args.output/"builds.jsonl").open("x") as stream:
-        for grid in GRIDS:
+        for grid in (("pop.tif","night.tif") if args.pixels_only else GRIDS):
             for i in range(1, REG["secondary"]["compile_reps"]+1):
                 command = [sys.executable, __file__, *sys.argv[1:], "--one", grid, "--rep", str(i)]
                 raw = subprocess.check_output(command,text=True,timeout=180)
