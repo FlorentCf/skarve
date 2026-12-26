@@ -44,6 +44,7 @@ BOUNDARIES = {
     "prepared":"Prepared zones",
     "resident":"Resident raster",
     "persistent":"Persistent session",
+    "reuse":"Session total including construction",
     "constrained":"RSS limit",
     "database":"Local database session",
     "default":"Package defaults",
@@ -69,6 +70,9 @@ FIRST = ("series","case","raster","cpus","boundary","engine","target","rival","a
 
 def label(cell):
     name = cell["case"]
+    if cell.get("boundary") == "reuse":
+        return dict(label=f"{cell['calls']} calls · {CASES[name]['label']}", zones=cell["zones"],
+                    bands=1, profile="sum", mode="sequence")
     if name in ("million","small"):
         return dict(label=SHORT[name]+" on synthetic hills",zones=1_000_000 if name=="million" else 10_000,
                     bands=1,profile="many",mode="batch")
@@ -144,6 +148,11 @@ def write_exports(data,out):
     for r in cases:
         r.update(speed_signal=faster(r),any_signal=advantage(r))
     (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
+    if any(s.get("study") == "sessions" for s in data["series"]):
+        from session_review import curves
+        folder = ROOT/"data/measured/sessions"
+        meta = json.loads((folder/"host.json").read_bytes())
+        (out/"sessions.csv").write_bytes(csv_bytes(pack(list(curves(folder, meta)))))
     if data["decisions"]:
         checks=diagnostics(data)
         for name,group in (("sensitivity","pairs"),("answers","answers")):

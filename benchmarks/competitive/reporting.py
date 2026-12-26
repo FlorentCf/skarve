@@ -291,7 +291,7 @@ def losses(data,rows):
 SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","prepared","resident","interactive","cold","imports-cold","imports-warm",
-               "scale-cpu","rss","carve","carve-interactive","service")),
+               "scale-cpu","rss","carve","carve-interactive","service","sessions")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                   "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard")),
@@ -320,6 +320,7 @@ def small_headers(s):
     extras = []
     for key, desc, scale in [
         ("client_ms","Client ms",1),("first_ms","First ms",1),("next_ms","Later ms",1),
+        ("build_ms","Build ms",1),("first_total_ms","Through 1st ms",1),("verification_ms","Verify ms",1),
         ("query_p95_ms","p95 in session",1),("service_requests","Service calls",1),
         ("setup_rss_mib","Setup MiB",1),("server_rss_mib","Server MiB",1),("command_rss_mib","Child MiB",1),
         ("requests","Requests",1),("transferred","Body KiB",1024)]:
@@ -376,7 +377,8 @@ def report_rows(s):
     for (name,cpu),cells in groups.items():
         example = next(iter(cells.values()))
         info = label(example)
-        yield "### "+word(name)+" · "+word(KEYS.get(name,info["label"]))+f" · {cpu} CPU"+("s" if cpu!=1 else "")
+        title = info["label"] if example["boundary"]=="reuse" else KEYS.get(name,info["label"])
+        yield "### "+word(name)+" · "+word(title)+f" · {cpu} CPU"+("s" if cpu!=1 else "")
         notes = [RASTERS[example["raster"]],f"{info['zones']:,} zone"+("s" if info["zones"]!=1 else ""),
                  f"{info['bands']} band"+("s" if info["bands"]!=1 else ""),FIELDS[info["profile"]]]
         for k in ("transport","cache"):

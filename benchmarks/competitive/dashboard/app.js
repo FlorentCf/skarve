@@ -344,6 +344,9 @@
     if (fresh(c) && (c.boundary.startsWith("http") || c.boundary==="belgium-compute")) {
       wrap.append(el("p","A fresh worker ran each call. This clock excludes startup."));
     }
+    if (c.boundary === "reuse") {
+      wrap.append(el("p","This clock includes a fresh build for each prepared path and all calls. Verification follows the last query and is timed separately."));
+    }
     if (row.reason)wrap.append(el("p",row.reason));
     if(state.view==="cells") {
       add("Configuration",row.engine);
@@ -352,7 +355,14 @@
       add("Failed or missing slots",number(c.failed));
       if(c.planned)add("Unusable slots",number(100*c.failed/c.planned)+"%");
       add("95% median interval (ms)",bounds(c.median_interval));
-      add("Query clock",ms(c.compute_ms));
+      add(c.boundary==="reuse"?"Session clock":"Query clock",ms(c.compute_ms));
+      if (c.boundary==="reuse") {
+        add("Calls",number(c.calls));
+        add("Build",ms(c.build_ms));
+        add("Through first answer",ms(c.first_total_ms));
+        add("Verify after use",ms(c.verification_ms));
+        add("Built bytes",c.built_bytes==null?null:number(c.built_bytes));
+      }
       add("Client clock",ms(c.client_ms));
       add("CPU time",ms(c.cpu_ms));
       add("P95 wall time",ms(c.p95_ms));

@@ -410,6 +410,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     if meta.get("category") == "many-zones":
         from million import analyze_scale
         return analyze_scale(folder,meta)
+    if meta.get("category") == "sessions":
+        from session_review import analyze_sessions
+        return analyze_sessions(folder,meta)
     validate(meta)
     integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}
