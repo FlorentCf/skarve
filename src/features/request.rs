@@ -46,7 +46,15 @@ impl From<Option<Requested>> for Include {
 
 /// What is known about the zones besides their outlines, as JSON.
 fn describe(zones: &Features, have_values: bool) -> Result<String> {
-    let mut out = Vec::new();
+    let capacity: usize = 128
+        + zones
+            .columns
+            .iter()
+            .map(|(name, values)| {
+                name.len() + 32 + if have_values { values.byte_hint() } else { 0 }
+            })
+            .sum::<usize>();
+    let mut out = Vec::with_capacity(capacity);
     write!(out, "{{\"rows\":{},\"crs\":", zones.outlines.len())?;
     write_json(&zones.crs, &mut out)?;
     out.extend(b",\"implied_crs\":");
@@ -66,10 +74,8 @@ fn describe(zones: &Features, have_values: bool) -> Result<String> {
             write_json(kind, &mut out)?;
         }
         out.extend(b",\"values\":[");
-        for (i, value) in values.iter().enumerate().filter(|_| have_values) {
-            out.extend(if i > 0 { &b","[..] } else { b"" });
-            // They are JSON already.
-            out.extend(value.unwrap_or("null").as_bytes());
+        if have_values {
+            values.write_json_array(&mut out);
         }
         out.extend(b"]}");
     }

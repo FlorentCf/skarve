@@ -383,7 +383,7 @@ impl Shape {
     }
 
     /// Check that `more` points are allowed before any memory is taken for them.
-    fn reserve(&mut self, more: usize) -> Result<()> {
+    pub(crate) fn reserve(&mut self, more: usize) -> Result<()> {
         ensure!(
             self.points
                 .len()
@@ -395,7 +395,7 @@ impl Shape {
         Ok(())
     }
 
-    fn finish_ring(&mut self, start: usize, part: u32, hole: bool) -> Result<()> {
+    pub(crate) fn finish_ring(&mut self, start: usize, part: u32, hole: bool) -> Result<()> {
         let end = self.points.len();
         ensure!(
             self.points[start] == self.points[end - 1],
@@ -696,7 +696,7 @@ fn is_empty(coordinates: &Value) -> bool {
 }
 
 /// The same for a text with valid JSON.
-fn is_empty_text(coordinates: &str) -> bool {
+pub(crate) fn is_empty_text(coordinates: &str) -> bool {
     let is_part = |c: u8| matches!(c, b'[' | b']' | b',') || c.is_ascii_whitespace();
     coordinates.starts_with('[') && coordinates.bytes().all(is_part)
 }
