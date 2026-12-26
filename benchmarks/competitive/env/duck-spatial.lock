@@ -1,0 +1,2 @@
+duckdb==2.0.0 --hash=sha256:ab51ec57d329d6f3df37c0287b55d71c3fc07bb54b61d1afed09104f953b1431
+duckdb-extension-spatial==2.0.0 --hash=sha256:49dc731396f4be5961cd1df73a78805d07cdc587f025323713a2fba34dc7dcc2

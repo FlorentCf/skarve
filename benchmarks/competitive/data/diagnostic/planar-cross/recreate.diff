@@ -1,0 +1,11 @@
+--- a/planar.py
++++ b/planar.py
+@@ -97,8 +97,4 @@
+     db = duckdb.connect(config={"threads":cfg["cpus"]})
+     db.load_extension(str(root/"extensions"/("v"+duckdb.__version__)/"spatial.duckdb_extension"))
+-    if duckdb.__version__ == "2.0.0":
+-        # Upstream #27979. The default operator cache invalidated this
+-        # connection on a join in two separate versions of the query.
+-        db.execute("SET enable_caching_operators=false")
+     edge = 8
+     sql = spatial_query(edge)

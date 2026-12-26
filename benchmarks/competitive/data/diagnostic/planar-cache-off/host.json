@@ -1,0 +1,67 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "217bb61b2cd6346c37771f0090db6cc5b923e66e5e4d79daedd50ae352351a0a",
+    "worker.py": "b8a4a06b4c7428fdd2ea68d9a77ce0d07d529517424e820035568fdf5d1e853c",
+    "worker.R": "0a7ce1f0a44f612bd6f7a694a70a23de281d4ed91b4dca9747aa4c4976107212",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "planar.py": "dd9439f5f3afc059a31444e931a5610f735ba5a3936eb7ac33767734453f5a22",
+    "geos_grid.cpp": "26eb08b0be2a69976e89cd0b9ddde5bfe58a3ca67446f1d7911369ef13086484",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    4
+  ],
+  "started": "2026-12-26T20:55:53.425834+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "geos-grid",
+    "duck-spatial"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128,
+  "grid_sha256": "32aa313a6ceb001a6fff369186cd4ba06ad8b9ef31bac23a1872624678702059",
+  "libgeos_c_sha256": "c9efd2577f21054717de19335cfba41776c0651dffb2d4651a33eda51d812ba7",
+  "duck_sha256": {
+    "_duckdb.abi3.so": "e7cda112749d860a36cb1524ff465cefecdb0acc5c4e2ff4510ecc1b6f6c061a",
+    "spatial.duckdb_extension": "8ec99d875355200316c743ede176e2cb50d2b712d2fa192ccbf19cc245a8d0bc"
+  }
+}

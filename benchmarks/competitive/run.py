@@ -28,6 +28,7 @@ DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
 COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
 CARVE = ("skarve-carve","skarve-carve-skv","skarve-rsi")
+PLANAR = ("geos-grid","duck-spatial")
 
 
 def sha(path):
@@ -70,6 +71,8 @@ def config(args, engine, name, cpus, boundary):
     extra = {}
     if engine=="skarve-rsi":
         extra["rsi"] = str(args.rsi/str(cpus)/(job["raster"]+".rsi"))
+    if engine=="geos-grid":
+        extra["grid_so"] = str(args.geos_grid)
     if engine in DATABASE:
         extra["pg"] = dict(socket=str(args.db_socket),client=str(args.db_client),
                            **args.tables[engine][job["raster"]])
@@ -106,7 +109,7 @@ def runtime(args, cfg):
     elif engine in R_ENGINES:
         root = args.r
         command = [str(root/"bin/Rscript"), "--vanilla", str(ROOT/"worker.R"), payload]
-    elif engine.startswith(("gdal-", "exact-")) or engine in BURN:
+    elif engine.startswith(("gdal-", "exact-")) or engine in BURN or engine == "geos-grid":
         root = args.burn_prefix if engine in BURN else args.bench
         command = [str(root/"bin/python"), str(ROOT/"worker.py"), payload]
         if engine in BURN:
@@ -136,6 +139,8 @@ def runtime(args, cfg):
         env["PYTHONPATH"] = str(args.coverage_trials)
     if engine in OPERATORS and engine not in BURN:
         env["PYTHONPATH"] = str(args.operators)
+    if engine=="duck-spatial":
+        env["PYTHONPATH"] = str(args.duck_spatial)
     return command, env
 
 
@@ -322,7 +327,7 @@ def main():
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
-                "burn-prefix","burn-plugin","geotrellis","rsi"):
+                "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -333,8 +338,12 @@ def main():
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
-                                *CARVE, "sabre", "geotrellis-fractional")):
+                                *CARVE, *PLANAR, "sabre", "geotrellis-fractional")):
         parser.error("Unknown engine")
+    for engine in set(args.engines).intersection(PLANAR):
+        if (not getattr(args,engine.replace("-","_")) or args.boundary!="warm-files" or
+                any(fields(name)!=["sum"] for name in args.cases)):
+            parser.error(f"Supply --{engine} for single-band warm-files sums")
     if set(args.engines).intersection(CARVE):
         if args.boundary == "persistent":
             if set(args.engines).intersection(CARVE) != {"skarve-rsi"} or set(args.cases)-{"visit","return"}:
@@ -428,6 +437,19 @@ def main():
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
     if "geotrellis-fractional" in args.engines:
         register_geotrellis(args, meta)
+    if set(args.engines).intersection(PLANAR):
+        meta["scripts"]["planar.py"] = sha(ROOT/"planar.py")
+    if "geos-grid" in args.engines:
+        meta["scripts"]["geos_grid.cpp"] = sha(ROOT/"geos_grid.cpp")
+        meta["grid_sha256"] = sha(args.geos_grid)
+        meta["libgeos_c_sha256"] = sha(args.bench/"lib/libgeos_c.so")
+    if "duck-spatial" in args.engines:
+        meta["scripts"]["sparse_trials.py"] = sha(ROOT/"sparse_trials.py")
+        paths = [*args.duck_spatial.glob("_duckdb*.so"),
+                 *args.duck_spatial.glob("duckdb_extension_spatial/extensions/*/spatial.duckdb_extension")]
+        if len(paths)!=2:
+            parser.error("Use an isolated DuckDB Spatial prefix")
+        meta["duck_sha256"] = {p.name:sha(p) for p in paths}
     if set(args.engines).intersection(OPERATORS):
         from operator_builds import register as register_operators
         register_operators(args, meta)

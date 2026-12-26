@@ -1,0 +1,24 @@
+--- a/planar.py
++++ b/planar.py
+@@ -65,8 +65,8 @@
+     ),
+     candidates AS (
+-        SELECT zone_id, part, pixels[j+1] AS value,
+-               x+(j%{edge}) AS pixel_x, y+(j//{edge}) AS pixel_y
+-        FROM hits JOIN grid USING (block_id)
+-        CROSS JOIN range({edge*edge}) p(j) WHERE part IS NOT NULL
++        SELECT zone_id, part, unnest(pixels) AS value,
++               x+(unnest(range({edge*edge}))%{edge}) AS pixel_x,
++               y+(unnest(range({edge*edge}))//{edge}) AS pixel_y
++        FROM hits JOIN grid USING (block_id) WHERE part IS NOT NULL
+     ),
+     edges AS (
+@@ -97,8 +97,4 @@
+     db = duckdb.connect(config={"threads":cfg["cpus"]})
+     db.load_extension(str(root/"extensions"/("v"+duckdb.__version__)/"spatial.duckdb_extension"))
+-    if duckdb.__version__ == "2.0.0":
+-        # Upstream #27979. The default operator cache invalidated this
+-        # connection on a join in two separate versions of the query.
+-        db.execute("SET enable_caching_operators=false")
+     edge = 8
+     sql = spatial_query(edge)

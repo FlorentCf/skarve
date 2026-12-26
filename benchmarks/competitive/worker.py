@@ -327,6 +327,9 @@ def setup(config):
     if engine.startswith("burn-parquet"):
         from gdal_burn import burn_api
         return burn_api(config)
+    if engine in ("geos-grid", "duck-spatial"):
+        from planar import duck_api, geos_api
+        return (geos_api if engine=="geos-grid" else duck_api)(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
