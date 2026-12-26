@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import shapely as sh
@@ -10,9 +11,17 @@ import shapely as sh
 from agreement import Check, REG
 from oracle import aggregate, coverage, lower_median
 from run import evaluate
+from worker import coverage_mean, peak_mib
 
 
 class Geometry(unittest.TestCase):
+    def test_planar_coverage_mean(self):
+        rows = [dict(b1_sum=5., b1_count=.25, b2_sum=None, b2_count=0.)]
+        result, = coverage_mean(rows, 2)
+        self.assertEqual(result["b1_mean"], 20.)
+        self.assertIsNone(result["b2_mean"])
+        self.assertEqual(coverage_mean([dict(sum=0., count=1.)], 1)[0]["mean"], 0.)
+
     def test_partial_cells_holes_thin_parts(self):
         big = sh.box(0.5, 0.125, 68.5, 68.5)
         ring = big.difference(sh.box(12, 14, 33, 37))
@@ -56,6 +65,10 @@ class Geometry(unittest.TestCase):
 
 
 class Eligibility(unittest.TestCase):
+    def test_peak_ignores_pre_exec_high_water(self):
+        with patch("worker.Path.read_text", return_value="VmPeak:  4096000 kB\nVmHWM:\t  65536 kB\n"):
+            self.assertEqual(peak_mib(), 64)
+
     def setUp(self):
         ref = dict(a=[dict(count=1., sum=5., max=5.)], b=[dict(count=0., sum=0., max=None)])
         with tempfile.TemporaryDirectory() as d:

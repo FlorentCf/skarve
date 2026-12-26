@@ -9,6 +9,18 @@ import sys
 import time
 
 
+def peak_mib():
+    # On Linux ru_maxrss may include the parent process's pre-exec peak.
+    # VmHWM describes the current process image. R uses this same counter.
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])/1024
+    except OSError:
+        pass
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
+
+
 def counters():
     try:
         return {k: int(v) for k, v in (s.split(":") for s in Path("/proc/self/io").read_text().splitlines())}
@@ -178,6 +190,16 @@ def terrio_api(config):
     return lambda: (*apply(zones, raster), [])
 
 
+def coverage_mean(rows, bands):
+    """Cogzilla defaults to ellipsoidal means. Its sum and count use coverage."""
+    for row in rows:
+        for i in range(bands):
+            prefix = f"b{i+1}_" if bands > 1 else ""
+            count = row[prefix + "count"]
+            row[prefix + "mean"] = row[prefix + "sum"] / count if count else None
+    return rows
+
+
 def cogzilla_api(config):
     import cogzilla
     import pyogrio
@@ -185,7 +207,8 @@ def cogzilla_api(config):
     path, zones = config["raster"], config["zones"]
     n, fields = config["bands"], config["fields"]
     keys = [f"b{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
-    opts = dict(stats=fields, id_field="zone_id", bands=list(range(1, n+1)))
+    opts = dict(stats=[field for field in fields if field != "mean"],
+                id_field="zone_id", bands=list(range(1, n+1)))
     # Full resolution and coverage semantics are part of the task, even at defaults.
     opts.update(max_size=0, exact=True)
     ready = config["boundary"] in ("prepared", "persistent")
@@ -208,6 +231,8 @@ def cogzilla_api(config):
         table = vectors if ready else pyogrio.read_arrow(zones)[1]
         reader = cogzilla.open_cog(path)
         rows = reader.zonal_stats(table, **opts).to_dicts()
+        if "mean" in fields:
+            coverage_mean(rows, n)
         return *extract_columns(rows, keys, "id"), []
     return run
 
@@ -230,8 +255,8 @@ def once(run):
     ids, values, inner = run()
     elapsed = (time.perf_counter_ns() - started) * 1e-6
     used = (time.process_time_ns() - cpu) * 1e-6
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
     after = counters()
+    rss = peak_mib()
 
     def delta(k):
         return after[k] - io[k] if k in io and k in after else None

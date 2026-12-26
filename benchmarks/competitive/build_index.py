@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,7 @@ import time
 
 from agreement import CASES, MANIFEST, REG, ROOT
 from run import emit, sha
-from worker import counters
+from worker import counters, peak_mib
 
 
 def one(src, dst):
@@ -27,8 +26,8 @@ def one(src, dst):
         layer.compile(str(dst), chunk_edge=256, summaries=True)
     elapsed = (time.perf_counter_ns() - started) * 1e-6
     used = (time.process_time_ns() - cpu) * 1e-6
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     after = counters()
+    rss = peak_mib()
 
     def delta(k):
         return after[k] - before[k] if k in before and k in after else None
