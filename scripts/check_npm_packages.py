@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -85,21 +86,35 @@ class Registry(BaseHTTPRequestHandler):
         pass
 
 
+@contextmanager
+def serve(packages: dict[str, tuple[dict, bytes]]):
+    """A registry with some packages. Gives its port."""
+    Registry.packages = packages
+    with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            # The thread must not wait for a socket that is closed. On Windows, that is an error.
+            server.shutdown()
+            thread.join()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--image", help="a container to install it in, such as node:20-alpine")
     args = parser.parse_args()
-    Registry.packages = read_packages(args.folder)
-    if NAME not in Registry.packages:
+    packages = read_packages(args.folder)
+    if NAME not in packages:
         parser.error(f"there is no {NAME} in {args.folder}")
-    main_package, _ = Registry.packages[NAME]
+    main_package, _ = packages[NAME]
 
     with (
-        ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server,
+        serve(packages) as port,
         tempfile.TemporaryDirectory(prefix="skarve-npm-", ignore_cleanup_errors=True) as temporary,
     ):
-        threading.Thread(target=server.serve_forever, daemon=True).start()
         folder = Path(temporary)
         zones = [box(*zone) for zone in ZONES]
         write_raster(folder / "raster.tif")
@@ -119,7 +134,7 @@ def main() -> None:
                 raise SystemExit(f"{program} {' '.join(arguments)} failed ({done.returncode}): {done.stdout}")
             return done.stdout
 
-        registry = f"--@skarve:registry=http://127.0.0.1:{server.server_port}"
+        registry = f"--@skarve:registry=http://127.0.0.1:{port}"
         run("npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", registry, NAME)
         installed = sorted(path.name for path in (folder / "node_modules/@skarve").iterdir())
         if len(installed) != 2 or installed[0] != "engine":
