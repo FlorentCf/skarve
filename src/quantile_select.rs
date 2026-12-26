@@ -200,7 +200,7 @@ impl Share {
         source: &dyn WindowSource,
         probabilities: usize,
         pairs: usize,
-        tiles: usize,
+        zone_tiles: usize,
         available: usize,
     ) -> Result<(Self, usize)> {
         let mut share = Self::new(source, probabilities, pairs);
@@ -209,10 +209,9 @@ impl Share {
         // is made. Each tile has an extent, read flag, and at most one
         // constant mass. Also allow for ranges, gaps and candidate ranks.
         let tables = 3 * (size_of::<u16>() << 16);
-        let metadata = tiles
-            .saturating_mul(192)
-            .saturating_add(tables + (probabilities + 1) * 8192);
-        let each = (bytes / pairs).saturating_sub(metadata);
+        let tile_bytes = zone_tiles.saturating_mul(192);
+        let each = (bytes.saturating_sub(tile_bytes) / pairs)
+            .saturating_sub(tables + (probabilities + 1) * 8192);
         // Count and collect are separate passes. In a count pass each end
         // of a target interval can have a histogram. Distinct holds up to
         // twice its limit. Allow for turning these entries into samples too.
@@ -1021,6 +1020,15 @@ impl TileBand<'_> {
     }
 }
 
+/// One zone's part of a shared tile. A selection numbers only the tiles
+/// touching its own zone, independently of those needed by the other zones.
+pub(crate) struct BatchQuantileEntry<'a> {
+    pub slot: usize,
+    pub zone_tile: usize,
+    pub spans: &'a [Span],
+    pub cells: &'a [Cell],
+}
+
 /// One tile shared across multiple zones for multi-zone radix quantile selection in `batch.rs`.
 pub(crate) struct BatchQuantileTile<'a> {
     pub x: usize,
@@ -1029,8 +1037,7 @@ pub(crate) struct BatchQuantileTile<'a> {
     pub height: usize,
     /// `(phys_ty, phys_tx, local_y, local_x)` when contained inside one physical native tile.
     pub phys_tile: Option<(usize, usize, usize, usize)>,
-    /// `(slot, spans, cells)` for large zones handled by `Selection` (slot in `0..num_large`).
-    pub large_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
+    pub large_entries: Vec<BatchQuantileEntry<'a>>,
     /// `(zone_index, spans, cells)` for co-resident small zones collected directly on pass 0.
     pub small_entries: Vec<(usize, &'a [Span], &'a [Cell])>,
 }
@@ -1058,16 +1065,17 @@ pub(crate) fn run_batch(
     let mut open: Vec<usize> = (0..selections.len()).collect();
     let mut pass = 0usize;
     while !open.is_empty() || pass == 0 {
-        for (ti, tile) in tiles.iter().enumerate() {
+        for tile in tiles {
+            check_cancel(cancel)?;
             let mut band_needed = vec![false; nb];
             let has_small = pass == 0 && !tile.small_entries.is_empty();
             if has_small {
                 band_needed.fill(true);
             } else {
-                for &(slot, _, _) in &tile.large_entries {
-                    let base = slot * nb;
+                for entry in &tile.large_entries {
+                    let base = entry.slot * nb;
                     for bi in 0..nb {
-                        if !band_needed[bi] && selections[base + bi].needs(ti) {
+                        if !band_needed[bi] && selections[base + bi].needs(entry.zone_tile) {
                             band_needed[bi] = true;
                         }
                     }
@@ -1094,10 +1102,10 @@ pub(crate) fn run_batch(
                         }
                     }
                 }
-                for &(slot, spans, cells) in &tile.large_entries {
-                    let sel = &mut selections[slot * nb + bi];
-                    if sel.needs(ti) {
-                        sel.observe(ti, spans, cells, &band)?;
+                for entry in &tile.large_entries {
+                    let sel = &mut selections[entry.slot * nb + bi];
+                    if sel.needs(entry.zone_tile) {
+                        sel.observe(entry.zone_tile, entry.spans, entry.cells, &band)?;
                     }
                 }
                 Ok(())

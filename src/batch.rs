@@ -237,7 +237,7 @@ impl Geometry {
         available: usize,
         cancel: &AtomicBool,
     ) -> Result<(Option<QuantileSelection>, usize)> {
-        use crate::quantile_select::{BatchQuantileTile, Share};
+        use crate::quantile_select::{BatchQuantileEntry, BatchQuantileTile, Share};
         use crate::reducers::Sample;
         // A sample vector can grow to twice its length. Also allow for the
         // fixed masses kept by Selection and scratch space for the final sort.
@@ -268,19 +268,24 @@ impl Geometry {
             direct_cells /= 2;
         };
         // The tile list borrows the spans and cells, but owns its references.
+        let mut zone_tiles = 0usize;
         let mut index = self
             .tiles
             .len()
+            .max(2)
             .saturating_mul(2 * size_of::<BatchQuantileTile>());
         for tile in self.tiles.values() {
             check_cancel(cancel)?;
             index = index.saturating_add(
                 tile.selections
                     .len()
-                    .saturating_mul(2 * size_of::<(usize, &[Span], &[Cell])>()),
+                    .saturating_mul(2)
+                    .max(8)
+                    .saturating_mul(size_of::<BatchQuantileEntry>()),
             );
             for entry in &tile.selections {
                 if self.zones[entry.zone].intersecting > direct_cells {
+                    zone_tiles += 1;
                     samples = samples.saturating_add(entry.cells.len());
                 }
             }
@@ -290,7 +295,7 @@ impl Geometry {
             source,
             probabilities.len(),
             large * bands,
-            self.tiles.len(),
+            zone_tiles.saturating_mul(bands),
             available.saturating_sub(extra),
         )?;
         let selection = QuantileSelection {
@@ -2251,7 +2256,9 @@ impl Job {
             share,
         }) = selection
         {
-            use crate::quantile_select::{BatchQuantileTile, Selection, run_batch};
+            use crate::quantile_select::{
+                BatchQuantileEntry, BatchQuantileTile, Selection, run_batch,
+            };
             let q_start = Instant::now();
             let large_zones: Vec<usize> = geometry
                 .zones
@@ -2285,13 +2292,21 @@ impl Job {
                     for (slot, &zi) in zone_chunk.iter().enumerate() {
                         zone_slot[zi] = Some(slot);
                     }
+                    let mut tile_counts = vec![0; zone_chunk.len()];
                     let mut q_tiles: Vec<BatchQuantileTile<'_>> = Vec::new();
                     for (&(ty, tx), tile) in &geometry.tiles {
+                        check_cancel(cancel)?;
                         let mut large_entries = Vec::new();
                         let mut small_entries = Vec::new();
                         for sel in &tile.selections {
                             if let Some(slot) = zone_slot[sel.zone] {
-                                large_entries.push((slot, &sel.spans[..], &sel.cells[..]));
+                                large_entries.push(BatchQuantileEntry {
+                                    slot,
+                                    zone_tile: tile_counts[slot],
+                                    spans: &sel.spans,
+                                    cells: &sel.cells,
+                                });
+                                tile_counts[slot] += 1;
                             } else if include_small && !is_large[sel.zone] {
                                 small_entries.push((sel.zone, &sel.spans[..], &sel.cells[..]));
                             }
@@ -2328,9 +2343,12 @@ impl Job {
                         }
                         continue;
                     }
-                    let mut selections: Vec<Selection> = (0..zone_chunk.len() * band_chunk.len())
-                        .map(|_| Selection::survey(&probabilities, q_tiles.len(), share))
-                        .collect();
+                    let mut selections = Vec::with_capacity(zone_chunk.len() * band_chunk.len());
+                    for tiles in tile_counts {
+                        for _ in band_chunk {
+                            selections.push(Selection::survey(&probabilities, tiles, share));
+                        }
+                    }
                     let reads = run_batch(
                         source,
                         &q_tiles,

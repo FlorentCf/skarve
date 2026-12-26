@@ -68,6 +68,42 @@ def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles():
     assert pages[-1]["metrics"]["windows_read"] == 1
 
 
+@pytest.mark.parametrize("memory_mib", [512, 16])
+def test_batch_quantile_passes_only_expect_tiles_belonging_to_each_zone(memory_mib):
+    # Two overlapping large zones, one disjoint large zone, and a small zone
+    # in a tile that none of the large ones needs. The two bands have very
+    # different distributions and can finish on different passes.
+    rng = np.random.default_rng(16)
+    shape = (600, 1800)
+    values = np.stack([rng.uniform(1024, 1025, shape), rng.integers(-8, 9, shape)])
+    values[0, ::5, ::3] = -9999
+    probabilities = [0.25, 0.5, 0.75, 0.77]
+    zones, expected = [], []
+    for left, size in [(0, 600), (128, 600), (900, 12), (1200, 600)]:
+        geometry = rectangle(size, size)
+        for vertex in geometry["coordinates"][0]:
+            vertex[0] += left
+        zones.append(dict(id=str(left), version="1", geometry=geometry))
+        blocks = values[:, :size, left:left + size]
+        expected.append([inverted_cdf(b[b != -9999], probabilities) for b in blocks])
+    with Skarve() as sk, sk.infuse_array(values, TRANSFORM, "EPSG:3857", nodata=-9999) as source:
+        job = {
+            "zones": zones,
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 128,
+            "options": {"statistics": ["quantiles"], "quantiles": probabilities},
+            "budget": dict(
+                working_bytes=memory_mib << 20, geometry_bytes=6 << 20,
+                tile_bytes=1 << 20, output_bytes=1 << 20,
+            ),
+        }
+        pages = list(sk.cleave(job, max_rows=2))
+    actual = [[b["quantiles"]["values"] for b in r["bands"]] for p in pages for r in p["rows"]]
+    assert actual == expected
+    assert pages[-1]["metrics"]["peak_tracked_bytes"] <= memory_mib << 20
+
+
 def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget():
     # Nine million distinct values, more than can be kept, all in one coarse histogram bucket.
     edge = 3000
