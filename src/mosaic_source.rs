@@ -1045,6 +1045,13 @@ impl WindowSource for MosaicSource {
         self.for_each(self.read_files(), File::check)
     }
 
+    fn verify_after_failure(&self) -> Result<()> {
+        crate::source::check_failed_inputs(
+            self.read_files()
+                .map(|file| file.source.as_ref() as &dyn WindowSource),
+        )
+    }
+
     /// The files are checked when they are [read](MosaicSource::read), except for those whose last
     /// query has failed.
     fn verify_before_query(&self) -> Result<()> {
@@ -1318,6 +1325,10 @@ impl WindowSource for MosaicSource {
 
     fn scan_chunks(&self) -> Chunks {
         self.chunks
+    }
+
+    fn can_scan_subset(&self) -> bool {
+        self.files.iter().all(|file| file.source.can_scan_subset())
     }
 
     fn begin_scan(&self) {

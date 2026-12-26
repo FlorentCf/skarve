@@ -2378,7 +2378,7 @@ impl WindowSource for SkvSource {
     fn begin_scan(&self) {
         self.state().scans += 1;
     }
-    fn begin_bounded_scan(&self) -> bool {
+    fn can_scan_subset(&self) -> bool {
         // A quantile selection can read the same tiles on several passes.
         // Keep the per-query logical read limit and leave the directory
         // cache of any concurrent full scan alone.
@@ -5680,6 +5680,33 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(source.state().reads(), 1);
+    }
+
+    #[test]
+    fn a_bounded_scan_does_not_exempt_skv_members_of_a_mosaic_or_stack() {
+        use crate::source::{Scan, SharedSource, Wanted};
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        for stack in [false, true] {
+            let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+            source.state().logical_read_limit = 0;
+            let tiles: Vec<Box<SharedSource>> = vec![Box::new(source)];
+            let reader: Box<SharedSource> = if stack {
+                Box::new(crate::stack_source::StackSource::new(tiles).unwrap())
+            } else {
+                Box::new(crate::mosaic_source::MosaicSource::new(tiles).unwrap())
+            };
+            reader.verify_before_query().unwrap();
+            let wanted = Wanted {
+                window: [0, 0, 1, 1],
+                bands: &[0],
+            };
+            let scan = Scan::bounded(reader.as_ref());
+            let result = scan.visit_physical(0, 0, wanted, 64 << 20, &cancel, &mut |_| Ok(()));
+            let error = result.err().expect("SKV member has no reads left");
+            assert!(format!("{error:#}").contains("read budget"), "{error:#}");
+        }
     }
 
     #[test]

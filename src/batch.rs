@@ -3527,8 +3527,8 @@ impl WindowSource for BorrowedSource<'_> {
     fn begin_scan(&self) {
         self.0.begin_scan();
     }
-    fn begin_bounded_scan(&self) -> bool {
-        self.0.begin_bounded_scan()
+    fn can_scan_subset(&self) -> bool {
+        self.0.can_scan_subset()
     }
     fn end_scan(&self) {
         self.0.end_scan();

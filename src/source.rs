@@ -641,11 +641,10 @@ pub trait WindowSource {
     /// From now on, keep what is useful for other tiles of the same query.
     fn begin_scan(&self) {}
     fn end_scan(&self) {}
-    /// Begin a scan that may revisit an arbitrary subset of tiles. Readers
-    /// that waive a limit only for complete scans can decline this request.
-    /// In that case the caller uses ordinary reads and does not call `end_scan`.
-    fn begin_bounded_scan(&self) -> bool {
-        self.begin_scan();
+    /// Can an arbitrary subset of tiles be revisited inside a scan without
+    /// bypassing a read limit? Composite sources check all their members
+    /// before beginning any part of the scan.
+    fn can_scan_subset(&self) -> bool {
         true
     }
     /// Optional typed access to exactly the requested window during a verified
@@ -692,6 +691,20 @@ pub(crate) fn check_on_failure<T>(
     result
 }
 
+/// Check every input, even when an earlier one has already changed. A
+/// failed composite query must quarantine all affected pinned buffers.
+pub(crate) fn check_failed_inputs<'a>(
+    members: impl Iterator<Item = &'a dyn WindowSource>,
+) -> Result<()> {
+    let mut first = None;
+    for member in members {
+        if let Err(error) = member.verify_after_failure() {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 /// A scan within a query that verifies the source before and after the reads.
 /// Always end the scan, including on cancellation or a failed read.
 pub(crate) struct Scan<'a> {
@@ -709,9 +722,13 @@ impl<'a> Scan<'a> {
     }
 
     pub(crate) fn bounded(source: &'a dyn WindowSource) -> Self {
-        Self {
-            source,
-            active: source.begin_bounded_scan(),
+        if source.can_scan_subset() {
+            Self::new(source)
+        } else {
+            Self {
+                source,
+                active: false,
+            }
         }
     }
 

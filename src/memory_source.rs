@@ -2137,6 +2137,36 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_stack_query_checks_the_pinned_buffers_it_read() {
+        let cancel = AtomicBool::new(false);
+        let mut buffer = vec![10u8; 64 * 64];
+        let storage =
+            unsafe { MemoryStorage::new_pinned_external(buffer.as_ptr(), buffer.len(), 64) }
+                .unwrap();
+        let source = MemoryRasterSource::new(
+            sample_grid(64, 64),
+            vec![MemoryBandInput::new(RawScalarType::Byte, storage)],
+            false,
+        )
+        .unwrap();
+        let stack = crate::stack_source::StackSource::new(vec![Box::new(source)]).unwrap();
+        let error = crate::source::check_on_failure::<()>(&stack, || {
+            stack.verify_before_query()?;
+            stack.visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| Ok(()))?;
+            // Simulate a change between reads, without concurrent writes.
+            buffer[1024] = 11;
+            anyhow::bail!("unexpected tile count")
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("changed since registration"),
+            "{error:#}"
+        );
+        buffer[1024] = 10;
+        assert!(stack.verify_immutable().is_err());
+    }
+
+    #[test]
     fn mid_session_mutation_fails_closed_and_quarantines_source() {
         let mut buffer = vec![10u8; 64 * 64];
         let storage =
