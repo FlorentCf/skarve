@@ -10,6 +10,28 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_population_receipts(self):
+        from replications import POPULATION
+        path = FILE.with_name("52024124830.json")
+        a,b = load(path,SHA,POPULATION)
+        self.assertNotEqual(a["name"],b["name"])
+        for result in (a,b):
+            self.assertEqual(len(result["cells"]),84)
+            self.assertEqual(len(result["pairs"]),132)
+            self.assertEqual(len(result["costs"]),24)
+            self.assertTrue(all(c["eligible"] and c["completed"]==13 for c in result["cells"]))
+            self.assertEqual({c["case"] for c in result["cells"]},set(POPULATION))
+        # Both published grids are byte-identical to the historical rasters.
+        original = json.loads((ROOT.parent/"sota/results/summary.json").read_bytes())["datasets"]
+        record = json.loads(path.read_bytes())
+        receipts = [json.loads(msg["message"]) for job in record["jobs"] for msg in job["notices"]
+                    if msg["title"]=="Belgian source files and answer keys"]
+        self.assertEqual(len(receipts),2)
+        self.assertEqual(receipts[0],receipts[1])
+        for name, info in receipts[0]["rasters"].items():
+            for key in ("bytes","sha256"):
+                self.assertEqual(info[key],original[name.removesuffix(".tif")][key])
+
     def test_native_receipts(self):
         source = FILE.with_name("52014720814.json")
         self.assertRaises(ValueError,load,source,SHA,RECIPES)

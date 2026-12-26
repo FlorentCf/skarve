@@ -200,6 +200,7 @@ def remote_series(partial):
         ("remaining", "Additional hardware", 52008148022, replications.REMAINING),
         ("recipes", "Additional sum algorithms", 52012449064, replications.RECIPES),
         ("native", "Native command replicas", 52014720814, replications.NATIVE),
+        ("population", "Brussels population replications", 52024124830, replications.POPULATION),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
         ("sql-touch", "DuckDB Raster and SedonaDB", 52001941664, None),
         ("julia", "Julia and SedonaDB", 52003425224, None),

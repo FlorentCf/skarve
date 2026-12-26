@@ -161,6 +161,7 @@ The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes
 | `replicate` | Empty, then `remaining` | [Population](data/actions/51993118822.json) and [other four workloads](data/actions/52008148022.json), two additional machines each |
 | `replicate` | `recipes` | [Sum operators](data/actions/52012449064.json) plus [two-page artifact replay](data/actions/52014716099.json) |
 | `replicate` | `native` | [Native commands](data/actions/52014720814.json) |
+| `replicate` | `population` | [Brussels one- and twenty-band sums](data/actions/52024124830.json) |
 | `discrete-sql` | Empty | [First attempt](data/actions/51999710132.json) and [signed installation](data/actions/52001941664.json) |
 | `discrete-julia` | Empty | [Julia and controls](data/actions/52003425224.json) |
 
