@@ -110,6 +110,30 @@ def test_batch_quantile_passes_only_expect_tiles_belonging_to_each_zone(memory_m
     assert pages[-1]["metrics"]["peak_tracked_bytes"] <= memory_mib << 20
 
 
+def test_batch_can_skip_row_summaries_when_only_the_pixels_fit():
+    # Each memory window needs 8 bytes per value, a validity byte and 32 KiB
+    # of metadata. The quantile pass leaves mean on the row reduction path.
+    edge = 768
+    pixels = np.arange(edge * edge, dtype="f8").reshape(edge, edge)
+    window = 256 * 256 * 9 + (32 << 10)
+    with Skarve() as engine, engine.infuse_array(pixels, TRANSFORM, "EPSG:3857") as source:
+        job = {
+            "zones": [dict(id="z", version="1", geometry=rectangle(edge, edge))],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 256,
+            "geometry_layout": "compact_rows",
+            "options": {"statistics": ["mean", "median"]},
+        }
+        for extra in (0, 64 << 10):
+            job["budget"] = dict(tile_bytes=window + extra)
+            page, = engine.cleave(job)
+            band = page["rows"][0]["bands"][0]
+            assert band["median"] == pixels.size // 2 - 1
+            assert band["coverage_weighted_mean"] == pixels.mean()
+            assert bool(page["metrics"]["row_prefix_builds"]) == bool(extra)
+
+
 def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget():
     # Nine million distinct values, more than can be kept, all in one coarse histogram bucket.
     edge = 3000

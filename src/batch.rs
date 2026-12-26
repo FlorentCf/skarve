@@ -1811,15 +1811,6 @@ impl Job {
                 let mut group_start = 0;
                 while group_start < output_bands.len() {
                     let mut group_end = (group_start + read_band_limit).min(output_bands.len());
-                    let row_bound = if eligible
-                        && matches!(
-                            self.spec.geometry_layout,
-                            GeometryLayout::CompactRows | GeometryLayout::Auto
-                        ) {
-                        RowSummary::estimate_bytes(width, &options).unwrap_or(0)
-                    } else {
-                        0
-                    };
                     // Direct bands borrow the source window and allocate no
                     // derived raster. Charge that buffer only when constructed.
                     let derived_per_band =
@@ -1842,7 +1833,6 @@ impl Job {
                             .saturating_add(
                                 derived_per_band.saturating_mul(group_end - group_start),
                             )
-                            .saturating_add(row_bound)
                             > self.spec.budget.tile_bytes
                         {
                             ensure!(
@@ -1863,6 +1853,21 @@ impl Job {
                     };
                     let input_bound = source.read_buffer_bound(width, height, &read_bands)?;
                     let derived_bound = derived_per_band.saturating_mul(output_group.len());
+                    // A separate quantile pass can leave a simpler recipe that
+                    // builds row summaries. Charge that recipe, and use direct
+                    // spans if the window leaves no room for the row scratch.
+                    let row_bound = if eligible
+                        && self.spec.schedule != Schedule::Feature
+                        && !tile.rows.is_empty()
+                    {
+                        RowSummary::estimate_bytes(width, &exec_options)
+                            .filter(|&bytes| {
+                                input_bound.saturating_add(bytes) <= self.spec.budget.tile_bytes
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
                     // Optional tile-local mask reuse never changes admission. If
                     // the extra byte mask/header cannot coexist with the same
                     // source and derived windows, retain the original path.
@@ -2017,7 +2022,8 @@ impl Job {
                         {
                             let band =
                                 &raster.bands[read_bands.iter().position(|v| *v == bi).unwrap()];
-                            for (&row, queries) in &tile.rows {
+                            let rows = (row_bound > 0).then_some(&tile.rows);
+                            for (&row, queries) in rows.into_iter().flatten() {
                                 check_cancel(cancel)?;
                                 if queries
                                     .iter()
@@ -2079,10 +2085,10 @@ impl Job {
                                 if summarized.contains(&selection.zone) {
                                     continue;
                                 }
-                                // Auto leaves unprofitable rows in the ordinary compact path.
+                                // Auto also leaves unprofitable rows in the ordinary compact path.
                                 let acc = &mut accumulators[selection.zone][oi];
                                 for span in &selection.spans {
-                                    if tile.rows.contains_key(&span.row) {
+                                    if rows.is_some_and(|rows| rows.contains_key(&span.row)) {
                                         continue;
                                     }
                                     self.metrics.row_direct_spans += 1;
