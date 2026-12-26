@@ -234,6 +234,11 @@ impl Remote {
         };
         let found = server.end(&url, bytes, &task)?;
         let (version, end) = found.context("the server has no such file")?;
+        ensure!(
+            version.length <= i64::MAX as u64,
+            "it is larger than {} GiB; split it",
+            super::MAX_FILE_BYTES >> 30
+        );
         let remote = Self {
             server,
             url,
@@ -243,12 +248,18 @@ impl Remote {
     }
 
     fn download(&self, places: &[(u64, u64)], cancel: &AtomicBool) -> Result<Input> {
-        let end = |(from, bytes): &(u64, u64)| from.saturating_add(*bytes);
+        let within = |(from, bytes): &(u64, u64)| {
+            from.checked_add(*bytes)
+                .is_some_and(|end| end <= self.version.length)
+        };
         ensure!(
-            places.iter().all(|place| end(place) <= self.version.length),
+            places.iter().all(within),
             "the file is damaged: something in it is behind its end"
         );
-        check_size(places.iter().map(|(_, bytes)| bytes).sum())?;
+        let total = places
+            .iter()
+            .fold(0_u64, |sum, &(_, bytes)| sum.saturating_add(bytes));
+        check_size(total)?;
         let parts = places.iter().flat_map(|&(from, bytes)| {
             let starts = (0..bytes).step_by(REQUEST_BYTES as usize);
             starts.map(move |at| ((from + at, REQUEST_BYTES.min(bytes - at)), ()))

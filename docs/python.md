@@ -8,7 +8,8 @@ from skarve import zonal_stats
 table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
 ```
 
-This is the call for most work. It takes GeoDataFrames, vector files, Shapely
+This returns a pandas DataFrame. For a list of dictionaries without pandas,
+add `output="records"`. The call takes GeoDataFrames, vector files, Shapely
 geometries, Arrow tables and more as zones, and files, rasterio, xarray and NumPy as
 raster. Files can also be on a server or in a [bucket](sources-and-caching.md#files-in-buckets).
 See [Statistics of many zones](zonal-stats.md).

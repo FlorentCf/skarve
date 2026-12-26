@@ -15,8 +15,8 @@ use crate::{
     source::{
         Ahead, BandMetadata, Chunks, Counted, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawWindow, ReadMetrics, SharedSource, Wanted, WindowSource, enough_for,
-        source_window_overhead,
+        RawRasterMetadata, RawWindow, ReadMetrics, Scan, SharedSource, Wanted, WindowSource,
+        enough_for, source_window_overhead,
     },
     together::{Together, traffic},
     typed_reduce::{
@@ -232,22 +232,6 @@ pub struct MosaicSource {
     verified: Mutex<Option<Verified>>,
     scans: Mutex<Scans>,
     canvases: Arc<Canvases>,
-}
-
-/// Tells the files of a mosaic when a query begins and ends that reads many tiles.
-struct Scan<'a>(&'a MosaicSource);
-
-impl<'a> Scan<'a> {
-    fn new(mosaic: &'a MosaicSource) -> Self {
-        mosaic.begin_scan();
-        Self(mosaic)
-    }
-}
-
-impl Drop for Scan<'_> {
-    fn drop(&mut self) {
-        self.0.end_scan();
-    }
 }
 
 impl MosaicSource {
@@ -800,8 +784,9 @@ impl MosaicSource {
             let views: Vec<_> = bands.iter().zip(&window.bands).map(view).collect();
             return hiding(nodata, &mut paint)(&views);
         }
+        let window = [x, y, width, height];
         let (mut raster, read) = self.read(part.file, |source| {
-            source.read_selected_window_cancellable(x, y, width, height, bands, bytes, cancel)
+            crate::source::read_checked_window(source, Wanted { window, bands }, bytes, cancel)
         })?;
         metrics.add(read);
         let views = raster_views(&mut raster, source.metadata(), bands, nodata)?;
@@ -1058,6 +1043,13 @@ impl WindowSource for MosaicSource {
     /// Check the files that were read. The others can change, because nobody has seen them.
     fn verify_immutable(&self) -> Result<()> {
         self.for_each(self.read_files(), File::check)
+    }
+
+    fn verify_after_failure(&self) -> Result<()> {
+        crate::source::check_failed_inputs(
+            self.read_files()
+                .map(|file| file.source.as_ref() as &dyn WindowSource),
+        )
     }
 
     /// The files are checked when they are [read](MosaicSource::read), except for those whose last
@@ -1333,6 +1325,10 @@ impl WindowSource for MosaicSource {
 
     fn scan_chunks(&self) -> Chunks {
         self.chunks
+    }
+
+    fn can_scan_subset(&self) -> bool {
+        self.files.iter().all(|file| file.source.can_scan_subset())
     }
 
     fn begin_scan(&self) {

@@ -128,7 +128,11 @@ def main() -> None:
                 command = ["docker", "run", "--rm", "--network", "host", "-v", f"{folder}:/work", "-w", "/work",
                            "-e", "HOME=/tmp", args.image, program]
             else:
-                command = [shutil.which(f"{program}.cmd" if os.name == "nt" and program != "node" else program)]
+                target = f"{program}.cmd" if os.name == "nt" and program != "node" else program
+                resolved = shutil.which(target)
+                if resolved is None:
+                    raise SystemExit(f"{target} is not on PATH")
+                command = [resolved]
             done = subprocess.run([*command, *arguments], cwd=folder, stdout=subprocess.PIPE, encoding="utf-8")
             if done.returncode:
                 raise SystemExit(f"{program} {' '.join(arguments)} failed ({done.returncode}): {done.stdout}")

@@ -14,6 +14,8 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 1  Condroz  248.119402  352.0  301.0
 ```
 
+The default result is a pandas DataFrame. For a list of dictionaries with just Skarve installed, add `output="records"`. You can [try a two-pixel example](docs/getting-started.md#try-it-without-data-files) before opening your own files.
+
 Skarve is an engine for zonal statistics, written in Rust, for Linux, macOS and Windows. The same call exists in [Python](docs/zonal-stats.md), in [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`), in [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`) and on the [command line](docs/cli.md#statistics-of-zones):
 
 ```sh
@@ -29,13 +31,15 @@ skarve zonal-stats counties.gpkg elevation.tif --stats mean,max,p90 --include na
 - **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the zones, and so are zones whose area isn't clear. Moved zones keep their course, also around a pole or [across the edge of a map](docs/polygons.md#zones-in-another-crs).
 - **Knows where things are.** [More than 11,500 coordinate systems](docs/coordinate-systems.md) of EPSG and Esri, any definition as WKT, PROJJSON or PROJ string, and the grids of weather models and satellites, without GDAL or PROJ.
 
-For programs that ask one raster again and again, there are open sources, many slices in one scan (`cleave`), results that several computers add up, and files with summaries (SKV) that skip most of the pixels. See [For servers and large systems](#for-servers-and-large-systems).
+For repeated queries you can keep a raster open, process many slices in one job (`cleave`), combine results from several computers, or use tile summaries (SKV) to skip reads. See [For servers and large systems](#for-servers-and-large-systems).
 
 ## Install
 
+To try this checkout before the 0.5.0 packages are available, follow [From a checkout](docs/INSTALL.md#from-a-checkout). For a published release, use the command for your language.
+
 ```sh
-# Python 3.10+: `import skarve` and the command `skarve`
-pip install skarve-engine==0.5.0
+# Python 3.10+ with the DataFrame output shown above
+python -m pip install skarve-engine==0.5.0 pandas
 
 # Node.js 20+ / TypeScript, also with the command `skarve`
 npm install @skarve/engine@0.5.0
@@ -44,13 +48,13 @@ npm install @skarve/engine@0.5.0
 uv tool install skarve-engine==0.5.0
 ```
 
-On Linux, macOS and Windows, nothing else is needed: no GDAL and no compiler. `cargo` compiles Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF and rare formats, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+The [prebuilt packages](docs/INSTALL.md#finished-packages) run without GDAL or a compiler. In Python you can omit `pandas` for records, CSV or JSON. Try `python -m skarve smoke` to check the installation. The result includes `"ok":true` and a fractional sum of 2.
 
-If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
+Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See the [Rust guide](docs/rust.md) and [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 ## How fast
 
-Seconds for the mean, the smallest and the largest pixel of every zone, on a raster of 100 million pixels and 4 cores:
+Seconds for the mean, the smallest and the largest pixel of every zone, on a raster of 100 million pixels and 4 cores. These are the fastest of four runs, except for exactextract and GDAL on a million zones, which ran once.
 
 | | 10,000 small zones | 10,000 medium | 500 large | 1,000,000 small |
 |---|---:|---:|---:|---:|
@@ -67,9 +71,9 @@ The [benchmark suite](#reproducible-sota-benchmark-results-v050) below compares 
 ## For servers and large systems
 
 - **One raster, many questions.** A `Source` stays open between queries, keeps decoded tiles, and answers a single zone with all details (`carve`).
-- **Many zones and many slices in one scan** (`cleave`), such as all months of 20 years, with [results in pages](docs/batch.md) as JSON or Arrow without copies (`cleave_arrow`, `cleave_dataframe`, `re_cleave_arrow` in C).
+- **Many zones and many slices in one job** (`cleave`), such as all months of 20 years, with [results in pages](docs/batch.md) as JSON or Arrow without copies (`cleave_arrow`, `cleave_dataframe`, `re_cleave_arrow` in C).
 - **Several computers.** `carve_partial` measures a part of a raster, and `merge_partials` adds up [checksummed partial results](docs/batch.md#one-zone-several-workers) in any order.
-- **SKV snapshots.** [`compile`](docs/skv.md) writes a raster into one lossless file with summaries of its tiles. Tiles inside a zone are not read at all then, also for medians, which saves time and downloads for repeated queries.
+- **SKV snapshots.** [`compile`](docs/skv.md) writes a raster into one lossless file with summaries of its tiles. For a mean, `carve` can use summaries for the entire interior of a zone. For a median, it also reads interior tiles whose values could change the answer.
 - **Bounded and careful.** Requests, downloads and memory have limits, queries can be cancelled, and a file that changes during a query is an error. See [Sources and caching](docs/sources-and-caching.md) and [Limitations](docs/limitations.md).
 
 ## One zone, with all details

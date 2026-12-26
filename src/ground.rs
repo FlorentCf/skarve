@@ -620,6 +620,9 @@ fn side(here: [f64; 3], near: &[[f64; 3]]) -> [f64; 3] {
 /// do not change areas have the same area, and sums do not depend on the order of the pixels.
 #[inline(always)]
 fn rounded(area: f64) -> f64 {
+    if !area.is_finite() {
+        return area;
+    }
     const LEFT_OUT: u64 = 1 << (f64::MANTISSA_DIGITS - 1 - DIGITS);
     f64::from_bits((area.to_bits() + LEFT_OUT / 2) & !(LEFT_OUT - 1))
 }

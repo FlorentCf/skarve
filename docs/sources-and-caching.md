@@ -54,6 +54,18 @@ Which pixels are missing is decided as in GDAL, with a few differences:
 
 ## Zarr stores
 
+**Raster arrays.** The native v2 and v3 readers take `[rows, columns]` or
+`[bands, rows, columns]`. For a four-dimensional array, select a time or
+level first. Pixels can be signed or unsigned 8-, 16- or 32-bit integers,
+or 32- or 64-bit floats. This excludes boolean, 16-bit float and 64-bit
+integer pixels. These limits apply to the raster values. Coordinate arrays
+can also contain 64-bit integers.
+
+In v2, the only supported filter is `shuffle`. Chunks can be uncompressed
+or compressed with zlib, gzip, Zstandard or Blosc. In v3, use a regular
+chunk grid. The reader understands `bytes`, `transpose`, `gzip`, `zstd`,
+`blosc`, `crc32c` and `sharding_indexed`.
+
 **Position.** The transform comes from the `GeoTransform` or `proj:transform`
 attribute (of the array, its `grid_mapping` variable or the root group), and
 otherwise from evenly spaced `x`/`y` coordinates. If a store has both, they must
@@ -63,6 +75,24 @@ describes the original raster and would misplace every polygon. Write the
 transform again before saving (`ds.rio.write_transform()` in rioxarray), or
 remove the attribute to use the coordinates. Coordinates may name the centers of
 the cells or their first corners.
+
+When inferring a grid from cell centers, Skarve checks the spacing along
+the whole axis. For Float32 coordinates, it allows for rounding of the
+centers and endpoints up to one percent of a pixel. If the stored numbers
+cannot describe the grid that precisely, use Float64 coordinates or provide
+an explicit transform.
+
+For example, opening `west/temperature` looks for its coordinates and grid
+mapping in `west` first. The root group can also supply shared variables.
+If the axes are reversed, transpose the raster to put rows before columns
+before saving it, for example with `data.transpose(..., "latitude", "longitude")`
+in xarray.
+
+For a grid without rotation, checking a stored transform reads all chunks
+of each readable numeric coordinate axis. Checking only the endpoints can
+miss a change in the middle. These reads count toward the HTTP limits. For
+remote stores, keeping each axis in one chunk can save many requests without
+changing how the raster pixels are chunked.
 
 **Coordinate system.** The array, its `grid_mapping` variable or the root group can
 name it as a code, WKT, PROJJSON or PROJ string, in `spatial_ref`, `crs_wkt`, `proj:epsg`,
@@ -108,9 +138,10 @@ sk.infuse(mosaic(paths, crs="EPSG:25832"))  # from skarve import mosaic
 ```
 
 This works in all queries. [`zonal_stats`](zonal-stats.md#files-side-by-side) also takes many files at
-the same time, looks through the missing pixels of the first file, and reads each block only once.
+the same time, looks through the missing pixels of the first file, and shares block reads across zones.
 
-- There can be up to 65,536 GeoTIFF, Zarr and SKV files. No more than 64 are open at the same time.
+- A mosaic can contain up to 65,536 GeoTIFF, Zarr and SKV files in total across all patterns and
+  individual paths. No more than 64 are open at the same time.
 - The files need the same CRS, the same size of pixels, and corners that are whole pixels apart. A
   thousandth of a pixel is allowed. An error names the file that does not fit.
 - Types of numbers, blocks, NoData, scale and offset may differ. The number of bands may not, and neither
@@ -118,7 +149,8 @@ the same time, looks through the missing pixels of the first file, and reads eac
 - Where files overlap, the first one counts in which the pixel is not missing, separately for each band.
   Places without a file have no data.
 - The other fields of the source specification, such as `crs`, `bands` and `http`, hold for all files.
-- `"format": "stack"` makes one raster of files that have the same pixels, with the bands of all of them.
+- `"format": "stack"` combines the bands of up to 4,096 files that have the same pixels. All patterns
+  and individual paths share this limit.
 
 ## Rasters on a server
 

@@ -97,6 +97,41 @@ impl Default for Budget {
         }
     }
 }
+
+/// What a slice can still read, including any later passes for exact quantiles.
+/// A native reduction tries a copy, committing it only if the reader handles the group.
+#[derive(Clone, Copy)]
+pub(crate) struct SliceIo {
+    windows: usize,
+    bytes: u64,
+    pub(crate) tile_bytes: usize,
+}
+
+impl SliceIo {
+    fn new(budget: &Budget) -> Self {
+        Self {
+            windows: budget.max_windows,
+            bytes: budget.decoded_bytes,
+            tile_bytes: budget.tile_bytes,
+        }
+    }
+
+    pub(crate) fn reserve(&mut self, width: usize, height: usize, bands: usize) -> Result<u64> {
+        let bytes = (width as u64)
+            .checked_mul(height as u64)
+            .and_then(|n| n.checked_mul(bands as u64))
+            .and_then(|n| n.checked_mul(8))
+            .context("decoded byte count overflow")?;
+        ensure!(
+            self.windows > 0 && bytes <= self.bytes,
+            "batch slice IO budget exceeded"
+        );
+        self.windows -= 1;
+        self.bytes -= bytes;
+        Ok(bytes)
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobSpec {
@@ -182,6 +217,120 @@ struct Geometry {
     zones: Vec<ZoneMeasure>,
     tiles: BTreeMap<(usize, usize), Tile>,
     bytes: usize,
+}
+
+struct QuantileSelection {
+    direct_cells: usize,
+    probabilities: Vec<f64>,
+    share: crate::quantile_select::Share,
+}
+
+impl Geometry {
+    /// State kept until the results of *all* bands and zones can be returned.
+    /// Boundary samples have to survive every pass, including the final sort.
+    /// Small zones sharing the reads collect their values on the first pass.
+    fn quantile_plan(
+        &self,
+        source: &dyn WindowSource,
+        output_bands: &[usize],
+        probabilities: Option<Vec<f64>>,
+        sample_limit: Option<usize>,
+        available: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Option<QuantileSelection>, usize)> {
+        use crate::quantile_select::{BatchQuantileEntry, BatchQuantileTile, Share};
+        use crate::reducers::Sample;
+        let bands = output_bands.len();
+        // A sample vector can grow to twice its length. Also allow for the
+        // fixed masses kept by Selection and scratch space for the final sort.
+        let sample_bytes = |n: usize| {
+            n.saturating_mul(4 * size_of::<Sample>())
+                .saturating_mul(bands)
+        };
+        // Weighted quantiles, expressions, masks and explicitly limited
+        // queries keep every contribution up to the per-zone sample limit.
+        let Some(probabilities) = probabilities else {
+            let limit = sample_limit.unwrap_or(usize::MAX);
+            let samples = self
+                .zones
+                .iter()
+                .fold(0usize, |n, z| n.saturating_add(z.intersecting.min(limit)));
+            let bytes = sample_bytes(samples);
+            ensure!(bytes <= available, "batch quantile working budget exceeded");
+            return Ok((None, bytes));
+        };
+        // Small integer types compact well, so prefer a single pass whenever
+        // the budget allows it. They can still use selection in a tight job.
+        let compact = output_bands.iter().all(|&bi| {
+            matches!(
+                source.metadata().bands[bi].data_type.as_str(),
+                "Byte" | "Int8" | "UInt16" | "Int16"
+            )
+        });
+        // Keep small zones on the single-pass path when they fit. In a
+        // mixed batch leave room for the large zones to narrow their ranks.
+        let mut direct_cells = if compact {
+            self.zones.iter().map(|z| z.intersecting).max().unwrap_or(0)
+        } else {
+            262_144
+        };
+        let (large, mut samples) = loop {
+            check_cancel(cancel)?;
+            let (mut large, mut samples) = (0usize, 0usize);
+            for zone in &self.zones {
+                if zone.intersecting > direct_cells {
+                    large += 1;
+                } else {
+                    samples = samples.saturating_add(zone.intersecting);
+                }
+            }
+            let bytes = sample_bytes(samples);
+            if large == 0 && bytes <= available {
+                return Ok((None, bytes));
+            }
+            if bytes <= available / 2 {
+                break (large, samples);
+            }
+            direct_cells /= 2;
+        };
+        // The tile list borrows the spans and cells, but owns its references.
+        let mut zone_tiles = 0usize;
+        let mut index = self
+            .tiles
+            .len()
+            .max(2)
+            .saturating_mul(2 * size_of::<BatchQuantileTile>());
+        for tile in self.tiles.values() {
+            check_cancel(cancel)?;
+            index = index.saturating_add(
+                tile.selections
+                    .len()
+                    .saturating_mul(2)
+                    .max(8)
+                    .saturating_mul(size_of::<BatchQuantileEntry>()),
+            );
+            for entry in &tile.selections {
+                if self.zones[entry.zone].intersecting > direct_cells {
+                    zone_tiles += 1;
+                    samples = samples.saturating_add(entry.cells.len());
+                }
+            }
+        }
+        let extra = sample_bytes(samples).saturating_add(index);
+        let (share, state) = Share::for_batch(
+            source,
+            probabilities.len(),
+            large * bands,
+            zone_tiles.saturating_mul(bands),
+            available.saturating_sub(extra),
+        )?;
+        let selection = QuantileSelection {
+            direct_cells,
+            probabilities,
+            share,
+        };
+        Ok((Some(selection), extra + state))
+    }
 }
 #[derive(Default, Serialize)]
 pub struct Metrics {
@@ -939,6 +1088,16 @@ impl Job {
         cancel: &AtomicBool,
         cache: &mut TileCache,
     ) -> Result<Vec<(ReadyRow, usize)>> {
+        crate::source::check_on_failure(source, || self.measure_slice(si, source, cancel, cache))
+    }
+
+    fn measure_slice(
+        &mut self,
+        si: usize,
+        source: &dyn WindowSource,
+        cancel: &AtomicBool,
+        cache: &mut TileCache,
+    ) -> Result<Vec<(ReadyRow, usize)>> {
         let verification_start = Instant::now();
         source.verify_before_query()?;
         let meta = source.metadata();
@@ -1083,7 +1242,9 @@ impl Job {
                 .to_hex(),
             );
         }
-        let acc_bytes = Acc::retained_bytes(&options)?
+        // Charge the samples after geometry compilation. A one-pixel zone
+        // and a million-pixel zone should not both reserve 65,536 samples.
+        let acc_bytes = Acc::retained_bytes_with_samples(&options, 0)?
             .checked_mul(output_bands.len())
             .and_then(|n| n.checked_mul(self.spec.zones.len()))
             .and_then(|n| n.checked_add(Acc::transient_bytes(&options)))
@@ -1287,22 +1448,27 @@ impl Job {
             tracked <= self.spec.budget.working_bytes,
             "batch accumulator/geometry/output working budget exceeded"
         );
-        self.metrics.accumulator_reserved_bytes = acc_bytes;
-        self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked);
-        let select_batch_quantiles = options.quantile_max_samples.is_none()
-            && options.needs_unweighted_quantiles()
-            && !options.wants_new("weighted_median")
-            && !options.wants_new("weighted_quantiles")
-            && options.weight_band.is_none()
-            && self.spec.expression.is_none()
-            && self.spec.mask.is_none()
-            && output_bands.iter().any(|&bi| {
-                matches!(
-                    meta.bands[bi].data_type.as_str(),
-                    "Float32" | "Float64" | "UInt32" | "Int32"
-                )
-            })
-            && geometry.zones.iter().any(|z| z.intersecting > 262_144);
+        let (selection, extra) = if options.needs_quantiles() {
+            let can_select = options.quantile_max_samples.is_none()
+                && options.weight_band.is_none()
+                && !options.wants_new("weighted_median")
+                && !options.wants_new("weighted_quantiles")
+                && self.spec.expression.is_none()
+                && self.spec.mask.is_none();
+            geometry.quantile_plan(
+                source,
+                &output_bands,
+                can_select.then(|| options.target_unweighted_probabilities()),
+                options.quantile_max_samples,
+                self.spec.budget.working_bytes - tracked,
+                cancel,
+            )?
+        } else {
+            (None, 0)
+        };
+        self.metrics.accumulator_reserved_bytes = acc_bytes + extra;
+        self.metrics.peak_tracked_bytes = self.metrics.peak_tracked_bytes.max(tracked + extra);
+        let select_batch_quantiles = selection.is_some();
         let exec_options = if select_batch_quantiles {
             options.without_unweighted_quantiles()
         } else {
@@ -1319,8 +1485,7 @@ impl Job {
         let mut accumulators: Vec<Vec<Acc>> = (0..self.spec.zones.len())
             .map(|_| output_bands.iter().map(|_| Acc::new(&recipe)).collect())
             .collect();
-        let mut slice_windows = 0usize;
-        let mut slice_decoded = 0u64;
+        let mut io = SliceIo::new(&self.spec.budget);
         let mut contributions = 0usize;
         let eligible = exec_options.summaries_eligible()
             && self.spec.expression.is_none()
@@ -1485,29 +1650,15 @@ impl Job {
                             group_end -= 1;
                         }
                         let output_group = &output_bands[group_start..group_end];
-                        let mut trial_windows = slice_windows;
-                        let mut trial_decoded = slice_decoded;
+                        let mut trial_io = io;
                         let mut trial_contrib = contributions;
-                        let mut group_decoded_bytes = 0u64;
                         for tile in &native_tiles {
                             ensure!(
                                 source.read_buffer_bound(tile.width, tile.height, output_group)?
                                     <= self.spec.budget.tile_bytes,
                                 "batch tile allocation budget exceeded"
                             );
-                            trial_windows += 1;
-                            let wbytes = (tile.width * tile.height * output_group.len() * 8) as u64;
-                            group_decoded_bytes = group_decoded_bytes
-                                .checked_add(wbytes)
-                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                            trial_decoded = trial_decoded
-                                .checked_add(wbytes)
-                                .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                            ensure!(
-                                trial_windows <= self.spec.budget.max_windows
-                                    && trial_decoded <= self.spec.budget.decoded_bytes,
-                                "batch slice IO budget exceeded"
-                            );
+                            trial_io.reserve(tile.width, tile.height, output_group.len())?;
                             for sel in &tile.selections {
                                 let cells =
                                     sel.spans.iter().map(|s| s.end - s.start).sum::<usize>()
@@ -1530,12 +1681,11 @@ impl Job {
                             &mut accumulators,
                             cancel,
                         )? {
-                            slice_windows = trial_windows;
-                            slice_decoded = trial_decoded;
+                            self.metrics.decoded_value_bytes += io.bytes - trial_io.bytes;
+                            io = trial_io;
                             contributions = trial_contrib;
                             self.metrics.band_group_reads += native_tiles.len();
                             self.metrics.windows_read += native_tiles.len();
-                            self.metrics.decoded_value_bytes += group_decoded_bytes;
                             self.metrics.raster_io_calls += res.raster_io_calls;
                             self.metrics.read_decode_ms += res.read_decode_ms;
                             self.metrics.io_ms += res.read_decode_ms;
@@ -1669,15 +1819,6 @@ impl Job {
                 let mut group_start = 0;
                 while group_start < output_bands.len() {
                     let mut group_end = (group_start + read_band_limit).min(output_bands.len());
-                    let row_bound = if eligible
-                        && matches!(
-                            self.spec.geometry_layout,
-                            GeometryLayout::CompactRows | GeometryLayout::Auto
-                        ) {
-                        RowSummary::estimate_bytes(width, &options).unwrap_or(0)
-                    } else {
-                        0
-                    };
                     // Direct bands borrow the source window and allocate no
                     // derived raster. Charge that buffer only when constructed.
                     let derived_per_band =
@@ -1700,7 +1841,6 @@ impl Job {
                             .saturating_add(
                                 derived_per_band.saturating_mul(group_end - group_start),
                             )
-                            .saturating_add(row_bound)
                             > self.spec.budget.tile_bytes
                         {
                             ensure!(
@@ -1721,6 +1861,21 @@ impl Job {
                     };
                     let input_bound = source.read_buffer_bound(width, height, &read_bands)?;
                     let derived_bound = derived_per_band.saturating_mul(output_group.len());
+                    // A separate quantile pass can leave a simpler recipe that
+                    // builds row summaries. Charge that recipe, and use direct
+                    // spans if the window leaves no room for the row scratch.
+                    let row_bound = if eligible
+                        && self.spec.schedule != Schedule::Feature
+                        && !tile.rows.is_empty()
+                    {
+                        RowSummary::estimate_bytes(width, &exec_options)
+                            .filter(|&bytes| {
+                                input_bound.saturating_add(bytes) <= self.spec.budget.tile_bytes
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
                     // Optional tile-local mask reuse never changes admission. If
                     // the extra byte mask/header cannot coexist with the same
                     // source and derived windows, retain the original path.
@@ -1748,16 +1903,8 @@ impl Job {
                             <= self.spec.budget.tile_bytes,
                         "batch tile allocation budget exceeded"
                     );
-                    slice_windows += 1;
+                    let decoded = io.reserve(width, height, read_bands.len())?;
                     self.metrics.band_group_reads += 1;
-                    slice_decoded = slice_decoded
-                        .checked_add((width * height * read_bands.len() * 8) as u64)
-                        .ok_or_else(|| anyhow::anyhow!("decoded byte count overflow"))?;
-                    ensure!(
-                        slice_windows <= self.spec.budget.max_windows
-                            && slice_decoded <= self.spec.budget.decoded_bytes,
-                        "batch slice IO budget exceeded"
-                    );
                     let start = Instant::now();
                     let cache_started = Instant::now();
                     let cache_key = crate::tile_cache::window_key(
@@ -1797,8 +1944,7 @@ impl Job {
                         self.metrics.normalization_ms += read_metrics.normalization_ms;
                         self.metrics.raster_io_calls += read_metrics.raster_io_calls;
                         self.metrics.windows_read += 1;
-                        self.metrics.decoded_value_bytes +=
-                            (width * height * read_bands.len() * 8) as u64;
+                        self.metrics.decoded_value_bytes += decoded;
                         let raster = Arc::new(raster);
                         let cache_started = Instant::now();
                         cache.insert(cache_key, Arc::clone(&raster));
@@ -1884,7 +2030,8 @@ impl Job {
                         {
                             let band =
                                 &raster.bands[read_bands.iter().position(|v| *v == bi).unwrap()];
-                            for (&row, queries) in &tile.rows {
+                            let rows = (row_bound > 0).then_some(&tile.rows);
+                            for (&row, queries) in rows.into_iter().flatten() {
                                 check_cancel(cancel)?;
                                 if queries
                                     .iter()
@@ -1946,10 +2093,10 @@ impl Job {
                                 if summarized.contains(&selection.zone) {
                                     continue;
                                 }
-                                // Auto leaves unprofitable rows in the ordinary compact path.
+                                // Auto also leaves unprofitable rows in the ordinary compact path.
                                 let acc = &mut accumulators[selection.zone][oi];
                                 for span in &selection.spans {
-                                    if tile.rows.contains_key(&span.row) {
+                                    if rows.is_some_and(|rows| rows.contains_key(&span.row)) {
                                         continue;
                                     }
                                     self.metrics.row_direct_spans += 1;
@@ -2134,20 +2281,27 @@ impl Job {
                 }
             }
         }
-        if select_batch_quantiles {
-            use crate::quantile_select::{BatchQuantileTile, Selection, Share, run_batch};
+        if let Some(QuantileSelection {
+            direct_cells,
+            probabilities,
+            share,
+        }) = selection
+        {
+            use crate::quantile_select::{
+                BatchQuantileEntry, BatchQuantileTile, Selection, run_batch,
+            };
             let q_start = Instant::now();
-            let probabilities = options.target_unweighted_probabilities();
+            let scan = crate::source::Scan::bounded(source);
             let large_zones: Vec<usize> = geometry
                 .zones
                 .iter()
                 .enumerate()
-                .filter_map(|(zi, z)| (z.intersecting > 262_144).then_some(zi))
+                .filter_map(|(zi, z)| (z.intersecting > direct_cells).then_some(zi))
                 .collect();
             let is_large: Vec<bool> = geometry
                 .zones
                 .iter()
-                .map(|z| z.intersecting > 262_144)
+                .map(|z| z.intersecting > direct_cells)
                 .collect();
             // Ensure every small zone (even outside/empty ones) has its quantile reducer ready.
             for (zi, &large) in is_large.iter().enumerate() {
@@ -2158,11 +2312,6 @@ impl Job {
                 }
             }
             let phys_grid = source.native_tile_grid();
-            let share = Share::new(
-                source,
-                probabilities.len(),
-                large_zones.len().saturating_mul(output_bands.len()).max(1),
-            );
             let max_selections = share.bands.max(1);
             let bands_per_chunk = output_bands.len().min(max_selections).max(1);
             let zones_per_chunk = (max_selections / bands_per_chunk).max(1);
@@ -2175,13 +2324,21 @@ impl Job {
                     for (slot, &zi) in zone_chunk.iter().enumerate() {
                         zone_slot[zi] = Some(slot);
                     }
+                    let mut tile_counts = vec![0; zone_chunk.len()];
                     let mut q_tiles: Vec<BatchQuantileTile<'_>> = Vec::new();
                     for (&(ty, tx), tile) in &geometry.tiles {
+                        check_cancel(cancel)?;
                         let mut large_entries = Vec::new();
                         let mut small_entries = Vec::new();
                         for sel in &tile.selections {
                             if let Some(slot) = zone_slot[sel.zone] {
-                                large_entries.push((slot, &sel.spans[..], &sel.cells[..]));
+                                large_entries.push(BatchQuantileEntry {
+                                    slot,
+                                    zone_tile: tile_counts[slot],
+                                    spans: &sel.spans,
+                                    cells: &sel.cells,
+                                });
+                                tile_counts[slot] += 1;
                             } else if include_small && !is_large[sel.zone] {
                                 small_entries.push((sel.zone, &sel.spans[..], &sel.cells[..]));
                             }
@@ -2218,16 +2375,19 @@ impl Job {
                         }
                         continue;
                     }
-                    let mut selections: Vec<Selection> = (0..zone_chunk.len() * band_chunk.len())
-                        .map(|_| Selection::survey(&probabilities, q_tiles.len(), share))
-                        .collect();
+                    let mut selections = Vec::with_capacity(zone_chunk.len() * band_chunk.len());
+                    for tiles in tile_counts {
+                        for _ in band_chunk {
+                            selections.push(Selection::survey(&probabilities, tiles, share));
+                        }
+                    }
                     let reads = run_batch(
-                        source,
+                        &scan,
                         &q_tiles,
                         band_chunk,
                         zone_chunk.len(),
                         &mut selections,
-                        self.spec.budget.tile_bytes,
+                        &mut io,
                         cancel,
                         |zone_idx, bi, values, frac| {
                             let reducers = accumulators[zone_idx][band_base + bi]
@@ -2239,6 +2399,9 @@ impl Job {
                             values.try_for_each(|&v| reducers.push_quantile_sample(v, frac, None))
                         },
                     )?;
+                    self.metrics.band_group_reads += reads.tiles;
+                    self.metrics.windows_read += reads.tiles;
+                    self.metrics.decoded_value_bytes += reads.pixels * 8;
                     self.metrics.raster_io_calls += reads.metrics.raster_io_calls;
                     self.metrics.read_decode_ms += reads.metrics.read_decode_ms;
                     self.metrics.io_ms += reads.metrics.read_decode_ms;
@@ -3235,6 +3398,19 @@ impl WindowSource for ResidentSource<'_> {
 }
 pub struct BorrowedSource<'a>(pub &'a dyn WindowSource);
 impl WindowSource for BorrowedSource<'_> {
+    fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
+        self.0.registered_http_identity()
+    }
+    fn scan_native_window(
+        &self,
+        wanted: crate::source::Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .scan_native_window(wanted, max_bytes, cancel, visitor)
+    }
     fn boundary_prefetch_enabled(&self) -> bool {
         self.0.boundary_prefetch_enabled()
     }
@@ -3292,6 +3468,9 @@ impl WindowSource for BorrowedSource<'_> {
     fn verify_immutable(&self) -> Result<()> {
         self.0.verify_immutable()
     }
+    fn verify_after_failure(&self) -> Result<()> {
+        self.0.verify_after_failure()
+    }
     fn verify_before_query(&self) -> Result<()> {
         self.0.verify_before_query()
     }
@@ -3341,6 +3520,31 @@ impl WindowSource for BorrowedSource<'_> {
     }
     fn native_tile_grid(&self) -> Option<(usize, usize)> {
         self.0.native_tile_grid()
+    }
+    fn scan_tile_grid(&self) -> Option<(usize, usize)> {
+        self.0.scan_tile_grid()
+    }
+    fn begin_scan(&self) {
+        self.0.begin_scan();
+    }
+    fn can_scan_subset(&self) -> bool {
+        self.0.can_scan_subset()
+    }
+    fn end_scan(&self) {
+        self.0.end_scan();
+    }
+    fn scan_native_tile(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: crate::source::Wanted<'_>,
+        nodata: &[f64],
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .scan_native_tile(tile_y, tile_x, wanted, nodata, max_bytes, cancel, visitor)
     }
     fn reduce_native_tiles(
         &self,

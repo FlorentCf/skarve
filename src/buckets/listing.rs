@@ -10,7 +10,13 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use percent_encoding::percent_decode_str;
-use std::sync::{Mutex, atomic::AtomicBool};
+use std::{
+    collections::HashSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 /// What an answer with names can have. There are up to 5000 of 1024 characters, and what else the
 /// server knows about these files.
@@ -43,7 +49,7 @@ pub(crate) fn matching(
     let requests = http.max_concurrency.max(env_http_concurrency());
     let mut found = search.find(&name, requests, cancel)?;
     ensure!(!found.is_empty(), "no file matches {pattern}");
-    search.check(&found)?;
+    search.check(found.len())?;
     found.sort_unstable();
     found.dedup();
     // What is in front of the name can be written in several ways. This one is the caller's.
@@ -63,13 +69,15 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn check(&self, found: &[String]) -> Result<()> {
+    fn check(&self, count: usize) -> Result<()> {
         let (most, pattern) = (self.most, self.pattern);
-        ensure!(
-            found.len() <= most,
-            "more than {most} files match {pattern}"
-        );
+        ensure!(count <= most, "more than {most} files match {pattern}");
         Ok(())
+    }
+
+    fn count_one(&self, total: &AtomicUsize) -> Result<()> {
+        let next = total.fetch_add(1, Ordering::Relaxed) + 1;
+        self.check(next)
     }
 
     /// Find the names that match, folder by folder.
@@ -86,12 +94,14 @@ impl Search<'_> {
                 continue;
             }
             let is_any_folder = *part == "**";
+            let level_count = AtomicUsize::new(0);
             let next =
                 parallel::map_indexed(requests, found.len(), cancel, |i| match is_any_folder {
-                    true => self.below(&found[i], &parts[at..]),
-                    false => self.within(&found[i], part, is_last),
+                    true => self.below(&found[i], &parts[at..], &level_count),
+                    false => self.within(&found[i], part, is_last, &level_count),
                 })?;
             found = next.concat();
+            self.check(found.len())?;
             if is_any_folder {
                 break;
             }
@@ -100,7 +110,13 @@ impl Search<'_> {
     }
 
     /// What matches one part of the pattern in a folder: folders, or anything if it is the last one.
-    fn within(&self, folder: &str, part: &str, is_last: bool) -> Result<Vec<String>> {
+    fn within(
+        &self,
+        folder: &str,
+        part: &str,
+        is_last: bool,
+        level_count: &AtomicUsize,
+    ) -> Result<Vec<String>> {
         let start = part.split(WILDCARDS).next().unwrap_or_default();
         let mut found = Vec::new();
         self.each(&format!("{folder}{start}"), false, |name| {
@@ -111,27 +127,35 @@ impl Search<'_> {
             };
             if is_match(part, own, false) && (is_last || end == "/") {
                 let end = if is_last { "" } else { end };
+                self.count_one(level_count)?;
                 found.push(format!("{folder}{own}{end}"));
             }
-            self.check(&found)
+            Ok(())
         })?;
         Ok(found)
     }
 
     /// What matches the last parts of the pattern in a folder and in all folders in it.
-    fn below(&self, folder: &str, parts: &[&str]) -> Result<Vec<String>> {
+    fn below(
+        &self,
+        folder: &str,
+        parts: &[&str],
+        level_count: &AtomicUsize,
+    ) -> Result<Vec<String>> {
         let mut found: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         self.each(folder, true, |name| {
             let own = name.strip_prefix(folder).unwrap_or_default();
             let own: Vec<&str> = own.split('/').collect();
             // Some rasters are folders, which have many files.
             for count in fitting(parts, &own) {
                 let name = format!("{folder}{}", own[..count].join("/"));
-                if found.last() != Some(&name) {
+                if seen.insert(name.clone()) {
+                    self.count_one(level_count)?;
                     found.push(name);
                 }
             }
-            self.check(&found)
+            Ok(())
         })?;
         Ok(found)
     }
@@ -144,15 +168,19 @@ impl Search<'_> {
         is_flat: bool,
         mut take: impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
-        let mut next = None;
+        let mut next: Option<String> = None;
+        let mut seen: HashSet<String> = HashSet::new();
         loop {
             let page = self.page(start, is_flat, next.as_deref())?;
             page.names.iter().try_for_each(|name| take(name))?;
-            if page.next.is_none() {
+            let Some(token) = page.next else {
                 return Ok(());
-            }
-            ensure!(page.next != next, "the server repeats what it says");
-            next = page.next;
+            };
+            ensure!(
+                seen.insert(token.clone()),
+                "the server repeats what it says"
+            );
+            next = Some(token);
         }
     }
 

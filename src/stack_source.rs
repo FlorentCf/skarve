@@ -374,6 +374,12 @@ impl WindowSource for StackSource {
         self.for_each(WindowSource::verify_immutable)
     }
 
+    fn verify_after_failure(&self) -> Result<()> {
+        crate::source::check_failed_inputs(
+            self.members.iter().map(|m| &m.raster as &dyn WindowSource),
+        )
+    }
+
     fn verify_before_query(&self) -> Result<()> {
         self.for_each(WindowSource::verify_before_query)
     }
@@ -429,6 +435,12 @@ impl WindowSource for StackSource {
 
     fn scan_chunks(&self) -> Chunks {
         self.chunks
+    }
+
+    fn can_scan_subset(&self) -> bool {
+        self.members
+            .iter()
+            .all(|member| member.raster.can_scan_subset())
     }
 
     fn begin_scan(&self) {

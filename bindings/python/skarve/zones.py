@@ -232,24 +232,36 @@ def _from_arrow(data, include):
             column = data if hasattr(data, "to_pylist") else pa.chunked_array(data)
             return Zones(wkb=_plain_wkb(column), index=index)
     geo = json.loads((table.schema.metadata or {}).get(b"geo", b"{}"))
+    if not isinstance(geo, dict):
+        geo = {}
     name = geo.get("primary_column")
-    if name not in table.column_names:
+    if not isinstance(name, str) or name not in table.column_names:
         known = [n for n in GEOMETRY_NAMES if n in table.column_names]
         known += [field.name for field in table.schema if "binary" in str(field.type)]
         if not known:
             raise ValueError(f"the table has no column with WKB, such as {GEOMETRY_NAMES[0]}")
         name = known[0]
-    column, metadata = geo.get("columns", {}).get(name, {}), table.schema.field(name).metadata or {}
+    columns_meta = geo.get("columns")
+    column = columns_meta.get(name) if isinstance(columns_meta, dict) else None
+    if not isinstance(column, dict):
+        column = {}
+    metadata = table.schema.field(name).metadata or {}
     extension = metadata.get(b"ARROW:extension:name", b"").decode()
     encoding = column.get("encoding", "WKB" if extension in ("", "geoarrow.wkb", "ogc.wkb") else extension)
-    if encoding != "WKB":
+    if not isinstance(encoding, str) or encoding.upper() != "WKB":
         raise ValueError(f"the geometries are stored as {encoding}, and not as WKB")
     # In GeoParquet a column without a CRS has longitudes and latitudes, and null means unknown.
+    has_crs_key = "crs" in column
     crs = column.get("crs", LONGITUDE_LATITUDE) if column else None
-    if crs is None and extension:
-        crs = json.loads(metadata.get(b"ARROW:extension:metadata") or b"{}").get("crs")
-    boxes = column.get("covering", {}).get("bbox", {}).get("xmin", [None])[0]
-    if include is True and boxes in table.column_names:
+    if not has_crs_key and crs is None and extension:
+        ext_meta = json.loads(metadata.get(b"ARROW:extension:metadata") or b"{}")
+        if isinstance(ext_meta, dict):
+            crs = ext_meta.get("crs")
+    covering = column.get("covering")
+    bbox = covering.get("bbox") if isinstance(covering, dict) else None
+    xmin = bbox.get("xmin") if isinstance(bbox, dict) else None
+    boxes = xmin[0] if isinstance(xmin, list) and xmin else None
+    if include is True and isinstance(boxes, str) and boxes in table.column_names:
         # A box around each zone, which only says where to look for it.
         table = table.drop_columns([boxes])
     return _from_table(table, name, json.dumps(crs) if isinstance(crs, dict) else crs, include, index)
@@ -306,9 +318,15 @@ def _read_table(path, columns=None):
         return pq.ParquetFile(file).read(columns=columns)
 
 
+def _file_stamp(path):
+    st = os.stat(path)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _read_parquet(path, layer, include, form, threads):
     """The outlines from the engine, and the columns from pyarrow, which keeps their types."""
     pa = need("pyarrow", "a Parquet file")
+    before = _file_stamp(path)
     zones = _read_own_file(path, layer, include, form, threads, values=False)
     try:
         table = _read_table(path, list(zones.columns))
@@ -316,7 +334,7 @@ def _read_parquet(path, layer, include, form, threads):
     except (LookupError, OSError, pa.ArrowException):
         # The engine knows more ways to store values.
         return _read_own_file(path, layer, include, form, threads)
-    if table.num_rows != zones.wkb.rows:
+    if table.num_rows != zones.wkb.rows or _file_stamp(path) != before:
         raise RuntimeError(f"{path} changed while it was read")
     zones.columns = columns
     return zones

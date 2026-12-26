@@ -304,7 +304,11 @@ impl Conversion {
         let known = meaning(METHODS, &method).or_else(|| Some(maps()?.0));
         let mut kind = known.with_context(|| self.unknown())?;
         let mut points = self.axes;
-        if name_is_web_mercator(name) {
+        if name_is_web_mercator(name)
+            && given.get("lon_0").copied().unwrap_or(0.) == 0.
+            && given.get("x_0").copied().unwrap_or(0.) == 0.
+            && given.get("y_0").copied().unwrap_or(0.) == 0.
+        {
             kind = "webmerc";
             given.clear();
         }
@@ -513,8 +517,10 @@ impl Conversion {
                 (origin, 90f64.copysign(origin))
             }
             (origin, Some(parallel)) => {
+                let has_origin = origin.is_some();
                 let origin = origin.unwrap_or(90f64.copysign(parallel));
-                let is_here = is_pole(origin) && origin * parallel > 0.;
+                let is_here =
+                    is_pole(origin) && (origin * parallel > 0. || (has_origin && parallel == 0.));
                 ensure!(is_here && (k == 1. || is_pole(parallel)), self.unknown());
                 (90f64.copysign(origin), parallel)
             }
@@ -597,6 +603,9 @@ fn name_is_web_mercator(name: &str) -> bool {
 fn share_of_cone((a, b): (f64, f64), one: f64, two: f64) -> f64 {
     let shape = Spheroid::new(a, b);
     let [one, two] = [one, two].map(f64::to_radians);
+    if (one - two).abs() < 1e-10 {
+        return one.sin();
+    }
     let scale = |latitude: f64| shape.parallel(latitude).ln();
     (scale(one) - scale(two)) / (shape.stretched(two) - shape.stretched(one))
 }

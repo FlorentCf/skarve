@@ -129,7 +129,11 @@ impl Place {
         };
         let is_name = |b: u8| b.is_ascii_alphanumeric() || b"-._$".contains(&b);
         ensure!(
-            (1..=255).contains(&bucket.len()) && bucket.bytes().all(is_name),
+            (1..=255).contains(&bucket.len())
+                && bucket.bytes().all(is_name)
+                && !bucket.starts_with('.')
+                && !bucket.ends_with('.')
+                && !bucket.contains(".."),
             "{bucket:?} is not the name of a bucket"
         );
         ensure!(
@@ -314,51 +318,98 @@ impl State {
         self.buckets.entry(name).or_default()
     }
 
-    /// The keys for a bucket, or why there are none.
-    fn keys(&mut self, place: &Place, of_computer: bool) -> &Result<Option<Arc<Keys>>, String> {
-        let setup = &self.setup;
-        let look = || match of_computer {
-            true => setup.keys_of_computer(),
-            false => setup.keys(&place.account),
-        };
-        let place = (place.account.clone(), of_computer);
-        let is_old = (self.keys.get(&place)).is_none_or(|found| found.is_old(of_computer));
-        if is_old {
-            let mut keys = look()
-                .map(|keys| keys.map(Arc::new))
-                .map_err(|error| format!("{error:#}"));
-            let old = self.keys.remove(&place).map(|found| found.keys);
-            if let (Err(_), Some(Ok(Some(old)))) = (&keys, old)
-                && !old.ends_within(0)
-            {
-                // They still work.
-                keys = Ok(Some(old));
-            }
-            let asked = Instant::now();
-            self.keys.insert(place.clone(), Found { keys, asked });
+    /// Cached keys for a bucket if fresh, otherwise the `Setup` needed to fetch them without holding
+    /// the global cloud lock across network I/O or subprocesses.
+    fn cached_keys(
+        &self,
+        place: &Place,
+        of_computer: bool,
+        force_refresh: bool,
+    ) -> Option<Result<Option<Arc<Keys>>, String>> {
+        let key = keys_cache_key(place, of_computer);
+        let found = self.keys.get(&key)?;
+        if force_refresh && found.asked.elapsed() > Duration::from_secs(5) {
+            return None;
         }
-        &self.keys[&place].keys
+        (!found.is_old(of_computer)).then(|| found.keys.clone())
     }
 
-    /// The first keys that there are, or why there are none.
-    fn first_keys(
+    fn store_keys(
         &mut self,
         place: &Place,
-        also_of_computer: bool,
+        of_computer: bool,
+        mut keys: Result<Option<Arc<Keys>>, String>,
     ) -> Result<Option<Arc<Keys>>, String> {
-        let mut trouble = None;
-        for of_computer in [false, true] {
-            if of_computer && !also_of_computer {
-                break;
-            }
-            match self.keys(place, of_computer) {
-                Ok(Some(keys)) => return Ok(Some(Arc::clone(keys))),
-                Ok(None) => {}
-                Err(error) => trouble = trouble.or_else(|| Some(error.clone())),
-            }
+        if self.keys.len() > 1024 {
+            self.keys.clear();
         }
-        trouble.map_or(Ok(None), Err)
+        let key = keys_cache_key(place, of_computer);
+        let old = self.keys.remove(&key).map(|found| found.keys);
+        if let (Err(_), Some(Ok(Some(old)))) = (&keys, old)
+            && !old.ends_within(0)
+        {
+            // They still work.
+            keys = Ok(Some(old));
+        }
+        let asked = Instant::now();
+        self.keys.insert(
+            key,
+            Found {
+                keys: keys.clone(),
+                asked,
+            },
+        );
+        keys
     }
+}
+
+fn keys_cache_key(place: &Place, of_computer: bool) -> (String, bool) {
+    let account = if of_computer {
+        String::new()
+    } else {
+        place.account.clone()
+    };
+    (account, of_computer)
+}
+
+/// Fetch keys for a bucket without holding the cloud state mutex across blocking I/O.
+fn first_keys(
+    place: &Place,
+    also_of_computer: bool,
+    force_refresh: bool,
+) -> Result<Option<Arc<Keys>>, String> {
+    let mut trouble = None;
+    for of_computer in [false, true] {
+        if of_computer && !also_of_computer {
+            break;
+        }
+        let cached_or_setup = with_state(place.cloud, |state| {
+            match state.cached_keys(place, of_computer, force_refresh) {
+                Some(cached) => Ok(cached),
+                None => Err(Arc::clone(&state.setup)),
+            }
+        });
+        let found = match cached_or_setup {
+            Ok(cached) => cached,
+            Err(setup) => {
+                let fetched = match of_computer {
+                    true => setup.keys_of_computer(),
+                    false => setup.keys(&place.account),
+                }
+                .map(|keys| keys.map(Arc::new))
+                .map_err(|error| format!("{error:#}"));
+                with_state(place.cloud, |state| {
+                    state.store_keys(place, of_computer, fetched)
+                })
+            }
+        };
+        match found {
+            Ok(Some(keys)) => return Ok(Some(keys)),
+            Ok(None) => {}
+            Err(error) => trouble = trouble.or_else(|| Some(error)),
+        }
+    }
+    trouble.map_or(Ok(None), Err)
 }
 
 /// Do something with what is known about a cloud.
@@ -401,6 +452,8 @@ pub(crate) struct Visit {
     refusals: Vec<Refusal>,
     /// How often a server said that the bucket is somewhere else.
     moves: u32,
+    /// Whether cached keys were already refreshed after an auth refusal on this visit.
+    refreshed: bool,
     /// Whether the caller has something else to show.
     is_signed: bool,
 }
@@ -409,30 +462,31 @@ impl Visit {
     /// `headers` are those that the caller wants to send.
     pub fn new(place: Place, headers: &HeaderMap) -> Self {
         let is_signed = headers.contains_key(header::AUTHORIZATION);
-        with_state(place.cloud, |state| {
-            let known = state.bucket(&place).clone();
-            let found = match known.allowed {
-                _ if is_signed => Ok(None),
-                Some(false) => Ok(None),
-                // To look for those of the computer can take long, and most buckets that need no
-                // keys that are set up need none at all.
-                allowed => state.first_keys(&place, allowed == Some(true)),
-            };
-            let (keys, trouble) = match found {
-                Ok(keys) => (keys, None),
-                Err(trouble) => (None, Some(trouble)),
-            };
-            Self {
-                setup: Arc::clone(&state.setup),
-                region: known.region,
-                keys,
-                trouble,
-                refusals: Vec::new(),
-                moves: 0,
-                is_signed,
-                place,
-            }
-        })
+        let (setup, known) = with_state(place.cloud, |state| {
+            (Arc::clone(&state.setup), state.bucket(&place).clone())
+        });
+        let found = match known.allowed {
+            _ if is_signed => Ok(None),
+            Some(false) => Ok(None),
+            // To look for those of the computer can take long, and most buckets that need no
+            // keys that are set up need none at all.
+            allowed => first_keys(&place, allowed == Some(true), false),
+        };
+        let (keys, trouble) = match found {
+            Ok(keys) => (keys, None),
+            Err(trouble) => (None, Some(trouble)),
+        };
+        Self {
+            setup,
+            region: known.region,
+            keys,
+            trouble,
+            refusals: Vec::new(),
+            moves: 0,
+            refreshed: false,
+            is_signed,
+            place,
+        }
     }
 
     fn region(&self) -> String {
@@ -488,8 +542,24 @@ impl Visit {
             _ => false,
         };
         if !is_refused {
-            self.remember(|known| known.allowed = Some(with_signature));
+            if matches!(status.as_u16(), 404 | 412 | 416) {
+                self.remember(|known| known.allowed = Some(with_signature));
+            }
             return Ok(Some(answer));
+        }
+        if with_signature
+            && !self.refreshed
+            && !self.is_signed
+            && matches!(status.as_u16(), 401 | 403)
+        {
+            self.refreshed = true;
+            let previous = self.keys.as_ref().map(Arc::as_ptr);
+            if let Ok(Some(fresh)) = first_keys(&self.place, true, true)
+                && Some(Arc::as_ptr(&fresh)) != previous
+            {
+                self.keys = Some(fresh);
+                return Ok(None);
+            }
         }
         self.remember(|known| known.refused[usize::from(with_signature)] = Some(Instant::now()));
         self.refusals.push(Refusal {
@@ -514,18 +584,20 @@ impl Visit {
     /// Whether to ask once more: with a signature if there was none, and the other way round.
     fn has_other_way(&mut self, had_signature: bool) -> bool {
         let place = &self.place;
-        let (is_open, keys, trouble) = with_state(place.cloud, |state| {
-            if state.bucket(place).is_closed(!had_signature) {
-                return (false, None, None);
-            }
-            if had_signature {
-                return (true, None, None);
-            }
-            match state.first_keys(place, true) {
-                Ok(keys) => (keys.is_some(), keys, None),
-                Err(trouble) => (false, None, Some(trouble)),
-            }
+        let closed = with_state(place.cloud, |state| {
+            state.bucket(place).is_closed(!had_signature)
         });
+        if closed {
+            return false;
+        }
+        if had_signature {
+            self.keys = None;
+            return true;
+        }
+        let (is_open, keys, trouble) = match first_keys(place, true, false) {
+            Ok(keys) => (keys.is_some(), keys, None),
+            Err(trouble) => (false, None, Some(trouble)),
+        };
         self.keys = keys;
         self.trouble = self.trouble.take().or(trouble);
         is_open

@@ -48,12 +48,12 @@ python benchmarks/many-zones/compare.py work --sets large --statistics median
 
 ## What makes a query fast
 
-- **Ask for all zones in one call.** A block of pixels is read and decompressed once then, however many zones touch it. In a loop, each zone reads its blocks again.
+- **Ask for all zones in one call.** Zones that touch the same block can share the work of reading and decompressing it. In a loop, each zone can pay that cost again.
 - **Use files in blocks.** Most tools write them if you ask for tiles, such as `gdal_translate -of COG`, with 256 or 512 pixels on each side. A file in strips, each as wide as the raster, has to be decompressed from edge to edge for one small zone.
-- **Ask for all statistics at once.** The pixels are read once for all of them. For the zones of the second table, `mean`, `min`, `max`, `std`, `median` and `p90` together take 0.50 s, and the mean alone 0.26 s.
+- **Ask for all statistics at once.** The mean and extremes share a pass. Exact [quantiles](NUMERICS.md#quantiles) can need further passes over some blocks. For the zones of the second table, `mean`, `min`, `max`, `std`, `median` and `p90` together take 0.50 s, and the mean alone 0.26 s.
 - **Keep a raster open for many queries.** `Skarve().infuse(raster)` keeps what it knows about the file, and its latest blocks. See [Several queries on one raster](zonal-stats.md#several-queries-on-one-raster).
 - **Let it use all cores.** This is the default. `threads=` in a call or `SKARVE_THREADS` sets another number, and the results are the same.
-- **For single large zones on a very large raster**, again and again, compile it into an [SKV file](skv.md). `carve` then needs only its summaries of blocks for the inside of a zone, also for medians.
+- **For repeated queries on large zones**, compile the raster into an [SKV file](skv.md). For sums and means, `carve` can use summaries of blocks entirely inside the zone. For a median, it skips interior blocks when their minimum, maximum and count are enough to settle their contribution. This saves more reads on smooth terrain than on random noise.
 - **For files on a server**, see [Rasters on a server](sources-and-caching.md#rasters-on-a-server).
 
 ## Earlier reports

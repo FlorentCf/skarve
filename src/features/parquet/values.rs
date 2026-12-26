@@ -1,6 +1,6 @@
 //! The values in the pages of a column, and how they are written as JSON.
 use super::{
-    super::{copy_json, unsupported, write_hex, write_json},
+    super::{Growth, copy_json, unsupported, write_hex, write_json},
     footer::{Leaf, Meaning, Physical, Unit},
     thrift::Rest,
 };
@@ -15,12 +15,14 @@ pub(super) const PLAIN: i64 = 0;
 /// The number with `width` bits, up to 64, that begins with the bit `at`. What is behind the end
 /// counts as 0.
 #[inline(always)]
-fn bits(bytes: &[u8], at: usize, width: usize) -> u64 {
-    let (from, mut window) = (at / 8, [0; 16]);
-    if let Some(all) = bytes.get(from..from + 16) {
-        window.copy_from_slice(all);
-    } else if let Some(rest) = bytes.get(from..) {
-        window[..rest.len()].copy_from_slice(rest);
+fn bits(bytes: &[u8], at: u64, width: usize) -> u64 {
+    let mut window = [0; 16];
+    if let Ok(from) = usize::try_from(at / 8) {
+        if let Some(all) = bytes.get(from..from + 16) {
+            window.copy_from_slice(all);
+        } else if let Some(rest) = bytes.get(from..) {
+            window[..rest.len()].copy_from_slice(rest);
+        }
     }
     let number = u128::from_le_bytes(window) >> (at % 8);
     number as u64 & u64::MAX.checked_shr(64 - width as u32).unwrap_or(0)
@@ -63,7 +65,7 @@ pub(super) fn runs(
             "the file is damaged: something in it ends too early"
         );
         for i in 0..times {
-            add(bits(packed, i * width, width) as u32, 1)?;
+            add(bits(packed, (i as u64) * (width as u64), width) as u32, 1)?;
         }
         left -= times;
     }
@@ -71,8 +73,9 @@ pub(super) fn runs(
 }
 
 /// Read `count` levels, of which none is higher than `most`.
-pub(super) fn levels(bytes: &[u8], most: u8, count: usize) -> Result<Vec<u8>> {
+pub(super) fn levels(bytes: &[u8], most: u8, count: usize, growth: &Growth) -> Result<Vec<u8>> {
     let width = 8 - most.leading_zeros() as usize;
+    growth.add(count as u64)?;
     let mut levels = Vec::with_capacity(count);
     runs(Rest(bytes), width, count, |level, times| {
         ensure!(
@@ -89,13 +92,14 @@ pub(super) fn levels(bytes: &[u8], most: u8, count: usize) -> Result<Vec<u8>> {
 }
 
 /// Take `count` whole numbers that are stored as their differences.
-fn differences(rest: &mut Rest<'_>, count: usize) -> Result<Vec<i64>> {
+fn differences(rest: &mut Rest<'_>, count: usize, growth: &Growth) -> Result<Vec<i64>> {
     let damaged = "the file is damaged: a list of differences is not possible";
     let block = usize::try_from(rest.number()?)?;
     let parts = usize::try_from(rest.number()?)?;
     let total = usize::try_from(rest.number()?)?;
     let first = rest.signed()?;
     ensure!(total == count, damaged);
+    growth.add((count as u64).saturating_mul(size_of::<i64>() as u64))?;
     let mut values = Vec::with_capacity(count);
     if count == 0 {
         return Ok(values);
@@ -118,7 +122,7 @@ fn differences(rest: &mut Rest<'_>, count: usize) -> Result<Vec<i64>> {
             ensure!(width <= 64, damaged);
             let packed = rest.take((size / 8).checked_mul(width).context(damaged)?)?;
             for i in 0..size.min(left) {
-                let more = bits(packed, i * width, width) as i64;
+                let more = bits(packed, (i as u64) * (width as u64), width) as i64;
                 value = value.wrapping_add(smallest).wrapping_add(more);
                 values.push(value);
             }
@@ -136,17 +140,49 @@ pub(super) enum Values<'a> {
     /// Their lengths, and all of them.
     Listed(IntoIter<i64>, Rest<'a>),
     /// Each begins with some bytes of the one before. This is how many, and how many follow.
-    Alike(IntoIter<i64>, IntoIter<i64>, Rest<'a>, Vec<u8>),
+    Alike(
+        IntoIter<i64>,
+        IntoIter<i64>,
+        Rest<'a>,
+        Vec<u8>,
+        Option<usize>,
+    ),
 }
 
 impl<'a> Values<'a> {
     /// For `count` values.
-    pub fn new(encoding: i64, physical: Physical, bytes: &'a [u8], count: usize) -> Result<Self> {
+    pub fn new(
+        encoding: i64,
+        physical: Physical,
+        bytes: &'a [u8],
+        count: usize,
+        growth: &Growth,
+    ) -> Result<Self> {
         let mut rest = Rest(bytes);
         let whole = |size: usize| {
             let whole = size.checked_mul(count).and_then(|whole| bytes.get(..whole));
             whole.context("the file is damaged: a column has too few values")
         };
+        let is_supported = matches!(
+            (encoding, physical),
+            (
+                PLAIN,
+                Physical::Bytes | Physical::Number(_) | Physical::Fixed(_) | Physical::Flag
+            ) | (3, Physical::Flag)
+                | (5, Physical::Number(_))
+                | (6, Physical::Bytes)
+                | (7, Physical::Bytes | Physical::Fixed(_))
+                | (9, Physical::Number(1..) | Physical::Fixed(1..))
+        );
+        if !is_supported {
+            bail!(unsupported(format!(
+                "a column is stored in the way {encoding}, which is not known here"
+            )));
+        }
+        // Valid all-null pages may have no value bytes at all.
+        if count == 0 && bytes.is_empty() {
+            return Ok(Self::Same(0, Cow::Borrowed(&[]), 0));
+        }
         Ok(match (encoding, physical) {
             (PLAIN, Physical::Bytes) => Self::Long(rest),
             (PLAIN, Physical::Number(size) | Physical::Fixed(size)) => {
@@ -157,10 +193,12 @@ impl<'a> Values<'a> {
                     count.div_ceil(8) <= bytes.len(),
                     "the file is damaged: a column has too few values"
                 );
+                growth.add(count as u64)?;
                 let flag = |i: usize| bytes[i / 8] >> (i % 8) & 1;
                 Self::Same(1, (0..count).map(flag).collect(), 0)
             }
             (3, Physical::Flag) => {
+                growth.add(count as u64)?;
                 let mut flags = Vec::with_capacity(count);
                 runs(Rest(rest.take_long()?), 1, count, |flag, times| {
                     flags.resize(flags.len() + times, flag as u8);
@@ -169,30 +207,39 @@ impl<'a> Values<'a> {
                 Self::Same(1, flags.into(), 0)
             }
             (5, Physical::Number(size)) => {
-                let mut bytes = Vec::with_capacity(count * size);
-                for value in differences(&mut rest, count)? {
+                let total = (count as u64).saturating_mul(size as u64);
+                growth.add(total)?;
+                let mut bytes = Vec::with_capacity(
+                    count
+                        .checked_mul(size)
+                        .context("the file is damaged: a column has too many values")?,
+                );
+                for value in differences(&mut rest, count, growth)? {
                     bytes.extend(&value.to_le_bytes()[..size]);
                 }
                 Self::Same(size, bytes.into(), 0)
             }
             (6, Physical::Bytes) => {
-                let lengths = differences(&mut rest, count)?;
+                let lengths = differences(&mut rest, count, growth)?;
                 Self::Listed(lengths.into_iter(), rest)
             }
             (7, Physical::Bytes | Physical::Fixed(_)) => {
-                let shared = differences(&mut rest, count)?.into_iter();
-                let lengths = differences(&mut rest, count)?.into_iter();
-                Self::Alike(shared, lengths, rest, Vec::new())
+                let fixed = match physical {
+                    Physical::Fixed(size) => Some(size),
+                    _ => None,
+                };
+                let shared = differences(&mut rest, count, growth)?.into_iter();
+                let lengths = differences(&mut rest, count, growth)?.into_iter();
+                Self::Alike(shared, lengths, rest, Vec::new(), fixed)
             }
             (9, Physical::Number(size) | Physical::Fixed(size)) if size > 0 => {
                 let sorted = whole(size)?;
+                growth.add(sorted.len() as u64)?;
                 let mut joined = vec![0; sorted.len()];
                 join_bytes(size, sorted, &mut joined);
                 Self::Same(size, joined.into(), 0)
             }
-            (other, _) => bail!(unsupported(format!(
-                "a column is stored in the way {other}, which is not known here"
-            ))),
+            _ => unreachable!("checked above"),
         })
     }
 
@@ -211,7 +258,7 @@ impl<'a> Values<'a> {
                 Ok(value)
             }
             Self::Listed(lengths, rest) => rest.take(length(lengths)?),
-            Self::Alike(shared, lengths, rest, value) => {
+            Self::Alike(shared, lengths, rest, value, fixed) => {
                 let shared = length(shared)?;
                 ensure!(
                     shared <= value.len(),
@@ -219,6 +266,12 @@ impl<'a> Values<'a> {
                 );
                 value.truncate(shared);
                 value.extend(rest.take(length(lengths)?)?);
+                if let Some(size) = *fixed {
+                    ensure!(
+                        value.len() == size,
+                        "the file is damaged: a value has the wrong length"
+                    );
+                }
                 Ok(value)
             }
         }

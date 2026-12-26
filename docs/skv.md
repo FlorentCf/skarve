@@ -98,9 +98,16 @@ readers reject the grouped format's required feature flag.
 Summaries are enabled by default. `--no-summaries` or `summaries=False`/`false`
 builds the raw control. To query an existing summarized file through the raw path,
 register `{"location":"example-data/snapshot.skv","use_summaries":false}`.
-Eligible native queries can avoid fully covered interior payloads; numerical
-policies requiring raw access retain it. An unrepresentable aggregate disables
-summaries for that object with an explicit reason, while preserving raw samples.
+For sums and means, `carve` can use a summary wherever the zone covers an
+entire block. This includes a block along the outline if every pixel has
+coverage 1. A fractional pixel or a hole still requires the raw values.
+For a median or quantile, Skarve can also use the range and count to skip
+values that cannot change the answer. It reads the remaining blocks again
+as needed. Local workers can collect the final candidates in parallel when
+their buffers fit. HTTP reads keep their original order.
+
+An unrepresentable aggregate disables summaries for that object with an
+explicit reason, while preserving raw samples.
 
 The optional exactextract build can query the same SKV through
 `backend="exactextract"` and `numerical_policy="exactextract_fractional_v030"`.
@@ -147,9 +154,15 @@ This is a local HTTP check, not an R2/WAN result. No upload is implied. Remote
 failures invalidate that reader: close it and register the current object again.
 Never accept a partial scientific result after a failed operation.
 
-Compiler `working_bytes` is16..256MiB (default64MiB, actual minimum bound32MiB).
-Some source layouts require an explicit128MiB allowance. Reader, query, HTTP
-request/byte/cache and batch output limits remain separate and enforced. An SKV
+An SKV reader allows 65,536 logical reads per query, except for full scans
+such as `zonal_stats`. The summary path in `carve` has a separate limit of
+16,384 raw windows. This counts repeated reads across quantile passes and
+band groups. Neither count is a count of physical HTTP requests.
+
+Compiler `working_bytes` ranges from 16 to 256 MiB (default 64 MiB, minimum
+working allocation 32 MiB). Some source layouts require an explicit 128 MiB
+allowance. Reader, query, HTTP request, byte, cache and batch output limits
+remain separate. An SKV
 v0 object is limited to 128 GiB and 64 stored bands. Independent payloads
 allow at most 131,072 typed leaf records; ordered grouped payloads allow at most
 16,777,216. Metadata

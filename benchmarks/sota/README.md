@@ -10,10 +10,14 @@ All primary results are produced automatically on **free, standard public-reposi
 
 Trigger `.github/workflows/benchmark-sota.yml` via `workflow_dispatch` with:
 
-- `intensity`: `quick` (~8–10 min, 3 repetitions) or `standard` (~20–30 min, 5–7 repetitions)
-- `datasets`: `all` (default) or a comma-separated subset (`worldcover_10m_cog,copernicus_dem_30m_utm,worldpop_bel_100m,worldpop_bel_20band`)
+- `intensity` selects `quick` (2 repetitions) or `standard` (3, 5 or 7 depending on the workload).
+- `filter` selects workload IDs containing the given text, such as `catH_adv_median_quantile`. Leave it blank for the whole suite. It only filters the timing runs.
 
-Every run uploads compact machine-readable artifacts (`host_info.json`, `dataset_manifest.json`, `skv_preparation.json`, `correctness.json`, `raw_results.jsonl`, `summary.json`, `summary.csv`, `REPORT.md`, `dashboard.html`).
+The correctness checks run first. They compare every zone, band and statistic, including Skarve's quartiles against a sorted reference with exact sums of the coverage fractions. Any Skarve failure stops the run before timing. Each Class 1 engine needs a recorded pass on the applicable real checks. HTTP configurations use their local reader's results. Multi-core configurations have their own real checks. Discrete engines can differ numerically, but malformed rows and nonfinite values fail the check.
+
+The report keeps raw timings and errors for incomplete runs. Comparisons require every scheduled repetition to finish successfully and at least two matching pairs. Two to five pairs give a descriptive median and an inconclusive verdict. Even the full range of five independent observations covers the population median of a continuous distribution only 93.75% of the time. The report therefore reserves 95% bootstrap intervals and win or loss verdicts for six or more pairs. A quick run checks the pipeline. Only the seven-repetition workloads of a standard run can produce a verdict.
+
+Completed runs upload `host_info.json`, `dataset_manifest.json`, `skv_preparation.json`, `correctness.json`, `raw_results.jsonl`, `summary.json`, `summary.csv`, `REPORT.md` and `dashboard.html`.
 
 ### Locally
 
@@ -56,6 +60,13 @@ python3 benchmarks/sota/run_sota.py \
 # 5. Compute bootstrap statistics, scientific report, and interactive HTML dashboard
 python3 benchmarks/sota/analyze_and_report.py --out "$OUT"
 ```
+
+To include a previous run in the report, add `--baseline-summary path/to/summary.json` to
+the last command. The reader validates the summary before writing new output. It rechecks
+both readers against the saved accuracy results and uses only the paired ratios from that
+run. The table names each competitor, flags differences in software versions and workload
+settings, and distinguishes other measured configurations from failures. Use a fresh
+output directory for each run to preserve the evidence.
 
 ## Layout
 

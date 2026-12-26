@@ -628,6 +628,134 @@ fn rows(table: &Table) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn a_fallback_window_must_belong_to_the_requested_source() {
+    let cancel = AtomicBool::new(false);
+    let mut source = numbered(4, 4, "LOCAL");
+    source.tile = None;
+    // The test reader returns a window labelled "test", even when the
+    // registered metadata say the request is for another source.
+    source.metadata.source_id = "different".into();
+    let zones = vec![square(0., 0., 4.)];
+    let error = run(&query(&source, &zones, &cancel))
+        .err()
+        .expect("wrong window");
+    assert!(error.to_string().contains("window identity"), "{error:#}");
+}
+
+#[test]
+fn quantile_passes_also_reject_a_fallback_window_from_another_source() {
+    use crate::{
+        coverage::Span,
+        quantile_select::{self, Selection, Share},
+        source::NativeTileTask,
+    };
+    let mut source = numbered(4, 4, "LOCAL");
+    source.tile = None;
+    source.metadata.source_id = "different".into();
+    let task = NativeTileTask {
+        tile_y: 0,
+        tile_x: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        spans: vec![Span {
+            row: 0,
+            start: 0,
+            end: 4,
+        }],
+        cells: vec![],
+    };
+    let selection = Selection::survey(&[0.5], 1, Share::new(&source, 1, 1));
+    let error = quantile_select::run(
+        &crate::source::Scan::bounded(&source),
+        &[task],
+        &[0],
+        &mut [selection],
+        1 << 20,
+        &AtomicBool::new(false),
+    )
+    .err()
+    .expect("wrong window");
+    assert!(error.to_string().contains("window identity"), "{error:#}");
+}
+
+#[test]
+fn repeated_quantile_reads_share_one_budget_across_workers() {
+    use crate::{
+        coverage::Span,
+        quantile_select::{self, ReadBudget, Selection, Share},
+        source::NativeTileTask,
+    };
+    let tasks: Vec<_> = (0..4)
+        .map(|x| NativeTileTask {
+            tile_y: 0,
+            tile_x: x,
+            x: x * 4,
+            y: 0,
+            width: 4,
+            height: 4,
+            spans: (0..4)
+                .map(|row| Span {
+                    row,
+                    start: 0,
+                    end: 4,
+                })
+                .collect(),
+            cells: vec![],
+        })
+        .collect();
+    let cancel = AtomicBool::new(false);
+    for native in [true, false] {
+        let run = |threads, windows, bytes| {
+            let mut source = numbered(16, 4, "LOCAL");
+            if !native {
+                source.tile = None;
+            }
+            let share = Share::new(&source, 1, 1);
+            let mut selection = Selection::survey(&[0.5], tasks.len(), share);
+            let reads = quantile_select::run_bounded(
+                &crate::source::Scan::bounded(&source),
+                &tasks,
+                &[0],
+                std::slice::from_mut(&mut selection),
+                ReadBudget {
+                    shared: Some(&source),
+                    threads,
+                    windows,
+                    bytes,
+                },
+                &cancel,
+            );
+            let actual = source.reads.load(Ordering::Relaxed);
+            match reads {
+                Ok(reads) => {
+                    assert!(windows > tasks.len());
+                    assert_eq!(reads.tiles, actual);
+                    assert_eq!(reads.pixels, actual as u64 * 16);
+                }
+                Err(error) => {
+                    assert_eq!(windows, tasks.len());
+                    assert_eq!(actual, windows);
+                    assert!(
+                        error.to_string().contains("summary read budget"),
+                        "{error:#}"
+                    );
+                }
+            }
+            actual
+        };
+        // The survey fits, but none of the next pass can start.
+        assert_eq!(run(4, tasks.len(), 1 << 20), tasks.len());
+        let serial = run(1, 8, 1 << 20);
+        assert!(serial > tasks.len());
+        assert_eq!(run(4, serial, 1 << 20), serial);
+        // Only one window fits in this buffer.
+        assert_eq!(run(4, serial, 40 << 10), serial);
+    }
+}
+
+#[test]
 fn a_query_can_name_more_missing_values() {
     let cancel = AtomicBool::new(false);
     // The upper row of the first four columns: pixels 0 to 3.

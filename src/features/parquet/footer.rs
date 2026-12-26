@@ -173,7 +173,9 @@ impl Footer {
                 Ok(())
             }
             4 => value.items(|value| {
-                footer.groups.push(Group::read(value)?);
+                let group = Group::read(value, growth)?;
+                growth.add(size_of::<Group>() as u64)?;
+                footer.groups.push(group);
                 Ok(())
             }),
             5 => value.items(|value| {
@@ -186,6 +188,7 @@ impl Footer {
                     }
                     Ok(())
                 })?;
+                growth.add((size_of::<(String, String)>() + key.len() + note.len()) as u64)?;
                 footer.notes.insert(key, note);
                 Ok(())
             }),
@@ -225,10 +228,11 @@ impl Footer {
 }
 
 impl Group {
-    fn read(value: Value<'_, '_>) -> Result<Self> {
+    fn read(value: Value<'_, '_>, growth: &Growth) -> Result<Self> {
         let mut group = Self::default();
         value.members(|number, value| match number {
             1 => value.items(|value| {
+                growth.add(size_of::<Chunk>() as u64)?;
                 group.chunks.push(Chunk::read(value)?);
                 Ok(())
             }),
@@ -249,7 +253,12 @@ impl Chunk {
         let mut is_known = false;
         value.members(|number, value| {
             match number {
-                1 => return Err(unsupported("its columns are in other files")),
+                1 => {
+                    let path = value.text()?;
+                    if !path.is_empty() {
+                        return Err(unsupported("its columns are in other files"));
+                    }
+                }
                 3 => {
                     is_known = true;
                     return value.members(|number, value| {

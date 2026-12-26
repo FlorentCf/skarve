@@ -60,11 +60,28 @@ def test_the_command_measures_zones(folder):
 
 
 def test_the_exit_code_says_whether_it_worked(folder):
+    import re
     version, complaints, code = run(folder, "--version")
-    assert version.split()[:2] == ["skarve", skarve.__version__] and (complaints, code) == ("", 0)
+    cli_ver = re.sub(
+        r"-(alpha|beta|rc)\.(\d+)$",
+        lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2],
+        version.split()[1],
+    )
+    assert [version.split()[0], cli_ver] == ["skarve", skarve.__version__] and (complaints, code) == ("", 0)
     assert run(folder, "nothing") == ("", "Error: unknown command nothing; run skarve --help\n", 1)
     found, complaints, code = run(folder, "zonal-stats", "missing.gpkg", "raster.tif")
     assert found == "" and "missing.gpkg" in complaints and "Traceback" not in complaints and code == 1
+
+
+def test_re_main_rejects_null_arguments():
+    import ctypes
+    from skarve.engine import load_library
+
+    fn = load_library().re_main
+    fn.argtypes, fn.restype = [ctypes.c_size_t, ctypes.POINTER(ctypes.c_char_p)], ctypes.c_int
+    assert fn(1, None) == 1
+    null_item = (ctypes.c_char_p * 1)(None)
+    assert fn(1, null_item) == 1
 
 
 def test_a_reader_may_stop_early(folder):
@@ -96,3 +113,27 @@ def test_the_package_loads_only_what_it_needs():
     ).stdout.split()
     assert "skarve" in loaded
     assert not {"asyncio", "numpy", "pandas", "pyarrow", "geopandas", "pyproj", "ssl"} & set(loaded)
+
+
+def test_first_query_without_optional_packages(folder, monkeypatch):
+    for package in ("pandas", "geopandas", "numpy", "pyarrow", "shapely", "rasterio"):
+        monkeypatch.setitem(sys.modules, package, None)
+
+    def query(**options):
+        return skarve.zonal_stats(folder / "zones é.geojson", folder / "raster.tif", STATS.split(","),
+                                  include="name", crs="EPSG:32631", **options)
+
+    with pytest.raises(ImportError, match='pip install pandas.*output="records"'):
+        query()
+    for i, (row, zone) in enumerate(zip(query(output="records"), ZONES, strict=True)):
+        assert row.pop("name") == f"é {i}"
+        assert row == pytest.approx(expected(*zone), rel=1e-9)
+
+
+def test_missing_dependency_of_an_installed_package(tmp_path, monkeypatch):
+    (tmp_path / "pandas.py").write_text("import missing_pandas_dependency\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "pandas", raising=False)
+    with pytest.raises(ModuleNotFoundError) as failure:
+        skarve.zonal_stats("zones.geojson", "raster.tif")
+    assert failure.value.name == "missing_pandas_dependency"

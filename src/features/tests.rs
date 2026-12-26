@@ -288,6 +288,89 @@ fn zones_keep_their_places_in_large_files() {
 }
 
 #[test]
+fn escaped_geometry_crs_overrides_the_collection() {
+    let text = r#"{"type":"FeatureCollection","crs":"EPSG:4326","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","c\u0072s":"EPSG:32631","coordinates":[]}}
+    ]}"#;
+    assert_eq!(
+        features_of(text).unwrap().crs.as_deref(),
+        Some("EPSG:32631")
+    );
+    // Duplicate `"crs"` keys (including escaped) fail closed instead of silently dropping CRS.
+    let dup = r#"{"type":"FeatureCollection","crs":"EPSG:4326","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","crs":"EPSG:32631","c\u0072s":"EPSG:32632","coordinates":[]}}
+    ]}"#;
+    assert!(features_of(dup).is_err());
+}
+
+#[test]
+fn geojson_properties_can_start_and_change_order_in_later_pieces() {
+    let mut lines = vec![r#"{"type":"Feature","geometry":null}"#; 9 * PIECE + 1];
+    lines[PIECE - 1] = r#"{"type":"Feature","properties":{"a":1.50,"b":null}}"#;
+    lines[PIECE] = r#"{"type":"Feature","properties":{"b":[1, 2],"\u0061":3,"late":4}}"#;
+    lines[9 * PIECE] = r#"{"type":"Feature","properties":{"late":5,"a":6,"a":7}}"#;
+    let list = format!("[{}]", lines.join(","));
+    let collection = format!(r#"{{"type":"FeatureCollection","features":{list}}}"#);
+    for text in [lines.join("\r\n"), collection, list] {
+        let found = read_geojson(&text, &Include::Everything, Form::Short).unwrap();
+        let names = found.columns.iter().map(|(name, _)| name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["a", "b", "late"]);
+        for (i, (_, column)) in found.columns.iter().enumerate() {
+            let mut expected = vec![None; lines.len()];
+            expected[PIECE - 1] = [Some("1.50"), None, None][i];
+            expected[PIECE] = [Some("3"), Some("[1, 2]"), Some("4")][i];
+            expected[9 * PIECE] = [Some("7"), None, Some("5")][i];
+            assert_eq!(column.iter().collect::<Vec<_>>(), expected);
+        }
+    }
+}
+
+#[test]
+fn geojson_array_boundaries_must_separate_whole_objects() {
+    let zone = r#"{"type":"Feature","geometry":null,"properties":{"value":true}}"#;
+    let count = 5 * PIECE;
+    let prefix = format!("{zone},\r\n ").repeat(count);
+    let read = |tail: &str| {
+        let text =
+            format!(r#"{{ "type" : "FeatureCollection", "features" : [ {prefix}{tail} ] }}"#);
+        read_geojson(&text, &Include::Everything, Form::Short)
+    };
+    for value in [r#""a }, { b""#, r#"[{"first":1},{"last":2}]"#, "123.00"] {
+        let last = zone.replace("true", value);
+        let found = read(&last).unwrap();
+        assert_eq!(found.outlines.len(), count + 1);
+        assert_eq!(found.columns[0].1.get(count), Some(value));
+    }
+    // Neither a missing object nor non-JSON whitespace is a separator.
+    for bad in ["", ",,", ",\u{a0}", "\u{1e},"] {
+        assert!(read(&format!("{zone}{bad}{zone}")).is_err());
+    }
+    assert!(read("").is_err());
+}
+
+#[test]
+fn geojson_lines_still_accept_collections_and_report_invalid_records() {
+    let prefix = "{\"type\":\"Feature\",\"geometry\":null,\"properties\":{\"note\":\"a string with } and {\"}}\n".repeat(4 * PIECE);
+    let read = |last: &str| {
+        read_geojson(
+            &format!("{prefix}{last}"),
+            &Include::Everything,
+            Form::Short,
+        )
+    };
+    let collection = r#"{"type":"FeatureCollection","features":[null,null]}"#;
+    assert_eq!(read(collection).unwrap().outlines.len(), 4 * PIECE + 2);
+    let feature = r#"{"type":"Feature","properties":{"note":NaN}}"#;
+    assert_eq!(read(feature).unwrap().columns[0].1.get(4 * PIECE), None);
+    assert!(read(r#"{"type":"Feature","properties":{"note":}}"#).is_err());
+    assert!(
+        read(r#"{"type":"Topology"}"#)
+            .unwrap_err()
+            .is::<Unsupported>()
+    );
+}
+
+#[test]
 fn properties_stay_as_they_are() {
     let text = r#"[
         {"type": "Feature", "geometry": null, "properties": {"b": 1.50, "a": "x\ty\"é"}},
@@ -603,6 +686,215 @@ fn bindings_ask_for_zones_in_json() {
     }
     let error = request::run(r#"{"path": "-"}"#, &CANCEL).err().unwrap();
     assert!(error.to_string().contains("only for the command line"));
+}
+
+#[test]
+fn parallel_geojson_matches_single_thread_across_chunks_and_formats() {
+    let read_t = |text: &str, include: &Include, form: Form, threads: usize| {
+        let wanted = Wanted {
+            path: "test",
+            layer: None,
+            include,
+            values: true,
+            form,
+        };
+        geojson::read(text, &wanted, threads, &CANCEL).unwrap()
+    };
+
+    // Build > 350 KiB of features so parallel chunking triggers for both arrays and NDJSON,
+    // including:
+    // - late-appearing properties (`mid` at zone 400, `late` at zone 900)
+    // - adversarial string filled with fake `},{"type":"Feature",...}` across split boundaries
+    // - escaped quotes, backslashes, UTF-16 surrogate pairs, multibyte UTF-8
+    // - reordered keys (`properties` before `type`, `coordinates` before `type`)
+    // - edge-case IEEE-754 floats (negative zero, 15/16-digit mantissas, tiny fractions, exponents)
+    let fake_chunk =
+        r#"},{"type":"Feature","geometry":null,"properties":{"fake":1}},{"type":"Feature"#;
+    let adversarial_blob = fake_chunk.repeat(1200);
+    let mut items: Vec<String> = Vec::with_capacity(1200);
+    for i in 0..1200_usize {
+        let x = match i % 8 {
+            0 => "-0.0".to_owned(),
+            1 => "0.000000123456789012345".to_owned(),
+            2 => "1234567890123456.5".to_owned(),
+            3 => "1e-18".to_owned(),
+            4 => "999999999999999".to_owned(),
+            _ => format!("{:.6}", (i as f64) * 0.012345 - 10.5),
+        };
+        let geom = if i % 17 == 0 {
+            "null".to_owned()
+        } else if i % 11 == 0 {
+            // Reordered `"coordinates"` before `"type"` with 3D Z height.
+            format!(
+                r#"{{"coordinates":[[[{x},0,10.5],[1,0,10.5],[1,1,10.5],[{x},0,10.5]]] ,"type":"Polygon"}}"#
+            )
+        } else {
+            format!(r#"{{"type":"Polygon","coordinates":[[[{x},0],[1,0],[1,1],[{x},0]]]}}"#)
+        };
+        let mut props = format!(
+            r##""id":{i},"label":"Zone \"#{i}\" \\ \u00e9 \uD83D\uDE00 — ok","nested":{{"a":[{i},true,null]}}"##
+        );
+        if i == 350 {
+            props.push_str(&format!(r#","trap":{}"#, json!(adversarial_blob)));
+        }
+        if i >= 400 && i % 3 == 0 {
+            props.push_str(&format!(r#","mid":"m{i}""#));
+        }
+        if i >= 900 && i % 5 == 0 {
+            props.push_str(&format!(r#","late":{i}"#));
+        }
+        let item = if i % 13 == 0 {
+            // Reordered `"properties"` before `"type"`.
+            format!(r#"{{"properties":{{{props}}},"type":"Feature","geometry":{geom}}}"#)
+        } else {
+            format!(r#"{{"type":"Feature","geometry":{geom},"properties":{{{props}}}}}"#)
+        };
+        items.push(item);
+    }
+
+    // Trailing `"crs"` AFTER `"features"` on a > 350 KiB FeatureCollection.
+    let fc = format!(
+        r#"{{"type":"FeatureCollection","features":[{}],"crs":{{"type":"name","properties":{{"name":"EPSG:32631"}}}}}}"#,
+        items.join(",")
+    );
+    let array = format!("[{}]", items.join(","));
+    let ndjson = format!("{}\n", items.join("\n"));
+    // GeoJSONSeq with pretty-printed multi-line features (contains internal `\n{` false-split traps).
+    let seq: String = items
+        .iter()
+        .enumerate()
+        .map(|(i, raw)| {
+            if i % 20 == 0 {
+                let val: Value = serde_json::from_str(raw).unwrap();
+                format!("\u{1e}{val:#}\n")
+            } else {
+                format!("\u{1e}{raw}\n")
+            }
+        })
+        .collect();
+
+    let assert_same = |a: &Features, b: &Features, label: &str| {
+        assert_eq!(a.crs, b.crs, "{label}: crs");
+        assert_eq!(a.implied_crs, b.implied_crs, "{label}: implied_crs");
+        assert_eq!(a.warnings, b.warnings, "{label}: warnings");
+        assert_eq!(a.outlines.len(), b.outlines.len(), "{label}: rows");
+        assert_eq!(a.columns.len(), b.columns.len(), "{label}: col count");
+        for (ca, cb) in a.columns.iter().zip(&b.columns) {
+            assert_eq!(ca.0, cb.0, "{label}: col name order");
+            assert_eq!(
+                ca.1.iter().collect::<Vec<_>>(),
+                cb.1.iter().collect::<Vec<_>>(),
+                "{label}: col {}",
+                ca.0
+            );
+        }
+        for i in 0..a.outlines.len() {
+            assert_eq!(
+                a.outlines.0.get(i),
+                b.outlines.0.get(i),
+                "{label}: outline {i}"
+            );
+        }
+    };
+
+    for (name, text, expected_crs) in [
+        ("fc_trailing_crs", fc.as_str(), Some("EPSG:32631")),
+        ("array", array.as_str(), None),
+        ("ndjson", ndjson.as_str(), None),
+        ("geojsonseq_multiline", seq.as_str(), None),
+    ] {
+        for include in [
+            Include::Everything,
+            Include::These(vec!["late".into(), "id".into(), "trap".into()]),
+            Include::Nothing,
+        ] {
+            for form in [Form::Short, Form::Wkb, Form::GeoJson] {
+                let single = read_t(text, &include, form, 1);
+                assert_eq!(single.crs.as_deref(), expected_crs, "{name}");
+                assert_eq!(single.outlines.len(), 1200, "{name}");
+                if matches!(include, Include::Everything) {
+                    let names: Vec<&str> = single.columns.iter().map(|(n, _)| n.as_str()).collect();
+                    assert_eq!(
+                        names,
+                        ["id", "label", "nested", "trap", "mid", "late"],
+                        "{name}"
+                    );
+                }
+                for threads in [2, 4] {
+                    let par = read_t(text, &include, form, threads);
+                    assert_same(
+                        &single,
+                        &par,
+                        &format!("{name} {include:?} {form:?} t={threads}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_geojson_rejects_malformed_json_and_handles_large_nan() {
+    let read_par = |text: &str, include: &Include| {
+        let wanted = Wanted {
+            path: "test",
+            layer: None,
+            include,
+            values: true,
+            form: Form::Short,
+        };
+        geojson::read(text, &wanted, 4, &CANCEL)
+    };
+
+    let feat = r#"{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"v":1,"s":"abcdefghij"}}"#;
+    let many: Vec<&str> = std::iter::repeat_n(feat, 1600).collect(); // > 200 KiB
+    let body = many.join(",");
+
+    let bad_inputs = [
+        format!(r#"{{"type":"FeatureCollection","features":[{body},]}}"#),
+        format!(r#"{{"type":"FeatureCollection","features":[,{body}]}}"#),
+        format!(r#"{{"type":"FeatureCollection","features":[{feat},,{body}]}}"#),
+        format!(r#"{{"type":"FeatureCollection","features":[{body} {feat}]}}"#),
+        format!(r#"{{"type":"FeatureCollection","features":[{body}"#),
+        format!(
+            r#"{{"type":"FeatureCollection","features":[{body},{{"type":"Feature","geometry":null,"properties":{{"s":"bad\xescape"}}}}]}}"#
+        ),
+        format!(
+            r#"{{"type":"FeatureCollection","features":[{body},{{"type":"Feature","geometry":null,"properties":{{"s":"lone\uD800"}}}}]}}"#
+        ),
+        format!(
+            r#"{{"type":"FeatureCollection","features":[{body},{{"type":"Feature","geometry":null,"properties":{{"s":"lone\uDC00"}}}}]}}"#
+        ),
+        format!(
+            r#"{{"type":"FeatureCollection","features":[{body},{{"type":"Feature","geometry":null,"properties":{{"s":"pair\uD800\u0041"}}}}]}}"#
+        ),
+        format!(
+            "{{\"type\":\"FeatureCollection\",\"features\":[{body},{{\"type\":\"Feature\",\"geometry\":null,\"properties\":{{\"s\":\"ctrl\x07char\"}}}}]}}"
+        ),
+        format!(r#"{{"features":123,"type":"FeatureCollection"}}"#),
+    ];
+    for (idx, bad) in bad_inputs.iter().enumerate() {
+        assert!(
+            read_par(bad, &Include::Everything).is_err(),
+            "malformed case {idx} unexpectedly succeeded"
+        );
+    }
+
+    // Large parallel FeatureCollection & NDJSON with NaN / -Infinity in a late chunk.
+    let nan_feat =
+        r#"{"type":"Feature","geometry":null,"properties":{"v":NaN,"s":"ok","z":-Infinity}}"#;
+    let fc_nan = format!(r#"{{"type":"FeatureCollection","features":[{body},{nan_feat}]}}"#);
+    let found = read_par(&fc_nan, &Include::Everything).unwrap();
+    assert_eq!(found.outlines.len(), 1601);
+    assert_eq!(found.columns[0].1.get(1600), None);
+    assert_eq!(found.columns[2].0, "z");
+    assert_eq!(found.columns[2].1.get(1600), None);
+
+    let nd_nan = format!("{}\n{nan_feat}\n", many.join("\n"));
+    let found_nd = read_par(&nd_nan, &Include::Everything).unwrap();
+    assert_eq!(found_nd.outlines.len(), 1601);
+    assert_eq!(found_nd.columns[0].1.get(1600), None);
+    assert_eq!(found_nd.columns[2].1.get(1600), None);
 }
 
 /// Little-endian WKB, or big-endian. `flags` says which numbers a point has besides x and y.

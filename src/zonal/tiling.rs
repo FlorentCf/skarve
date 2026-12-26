@@ -3,7 +3,7 @@
 use super::TILE_BYTES;
 use crate::{
     coverage::{Bounds, Scratch, Zone},
-    source::{RawScalarType, SharedSource, Wanted},
+    source::{RawScalarType, SharedSource, Wanted, read_checked_window},
     typed_reduce::{TypedBandView, raster_views},
 };
 use anyhow::Result;
@@ -189,9 +189,9 @@ impl Tiling {
         {
             return Ok(());
         }
-        let [x, y, width, height] = self.window((tx, ty));
-        let (mut raster, _) = source
-            .read_selected_window_cancellable(x, y, width, height, bands, TILE_BYTES, cancel)?;
+        let window = self.window((tx, ty));
+        let (mut raster, _) =
+            read_checked_window(source, Wanted { window, bands }, TILE_BYTES, cancel)?;
         visit(&raster_views(
             &mut raster,
             source.metadata(),

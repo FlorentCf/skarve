@@ -33,9 +33,10 @@ pub(crate) fn snappy(input: &[u8], out: &mut [u8]) -> Result<usize> {
         Ok(u32::from_le_bytes(number) as usize)
     };
     // First, it says how many bytes there are, with 7 bits in each byte.
-    let (mut from, mut to, mut total) = (0, 0, 0);
+    let (mut from, mut to, mut total) = (0usize, 0usize, 0u32);
     loop {
-        let byte = number(from, 1)?;
+        let byte = number(from, 1)? as u32;
+        ensure!(from < 4 || byte < 16, "Snappy data is damaged");
         total |= (byte & 127) << (7 * from);
         from += 1;
         if byte < 128 {
@@ -43,6 +44,7 @@ pub(crate) fn snappy(input: &[u8], out: &mut [u8]) -> Result<usize> {
         }
         ensure!(from < 5, "Snappy data is damaged");
     }
+    let total = usize::try_from(total).context("Snappy data is damaged")?;
     ensure!(
         total == out.len(),
         "a block has {total} bytes instead of {}",
@@ -58,7 +60,7 @@ pub(crate) fn snappy(input: &[u8], out: &mut [u8]) -> Result<usize> {
                 literals = number(from, bytes)?;
                 from += bytes;
             }
-            literals += 1;
+            literals = literals.checked_add(1).context("Snappy data is damaged")?;
             copy(input, from..from.saturating_add(literals), out, to)?;
             (from, to) = (from + literals, to + literals);
             continue;

@@ -192,6 +192,32 @@ def spec(server, name, **http):
     return {"location": f"{server.url}/{name}", **kind, **options}
 
 
+def test_remote_zarr_validates_the_coordinates_within_the_request_budget(tmp_path):
+    import xarray as xr
+
+    n = 16
+    centers = np.arange(n) + 0.5
+    data = xr.DataArray(np.ones((n, n), dtype="f4"), dims=("y", "x"), name="dem",
+                        coords={"x": centers, "y": n - centers},
+                        attrs={"GeoTransform": f"0 1 0 {n} 0 -1", "crs": CRS})
+    data.to_dataset().to_zarr(tmp_path / "labels.zarr", zarr_format=2, consolidated=True,
+                              encoding={name: {"chunks": (2,)} for name in ("x", "y")})
+    with Server(tmp_path) as server, Skarve() as engine:
+        def raster(budget):
+            return dict(spec(server, "labels.zarr", max_requests=budget, max_concurrency=2), variable="dem")
+
+        with pytest.raises(EngineError, match="request budget"):
+            engine.infuse(raster(10))
+        assert len(server.requests) <= 10
+        server.requests.clear()
+        with engine.infuse(raster(32)):
+            paths = [path for _, path, _ in server.requests]
+            for name in ("x", "y"):
+                for chunk in range(n // 2):
+                    assert paths.count(f"labels.zarr/{name}/{chunk}") == 1
+            assert not any(path.startswith("labels.zarr/dem/") for path in paths)
+
+
 @pytest.mark.parametrize(
     # Pixels that are next to each other in a file are downloaded with one request.
     "name, least",

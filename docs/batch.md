@@ -39,6 +39,28 @@ application budgets for it. Persist a supplied checkpoint only after consuming
 its rows durably. Close Python's iterator with `pages.close()` on early exit;
 Node's `break` performs generator cleanup.
 
+For each native slice, `budget.max_windows` limits the number of window reads
+and `budget.decoded_bytes` limits their total size at eight bytes per pixel
+per band. A shared read counts once for all its zones. Exact medians and
+percentiles can read some windows again as they narrow the range of possible
+values. Each pass counts toward both limits. If the next read would exceed
+either limit, the job stops before that read and returns no rows for the slice.
+
+For large unweighted quantiles, the native selector shares the remaining
+`budget.working_bytes` across zones and bands. A smaller budget can mean
+more passes. For example, when a whole range of values will not fit, Skarve
+counts them in smaller ranges and keeps only those that can affect the result.
+If even the smallest selection will not fit, the job fails before reading the
+slice's pixels. `metrics.peak_tracked_bytes` includes the memory reserved for
+selection. It measures the engine's reservations, which can differ from the
+[memory used by the process](limitations.md).
+
+Weighted quantiles and jobs that apply a mask, an expression or an explicit
+`quantile_max_samples` limit collect their samples in one pass. The job
+reserves space for every pixel the zone touches, up to that limit, even if
+some may turn out to be missing. Exceeding the limit is still an error.
+For these jobs, splitting the zones across batches can help.
+
 Backend selection/policy/envelope fields belong at the top of the job. Optional
 exactextract uses natural upstream feature/raster sequential execution over the
 accepted source interpretation and the same row identity contract. It supports

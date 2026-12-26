@@ -148,6 +148,7 @@ fn read_footer(file: &Partly, end: &[u8], growth: &Growth, cancel: &AtomicBool) 
     }
     let from = (file.len() - 8).checked_sub(length as u64);
     let from = from.context("the file is damaged: its description is longer than the file")?;
+    growth.add(length as u64)?;
     file.with(&[(from, length as u64)], cancel, |input| {
         Footer::read(&input.read(from, length)?, file.len(), growth)
     })
@@ -214,13 +215,21 @@ fn read_file(
         let chunks = leaves.map(|leaf| &group.chunks[leaf.number]);
         chunks.map(|chunk| (chunk.from, chunk.bytes)).collect()
     };
-    let bytes = |group: &Group| places(group).iter().map(|(_, bytes)| bytes).sum::<u64>();
-    check_size(footer.groups.iter().map(bytes).sum())?;
+    let bytes = |group: &Group| {
+        places(group)
+            .iter()
+            .fold(0_u64, |sum, &(_, bytes)| sum.saturating_add(bytes))
+    };
+    let total = footer
+        .groups
+        .iter()
+        .fold(0_u64, |sum, group| sum.saturating_add(bytes(group)));
+    check_size(total)?;
     let mut groups = &footer.groups[..];
     while !groups.is_empty() {
-        let mut so_far = 0;
+        let mut so_far = 0_u64;
         let fits = |group: &&Group| {
-            so_far += bytes(group);
+            so_far = so_far.saturating_add(bytes(group));
             so_far <= WINDOW
         };
         let count = groups.iter().take_while(fits).count().max(1);
@@ -388,13 +397,18 @@ impl Reading<'_> {
             let rows = parts[0].0.group.rows as usize;
             for i in 0..starts[0].len() {
                 let columns: Vec<Cursor<'_>> = starts.iter().map(|starts| starts[i]).collect();
-                pieces.push((columns, ROWS.min(rows - i * ROWS)));
+                let ends: Vec<Option<Cursor<'_>>> = starts
+                    .iter()
+                    .map(|starts| starts.get(i + 1).copied())
+                    .collect();
+                pieces.push((columns, ends, ROWS.min(rows - i * ROWS)));
             }
         }
         parallel::map_indexed(self.threads, pieces.len(), self.cancel, |i| {
-            let (columns, rows) = &pieces[i];
+            let (columns, ends, rows) = &pieces[i];
             write_rows(
                 columns.clone(),
+                ends,
                 *rows,
                 self.growth,
                 |columns, out| match way {

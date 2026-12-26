@@ -231,8 +231,16 @@ impl Projection {
         axes: [u8; 2],
     ) -> Result<Self> {
         ensure!(
-            a > 0. && b > 0. && b <= a && a.is_finite() && unit > 0. && unit.is_finite(),
-            "half axes of {a} and {b} metres or a unit of {unit} metres are impossible"
+            a > 0.
+                && b > 0.
+                && b <= a
+                && a.is_finite()
+                && unit > 0.
+                && unit.is_finite()
+                && values.k > 0.
+                && values.k.is_finite(),
+            "half axes of {a} and {b} metres, scale {}, or a unit of {unit} metres are impossible",
+            values.k
         );
         let mut plan = Plan {
             shape: Spheroid::new(a, b),
@@ -283,6 +291,9 @@ impl Projection {
     /// `None` if the map shows nothing there. Longitudes are at most half a turn from the middle
     /// of the map.
     pub fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
+        if !(x.is_finite() && y.is_finite()) {
+            return None;
+        }
         let [x_0, y_0] = self.offsets;
         let (mut east, mut north) = (0., 0.);
         for (axis, value) in self.axes.into_iter().zip([x, y]) {
@@ -363,6 +374,9 @@ fn make(kind: &str, plan: &Plan, middle: &mut f64) -> Result<Box<dyn Map>> {
 /// them. By the method of T. R. Chandrupatla, which mostly needs less than ten steps.
 fn root(function: impl Fn(f64) -> f64, low: f64, high: f64) -> f64 {
     let (mut a, mut b) = ((high, function(high)), (low, function(low)));
+    if !(a.1.is_finite() && b.1.is_finite()) {
+        return f64::NAN;
+    }
     if a.1 <= 0. {
         return high;
     }

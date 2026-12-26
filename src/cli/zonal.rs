@@ -139,9 +139,9 @@ fn raster(arg: &str, crs: Option<&str>, allow_rotated: bool) -> Result<Value> {
     let mut spec = match arg.strip_prefix('@') {
         None => json!({ "location": arg }),
         Some(path) => {
-            let text = std::fs::read(path).with_context(|| format!("cannot read {path}"))?;
-            let spec = serde_json::from_slice(&text).ok().filter(Value::is_object);
-            spec.with_context(|| format!("{path} is no source specification"))?
+            let spec = super::read_json(path).with_context(|| format!("cannot read {path}"))?;
+            ensure!(spec.is_object(), "{path} is no source specification");
+            spec
         }
     };
     if let Some(crs) = crs {
@@ -269,5 +269,10 @@ pub(super) fn run(args: &[String], cancel: &AtomicBool) -> Result<()> {
         }
     };
     let written = table.write(format, &mut out);
-    written.with_context(|| format!("cannot write {}", output.unwrap_or("-")))
+    match (written, output) {
+        (Ok(()), _) => Ok(()),
+        (Err(error), None) if super::is_closed(&error) => Ok(()),
+        (Err(error), None) => Err(error.context("cannot write -")),
+        (Err(error), Some(path)) => Err(anyhow!("cannot write {path}: {error:#}")),
+    }
 }

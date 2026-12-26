@@ -89,6 +89,9 @@ impl Spheroid {
 
     /// The latitude for such a tangent.
     pub fn from_conformal(&self, wanted: f64) -> f64 {
+        if wanted.is_nan() {
+            return f64::NAN;
+        }
         if self.is_sphere() {
             return wanted.atan();
         }
@@ -169,7 +172,7 @@ impl Spheroid {
     /// The latitude for an area, if there is that much of it.
     pub fn from_area(&self, area: f64) -> Option<f64> {
         let part = area / self.whole_area();
-        if part.abs() > 1. + 1e-9 {
+        if !(part.abs() <= 1. + 1e-9) {
             return None;
         }
         let level = part.clamp(-1., 1.).asin();

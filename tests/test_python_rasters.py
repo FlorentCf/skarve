@@ -442,3 +442,69 @@ def test_files_that_rioxarray_opened(tmp_path, values, monkeypatch, rioxarray):
     # Files that need rasterio are read by several threads instead of one.
     lerc = write(tmp_path / "lerc.tif", "GTiff", values, compress="lerc", tiled=True, blockxsize=64, blockysize=64)
     np.testing.assert_allclose(statistics(rioxarray.open_rasterio(lerc)), of_array(values), rtol=1e-13)
+
+
+def test_data_array_edge_cases():
+    import rioxarray  # noqa: F401
+    import xarray as xr
+    from skarve import data_arrays
+
+    # _crs_of must not clobber set_crs() and must tolerate non-PROJ CRS strings like "LOCAL".
+    gm = xr.DataArray(
+        np.ones((2, 2), dtype="float32"),
+        dims=("y", "x"),
+        coords={"y": [10.0, 0.0], "x": [0.0, 10.0]},
+    ).assign_coords(
+        crs=xr.Variable((), 0, {
+            "grid_mapping_name": "lambert_azimuthal_equal_area",
+            "longitude_of_projection_origin": 10.0,
+            "latitude_of_projection_origin": 52.0,
+        })
+    )
+    gm.attrs["grid_mapping"] = "crs"
+    assert isinstance(data_arrays._crs_of(gm), dict)
+    overridden = gm.rio.set_crs("EPSG:3035")
+    assert "3035" in data_arrays._crs_of(overridden)
+    assert overridden.rio.crs is not None and overridden.rio.crs.to_epsg() == 3035
+
+    local = xr.DataArray(
+        np.ones((2, 2), dtype="float32"),
+        dims=("y", "x"),
+        coords={"y": [10.0, 0.0], "x": [0.0, 10.0]},
+        attrs={"crs": "LOCAL", "nodata": None},
+    )
+    assert data_arrays._crs_of(local) == "LOCAL"
+    assert data_arrays._nodata_of(local) is None
+
+    str_fill = local.copy()
+    str_fill.attrs["_FillValue"] = "-9999"
+    assert data_arrays._nodata_of(str_fill) == -9999.0
+
+    # 0-based band coordinates must not wrap around with negative indexing.
+    zero_bands = xr.DataArray(
+        np.ones((2, 2, 2), dtype="float32"),
+        dims=("band", "y", "x"),
+        coords={"band": [0, 1], "y": [10.0, 0.0], "x": [0.0, 10.0]},
+        attrs={"scales": (2.0, 5.0), "offsets": (1.0, 3.0)},
+    )
+    assert data_arrays._scales_of(zero_bands, 2) == ([2.0, 5.0], [1.0, 3.0])
+
+    # Non-standard dim order ("x", "row") must not duplicate axis "x".
+    weird_dims = xr.DataArray(
+        np.arange(6, dtype="float32").reshape(2, 3),
+        dims=("x", "row"),
+        coords={"x": [0.0, 10.0], "row": [20.0, 10.0, 0.0]},
+        attrs={"crs": "EPSG:32631"},
+    )
+    info = data_arrays.in_memory(weird_dims, lambda crs, _units=None: (crs, [1.0, 1.0]))
+    assert info["array"].shape == (3, 2)
+
+    # NaN coordinates must fail evenly-spaced validation.
+    nan_coords = xr.DataArray(
+        np.ones((3, 3), dtype="float32"),
+        dims=("y", "x"),
+        coords={"y": [20.0, np.nan, 0.0], "x": [0.0, 10.0, 20.0]},
+        attrs={"crs": "EPSG:32631"},
+    )
+    with pytest.raises(ValueError, match="not evenly spaced"):
+        data_arrays.in_memory(nan_coords, lambda crs, _units=None: (crs, [1.0, 1.0]))

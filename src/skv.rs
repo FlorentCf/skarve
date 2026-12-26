@@ -2378,6 +2378,12 @@ impl WindowSource for SkvSource {
     fn begin_scan(&self) {
         self.state().scans += 1;
     }
+    fn can_scan_subset(&self) -> bool {
+        // A quantile selection can read the same tiles on several passes.
+        // Keep the per-query logical read limit and leave the directory
+        // cache of any concurrent full scan alone.
+        false
+    }
     fn end_scan(&self) {
         let mut state = self.state();
         state.scans = state.scans.saturating_sub(1);
@@ -2534,9 +2540,6 @@ impl WindowSource for SkvSource {
                 let nx = self.header.grid.width.div_ceil(edge);
                 let id = (tile_y * nx + tile_x) * self.header.bands() + self.mapping[bi];
                 let rec = self.record(id, cancel)?;
-                {
-                    ensure!(self.state().admits(1), "SKV read budget exceeded");
-                }
                 let info = &self.raw_metadata.bands[bi];
                 let scalar = info.scalar_type.byte_width();
                 let off = u64_at(&rec, 0);
@@ -2553,10 +2556,16 @@ impl WindowSource for SkvSource {
                         encoded.resize(enc_len, 0);
                         {
                             let mut state = self.state();
+                            // Another worker can start while this one decodes.
+                            // Admit and charge the read under the same lock.
+                            ensure!(state.admits(1), "SKV read budget exceeded");
                             let Store::Local { file, .. } = &mut state.store else {
                                 unreachable!()
                             };
                             file.read_exact_at(off, encoded)?;
+                            state.metrics.logical_reads += 1;
+                            state.metrics.logical_bytes += enc_len as u64;
+                            state.metrics.raw_encoded_bytes += enc_len as u64;
                         }
                         let hash = payload_hash(&self.header, id, &rec, encoded)?;
                         ensure!(
@@ -2589,9 +2598,6 @@ impl WindowSource for SkvSource {
                 self.state().store.verify_local()?;
                 {
                     let mut state = self.state();
-                    state.metrics.logical_reads += 1;
-                    state.metrics.logical_bytes += enc_len as u64;
-                    state.metrics.raw_encoded_bytes += enc_len as u64;
                     state.metrics.decode_ms += rms;
                     state.metrics.libdeflate_context_peak_bytes =
                         state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
@@ -3358,6 +3364,10 @@ impl WindowSource for SkvSource {
     }
 }
 impl StoredSummarySource for SkvSource {
+    fn parallel_reader(&self) -> Option<&crate::source::SharedSource> {
+        Some(self)
+    }
+
     fn summary_layout(&self) -> &SummaryLayout {
         &self.layout
     }
@@ -5652,6 +5662,91 @@ mod tests {
         assert!(verify_complete(&source, true, &cancel).is_err());
         assert_eq!(source.state().logical_read_limit, MAX_READS);
     }
+    #[test]
+    fn the_last_read_is_charged_before_another_worker_can_begin() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+        // Warm the directory so that only the raw tile needs a read.
+        source.record(0, &cancel).unwrap();
+        source.begin_query_budget().unwrap();
+        source.state().logical_read_limit = 1;
+        source
+            .visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| {
+                assert!(!source.state().admits(1));
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(source.state().reads(), 1);
+    }
+
+    #[test]
+    fn a_bounded_scan_does_not_exempt_skv_members_of_a_mosaic_or_stack() {
+        use crate::source::{Scan, SharedSource, Wanted};
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        for stack in [false, true] {
+            let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+            source.state().logical_read_limit = 0;
+            let tiles: Vec<Box<SharedSource>> = vec![Box::new(source)];
+            let reader: Box<SharedSource> = if stack {
+                Box::new(crate::stack_source::StackSource::new(tiles).unwrap())
+            } else {
+                Box::new(crate::mosaic_source::MosaicSource::new(tiles).unwrap())
+            };
+            reader.verify_before_query().unwrap();
+            let wanted = Wanted {
+                window: [0, 0, 1, 1],
+                bands: &[0],
+            };
+            let scan = Scan::bounded(reader.as_ref());
+            let result = scan.visit_physical(0, 0, wanted, 64 << 20, &cancel, &mut |_| Ok(()));
+            let error = result.err().expect("SKV member has no reads left");
+            assert!(format!("{error:#}").contains("read budget"), "{error:#}");
+        }
+    }
+
+    #[test]
+    fn a_quantile_pass_cannot_borrow_the_full_scan_exemption() {
+        use crate::quantile_select::{self, Selection, Share};
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _) = built(dir.path(), false);
+        let cancel = AtomicBool::new(false);
+        let source = SkvSource::open(&spec(&path), &cancel).unwrap();
+        source.verify_before_query().unwrap();
+        source.state().logical_read_limit = 0;
+        let task = crate::source::NativeTileTask {
+            tile_y: 0,
+            tile_x: 0,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            spans: vec![crate::coverage::Span {
+                row: 0,
+                start: 0,
+                end: 1,
+            }],
+            cells: vec![],
+        };
+        let mut selections = [Selection::survey(&[0.5], 1, Share::new(&source, 1, 1))];
+        let error = quantile_select::run(
+            &crate::source::Scan::bounded(&source),
+            &[task],
+            &[0],
+            &mut selections,
+            64 << 20,
+            &cancel,
+        )
+        .err()
+        .expect("query has no reads left");
+        assert!(error.to_string().contains("read budget"), "{error:#}");
+        assert_eq!(source.state().reads(), 0);
+    }
+
     #[test]
     fn each_query_has_its_own_reads_and_a_scan_has_no_limit() {
         let dir = tempfile::tempdir().unwrap();

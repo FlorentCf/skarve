@@ -6,13 +6,13 @@ import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync }
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LIBRARY, finishedLibrary } from './platform.mjs';
+import { LIBRARY, finishedLibrary, isMuslLinux } from './platform.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const system = `${process.platform}-${process.arch}`;
 const destination = join(root, 'native', system);
 const wantsOwn = asked('SKARVE_GDAL') || asked('SKARVE_PURE_RUST');
-if (existsSync(join(destination, LIBRARY)) || (!wantsOwn && finishedLibrary())) process.exit(0);
+if (!wantsOwn && (existsSync(join(destination, LIBRARY)) || finishedLibrary())) process.exit(0);
 if (!/^(linux|darwin|win32)-(x64|arm64)$/.test(system)) {
   throw new Error(`Skarve supports Linux, macOS and Windows on x64 and arm64, and not ${system}`);
 }
@@ -24,9 +24,10 @@ if (sourceNames.length !== 1) throw new Error('Skarve source package is incomple
 const source = join(sourceParent, sourceNames[0]);
 const env = {
   ...process.env,
-  PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH ?? ''}`,
   CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '2',
 };
+const pathKey = Object.keys(env).find(name => name.toLowerCase() === 'path') ?? 'PATH';
+env[pathKey] = `${join(homedir(), '.cargo', 'bin')}${delimiter}${env[pathKey] ?? ''}`;
 
 // Whether an environment variable says yes or no, or undefined if it says nothing.
 function asked(name) {
@@ -61,7 +62,15 @@ function features() {
   return [];
 }
 
-const cargo = spawnSync('cargo', ['--version'], { env, stdio: 'ignore', shell: process.platform === 'win32' });
+function appendRustflags(extra) {
+  const existing = env.CARGO_ENCODED_RUSTFLAGS !== undefined
+    ? env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean)
+    : (env.RUSTFLAGS ?? '').trim().split(/\s+/).filter(Boolean);
+  env.CARGO_ENCODED_RUSTFLAGS = [...existing, ...extra].join('\x1f');
+  delete env.RUSTFLAGS;
+}
+
+const cargo = spawnSync('cargo', ['--version'], { env, stdio: 'ignore' });
 if (cargo.status !== 0) {
   const why = wantsOwn ? 'You asked for a build of Skarve on this machine.'
     : `There is no finished library of Skarve for ${system} here. If npm was told to leave out optional dependencies, or package-lock.json is from another system, change that and install again.`;
@@ -71,10 +80,11 @@ const chosen = features();
 const target = mkdtempSync(join(tmpdir(), 'skarve-node-native-'));
 try {
   env.CARGO_TARGET_DIR = target;
-  env.RUSTFLAGS = `${env.RUSTFLAGS ?? ''} --remap-path-prefix=${source}=skarve`.trim();
+  const extraFlags = [`--remap-path-prefix=${source}=skarve`];
+  if (isMuslLinux()) extraFlags.push('-Ctarget-feature=-crt-static');
+  appendRustflags(extraFlags);
   const cargoArgs = ['build', '--locked', '--release', '--lib', '-j', env.CARGO_BUILD_JOBS, ...chosen];
-  const result = spawnSync('cargo', cargoArgs,
-    { cwd: source, env, stdio: 'inherit', shell: process.platform === 'win32' });
+  const result = spawnSync('cargo', cargoArgs, { cwd: source, env, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`Skarve Rust build failed (exit ${result.status ?? 'signal'}). Its messages are above.`);
   const built = join(target, 'release', LIBRARY);
   if (!existsSync(built)) throw new Error(`Cargo did not produce ${LIBRARY}`);

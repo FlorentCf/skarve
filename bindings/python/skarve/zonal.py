@@ -99,8 +99,9 @@ def zonal_stats(
     include
         Names of columns of the zones to put before the statistics, or `True` for all.
     output
-        "pandas", "geopandas" with the zones as geometry, "polars", "arrow", "numpy" for a
-        dictionary of arrays, "records" for a list of dictionaries, "geojson" for a dictionary with
+        The default "pandas" needs pandas. Use "records" for a list of dictionaries without
+        extra packages. Other options are "geopandas" with the zones as geometry, "polars",
+        "arrow", "numpy" for a dictionary of arrays, "geojson" for a dictionary with
         a GeoJSON FeatureCollection, or the path of a file to write, which is then returned. That
         ends in `.csv`, `.json`, `.jsonl` or `.parquet`, or has the zones, too, if it ends in
         `.geojson`, `.geoparquet`, `.gpkg`, `.fgb` or `.shp`. In the last one names of columns can

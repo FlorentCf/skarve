@@ -3,7 +3,6 @@ import concurrent.futures
 import os
 from pathlib import Path
 import sys
-import threading
 import time
 os.environ.setdefault('GDAL_CACHEMAX','16')
 import numpy as np
@@ -73,12 +72,19 @@ def test_cancelled_builder_does_not_publish_a_complete_index(tmp_path):
         tile=np.ones((256,256),dtype='uint8')
         for y in range(0,4096,256):
             for x in range(0,4096,256):ds.write(tile,1,window=rasterio.windows.Window(x,y,256,256))
-    engine=Engine();started=threading.Event()
-    def build():
-        started.set();return engine.prepare_file(source,destination,tile_edge=16)
+    engine = Engine()
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future=pool.submit(build);started.wait();time.sleep(.05);engine.cancel()
+            future = pool.submit(engine.prepare_file, source, destination, tile_edge=16)
+            # Opening the source can take longer than building the first tiles.
+            # Cancel once there is an unfinished index for the reader to reject.
+            deadline = time.monotonic() + 20
+            while not future.done() and not any(tmp_path.glob('cancelled.partial-*/summary.rsi')):
+                if time.monotonic() >= deadline:
+                    engine.cancel()
+                    pytest.fail("the builder did not create its partial index within 20 seconds")
+                time.sleep(.001)
+            engine.cancel()
             with pytest.raises(EngineError,match='cancel'):future.result(timeout=20)
         assert not destination.exists()
         partials=list(tmp_path.glob('cancelled.partial-*'));assert partials

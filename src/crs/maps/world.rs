@@ -111,7 +111,7 @@ impl Map for Grinten {
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
         let (x, y) = (x / PI, y / PI);
         let square = x * x + y * y;
-        if square > 1. + 1e-9 {
+        if !(square <= 1. + 1e-9) {
             return None;
         }
         let turn = 1. + 2. * (x * x - y * y) + square * square;
@@ -151,7 +151,10 @@ impl TwoPoints {
         let north = one.1 * two.0 - one.0 * two.1 * near;
         let apart = (two.1 * east).hypot(north);
         let apart = apart.atan2(one.0 * two.0 + one.1 * two.1 * near);
-        ensure!(apart > SAME, "the two points of the map are the same");
+        ensure!(
+            apart > SAME && PI - apart > SAME,
+            "the two points of the map are the same or antipodal"
+        );
         Ok(Self {
             points,
             half,
@@ -375,6 +378,9 @@ impl Map for Turned {
     }
 
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
+        if !(y.abs() <= FRAC_PI_2 + 1e-9) {
+            return None;
+        }
         let (up, level) = y.sin_cos();
         let (east, front) = (x - self.turn).sin_cos();
         let longitude = (level * east).atan2(self.sine * level * front - self.cosine * up);

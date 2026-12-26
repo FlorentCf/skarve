@@ -353,6 +353,11 @@ impl Ahead {
 pub trait WindowSource {
     fn metadata(&self) -> &RasterMetadata;
     fn verify_immutable(&self) -> Result<()>;
+    /// A failed reduction can be the first symptom of changed input. Check
+    /// local state even on that path, without making a new remote request.
+    fn verify_after_failure(&self) -> Result<()> {
+        Ok(())
+    }
     /// Pre-query identity check. Defaults to full `verify_immutable()`; readers
     /// opened with explicit `http.fused_open: true` may skip the duplicate
     /// pre-query HEAD on the very first query after open while retaining
@@ -636,6 +641,23 @@ pub trait WindowSource {
     /// From now on, keep what is useful for other tiles of the same query.
     fn begin_scan(&self) {}
     fn end_scan(&self) {}
+    /// Can an arbitrary subset of tiles be revisited inside a scan without
+    /// bypassing a read limit? Composite sources check all their members
+    /// before beginning any part of the scan.
+    fn can_scan_subset(&self) -> bool {
+        true
+    }
+    /// Optional typed access to exactly the requested window during a verified
+    /// scan. Its first pixel is at (0, 0) in each view, even inside a tile.
+    fn scan_native_window(
+        &self,
+        _wanted: Wanted<'_>,
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+        _visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        Ok(None)
+    }
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact
@@ -653,6 +675,109 @@ pub trait WindowSource {
         _cancel: &AtomicBool,
     ) -> Result<Option<NativeBatchReduction>> {
         Ok(None)
+    }
+}
+
+/// A reducer or a cancellation can interrupt a query before its final
+/// identity check. Prefer a detected mutation to the resulting error.
+pub(crate) fn check_on_failure<T>(
+    source: &dyn WindowSource,
+    query: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let result = query();
+    if result.is_err() {
+        source.verify_after_failure()?;
+    }
+    result
+}
+
+/// Check every input, even when an earlier one has already changed. A
+/// failed composite query must quarantine all affected pinned buffers.
+pub(crate) fn check_failed_inputs<'a>(
+    members: impl Iterator<Item = &'a dyn WindowSource>,
+) -> Result<()> {
+    let mut first = None;
+    for member in members {
+        if let Err(error) = member.verify_after_failure() {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// A scan within a query that verifies the source before and after the reads.
+/// Always end the scan, including on cancellation or a failed read.
+pub(crate) struct Scan<'a> {
+    pub(crate) source: &'a dyn WindowSource,
+    active: bool,
+}
+
+impl<'a> Scan<'a> {
+    pub(crate) fn new(source: &'a dyn WindowSource) -> Self {
+        source.begin_scan();
+        Self {
+            source,
+            active: true,
+        }
+    }
+
+    pub(crate) fn bounded(source: &'a dyn WindowSource) -> Self {
+        if source.can_scan_subset() {
+            Self::new(source)
+        } else {
+            Self {
+                source,
+                active: false,
+            }
+        }
+    }
+
+    pub(crate) fn visit_window(
+        &self,
+        wanted: Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        if !self.active {
+            return Ok(None);
+        }
+        self.source
+            .scan_native_window(wanted, max_bytes, cancel, visitor)
+    }
+
+    /// Visit a physical tile in a verified query. In particular a borrowed array
+    /// need not be hashed twice per tile. A reader that splits a physical tile
+    /// into smaller scan tiles must still get the physical coordinates here.
+    pub(crate) fn visit_physical(
+        &self,
+        tile_y: usize,
+        tile_x: usize,
+        wanted: Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        if !self.active || self.source.scan_tile_grid() != self.source.native_tile_grid() {
+            return self.source.visit_native_tile(
+                tile_y,
+                tile_x,
+                wanted.bands,
+                max_bytes,
+                cancel,
+                visitor,
+            );
+        }
+        self.source
+            .scan_native_tile(tile_y, tile_x, wanted, &[], max_bytes, cancel, visitor)
+    }
+}
+
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.source.end_scan();
+        }
     }
 }
 
@@ -1196,6 +1321,27 @@ impl Default for HttpOptions {
             require_strong_etag: true,
         }
     }
+}
+
+/// Read a normalized window when a reader could not supply a native tile.
+/// No samples may reach a reducer before checking which window came back.
+pub(crate) fn read_checked_window(
+    source: &dyn WindowSource,
+    Wanted { window, bands }: Wanted<'_>,
+    max_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<(Raster, ReadMetrics)> {
+    check_cancel(cancel)?;
+    let [x, y, width, height] = window;
+    ensure!(
+        source.read_buffer_bound(width, height, bands)? <= max_bytes,
+        "source window allocation budget exceeded"
+    );
+    let (raster, metrics) =
+        source.read_selected_window_cancellable(x, y, width, height, bands, max_bytes, cancel)?;
+    check_cancel(cancel)?;
+    validate_window(source.metadata(), &raster, window, bands)?;
+    Ok((raster, metrics))
 }
 
 /// Enforce the reader contract before caching, reducing, or persisting a window.

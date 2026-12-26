@@ -38,6 +38,17 @@ impl Growth {
         );
         Ok(())
     }
+
+    /// Release bytes counted for a speculative buffer that was discarded.
+    pub fn release(&self, bytes: u64) {
+        if bytes > 0 {
+            let _ = self
+                .so_far
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                    Some(cur.saturating_sub(bytes))
+                });
+        }
+    }
 }
 
 #[cfg(test)]

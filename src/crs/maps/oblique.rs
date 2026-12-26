@@ -78,6 +78,9 @@ impl Map for Swiss {
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
         let (sine, cosine) = self.ball.first.sin_cos();
         let north = y / self.size;
+        if !(north.abs() <= 700.) {
+            return None;
+        }
         let place = (north.tanh(), 1. / north.cosh());
         let (longitude, place) = turn(x / self.size, place, (-sine, cosine));
         let is_there = (x / self.size).abs() <= PI;
@@ -385,7 +388,12 @@ impl Hotine {
         map.turn = values.gamma.sin_cos();
         let away = (d * d - 1.).max(0.).sqrt().copysign(values.lat_0);
         // Where the line crosses the equator.
-        *middle = values.lon_0 - (away * sine / map.slope.1).asin() / map.stretch;
+        let ratio = away * sine / map.slope.1;
+        ensure!(
+            ratio.abs() <= 1. + 1e-12,
+            "the azimuth of the map is impossible"
+        );
+        *middle = values.lon_0 - ratio.clamp(-1., 1.).asin() / map.stretch;
         ensure!(middle.is_finite(), "the azimuth of the map is impossible");
         if is_centred {
             map.along = map.size * away.atan2(values.alpha.cos().abs());
@@ -401,8 +409,9 @@ impl Hotine {
         let (one, two) = (north(values.lat_1), north(values.lat_2));
         let apart = map.stretch * wrap(values.lon_2 - values.lon_1);
         ensure!(
-            (one - two).abs() > SAME || apart.abs() > SAME,
-            "the two points of the map are the same"
+            (values.lat_1 - values.lat_2).abs() > SAME
+                && ((one - two).abs() > SAME || apart.abs() > SAME),
+            "the two points of the map are the same or share a latitude"
         );
         // On the sphere, the line is a great circle: tan(latitude) = steep * sin(longitude).
         let (up, down) = (one.sinh(), two.sinh());
@@ -420,7 +429,12 @@ impl Hotine {
         // The line goes to the north.
         let sine = run.copysign(run * rise) / run.hypot(rise);
         map.slope = (sine, (1. - sine * sine).sqrt());
-        let azimuth = (d * sine).clamp(-1., 1.).asin();
+        let sin_azimuth = d * sine;
+        ensure!(
+            sin_azimuth.abs() < 1.,
+            "the two points of the map do not reach its middle"
+        );
+        let azimuth = sin_azimuth.asin();
         map.turn = azimuth.sin_cos();
         let away = (d * d - 1.).max(0.).sqrt().copysign(values.lat_0);
         map.along = map.size * away.atan2(azimuth.cos());
