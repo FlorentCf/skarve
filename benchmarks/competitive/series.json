@@ -1,0 +1,275 @@
+{
+  "compile": {
+    "label": "SKV builds",
+    "driver": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "steps": [
+      "build_index.py --work $work/frozen --skv $work/skv-$rev --report $work/raw/build-$rev --sha $sha"
+    ]
+  },
+  "primary": {
+    "label": "Registered file calls",
+    "driver": "08608369ad04b1e4c4cd68514303367d83e7591e",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/closed-$rev --logs $work/errors/closed-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage primary --cpus 4 1 --cases three thirty drive admin coast boxes retail hex landsat"
+    ]
+  },
+  "confirm": {
+    "label": "Fresh confirmation",
+    "driver": "08608369ad04b1e4c4cd68514303367d83e7591e",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/confirm-$rev --logs $work/errors/confirm-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage confirmation --cpus 4 --cases three thirty retail"
+    ]
+  },
+  "defaults": {
+    "label": "Package defaults",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/defaults --logs $work/errors/defaults --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary default --cpus 4 --cases three thirty retail --engines skarve skarve-skv exact-feature gdal-feature exactextractr terra terra-latest terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "prepared": {
+    "label": "Prepared zones",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/prepared --logs $work/errors/prepared --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary prepared --cpus 4 --cases three thirty retail --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "resident": {
+    "label": "Resident raster",
+    "driver": "3ca9e029a8bae4fd121a4ae541d0c1c9c5a0d271",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/resident --logs $work/errors/resident --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary resident --cpus 4 --cases three thirty retail --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla sabre --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --sabre $work/sabre-target/release/sabre-server"
+    ]
+  },
+  "interactive": {
+    "label": "Sessions of 25 queries",
+    "driver": "3ca9e029a8bae4fd121a4ae541d0c1c9c5a0d271",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/interactive --logs $work/errors/interactive --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary persistent --cpus 4 --cases visit return --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla sabre --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --sabre $work/sabre-target/release/sabre-server"
+    ]
+  },
+  "cold": {
+    "label": "Fresh processes",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/cold --logs $work/errors/cold --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary cold --cpus 4 --cases three thirty retail --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "scale-cpu": {
+    "label": "Two-CPU scaling",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/scale-cpu --logs $work/errors/scale-cpu --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 2 --cases three thirty retail admin --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --reuse-index 4"
+    ]
+  },
+  "http-0": {
+    "label": "Local HTTP",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/http-0 --logs $work/errors/http-0 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http --cpus 4 --cases http --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --rtt-ms 0"
+    ]
+  },
+  "http-tuned-0": {
+    "label": "Tuned local HTTP",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/http-tuned-0 --logs $work/errors/http-tuned-0 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http-tuned --cpus 4 --cases http --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --rtt-ms 0"
+    ]
+  },
+  "http-20": {
+    "label": "HTTP with 20 ms delay",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/http-20 --logs $work/errors/http-20 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http --cpus 4 --cases http --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --rtt-ms 20"
+    ]
+  },
+  "http-tuned-20": {
+    "label": "Tuned HTTP with 20 ms delay",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/http-tuned-20 --logs $work/errors/http-tuned-20 --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary http-tuned --cpus 4 --cases http --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --rtt-ms 20"
+    ]
+  },
+  "more-r": {
+    "label": "Current planar terra and R burns",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/more-r --logs $work/errors/more-r --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases three thirty drive admin retail hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla controlledburn --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "more-r-five": {
+    "label": "Current planar terra on five statistics",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/more-r-five --logs $work/errors/more-r-five --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases coast landsat --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "environment": {
+    "label": "Environmental data and workload scale",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/environment --logs $work/errors/environment --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases buildings cover gpw islands fragments weather scale16 scale64 direct ranks --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "stress": {
+    "label": "Large multiband input",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/stress --logs $work/errors/stress --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 4 --cases stack --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "rss": {
+    "label": "512 MiB RSS limit",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/rss --logs $work/errors/rss --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary constrained --cpus 4 --cases landsat thirty stack --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster exactextractr terra-latest-grid terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --memory-mib 512 --cache-mib 32"
+    ]
+  },
+  "native-cli": {
+    "label": "Native commands",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "native_commands.py --work $work/frozen --skv $work/skv-$rev --reference $work/ref --output $work/raw/native-cli --logs $work/errors/native-cli --meter $work/meter --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --library $library --sha $sha"
+    ]
+  },
+  "rectangles": {
+    "label": "Rectangular summed-area table",
+    "driver": "0e4ac4bd9624795cca62eee3b94dbd4531287bca",
+    "steps": [
+      "rectangles.py --work $work/frozen --out $work/raw/build-sat --index $work/sat --cpus 1 4",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/rectangles --logs $work/errors/rectangles --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary warm-files --cpus 1 4 --cases boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio numpy-direct numpy-integral --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --integral $work/sat"
+    ]
+  },
+  "sql": {
+    "label": "PostGIS Raster",
+    "driver": "19b140892df7f0148ec2e83f6fe8bb960ff0229e",
+    "steps": [
+      "postgis.py --work $work/frozen --prefix $work/postgis --socket $socket --out $work/raw/build-sql-$rev --client $work/pg-client --tiles 64 128",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/sql-$rev --logs $work/errors/sql-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 --boundary database --cases three thirty drive admin retail hex boxes --db-build $work/raw/build-sql-$rev --db-socket $socket --db-client $work/pg-client --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio postgis-64 postgis-128"
+    ],
+    "postgis": true
+  },
+  "saga-radius": {
+    "label": "SAGA GIS radii",
+    "driver": "7165f8544b5b94a1477c3e1c180b6a5d56fcf039",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/saga-radius --logs $work/errors/saga-radius --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary cold --cpus 4 --cases three thirty --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio saga-grid saga-original --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --saga $work/debian/root/usr --meter $work/meter"
+    ]
+  },
+  "saga-batches": {
+    "label": "SAGA GIS batches",
+    "driver": "7165f8544b5b94a1477c3e1c180b6a5d56fcf039",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/saga-batches --logs $work/errors/saga-batches --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary cold --cpus 4 --cases admin drive retail hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio saga-grid --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --saga $work/debian/root/usr --meter $work/meter"
+    ]
+  },
+  "service": {
+    "label": "Local Sabre service",
+    "driver": "3ca9e029a8bae4fd121a4ae541d0c1c9c5a0d271",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/service --logs $work/errors/service --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary resident --cpus 4 --cases drive admin --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla sabre --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra --sabre $work/sabre-target/release/sabre-server"
+    ]
+  },
+  "sparse": {
+    "label": "Sparse coverage libraries",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/sparse --logs $work/errors/sparse --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --cases three thirty drive retail admin hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio controlledburn-rs burnscars exactcover controlledburn gridburn --coverage-trials $work/rust-extensions --gridburn $work/r-grid --burn $work/r-extra"
+    ]
+  },
+  "operators": {
+    "label": "Reusable geometry weights",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "operator_builds.py --work $work/frozen --reference $work/ref --operators $work/weights/libs --burn-prefix $work/burn-env --burn-plugin $work/gdal-burn --operator-data $work/operator-data --output $work/raw/build-operators --cpus 4 --cases three thirty drive retail admin hex boxes",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/operators --logs $work/errors/operators --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 --cases three thirty drive retail admin hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio controlledburn-rs burnscars exactcover geohalo extractrs pixtract burn-parquet geohalo-ram geohalo-npz extractrs-ram burn-parquet-index --coverage-trials $work/rust-extensions --operators $work/weights/libs --operator-data $work/operator-data --burn-prefix $work/burn-env --burn-plugin $work/gdal-burn"
+    ]
+  },
+  "geotrellis": {
+    "label": "GeoTrellis fractional visitor",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/geotrellis --logs $work/errors/geotrellis --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 --cases three thirty drive retail admin hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio geotrellis-fractional --geotrellis $work/geo-jvm"
+    ]
+  },
+  "labels": {
+    "label": "Label map builds",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "labels.py --reference $work/discrete --work $work/frozen --out $work/raw/build-labels --labels $work/labels --cpus 4"
+    ]
+  },
+  "center": {
+    "label": "Pixel center",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "discrete.py --work $work/frozen --reference $work/discrete --output $work/raw/center --logs $work/errors/center --bench $gdal --geoarrow $work/geoarrow --labels $work/labels --build $work/raw/build-labels --cpus 4 --rule center --grass $work/grass86 --whitebox $work/whitebox-target/release/whitebox_tools --meter $work/meter --geotrellis $work/geo-jvm --engines rasterio rasterstats gdal-feature gdal-raster sedonadb terrio-center numpy-rasterize numpy-label xrspatial flox dask-flox duck-group grass-label whitebox-label geotrellis"
+    ]
+  },
+  "touch": {
+    "label": "All touched",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "discrete.py --work $work/frozen --reference $work/discrete --output $work/raw/touch --logs $work/errors/touch --bench $gdal --geoarrow $work/geoarrow --labels $work/labels --build $work/raw/build-labels --cpus 4 --rule touch --geotrellis $work/geo-jvm --engines rasterio rasterstats sedonadb gdal-feature gdal-raster geotrellis"
+    ]
+  },
+  "hybrid": {
+    "label": "QGIS hybrid",
+    "driver": "bff30dee506d7c27522927819968b3db090f2306",
+    "steps": [
+      "discrete.py --work $work/frozen --reference $work/discrete --output $work/raw/hybrid --logs $work/errors/hybrid --bench $gdal --geoarrow $work/geoarrow --labels $work/labels --build $work/raw/build-labels --cpus 4 --rule hybrid --qgis $work/qgis4"
+    ]
+  },
+  "carve": {
+    "label": "Single-polygon and summary APIs",
+    "driver": "3e8136216638dbee870b58aec17199aec004b547",
+    "steps": [
+      "build_index.py --work $work/frozen --report $work/raw/build-rsi --rsi $work/summary --rasters pop.tif --cpus 1 4 --sha $sha",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/carve --logs $work/errors/carve --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --rsi $work/summary --engines skarve skarve-skv skarve-rsi exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla skarve-carve skarve-carve-skv --boundary prepared --cases three thirty drive retail"
+    ]
+  },
+  "carve-interactive": {
+    "label": "Persistent summary APIs",
+    "driver": "3e8136216638dbee870b58aec17199aec004b547",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/carve-interactive --logs $work/errors/carve-interactive --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --rsi $work/summary --engines skarve skarve-skv skarve-rsi exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla --boundary persistent --cases visit return"
+    ]
+  },
+  "planar": {
+    "label": "Grid and boundary algorithms",
+    "driver": "8decde32aae5a29ca4b0609cd1afed936a6a96d2",
+    "steps": [
+      "rectangles.py --work $work/frozen --out $work/raw/build-prefix --index $work/rows --row-prefix --cpus 1 4",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/planar --logs $work/errors/planar --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --row-prefix $work/rows --geos-grid $work/geos_grid.so --duck-spatial $work/dds/libs --coverage-trials $work/rust-extensions --cases three thirty drive retail admin hex boxes --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio controlledburn-rs burnscars exactcover geos-grid duck-spatial prefix-direct prefix-map"
+    ]
+  },
+  "sampling": {
+    "label": "Estimated coverage",
+    "driver": "c92f32d007328bdbf09e4fe6fa7db466f4816cb4",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/sampling --logs $work/errors/sampling --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 --cases three thirty drive --engines skarve exact-feature gdal-feature terrio sample-center-4 sample-center-10 sample-regionmask sample-rio terra-latest-weights-grid --sampling $work/bpython --r-extra $work/r-current --tbb $work/cpp/tbb"
+    ]
+  },
+  "dev": {
+    "label": "Version sensitivity",
+    "driver": "c92f32d007328bdbf09e4fe6fa7db466f4816cb4",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/dev --logs $work/errors/dev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 --cases three thirty drive admin coast boxes retail hex landsat --engines skarve skarve-skv exact-feature exact-raster exactextractr exact-feature-local exact-raster-local exact-feature-dev exact-raster-dev exactextractr-dev gdal-feature gdal-raster terrio --r-dev $work/r-exact-dev --exact-dev $work/cpp-dev/python --exact-local $work/cpp-local/python"
+    ]
+  },
+  "cog": {
+    "label": "Retiled TIFF and Eider",
+    "driver": "00944dae2c893c136922dcaeb1a234f0dc6d938f",
+    "steps": [
+      "retile.py --work $work/frozen --cog $work/cog4 --cpus 4 --output $work/raw/build-cog",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/cog-$rev --logs $work/errors/cog-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 --boundary warm-files --cases three thirty drive retail admin hex boxes --cog $work/cog4 --eider $work/eider --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio eider eider-cog skarve-cog exact-feature-cog exact-raster-cog gdal-feature-cog gdal-raster-cog terrio-cog"
+    ]
+  },
+  "million": {
+    "label": "Large native batches",
+    "driver": "5da6b3d6ad9a382a404aec3bc5e400eb79d6d6e3",
+    "steps": [
+      "million.py --work $work/many --skv $work/million-$rev.skv --reference $work/scale-ref --bindings $engine/bindings/python --output $work/raw/million-$rev --logs $work/errors/million-$rev --meter $work/meter600 --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --library $library --sha $sha"
+    ]
+  }
+}

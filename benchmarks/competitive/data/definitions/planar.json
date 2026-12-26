@@ -1,0 +1,117 @@
+{
+  "admin": {
+    "count": 416,
+    "empty": 0,
+    "sha256": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa"
+  },
+  "boxes": {
+    "count": 4096,
+    "empty": 1666,
+    "sha256": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "buildings": {
+    "count": 416,
+    "empty": 0,
+    "sha256": "3528f1c5074c9dff81329f10bfcddbf13b40586a8c4719da1b66bced7358f867"
+  },
+  "coast": {
+    "count": 6,
+    "empty": 0,
+    "sha256": "e34c6e81a9540b1cb3a5528624f8a8ab54124f7edc66515bd1caf280ba1cdc47"
+  },
+  "cover": {
+    "count": 6,
+    "empty": 0,
+    "sha256": "b45cd6b237ad95123308fdaf3def86943c9537e87c864c54f84f342bc72f63fa"
+  },
+  "direct": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "drive": {
+    "count": 12,
+    "empty": 0,
+    "sha256": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170"
+  },
+  "fragments": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80"
+  },
+  "gpw": {
+    "count": 6,
+    "empty": 0,
+    "sha256": "6ae09fc75372d3889a62db850a869dec3b12aae7f930f25e157fad0474a6c665"
+  },
+  "hex": {
+    "count": 2048,
+    "empty": 0,
+    "sha256": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436"
+  },
+  "http": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "islands": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "5ab134654b65dc08934d8ec32fea0eb328093b8753db144de4b2715f2542656e"
+  },
+  "landsat": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80"
+  },
+  "ranks": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "cf39ef65f2bfc769b36551995d2cfa3ad2feea5e717caf16c40c7f9f09dc8e47"
+  },
+  "retail": {
+    "count": 256,
+    "empty": 0,
+    "sha256": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078"
+  },
+  "return": {
+    "count": 25,
+    "empty": 0,
+    "sha256": "08f417c38f9509ec7f3eb2d5b89c23a478c0c59ba19095d0d080f1cb8cfadfae"
+  },
+  "scale16": {
+    "count": 16,
+    "empty": 0,
+    "sha256": "7bf451f732750c80c2c6d1871a5628311acfc9e4b7df9ae3ddeea27807fe31ff"
+  },
+  "scale64": {
+    "count": 64,
+    "empty": 0,
+    "sha256": "ec928be43e5321b14c22d3bed75b35ac9423add309df9e76105505337d98f61a"
+  },
+  "stack": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "ab60025041a99b6b24b20d2f7b64cad38ea80a0c90c6eee10da7ee3e03a26757"
+  },
+  "thirty": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "three": {
+    "count": 1,
+    "empty": 0,
+    "sha256": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac"
+  },
+  "visit": {
+    "count": 25,
+    "empty": 0,
+    "sha256": "2e2f1d909688d082c03b8649f08eb8cbae67da03de812e6e626fe28f21a08db2"
+  },
+  "weather": {
+    "count": 15,
+    "empty": 0,
+    "sha256": "9c6609e378dcfead72203f5b62a7257be52a7c143f96897201f26c510d805baf"
+  }
+}
