@@ -1,0 +1,257 @@
+"""One resident process per engine and input. Read one request per line on stdin."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import resource
+import sys
+import time
+
+
+def counters():
+    try:
+        return {k: int(v) for k, v in (s.split(":") for s in Path("/proc/self/io").read_text().splitlines())}
+    except OSError:
+        return {}
+
+
+def extract_columns(rows, keys, id_key="zone_id"):
+    return [str(r[id_key]) for r in rows], [[r[key] for r in rows] for key in keys]
+
+
+def skarve_api(config):
+    import skarve
+    from contextlib import ExitStack
+    import pandas  # noqa: F401   public default tables
+
+    boundary = config["boundary"]
+    n, fields = config["bands"], config["fields"]
+    keys = [f"band_{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
+    path, zones = config["raster"], config["zones"]
+    settings = {} if boundary == "default" else {"threads": config["cpus"]}
+    if boundary == "prepared":
+        import geopandas as gpd
+        zones = gpd.read_file(zones)
+    if boundary == "persistent":
+        features = json.loads(Path(config["geojson"]).read_text())["features"]
+        # Use the open file for the session, while each call measures a distinct zone.
+        ids = [f["properties"]["zone_id"] for f in features]
+        outlines = [f["geometry"] for f in features]
+
+        def run():
+            with ExitStack() as stack:
+                engine = stack.enter_context(skarve.Skarve())
+                source = stack.enter_context(engine.infuse(path))
+                sums, ms = [], []
+                for polygon in outlines:
+                    t0 = time.perf_counter_ns()
+                    result = source.carve(polygon, metrics=["sum"])
+                    sums.append(result["bands"][0]["fractional_sum"])
+                    ms.append((time.perf_counter_ns() - t0) * 1e-6)
+            return ids, [sums], ms
+        return run
+
+    def run():
+        if boundary == "default":
+            out = skarve.zonal_stats(zones, path, fields, include=["zone_id"])
+            return out.zone_id.tolist(), [out[k].tolist() for k in keys], []
+        table = skarve.zonal_stats(zones, path, fields, output="records", include=["zone_id"], **settings)
+        return *extract_columns(table, keys), []
+    return run
+
+
+def exact_api(config):
+    import exactextract
+    from osgeo import gdal, ogr
+    gdal.UseExceptions()
+    ogr.UseExceptions()
+    zones, raster = config["zones"], config["raster"]
+    fields, n = config["fields"], config["bands"]
+    keys = [f"band_{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
+    kwargs = {"include_cols": ["zone_id"]}
+    if config["boundary"] != "default":
+        kwargs["strategy"] = config["engine"].split("-")[1] + "-sequential"
+    if config["boundary"] == "prepared":
+        zones = ogr.Open(zones)
+    if config["boundary"] == "persistent":
+        from exactextract.feature import JSONFeatureSource
+        features = json.loads(Path(config["geojson"]).read_text())["features"]
+        single = [JSONFeatureSource([f]) for f in features]
+
+        def run():
+            with gdal.Open(raster) as source:
+                out, ms = [], []
+                for zone in single:
+                    t0 = time.perf_counter_ns()
+                    row, = exactextract.exact_extract(source, zone, fields, **kwargs)
+                    out.append(row["properties"])
+                    ms.append((time.perf_counter_ns() - t0) * 1e-6)
+            return *extract_columns(out, keys), ms
+        return run
+
+    def run():
+        rows = exactextract.exact_extract(raster, zones, fields, **kwargs)
+        return *extract_columns([f["properties"] for f in rows], keys), []
+    return run
+
+
+def gdal_api(config):
+    from osgeo import gdal
+    import numpy as np
+    gdal.UseExceptions()
+    fields, n = config["fields"], config["bands"]
+    keys = [f"{s}_band_{i+1}" if n > 1 else s for i in range(n) for s in fields]
+    if "median" in fields:
+        raise NotImplementedError("No equivalent fractional quantile")
+    kwargs = dict(output="", output_format="MEM", stat=fields, include_field=["zone_id"])
+    if config["boundary"] != "default" or config["engine"] != "gdal-center":
+        kwargs["pixels"] = "default" if config["engine"] == "gdal-center" else "fractional"
+    if config["boundary"] != "default" and config["engine"] != "gdal-center":
+        kwargs["strategy"] = config["engine"].split("-")[1]
+    zones, raster = config["zones"], config["raster"]
+    if config["boundary"] == "prepared":
+        zones = gdal.VectorTranslate("", zones, format="Memory")
+
+    def apply(path, vector):
+        with gdal.Run("raster", "zonal-stats", input=path, zones=vector, **kwargs) as algo:
+            output = algo.Output()  # The layer borrows the dataset.
+            layer = output.GetLayer(0)
+            stream = layer.GetArrowStreamAsNumPy(options=["INCLUDE_FID=NO", "INCLUDE_GEOMETRY=NO"])
+            ids, columns = [], [[] for _ in keys]
+            for batch in stream:
+                ids.extend(batch["zone_id"].astype(str).tolist())
+                for dst, key in zip(columns, keys):
+                    dst.extend(np.ma.asarray(batch[key]).tolist())
+            del stream, layer, output
+        return ids, columns
+
+    if config["boundary"] == "persistent":
+        features = json.loads(Path(config["geojson"]).read_text())["features"]
+        singles = [gdal.OpenEx(json.dumps(f), gdal.OF_VECTOR) for f in features]
+
+        def run():
+            ids, values, ms = [], [], []
+            with gdal.Open(raster) as source:
+                for zone in singles:
+                    t0 = time.perf_counter_ns()
+                    keys_out, (sums,) = apply(source, zone)
+                    ids.extend(keys_out)
+                    values.extend(sums)
+                    ms.append((time.perf_counter_ns() - t0) * 1e-6)
+            return ids, [values], ms
+        return run
+
+    return lambda: (*apply(raster, zones), [])
+
+
+def terrio_api(config):
+    import terrio
+    n, fields = config["bands"], config["fields"]
+    keys = [f"raster1_b{i+1}_{s}" for i in range(n) for s in fields]
+    zones, raster = config["zones"], config["raster"]
+    fractional = config["engine"] == "terrio"
+    if config["boundary"] == "prepared":
+        zones = terrio.open_vector(zones).layers[0]
+
+    def apply(layer, image):
+        result = terrio.zonal_stats(layer, image, stats=fields, bands=list(range(1, n + 1)),
+                                   fractional=fractional)
+        cols = result.columns()
+        return cols["zone_id"], [cols[key] for key in keys]
+
+    if config["boundary"] == "persistent":
+        features = json.loads(Path(config["geojson"]).read_text())["features"]
+        singles = [terrio.Layer.from_geojson(json.dumps(f)) for f in features]
+
+        def run():
+            ids, values, ms = [], [], []
+            src = terrio.open_raster(raster)
+            for part in singles:
+                t0 = time.perf_counter_ns()
+                keys_out, (sums,) = apply(part, src)
+                ids.extend(keys_out)
+                values.extend(sums)
+                ms.append((time.perf_counter_ns() - t0) * 1e-6)
+            return ids, [values], ms
+        return run
+    return lambda: (*apply(zones, raster), [])
+
+
+def cogzilla_api(config):
+    import cogzilla
+    import pyogrio
+    # Its Arrow stream accepts WKB and the CRS metadata from the same GeoPackage.
+    path, zones = config["raster"], config["zones"]
+    n, fields = config["bands"], config["fields"]
+    keys = [f"b{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
+    opts = dict(stats=fields, id_field="zone_id", bands=list(range(1, n+1)))
+    # Full resolution and coverage semantics are part of the task, even at defaults.
+    opts.update(max_size=0, exact=True)
+    ready = config["boundary"] in ("prepared", "persistent")
+    if ready:
+        vectors = pyogrio.read_arrow(zones)[1]
+    if config["boundary"] == "persistent":
+        singles = [vectors.slice(i, 1) for i in range(len(vectors))]
+
+        def run():
+            reader = cogzilla.open_cog(path)
+            rows, ms = [], []
+            for item in singles:
+                t0 = time.perf_counter_ns()
+                rows.extend(reader.zonal_stats(item, **opts).to_dicts())
+                ms.append((time.perf_counter_ns() - t0) * 1e-6)
+            return *extract_columns(rows, keys, "id"), ms
+        return run
+
+    def run():
+        table = vectors if ready else pyogrio.read_arrow(zones)[1]
+        reader = cogzilla.open_cog(path)
+        rows = reader.zonal_stats(table, **opts).to_dicts()
+        return *extract_columns(rows, keys, "id"), []
+    return run
+
+
+def setup(config):
+    engine = config["engine"]
+    adapters = {
+        "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
+        "terrio": terrio_api, "cogzilla": cogzilla_api,
+    }
+    if config["raster"].startswith("http://") and engine.startswith(("gdal-", "exact-")):
+        config["raster"] = "/vsicurl/" + config["raster"]
+    return adapters[engine.split("-")[0]](config)
+
+
+def once(run):
+    io = counters()
+    cpu = time.process_time_ns()
+    started = time.perf_counter_ns()
+    ids, values, inner = run()
+    elapsed = (time.perf_counter_ns() - started) * 1e-6
+    used = (time.process_time_ns() - cpu) * 1e-6
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
+    after = counters()
+
+    def delta(k):
+        return after[k] - io[k] if k in io and k in after else None
+    return dict(ok=True, table=dict(ids=ids, columns=values), query_ms=inner,
+                ms=elapsed, cpu_ms=used, rss_mib=rss, logical_read=delta("rchar"),
+                physical_read=delta("read_bytes"))
+
+
+def main():
+    config = json.loads(sys.argv[1])
+    run = None
+    for _ in sys.stdin:
+        try:
+            if run is None:
+                run = setup(config)
+            reply = json.dumps(once(run), separators=(",", ":"), allow_nan=False)
+        except Exception as error:
+            reply = json.dumps(dict(ok=False, error=f"{type(error).__name__} {error}"))
+        print(reply, flush=True)
+
+
+if __name__ == "__main__":
+    main()

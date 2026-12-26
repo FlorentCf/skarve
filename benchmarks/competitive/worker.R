@@ -1,0 +1,116 @@
+#!/usr/bin/env Rscript
+# A worker receives the same GeoPackage, field order and pixel grid as the Python workers.
+suppressPackageStartupMessages({
+    library(jsonlite)
+    library(terra)
+})
+cfg <- fromJSON(commandArgs(trailingOnly = TRUE)[1])
+if (cfg$engine == "exactextractr") suppressPackageStartupMessages({
+    library(exactextractr)
+    library(sf)
+})
+terraOptions(progress = 0)
+fields <- cfg$fields
+nb <- cfg$bands
+segment <- cfg$boundary == "persistent"
+read_zones <- function() {
+    if (cfg$engine == "terra") vect(cfg$zones) else st_read(cfg$zones, quiet = TRUE)
+}
+prepare <- cfg$boundary == "prepared" || segment
+if (prepare) saved <- read_zones()
+
+compute <- function(image, v) {
+    ids <- as.character(v$zone_id)
+    if (cfg$engine == "exactextractr") {
+        # Use the built-in C++ summaries. Returning individual pixels to an
+        # R closure is unnecessary and can be very expensive.
+        answer <- exact_extract(image, v, fields, append_cols = "zone_id", force_df = TRUE, progress = FALSE)
+        ids <- as.character(answer$zone_id)
+        keys <- if (nb == 1) fields else unlist(lapply(seq_len(nb), function(i) paste0(fields, ".band_", i)))
+        if (!all(keys %in% names(answer))) stop(paste("Unexpected fields", toString(names(answer))))
+        return(list(ids=as.list(ids), columns=unname(lapply(keys, function(k) as.list(answer[[k]])))))
+    }
+    if ("median" %in% fields) stop("unsupported rank rule")
+    if (identical(fields, "sum")) {
+        answer <- extract(image, v, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+        if (!identical(as.integer(answer$ID), seq_along(ids))) stop("Unexpected result IDs")
+        cols <- lapply(seq_len(nb), function(i) as.list(answer[[i+1]]))
+    } else {
+        # Terra cannot compute these five statistics together with an
+        # exact coverage count in one built-in operation. Extract only once.
+        df <- extract(image, v, exact = TRUE, ID = TRUE, raw = TRUE)
+        df <- as.data.frame(df)
+        if (is.null(df$fraction) || !all(df$ID %in% seq_along(ids))) stop("Unexpected extraction schema")
+        by_id <- split(seq_len(nrow(df)), factor(df$ID, levels = seq_along(ids)))
+        cols <- list()
+        for (i in seq_len(nb)) {
+            a <- df[[i + 1]]
+            good <- is.finite(a) & is.finite(df$fraction) & df$fraction > 0
+            aggregate_one <- function(index) {
+                keep <- index[good[index]]
+                x <- a[keep]
+                m <- df$fraction[keep]
+                total <- sum(x * m)
+                support <- sum(m)
+                c(sum=total, count=support, mean=if (support > 0) total / support else NA_real_,
+                  min=if (length(x)) min(x) else NA_real_, max=if (length(x)) max(x) else NA_real_)
+            }
+            result <- do.call(rbind, lapply(by_id, aggregate_one))
+            for (field in fields) cols[[length(cols)+1L]] <- as.list(unname(result[,field]))
+        }
+    }
+    list(ids=as.list(ids), columns=cols)
+}
+
+run <- function() {
+    image <- rast(cfg$raster)
+    names(image) <- paste0("band_", seq_len(nb))
+    v <- if (prepare) saved else read_zones()
+    if (!segment) return(compute(image, v))
+    ids <- values <- times <- list()
+    for (i in seq_len(nrow(v))) {
+        tick <- as.numeric(Sys.time())
+        row <- compute(image, v[i,])
+        values[[i]] <- row$columns[[1]][[1]]
+        ids[[i]] <- row$ids[[1]]
+        times[[i]] <- 1000 * (as.numeric(Sys.time()) - tick)
+    }
+    list(ids=ids, columns=list(values), query_ms=times)
+}
+proc_io <- function() {
+    if (!file.exists("/proc/self/io")) return(NULL)
+    lines <- readLines("/proc/self/io", warn=FALSE)
+    v <- as.numeric(sub(".*: ", "", lines))
+    names(v) <- sub(":.*", "", lines)
+    v
+}
+once <- function() {
+    before <- proc_io()
+    cpu <- proc.time()
+    start <- as.numeric(Sys.time())
+    tab <- run()
+    elapsed <- (as.numeric(Sys.time()) - start) * 1000
+    used <- proc.time() - cpu
+    io <- proc_io() - before
+    rss <- NA_real_
+    if (file.exists("/proc/self/status")) {
+        line <- grep("^VmHWM:", readLines("/proc/self/status", warn=FALSE), value=TRUE)
+        if (length(line)) rss <- as.numeric(gsub("[^0-9]", "", line))/1024
+    }
+    for (column in tab$columns) {
+        v <- unlist(column)
+        if (any(is.nan(v)) || any(is.infinite(v))) stop("Nonfinite statistic")
+    }
+    list(ok=TRUE, table=list(ids=tab$ids, columns=tab$columns), query_ms=tab$query_ms,
+         ms=elapsed, cpu_ms=1000 * sum(used[c("user.self","sys.self")]), rss_mib=rss,
+         logical_read=unname(io["rchar"]), physical_read=unname(io["read_bytes"]))
+}
+input <- file("stdin", "r")
+repeat {
+    line <- readLines(input, n=1, warn=FALSE)
+    if (length(line) == 0) break
+    response <- tryCatch(once(), error=function(err) list(ok=FALSE, error=conditionMessage(err)))
+    cat(toJSON(response, digits=I(17), auto_unbox=TRUE, na="null", null="null"), "\n", sep="")
+    flush(stdout())
+}
+close(input)

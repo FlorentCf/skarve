@@ -1,0 +1,277 @@
+"""Run one workload on one machine using deterministic, interleaved paired rounds."""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import random
+import re
+import selectors
+import subprocess
+import sys
+import time
+
+from agreement import CASES, FIELDS, MANIFEST, REG, ROOT, Check, fields, finite_number
+
+PRIMARY = REG["primary"]
+ALL = PRIMARY["targets"] + PRIMARY["comparators"]
+
+
+def sha(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def emit(stream, row):
+    print(json.dumps(row, separators=(",", ":"), allow_nan=False), file=stream, flush=True)
+
+
+def safe(message, args):
+    # Avoid recording local paths, worker environments or stack traces in shared output.
+    result = str(message)
+    for path in (args.work, args.output, args.reference, args.skv, args.bench, args.r, args.library.parent, ROOT):
+        result = result.replace(str(path), f"<{path.name}>")
+    return re.sub(r"(?:/[^\s'\"]+){2,}", "<path>", result).replace("\n", " ")[:280]
+
+
+def config(args, engine, name, cpus, boundary):
+    job = CASES[name]
+    raster = MANIFEST["rasters"][job["raster"]]
+    path = args.work / raster["path"]
+    if engine == "skarve-skv":
+        # A two-CPU scaling study may explicitly reuse the four-CPU build.
+        path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
+    return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
+                geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
+                fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary)
+
+
+def runtime(args, cfg):
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "NUMBA_CACHE_DIR", "TZ") if k in os.environ}
+    cpus = str(cfg["cpus"])
+    env.update(PROJ_NETWORK="OFF", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", NUMEXPR_NUM_THREADS="1")
+    if cfg["boundary"] != "default":
+        env.update(SKARVE_THREADS=cpus, GDAL_NUM_THREADS=cpus, OMP_NUM_THREADS=cpus, RAYON_NUM_THREADS=cpus,
+                   GDAL_CACHEMAX=str(args.cache_mib), POLARS_MAX_THREADS=cpus, TOKIO_WORKER_THREADS=cpus)
+    payload = json.dumps(cfg, separators=(",", ":"))
+    engine = cfg["engine"]
+    if engine in ("terra", "exactextractr"):
+        root = args.r
+        command = [str(root/"bin/Rscript"), "--vanilla", str(ROOT/"worker.R"), payload]
+    elif engine.startswith(("gdal-", "exact-")):
+        root = args.bench
+        command = [str(root/"bin/python"), str(ROOT/"worker.py"), payload]
+    else:
+        root = None
+        command = [sys.executable, str(ROOT/"worker.py"), payload]
+        if engine.startswith("skarve"):
+            env["SKARVE_LIBRARY"] = str(args.library)
+            env["PYTHONPATH"] = str(args.bindings)
+    if root:
+        env.update(PROJ_DATA=str(root/"share/proj"), GDAL_DATA=str(root/"share/gdal"),
+                   LD_LIBRARY_PATH=str(root/"lib"), PATH=f"{root}/bin:{env['PATH']}")
+    return command, env
+
+
+class Process:
+    def __init__(self, args, cfg):
+        self.args = args
+        self.cfg = cfg
+        self.child = None
+        self.problem = None
+        self.log = None
+
+    def close(self):
+        if self.child is not None:
+            self.child.stdin.close()
+            try:
+                self.child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait()
+            self.child.stdout.close()
+            self.child = None
+        if self.log:
+            self.log.close()
+            self.log = None
+
+    def call(self):
+        if self.problem:
+            return dict(ok=False, status="unavailable", error=self.problem)
+        try:
+            return self.read()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.problem = safe(exc, self.args)
+            self.close()
+            return dict(ok=False, status="timeout" if isinstance(exc, TimeoutError) else "failed",
+                        error=self.problem)
+
+    def read(self):
+        cfg, args = self.cfg, self.args
+        cold = cfg["boundary"] == "cold"
+        if self.child is None:
+            command, env = runtime(args, cfg)
+            if not cfg["raster"].startswith("http") and not Path(cfg["raster"]).is_file():
+                raise RuntimeError("Missing compiled or direct input")
+            self.log = (args.logs / f"{cfg['engine']}.stderr").open("a")
+            parent_start = time.perf_counter_ns()
+            self.child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=self.log, cwd=args.logs)
+        else:
+            parent_start = time.perf_counter_ns()
+        child = self.child
+        child.stdin.write(b"run\n")
+        child.stdin.flush()
+        with selectors.DefaultSelector() as selector:
+            selector.register(child.stdout, selectors.EVENT_READ)
+            if not selector.select(180):
+                child.kill()
+                raise TimeoutError("180 s timeout")
+            line = child.stdout.readline()
+        if not line:
+            code = child.wait(timeout=2)
+            raise RuntimeError(f"Worker exited without a result (code {code})")
+        answer = json.loads(line)
+        if cold:
+            self.close()
+        client = (time.perf_counter_ns() - parent_start) * 1e-6
+        if answer.get("error"):
+            answer["error"] = safe(answer["error"], args)
+        answer["client_ms"] = client
+        return answer
+
+
+def check_case(args, name):
+    spec = CASES[name]
+    raster = MANIFEST["rasters"][spec["raster"]]
+    if sha(args.work / raster["path"]) != raster["sha256"]:
+        raise ValueError(f"{name} raster differs from frozen input")
+    if sha(args.work / "zones" / f"{name}.geojson") != spec["geojson_sha256"]:
+        raise ValueError(f"{name} geometry differs from frozen input")
+    import geopandas as gpd
+    import shapely as sh
+    features = json.loads((args.work / "zones" / f"{name}.geojson").read_text())["features"]
+    expected = [f["properties"]["zone_id"] for f in features]
+    vectors = gpd.read_file(args.work / "zones" / f"{name}.gpkg", layer="zones")
+    if (list(vectors.zone_id) != expected or vectors.crs != raster["crs"] or
+            not sh.equals_exact(vectors.geometry.values,
+                                [sh.geometry.shape(f["geometry"]) for f in features], 0).all()):
+        raise ValueError(f"{name} GeoPackage differs from frozen geometry")
+    gate = Check(args.reference / (name + ".json"), fields(name))
+    if expected != gate.keys:
+        raise ValueError(f"{name} reference IDs differ from holdout")
+    return gate
+
+
+def evaluate(reply, gate, boundary):
+    data = reply.pop("table", None)
+    if not reply.get("ok"):
+        reply.setdefault("status", "unsupported" if "unsupported" in reply.get("error", "").lower() else "failed")
+        return reply
+    if not data or any(not finite_number(reply.get(k)) or reply[k] <= 0 for k in ("ms", "client_ms")):
+        return dict(ok=False, status="failed", error="No result or invalid time")
+    check = gate.check(data)
+    reply.update(status="ok" if check["valid"] else "invalid", check=check)
+    reply["time_ms"] = reply["client_ms"] if boundary == "cold" else reply["ms"]
+    return reply
+
+
+def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
+    gate = check_case(args, name)
+    workers = {key: Process(args, config(args, key, name, cpus, boundary)) for key in engines}
+    seed = f"{REG['seed']}/{name}/{boundary}/{cpus}/{stage}"
+    print(f"{name} {boundary} {cpus} CPUs, {pairs} measured rounds", flush=True)
+    try:
+        for i in range(pairs + 1):
+            order = list(workers)
+            random.Random(f"{seed}/{i}").shuffle(order)
+            for pos, engine in enumerate(order):
+                worker = workers[engine]
+                reply = evaluate(worker.call(), gate, boundary)
+                emit(stream, dict(workload=name, cpus=cpus, boundary=boundary, engine=engine,
+                                 stage=stage, planned=pairs, rep=i, order=pos, **reply))
+                if i == 0:
+                    print(" ", engine, reply.get("status"), reply.get("error", "")[:115],
+                          str(reply.get("check", {}).get("first") or "")[:129], flush=True)
+                if i == 0 and not reply.get("ok"):
+                    # An unsupported API or a worker crash should not be retried
+                    # 21 times. Keep all planned slots as explicit exclusions.
+                    worker.problem = reply.get("error", "warm-up failed")
+    finally:
+        for worker in workers.values():
+            worker.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
+        parser.add_argument("--"+name, type=Path, required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--cases", nargs="+", choices=list(CASES), default=PRIMARY["workloads"])
+    parser.add_argument("--cpus", nargs="+", type=int, default=[1, 4])
+    parser.add_argument("--engines", nargs="+", default=ALL)
+    parser.add_argument("--boundary", default="warm-files")
+    parser.add_argument("--stage", choices=("primary","confirmation","secondary","diagnostic"), default="primary")
+    parser.add_argument("--cache-mib", type=int, default=128)
+    parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
+    args = parser.parse_args()
+    for key in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
+        setattr(args, key, getattr(args, key).resolve())
+    args.output.mkdir(parents=True, exist_ok=True)
+    args.logs.mkdir(exist_ok=True, parents=True)
+    if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
+        parser.error("Repeated engines, cases or budgets")
+    if set(args.engines) - set(ALL):
+        parser.error("Unknown engine")
+    if args.boundary not in ("warm-files", "prepared", "persistent", "cold", "default"):
+        parser.error("Unknown boundary")
+    if args.stage in ("primary", "confirmation"):
+        if (args.engines != ALL or args.reuse_index or args.boundary != "warm-files" or args.cache_mib != 128
+                or set(args.cases) - set(PRIMARY["workloads"]) or set(args.cpus) - {1, 4}):
+            parser.error("Primary settings differ from registration")
+        if args.stage == "confirmation" and (args.cpus != [4] or set(args.cases) - {"three", "thirty", "retail"}):
+            parser.error("Invalid confirmation")
+    if not re.fullmatch(r"[a-f0-9]{40}", args.sha):
+        parser.error("Supply a full engine commit")
+    if (args.work / "holdout.json").read_bytes() != (ROOT / "holdout.json").read_bytes():
+        parser.error("Unexpected holdout")
+    cpu_ids = sorted(os.sched_getaffinity(0))
+    pairs = dict(primary=PRIMARY["repetitions"], confirmation=PRIMARY["extra_pairs"],
+                 secondary=REG["secondary"]["repetitions"], diagnostic=0)[args.stage]
+    indexes = {}
+    if "skarve-skv" in args.engines:
+        for case in args.cases:
+            for n in args.cpus:
+                index = Path(config(args, "skarve-skv", case, n, args.boundary)["raster"])
+                key = str(index.relative_to(args.skv))
+                if key not in indexes:
+                    indexes[key] = sha(index) if index.is_file() else None
+    cgroup = Path("/sys/fs/cgroup")
+    meta = dict(commit=args.sha, library_sha256=sha(args.library), holdout=sha(ROOT / "holdout.json"),
+                scripts={p: sha(ROOT / p) for p in ("agreement.py","run.py","worker.py","worker.R","oracle.py")},
+                reference={name: sha(args.reference / (name + ".json")) for name in args.cases},
+                indexes=indexes, reuse_index=args.reuse_index, python=platform.python_version(),
+                limits={p: (cgroup/p).read_text().strip() for p in ("cpu.max", "memory.max") if (cgroup/p).exists()},
+                registration=sha(ROOT / "registration.json"), cpu_ids=cpu_ids,
+                started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                platform=platform.platform(), cpu_model=next((x.split(":")[-1].strip()
+                for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None),
+                stage=args.stage, boundary=args.boundary, cases=args.cases, engines=args.engines,
+                cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
+    with (args.output/"host.json").open("x") as info:
+        print(json.dumps(meta, indent=2), file=info)
+    with (args.output/"trials.jsonl").open("x") as results:
+        for case in args.cases:
+            for n in args.cpus:
+                if n < 1 or n > len(cpu_ids):
+                    parser.error("Unavailable CPU count")
+                os.sched_setaffinity(0, cpu_ids[:n])
+                trial(args, case, n, args.boundary, args.engines, pairs, results, args.stage)
+
+
+if __name__ == "__main__":
+    main()
