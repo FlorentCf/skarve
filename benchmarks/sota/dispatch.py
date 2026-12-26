@@ -7,8 +7,10 @@ and competitor engines (isolated conda-forge GDAL 3.12+ / GEOS 3.14 / R terra).
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 
@@ -171,24 +173,30 @@ class RuntimeConfig:
         comp_bin = Path(competitor_python).resolve().parent
         self.competitor_prefix = comp_bin.parent if comp_bin.name == "bin" else None
 
-    def skarve_env(self) -> dict[str, str]:
+    def base_env(self) -> dict[str, str]:
         env = {}
         for k in ("HOME", "USER", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"):
             if k in os.environ:
                 env[k] = os.environ[k]
         env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        env["PYTHONPATH"] = str(REPO_ROOT / "bindings" / "python")
-        if self.skarve_library:
-            env["SKARVE_LIBRARY"] = self.skarve_library
         env["OMP_NUM_THREADS"] = "1"
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["MKL_NUM_THREADS"] = "1"
         env["GDAL_NUM_THREADS"] = "1"
         env["GDAL_CACHEMAX"] = "64"
+        env["PROJ_NETWORK"] = "OFF"
+        return env
+
+    def skarve_env(self) -> dict[str, str]:
+        env = self.base_env()
+        env["PYTHONPATH"] = str(REPO_ROOT / "bindings" / "python")
+        if self.skarve_library:
+            env["SKARVE_LIBRARY"] = self.skarve_library
+        env["SKARVE_THREADS"] = "1"
         return env
 
     def competitor_env(self) -> dict[str, str]:
-        env = os.environ.copy()
+        env = self.base_env()
         if self.competitor_prefix is not None:
             bin_dir = str(self.competitor_prefix / "bin")
             lib_dir = str(self.competitor_prefix / "lib")
@@ -201,13 +209,26 @@ class RuntimeConfig:
             if proj_data.is_dir():
                 env["PROJ_DATA"] = str(proj_data)
                 env["PROJ_LIB"] = str(proj_data)
-        env.pop("PYTHONPATH", None)
-        env["OMP_NUM_THREADS"] = "1"
-        env["OPENBLAS_NUM_THREADS"] = "1"
-        env["MKL_NUM_THREADS"] = "1"
-        env["GDAL_NUM_THREADS"] = "1"
-        env["GDAL_CACHEMAX"] = "64"
         return env
+
+
+def parse_response(line: str, engine: str) -> dict:
+    data = json.loads(line)
+    if not isinstance(data, dict) or data.get("engine") != engine or type(data.get("ok")) is not bool:
+        raise ValueError("Missing or incorrect engine/status")
+    # json.loads accepts NaN, Infinity and overflowing exponents.
+    json.dumps(data, allow_nan=False)
+    if data["ok"]:
+        elapsed = data.get("compute_wall_ms")
+        if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed <= 0:
+            raise ValueError("Invalid compute time")
+    return data
+
+
+def available_cpus() -> list[int]:
+    if hasattr(os, "sched_getaffinity"):
+        return sorted(os.sched_getaffinity(0))
+    return list(range(os.cpu_count() or 1))
 
 
 def run_engine(
@@ -249,7 +270,7 @@ def run_engine(
             cmd.append("--return-rows")
         env = rt.skarve_env()
         if engine.endswith("-mt"):
-            env["SKARVE_THREADS"] = str(os.cpu_count() or 4)
+            env["SKARVE_THREADS"] = str(len(available_cpus()))
     elif engine.startswith("exactextract-"):
         strategy = "feature-sequential" if engine.endswith("feature") else "raster-sequential"
         cmd = [
@@ -298,7 +319,7 @@ def run_engine(
         env = rt.competitor_env()
         if engine == "gdal-zonal-frac-mt":
             env["GDAL_NUM_THREADS"] = "ALL_CPUS"
-            env["OMP_NUM_THREADS"] = str(os.cpu_count() or 4)
+            env["OMP_NUM_THREADS"] = str(len(available_cpus()))
     elif engine in ("rasterstats-center", "rasterio-mask"):
         cmd = [
             rt.competitor_python,
@@ -335,6 +356,9 @@ def run_engine(
     else:
         raise ValueError(f"Unknown engine: {engine}")
 
+    taskset = shutil.which("taskset") if hasattr(os, "sched_getaffinity") else None
+    if taskset and not engine.endswith("-mt"):
+        cmd = [taskset, "--cpu-list", str(available_cpus()[0]), *cmd]
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_s)
@@ -346,10 +370,14 @@ def run_engine(
             "process_wall_ms": round((time.perf_counter() - t0) * 1000.0, 3),
             "error": f"Timed out after {timeout_s}s",
         }
+    except (OSError, UnicodeError) as error:
+        return {"engine": engine, "ok": False, "error": str(error)[:240]}
     wall_ms = (time.perf_counter() - t0) * 1000.0
     if proc.returncode != 0:
         raw_err = (proc.stderr or proc.stdout).strip()
-        last_line = raw_err.splitlines()[-1].strip() if raw_err else f"exit {proc.returncode}"
+        lines = [text.strip() for text in raw_err.splitlines() if text.strip() and text.strip() != "Execution halted"]
+        last_line = next((line for line in reversed(lines) if line.startswith("Error")),
+                         lines[-1] if lines else f"exit {proc.returncode}")
         return {
             "engine": engine,
             "ok": False,
@@ -367,6 +395,10 @@ def run_engine(
             "process_wall_ms": round(wall_ms, 3),
             "error": f"No JSON output: {last_line[:200]}",
         }
-    data = json.loads(lines[-1])
+    try:
+        data = parse_response(lines[-1], engine)
+    except (ValueError, OverflowError) as error:
+        return {"engine": engine, "ok": False, "process_wall_ms": round(wall_ms, 4),
+                "error": "Invalid worker JSON: " + str(error)[:180]}
     data["process_wall_ms"] = round(wall_ms, 4)
     return data

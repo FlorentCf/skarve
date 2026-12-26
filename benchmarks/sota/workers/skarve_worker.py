@@ -160,6 +160,8 @@ def main() -> int:
 
     load_library()
 
+    t0 = time.perf_counter()
+    c0 = time.process_time()
     zones = load_zones(args.zones_geojson)
     bands = None if args.bands == "all" else [int(x) for x in args.bands.split(",") if x.strip()]
     metrics, extra_opts = metrics_and_opts(args.stat_profile)
@@ -168,9 +170,6 @@ def main() -> int:
     rows = []
     per_query_ms = []
     extra: dict = {}
-
-    t0 = time.perf_counter()
-    c0 = time.process_time()
 
     with Skarve() as engine:
         if args.mode == "single":

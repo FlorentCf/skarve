@@ -50,6 +50,12 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
             raise ValueError("GDAL must return zone_id and distinct statistic columns")
         raw_rows = list(reader)
 
+    if any(None in row or None in row.values() for row in raw_rows):
+        raise ValueError("Malformed CSV row")
+    return normalize_rows(raw_rows, fieldnames, n_bands, stat_profile, zone_ids_order)
+
+
+def normalize_rows(raw_rows, fieldnames, n_bands, stat_profile, zone_ids_order):
     # Detect band column naming convention in GDAL 3.12+/3.13+
     # Single band: "sum", "count", "mean", "min", "max"
     # Multi-band: "band_1_sum" or "sum_1" or "b1_sum" or "1_sum"
@@ -77,7 +83,7 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
     by_id = {}
     for row in raw_rows:
         zid = row["zone_id"]
-        if not zid or zid in by_id or None in row or None in row.values():
+        if not zid or zid in by_id:
             raise ValueError(f"malformed or duplicate GDAL row for zone {zid!r}")
         bands = []
         for b1 in range(1, n_bands + 1):
@@ -109,39 +115,35 @@ def parse_zonal_csv(csv_path: Path, n_bands: int, stat_profile: str, zone_ids_or
     return [{"zone_id": zid, "bands": by_id[zid]} for zid in zone_ids_order]
 
 
-def run_gdal_inproc(
-    raster_loc: str,
-    zones_path: str,
-    out_csv: Path,
-    *,
-    pixels: str,
-    strategy: str,
-    stats: list[str],
-    bands_1based: list[int] | None,
-) -> bool:
-    """Use GDAL 3.12+ Python gdal.Run('raster', 'zonal-stats', ...) directly in-process."""
-    from osgeo import gdal
+def zone_collection(features, crs):
+    # A bare GeoJSON feature collection otherwise defaults to longitude/latitude,
+    # including when the coordinates actually represent metres in a UTM grid.
+    return json.dumps({"type": "FeatureCollection", "features": features,
+                       "crs": {"type": "name", "properties": {"name": crs}}})
 
-    if not hasattr(gdal, "Run"):
-        raise NotImplementedError("GDAL Python bindings have no Run method")
-    kwargs = {
-        "input": raster_loc,
-        "zones": zones_path,
-        "output": str(out_csv),
-        "output-format": "CSV",
-        "overwrite": True,
-        "pixels": pixels,
-        "strategy": strategy,
-        "stat": stats,
-        "include-field": ["zone_id"],
-    }
-    if bands_1based is not None:
-        kwargs["band"] = bands_1based
-    alg = gdal.Run("raster", "zonal-stats", **kwargs)
-    if alg is None:
-        raise RuntimeError("gdal.Run('raster', 'zonal-stats') returned None")
-    alg.Finalize()
-    return True
+
+def in_memory(raster, zones, args, stats, bands, ids):
+    """Materialize all result fields in memory without a CSV round trip."""
+    from osgeo import gdal
+    import numpy as np
+    raw = []
+    with gdal.Run("raster", "zonal-stats", input=raster, zones=zones,
+                  output="", output_format="MEM", pixels=args.pixels,
+                  strategy=args.strategy, stat=stats, band=bands,
+                  include_field=["zone_id"]) as alg:
+        output = alg.Output()
+        layer = output.GetLayer(0)
+        stream = layer.GetArrowStreamAsNumPy(options=["INCLUDE_FID=NO", "INCLUDE_GEOMETRY=NO"])
+        fields = []
+        for batch in stream:
+            fields = list(batch)
+            if "zone_id" not in fields:
+                raise ValueError("Missing GDAL zone_id")
+            cols = [batch[f].astype(str).tolist() if f == "zone_id"
+                    else np.ma.asarray(batch[f]).tolist() for f in fields]
+            raw.extend(dict(zip(fields, row)) for row in zip(*cols, strict=True))
+        del stream, layer, output
+    return normalize_rows(raw, fields, len(bands), args.stat_profile, ids)
 
 
 def run_gdal_cli(
@@ -209,109 +211,59 @@ def main() -> int:
     os.environ["CPL_VSIL_CURL_ALLOWED_EXTENSIONS"] = ".tif,.TIF"
     os.environ["VSI_CACHE"] = "TRUE"
 
-    fc = json.loads(Path(args.zones_geojson).read_text())
-    zone_ids = [str(f["properties"]["zone_id"]) for f in fc["features"]]
-
-    if args.stat_profile == "sum_only":
-        stats = ["sum"]
-    elif args.stat_profile == "quantile":
-        stats = ["median"]
-    else:
-        stats = ["sum", "count", "mean", "min", "max"]
-
-    raster_loc = args.raster
-    if raster_loc.startswith("http://") or raster_loc.startswith("https://"):
-        raster_loc = "/vsicurl/" + raster_loc
-
-    # Determine band list without touching the raster before timing starts
+    if args.stat_profile == "quantile":
+        print(json.dumps({"engine": args.engine, "ok": False, "unsupported": True,
+                          "reason": "The requested exact weighted quartiles are unavailable"}))
+        return 0
+    import numpy  # noqa: F401   load Arrow conversion dependency outside the clock
+    stats = ["sum"] if args.stat_profile == "sum_only" else ["sum", "count", "mean", "min", "max"]
     if args.bands == "all":
-        n_bands = max(1, args.band_count)
-        bands_1based = list(range(1, n_bands + 1))
+        bands = list(range(1, args.band_count + 1))
     else:
-        bands_1based = [int(x) + 1 for x in args.bands.split(",") if x.strip()]
-        n_bands = len(bands_1based)
+        bands = [int(x) + 1 for x in args.bands.split(",") if x.strip()]
+    raster = args.raster
+    if raster.startswith(("http://", "https://")):
+        raster = "/vsicurl/" + raster
 
-    zones_input = args.zones_gpkg if (args.zones_gpkg and Path(args.zones_gpkg).exists()) else args.zones_geojson
+    used_inproc = hasattr(gdal, "Run")
+    if args.mode == "repeated" and not used_inproc:
+        print(json.dumps({"engine": args.engine, "ok": False, "unsupported": True,
+                          "reason": "Repeated queries require an in-process GDAL handle"}))
+        return 0
 
-    rows = []
-    per_query_ms = []
-    used_inproc = False
-
-    with tempfile.TemporaryDirectory(prefix="gdal_zonal_") as tmpdir:
-        tmp = Path(tmpdir)
-        # In repeated mode, prepare per-zone GeoJSON files outside the timed loop
-        single_files = []
-        if args.mode == "repeated":
-            for idx, feat in enumerate(fc["features"]):
-                p = tmp / f"z_{idx:03d}.geojson"
-                p.write_text(json.dumps({"type": "FeatureCollection", "features": [feat]}))
-                single_files.append(p)
-
-        t0 = time.perf_counter()
-        c0 = time.process_time()
-
-        try:
-            if args.mode in ("single", "batch"):
-                out_csv = tmp / "out.csv"
-                try:
-                    used_inproc = run_gdal_inproc(
-                        raster_loc, zones_input, out_csv,
-                        pixels=args.pixels, strategy=args.strategy,
-                        stats=stats, bands_1based=bands_1based,
-                    )
-                except Exception as exc:
-                    if args.stat_profile == "quantile" and ("invalid" in str(exc).lower() or "stat" in str(exc).lower()):
-                        print(json.dumps({"engine": args.engine, "ok": False, "unsupported": True, "reason": str(exc)}))
-                        return 0
-                    run_gdal_cli(
-                        args.gdal_bin, raster_loc, zones_input, out_csv,
-                        pixels=args.pixels, strategy=args.strategy,
-                        stats=stats, bands_1based=bands_1based,
-                    )
-                parsed = parse_zonal_csv(out_csv, n_bands, args.stat_profile, zone_ids)
-                if args.return_rows:
-                    rows = parsed
-            elif args.mode == "repeated":
-                open_ds = gdal.Open(raster_loc)
-                for idx, zpath in enumerate(single_files):
-                    out_csv = tmp / f"out_{idx:03d}.csv"
-                    tq0 = time.perf_counter()
-                    try:
-                        used_inproc = run_gdal_inproc(
-                            open_ds, str(zpath), out_csv,
-                            pixels=args.pixels, strategy=args.strategy,
-                            stats=stats, bands_1based=bands_1based,
-                        )
-                    except Exception:
-                        try:
-                            used_inproc = run_gdal_inproc(
-                                raster_loc, str(zpath), out_csv,
-                                pixels=args.pixels, strategy=args.strategy,
-                                stats=stats, bands_1based=bands_1based,
-                            )
-                        except Exception:
-                            run_gdal_cli(
-                                args.gdal_bin, raster_loc, str(zpath), out_csv,
-                                pixels=args.pixels, strategy=args.strategy,
-                                stats=stats, bands_1based=bands_1based,
-                            )
-                    parsed = parse_zonal_csv(out_csv, n_bands, args.stat_profile, [zone_ids[idx]])
-                    per_query_ms.append(round((time.perf_counter() - tq0) * 1000.0, 4))
-                    if args.return_rows:
-                        rows.extend(parsed)
-                open_ds = None
-        except Exception as exc:
-            if args.stat_profile == "quantile":
-                print(json.dumps({"engine": args.engine, "ok": False, "unsupported": True, "reason": str(exc)}))
-                return 0
-            raise
-
-        compute_wall_ms = (time.perf_counter() - t0) * 1000.0
-        # Combine self + any child CLI CPU / RSS cleanly
-        import resource
-        ru_child = resource.getrusage(resource.RUSAGE_CHILDREN)
-        cpu_ms = ((time.process_time() - c0) + (ru_child.ru_utime + ru_child.ru_stime)) * 1000.0
-        peak_rss_kb = max(read_vmhwm_kb(), int(ru_child.ru_maxrss))
+    # For single and batch, an input ID manifest is validation metadata.
+    # GDAL reads the actual polygon file on the clock. For repeated queries
+    # the GeoJSON is also the source of the individual shapes.
+    if args.mode != "repeated":
+        fc = json.loads(Path(args.zones_geojson).read_text())
+        zone_ids = [str(f["properties"]["zone_id"]) for f in fc["features"]]
+    t0 = time.perf_counter()
+    c0 = time.process_time()
+    rows, per_query_ms = [], []
+    if args.mode == "repeated":
+        fc = json.loads(Path(args.zones_geojson).read_text())
+        zone_ids = [str(f["properties"]["zone_id"]) for f in fc["features"]]
+        with gdal.Open(raster) as source:
+            for feat, zid in zip(fc["features"], zone_ids, strict=True):
+                tick = time.perf_counter()
+                with gdal.OpenEx(zone_collection([feat], args.crs), gdal.OF_VECTOR) as zone:
+                    rows.extend(in_memory(source, zone, args, stats, bands, [zid]))
+                per_query_ms.append(round((time.perf_counter() - tick) * 1000.0, 4))
+    else:
+        vector = args.zones_gpkg or zone_collection(fc["features"], args.crs)
+        if used_inproc:
+            rows = in_memory(raster, vector, args, stats, bands, zone_ids)
+        else:
+            with tempfile.TemporaryDirectory(prefix="gdal_zonal_") as folder:
+                out_csv = Path(folder) / "out.csv"
+                run_gdal_cli(args.gdal_bin, raster, vector, out_csv, pixels=args.pixels,
+                             strategy=args.strategy, stats=stats, bands_1based=bands)
+                rows = parse_zonal_csv(out_csv, len(bands), args.stat_profile, zone_ids)
+    compute_wall_ms = (time.perf_counter() - t0) * 1000.0
+    import resource
+    ru_child = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu_ms = ((time.process_time() - c0) + (ru_child.ru_utime + ru_child.ru_stime)) * 1000.0
+    peak_rss_kb = max(read_vmhwm_kb(), int(ru_child.ru_maxrss))
 
     total_wall_ms = (time.perf_counter() - t_proc_start) * 1000.0
     out = {

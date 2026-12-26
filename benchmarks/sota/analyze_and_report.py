@@ -216,6 +216,13 @@ def analyze(out_dir: Path) -> dict:
                 else:
                     fail_recs.append(r)
             issue = accuracy_issue(correctness, bmeta["dataset_id"], eng, bmeta["stat_profile"])
+            for record in recs:
+                if record.get("warmup_failed"):
+                    issue = issue or "Warm-up failed or disagreed"
+                if record.get("ok") and "gate" in record and record["gate"].get("accepted") is not True:
+                    issue = issue or record["gate"].get("reason") or "Missing exact-workload verification"
+                if record.get("os_cache_requested") == "cold" and record["os_cache"] != "cold":
+                    issue = issue or "OS cache eviction unverified"
             reps = {r["rep"]: r["compute_wall_ms"] for r in ok_recs}
             error = None
             if fail_recs:

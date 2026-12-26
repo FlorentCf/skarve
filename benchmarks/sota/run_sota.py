@@ -21,8 +21,9 @@ import subprocess
 import sys
 import time
 
-from dispatch import ENGINE_META, REPO_ROOT, RuntimeConfig, run_engine
+from dispatch import ENGINE_META, REPO_ROOT, RuntimeConfig, available_cpus, run_engine
 from range_proxy import metered_range_server
+from trial_gate import check_round
 
 SEED = 20261221
 
@@ -35,7 +36,7 @@ def run_cmd_out(cmd: list[str], env: dict[str, str] | None = None) -> str:
         return f"unavailable ({exc})"
 
 
-def collect_host_info(rt: RuntimeConfig, work: Path) -> dict:
+def collect_host_info(rt: RuntimeConfig, work: Path, *, allow_drop_caches=False) -> dict:
     cpu_model = "unavailable"
     try:
         for ln in Path("/proc/cpuinfo").read_text().splitlines():
@@ -106,19 +107,18 @@ def collect_host_info(rt: RuntimeConfig, work: Path) -> dict:
         else "unavailable"
     )
 
-    # Probe whether drop_caches works (do NOT claim cold OS cache unless verified!)
-    drop_caches_ok = False
-    try:
-        p = subprocess.run(["sudo", "-n", "sh", "-c", "sync && echo 3 > /proc/sys/vm/drop_caches"], capture_output=True, timeout=10)
-        drop_caches_ok = p.returncode == 0
-    except Exception:
-        drop_caches_ok = False
+    # A probe itself evicts caches for the entire machine. Explicit opt-in only.
+    drop_caches_ok = allow_drop_caches and try_drop_caches()
 
     return {
         "schema": "skarve_sota_host_v1",
         "recorded_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "skarve_git_sha": git_sha,
         "skarve_git_dirty": git_dirty,
+        "driver_git_sha": os.environ.get("GITHUB_SHA"),
+        "driver_sha256": {str(src.relative_to(REPO_ROOT)): hashlib.sha256(src.read_bytes()).hexdigest()
+                          for sub in ("", "workers") for ext in ("*.py", "*.R")
+                          for src in sorted((REPO_ROOT / "benchmarks" / "sota" / sub).glob(ext))},
         "rustc": rustc_ver,
         "skarve_linked_gdal": skarve_gdal,
         "competitor_versions": {**comp_versions, "r": r_ver, "r_terra": terra_ver},
@@ -141,6 +141,9 @@ def collect_host_info(rt: RuntimeConfig, work: Path) -> dict:
                 else None
             ),
             "drop_caches_supported": drop_caches_ok,
+            "drop_caches_requested": allow_drop_caches,
+            "affinity": available_cpus(),
+            "single_core_pinned": hasattr(os, "sched_getaffinity") and bool(shutil.which("taskset")),
             "lscpu_summary": [
                 ln.strip() for ln in lscpu_out.splitlines()
                 if any(ln.startswith(k) for k in ("Model name", "CPU(s):", "Thread(s)", "Core(s)", "L1d", "L2", "L3", "Hypervisor"))
@@ -184,6 +187,10 @@ def build_benchmark_plan(
     reps_med = 2 if intensity == "quick" else 5
     reps_heavy = 2 if intensity == "quick" else 3
     reps_remote = 2 if intensity == "quick" else 5
+    if intensity == "rigorous":
+        reps_fast = reps_med = reps_heavy = reps_remote = 13
+    elif intensity not in ("quick", "standard"):
+        raise ValueError(f"Unknown intensity {intensity!r}")
     warmups = 1
 
     def skv(key: str) -> str:
@@ -226,6 +233,7 @@ def build_benchmark_plan(
             "zones_geojson": wmeta["geojson"],
             "zones_gpkg": wmeta["gpkg"],
             "zone_count": wmeta["count"],
+            "zone_ids": wmeta["zone_ids"],
             "estimated_cells_total": wmeta["estimated_cells_total"],
             "engines": engines,  # list of (engine_id, raster_location_or_key)
             "reps": reps,
@@ -951,21 +959,38 @@ def build_benchmark_plan(
         notes="All available runner CPUs for *-mt engines vs 1-core baselines on the same runner.",
     )
 
+    if intensity == "rigorous":
+        for radius, tag in [(3, "small_3km"), (30, "horizon_30km")]:
+            for count, tif, index in [(1, wp1_tif, wp1_skv), (20, wp20_tif, wp20_skv)]:
+                add(
+                    f"horizon_wp{count}_sum_{radius:02d}km", category="Horizon_population",
+                    title=f"Brussels {radius} km population, {count} band(s), sum only",
+                    dataset_id="worldpop_bel_100m" if count == 1 else "worldpop_bel_20band",
+                    workload_id=f"wp_single_{tag}", mode="single", stat_profile="sum_only", reps=reps_med,
+                    engines=[
+                        ("skarve-native", tif), ("skarve-skv", index),
+                        ("exactextract-feature", tif), ("exactextract-raster", tif),
+                        ("gdal-zonal-frac-feature", tif), ("gdal-zonal-frac-raster", tif),
+                        ("terra-exact", tif),
+                    ],
+                )
     return plan
 
 
-def execute_item(item: dict, rt: RuntimeConfig, raw_fp) -> None:
+def execute_item(item: dict, rt: RuntimeConfig, raw_fp, warm_fp=None) -> None:
     bid = item["bench_id"]
     print(f"\n[bench] === {bid}: {item['title']} (reps={item['reps']}, mode={item['mode']}) ===", flush=True)
+
+    bad_warmups = set()
 
     def run_pass(rep_idx: int, is_warmup: bool, server=None):
         order = list(item["engines"])
         rng = random.Random(stable_seed(bid, rep_idx if not is_warmup else -1))
         rng.shuffle(order)
 
-        for eng_id, rspec in order:
-            if item["os_cache"] == "cold":
-                try_drop_caches()
+        records = []
+        for position, (eng_id, rspec) in enumerate(order):
+            cache_ok = item["os_cache"] != "cold" or try_drop_caches()
             raster_arg = server.url_for(rspec) if server is not None else rspec
             if server is not None:
                 server.reset_metrics()
@@ -980,12 +1005,10 @@ def execute_item(item: dict, rt: RuntimeConfig, raw_fp) -> None:
                 stat_profile=item["stat_profile"],
                 bands=item["bands"],
                 band_count=item["band_count"],
-                return_rows=False,
+                return_rows=True,
                 timeout_s=item["timeout_s"],
-            )
+            ) if cache_ok else {"ok": False, "error": "Could not verify per-call OS cache eviction"}
             http_metrics = server.snapshot_metrics() if server is not None else None
-            if is_warmup:
-                continue
 
             rec = {
                 "bench_id": bid,
@@ -999,7 +1022,10 @@ def execute_item(item: dict, rt: RuntimeConfig, raw_fp) -> None:
                 "band_count": item["band_count"],
                 "zone_count": item["zone_count"],
                 "estimated_cells_total": item["estimated_cells_total"],
-                "os_cache": item["os_cache"],
+                "os_cache": item["os_cache"] if cache_ok else "unverified",
+                "os_cache_requested": item["os_cache"],
+                "order": position,
+                "rows": res.get("rows"),
                 "transport": item["transport"],
                 "emulated_rtt_ms": item["emulated_rtt_ms"],
                 "rep": rep_idx,
@@ -1021,16 +1047,30 @@ def execute_item(item: dict, rt: RuntimeConfig, raw_fp) -> None:
                 "extra": res.get("extra"),
                 "notes": item["notes"],
             }
-            raw_fp.write(json.dumps(rec, allow_nan=False) + "\n")
-            raw_fp.flush()
+            records.append(rec)
 
+        check_round(item, records)
+        for rec in records:
+            eng_id = rec["engine"]
+            if is_warmup and not rec["gate"]["accepted"]:
+                bad_warmups.add(eng_id)
+            if not is_warmup and eng_id in bad_warmups:
+                rec["warmup_failed"] = True
+            stream = warm_fp if is_warmup else raw_fp
+            if stream is not None:
+                stream.write(json.dumps(rec, allow_nan=False) + "\n")
+                stream.flush()
+            http_metrics = rec["http_metrics"]
             if rec["ok"]:
                 http_str = ""
                 if http_metrics:
                     http_str = f" | reqs={http_metrics['total_requests']} ({http_metrics['body_bytes']/1024:.1f} KiB)"
+                rss = rec.get("peak_rss_mib")
+                rss_text = f"{rss:6.1f}" if isinstance(rss, (float, int)) else "n/a"
                 print(
                     f"  rep={rep_idx} {eng_id:27s} compute={rec['compute_wall_ms']:9.2f} ms  "
-                    f"proc={rec['process_wall_ms']:9.2f} ms  rss={rec['peak_rss_mib']:6.1f} MiB{http_str}",
+                    f"proc={rec['process_wall_ms']:9.2f} ms  rss={rss_text} MiB{http_str} "
+                    f"output_ok={rec['gate']['accepted']}",
                     flush=True,
                 )
             else:
@@ -1054,7 +1094,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--intensity", choices=["quick", "standard"], default="standard")
+    parser.add_argument("--intensity", choices=["quick", "standard", "rigorous"], default="standard")
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1)
+    parser.add_argument("--allow-drop-caches", action="store_true",
+                        help="Allow system-wide cache eviction on a disposable, dedicated Linux runner")
     parser.add_argument("--filter", default="", help="Optional substring filter on bench_id")
     parser.add_argument("--skarve-python", default=sys.executable)
     parser.add_argument("--competitor-python", required=True)
@@ -1073,7 +1117,10 @@ def main() -> int:
         competitor_rscript=args.competitor_rscript,
     )
 
-    host_info = collect_host_info(rt, work)
+    if not 0 <= args.shard_index < args.shard_count:
+        parser.error("Use a zero-based shard index less than the shard count")
+    host_info = collect_host_info(rt, work, allow_drop_caches=args.allow_drop_caches)
+    host_info.update(intensity=args.intensity, shard_index=args.shard_index, shard_count=args.shard_count)
     (out / "host_info.json").write_text(json.dumps(host_info, indent=2) + "\n")
     print(f"[bench] Host: {host_info['host']['cpu_model']} ({host_info['host']['logical_cpus']} vCPU, {host_info['host']['mem_total_gib']} GiB RAM, drop_caches={host_info['host']['drop_caches_supported']})", flush=True)
     print(f"[bench] Skarve commit: {host_info['skarve_git_sha']} (GDAL {host_info['skarve_linked_gdal']})", flush=True)
@@ -1086,17 +1133,25 @@ def main() -> int:
         manifest,
         skv_prep,
         intensity=args.intensity,
-        drop_caches_ok=host_info["host"]["drop_caches_supported"],
+        # Preserve the requested cell even when the probe fails. Each real
+        # call must independently verify eviction or log an explicit failure.
+        drop_caches_ok=args.allow_drop_caches,
     )
     if args.filter:
         plan = [p for p in plan if args.filter in p["bench_id"]]
+        if not plan:
+            parser.error("Filter matched no workloads")
+    # Hash IDs so optional cache support cannot change the shard of another workload.
+    # Seed -5 spreads the slow batches in the archived report across four runners.
+    plan = [p for p in plan if stable_seed(p["bench_id"], -5) % args.shard_count == args.shard_index]
+    (out / "plan.json").write_text(json.dumps(plan, default=str, indent=2) + "\n")
 
     raw_path = out / "raw_results.jsonl"
     t_all = time.perf_counter()
-    with raw_path.open("w") as raw_fp:
+    with raw_path.open("w") as raw_fp, (out / "warmups.jsonl").open("w") as warm_fp:
         for idx, item in enumerate(plan, 1):
             print(f"[bench] Progress {idx}/{len(plan)}", flush=True)
-            execute_item(item, rt, raw_fp)
+            execute_item(item, rt, raw_fp, warm_fp)
 
     print(f"\n[bench] Finished {len(plan)} workloads in {(time.perf_counter() - t_all)/60.0:.2f} min -> {raw_path}", flush=True)
     return 0

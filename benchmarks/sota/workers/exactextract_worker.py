@@ -105,6 +105,8 @@ def main() -> int:
     from exactextract.raster import RasterioRasterSource
     import rasterio
 
+    t0 = time.perf_counter()
+    c0 = time.process_time()
     fc = json.loads(Path(args.zones_geojson).read_text())
     features_raw = fc["features"][:1] if args.mode == "single" else fc["features"]
     for f in features_raw:
@@ -126,9 +128,6 @@ def main() -> int:
     rows = []
     per_query_ms = []
     extra: dict = {"strategy": args.strategy}
-
-    t0 = time.perf_counter()
-    c0 = time.process_time()
 
     env_opts = {
         "GDAL_CACHEMAX": 64 << 20,

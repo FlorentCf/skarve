@@ -3,12 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       intensity:
-        description: Benchmark intensity (quick ~15m, standard ~60m)
+        description: Benchmark intensity (rigorous uses four standard public runners)
         type: choice
         default: standard
         options:
           - standard
           - quick
+          - rigorous
+      engine_sha:
+        description: Optional full engine commit in this repository. Leave empty to test the dispatch ref.
+        type: string
+        default: ''
       filter:
         description: Optional substring filter on bench_id (empty = full suite)
         type: string
@@ -24,7 +29,11 @@ concurrency:
 jobs:
   sota-ubuntu-x64:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.intensity == 'rigorous' && inputs.filter == '' && '[0,1,2,3]' || '[0]') }}
     env:
       CARGO_BUILD_JOBS: '2'
       OMP_NUM_THREADS: '1'
@@ -33,9 +42,37 @@ jobs:
       GDAL_NUM_THREADS: '1'
       GDAL_CACHEMAX: '64'
     steps:
+      - name: Validate optional engine revision
+        if: inputs.engine_sha != ''
+        env:
+          ENGINE_SHA: ${{ inputs.engine_sha }}
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Use a full commit SHA"; exit 1; }
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ inputs.engine_sha || github.sha }}
           persist-credentials: false
+
+      - name: Check out the selected benchmark driver
+        if: inputs.engine_sha != ''
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: scratch/benchmark-driver
+          sparse-checkout: benchmarks/sota
+          persist-credentials: false
+
+      - name: Use only benchmark scripts from the driver
+        if: inputs.engine_sha != ''
+        env:
+          ENGINE_SHA: ${{ inputs.engine_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$ENGINE_SHA"
+          test "$(git -C scratch/benchmark-driver rev-parse HEAD)" = "$GITHUB_SHA"
+          cp scratch/benchmark-driver/benchmarks/sota/*.py benchmarks/sota/
+          cp scratch/benchmark-driver/benchmarks/sota/workers/*.{py,R} benchmarks/sota/workers/
+          git diff --exit-code -- . ':!benchmarks/sota'
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
@@ -99,15 +136,20 @@ jobs:
             --competitor-gdal /tmp/bench-env/bin/gdal \
             --competitor-rscript /tmp/bench-env/bin/Rscript
 
-      - name: Execute randomized paired SOTA benchmarks (Categories A-H)
+      - name: Execute randomized paired SOTA benchmarks
         env:
           BENCH_INTENSITY: ${{ inputs.intensity || 'standard' }}
           BENCH_FILTER: ${{ inputs.filter || '' }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
         run: |
           ARGS=(
             --work /tmp/skarve-sota-work
             --out scratch/sota-out
             --intensity "$BENCH_INTENSITY"
+            --shard-index "$SHARD_INDEX"
+            --shard-count "$SHARD_COUNT"
+            --allow-drop-caches
             --skarve-python "$(which python3)"
             --competitor-python /tmp/bench-env/bin/python
             --competitor-gdal /tmp/bench-env/bin/gdal
@@ -118,10 +160,14 @@ jobs:
           fi
           python3 benchmarks/sota/run_sota.py "${ARGS[@]}"
 
+      - name: Summarize numerical checks and paired measurements for review
+        if: always() && hashFiles('scratch/sota-out/correctness.json') != ''
+        run: python3 benchmarks/sota/run_summary.py --out scratch/sota-out
+
       - name: Analyze results and generate REPORT.md + interactive dashboard.html
         if: always()
         run: |
-          if [ -f scratch/sota-out/raw_results.jsonl ]; then
+          if [ -s scratch/sota-out/raw_results.jsonl ]; then
             python3 benchmarks/sota/analyze_and_report.py --out scratch/sota-out
             head -n 120 scratch/sota-out/REPORT.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -130,13 +176,15 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: skarve-sota-benchmark-results
+          name: skarve-sota-benchmark-results${{ strategy.job-total > 1 && format('-{0}', matrix.shard) || '' }}
           path: |
             scratch/sota-out/host_info.json
             scratch/sota-out/dataset_manifest.json
             scratch/sota-out/skv_preparation.json
             scratch/sota-out/correctness.json
             scratch/sota-out/raw_results.jsonl
+            scratch/sota-out/plan.json
+            scratch/sota-out/warmups.jsonl
             scratch/sota-out/summary.json
             scratch/sota-out/summary.csv
             scratch/sota-out/REPORT.md

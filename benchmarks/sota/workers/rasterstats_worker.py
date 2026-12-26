@@ -78,6 +78,10 @@ def main() -> int:
     import rasterio
     from rasterio.mask import mask as rio_mask
 
+    if args.engine == "rasterstats-center":
+        from rasterstats import zonal_stats
+    t0 = time.perf_counter()
+    c0 = time.process_time()
     fc = json.loads(Path(args.zones_geojson).read_text())
     features_raw = fc["features"]
     geoms = [f["geometry"] for f in features_raw]
@@ -100,12 +104,7 @@ def main() -> int:
 
     rows = []
     per_query_ms = []
-    t0 = time.perf_counter()
-    c0 = time.process_time()
-
     if args.engine == "rasterstats-center":
-        from rasterstats import zonal_stats
-
         if args.stat_profile == "sum_only":
             rs_stats = ["sum"]
         elif args.stat_profile == "quantile":

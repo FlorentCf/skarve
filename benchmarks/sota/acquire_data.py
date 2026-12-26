@@ -657,7 +657,7 @@ def build_workloads(rasters: dict[str, dict], boundaries: dict[str, dict], zones
     wp_admin = load_admin_polygons([bel_adm4], wp1["crs"], wp1["bounds"], min_area=1e4)
     workloads["wp_batch_admin"] = write_zones(wp_admin, wp1["crs"], wp_dir / "batch_admin", wp1)
 
-    for tag, r_km in [("small_3km", 3), ("medium_15km", 15), ("large_45km", 45)]:
+    for tag, r_km in [("small_3km", 3), ("medium_15km", 15), ("horizon_30km", 30), ("large_45km", 45)]:
         g = make_circle_utm(bx, by, r_km * 1000.0)
         workloads[f"wp_single_{tag}"] = write_zones(
             [{"zone_id": f"wp_{tag}", "label": f"Brussels {r_km}km", "geom": g}],

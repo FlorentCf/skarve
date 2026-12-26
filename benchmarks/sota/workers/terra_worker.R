@@ -41,7 +41,7 @@ if (grepl("^https?://", raster_path)) {
 
 terraOptions(progress = 0)
 
-t0 <- proc.time()[["elapsed"]]
+t0 <- as.numeric(Sys.time())
 c0 <- sum(proc.time()[c("user.self", "sys.self")])
 
 r <- rast(raster_path)
@@ -53,18 +53,54 @@ nbands <- nlyr(r)
 
 v <- vect(zones_path)
 zone_ids <- as.character(v$zone_id)
+if (!length(zone_ids) || anyNA(zone_ids) || any(!nzchar(zone_ids)) || anyDuplicated(zone_ids)) {
+  stop("Expected one unique zone_id for every input")
+}
 if (mode == "single") {
   v <- v[1]
   zone_ids <- zone_ids[1]
+}
+
+get_sums <- function(image, zones) {
+  values <- extract(image, zones, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+  if (!identical(as.integer(values$ID), seq_len(nrow(zones))) || ncol(values) != nlyr(image) + 1L) {
+    stop("Missing terra sum rows or bands")
+  }
+  for (bi in seq_len(nlyr(image))) {
+    val <- values[[bi + 1L]]
+    if (!is.numeric(val) || any(is.infinite(val))) stop("Unexpected infinite or categorical sum")
+    # terra can return NaN for a polygon completely outside the raster.
+    # Verify an empty intersection before assigning the empty sum.
+    for (zi in which(is.na(val))) {
+      samples <- get_cells(image[[bi]], zones[zi,])
+      if (any(is.finite(samples[[2L]]) & samples$fraction > 0, na.rm = TRUE)) {
+        stop("Unexpected missing sum on valid support")
+      }
+      values[zi, bi + 1L] <- 0.0
+    }
+  }
+  values
+}
+
+get_cells <- function(image, zones) {
+  # Never do arithmetic on a factor or on palette labels.
+  values <- as.data.frame(extract(image, zones, exact = TRUE, ID = TRUE, raw = TRUE))
+  if (!all(c("ID", "fraction") %in% names(values)) || ncol(values) != nlyr(image) + 2L ||
+      !all(values$ID %in% seq_len(nrow(zones))) || !all(vapply(values, is.numeric, logical(1)))) {
+    stop("Missing terra coverage, IDs or numeric bands")
+  }
+  values
 }
 
 compute_exact_df <- function(df, n_zones, n_bands, profile) {
   # df has columns: ID, band_1..band_K, fraction
   frac <- df[["fraction"]]
   ids <- df[["ID"]]
+  keep <- which(is.finite(frac) & frac > 0)
+  groups <- split(keep, factor(ids[keep], levels = seq_len(n_zones)))
   rows <- vector("list", n_zones)
   for (zi in seq_len(n_zones)) {
-    sel <- which(ids == zi & !is.na(frac) & frac > 0)
+    sel <- groups[[zi]]
     b_list <- vector("list", n_bands)
     for (bi in seq_len(n_bands)) {
       vals <- df[sel, bi + 1L]
@@ -110,43 +146,43 @@ if (stat_profile == "quantile") {
 if (mode == "repeated") {
   per_query_ms <- numeric(length(zone_ids))
   for (i in seq_along(zone_ids)) {
-    tq0 <- proc.time()[["elapsed"]]
+    tq0 <- as.numeric(Sys.time())
     vi <- v[i]
     if (stat_profile == "sum_only") {
-      res <- extract(r, vi, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+      res <- get_sums(r, vi)
       b_list <- lapply(seq_len(nbands), function(bi) {
         val <- res[1, bi + 1L]
-        list(sum = if (is.na(val) || !is.finite(val)) 0.0 else as.numeric(val))
+        list(sum = as.numeric(val))
       })
       row_i <- list(zone_id = zone_ids[i], bands = b_list)
     } else {
-      df <- extract(r, vi, exact = TRUE, ID = TRUE)
+      df <- get_cells(r, vi)
       row_i <- compute_exact_df(df, 1L, nbands, stat_profile)[[1]]
       row_i$zone_id <- zone_ids[i]
     }
-    per_query_ms[i] <- round((proc.time()[["elapsed"]] - tq0) * 1000.0, 4)
+    per_query_ms[i] <- round((as.numeric(Sys.time()) - tq0) * 1000.0, 4)
     if (return_rows) rows[[i]] <- row_i
   }
 } else {
   if (stat_profile == "sum_only") {
-    res <- extract(r, v, fun = "sum", exact = TRUE, na.rm = TRUE, ID = TRUE)
+    res <- get_sums(r, v)
     computed <- vector("list", length(zone_ids))
     for (zi in seq_along(zone_ids)) {
       b_list <- lapply(seq_len(nbands), function(bi) {
         val <- res[zi, bi + 1L]
-        list(sum = if (is.na(val) || !is.finite(val)) 0.0 else as.numeric(val))
+        list(sum = as.numeric(val))
       })
       computed[[zi]] <- list(zone_id = zone_ids[zi], bands = b_list)
     }
     if (return_rows) rows <- computed
   } else {
-    df <- extract(r, v, exact = TRUE, ID = TRUE)
+    df <- get_cells(r, v)
     computed <- compute_exact_df(df, length(zone_ids), nbands, stat_profile)
     if (return_rows) rows <- computed
   }
 }
 
-compute_wall_ms <- (proc.time()[["elapsed"]] - t0) * 1000.0
+compute_wall_ms <- (as.numeric(Sys.time()) - t0) * 1000.0
 cpu_ms <- (sum(proc.time()[c("user.self", "sys.self")]) - c0) * 1000.0
 total_wall_ms <- (proc.time()[["elapsed"]] - t_proc_start) * 1000.0
 peak_rss_mib <- read_vmhwm_mib()
@@ -165,4 +201,4 @@ out <- list(
 if (return_rows) {
   out$rows <- rows
 }
-cat(toJSON(out, auto_unbox = TRUE, digits = 12, na = "null", null = "null"), "\n")
+cat(toJSON(out, auto_unbox = TRUE, digits = I(17), na = "null", null = "null"), "\n")
