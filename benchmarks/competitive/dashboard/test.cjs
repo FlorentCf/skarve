@@ -1,0 +1,180 @@
+// Optional browser integration test. Everything including the observations is local.
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { chromium } = require("playwright");
+
+const file = process.argv[2] || path.join(__dirname, "..", "dashboard.html");
+const content = fs.readFileSync(file, "utf8");
+
+async function test(page) {
+  const errors = [], external = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("request", r => { if (/^https?:/.test(r.url())) external.push(r.url()); });
+  await page.context().setOffline(true);
+  await page.setContent(content);
+  await page.addScriptTag({path: require.resolve("axe-core/axe.min.js")});
+  const audit = async () => {
+    const issues = await page.evaluate(async () =>
+      (await axe.run(document)).violations.map(v => [v.id,v.nodes[0].target,v.nodes[0].failureSummary]));
+    assert.deepEqual(issues, []);
+  };
+  const button = v => page.locator('nav [data-view="' + v + '"]');
+  const select = (k,v) => page.selectOption('#filters [name="' + k + '"]', v);
+  const search = v => page.fill("#find input", v);
+  const csv = async selector => {
+    const wait = page.waitForEvent("download");
+    await page.click(selector);
+    const download = await wait;
+    assert.ok(/^skarve-[a-z]+-[a-f0-9]{7}\.csv$/.test(download.suggestedFilename()));
+    const text = execFileSync("python", ["-c",
+      "import csv,json,sys\nwith open(sys.argv[1], newline='') as f: print(json.dumps(list(csv.DictReader(f))))",
+      await download.path()], {encoding:"utf8", maxBuffer:16*1024*1024});
+    await download.delete();
+    return JSON.parse(text);
+  };
+  const lengths = await page.evaluate(() => {
+    const data = JSON.parse(document.getElementById("observations").textContent);
+    return Object.fromEntries(["cells","pairs","costs","decisions"].map(k=>[k,data[k].rows.length]));
+  });
+  assert.equal(lengths.decisions, 306);
+  await audit();
+  let total = 0;
+  for (const target of ["skarve", "skarve-skv"]) {
+    await page.click('[data-target="' + target + '"]');
+    for (const cpus of [1,4]) {
+      await page.click('[data-cpus="' + cpus + '"]');
+      const decisions = await csv("#decision-export");
+      assert.ok(decisions.every(d => d.cpus === String(cpus) && d.target === target));
+      const tally = await page.evaluate(() => {
+        const counts = {};
+        for (const b of document.querySelectorAll("#matrix td button")) {
+          b.click();
+          if (b.getAttribute("aria-pressed") !== "true") throw Error("Hidden selection");
+          const pane = document.getElementById("explain");
+          if (/\b(undefined|NaN|null)\b/.test(pane.textContent)) throw Error(pane.textContent);
+          if (!!pane.querySelector("svg") === b.classList.contains("excluded")) throw Error(b.title);
+          counts[b.className] = (counts[b.className] || 0) + 1;
+        }
+        return counts;
+      });
+      assert.deepEqual(tally,decisions.reduce((m,p) => {
+        m[p.verdict]=(m[p.verdict]||0)+1;
+        return m;
+      },{}));
+      total += decisions.length;
+    }
+  }
+  assert.equal(total,lengths.decisions);
+  await page.locator("#matrix td button").first().click();
+  await page.getByText("See this group", {exact:true}).click();
+  assert.equal(await page.locator("#results tr.row").count(), 10);
+  await page.click("#reset");
+  assert.ok(await page.locator("#prev").isDisabled());
+  await page.click("#next");
+  assert.match(await page.innerText("#count"), /^41–80/);
+  await page.click("#prev");
+  await audit();
+  await select("execution",":disk");
+  assert.ok((await csv("#download")).every(r=>r.cache==="cold"));
+  await select("execution",":cold");
+  assert.ok((await csv("#download")).every(r=>[
+    "cli","cold","belgium-process","belgium-compute","http","http-tuned"
+  ].includes(r.boundary)));
+  await select("execution",":warm");
+  await select("study","primary");
+  await select("workload","three");
+  await select("dataset","pop.tif");
+  await select("semantics","Planar fractional");
+  await select("cpus","4");
+  await select("index","Preprocessed");
+  await select("status","Passed");
+  await search("SKARVE");
+  const one = await csv("#download");
+  assert.equal(one.length,1);
+  assert.equal(one[0].engine,"skarve-skv");
+  assert.equal(one[0].cpus,"4");
+  assert.equal(one[0].case,"three");
+  await search("not-a-real-configuration");
+  assert.ok(await page.locator("#download").isDisabled());
+  assert.ok(await page.locator("#empty").isVisible());
+  await page.click("#empty-reset");
+  assert.equal(await page.locator("#results tr.row").count(),40);
+  await button("pairs").click();
+  await select("status","Rerun triggered");
+  const triggered = await csv("#download");
+  assert.ok(triggered.length > 0 && triggered.every(r=>r.stage==="primary" && r.triggered==="true"));
+  await page.click("#reset");
+  await audit();
+  await button("costs").click();
+  await select("study","primary");
+  await select("workload","three");
+  await select("cpus","4");
+  await page.fill("#uses","21");
+  const costs = await csv("#download");
+  assert.ok(costs.length >= 2 && costs.every(c=> c.queries === "21"));
+  for (const c of costs) {
+    assert.ok(Math.abs(+c.indexed_total_ms - (+c.build_ms+21*c.indexed_ms)) < 1e-8);
+    assert.ok(Math.abs(+c.saving_ms - (21*c.direct_ms-c.indexed_total_ms)) < 1e-8);
+    assert.equal(+c.saving_ms>0, !!c.first && +c.first<=21);
+  }
+  await page.locator("#range").press("End");
+  assert.equal(await page.inputValue("#uses"),"1000000000");
+  await page.locator("#range").press("Home");
+  assert.equal(await page.inputValue("#uses"),"1");
+  await page.click("#reset");
+  await audit();
+  for (const view of ["verdicts","cells","pairs","costs"]) {
+    await button(view).click();
+    for (const width of [320,375,390,568,768,1280]) {
+      await page.setViewportSize({width,height:840});
+      const problem = await page.evaluate(() => {
+        if (document.documentElement.scrollWidth > innerWidth) return "Page overflow";
+        const nav = document.querySelector("nav");
+        if (nav.scrollWidth > nav.clientWidth) return "Navigation overflow";
+        for (const t of document.querySelectorAll("#results .row td")) {
+          if (t.clientWidth && t.clientWidth < 61) return t.clientWidth+" px for "+t.textContent;
+        }
+        return null;
+      });
+      assert.equal(problem,null,view+" "+width+" "+problem);
+    }
+    if (view === "verdicts") continue;
+    // Visit every detail, including unsupported configurations and failed workers.
+    const count = await page.evaluate(() => {
+      let seen=0;
+      for (;;) {
+        for (const b of document.querySelectorAll("#results .row button")) {
+          b.click();
+          const item=document.getElementById(b.getAttribute("aria-controls"));
+          if (!item || /\b(?:undefined|NaN)\b/.test(item.querySelector("dl").textContent))
+            throw Error("Invalid details "+b.textContent);
+          b.click();
+          seen++;
+        }
+        const next=document.getElementById("next");
+        if (next.disabled) return seen;
+        next.click();
+      }
+    });
+    assert.equal(count,lengths[view]);
+    await page.click("#reset");
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  console.log("Offline dashboard passed",lengths);
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath:process.env.CHROMIUM || "/usr/bin/chromium",headless:true,
+    args:["--disable-dev-shm-usage"]
+  });
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:935},acceptDownloads:true});
+    await test(page);
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

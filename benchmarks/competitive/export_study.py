@@ -1,0 +1,161 @@
+"""Produce reproducible, offline review files from the verified study."""
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import io
+import json
+from pathlib import Path
+
+from agreement import CASES, MANIFEST, REG, ROOT
+from evidence import must
+from study import gather
+
+RASTERS = {
+    "pop.tif":"WorldPop · Djibouti",
+    "pop-cog.tif":"WorldPop · Djibouti COG",
+    "rwanda_pop.tif":"WorldPop · Rwanda",
+    "dem.tif":"EU DEM · São Miguel",
+    "night.tif":"Night lights · Rwanda",
+    "landsat.tif":"Landsat · original",
+    "azores.tif":"Land cover · São Miguel",
+    "buildings.tif":"Buildings · Rwanda",
+    "fragments.tif":"Landsat · 32-pixel blocks",
+    "gpw.tif":"GPW · São Miguel",
+    "rgb.tif":"Sparse RGB",
+    "stress.tif":"Synthetic 20-band stress",
+    "temperature.tif":"Air temperature · 20 days",
+    "worldpop_bel_100m":"WorldPop · Belgium",
+    "worldpop_bel_20band":"WorldPop · Belgium age and sex",
+    "worldcover_10m_cog":"ESA WorldCover",
+    "copernicus_dem_30m_utm":"Copernicus DEM",
+    "many-zones/raster.tif":"Synthetic hills · 100M pixels",
+}
+BOUNDARIES = {
+    "warm-files":"Warm process, reopen files",
+    "cold":"Cold process, API",
+    "cli":"Cold process, native CSV",
+    "prepared":"Prepared zones",
+    "resident":"Resident raster",
+    "persistent":"Persistent session",
+    "constrained":"RSS limit",
+    "database":"Local database session",
+    "default":"Package defaults",
+    "http":"Metered HTTP",
+    "http-tuned":"Tuned HTTP",
+    "discrete-center":"Pixel center",
+    "discrete-touch":"All touched",
+    "discrete-hybrid":"QGIS hybrid",
+    "belgium-compute":"Established suite, compute",
+    "belgium-process":"Established suite, process",
+}
+SHORT = {
+    "three":"3 km radius","thirty":"30 km radius","drive":"12 road catchments","retail":"256 stores",
+    "hex":"2,048 H3 cells","admin":"416 reporting areas","coast":"6 coastal districts",
+    "boxes":"4,096 rectangles","landsat":"4 satellite bands","small":"10,000 zones","million":"1,000,000 zones",
+}
+FIELDS = {"sum":"Sum","sum_only":"Sum","median":"Median","quantile":"Weighted ranks",
+          "range":"Count, min, max","standard5":"Sum, count, mean, min, max","many":"Mean, min, max"}
+VIEWS = ("cells","pairs","costs","all_in")
+FIRST = ("series","case","raster","cpus","boundary","engine","target","rival","alternative","semantics",
+         "stage","verdict","eligible","status","reason","ratio","pointwise","simultaneous","ms","n")
+
+
+def label(cell):
+    name = cell["case"]
+    if name in ("million","small"):
+        return dict(label=SHORT[name]+" on synthetic hills",zones=1_000_000 if name=="million" else 10_000,
+                    bands=1,profile="many",mode="batch")
+    if name in CASES:
+        case = CASES[name]
+        return dict(label=case["label"],zones=case["count"],bands=MANIFEST["rasters"][case["raster"]]["bands"],
+                    profile=case["stats"],mode=case["mode"])
+    return {k:cell[k] for k in ("label","zones","bands","profile","mode")}
+
+
+def pack(rows):
+    """Use column names once but preserve numbers as numbers and missing data as null."""
+    keys = {k for row in rows for k in row}
+    header = [k for k in FIRST if k in keys]+sorted(keys-set(FIRST))
+    return dict(columns=header,rows=[[r.get(k) for k in header] for r in rows])
+
+
+def compact(item):
+    return json.dumps(item,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+
+
+def display_data(data):
+    series = {}
+    content = {name:[] for name in VIEWS}
+    for report in data["series"]:
+        series[report["name"]] = {k:v for k,v in report.items()
+                                   if k not in (*VIEWS,"indexes","cases","digests","confirmation","commit")}
+        for c in report["cells"]:
+            must(c["raster"] in RASTERS and c["boundary"] in BOUNDARIES,"Unknown labels")
+            info = label(c)
+            must(info["profile"] in FIELDS,"Unknown metric")
+            content["cells"].append(dict(c,**info))
+        for name in VIEWS[1:]:
+            content[name].extend(report[name])
+    return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
+                datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
+                **{name:pack(rows) for name,rows in content.items()})
+
+
+def csv_bytes(table):
+    dest = io.StringIO(newline="")
+    writer = csv.writer(dest,lineterminator="\n")
+    writer.writerow(table["columns"])
+    for row in table["rows"]:
+        fields = []
+        for v in row:
+            if isinstance(v,(list,dict)):
+                v = compact(v)
+            if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")):
+                v = "'"+v
+            fields.append(v)
+        writer.writerow(fields)
+    return dest.getvalue().encode()
+
+
+def gzip_bytes(raw):
+    dest = io.BytesIO()
+    with gzip.GzipFile(filename="",mode="wb",mtime=0,fileobj=dest) as stream:
+        stream.write(raw)
+    return dest.getvalue()
+
+
+def write_exports(data,out):
+    must(not data["pending"],"Incomplete study")
+    out.mkdir(exist_ok=True,parents=True)
+    (out/"study.json.gz").write_bytes(gzip_bytes((compact(data)+"\n").encode()))
+    tables = display_data(data)
+    for k in (*VIEWS,"decisions"):
+        (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
+
+
+def html(data):
+    folder = ROOT/"dashboard"
+    template = (folder/"index.html").read_text()
+    parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
+                 data=compact(display_data(data)).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))
+    for name,value in parts.items():
+        marker = "[["+name+"]]"
+        must(template.count(marker)==1, "Missing template marker")
+        template = template.replace(marker,value)
+    return template
+
+
+if __name__=="__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--development",type=Path,help="Local test HTML only, clearly marked incomplete")
+    args = p.parse_args()
+    evidence = gather(args.development is not None)
+    if args.development is not None:
+        if args.development.resolve().is_relative_to(ROOT.parent.parent):
+            p.error("Development builds must be outside the repository")
+        args.development.write_text(html(evidence))
+    else:
+        write_exports(evidence, ROOT/"data/export")
+        (ROOT/"dashboard.html").write_text(html(evidence))

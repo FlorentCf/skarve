@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Skarve · Zonal statistics benchmark</title>
+  <style>[[styles]]</style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to results</a>
+  <header>
+    <div class="wrap mast">
+      <div class="identity">
+        <h1>Skarve <span>Zonal statistics benchmark</span></h1>
+        <p>Independent comparison of raster engines</p>
+      </div>
+      <div class="provenance">
+        <a id="candidate"></a>
+        <a id="method">Methodology</a>
+        <a id="sources">Raw data</a>
+      </div>
+    </div>
+  </header>
+  <div class="wrap" id="notice" role="status" hidden></div>
+  <noscript>Enable JavaScript for the interactive tables. The CSV files are in data/export.</noscript>
+  <div class="wrap">
+    <nav aria-label="Benchmark views">
+      <button data-view="verdicts" aria-current="page"><span>Primary verdicts</span><span class="short">Verdicts</span></button>
+      <button data-view="cells"><span>Measurements</span><span class="short">Timings</span></button>
+      <button data-view="pairs"><span>Paired ratios</span><span class="short">Ratios</span></button>
+      <button data-view="costs"><span>Build costs</span><span class="short">Costs</span></button>
+    </nav>
+  </div>
+  <main class="wrap" id="main" tabindex="-1">
+    <section id="primary" aria-labelledby="outcomes">
+      <div class="heading">
+        <div>
+          <h2 id="outcomes">Where does Skarve lead?</h2>
+          <p>Full-resolution planar fractions, local files and a warm process. Higher ratios favor Skarve.</p>
+        </div>
+        <div class="switches">
+          <div class="segment" role="group" aria-label="Skarve input">
+            <button data-target="skarve" aria-pressed="true">Direct</button>
+            <button data-target="skarve-skv" aria-pressed="false">SKV</button>
+          </div>
+          <div class="segment" role="group" aria-label="CPU budget">
+            <button data-cpus="1" aria-pressed="false">1 CPU</button>
+            <button data-cpus="4" aria-pressed="true">4 CPUs</button>
+          </div>
+        </div>
+      </div>
+      <div class="guide">
+        <div id="legend" aria-live="polite"></div>
+        <button class="link" id="decision-export">Export verdicts</button>
+      </div>
+      <div class="scroll plot" tabindex="0" role="region" aria-label="Verdict matrix. Scroll for all competitors.">
+        <table id="matrix"></table>
+      </div>
+      <p class="hint">Select a cell for timings and uncertainty. Each ratio is rival time divided by Skarve time in matched rounds. Exclusions have no speed verdict.</p>
+      <div id="explain" aria-live="polite" tabindex="-1"></div>
+      <details class="notes">
+        <summary>How to read the verdicts</summary>
+        <p>Each workload has 21 measured rounds after warm-up. The experiment reserves 306 comparisons and splits the 5% family error budget over two stages. The median paired ratio has a distribution-free sign interval. A win requires the whole adjusted interval above 1.05. A loss requires it below 1/1.05. Equivalence requires the whole interval between both thresholds.</p>
+        <p>Only unresolved four-CPU pairs in three specified workloads with an initial ratio from 0.8 to 1.25 qualify for the second-stage decision. It uses 31 new pairs. There is no pooling or reversal of established findings. The measurements and paired views retain the other rerun rows for inspection.</p>
+        <p>SKV times omit compilation. Use Build costs to include it. Terra with a geographic CRS uses a different area convention in the registered study. See the separate planar measurements for current terra. An inconclusive comparison gives insufficient evidence to distinguish the alternatives.</p>
+      </details>
+    </section>
+    <section id="data-view" aria-labelledby="view-title" hidden>
+      <div class="heading">
+        <div><h2 id="view-title"></h2><p id="subtitle"></p></div>
+        <button class="action" id="download">Export filtered CSV</button>
+      </div>
+      <form id="filters">
+        <label id="find">Engine or configuration<input type="search" name="engine" list="engine-list" placeholder="Search" autocomplete="off"></label>
+        <datalist id="engine-list"></datalist>
+        <label>Study<select name="study"></select></label>
+        <label>Workload<select name="workload"></select></label>
+        <label>Dataset<select name="dataset"></select></label>
+        <label>Inclusion rule<select name="semantics"></select></label>
+        <label>CPU budget<select name="cpus"></select></label>
+        <label>Execution<select name="execution"></select></label>
+        <label><span id="prep-label">Preprocessing</span><select name="index"></select></label>
+        <label>Runner<select name="series"></select></label>
+        <label>Result<select name="status"></select></label>
+        <div class="filters-end"><button type="button" class="link" id="reset">Clear filters</button></div>
+      </form>
+      <div id="scenario" hidden>
+        <label for="uses">Queries per build</label>
+        <input id="uses" type="number" step="1" min="1" max="1000000000" value="10" inputmode="numeric">
+        <input id="range" type="range" min="0" max="900" step="1" value="100" aria-label="Query count on a logarithmic scale">
+        <span id="cost-hint">Each batch counts as one query. A changed input can require a new build.</span>
+      </div>
+      <div class="guide">
+        <span id="count" aria-live="polite"></span>
+        <div class="pages" aria-label="Result pages">
+          <button type="button" id="prev">Previous</button><span id="page"></span><button type="button" id="next">Next</button>
+        </div>
+      </div>
+      <div id="empty" hidden><h3>No matching results</h3><p>Try a broader engine name, remove a filter or select another view.</p><button id="empty-reset">Show all results in this view</button></div>
+      <div class="scroll" id="results-box" tabindex="0" role="region" aria-label="Observed results">
+        <table id="results"></table>
+      </div>
+      <p class="hint" id="footnote"></p>
+    </section>
+  </main>
+  <footer class="wrap"><span id="scope"></span><a id="inventory">Competitive landscape</a></footer>
+  <script type="application/json" id="observations">[[data]]</script>
+  <script>[[app]]</script>
+</body>
+</html>

@@ -63,7 +63,8 @@ def check_csv(path, expected):
                  mismatches=int(bad.sum()), null_mismatches=int(missing.sum()), answer_sha256=digest)
     if bad.any():
         i,j = np.unravel_index(int(np.argmax(bad)),bad.shape)
-        item = lambda x: float(x) if np.isfinite(x) else None
+        def item(x):
+            return float(x) if np.isfinite(x) else None
         stats["first"] = [int(i), METRICS[j], item(data[i,j]), item(expected[i,j])]
     return stats
 
