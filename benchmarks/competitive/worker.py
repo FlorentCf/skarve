@@ -33,7 +33,7 @@ def kept_open(config):
     directory = Path("/proc/self/fd")
     if not directory.exists():
         return None
-    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels","operator")
+    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels","operator","rsi")
                 if key in config and "://" not in config[key]}
     if "operator" in config:
         operator = Path(config["operator"]).resolve()
@@ -82,13 +82,14 @@ def skarve_api(config):
     settings = {} if boundary == "default" else {"threads": config["cpus"]}
     if boundary.startswith("http"):
         path = loopback_source(config)
-    if boundary in ("prepared", "resident"):
+    single_api = config["engine"] in ("skarve-carve","skarve-carve-skv","skarve-rsi")
+    if boundary in ("prepared", "resident") and not single_api:
         import geopandas as gpd
         zones = gpd.read_file(zones)
     if boundary == "resident":
         engine = skarve.Skarve()
         path = engine.infuse(path)
-    if boundary == "persistent":
+    if boundary == "persistent" or single_api:
         features = json.loads(Path(config["geojson"]).read_text())["features"]
         # Use the open file for the session, while each call measures a distinct zone.
         ids = [f["properties"]["zone_id"] for f in features]
@@ -98,13 +99,17 @@ def skarve_api(config):
             with ExitStack() as stack:
                 engine = stack.enter_context(skarve.Skarve())
                 source = stack.enter_context(engine.infuse(path))
+                index = stack.enter_context(source.open_index(config["rsi"])) if "rsi" in config else None
                 sums, ms = [], []
                 for polygon in outlines:
                     t0 = time.perf_counter_ns()
-                    result = source.carve(polygon, metrics=["sum"])
+                    if index is None:
+                        result = source.carve(polygon, metrics=["sum"])
+                    else:
+                        result = index.measure(polygon, config["crs"], bands=[0], statistics=["sum"])
                     sums.append(result["bands"][0]["fractional_sum"])
                     ms.append((time.perf_counter_ns() - t0) * 1e-6)
-            return ids, [sums], ms
+            return ids, [sums], ms if boundary == "persistent" else []
         return run
 
     def run():

@@ -27,6 +27,7 @@ RECTANGLES = ("numpy-direct", "numpy-integral")
 DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
 COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
+CARVE = ("skarve-carve","skarve-carve-skv","skarve-rsi")
 
 
 def sha(path):
@@ -61,12 +62,14 @@ def config(args, engine, name, cpus, boundary):
     job = CASES[name]
     raster = MANIFEST["rasters"][job["raster"]]
     path = args.work / raster["path"]
-    if engine == "skarve-skv":
+    if engine in ("skarve-skv","skarve-carve-skv"):
         # A two-CPU scaling study may explicitly reuse the four-CPU build.
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
     elif engine == "numpy-integral":
         path = args.integral / str(cpus) / f"night-{REG['secondary']['compile_reps']}.npy"
     extra = {}
+    if engine=="skarve-rsi":
+        extra["rsi"] = str(args.rsi/str(cpus)/(job["raster"]+".rsi"))
     if engine in DATABASE:
         extra["pg"] = dict(socket=str(args.db_socket),client=str(args.db_client),
                            **args.tables[engine][job["raster"]])
@@ -319,7 +322,7 @@ def main():
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
-                "burn-prefix","burn-plugin","geotrellis"):
+                "burn-prefix","burn-plugin","geotrellis","rsi"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -330,8 +333,16 @@ def main():
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
-                                "sabre", "geotrellis-fractional")):
+                                *CARVE, "sabre", "geotrellis-fractional")):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(CARVE):
+        if args.boundary == "persistent":
+            if set(args.engines).intersection(CARVE) != {"skarve-rsi"} or set(args.cases)-{"visit","return"}:
+                parser.error("Direct and SKV controls already use carve for 25-request sessions")
+        elif args.boundary != "prepared" or set(args.cases)-{"three","thirty","retail","drive"}:
+            parser.error("Carve paths require prepared Djibouti population sums")
+        if "skarve-rsi" in args.engines and not args.rsi:
+            parser.error("Provide the original-boundary summary index prefix --rsi")
     if "geotrellis-fractional" in args.engines:
         if (not args.geotrellis or args.boundary!="warm-files" or
                 any(fields(name)!=["sum"] for name in args.cases)):
@@ -386,7 +397,7 @@ def main():
     pairs = dict(primary=PRIMARY["repetitions"], confirmation=PRIMARY["extra_pairs"],
                  secondary=REG["secondary"]["repetitions"], diagnostic=0)[args.stage]
     indexes = {}
-    if "skarve-skv" in args.engines:
+    if set(args.engines).intersection(("skarve-skv","skarve-carve-skv")):
         for case in args.cases:
             for n in args.cpus:
                 index = Path(config(args, "skarve-skv", case, n, args.boundary)["raster"])
@@ -406,6 +417,13 @@ def main():
                 for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None),
                 stage=args.stage, boundary=args.boundary, cases=args.cases, engines=args.engines,
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
+    if "skarve-rsi" in args.engines:
+        meta["scripts"]["build_index.py"] = sha(ROOT/"build_index.py")
+        meta["rsi_indexes"] = {}
+        for n in args.cpus:
+            for name in {CASES[c]["raster"] for c in args.cases}:
+                index = args.rsi/str(n)/(name+".rsi")
+                meta["rsi_indexes"][f"{n}/{name}.rsi"] = sha(index) if index.is_file() else None
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
     if "geotrellis-fractional" in args.engines:

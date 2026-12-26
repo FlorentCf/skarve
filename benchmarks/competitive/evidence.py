@@ -13,7 +13,7 @@ from statistics import median
 
 from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
-from run import ALL, sha
+from run import ALL, CARVE, sha
 from operators import CACHED
 from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
 
@@ -120,7 +120,8 @@ def summarize(series, meta, name, cpus, engine, trials):
                     semantics=definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
-                    index=engine in ("skarve-skv","numpy-integral",*CACHED) or engine.startswith("postgis-"),
+                    index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral",*CACHED)
+                    or engine.startswith("postgis-"),
                     raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
@@ -220,10 +221,15 @@ def contrast(left, right, stage):
     return dict(**result, **paired(ta, tb, stage, a["planned"]))
 
 
-def verified_builds(folder, meta):
+def verified_builds(folder, meta, kind="skv"):
     if folder is None:
         return {}
     info = read_json(folder/"host.json")
+    must(kind in ("skv","rsi") and info.get("kind","skv") == kind, "Wrong type of index")
+    table = meta["rsi_indexes" if kind=="rsi" else "indexes"]
+    if kind=="rsi":
+        must(info["program"]==meta["scripts"]["build_index.py"] and info["tile_edge"]==16
+             and info["boundary_source"]=="original","RSI build settings changed")
     for key in ("commit", "library_sha256","holdout","cpu_ids"):
         must(meta[key] == info[key], f"Build and timing series have different {key}")
     by_key = defaultdict(list)
@@ -232,14 +238,14 @@ def verified_builds(folder, meta):
     builds = {}
     for key, group in by_key.items():
         cpus, raster = key
-        path = f"{cpus}/{raster}.skv"
-        if path not in meta["indexes"]:
+        path = f"{cpus}/{raster}.{kind}"
+        if path not in table:
             continue
         if (any(r["status"] != "ok" for r in group) or
                 sorted(r["rep"] for r in group) != list(range(1, REG["secondary"]["compile_reps"]+1))):
             continue
         retained = max(group,key=lambda r:r["rep"])
-        must(retained["sha256"] == meta["indexes"][path], f"Index digest mismatch {path}")
+        must(retained["sha256"] == table[path], f"Index digest mismatch {path}")
         builds[key] = dict(costs=[r["ms"] for r in group], bytes=retained["bytes"],
                            original=MANIFEST["rasters"][raster]["bytes"])
     return builds
@@ -308,6 +314,10 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
             continue
         others = ["skarve", fastest]
         cost_scope = "database load and index, excludes server startup" if key.startswith("postgis-") else scope
+        if "skarve-carve" in group:
+            others.append("skarve-carve")
+        if key == "skarve-rsi":
+            cost_scope = "source-bound summaries, original raster required, open and registration per call"
         if key == "numpy-integral":
             others.append("numpy-direct")
         if key in CACHED:
@@ -324,13 +334,17 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
                            **crossover(b["costs"], indexed[1], direct[1]))
 
 
-def analyze(folder, build=None, complete_only=False, integral=None, database=None, operators=None):
+def analyze(folder, build=None, complete_only=False, integral=None, database=None, operators=None, rsi=None):
     meta = read_json(folder / "host.json")
     if meta.get("category") == "discrete":
         from discrete import analyze_discrete
         return analyze_discrete(folder,meta)
     validate(meta)
     builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
+    if "skarve-carve-skv" in meta["engines"]:
+        builds["skarve-carve-skv"] = builds["skarve-skv"]
+    if rsi:
+        builds["skarve-rsi"] = verified_builds(rsi,meta,"rsi")
     builds.update(database_builds(database,meta))
     if operators:
         from operator_builds import checked
@@ -349,12 +363,14 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                 continue
             group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
             summaries.extend(r for r,_ in group.values())
-            targets = [k for k in PLAN["targets"] if k in group]
+            targets = [k for k in (*PLAN["targets"],*CARVE) if k in group]
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)
-                if target == "skarve-skv" and "skarve" in group:
+                if target != "skarve" and "skarve" in group:
                     rivals.append("skarve")
+                if target in ("skarve-rsi","skarve-carve-skv") and "skarve-carve" in group:
+                    rivals.append("skarve-carve")
                 for rival in rivals:
                     item = contrast(group[target], group[rival], stage)
                     contrasts.append(item)
@@ -372,10 +388,12 @@ def main():
     parser.add_argument("--integral-build", type=Path)
     parser.add_argument("--db-build", type=Path)
     parser.add_argument("--operator-build", type=Path)
+    parser.add_argument("--rsi-build", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
     args = parser.parse_args()
-    report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build, args.operator_build)
+    report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build,
+                     args.operator_build, args.rsi_build)
     if args.out:
         must(not args.complete_only, "Do not publish partial results")
         args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")

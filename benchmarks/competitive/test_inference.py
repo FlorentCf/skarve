@@ -1,14 +1,43 @@
 """Numerical and plan-integrity tests. No benchmark results are test fixtures."""
 from copy import deepcopy
 from fractions import Fraction
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from evidence import contrast, definition, expected_order, summarize, validate
+from evidence import contrast, crossovers, definition, expected_order, summarize, validate, verified_builds
 from definitions import rank_points
 from inference import HIGH, LOW, bounds, crossover, decision, first_cheaper, index, paired, triggered
 
 
 class Intervals(unittest.TestCase):
+    def test_summary_is_bound_to_retained_source_and_not_skv(self):
+        common = dict(commit="x", library_sha256="y", holdout="z", cpu_ids=[0,1])
+        meta = dict(common, scripts={"build_index.py":"p"}, rsi_indexes={"1/pop.tif.rsi":"3"})
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            info = dict(common,kind="rsi",tile_edge=16,boundary_source="original",program="p")
+            (path/"host.json").write_text(json.dumps(info))
+            builds = [dict(cpus=1,rep=i,raster="pop.tif",ms=i,bytes=100,sha256=str(i),status="ok")
+                      for i in range(1,4)]
+            (path/"builds.jsonl").write_text("".join(json.dumps(r)+"\n" for r in builds))
+            self.assertEqual(verified_builds(path,meta,"rsi")[1,"pop.tif"]["costs"], [1,2,3])
+            with self.assertRaisesRegex(ValueError, "type of index"):
+                verified_builds(path,meta,"skv")
+            meta["rsi_indexes"]["1/pop.tif.rsi"]="2"
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                verified_builds(path,meta,"rsi")
+
+    def test_count_repeated_sessions_and_both_direct_apis(self):
+        costs = {(4,"pop.tif"):dict(costs=[36]*3,bytes=44,original=220)}
+        group = {k:(dict(ms=t,index=k=="skarve-rsi"),dict(enumerate([t]*13,1)))
+                 for k,t in (("skarve",12),("skarve-rsi",3),("terrio",9),("skarve-carve",6))}
+        rows = list(crossovers(group,["terrio"],{"skarve-rsi":costs},Path("summary"),
+                               "visit",4,dict(boundary="persistent",stage="secondary")))
+        self.assertEqual({r["alternative"]:r["first"] for r in rows},
+                         {"skarve":5,"terrio":7,"skarve-carve":13})
+
     def test_weighted_rank_definitions(self):
         self.assertEqual(rank_points([1,3,7,9],[1]*4,.5), (3,5))
         self.assertEqual(rank_points([1,1,1,9],[1]*4,.5), (1,5))

@@ -17,13 +17,16 @@ from run import emit, sha
 from worker import counters, peak_mib
 
 
-def one(src, dst):
+def one(src, dst, kind):
     from skarve import Skarve
     before = counters()
     cpu = time.process_time_ns()
     started = time.perf_counter_ns()
     with Skarve() as engine, engine.infuse(src) as layer:
-        layer.compile(str(dst), chunk_edge=256, summaries=True)
+        if kind == "rsi":
+            built = layer.ward(dst, boundary_source="original", tile_edge=16)
+        else:
+            layer.compile(str(dst), chunk_edge=256, summaries=True)
     elapsed = (time.perf_counter_ns() - started) * 1e-6
     used = (time.process_time_ns() - cpu) * 1e-6
     after = counters()
@@ -31,12 +34,22 @@ def one(src, dst):
 
     def delta(k):
         return after[k] - before[k] if k in before and k in after else None
-    with Skarve() as engine:
-        engine.verify_skv(dst)
+    extra = {}
+    if kind == "rsi":
+        if sorted(p.relative_to(dst).as_posix() for p in dst.rglob("*") if p.is_file()) != ["summary.rsi"]:
+            raise ValueError("Expected a single summary file")
+        dst = dst/"summary.rsi"
+        extra["build_id"] = built["build_id"]
+        with Skarve() as engine, engine.infuse(src) as layer:
+            with layer.open_index(dst, expected_build_id=built["build_id"]) as handle:
+                handle.inspect()
+    else:
+        with Skarve() as engine:
+            engine.verify_skv(dst)
     print(json.dumps(dict(ms=elapsed, cpu_ms=used, rss_mib=rss, logical_read=delta("rchar"),
                           physical_read=delta("read_bytes"), logical_write=delta("wchar"),
                           physical_write=delta("write_bytes"), bytes=dst.stat().st_size,
-                          sha256=sha(dst), status="ok"), allow_nan=False))
+                          sha256=sha(dst), status="ok", **extra), allow_nan=False))
 
 
 def build(args, report, cpus, name):
@@ -44,18 +57,19 @@ def build(args, report, cpus, name):
     src = args.work / spec["path"]
     if sha(src) != spec["sha256"]:
         raise ValueError(f"{name} differs from holdout")
-    parent = args.skv / str(cpus)
+    parent = (args.skv or args.rsi) / str(cpus)
     parent.mkdir(exist_ok=True, parents=True)
-    retained = parent / (name + ".skv")
+    kind = "rsi" if args.rsi else "skv"
+    retained = parent / (name + "." + kind)
     if retained.exists():
         raise FileExistsError(retained)
     env = dict(os.environ, SKARVE_THREADS=str(cpus), RAYON_NUM_THREADS=str(cpus), OMP_NUM_THREADS=str(cpus))
     reps = REG["secondary"]["compile_reps"]
     for i in range(1, reps+1):
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
-            dst = Path(tmp) / "new.skv"
+            dst = Path(tmp) / ("new." + kind)
             try:
-                p = subprocess.run([sys.executable, __file__, "worker", str(src), str(dst)],
+                p = subprocess.run([sys.executable, __file__, "worker", str(src), str(dst), kind],
                                    timeout=180, env=env, capture_output=True, text=True)
                 if p.stderr:
                     print(p.stderr[-500:], file=sys.stderr)
@@ -63,15 +77,18 @@ def build(args, report, cpus, name):
             except subprocess.TimeoutExpired:
                 result = dict(status="timeout")
             if result["status"] == "ok" and i == reps:
-                dst.rename(retained)
+                (dst/"summary.rsi" if args.rsi else dst).rename(retained)
             print(name, cpus, i, result["status"], result.get("bytes"), flush=True)
             emit(report, dict(cpus=cpus, raster=name, rep=i, **result))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("work", "report", "skv"):
+    for key in ("work", "report"):
         parser.add_argument("--"+key, type=Path, required=True)
+    index = parser.add_mutually_exclusive_group(required=True)
+    index.add_argument("--skv", type=Path)
+    index.add_argument("--rsi", type=Path)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--cpus", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--rasters", nargs="+", choices=list(MANIFEST["rasters"]))
@@ -82,12 +99,14 @@ def main():
     primary = [CASES[key]["raster"] for key in REG["primary"]["workloads"]]
     names = args.rasters or list(dict.fromkeys(primary + list(MANIFEST["rasters"])))
     ids = sorted(os.sched_getaffinity(0))
+    settings = (dict(kind="rsi", boundary_source="original", tile_edge=16) if args.rsi
+                else dict(kind="skv", chunk_edge=256, summaries=True))
     with (args.report / "host.json").open("x") as info:
         print(json.dumps(dict(commit=args.sha, holdout=sha(ROOT / "holdout.json"),
                               library_sha256=sha(os.environ["SKARVE_LIBRARY"]), cpu_ids=ids,
                               started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                               cpus=args.cpus, rasters=names, program=sha(__file__),
-                              chunk_edge=256, summaries=True), indent=2), file=info)
+                              **settings), indent=2), file=info)
     with (args.report / "builds.jsonl").open("x") as report:
         for name in names:
             for n in args.cpus:
@@ -99,6 +118,6 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["worker"]:
-        one(Path(sys.argv[2]), Path(sys.argv[3]))
+        one(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
     else:
         main()
