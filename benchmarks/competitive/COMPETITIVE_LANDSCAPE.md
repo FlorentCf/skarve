@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 34 supplemental studies or components and 74 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 36 supplemental studies or components and 72 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -437,7 +437,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** NumPy, Shapely, Rasterio and vector reader
 * **Comparison** Experimental independent sum control, including its own prefix preparation. Check cancellation and complex boundaries before extrapolating.
 
-### [Sustainscapes fractional clipping](https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis) · A D · Untested
+### [Sustainscapes fractional clipping](https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis) · A D · Study
 
 [Source](https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis/blob/086f066738d78bb2f4b12ac974213b2978b67af6/Code/fractional_Raster_Vector_clip_Function.sql) · [development 086f06673](https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis/tree/086f066738d78bb2f4b12ac974213b2978b67af6) · 2026-06-26 · Activity in 2026
 
@@ -450,7 +450,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** PostGIS Raster and geometry · **Remote** Database access
 * **Install** Load supplied PostgreSQL function
-* **Comparison** Research operator returns a raster and thresholds coverage. Full reduction and validation of edge clipping required. Current PostGIS native fractions tested separately.
+* **Comparison** Tested the published two-band operator on six analytic rectangles. Three lost edge contributions. See the [control](data/definitions/clip.json). Native PostGIS fractions passed all six.
 
 ## Interfaces, delegates and approximation
 
@@ -1300,7 +1300,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** Python loader and authorized account
 * **Comparison** Preparation tool, not a second reducer. Include conversion, storage and query costs for a warehouse study.
 
-### [Eider](https://github.com/dnf0/eider) · A C D · Untested
+### [Eider](https://github.com/dnf0/eider) · A C D · Study
 
 [Source](https://github.com/dnf0/eider/blob/a930f34c3da2566dd1a45a685eb7e3c29739c7d2/docs/docs/engineering/zonal_stats.mdx) · [development a930f34c3](https://github.com/dnf0/eider/tree/a930f34c3da2566dd1a45a685eb7e3c29739c7d2) · 2026-06-17 · Activity in 2026
 
@@ -1313,7 +1313,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** Zarr, COG and STAC · **Remote** S3 and HTTP
 * **Install** Pinned extension build and compatible DuckDB
-* **Comparison** Version, extension provenance and equivalent adapter would need independent validation. We test an explicit Spatial implementation, not Eider.
+* **Comparison** The pinned extension rejected the three original TIFF layouts. A lossless COG conversion passes all seven sum gates with DuckDB Spatial 1.5.2. Charge this conversion separately.
 
 ### [Apache SedonaDB](https://github.com/apache/sedona-db) · C · Study
 

@@ -17,6 +17,7 @@ from run import ALL, CARVE, EXACT_DEV, EXACT_LOCAL, sha
 from sampling import METHODS as APPROX
 from operators import CACHED
 from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
+from retile import REPACKED
 
 
 def read_json(path):
@@ -125,7 +126,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
                     index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
-                    or engine.startswith("postgis-"),
+                    or engine.startswith("postgis-") or engine in REPACKED,
                     raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
@@ -322,6 +323,27 @@ def database_builds(folder,meta):
     return result
 
 
+def cog_builds(folder, meta):
+    """Require the retained COG to come from the full registered build ledger."""
+    info = read_json(folder/"host.json")
+    for key in ("holdout", "cpu_ids"):
+        must(info[key] == meta[key], f"Different {key} for the COG")
+    must(meta["scripts"]["retile.py"] == info["program"], "Different repacking script")
+    records = list(rows(folder/"builds.jsonl"))
+    result = {}
+    for path, digest in meta["cog_files"].items():
+        cpu, grid = path.split("/")
+        data = MANIFEST["rasters"][grid]
+        batch = sorted([r for r in records if r["raster"] == grid and r["cpus"] == int(cpu)],
+                       key=lambda r:r["rep"])
+        must([r["rep"] for r in batch] == list(range(1, REG["secondary"]["compile_reps"]+1))
+             and all(r["status"]=="ok" and r["source"]==data["sha256"] for r in batch)
+             and batch[-1]["sha256"]==digest, "Missing or inconsistent COG build")
+        result[int(cpu),grid] = dict(costs=[r["ms"] for r in batch], bytes=batch[-1]["bytes"],
+                                    original=data["bytes"])
+    return {key:result for key in meta["engines"] if key in REPACKED}
+
+
 def crossovers(group, competitors, builds, folder, name, cpu, meta):
     raster = CASES[name]["raster"]
     eligible = [r for r in competitors if group[r][1] and not group[r][0]["index"]]
@@ -345,6 +367,9 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
             others.append("numpy-direct")
         if key == "prefix-map":
             others.append("prefix-direct")
+        if key in REPACKED:
+            others.append(key.removesuffix("-cog"))
+            cost_scope = "lossless COG conversion from original TIFF, excludes post-build verification"
         if key in CACHED:
             others.append(BURN_FRESH if key == BURN_INDEX else key.split("-")[0])
             storage = ("RAM, no disk file" if key.endswith("-ram") else
@@ -359,7 +384,7 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
                            **crossover(b["costs"], indexed[1], direct[1]))
 
 
-def analyze(folder, build=None, complete_only=False, integral=None, database=None, operators=None, rsi=None):
+def analyze(folder, build=None, complete_only=False, integral=None, database=None, operators=None, rsi=None, cog=None):
     meta = read_json(folder / "host.json")
     if meta.get("category") == "discrete":
         from discrete import analyze_discrete
@@ -372,6 +397,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     if rsi:
         builds["skarve-rsi"] = verified_builds(rsi,meta,"rsi")
     builds.update(database_builds(database,meta))
+    if cog:
+        builds.update(cog_builds(cog,meta))
     if operators:
         from operator_builds import checked
         builds.update(checked(operators,meta))
@@ -389,7 +416,7 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                 continue
             group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
             summaries.extend(r for r,_ in group.values())
-            targets = [k for k in (*PLAN["targets"],*CARVE) if k in group]
+            targets = [k for k in (*PLAN["targets"],*CARVE,"skarve-cog") if k in group]
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)
@@ -415,11 +442,12 @@ def main():
     parser.add_argument("--db-build", type=Path)
     parser.add_argument("--operator-build", type=Path)
     parser.add_argument("--rsi-build", type=Path)
+    parser.add_argument("--cog-build", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--complete-only", action="store_true", help="Monitor complete blocks during a run")
     args = parser.parse_args()
     report = analyze(args.folder, args.build, args.complete_only, args.integral_build, args.db_build,
-                     args.operator_build, args.rsi_build)
+                     args.operator_build, args.rsi_build, args.cog_build)
     if args.out:
         must(not args.complete_only, "Do not publish partial results")
         args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")

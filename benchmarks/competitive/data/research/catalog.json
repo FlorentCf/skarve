@@ -660,14 +660,14 @@
       "formats": "PostGIS Raster and geometry",
       "remote": "Database access",
       "install": "Load supplied PostgreSQL function",
-      "assessment": "Research operator returns a raster and thresholds coverage. Full reduction and validation of edge clipping required. Current PostGIS native fractions tested separately.",
+      "assessment": "Tested the published two-band operator on six analytic rectangles. Three lost edge contributions. See the [control](data/definitions/clip.json). Native PostGIS fractions passed all six.",
       "group": "Reusable coverage and specialized kernels",
       "url": "https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis",
       "development": "086f066738d78bb2f4b12ac974213b2978b67af6",
       "date": "2026-06-26",
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis/blob/086f066738d78bb2f4b12ac974213b2978b67af6/Code/fractional_Raster_Vector_clip_Function.sql",
-      "status": "Untested"
+      "status": "Study"
     },
     {
       "name": "QGIS Weighted Zonal Statistics",
@@ -2171,7 +2171,7 @@
       "formats": "Zarr, COG and STAC",
       "remote": "S3 and HTTP",
       "install": "Pinned extension build and compatible DuckDB",
-      "assessment": "Version, extension provenance and equivalent adapter would need independent validation. We test an explicit Spatial implementation, not Eider.",
+      "assessment": "The pinned extension rejected the three original TIFF layouts. A lossless COG conversion passes all seven sum gates with DuckDB Spatial 1.5.2. Charge this conversion separately.",
       "group": "Spatial SQL, indexed joins and distributed computing",
       "url": "https://github.com/dnf0/eider",
       "development": "a930f34c3da2566dd1a45a685eb7e3c29739c7d2",
@@ -2179,7 +2179,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/dnf0/eider/blob/a930f34c3da2566dd1a45a685eb7e3c29739c7d2/docs/docs/engineering/zonal_stats.mdx",
       "release_url": "https://github.com/dnf0/eider/releases/tag/v0.34.0",
-      "status": "Untested"
+      "status": "Study"
     },
     {
       "name": "Apache SedonaDB",

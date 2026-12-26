@@ -20,6 +20,7 @@ from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_repl
 from operators import EXTRA as OPERATORS
 from gdal_burn import BURN, INDEX as BURN_INDEX
 from sampling import METHODS as APPROX, PYTHON_METHODS, TERRA
+from retile import REPACKED
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
@@ -68,6 +69,9 @@ def config(args, engine, name, cpus, boundary):
     job = CASES[name]
     raster = MANIFEST["rasters"][job["raster"]]
     path = args.work / raster["path"]
+    if engine in REPACKED:
+        path = args.cog / str(cpus) / job["raster"]
+        engine = engine.removesuffix("-cog")
     if engine in ("skarve-skv","skarve-carve-skv"):
         # A two-CPU scaling study may explicitly reuse the four-CPU build.
         path = args.skv / str(args.reuse_index or cpus) / (job["raster"] + ".skv")
@@ -76,6 +80,8 @@ def config(args, engine, name, cpus, boundary):
     elif engine == "prefix-map":
         path = args.row_prefix/str(cpus)/f"{path.stem}-{REG['secondary']['compile_reps']}.npy"
     extra = {}
+    if engine == "eider":
+        extra["eider"] = str(args.eider)
     if engine=="skarve-rsi":
         extra["rsi"] = str(args.rsi/str(cpus)/(job["raster"]+".rsi"))
     if engine=="geos-grid":
@@ -150,6 +156,8 @@ def runtime(args, cfg):
         env["PYTHONPATH"] = str(args.operators)
     if engine=="duck-spatial" and "duck_file" not in cfg:
         env["PYTHONPATH"] = str(args.duck_spatial)
+    if engine == "eider":
+        env["PYTHONPATH"] = str(args.eider/"libs")
     if engine in PYTHON_METHODS:
         command[0] = str(args.sampling / "bin/python")
     if engine == "exactextractr-dev":
@@ -345,7 +353,7 @@ def main():
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
                 "burn-prefix","burn-plugin","geotrellis","rsi","geos-grid","duck-spatial","row-prefix",
-                "sampling","r-dev","exact-dev","exact-local"):
+                "sampling","r-dev","exact-dev","exact-local","eider","cog"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -357,8 +365,15 @@ def main():
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
                                 *CARVE, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
-                                "sabre", "geotrellis-fractional")):
+                                "sabre", "geotrellis-fractional","eider",*REPACKED)):
         parser.error("Unknown engine")
+    if set(args.engines).intersection(("eider",*REPACKED)):
+        if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","hex","drive","boxes","admin"}:
+            parser.error("Repacking study requires original file-to-table single-band sums")
+        if set(args.engines).intersection(("eider","eider-cog")) and not args.eider:
+            parser.error("Supply the Eider installation")
+        if set(args.engines).intersection(REPACKED) and not args.cog:
+            parser.error("Supply the retained lossless COGs")
     if set(APPROX).intersection(args.engines):
         if args.boundary != "warm-files" or set(args.cases) - {"three", "thirty", "drive"}:
             parser.error("Sampled coverage study requires the population circles or road catchments")
@@ -484,6 +499,10 @@ def main():
         register_geotrellis(args, meta)
     if set(args.engines).intersection(PLANAR):
         meta["scripts"]["planar.py"] = sha(ROOT/"planar.py")
+    if set(args.engines).intersection(("eider",*REPACKED)):
+        from retile import register
+        register(args, meta)
+        meta["scripts"]["eider_query.py"] = sha(ROOT/"eider_query.py")
     if "geos-grid" in args.engines:
         meta["scripts"]["geos_grid.cpp"] = sha(ROOT/"geos_grid.cpp")
         meta["grid_sha256"] = sha(args.geos_grid)

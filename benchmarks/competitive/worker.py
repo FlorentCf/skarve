@@ -314,6 +314,9 @@ def setup(config):
     if engine.startswith("sample-"):
         from sampling import api
         return api(config)
+    if engine == "eider":
+        from eider_query import api
+        return api(config)
     if engine.startswith("numpy-"):
         from rectangles import numpy_api
         return numpy_api(config)
