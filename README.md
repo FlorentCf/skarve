@@ -29,7 +29,7 @@ skarve zonal-stats counties.gpkg elevation.tif --stats mean,max,p90 --include na
 - **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the zones, and so are zones whose area isn't clear. Moved zones keep their course, also around a pole or [across the edge of a map](docs/polygons.md#zones-in-another-crs).
 - **Knows where things are.** [More than 11,500 coordinate systems](docs/coordinate-systems.md) of EPSG and Esri, any definition as WKT, PROJJSON or PROJ string, and the grids of weather models and satellites, without GDAL or PROJ.
 
-For programs that ask one raster again and again, there are open sources, many slices in one scan (`cleave`), results that several computers add up, and files with summaries (SKV) that skip most of the pixels. See [For servers and large systems](#for-servers-and-large-systems).
+For repeated queries you can keep a raster open, process many slices in one job (`cleave`), combine results from several computers, or use tile summaries (SKV) to skip reads. See [For servers and large systems](#for-servers-and-large-systems).
 
 ## Install
 
@@ -67,9 +67,9 @@ The [benchmark suite](#reproducible-sota-benchmark-results-v050) below compares 
 ## For servers and large systems
 
 - **One raster, many questions.** A `Source` stays open between queries, keeps decoded tiles, and answers a single zone with all details (`carve`).
-- **Many zones and many slices in one scan** (`cleave`), such as all months of 20 years, with [results in pages](docs/batch.md) as JSON or Arrow without copies (`cleave_arrow`, `cleave_dataframe`, `re_cleave_arrow` in C).
+- **Many zones and many slices in one job** (`cleave`), such as all months of 20 years, with [results in pages](docs/batch.md) as JSON or Arrow without copies (`cleave_arrow`, `cleave_dataframe`, `re_cleave_arrow` in C).
 - **Several computers.** `carve_partial` measures a part of a raster, and `merge_partials` adds up [checksummed partial results](docs/batch.md#one-zone-several-workers) in any order.
-- **SKV snapshots.** [`compile`](docs/skv.md) writes a raster into one lossless file with summaries of its tiles. Tiles inside a zone are not read at all then, also for medians, which saves time and downloads for repeated queries.
+- **SKV snapshots.** [`compile`](docs/skv.md) writes a raster into one lossless file with summaries of its tiles. For a mean, `carve` can use summaries for the entire interior of a zone. For a median, it also reads interior tiles whose values could change the answer.
 - **Bounded and careful.** Requests, downloads and memory have limits, queries can be cancelled, and a file that changes during a query is an error. See [Sources and caching](docs/sources-and-caching.md) and [Limitations](docs/limitations.md).
 
 ## One zone, with all details

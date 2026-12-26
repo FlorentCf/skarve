@@ -17,10 +17,10 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 The result has one row for each zone, in the order of the zones. A pixel that lies
 partly in a zone counts with exactly the part that does.
 
-There is no limit on the number of zones, and none on the size of the raster. A
-query reads each block of pixels once, uses all cores, and keeps only the current
-blocks in memory. Neither the number of threads nor the other zones change a digit
-of a result.
+The raster can be much larger than memory. By default Skarve uses all cores,
+reads blocks in groups and shares them across zones. Exact [medians and other
+quantiles](NUMERICS.md#quantiles) can need another pass over some blocks.
+Neither the number of threads nor the other zones change a digit of a result.
 
 The same call exists [on the command line](cli.md#statistics-of-zones), in
 [Node.js](node.md#statistics-of-many-zones) and in [Rust](rust.md#statistics-of-many-zones), with the
