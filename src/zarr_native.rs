@@ -3261,19 +3261,35 @@ impl ZarrSource {
             "Zarr tile index ({tile_y}, {tile_x}) out of bounds"
         );
         let started = Instant::now();
+        // Each different band chunk must stay alive until the visitor
+        // returns. Count it once even if the cache cannot retain it.
+        let mut keys = [0; 64];
+        ensure!(bands.len() <= keys.len(), "too many bands for a Zarr tile");
+        let mut count = 0usize;
+        for (i, &band) in bands.iter().enumerate() {
+            let physical = *self.mapping.get(band).context("band index out of range")?;
+            let key = if self.is_3d {
+                physical / self.chunk_b
+            } else {
+                0
+            };
+            count += usize::from(!keys[..i].contains(&key));
+            keys[i] = key;
+        }
+        if self.decoded_chunk_bytes().saturating_mul(count) > max_bytes {
+            return Ok(None);
+        }
         let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
         let mut io_calls = 0usize;
         let mut reused = 0usize;
         let mut arcs: Vec<Arc<Vec<u8>>> = Vec::with_capacity(bands.len());
 
-        for &bi in bands {
-            ensure!(bi < self.mapping.len(), "band index out of range");
-            let phys_band = self.mapping[bi];
-            let bchunk = if self.is_3d {
-                phys_band / self.chunk_b
-            } else {
-                0
-            };
+        for (i, &bchunk) in keys[..bands.len()].iter().enumerate() {
+            if let Some(earlier) = keys[..i].iter().position(|&other| other == bchunk) {
+                arcs.push(Arc::clone(&arcs[earlier]));
+                reused += 1;
+                continue;
+            }
             let (arc, hit, calls) =
                 self.read_or_cache_leaf_chunk(bchunk, tile_y, tile_x, cache_limit, cancel)?;
             io_calls += calls;
@@ -5586,6 +5602,30 @@ mod tests {
     }
 
     const TRANSFORM: &str = "500000 10 0 6000000 0 -10";
+
+    #[test]
+    fn a_typed_visit_must_fit_the_distinct_band_chunks() {
+        let meta = array_v2(&[4, 16, 16], &[2, 16, 16], "<f4", json!(1));
+        let attrs = json!({"GeoTransform": TRANSFORM});
+        let dir = write_store(&[("v/.zarray", meta), ("v/.zattrs", attrs)], &[]);
+        let source = open(&dir).unwrap();
+        let chunk = 2 * 16 * 16 * 4;
+        for (bands, bytes, fits) in [
+            ([1, 0], chunk, true),
+            ([1, 2], chunk, false),
+            ([3, 0], 2 * chunk, true),
+        ] {
+            let mut visited = false;
+            let read = source
+                .visit_native_tile(0, 0, &bands, bytes, &AtomicBool::new(false), &mut |views| {
+                    visited = true;
+                    assert_eq!(views.len(), 2);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!((visited, read.is_some()), (fits, fits));
+        }
+    }
 
     #[test]
     fn nodata_is_found_where_each_writer_puts_it() {

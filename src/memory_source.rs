@@ -1541,13 +1541,36 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
+        let (x, y, w, h) = self.tile_bounds(tile_y, tile_x)?;
+        let tile = Wanted {
+            window: [x, y, w, h],
+            ..wanted
+        };
+        self.scan_native_window(tile, max_bytes, cancel, &mut hiding(nodata, visitor))
+    }
+
+    fn scan_native_window(
+        &self,
+        wanted: Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
         let bands = wanted.bands;
         check_cancel(cancel)?;
         ensure!(
             !bands.is_empty() && bands.len() <= 64 && bands.iter().all(|&b| b < self.bands.len()),
             "band index out of range"
         );
-        let (x0, y0, tw, th) = self.tile_bounds(tile_y, tile_x)?;
+        let [x0, y0, tw, th] = wanted.window;
+        let grid = &self.metadata.grid;
+        ensure!(
+            tw > 0
+                && th > 0
+                && x0.checked_add(tw).is_some_and(|end| end <= grid.width)
+                && y0.checked_add(th).is_some_and(|end| end <= grid.height),
+            "window lies outside raster"
+        );
 
         let started = Instant::now();
         let mut scratch_bytes = 0usize;
@@ -1555,8 +1578,10 @@ impl WindowSource for MemoryRasterSource {
             if !self.bands[bi].zero_copy_tile_capable {
                 let per_cell = self.bands[bi].input.scalar_type.byte_width()
                     + usize::from(self.bands[bi].input.mask.is_some());
-                scratch_bytes = scratch_bytes
-                    .checked_add(tw * th * per_cell)
+                scratch_bytes = tw
+                    .checked_mul(th)
+                    .and_then(|n| n.checked_mul(per_cell))
+                    .and_then(|n| n.checked_add(scratch_bytes))
                     .context("tile scratch size overflow")?;
             }
         }
@@ -1574,7 +1599,7 @@ impl WindowSource for MemoryRasterSource {
             views.push(self.make_tile_view(bi, x0, y0, tw, th, sc)?);
         }
         let prep_ms = started.elapsed().as_secs_f64() * 1000.0;
-        hiding(nodata, visitor)(&views)?;
+        visitor(&views)?;
         Ok(Some(ReadMetrics {
             read_decode_ms: prep_ms,
             normalization_ms: 0.0,

@@ -1217,29 +1217,46 @@ fn read_batch_tile(
             window: [tile.x, tile.y, tile.width, tile.height],
             bands: &group,
         };
-        let native = if let Some((pty, ptx, ly, lx)) = tile.phys_tile {
-            scan.visit_physical(pty, ptx, request, max_bytes, cancel, &mut |views| {
-                ensure!(
-                    views.len() == positions.len(),
-                    "source returned incompatible tile band count"
-                );
-                for (&i, view) in positions.iter().zip(views) {
-                    let tb = if ly == 0 && lx == 0 {
-                        TileBand::Native(view)
-                    } else {
-                        TileBand::NativeOffset {
-                            view,
-                            dy: ly,
-                            dx: lx,
-                        }
-                    };
-                    visit(i, tb)?;
-                }
-                Ok(())
-            })?
-        } else {
-            None
+        let mut accept = |views: &[crate::typed_reduce::TypedBandView<'_>], ly, lx| {
+            ensure!(
+                views.len() == positions.len(),
+                "source returned incompatible tile band count"
+            );
+            for (&i, view) in positions.iter().zip(views) {
+                let tb = if ly == 0 && lx == 0 {
+                    TileBand::Native(view)
+                } else {
+                    TileBand::NativeOffset {
+                        view,
+                        dy: ly,
+                        dx: lx,
+                    }
+                };
+                visit(i, tb)?;
+            }
+            Ok(())
         };
+        let mut native =
+            source.scan_native_window(request, max_bytes, cancel, &mut |v| accept(v, 0, 0))?;
+        // A normalized subwindow fitting the budget says nothing about
+        // the size of the physical tile that contains it.
+        if native.is_none()
+            && let Some((pty, ptx, ly, lx)) = tile.phys_tile
+            && let Some((pw, ph)) = source.native_tile_grid()
+        {
+            let grid = &source.metadata().grid;
+            let w = pw.min(grid.width - ptx * pw);
+            let h = ph.min(grid.height - pty * ph);
+            if (w, h) == (tile.width, tile.height)
+                || source
+                    .read_buffer_bound(w, h, &group)
+                    .is_ok_and(|bound| bound <= max_bytes)
+            {
+                native = scan.visit_physical(pty, ptx, request, max_bytes, cancel, &mut |v| {
+                    accept(v, ly, lx)
+                })?;
+            }
+        }
         let metrics = match native {
             Some(metrics) => metrics,
             None => {

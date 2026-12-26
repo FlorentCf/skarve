@@ -636,6 +636,17 @@ pub trait WindowSource {
     /// From now on, keep what is useful for other tiles of the same query.
     fn begin_scan(&self) {}
     fn end_scan(&self) {}
+    /// Optional typed access to exactly the requested window during a verified
+    /// scan. Its first pixel is at (0, 0) in each view, even inside a tile.
+    fn scan_native_window(
+        &self,
+        _wanted: Wanted<'_>,
+        _max_bytes: usize,
+        _cancel: &AtomicBool,
+        _visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        Ok(None)
+    }
     /// Optional multi-zone direct zero-copy typed tile reduction for shared-scan
     /// batch execution (`cleave`). Groups sub-windows by physical tile, executes
     /// across `threads` in bounded waves, and merges into `accumulators` in exact

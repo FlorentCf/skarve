@@ -3387,6 +3387,19 @@ impl WindowSource for ResidentSource<'_> {
 }
 pub struct BorrowedSource<'a>(pub &'a dyn WindowSource);
 impl WindowSource for BorrowedSource<'_> {
+    fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
+        self.0.registered_http_identity()
+    }
+    fn scan_native_window(
+        &self,
+        wanted: crate::source::Wanted<'_>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        visitor: &mut dyn FnMut(&[crate::typed_reduce::TypedBandView<'_>]) -> Result<()>,
+    ) -> Result<Option<ReadMetrics>> {
+        self.0
+            .scan_native_window(wanted, max_bytes, cancel, visitor)
+    }
     fn boundary_prefetch_enabled(&self) -> bool {
         self.0.boundary_prefetch_enabled()
     }
