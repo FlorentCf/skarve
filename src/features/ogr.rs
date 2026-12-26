@@ -1,7 +1,7 @@
 //! Zones in all formats that GDAL reads, such as GeoPackage, Shapefile and FlatGeobuf.
 use super::{
-    Features, PIECE, Part, Time, Wanted, check_columns, copy_json, download, is_url, other_layers,
-    path_of, refusal, write_json,
+    Features, PARQUET, PIECE, Part, Time, Wanted, check_columns, copy_json, download, is_url,
+    other_layers, path_of, refusal, write_json,
 };
 use crate::{
     buckets,
@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use gdal::{
-    Dataset, DatasetOptions, GdalOpenFlags,
+    Dataset, DatasetOptions, DriverManager, GdalOpenFlags,
     errors::GdalError,
     vector::{Feature, Layer, LayerAccess, LayerCaps},
     vsi::{create_mem_file, unlink_mem_file},
@@ -249,6 +249,11 @@ impl Drop for InMemory {
     fn drop(&mut self) {
         let _ = unlink_mem_file(&self.0);
     }
+}
+
+/// Whether GDAL may be able to read files with this suffix. It seldom has its driver for Parquet.
+pub(super) fn knows(suffix: &str) -> bool {
+    !PARQUET.contains(&suffix) || DriverManager::get_driver_by_name("Parquet").is_ok()
 }
 
 /// Read a file whose name has this suffix.

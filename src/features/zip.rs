@@ -194,12 +194,13 @@ pub(super) fn read(
             .filter(|name| kinds.contains(&&suffix(name)[..]));
         some.map(|name| Place::Packed(&archive, name)).collect()
     };
-    let mut places = of_kind(&["shp", "gpkg", "fgb", "geojson", "geojsonl", "geojsons"]);
+    let kinds = ["shp", "gpkg", "fgb", "geojson", "geojsonl", "geojsons"];
+    let mut places = of_kind(&[&kinds[..], &super::PARQUET].concat());
     if places.is_empty() {
         places = of_kind(&["json", "ndjson", "jsonl", "wkb"]);
     }
     let first = places.first().ok_or_else(|| {
-        unsupported("there is no .shp, .gpkg, .fgb or .geojson file in the ZIP file")
+        unsupported("there is no .shp, .gpkg, .fgb, .parquet or .geojson file in the ZIP file")
     })?;
     let stems: Vec<String> = places.iter().map(Place::stem).collect();
     let kind_of = |place: &Place<'_>| match place {

@@ -102,7 +102,7 @@ impl Packed {
 }
 
 /// Every such number is also a Float32.
-fn half_to_float(half: u16) -> f32 {
+pub(crate) fn half_to_float(half: u16) -> f32 {
     let sign = u32::from(half & 0x8000) << 16;
     let magnitude = u32::from(half & 0x7fff);
     let bits = match magnitude {

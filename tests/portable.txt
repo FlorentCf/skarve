@@ -10,6 +10,7 @@ tests/test_many_rasters.py
 tests/test_memory_lifetime.py
 tests/test_nodata.py
 tests/test_package_wheel.py
+tests/test_parquet_files.py
 tests/test_partial_shards.py
 tests/test_python_rasters.py
 tests/test_remote_rasters.py

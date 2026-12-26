@@ -519,6 +519,37 @@ withFixture('zones can be in the files of other programs', async fx => {
   assert.deepEqual(await sums('zones.geojson.gz'), expected);
 });
 
+withFixture('zones can be in Parquet files', async fx => {
+  // Written by pyarrow and DuckDB.
+  for (const name of ['zones.parquet', 'newer.parquet']) {
+    const place = new URL(`../../tests/support/${name}`, import.meta.url);
+    const rows = await zonalStats(place, fx.valTif, 'count max', { include: true });
+    assert.deepEqual(rows, [
+      {
+        id: 7, name: 'a, b', names: { primary: 'x', rank: 1 }, tags: ['u', null, 'v'], real: 0.1, single: 0.1, price: 1.5,
+        is_new: true, day: '2024-02-29', time: '2024-02-29T01:02:03Z', count: 15, max: 34,
+      },
+      {
+        id: 8, name: null, names: null, tags: [], real: null, single: 1e10, price: null, is_new: null, day: null, time: null,
+        count: 0, max: null,
+      },
+      {
+        id: -9, name: 'Zürich', names: { primary: null, rank: 3 }, tags: null, real: 2.5, single: null, price: -0.05,
+        is_new: false, day: '1969-12-31', time: '1969-12-31T23:59:59.500Z', count: 17, max: 71,
+      },
+    ]);
+    fs.writeFileSync(fx.at('packed.zip'), toZip({ 'data/zones.parquet': fs.readFileSync(place) }));
+    for (const zones of [place, fx.at('packed.zip')]) {
+      assert.deepEqual(await zonalStats(zones, fx.valTif, 'max', { include: ['names.rank'] }),
+        [{ 'names.rank': 1, max: 34 }, { 'names.rank': null, max: null }, { 'names.rank': 3, max: 71 }]);
+      await assert.rejects(zonalStats(zones, fx.valTif, 'max', { include: 'names.other' }), /no column names.other; there are id, name/);
+      await assert.rejects(zonalStats(zones, fx.valTif, 'max', { crs: 'EPSG:4326' }), /and not in EPSG:4326/);
+    }
+    const { features } = await zonalStats(place, fx.valTif, 'max', { output: 'geojson' });
+    assert.deepEqual(features.map(feature => feature.geometry?.type), ['Polygon', undefined, 'MultiPolygon']);
+  }
+});
+
 withFixture('zones are only moved to another CRS if that is asked for', async fx => {
   const zone = { type: 'Polygon', coordinates: [[[3, 54.1], [3.001, 54.1], [3.001, 54.2], [3, 54.2], [3, 54.1]]] };
   await assert.rejects(zonalStats(zone, fx.valTif, 'mean', { crs: 'EPSG:4326' }), /pass `reproject`/);

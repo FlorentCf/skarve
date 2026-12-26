@@ -37,10 +37,10 @@ AWS_PROFILE=work skarve zonal-stats s3://zones/counties.gpkg 's3://rasters/eleva
 jq '.features[0]' counties.geojson | skarve zonal-stats - elevation.tif --reproject --format json
 ```
 
-- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, or of a
-  ZIP file with one of these. See [Files with zones](zonal-stats.md#files-with-zones). `--layer` chooses
-  one of several layers. Builds with GDAL also read all other vector formats of GDAL. Without it,
-  `ogr2ogr zones.gpkg counties.kml` converts them.
+- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON or WKB
+  file, or of a ZIP file with one of these. See [Files with zones](zonal-stats.md#files-with-zones).
+  `--layer` chooses one of several layers. Builds with GDAL also read all other vector formats of GDAL.
+  Without it, `ogr2ogr zones.gpkg counties.kml` converts them.
 - **Rasters** are paths or addresses of GeoTIFF, Zarr or SKV files, or
   [source specifications](sources-and-caching.md) such as `@SPEC.json`. Bands are counted from 1 in this
   command, and from 0 in the others.

@@ -14,10 +14,10 @@ from skarve.common import BUCKETS, SERVERS, is_installed, need, suffix_of, warn
 from skarve.engine import ArrowCResult, Engine, EngineError, _ArrowArray, _ArrowSchema
 from skarve.reader import Server
 
+PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 # Files that the engine reads itself.
 OWN_SUFFIXES = {".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson", ".jsonl", ".wkb",
-                ".gpkg", ".shp", ".fgb", ".zip", ".shz", ".gz"}
-PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
+                ".gpkg", ".shp", ".fgb", ".zip", ".shz", ".gz", *PARQUET_SUFFIXES}
 GEOMETRY_NAMES = ("geometry", "geom", "wkb_geometry", "wkb")
 LONGITUDE_LATITUDE = "EPSG:4326"
 
@@ -248,6 +248,10 @@ def _from_arrow(data, include):
     crs = column.get("crs", LONGITUDE_LATITUDE) if column else None
     if crs is None and extension:
         crs = json.loads(metadata.get(b"ARROW:extension:metadata") or b"{}").get("crs")
+    boxes = column.get("covering", {}).get("bbox", {}).get("xmin", [None])[0]
+    if include is True and boxes in table.column_names:
+        # A box around each zone, which only says where to look for it.
+        table = table.drop_columns([boxes])
     return _from_table(table, name, json.dumps(crs) if isinstance(crs, dict) else crs, include, index)
 
 
@@ -275,36 +279,63 @@ def _plain_wkb(column):
 def _read_file(path, layer, include, form, threads):
     is_url = path.startswith((*SERVERS, *BUCKETS))
     suffix = suffix_of(path)
+    is_parquet = suffix in PARQUET_SUFFIXES
+    # Others can be able to read files that the engine cannot.
+    others = "pyarrow" if is_parquet else "geopandas"
     # Others are for GDAL, such as /vsizip/zones.zip/zones.geojson.
     if suffix in OWN_SUFFIXES and (is_url or "://" not in path and not path.startswith("/vsi")):
         if not is_url and not os.path.exists(path):
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
         try:
+            if is_parquet and include and not is_url and is_installed("pyarrow"):
+                return _read_parquet(path, layer, include, form, threads)
             return _read_own_file(path, layer, include, form, threads)
         except EngineError as error:
-            if not getattr(error, "is_unsupported", False) or not is_installed("geopandas"):
+            if not getattr(error, "is_unsupported", False) or not is_installed(others) or is_parquet and is_url:
                 raise
-        # GeoPandas knows more formats, such as TopoJSON.
-    if suffix in PARQUET_SUFFIXES and layer is None:
-        pq = need("pyarrow.parquet", "a Parquet file")
-        # Next to a GDAL with its own copy of Arrow, pyarrow may be unable to open files by name.
-        with need("pyarrow", "a Parquet file").OSFile(str(path)) as file:
-            schema = pq.read_schema(file)
-            geo = json.loads((schema.metadata or {}).get(b"geo", b"{}"))
-            name = geo.get("primary_column")
-            if name and geo["columns"][name].get("encoding") != "WKB":
-                return need("geopandas", "a Parquet file without WKB").read_parquet(file)
-            columns = None
-            if name and include is not True:
-                _check_columns(include, [n for n in schema.names if n != name])
-                columns = [name, *include]
-            return _from_arrow(pq.read_table(file, columns=columns), include)
+    if is_parquet:
+        return _from_arrow(_read_table(path), include)
     return _read_vector_file(path, layer, include)
 
 
-def _read_own_file(path, layer, include, form, threads):
+def _read_table(path, columns=None):
+    """Columns of a Parquet file, or all of them, by pyarrow."""
+    pq = need("pyarrow.parquet", "a Parquet file")
+    # Next to a GDAL with its own copy of Arrow, pyarrow may be unable to open files by name.
+    with need("pyarrow", "a Parquet file").OSFile(path) as file:
+        return pq.ParquetFile(file).read(columns=columns)
+
+
+def _read_parquet(path, layer, include, form, threads):
+    """The outlines from the engine, and the columns from pyarrow, which keeps their types."""
+    pa = need("pyarrow", "a Parquet file")
+    zones = _read_own_file(path, layer, include, form, threads, values=False)
+    try:
+        table = _read_table(path, list(zones.columns))
+        columns = {name: _part_of(table, name, pa) for name in zones.columns}
+    except (LookupError, OSError, pa.ArrowException):
+        # The engine knows more ways to store values.
+        return _read_own_file(path, layer, include, form, threads)
+    if table.num_rows != zones.wkb.rows:
+        raise RuntimeError(f"{path} changed while it was read")
+    zones.columns = columns
+    return zones
+
+
+def _part_of(table, name, pa):
+    """A column, or a member of one, such as names.primary."""
+    if name in table.column_names:
+        return table.column(name)
+    # The first one that it can be in. Otherwise, this is a LookupError.
+    parent = [part.name for part in table.schema
+              if pa.types.is_struct(part.type) and name.startswith(f"{part.name}.")][0]
+    return _part_of(table.select([parent]).flatten(), name, pa)
+
+
+def _read_own_file(path, layer, include, form, threads, values=True):
     names = include if include is True else list(map(str, include))
-    request = {"path": path, "layer": layer, "include": names, "geometries": form, "threads": threads}
+    request = {"path": path, "layer": layer, "include": names, "values": values, "geometries": form,
+               "threads": threads}
     outlines = _ArrowArray(), _ArrowSchema()
     with contextlib.closing(Engine()) as engine:
         ask = lambda: engine._ask("re_read_zones", request, *map(ctypes.addressof, outlines))

@@ -158,7 +158,7 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
 - Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
-- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for GeoParquet files, and for zones and rasters in all formats of GDAL. An error that a package is missing says so.
+- `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for zones and rasters in all formats of GDAL. An error that a package is missing says so.
 - The pages of the packages on PyPI, npm and crates.io say what Skarve does and how to begin.
 
 ### 15. Files in buckets and on any server
@@ -187,9 +187,10 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. For 200,000 zones on a raster of 100 million pixels, reading the files, measuring and writing the table take 0.9 s on 4 cores if the zones are GeoJSON, and 0.5 s if they are a GeoPackage, a shapefile or a FlatGeobuf file. See [CLI](docs/cli.md#statistics-of-zones).
 - **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
 - **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
-- **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
+- **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
+- **GeoParquet files** need no other package either. Skarve reads the outlines of a million zones in 0.11 s on 4 cores, where `geopandas.read_parquet` takes 1.0 s for the file. It reads all versions of GeoParquet, files with Parquet's own type for outlines or with WKB, and lists and structures as in the files of Overture Maps, whose members have names such as `names.primary`. Of a file on a server or in a bucket, it only gets the parts that it needs.
 - Shapefiles may have texts in any encoding that their `.cpg` or `.dbf` file names, and a GeoPackage may be open in another program that has not written everything into the file yet. `NaN` in the properties of GeoJSON, which Python writes, is a missing value. GeoJSON may name its CRS once, as GDAL writes it, or in each geometry, as PostGIS does.
-- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with more than 90,000 files that were damaged at random.
+- A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with more than 140,000 files that were damaged at random.
 - All of them have the same statistics, checks, warnings and names of columns.
 - Errors of the command line are one line that says what is wrong, for all commands.
 

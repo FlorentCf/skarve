@@ -473,11 +473,13 @@ def test_zones(clouds, home, raster, expected, monkeypatch, tmp_path):
     frame = geopandas.GeoDataFrame({"name": [f"zone {i}" for i in range(len(ZONES))]}, geometry=ZONES, crs=CRS)
     for name in ("zones.gpkg", "zones.geojson", "zones.fgb", "zones.shp"):
         frame.to_file(tmp_path / name, engine="pyogrio", **({"SPATIAL_INDEX": "NO"} if name.endswith("fgb") else {}))
+    with open(tmp_path / "zones.parquet", "wb") as file:
+        frame.to_parquet(file)
     shutil.make_archive(str(tmp_path / "packed"), "zip", tmp_path, "zones.shp")
     for path in tmp_path.glob("*.*"):
         if path.is_file():
             clouds.files["closed", f"my zones/{path.name}"] = path.read_bytes()
-    for name in ("zones.gpkg", "zones.geojson", "zones.fgb", "zones.shp"):
+    for name in ("zones.gpkg", "zones.geojson", "zones.fgb", "zones.shp", "zones.parquet"):
         found = zonal_stats(f"s3://closed/my zones/{name}", "s3://closed/dem.tif", STATS, include=["name"])
         assert found.pop("name").tolist() == frame["name"].tolist()
         np.testing.assert_allclose(found, expected, rtol=1e-9)

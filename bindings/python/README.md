@@ -37,14 +37,15 @@ pip install skarve-engine
 ```
 
 This needs no GDAL, no compiler and no other package on Linux, macOS and Windows, with Python 3.10 or later. It
-reads GeoTIFF, COG and Zarr rasters, and zones from GeoPackage, Shapefile, FlatGeobuf and GeoJSON files.
+reads GeoTIFF, COG and Zarr rasters, and zones from GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON
+files.
 
 ```sh
 pip install "skarve-engine[geo]"
 ```
 
 also installs GeoPandas, PyArrow and rasterio. With them, Skarve reads every format of rasters and vector files
-that GDAL knows, and GeoParquet.
+that GDAL knows.
 
 ## On the command line
 

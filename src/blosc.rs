@@ -7,10 +7,10 @@
 use crate::{
     decompress::{Codec, fill_exactly},
     io::geotiff_native::{unshuffle_2_planes, unshuffle_4_planes},
+    lz::{blosclz, lz4},
     vectors::wide_vectors,
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::ops::Range;
 
 const HEADER: usize = 16;
 
@@ -140,143 +140,6 @@ fn decompress_block(codec: u8, mut input: &[u8], streams: usize, block: &mut [u8
 fn number(input: &[u8], at: usize) -> Result<usize> {
     let bytes = input.get(at..at + 4).context("a Blosc chunk is cut off")?;
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
-}
-
-/// Decompress LZ4 data, and return the number of bytes.
-fn lz4(input: &[u8], out: &mut [u8]) -> Result<usize> {
-    let (mut from, mut to) = (0, 0);
-    loop {
-        let token = *input.get(from).context("LZ4 data is cut off")? as usize;
-        from += 1;
-        let literals = longer(input, &mut from, token >> 4, 15)?;
-        copy(input, from..from.saturating_add(literals), out, to)?;
-        (from, to) = (from + literals, to + literals);
-        if from == input.len() {
-            return Ok(to);
-        }
-        let distance = input.get(from..from + 2).context("LZ4 data is cut off")?;
-        let distance = u16::from_le_bytes([distance[0], distance[1]]) as usize;
-        from += 2;
-        let length = longer(input, &mut from, token & 15, 15)?.saturating_add(4);
-        repeat(out, to, distance, length)?;
-        to += length;
-    }
-}
-
-/// Decompress data of Blosc's own format, and return the number of bytes.
-fn blosclz(input: &[u8], out: &mut [u8]) -> Result<usize> {
-    let next = |from: &mut usize| -> Result<usize> {
-        let byte = *input.get(*from).context("BloscLZ data is cut off")?;
-        *from += 1;
-        Ok(byte as usize)
-    };
-    let (mut from, mut to) = (0, 0);
-    // The first token is always about literals.
-    let mut token = next(&mut from)? & 31;
-    loop {
-        if token < 32 {
-            let literals = token + 1;
-            copy(input, from..from + literals, out, to)?;
-            (from, to) = (from + literals, to + literals);
-        } else {
-            let length = longer(input, &mut from, (token >> 5) - 1, 6)?.saturating_add(3);
-            let (high, low) = (token & 31, next(&mut from)?);
-            let mut distance = (high << 8) + low + 1;
-            if (high, low) == (31, 255) {
-                distance += (next(&mut from)? << 8) + next(&mut from)?;
-            }
-            repeat(out, to, distance, length)?;
-            to += length;
-        }
-        if from == input.len() {
-            return Ok(to);
-        }
-        token = next(&mut from)?;
-    }
-}
-
-/// A length, to which the next bytes belong if it has its greatest value. The last one of them
-/// is less than 255.
-#[inline(always)]
-fn longer(input: &[u8], from: &mut usize, mut length: usize, greatest: usize) -> Result<usize> {
-    if length == greatest {
-        loop {
-            let more = *input.get(*from).context("compressed data is cut off")?;
-            *from += 1;
-            length = length.saturating_add(more as usize);
-            if more != 255 {
-                break;
-            }
-        }
-    }
-    Ok(length)
-}
-
-/// Copy bytes from the input.
-#[inline(always)]
-fn copy(input: &[u8], from: Range<usize>, out: &mut [u8], to: usize) -> Result<()> {
-    if from.len() <= 16
-        && let Some(source) = input.get(from.start..from.start + 16)
-        && let Some(target) = out.get_mut(to..to + 16)
-    {
-        // Usually there are only a few. A copy of a fixed size is faster, even if it is larger.
-        target.copy_from_slice(source);
-        return Ok(());
-    }
-    let bytes = from.len();
-    let source = input.get(from).context("compressed data is cut off")?;
-    let target = out[to..].get_mut(..bytes);
-    target
-        .context("a block has more bytes than expected")?
-        .copy_from_slice(source);
-    Ok(())
-}
-
-/// Repeat the bytes that are some distance before `to`. They may reach beyond it.
-#[inline(always)]
-fn repeat(out: &mut [u8], to: usize, distance: usize, length: usize) -> Result<()> {
-    ensure!((1..=to).contains(&distance), "compressed data is damaged");
-    ensure!(
-        length <= out.len() - to,
-        "a block has more bytes than expected"
-    );
-    let (from, end) = (to - distance, to + length);
-    if distance >= 16 && end + 16 <= out.len() {
-        // As above.
-        let mut done = 0;
-        while done < length {
-            out.copy_within(from + done..from + done + 16, to + done);
-            done += 16;
-        }
-    } else if length <= 64 && end + 16 <= out.len() {
-        repeat_pattern(out, to, distance, end);
-    } else {
-        // Each copy makes the pattern longer.
-        let mut to = to;
-        while to < end {
-            let bytes = (to - from).min(end - to);
-            out.copy_within(from..from + bytes, to);
-            to += bytes;
-        }
-    }
-    Ok(())
-}
-
-/// Repeat the bytes from a distance of less than 16. This may write up to 16 bytes too many.
-fn repeat_pattern(out: &mut [u8], mut to: usize, distance: usize, end: usize) {
-    let bytes: [u8; 16] = out[to - distance..][..16].try_into().unwrap();
-    let mut pattern = u128::from_le_bytes(bytes) & !(u128::MAX << (8 * distance));
-    let mut known = distance;
-    while known < 16 {
-        pattern |= pattern << (8 * known);
-        known *= 2;
-    }
-    const WHOLE_PATTERNS: [usize; 16] =
-        [0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15];
-    while to < end {
-        out[to..to + 16].copy_from_slice(&pattern.to_le_bytes());
-        to += WHOLE_PATTERNS[distance];
-    }
 }
 
 /// Join the first, second, … bytes of all numbers to numbers of `item` bytes.
@@ -485,26 +348,5 @@ mod tests {
                 assert!(out == numbers, "the bits of {bytes} bytes of {item}");
             }
         }
-    }
-
-    #[test]
-    fn repetitions_of_any_distance_and_length() {
-        let start: Vec<u8> = (0..60).map(|i| (i * 7 + 1) as u8).collect();
-        for distance in 1..=60 {
-            for length in 0..150 {
-                for room in [0, 1, 15, 16, 17, 40] {
-                    let mut out = start.clone();
-                    out.resize(60 + length + room, 0);
-                    repeat(&mut out, 60, distance, length).unwrap();
-                    for i in 0..length {
-                        assert_eq!(out[60 + i], out[60 + i - distance]);
-                    }
-                    assert_eq!(out[..60], start);
-                    assert!(repeat(&mut out, 60, distance, length + room + 1).is_err());
-                }
-            }
-        }
-        assert!(repeat(&mut [0; 100], 60, 61, 1).is_err());
-        assert!(repeat(&mut [0; 100], 60, 0, 1).is_err());
     }
 }

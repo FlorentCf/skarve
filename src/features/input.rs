@@ -1,12 +1,20 @@
 //! Files with zones: on this computer, from a server, or packed in a ZIP file.
-use super::{READ_AT_ONCE, check_size, download, unless_missing, zip::Archive};
-use crate::{buckets, io::read_exact_at, model::check_cancel};
+use super::{READ_AT_ONCE, check_size, download, server_of, unless_missing, zip::Archive};
+use crate::{
+    buckets,
+    downloads::{at_once, join},
+    http::{Server, Task, Version},
+    io::{RemoteMetrics, read_exact_at},
+    model::check_cancel,
+    parallel::Permits,
+};
 use anyhow::{Context, Result, ensure};
+use reqwest::Url;
 use std::{
     borrow::Cow,
     fs::File,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::{Mutex, atomic::AtomicBool},
     time::SystemTime,
 };
 
@@ -19,6 +27,8 @@ pub(super) enum Input {
         modified: Option<SystemTime>,
     },
     Bytes(Vec<u8>),
+    /// Some parts of a file with so many bytes, in order, and where each of them begins.
+    Parts(u64, Vec<(u64, Vec<u8>)>),
 }
 
 impl Input {
@@ -35,7 +45,7 @@ impl Input {
 
     pub fn len(&self) -> u64 {
         match self {
-            Self::File { bytes, .. } => *bytes,
+            Self::File { bytes, .. } | Self::Parts(bytes, _) => *bytes,
             Self::Bytes(bytes) => bytes.len() as u64,
         }
     }
@@ -54,6 +64,27 @@ impl Input {
                 bytes.into()
             }
             Self::Bytes(bytes) => bytes[from as usize..][..count].into(),
+            Self::Parts(_, parts) => {
+                let first = parts.partition_point(|(start, _)| *start <= from);
+                let mut parts = parts[first.saturating_sub(1)..].iter();
+                // Something can begin in one of them and end in the next.
+                let mut next = |from: u64| {
+                    let (start, bytes) = parts.next()?;
+                    let part = bytes.get(usize::try_from(from.checked_sub(*start)?).ok()?..);
+                    part.filter(|part| !part.is_empty())
+                };
+                let missing = "a part of the file was not downloaded";
+                let part = next(from).unwrap_or_default();
+                if let Some(whole) = part.get(..count) {
+                    return Ok(whole.into());
+                }
+                let mut bytes = part.to_vec();
+                while bytes.len() < count {
+                    let part = next(from + bytes.len() as u64).context(missing)?;
+                    bytes.extend(&part[..part.len().min(count - bytes.len())]);
+                }
+                bytes.into()
+            }
         })
     }
 
@@ -61,6 +92,7 @@ impl Input {
         let (file, count) = match self {
             Self::File { file, bytes, .. } => (file, bytes),
             Self::Bytes(bytes) => return Ok(bytes),
+            Self::Parts(..) => return Ok(self.read(0, usize::try_from(self.len())?)?.into_owned()),
         };
         check_size(count)?;
         let mut bytes = vec![0; usize::try_from(count)?];
@@ -116,10 +148,14 @@ impl<'a> Nearby<'a> {
 
     /// `count` bytes from `from` on.
     pub fn read(&mut self, from: u64, count: usize) -> Result<&[u8]> {
-        if let Input::Bytes(bytes) = self.input {
-            let from = usize::try_from(from).unwrap_or(usize::MAX);
-            let part = bytes.get(from..).and_then(|rest| rest.get(..count));
-            return part.context("the file ends too early");
+        if !matches!(self.input, Input::File { .. }) {
+            return match self.input.read(from, count)? {
+                Cow::Borrowed(part) => Ok(part),
+                Cow::Owned(part) => {
+                    self.bytes = part;
+                    Ok(&self.bytes)
+                }
+            };
         }
         let end = self.from + self.bytes.len() as u64;
         let is_here = from >= self.from && from.saturating_add(count as u64) <= end;
@@ -138,6 +174,108 @@ impl<'a> Nearby<'a> {
     }
 }
 
+/// Most requests at the same time, and most bytes that one of them asks for.
+const REQUESTS: usize = 16;
+const REQUEST_BYTES: u64 = 8 << 20;
+
+/// A file of which only some parts are needed.
+pub(super) enum Partly {
+    Here(Input),
+    There(Remote),
+}
+
+/// A file on a server.
+pub(super) struct Remote {
+    server: Server,
+    url: Url,
+    version: Version,
+}
+
+impl Partly {
+    pub fn len(&self) -> u64 {
+        match self {
+            Self::Here(input) => input.len(),
+            Self::There(remote) => remote.version.length,
+        }
+    }
+
+    /// Work with some places in the file, which are a first byte and a number of bytes each.
+    pub fn with<T>(
+        &self,
+        places: &[(u64, u64)],
+        cancel: &AtomicBool,
+        work: impl FnOnce(&Input) -> Result<T>,
+    ) -> Result<T> {
+        match self {
+            Self::Here(input) => work(input),
+            Self::There(remote) => work(&remote.download(places, cancel)?),
+        }
+    }
+
+    /// Fails if another program has changed the file since it was opened. A server says it with
+    /// each part.
+    pub fn check_unchanged(&self) -> Result<()> {
+        match self {
+            Self::Here(input) => input.check_unchanged(),
+            Self::There(_) => Ok(()),
+        }
+    }
+}
+
+impl Remote {
+    /// Open a file, and get up to `bytes` bytes at its end.
+    fn open(address: &str, bytes: usize, cancel: &AtomicBool) -> Result<(Self, Vec<u8>)> {
+        let server = server_of(address)?;
+        let url = server.address(address)?;
+        let mut metrics = RemoteMetrics::default();
+        let task = Task {
+            account: &Mutex::new(&mut metrics),
+            stops: &[cancel],
+        };
+        let found = server.end(&url, bytes, &task)?;
+        let (version, end) = found.context("the server has no such file")?;
+        let remote = Self {
+            server,
+            url,
+            version,
+        };
+        Ok((remote, end))
+    }
+
+    fn download(&self, places: &[(u64, u64)], cancel: &AtomicBool) -> Result<Input> {
+        let end = |(from, bytes): &(u64, u64)| from.saturating_add(*bytes);
+        ensure!(
+            places.iter().all(|place| end(place) <= self.version.length),
+            "the file is damaged: something in it is behind its end"
+        );
+        check_size(places.iter().map(|(_, bytes)| bytes).sum())?;
+        let parts = places.iter().flat_map(|&(from, bytes)| {
+            let starts = (0..bytes).step_by(REQUEST_BYTES as usize);
+            starts.map(move |at| ((from + at, REQUEST_BYTES.min(bytes - at)), ()))
+        });
+        let orders = join(parts.collect(), 0, REQUEST_BYTES);
+        let mut metrics = RemoteMetrics::default();
+        let account = Mutex::new(&mut metrics);
+        let parts = at_once(
+            &Permits::new(REQUESTS),
+            orders.len(),
+            cancel,
+            |i, failed| {
+                let (from, bytes) = orders[i].request;
+                let task = Task {
+                    account: &account,
+                    stops: &[cancel, failed],
+                };
+                let part = self
+                    .server
+                    .read(&self.url, &self.version, from, bytes, &task)?;
+                Ok((from, part))
+            },
+        )?;
+        Ok(Input::Parts(self.version.length, parts))
+    }
+}
+
 /// Where a file is. Others that belong to it are next to it and have the same name, but another
 /// suffix.
 pub(super) enum Place<'a> {
@@ -153,6 +291,22 @@ impl Place<'_> {
             Self::Server(address) => Ok(Input::Bytes(download(address, cancel)?)),
             Self::Packed(archive, name) => Ok(Input::Bytes(archive.extract(name, cancel)?)),
         }
+    }
+
+    /// Open a file of which only some parts are needed. Also returns up to `bytes` bytes at its end.
+    pub fn open_partly(&self, bytes: usize, cancel: &AtomicBool) -> Result<(Partly, Vec<u8>)> {
+        if let Self::Server(address) = self
+            && let Ok((remote, end)) = Remote::open(address, bytes, cancel)
+        {
+            return Ok((Partly::There(remote), end));
+        }
+        // Some servers only send whole files. The others say again what is wrong.
+        let input = self.open(cancel)?;
+        let count = input.len().min(bytes as u64);
+        let end = input
+            .read(input.len() - count, count as usize)?
+            .into_owned();
+        Ok((Partly::Here(input), end))
     }
 
     /// Open the file in the same folder whose name has something more at the end. `None` if there

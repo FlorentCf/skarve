@@ -691,6 +691,34 @@ fn files_can_be_in_buckets() {
     assert_eq!((found.stdout, &*warnings), (expected, ""));
 }
 
+#[test]
+fn zones_can_be_in_parquet_files() {
+    let folder = Folder::new();
+    let files: [(&str, &[u8]); 2] = [
+        ("zones.parquet", include_bytes!("support/zones.parquet")),
+        ("newer.geoparquet", include_bytes!("support/newer.parquet")),
+    ];
+    for (name, bytes) in files {
+        fs::write(folder.path(name), bytes).unwrap();
+        let include = |names| {
+            let args = ["zonal-stats", name, "values.tif", "--stats=count,max"];
+            folder.lines(&[&args[..], &["--include", names]].concat())
+        };
+        let expected = r#"id,name,names,tags,real,single,price,is_new,day,time,count,max
+7,"a, b","{""primary"":""x"",""rank"":1}","[""u"",null,""v""]",0.1,0.1,1.50,true,2024-02-29,2024-02-29T01:02:03Z,15,34
+8,,,[],,10000000000.0,,,,,0,
+-9,Zürich,"{""primary"":null,""rank"":3}",,2.5,,-0.05,false,1969-12-31,1969-12-31T23:59:59.500Z,17,71"#;
+        assert_eq!(include("all"), expected.lines().collect::<Vec<_>>());
+        let expected = [
+            "names.rank,day,count,max",
+            "1,2024-02-29,15,34",
+            ",,0,",
+            "3,1969-12-31,17,71",
+        ];
+        assert_eq!(include("names.rank,day"), expected);
+    }
+}
+
 /// All values of fields that GDAL has, in a GeoPackage.
 #[cfg(feature = "gdal")]
 #[test]

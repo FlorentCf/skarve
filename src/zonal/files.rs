@@ -43,8 +43,8 @@ pub enum Weights {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ZonalStats {
-    /// Path or address of a file with the zones: GeoJSON, GeoPackage, shapefile, FlatGeobuf or WKB,
-    /// also in a ZIP file, or with GDAL another vector format.
+    /// Path or address of a file with the zones: GeoJSON, GeoPackage, shapefile, FlatGeobuf,
+    /// GeoParquet or WKB, also in a ZIP file, or with GDAL another vector format.
     pub zones: String,
     /// Layer of this file. By default the first.
     pub layer: Option<String>,
@@ -113,6 +113,7 @@ impl ZonalStats {
             path: &self.zones,
             layer: self.layer.as_deref(),
             include: &self.include,
+            values: true,
             form: match self.geometries {
                 true => Form::GeoJson,
                 false => Form::Short,

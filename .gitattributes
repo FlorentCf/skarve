@@ -7,3 +7,5 @@ benchmarks/** -text
 
 # These tables become a part of the library, which should be the same from every checkout.
 src/crs/**/*.txt text eol=lf
+# Files of other programs, which have to stay as they are.
+*.parquet binary

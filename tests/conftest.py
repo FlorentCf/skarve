@@ -37,9 +37,12 @@ def serve():
                     self.end_headers()
                     return
                 content = path.read_bytes()
-                part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
-                first = int(part[1]) if part else 0
-                last = min(int(part[2] or len(content)) if part else len(content), len(content) - 1)
+                part = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+                first, last = 0, len(content) - 1
+                if part and part[1]:
+                    first, last = int(part[1]), min(int(part[2] or last), last)
+                elif part:
+                    first = max(0, len(content) - int(part[2]))
                 before(first)
                 self.send_response(206 if part else 200)
                 self.send_header("Content-Length", str(last - first + 1))

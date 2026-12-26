@@ -52,15 +52,18 @@ Skarve reads these files itself, on all cores and without any other package:
 | GeoPackage | `.gpkg` | Also if another program has it open |
 | Shapefile | `.shp` | With the `.dbf`, `.prj`, `.cpg` and `.shx` files next to it. If the `.cpg` file is wrong, the variable `SHAPE_ENCODING` can name the encoding of the texts |
 | FlatGeobuf | `.fgb` | |
+| GeoParquet | `.parquet`, `.geoparquet`, `.pq` | Also other Parquet files with outlines as WKB. Members of nested columns have names such as `names.primary` |
 | GeoJSON | `.geojson`, `.json` | One feature in each line if it ends in `.geojsonl`, `.ndjson` or `.jsonl` |
 | WKB | `.wkb` | A single zone |
 
 All of them can be in a ZIP file, and GeoJSON and FlatGeobuf files can be compressed with gzip, as in
 `zones.geojson.gz`. A file can also be on a server or in a [bucket](sources-and-caching.md#files-in-buckets),
-as in `s3://bucket/zones.gpkg`, and is downloaded completely then.
+as in `s3://bucket/zones.gpkg`. It is downloaded completely then, except for a Parquet file, of which
+Skarve only gets the columns that it needs.
 
-GeoParquet files need `pyarrow`. Other formats, such as KML, and outlines with curves need
-`geopandas`. `pip install "skarve-engine[geo]"` installs both.
+Other formats, such as KML, and outlines with curves need `geopandas`, which
+`pip install "skarve-engine[geo]"` installs. With `pyarrow`, columns of Parquet files keep their types,
+such as decimal numbers and categories.
 
 ## Rasters
 

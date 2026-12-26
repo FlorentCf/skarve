@@ -11,6 +11,7 @@ pub(crate) fn read_geojson(text: &str, include: &Include, form: Form) -> Result<
         path: "test",
         layer: None,
         include,
+        values: true,
         form,
     };
     geojson::read(text, &wanted, 2, &CANCEL)
@@ -469,6 +470,7 @@ fn files_are_known_by_their_names() {
             path: path.to_str().unwrap(),
             layer: None,
             include,
+            values: true,
             form: Form::Short,
         };
         super::read(&wanted, 1, &CANCEL)
@@ -955,6 +957,7 @@ mod with_gdal {
             path: path.to_str().unwrap(),
             layer: None,
             include,
+            values: true,
             form,
         }
     }

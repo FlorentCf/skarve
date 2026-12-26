@@ -14,9 +14,9 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
   threads doesn't change a digit.
 - **Fast, and out of the way.** Native threads on all cores do the work, and the event loop goes on. An
   `AbortSignal` cancels a query.
-- **Takes what you have.** Zones from GeoPackage, Shapefile, FlatGeobuf and GeoJSON files, or in memory as
-  GeoJSON or WKB. Rasters from GeoTIFF, COG and Zarr files, `'tiles/*.tif'` or typed arrays. All files can be on
-  a server or in a bucket, such as `'s3://bucket/dem.tif'`. The result comes as objects, columns with a
+- **Takes what you have.** Zones from GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, or in
+  memory as GeoJSON or WKB. Rasters from GeoTIFF, COG and Zarr files, `'tiles/*.tif'` or typed arrays. All files
+  can be on a server or in a bucket, such as `'s3://bucket/dem.tif'`. The result comes as objects, columns with a
   `Float64Array`, GeoJSON, or a file.
 - **More than means.** Medians and other percentiles, the most common class, the share or area of each class,
   areas in m² on the ground, and weights from another raster, such as numbers of people.

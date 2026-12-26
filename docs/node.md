@@ -14,10 +14,10 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
 It does the same as [`zonal_stats` in Python](zonal-stats.md), with the same statistics, checks and
 messages. The work is done by native threads, and does not block the event loop.
 
-- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, also
-  [in a ZIP file](zonal-stats.md#files-with-zones), GeoJSON objects, WKB in a `Uint8Array`, or a list of
-  these. Files are read by the engine, so they can be large. Builds with GDAL also read all other vector
-  formats of GDAL.
+- **Zones** are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON or WKB
+  file, also [in a ZIP file](zonal-stats.md#files-with-zones), GeoJSON objects, WKB in a `Uint8Array`, or
+  a list of these. Files are read by the engine, so they can be large. Builds with GDAL also read all
+  other vector formats of GDAL.
 - **Rasters** are paths or addresses of GeoTIFF, Zarr or SKV files, such as `'https://example.com/dem.tif'` or
   [`'s3://bucket/dem.tif'`](sources-and-caching.md#files-in-buckets),
   [source specifications](sources-and-caching.md), a `Source` that is open, or

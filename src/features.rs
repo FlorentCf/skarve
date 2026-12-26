@@ -8,6 +8,7 @@ mod growth;
 mod input;
 #[cfg(feature = "gdal")]
 mod ogr;
+mod parquet;
 pub(crate) mod request;
 mod rings;
 mod shapefile;
@@ -48,6 +49,8 @@ const PIECE: usize = 256;
 const MAX_FILE_BYTES: u64 = 8 << 30;
 /// How many of them to read before looking whether to stop.
 const READ_AT_ONCE: u64 = 1 << 26;
+/// How the names of Parquet files end.
+const PARQUET: [&str; 3] = ["parquet", "geoparquet", "pq"];
 
 /// Which properties of the zones to put next to their statistics.
 #[derive(Clone, Debug, Default)]
@@ -181,6 +184,14 @@ impl Piece {
         Ok(())
     }
 
+    /// An item, if there are so many.
+    #[inline]
+    fn get(&self, index: usize) -> Option<&[u8]> {
+        let end = *self.ends.get(index)?;
+        let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+        Some(&self.bytes[start..end])
+    }
+
     fn iter(&self) -> impl Iterator<Item = &[u8]> {
         let mut start = 0;
         self.ends.iter().map(move |end| {
@@ -212,9 +223,8 @@ impl Items {
 
     fn get(&self, index: usize) -> &[u8] {
         let piece = self.firsts.partition_point(|first| *first <= index) - 1;
-        let (piece, at) = (&self.pieces[piece], index - self.firsts[piece]);
-        let start = at.checked_sub(1).map_or(0, |before| piece.ends[before]);
-        &piece.bytes[start..piece.ends[at]]
+        let item = self.pieces[piece].get(index - self.firsts[piece]);
+        item.expect("there are so many items")
     }
 
     /// The bytes of all items, and where the first begins and each of them ends.
@@ -356,6 +366,9 @@ pub(crate) struct Wanted<'a> {
     /// Layer of the file, for the formats that have several.
     pub layer: Option<&'a str>,
     pub include: &'a Include,
+    /// Whether to read the values of these properties, or only which ones there are. Readers of
+    /// some formats read them anyway.
+    pub values: bool,
     pub form: Form,
 }
 
@@ -459,7 +472,7 @@ fn read_as(
         read_place(suffix, &place, wanted, threads, cancel)
     };
     #[cfg(feature = "gdal")]
-    if (found.as_ref()).is_err_and(|error| error.is::<Unsupported>()) {
+    if (found.as_ref()).is_err_and(|error| error.is::<Unsupported>()) && ogr::knows(suffix) {
         return ogr::read(suffix, wanted, cancel);
     }
     found
@@ -490,6 +503,7 @@ fn read_place(
         }
         "shp" => shapefile::read(place, wanted, threads, cancel),
         "gpkg" => geopackage::read(place, wanted, threads, cancel),
+        name if PARQUET.contains(&name) => parquet::read(place, wanted, threads, cancel),
         other => bail!(unknown(other)),
     }
 }
@@ -531,9 +545,9 @@ fn read_input(
 fn unknown(suffix: &str) -> Error {
     let example = if suffix.is_empty() { "tab" } else { suffix };
     unsupported(format!(
-        "without GDAL, only GeoJSON (.geojson, .json, .geojsonl), GeoPackage (.gpkg), shapefiles \
-         (.shp), FlatGeobuf (.fgb) and WKB (.wkb) can be read, also in a ZIP file. Others can be \
-         converted, for example with `ogr2ogr zones.gpkg zones.{example}`"
+        "without GDAL, only GeoJSON (.geojson, .json, .geojsonl), GeoPackage (.gpkg), GeoParquet \
+         (.parquet), shapefiles (.shp), FlatGeobuf (.fgb) and WKB (.wkb) can be read, also in a \
+         ZIP file. Others can be converted, for example with `ogr2ogr zones.gpkg zones.{example}`"
     ))
 }
 
@@ -577,16 +591,23 @@ fn unless_missing(address: &str, cancel: &AtomicBool) -> Result<Option<Vec<u8>>>
     })
 }
 
-fn ask(address: &str, cancel: &AtomicBool) -> Result<Whole> {
+/// The server for an address.
+fn server_of(address: &str) -> Result<Server> {
     let options = HttpOptions {
         // Whoever writes such an address wants a connection that is not encrypted.
         allow_http: address.starts_with("http://"),
         redirects: 5,
         // Also if some of it has to be sent again.
         max_download_bytes: 2 * MAX_FILE_BYTES,
+        max_requests: 1 << 20,
+        require_strong_etag: false,
         ..HttpOptions::default()
     };
-    let server = Server::new(RemoteLimits::from(&options), Some(&options))?;
+    Server::new(RemoteLimits::from(&options), Some(&options))
+}
+
+fn ask(address: &str, cancel: &AtomicBool) -> Result<Whole> {
+    let server = server_of(address)?;
     let mut metrics = RemoteMetrics::default();
     let task = Task {
         account: &Mutex::new(&mut metrics),

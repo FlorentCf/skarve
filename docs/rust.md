@@ -103,8 +103,8 @@ table.write(TableFormat::Csv, &mut File::create("result.csv")?)?;
 # }
 ```
 
-The zones are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoJSON or WKB file, also
-[in a ZIP file](zonal-stats.md#files-with-zones). A raster is a path, an address such as
+The zones are the path or address of a GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON or WKB
+file, also [in a ZIP file](zonal-stats.md#files-with-zones). A raster is a path, an address such as
 `https://example.com/dem.tif` or [`s3://bucket/dem.tif`](sources-and-caching.md#files-in-buckets), a
 pattern such as `tiles/*.tif` for [files side by side](zonal-stats.md#files-side-by-side), or a
 [source specification](sources-and-caching.md) as JSON.

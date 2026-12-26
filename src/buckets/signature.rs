@@ -1,4 +1,5 @@
 //! Signatures, which tell the server of a bucket who sends a request, and that nobody has changed it.
+use crate::calendar;
 use reqwest::{Method, Url};
 use ring::{digest, hmac};
 use std::{
@@ -27,17 +28,9 @@ impl Moment {
         }
     }
 
-    /// Year, month and day. The year begins in March here, so that a leap day is its last one.
-    fn date(self) -> [u64; 3] {
-        let days = self.seconds / 86_400 + 719_468;
-        let (era, day) = (days / 146_097, days % 146_097);
-        let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-        let day = day - (365 * year + year / 4 - year / 100);
-        let month = (5 * day + 2) / 153;
-        let day = day - (153 * month + 2) / 5 + 1;
-        let is_next = month >= 10;
-        let month = if is_next { month - 9 } else { month + 3 };
-        [era * 400 + year + u64::from(is_next), month, day]
+    /// Year, month and day.
+    fn date(self) -> [i64; 3] {
+        calendar::date((self.seconds / 86_400) as i64)
     }
 
     fn time(self) -> [u64; 3] {

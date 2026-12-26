@@ -13,10 +13,17 @@ struct Request {
     layer: Option<String>,
     #[serde(default)]
     include: Option<Requested>,
+    /// Whether to answer with the values of these properties, or only with their names.
+    #[serde(default = "yes")]
+    values: bool,
     #[serde(default)]
     geometries: Form,
     #[serde(default)]
     threads: Option<usize>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Which properties to read.
@@ -38,7 +45,7 @@ impl From<Option<Requested>> for Include {
 }
 
 /// What is known about the zones besides their outlines, as JSON.
-fn describe(zones: &Features) -> Result<String> {
+fn describe(zones: &Features, have_values: bool) -> Result<String> {
     let mut out = Vec::new();
     write!(out, "{{\"rows\":{},\"crs\":", zones.outlines.len())?;
     write_json(&zones.crs, &mut out)?;
@@ -59,7 +66,7 @@ fn describe(zones: &Features) -> Result<String> {
             write_json(kind, &mut out)?;
         }
         out.extend(b",\"values\":[");
-        for (i, value) in values.iter().enumerate() {
+        for (i, value) in values.iter().enumerate().filter(|_| have_values) {
             out.extend(if i > 0 { &b","[..] } else { b"" });
             // They are JSON already.
             out.extend(value.unwrap_or("null").as_bytes());
@@ -81,9 +88,10 @@ pub(crate) fn run(request: &str, cancel: &AtomicBool) -> Result<(String, Outline
         path: &request.path,
         layer: request.layer.as_deref(),
         include: &request.include.into(),
+        values: request.values,
         form: request.geometries,
     };
     let threads = parallel::effective_threads(request.threads);
     let found = read(&wanted, threads, cancel)?;
-    Ok((describe(&found)?, found.outlines))
+    Ok((describe(&found, request.values)?, found.outlines))
 }

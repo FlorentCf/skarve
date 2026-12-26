@@ -206,18 +206,18 @@ def test_geojson_needs_no_other_package(tmp_path, monkeypatch):
 
     # GeoPandas comes with pyogrio, but not with pyarrow.
     hide(monkeypatch, "pyarrow")
+    assert measure(tmp_path / "zones.parquet", include=["n", "name"], output="pandas").equals(frame)
     assert measure(tmp_path / "zones.gpkg", output="pandas").equals(frame[["count", "sum", "mean"]])
     found = measure(tmp_path / "zones.gpkg", include=["name"], output="pandas")
     assert found["name"].tolist()[:2] == ["a", "é"]
-    hint = r'which is not installed. `pip install "skarve-engine\[geo\]"` installs it'
-    with pytest.raises(ImportError, match=f"a Parquet file needs pyarrow, {hint}"):
-        measure(tmp_path / "zones.parquet")
 
     hide(monkeypatch, "geopandas", "pyogrio", "pyproj", "rasterio", "shapely")
     for output, result in expected.items():
         assert measure(path, include=True, output=output) == result
     assert measure(path, include=["n", "name"], output="pandas").equals(frame)
-    assert measure(tmp_path / "zones.gpkg", include=["n", "name"], output="pandas").equals(frame)
+    for name in "zones.gpkg", "zones.parquet":
+        assert measure(tmp_path / name, include=["n", "name"], output="pandas").equals(frame)
+    hint = r'which is not installed. `pip install "skarve-engine\[geo\]"` installs it'
     with pytest.raises(ImportError, match=f"a vector file needs geopandas, {hint}"):
         measure(tmp_path / "zones.gml")
 

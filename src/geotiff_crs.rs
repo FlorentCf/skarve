@@ -183,7 +183,8 @@ fn name_of(text: &str) -> Option<String> {
     #[cfg(not(feature = "gdal"))]
     {
         let start = text.split(['[', '(']).next()?.trim();
-        let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start);
+        let is_local = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"].contains(&start)
+            || text.starts_with('{') && text.contains("\"EngineeringCRS\"");
         (!is_local).then(|| text.to_owned())
     }
 }
