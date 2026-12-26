@@ -1129,52 +1129,60 @@ impl ShardIndex {
     }
 }
 
+/// An array can fit thousands of small chunks in the decoded cache. Index
+/// them both by position and by last use so a miss does not scan the cache.
+#[derive(Default)]
 struct ChunkLruCache {
-    entries: VecDeque<(ChunkKey, Arc<Vec<u8>>)>,
+    entries: BTreeMap<ChunkKey, (u64, Arc<Vec<u8>>)>,
+    by_time: BTreeMap<u64, ChunkKey>,
+    clock: u64,
     resident_bytes: usize,
 }
 
 impl ChunkLruCache {
-    fn new() -> Self {
-        Self {
-            entries: VecDeque::new(),
-            resident_bytes: 0,
-        }
-    }
+    // Includes both indexes and the Arc and Vec headers.
+    const OVERHEAD: usize = 256;
 
     fn has(&self, key: ChunkKey) -> bool {
-        self.entries.iter().any(|(k, _)| *k == key)
+        self.entries.contains_key(&key)
     }
 
     fn get(&mut self, key: ChunkKey) -> Option<Arc<Vec<u8>>> {
-        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
-        let entry = self.entries.remove(pos).unwrap();
-        let arc = Arc::clone(&entry.1);
-        self.entries.push_back(entry);
-        Some(arc)
+        let (time, value) = self.entries.get_mut(&key)?;
+        if *time != self.clock {
+            self.by_time.remove(time);
+            self.clock += 1;
+            *time = self.clock;
+            self.by_time.insert(*time, key);
+        }
+        Some(Arc::clone(value))
+    }
+
+    fn remove(&mut self, key: ChunkKey) {
+        if let Some((time, value)) = self.entries.remove(&key) {
+            self.by_time.remove(&time);
+            self.resident_bytes -= value.len() + Self::OVERHEAD;
+        }
     }
 
     fn insert(&mut self, key: ChunkKey, val: Arc<Vec<u8>>, limit: usize) {
-        let charge = val.len().saturating_add(128);
+        let charge = val.len().saturating_add(Self::OVERHEAD);
         if charge > limit {
             return;
         }
-        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
-            let removed = self.entries.remove(pos).unwrap();
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(removed.1.len().saturating_add(128));
-        }
-        while self.resident_bytes + charge > limit {
-            let Some(evicted) = self.entries.pop_front() else {
-                break;
-            };
-            self.resident_bytes = self
-                .resident_bytes
-                .saturating_sub(evicted.1.len().saturating_add(128));
+        self.remove(key);
+        while self.resident_bytes > limit - charge {
+            let &oldest = self
+                .by_time
+                .first_key_value()
+                .expect("non-empty chunk cache")
+                .1;
+            self.remove(oldest);
         }
         self.resident_bytes += charge;
-        self.entries.push_back((key, val));
+        self.clock += 1;
+        self.entries.insert(key, (self.clock, val));
+        self.by_time.insert(self.clock, key);
     }
 }
 
@@ -3169,7 +3177,7 @@ impl ZarrSource {
             interpretation,
             verified_bytes,
             verification_ms,
-            chunk_cache: Mutex::new(ChunkLruCache::new()),
+            chunk_cache: Mutex::new(ChunkLruCache::default()),
             chunk_cache_cap: MAX_DECODED_CACHE_BYTES,
             kept_with_others: None,
             shared_chunks: SharedChunks::default(),
@@ -5295,6 +5303,40 @@ mod tests {
     use crate::coverage::{Cell, Span};
     use flate2::{Compression, write::GzEncoder};
     use std::{io::Write, net::TcpListener, thread, time::Duration};
+
+    #[test]
+    fn decoded_chunks_keep_the_last_used_under_the_byte_limit() {
+        let mut cache = ChunkLruCache::default();
+        let limit = 3 * (ChunkLruCache::OVERHEAD + 16);
+        let key = |n| (0, n, 2);
+        let chunk = |value| Arc::new(vec![value; 16]);
+        for i in 0..3 {
+            cache.insert(key(i), chunk(i as u8), limit);
+        }
+        // Querying existence during prefetch must not change recency.
+        let first = cache.get(key(0)).unwrap();
+        assert!(cache.has(key(1)));
+        cache.insert(key(3), chunk(3), limit);
+        assert!(cache.has(key(0)));
+        assert!(!cache.has(key(1)));
+        assert!(cache.has(key(2)));
+        // A second worker may decode a chunk that was already inserted.
+        cache.insert(key(2), chunk(42), limit);
+        cache.insert(key(4), chunk(4), limit);
+        assert!(!cache.has(key(0)));
+        assert_eq!(*first, [0; 16]);
+        assert_eq!(*cache.get(key(2)).unwrap(), [42; 16]);
+        assert_eq!(cache.resident_bytes, limit);
+        // An oversized entry must not evict anything. A smaller limit on
+        // the next admitted entry may require evicting several at once.
+        cache.insert(key(5), Arc::new(vec![5; limit]), limit);
+        assert_eq!(cache.resident_bytes, limit);
+        cache.insert(key(6), chunk(6), limit / 3);
+        assert_eq!(cache.resident_bytes, limit / 3);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.by_time.len(), 1);
+        assert_eq!(*cache.get(key(6)).unwrap(), [6; 16]);
+    }
 
     /// Minimal valid LZ4 block encoder (RLE match when possible + literal tail) for synthetic fixtures.
     fn encode_lz4_block(raw: &[u8]) -> Vec<u8> {
