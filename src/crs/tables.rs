@@ -87,7 +87,8 @@ fn find(table: &'static str, code: u32) -> Option<&'static str> {
             .rfind('\n')
             .map_or(low, |at| low + at + 1);
         let end = table[start..].find('\n').map_or(high, |at| start + at);
-        let line = &table[start..end];
+        // Git may have given it the line ends of Windows.
+        let line = table[start..end].trim_end();
         let order = match line.split_once(' ') {
             Some((number, rest)) if !line.starts_with('#') => {
                 let order = number.parse::<u32>().ok()?.cmp(&code);
@@ -264,4 +265,21 @@ fn read_projected(line: &'static str) -> Option<(u32, Projected)> {
             axes,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_can_have_the_line_ends_of_windows() {
+        for table in [
+            "# 3 none\n1 a\n20 b c\n300 =1\n",
+            "# 3 none\r\n1 a\r\n20 b c\r\n300 =1\r\n",
+        ] {
+            let found = [1, 20, 300, 0, 3, 21, 301].map(|code| find(table, code));
+            assert_eq!(found[..3], [Some("a"), Some("b c"), Some("=1")]);
+            assert_eq!(found[3..], [None; 4]);
+        }
+    }
 }
