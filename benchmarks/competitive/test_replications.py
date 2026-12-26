@@ -15,6 +15,16 @@ class ReplicationReview(unittest.TestCase):
         self.assertTrue(set(REMAINING).isdisjoint(WORKLOADS))
         self.assertEqual(set(REMAINING+WORKLOADS),set(REG["primary"]["workloads"]))
         self.assertRaises(ValueError,load,FILE,SHA,REMAINING)
+        path = ROOT / "data/actions/52008148022.json"
+        a, b = load(path, SHA, REMAINING)
+        self.assertNotEqual(a["name"], b["name"])
+        for report in (a, b):
+            self.assertEqual(len(report["cells"]), 56)
+            self.assertEqual(len(report["pairs"]), 88)
+            self.assertEqual(len(report["costs"]), 16)
+            self.assertTrue(all(c["eligible"] and c["completed"] == 13 for c in report["cells"]))
+            self.assertTrue(all(p["verdict"] == "descriptive" for p in report["pairs"]))
+        self.assertRaises(ValueError, load, path, SHA)
 
     def test_complete_hosts(self):
         a,b = load(FILE,SHA)
