@@ -16,8 +16,13 @@ segment <- cfg$boundary == "persistent"
 read_zones <- function() {
     if (cfg$engine == "terra") vect(cfg$zones) else st_read(cfg$zones, quiet = TRUE)
 }
-prepare <- cfg$boundary == "prepared" || segment
+prepare <- cfg$boundary %in% c("prepared","resident") || segment
 if (prepare) saved <- read_zones()
+if (startsWith(cfg$raster, "http://127.0.0.1:")) cfg$raster <- paste0("/vsicurl/", cfg$raster)
+if (cfg$boundary == "resident") {
+    session <- rast(cfg$raster)
+    names(session) <- paste0("band_", seq_len(nb))
+}
 
 compute <- function(image, v) {
     ids <- as.character(v$zone_id)
@@ -70,6 +75,7 @@ compute <- function(image, v) {
 }
 
 run <- function() {
+    if (cfg$boundary == "resident") return(compute(session, saved))
     image <- rast(cfg$raster)
     names(image) <- paste0("band_", seq_len(nb))
     v <- if (prepare) saved else read_zones()

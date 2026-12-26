@@ -10,12 +10,13 @@ from pathlib import Path
 import platform
 import random
 import re
-import selectors
+import resource
 import subprocess
 import sys
 import time
 
 from agreement import CASES, FIELDS, MANIFEST, REG, ROOT, Check, fields, finite_number
+from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_reply, serve
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
@@ -55,9 +56,12 @@ def runtime(args, cfg):
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "NUMBA_CACHE_DIR", "TZ") if k in os.environ}
     cpus = str(cfg["cpus"])
     env.update(PROJ_NETWORK="OFF", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", NUMEXPR_NUM_THREADS="1")
-    if cfg["boundary"] != "default":
+    if cfg["boundary"] not in ("default", "http"):
         env.update(SKARVE_THREADS=cpus, GDAL_NUM_THREADS=cpus, OMP_NUM_THREADS=cpus, RAYON_NUM_THREADS=cpus,
                    GDAL_CACHEMAX=str(args.cache_mib), POLARS_MAX_THREADS=cpus, TOKIO_WORKER_THREADS=cpus)
+    if cfg["boundary"] == "http-tuned":
+        env.update(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_MULTIRANGE="YES",
+                   CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.skv", CPL_VSIL_CURL_CHUNK_SIZE="32768")
     payload = json.dumps(cfg, separators=(",", ":"))
     engine = cfg["engine"]
     if engine in ("terra", "exactextractr"):
@@ -107,13 +111,19 @@ class Process:
             return self.read()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             self.problem = safe(exc, self.args)
+            if self.child is not None and self.child.poll() is None:
+                self.child.kill()
             self.close()
+            if isinstance(exc, BudgetExceeded):
+                return dict(ok=False, status="over-budget", error=self.problem, rss_mib=exc.rss_mib)
             return dict(ok=False, status="timeout" if isinstance(exc, TimeoutError) else "failed",
                         error=self.problem)
 
     def read(self):
         cfg, args = self.cfg, self.args
         cold = cfg["boundary"] == "cold"
+        if cold:
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
         if self.child is None:
             command, env = runtime(args, cfg)
             if not cfg["raster"].startswith("http") and not Path(cfg["raster"]).is_file():
@@ -127,19 +137,26 @@ class Process:
         child = self.child
         child.stdin.write(b"run\n")
         child.stdin.flush()
-        with selectors.DefaultSelector() as selector:
-            selector.register(child.stdout, selectors.EVENT_READ)
-            if not selector.select(180):
-                child.kill()
-                raise TimeoutError("180 s timeout")
-            line = child.stdout.readline()
-        if not line:
-            code = child.wait(timeout=2)
-            raise RuntimeError(f"Worker exited without a result (code {code})")
-        answer = json.loads(line)
-        if cold:
+        answer = json.loads(read_reply(child, args.memory_mib))
+        if cold and answer.get("ok"):
+            for key, value in in_flight_io(child.pid).items():
+                answer["query_"+key] = answer.get(key)
+                answer[key] = value
+        if cold or cfg["boundary"].startswith("http"):
+            # Do not let shared process caches or /vsicurl/ avoid the next request.
             self.close()
+            if child.returncode:
+                raise RuntimeError(f"Nonzero exit after returning data ({child.returncode})")
         client = (time.perf_counter_ns() - parent_start) * 1e-6
+        if cold:
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            answer["query_cpu_ms"] = answer.get("cpu_ms")
+            answer["cpu_ms"] = 1000*((after.ru_utime-before.ru_utime)+(after.ru_stime-before.ru_stime))
+        if args.memory_mib and answer.get("ok"):
+            if not finite_number(answer.get("rss_mib")):
+                raise RuntimeError("No RSS measurement")
+            if answer["rss_mib"] > args.memory_mib:
+                raise BudgetExceeded(answer["rss_mib"], args.memory_mib)
         if answer.get("error"):
             answer["error"] = safe(answer["error"], args)
         answer["client_ms"] = client
@@ -184,8 +201,20 @@ def evaluate(reply, gate, boundary):
 
 
 def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
+    configs = {key:config(args, key, name, cpus, boundary) for key in engines}
+    if boundary.startswith("http"):
+        files = {Path(c["raster"]).name:Path(c["raster"]) for c in configs.values()}
+        with serve(files, args.rtt_ms) as server:
+            for c in configs.values():
+                c["raster"] = server.url_for(Path(c["raster"]).name)
+            rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server)
+    else:
+        rounds(args, name, cpus, boundary, configs, pairs, stream, stage)
+
+
+def rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server=None):
     gate = check_case(args, name)
-    workers = {key: Process(args, config(args, key, name, cpus, boundary)) for key in engines}
+    workers = {key: Process(args, value) for key,value in configs.items()}
     seed = f"{REG['seed']}/{name}/{boundary}/{cpus}/{stage}"
     print(f"{name} {boundary} {cpus} CPUs, {pairs} measured rounds", flush=True)
     try:
@@ -194,7 +223,7 @@ def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
             random.Random(f"{seed}/{i}").shuffle(order)
             for pos, engine in enumerate(order):
                 worker = workers[engine]
-                reply = evaluate(worker.call(), gate, boundary)
+                reply = evaluate(measured_call(worker, server), gate, boundary)
                 emit(stream, dict(workload=name, cpus=cpus, boundary=boundary, engine=engine,
                                  stage=stage, planned=pairs, rep=i, order=pos, **reply))
                 if i == 0:
@@ -220,6 +249,8 @@ def main():
     parser.add_argument("--boundary", default="warm-files")
     parser.add_argument("--stage", choices=("primary","confirmation","secondary","diagnostic"), default="primary")
     parser.add_argument("--cache-mib", type=int, default=128)
+    parser.add_argument("--memory-mib", type=int, help="Terminate over-budget workers on Linux")
+    parser.add_argument("--rtt-ms", type=int, choices=REG["secondary"]["cases"]["loopback_ms"])
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
     for key in ("work", "reference", "output", "skv", "logs", "bench", "r", "bindings", "library"):
@@ -230,8 +261,15 @@ def main():
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set(ALL):
         parser.error("Unknown engine")
-    if args.boundary not in ("warm-files", "prepared", "persistent", "cold", "default"):
+    if args.boundary not in ("warm-files","prepared","persistent","cold","default","http","http-tuned",
+                             "constrained","resident"):
         parser.error("Unknown boundary")
+    if args.boundary.startswith("http") != (args.rtt_ms is not None):
+        parser.error("Only HTTP studies require explicit --rtt-ms")
+    if (args.boundary == "constrained") != (args.memory_mib is not None):
+        parser.error("Only constrained studies require explicit --memory-mib")
+    if args.memory_mib is not None and (args.memory_mib < 1 or not Path("/proc/self/status").is_file()):
+        parser.error("Memory studies require a positive cap and Linux process counters")
     if args.stage in ("primary", "confirmation"):
         if (args.engines != ALL or args.reuse_index or args.boundary != "warm-files" or args.cache_mib != 128
                 or set(args.cases) - set(PRIMARY["workloads"]) or set(args.cpus) - {1, 4}):
@@ -255,7 +293,8 @@ def main():
                     indexes[key] = sha(index) if index.is_file() else None
     cgroup = Path("/sys/fs/cgroup")
     meta = dict(commit=args.sha, library_sha256=sha(args.library), holdout=sha(ROOT / "holdout.json"),
-                scripts={p: sha(ROOT / p) for p in ("agreement.py","run.py","worker.py","worker.R","oracle.py")},
+                scripts={p: sha(ROOT / p) for p in ("agreement.py","run.py","worker.py","worker.R","oracle.py","access.py")},
+                rtt_ms=args.rtt_ms, memory_mib=args.memory_mib,
                 reference={name: sha(args.reference / (name + ".json")) for name in args.cases},
                 indexes=indexes, reuse_index=args.reuse_index, python=platform.python_version(),
                 limits={p: (cgroup/p).read_text().strip() for p in ("cpu.max", "memory.max") if (cgroup/p).exists()},
@@ -265,6 +304,8 @@ def main():
                 for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None),
                 stage=args.stage, boundary=args.boundary, cases=args.cases, engines=args.engines,
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
+    if args.boundary.startswith("http"):
+        meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
     with (args.output/"host.json").open("x") as info:
         print(json.dumps(meta, indent=2), file=info)
     with (args.output/"trials.jsonl").open("x") as results:

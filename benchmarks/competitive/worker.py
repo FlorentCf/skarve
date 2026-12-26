@@ -48,6 +48,23 @@ def extract_columns(rows, keys, id_key="zone_id"):
     return [str(r[id_key]) for r in rows], [[r[key] for r in rows] for key in keys]
 
 
+def loopback_source(config):
+    """Same immutable server and work as the other adapters. Limit plain HTTP to this fixture."""
+    location = config["raster"]
+    if not location.startswith("http://127.0.0.1:"):
+        raise ValueError("Only the metered loopback origin is allowed")
+    options = dict(allow_http=True, timeout_seconds=30, max_requests=4096,
+                   max_download_bytes=128 << 20)
+    if config["boundary"] == "http-tuned":
+        options.update(fused_open=True, max_concurrency=8)
+        if config["engine"] == "skarve-skv":
+            options.update(cache_bytes=8 << 20, boundary_read_ahead=True)
+        else:
+            options.update(cache_bytes=16 << 20, metadata_prefetch_bytes=32768,
+                           small_read_page_bytes=32768, max_range_bytes=8 << 20)
+    return dict(location=location, http=options)
+
+
 def skarve_api(config):
     import skarve
     from contextlib import ExitStack
@@ -58,9 +75,14 @@ def skarve_api(config):
     keys = [f"band_{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
     path, zones = config["raster"], config["zones"]
     settings = {} if boundary == "default" else {"threads": config["cpus"]}
-    if boundary == "prepared":
+    if boundary.startswith("http"):
+        path = loopback_source(config)
+    if boundary in ("prepared", "resident"):
         import geopandas as gpd
         zones = gpd.read_file(zones)
+    if boundary == "resident":
+        engine = skarve.Skarve()
+        path = engine.infuse(path)
     if boundary == "persistent":
         features = json.loads(Path(config["geojson"]).read_text())["features"]
         # Use the open file for the session, while each call measures a distinct zone.
@@ -100,8 +122,10 @@ def exact_api(config):
     kwargs = {"include_cols": ["zone_id"]}
     if config["boundary"] != "default":
         kwargs["strategy"] = config["engine"].split("-")[1] + "-sequential"
-    if config["boundary"] == "prepared":
-        zones = ogr.Open(zones)
+    if config["boundary"] in ("prepared", "resident"):
+        zones = gdal.VectorTranslate("", zones, format="MEM")
+    if config["boundary"] == "resident":
+        raster = gdal.Open(raster)
     if config["boundary"] == "persistent":
         from exactextract.feature import JSONFeatureSource
         features = json.loads(Path(config["geojson"]).read_text())["features"]
@@ -138,8 +162,10 @@ def gdal_api(config):
     if config["boundary"] != "default" and config["engine"] != "gdal-center":
         kwargs["strategy"] = config["engine"].split("-")[1]
     zones, raster = config["zones"], config["raster"]
-    if config["boundary"] == "prepared":
-        zones = gdal.VectorTranslate("", zones, format="Memory")
+    if config["boundary"] in ("prepared", "resident"):
+        zones = gdal.VectorTranslate("", zones, format="MEM")
+    if config["boundary"] == "resident":
+        raster = gdal.Open(raster)
 
     def apply(path, vector):
         with gdal.Run("raster", "zonal-stats", input=path, zones=vector, **kwargs) as algo:
@@ -179,8 +205,10 @@ def terrio_api(config):
     keys = [f"raster1_b{i+1}_{s}" for i in range(n) for s in fields]
     zones, raster = config["zones"], config["raster"]
     fractional = config["engine"] == "terrio"
-    if config["boundary"] == "prepared":
+    if config["boundary"] in ("prepared", "resident"):
         zones = terrio.open_vector(zones).layers[0]
+    if config["boundary"] == "resident":
+        raster = terrio.open_raster(raster)
 
     def apply(layer, image):
         result = terrio.zonal_stats(layer, image, stats=fields, bands=list(range(1, n + 1)),
@@ -227,14 +255,15 @@ def cogzilla_api(config):
                 id_field="zone_id", bands=list(range(1, n+1)))
     # Full resolution and coverage semantics are part of the task, even at defaults.
     opts.update(max_size=0, exact=True)
-    ready = config["boundary"] in ("prepared", "persistent")
+    ready = config["boundary"] in ("prepared", "persistent", "resident")
     if ready:
         vectors = pyogrio.read_arrow(zones)[1]
+    resident = cogzilla.open_cog(path) if config["boundary"] == "resident" else None
     if config["boundary"] == "persistent":
         singles = [vectors.slice(i, 1) for i in range(len(vectors))]
 
         def run():
-            reader = cogzilla.open_cog(path)
+            reader = cogzilla.open_cog(path, ctx=cogzilla.Context(cache_mb=config.get("cache_mib", 128)))
             rows, ms = [], []
             for item in singles:
                 t0 = time.perf_counter_ns()
@@ -247,7 +276,9 @@ def cogzilla_api(config):
         table = vectors if ready else pyogrio.read_arrow(zones)[1]
         # The default process-wide context keeps a file descriptor open
         # after dropping the reader. A private context also releases its blocks.
-        if config["boundary"] in ("default", "cold"):
+        if resident is not None:
+            reader = resident
+        elif config["boundary"] in ("default", "cold"):
             reader = cogzilla.open_cog(path)
         else:
             reader = cogzilla.open_cog(path, ctx=cogzilla.Context(cache_mb=config.get("cache_mib", 128)))

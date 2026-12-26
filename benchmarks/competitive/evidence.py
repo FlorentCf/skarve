@@ -75,11 +75,31 @@ def percentile(values, p):
     return sorted(values)[math.ceil(len(values)*p) - 1] if values else None
 
 
+def access_issue(meta, row):
+    boundary = meta["boundary"]
+    if boundary.startswith("http"):
+        network = row.get("network") or {}
+        heads, gets = network.get("head_requests"), network.get("get_requests")
+        status = network.get("status_counts") or {}
+        if (not all(type(v) is int and v >= 0 for v in (heads, gets, row.get("http_requests"),
+                                                        row.get("http_bytes"), *status.values()))
+                or not gets or row["http_bytes"] <= 0 or network.get("body_bytes") != row["http_bytes"]
+                or network.get("emulated_rtt_ms") != meta["rtt_ms"]
+                or network.get("total_requests") != row["http_requests"]
+                or sum(status.values()) != heads + gets or row["http_requests"] != heads + gets):
+            return "Missing or inconsistent transfer record"
+    if boundary == "constrained":
+        if not finite_number(row.get("rss_mib")) or not 0 < row["rss_mib"] <= meta["memory_mib"]:
+            return "Missing or over-budget RSS"
+    return None
+
+
 def summarize(series, meta, name, cpus, engine, trials):
     """A missing warm-up, last round or whole worker must never disappear."""
     n = meta["pairs"]
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
+                    rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
                     index=engine == "skarve-skv", raster=CASES[name]["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
@@ -108,6 +128,9 @@ def summarize(series, meta, name, cpus, engine, trials):
             continue
         if meta["boundary"] == "warm-files" and r.get("open_inputs_after") != 0:
             problems.append(("invalid", f"Round {i} missing release proof or open inputs"))
+            continue
+        if issue := access_issue(meta, r):
+            problems.append(("invalid", f"Round {i} {issue}"))
             continue
         if (not all(finite_number(r.get(k)) and r[k] > 0 for k in ("ms","client_ms","time_ms"))
                 or r["time_ms"] != r["client_ms" if meta["boundary"] == "cold" else "ms"]):
@@ -222,7 +245,7 @@ def analyze(folder, build=None, complete_only=False):
             indexed = group.get("skarve-skv")
             raster = CASES[name]["raster"]
             b = builds.get((cpu,raster))
-            if b and indexed and indexed[1] and meta["boundary"] not in ("default", "http"):
+            if b and indexed and indexed[1]:
                 eligible = [r for r in competitors if group[r][1]]
                 fastest = min(eligible, key=lambda k:group[k][0]["ms"]) if eligible else None
                 for other in ("skarve", fastest):
@@ -230,6 +253,11 @@ def analyze(folder, build=None, complete_only=False):
                     if direct and direct[1]:
                         costs.append(dict(series=folder.name, case=name, cpus=cpu, stage=stage,
                                           boundary=meta["boundary"], alternative=other,
+                                          rtt_ms=meta.get("rtt_ms"),
+                                          cost_scope="local build only, excludes upload" if meta["boundary"].startswith("http")
+                                          else "local build, excludes object setup" if meta["boundary"] == "resident"
+                                          else "local build, unconstrained" if meta["boundary"] == "constrained"
+                                          else "local build",
                                           bytes=b["bytes"], original=b["original"],
                                           **crossover(b["costs"], indexed[1], direct[1])))
     return dict(name=folder.name, commit=meta["commit"], cells=summaries, pairs=contrasts, costs=costs,
