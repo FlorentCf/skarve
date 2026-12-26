@@ -1,0 +1,61 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "5163aa452bf1c2923a2e468b93428c9247e149d5f36cca47d564c6e322b0e22c",
+    "run.py": "a24e4e3b60351585c0020b436aa4ffeb9816cbf57856e55a6b81eb677d358684",
+    "worker.py": "deaa73ece3ae1751c49587727c9b39853ebcf443189ac1a7082135624bdc9868",
+    "worker.R": "409421f1440596b3bf8ff7cbda5dd1cacc5dfb65391c90f6d8f7619a43aa2f3b",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65"
+  },
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "1e66060ce3318683a3d25a7e60e1d10771b3e675c79a95900ecafdd1b61664e8"
+  },
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-26T21:43:56.677705+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "confirmation",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "retail"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terra",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 31,
+  "cache_mib": 128
+}
