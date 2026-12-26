@@ -2270,6 +2270,9 @@ fn coordinate_metadata(
     dimension: &str,
     cancel: &AtomicBool,
 ) -> Result<Option<(String, Value, Map<String, Value>)>> {
+    if parsed.array_prefix.is_empty() {
+        return Ok(None);
+    }
     for name in parsed.variable_names(dimension) {
         if validate_rel_key(&name).is_err() {
             continue;
@@ -2621,9 +2624,6 @@ fn stored_axes(
 ) -> Result<[Option<Axis>; 2]> {
     let mut found = [None, None];
     let [y_dim, x_dim] = &parsed.spatial_dims;
-    if parsed.array_prefix.is_empty() {
-        return Ok(found);
-    }
     for (out, (dim, cells, axis)) in found
         .iter_mut()
         .zip([(x_dim, parsed.width, "X"), (y_dim, parsed.height, "Y")])
@@ -2632,17 +2632,16 @@ fn stored_axes(
         let Some((name, doc, attrs)) =
             coordinate_metadata(backend, parsed, cons_v2, cons_v3, dim, cancel)?
         else {
+            Meaning::read(dim, &Map::new(), axis)?;
             continue;
         };
+        let meaning = Meaning::read(dim, &attrs, axis)?;
         // A variable that is not readable here, such as text, cannot contradict the transform.
         let array = CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells);
         let Ok(Some(array)) = array else {
             continue;
         };
-        *out = Some(Axis {
-            array,
-            meaning: Meaning::read(dim, &attrs, axis)?,
-        });
+        *out = Some(Axis { array, meaning });
     }
     Ok(found)
 }
@@ -2689,7 +2688,7 @@ fn check_transform(
         };
         let (axis, origin, step) = directions[at];
         let array = &info.array;
-        let precision = array.precision();
+        let float32 = array.value_type == CoordinateType::Raster(RawScalarType::Float32);
         // A slice or permutation can preserve both endpoints. Check each
         // coordinate while retaining at most one decoded chunk.
         for chunk in 0..array.len.div_ceil(array.chunk_len) {
@@ -2708,13 +2707,26 @@ fn check_transform(
                 );
                 for (unit, factor) in [factors[at], 1.].into_iter().enumerate() {
                     let coordinate = value * factor;
-                    let rounded = coordinate.abs().max(origin.abs()) * precision;
-                    let tolerance = 0.1 + (rounded / step).abs();
                     let position = (coordinate - origin) / step - index as f64;
                     let distance = (position - 0.5).abs();
-                    fits[unit][0] &= distance <= tolerance;
-                    fits[unit][1] &= position.abs() <= tolerance;
-                    if unit == 0 && worst.as_ref().is_none_or(|old| distance > old.distance) {
+                    // At large eastings a Float32 unit in the last place can
+                    // span entire pixels. Compare with the actual rounding
+                    // of the expected coordinate instead of widening the cell.
+                    let rounded = |place: f64| {
+                        if !float32 || array.scale == 0. {
+                            return false;
+                        }
+                        let expected = origin + (index as f64 + place) * step;
+                        let raw = (expected / factor - array.offset) / array.scale;
+                        value == f64::from(raw as f32) * array.scale + array.offset
+                    };
+                    let center_fits = distance <= 0.1 || rounded(0.5);
+                    fits[unit][0] &= center_fits;
+                    fits[unit][1] &= position.abs() <= 0.1 || rounded(0.);
+                    if unit == 0
+                        && !center_fits
+                        && worst.as_ref().is_none_or(|old| distance > old.distance)
+                    {
                         worst = Some(Label {
                             distance,
                             dimension: axis,

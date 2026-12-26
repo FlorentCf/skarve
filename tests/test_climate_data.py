@@ -211,8 +211,39 @@ def test_regular_zarr_grid_with_rounded_float32_centers(tmp_path, version):
         wrong[15] += .0005
         with pytest.raises(EngineError, match="non-uniform X.*index 15"):
             sk.infuse(store("drift", wrong))
-        with pytest.raises(EngineError, match="non-uniform X.*index 1$"):
+        with pytest.raises(EngineError, match=r"non-uniform X.*index 1\b"):
             sk.infuse(store("float64", x.astype("f8")))
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_stored_transform_with_large_eastings_and_one_metre_pixels(tmp_path, version):
+    # Float32 cannot represent the half metres. Rounding to the nearest
+    # representable coordinate is fine, shifting a rounded point by 1 m isn't.
+    x = (10_000_000.5 + np.arange(6)).astype("f4")
+    grid = xr.DataArray(np.zeros((4, 6), dtype="f4"), dims=("y", "x"), name="t",
+                        coords={"y": [3.5, 2.5, 1.5, .5], "x": x},
+                        attrs={"crs": "EPSG:3857", "GeoTransform": "10000000 1 0 4 0 -1"})
+
+    def store(name, data):
+        path = tmp_path / f"{name}.zarr"
+        data.to_dataset().to_zarr(path, zarr_format=version, consolidated=version == 2)
+        return {"location": str(path), "variable": "t"}
+
+    with Skarve() as sk, sk.infuse(store("rounded", grid)):
+        shifted = x.copy()
+        shifted[2] += 1
+        with pytest.raises(EngineError, match="does not match the coordinates.*column 2"):
+            sk.infuse(store("shifted", grid.assign_coords(x=shifted)))
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_transposed_zarr_with_only_dimension_names(tmp_path, version):
+    data = xr.DataArray(np.zeros((4, 6), dtype="f4"), dims=("x", "y"), name="t",
+                        attrs={"crs": "EPSG:3857", "GeoTransform": "0 1 0 4 0 -1"})
+    path = tmp_path / "transposed.zarr"
+    data.to_dataset().to_zarr(path, zarr_format=version, consolidated=version == 2)
+    with Skarve() as sk, pytest.raises(EngineError, match="rows.*columns"):
+        sk.infuse({"location": str(path), "variable": "t"})
 
 
 def test_global_models_have_longitudes_and_latitudes(tmp_path):
