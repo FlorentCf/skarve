@@ -11,7 +11,7 @@ from evidence import must
 from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
 from inference import PLAN
 from study import gather
-from stability import diagnostics
+from stability import diagnostics, replication_checks
 from tradeoffs import external, faster, skarve
 
 DASH = "—"
@@ -220,6 +220,29 @@ def stability(data):
            "serialized numeric columns and IDs in output order. Stability alone cannot establish accuracy.")
     yield table(["ID","Answers","Distinct digests"],
                 [[c["case"],c["answers"],c["unique"]] for c in observed["answers"]])
+    yield "## Which directions held on repetition?"
+    yield ("[One row per original slot and applicable job](../data/export/replications.csv) records the "
+           "later sample on the same host and two additional public jobs per case. Count only previously "
+           "supported directions here. A missing setting or excluded replication cannot support the result. "
+           "The last column counts entire pointwise sign intervals beyond the same 5% margin. "
+           "These are descriptive checks. Repeated settings and hosts are not independent experiments "
+           "in a single larger significance test.")
+    checks=list(replication_checks(data))
+    cases=[]
+    for label,tags in [("Public jobs",("replica","remaining")),("Later local",("temporal",))]:
+        for verdict in ("win","loss"):
+            tests=[r for r in checks if r["study"] in tags and r["verdict"]==verdict]
+            if not tests:
+                continue
+            counts=Counter(r["status"] for r in tests)
+            included=[r for r in tests if r["n"]]
+            unique={(r["case"],r["cpus"],r["target"],r["rival"]) for r in included}
+            cases.append([label,verdict,len(unique),len(included),len(tests)-len(included),
+                          counts["same margin"],counts["inside margins"],counts["opposite margin"],
+                          sum(r["interval_kept_margin"] for r in included)])
+    if cases:
+        yield table(["Sample","Original","Distinct repeated","Observations","Absent or excluded",
+                     "Same margin","Inside margins","Opposite","Interval beyond"],cases)
 
 
 def losses(data,rows):

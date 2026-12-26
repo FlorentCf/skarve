@@ -119,6 +119,7 @@ The table gives additional components beyond the registered install. Install eac
 | `operators` | `coverage operators` |
 | `planar` | `coverage planar` |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
+| `temporal` | Original primary installation. Run last for the same-host repetition. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |
 | `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
 | `sampling` | `cli r-current sampling` |
 | `dev` | `dev` |

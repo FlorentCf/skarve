@@ -63,3 +63,43 @@ def diagnostics(data):
         result["kept_margin_in_all_splits"] = all(directions) if None not in directions else None
         splits.append(result)
     return dict(answers=summary,pairs=splits)
+
+def replication_checks(data):
+    """Report each of the 306 original slots separately for each applicable replication."""
+    from study import key
+    original = {key(p):p for p in data["decisions"]}
+    for report in data["series"]:
+        if report["study"] not in ("temporal","remaining","replica"):
+            continue
+        measured = {key(p):p for p in report["pairs"]}
+        must(set(measured) <= set(original) and len(measured)==len(report["pairs"]), "Unmatched replica")
+        cases = {c["case"] for c in report["cells"]}
+        for k, row in original.items():
+            if k[0] not in cases:
+                continue
+            check = measured.get(k,{})
+            verdict = row["verdict"]
+            ratio = check.get("ratio")
+            result = "original inconclusive"
+            pointwise = None
+            if not check:
+                result = "not in roster"
+            elif not check["n"]:
+                result = "excluded replication"
+            elif verdict=="excluded":
+                result = "excluded original"
+            elif verdict in ("win","loss"):
+                lo,hi = check["pointwise"]
+                pointwise = lo>HIGH if verdict=="win" else hi<LOW
+                if within_direction([ratio],verdict):
+                    result = "same margin"
+                elif ratio < LOW or ratio > HIGH:
+                    result = "opposite margin"
+                else:
+                    result = "inside margins"
+            yield dict(case=k[0],cpus=k[1],target=k[2],rival=k[3],stage=row["stage"],
+                       original_series=row["series"],verdict=verdict,original_ratio=row.get("ratio"),
+                       study=report["study"],series=report["name"],status=result,n=check.get("n",0),
+                       ratio=ratio,pointwise=check.get("pointwise"),interval_kept_margin=pointwise,
+                       reason=check.get("reason"),
+                       original_reason=row.get("reason"))

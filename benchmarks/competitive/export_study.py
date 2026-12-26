@@ -12,7 +12,7 @@ from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
 from study import gather
 from tradeoffs import advantage, external, faster
-from stability import diagnostics
+from stability import diagnostics, replication_checks
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -156,6 +156,7 @@ def write_exports(data,out):
         (out/"sessions.csv").write_bytes(csv_bytes(pack(list(curves(folder, meta)))))
     if data["decisions"]:
         checks=diagnostics(data)
+        (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))
         for name,group in (("sensitivity","pairs"),("answers","answers")):
             (out/(name+".csv")).write_bytes(csv_bytes(pack(checks[group])))
 
