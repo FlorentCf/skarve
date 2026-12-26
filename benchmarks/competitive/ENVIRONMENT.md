@@ -22,6 +22,7 @@ Allow substantial disk space. The main Python environment occupied about 1.6 GiB
 
 | Runtime | Measured installation and important details |
 |---|---|
+| Zarr stores | Zarr 3.5.0, numcodecs 0.18.0, xarray 2026.12.0, Dask 2026.11.0, rioxarray 0.23.0. HTTP through fsspec uses [aiohttp 3.14.5 and supporting wheels](env/wheels/zarr-http.lock) in a separate import directory. Local GDAL and Terrio retain their own storage stacks. |
 | Skarve | Engine archive of the specified SHA. Standard release build with `--locked --no-default-features --features fast-codecs`, generic CPU target. Python bindings taken from that same archive. The native executable and shared library were built separately with matching flags. No GDAL bridge. |
 | Main Python | CPython 3.12.14, [versions](requirements.lock), [Linux hashes](env/wheels/py.lock). Python packages with private copies of GDAL or GEOS can use different versions. GeoPandas 1.2.1, Rasterio 1.5.2, pyogrio 0.13.0, Shapely 2.2.0, NumPy 2.5.5, H3 4.5.1, Terrio 0.15.0. |
 | Cogzilla | 0.18.0, built from the pinned PyO3 crate with the upstream release profile and native CPU tuning. The declared minimum Rust version allowed 1.98.1. The repository's preferred toolchain was newer. The timing comparison includes these packaging differences. |

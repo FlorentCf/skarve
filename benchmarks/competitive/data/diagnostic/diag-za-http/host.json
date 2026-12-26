@@ -1,0 +1,65 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "24eb862bcf6af04e0e23039f7ed27e69b8eeb65ff05d4d4e112dbc6bf00d24b6",
+    "worker.py": "27a5546a3eb0699a0f16e5fdb582bdde578fa50d4a89aebaba6e8f8fa658cf5b",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "../sota/range_proxy.py": "3371c193abebec722b2a95301d60cee12f649204246eb6117e5ede8d6cd70039",
+    "zarr_store.py": "1eec798e3315f36da89a96c69c0584e21c308bc4f0fdf1b379421d55fce539e3",
+    "env/wheels/zarr-http.lock": "efdade6866ee924bf5712fb285ff76d15c2094a0ffa3841d69cf75bd01883b94"
+  },
+  "rtt_ms": 0,
+  "memory_mib": null,
+  "reference": {
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    4
+  ],
+  "started": "2026-12-26T23:10:20.753729+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "http-tuned",
+  "cases": [
+    "thirty"
+  ],
+  "engines": [
+    "skarve",
+    "terrio",
+    "gdal-feature",
+    "gdal-raster",
+    "exact-feature",
+    "exact-raster",
+    "skarve-xarray",
+    "skarve-dask",
+    "xarray-feature",
+    "xarray-raster",
+    "dask-feature",
+    "dask-raster"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128,
+  "layout": "shard",
+  "store": {
+    "sha256": "bd31f82f1e31bc3144d626ed06730a067e37845fa9b96d6d61de823e78b05766",
+    "bytes": 8872223,
+    "files": 24
+  }
+}

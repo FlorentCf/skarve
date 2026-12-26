@@ -267,7 +267,9 @@ SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service")),
-    "TRANSPORT":("Metered remote reads",("http-0","http-tuned-0","http-20","http-tuned-20")),
+    "TRANSPORT":("Metered remote reads and Zarr stores",
+                 ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
+                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard")),
     "REPLICAS":("Replications on additional public hosts",("replica","remaining","recipes","native")),
     "BELGIUM":("Established suite and Belgian applications",("belgium",)),
     "FILES":("Environmental data, source versions and large batches",
@@ -340,6 +342,12 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    if "common_conversion" in s:
+        info=s["common_conversion"]
+        yield (f"All methods read the same Zarr store of {info['files']} files "
+               f"({number(info['bytes']/2**20)} MiB). Converting the source TIFF took "
+               f"{number(info['ms'])} ms at the median of three builds. Charge this once for every "
+               "method when starting with the TIFF. No upload is included.")
     for (name,cpu),cells in groups.items():
         example = next(iter(cells.values()))
         info = label(example)

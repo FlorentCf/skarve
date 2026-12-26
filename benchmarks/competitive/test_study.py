@@ -5,7 +5,7 @@ import unittest
 
 from inference import PLAN
 from reproduce import CANDIDATE, SERIES, commands, paths, raw_path
-from study import claims, key, resolve, check_consistency
+from study import claims, key, resolve, check_consistency, driver_path
 
 
 def example():
@@ -29,6 +29,12 @@ def example():
 
 
 class Study(unittest.TestCase):
+    def test_driver_paths_are_git_relative(self):
+        for key in ("range_proxy.py","../sota/range_proxy.py"):
+            self.assertEqual(driver_path(key),"benchmarks/sota/range_proxy.py")
+        for key in ("/unrelated","../worker.py"):
+            self.assertRaises(ValueError,driver_path,key)
+
     def test_decisions_are_never_pooled_or_reversed(self):
         main, extra = example()
         rows = resolve(main,extra)

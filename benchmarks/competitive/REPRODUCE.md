@@ -101,6 +101,8 @@ The table gives additional components beyond the registered install. Install eac
 | Series argument to `reproduce.py` | Extra installation or dependency |
 |---|---|
 | `defaults`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
+| `imports-warm`, `imports-cold` | No extra component for warm. Add `cli r-current` for cold |
+| `zarr-v2`, `zarr-v3`, `zarr-shard`, `zarr-http-v2`, `zarr-http-v3`, `zarr-http-shard`, `zarr-default-shard` | `zarr-http`. Run `zarr-v2` first to build all three stores |
 | `resident`, `interactive`, `service` | `cli r-current sabre` |
 | `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
 | `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
@@ -181,6 +183,15 @@ PY
 The [reader](action_data.py) uses the GitHub API. For example, `"$py" action_data.py --notes --out "$work/actions" 52014720814` captures a run without changing this evidence. A review workflow does not execute programs from the source archives. [The Belgian driver notes](../sota/RUNNER_CHANGES.md) describe the two clocks and relevant historical limits.
 
 ## 5. Regression checks
+
+The sharded request probe uses the pinned Python source, shared library and the extra HTTP client. It separates opening from the first and second full-extent sums. Run it on a single logical CPU with a fresh process. The comparison below assumes that CPU 0 is available.
+
+```bash
+PYTHONPATH="$work/engine/bindings/python:$work/za/libs" \
+SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+  taskset -c 0 "$py" shard_access.py --out "$work/shard_access.json"
+diff -u data/definitions/shard_access.json "$work/shard_access.json"
+```
 
 The optional coverage, GIS and browser packages are separate. Report skips explicitly.
 

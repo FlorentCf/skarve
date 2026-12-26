@@ -42,6 +42,8 @@ def kept_open(config):
             expected.update(str(p) for p in operator.rglob("*") if p.is_file())
     if config.get("engine") in ("prefix-map","numpy-integral"):
         expected.add(str(Path(config["raster"]).resolve().with_suffix(".json")))
+    if "layout" in config and "://" not in config["raster"]:
+        expected.update(str(p) for p in Path(config["raster"]).resolve().rglob("*") if p.is_file())
     count = 0
     for link in directory.iterdir():
         try:
@@ -64,7 +66,9 @@ def loopback_source(config):
                    max_download_bytes=128 << 20)
     if config["boundary"] == "http-tuned":
         options.update(fused_open=True, max_concurrency=8)
-        if config["engine"] == "skarve-skv":
+        if "layout" in config:
+            options.update(cache_bytes=16 << 20, coalesce_gap_bytes=32768, max_range_bytes=8 << 20)
+        elif config["engine"] == "skarve-skv":
             options.update(cache_bytes=8 << 20, boundary_read_ahead=True)
         else:
             options.update(cache_bytes=16 << 20, metadata_prefetch_bytes=32768,
@@ -85,6 +89,10 @@ def skarve_api(config):
     settings = {} if boundary == "default" else {"threads": config["cpus"]}
     if boundary.startswith("http"):
         path = loopback_source(config)
+    if "layout" in config:
+        if isinstance(path,str):
+            path = {"location":path}
+        path.update(format="zarr",variable="data")
     single_api = config["engine"] in ("skarve-carve","skarve-carve-skv","skarve-rsi")
     if boundary in ("prepared", "resident") and not single_api:
         import geopandas as gpd
@@ -321,6 +329,19 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if "layout" in config:
+        from zarr_store import ARRAYS, array_api
+        if engine in ARRAYS:
+            return array_api(config)
+        if engine=="skarve":
+            return skarve_api(config)
+        path = config["raster"]
+        if engine=="terrio":
+            return terrio_api(dict(config,raster=f'ZARR:"{path}":/data'))
+        if path.startswith("http://"):
+            path = "/vsicurl/"+path
+        api = gdal_api if engine.startswith("gdal-") else exact_api
+        return api(dict(config,raster=f'ZARR:"{path}":/data'))
     if "rule" in config:
         from discrete_api import setup as discrete
         return discrete(config)

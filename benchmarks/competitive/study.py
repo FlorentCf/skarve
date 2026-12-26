@@ -105,7 +105,7 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     must(meta["cpu_ids"]==[0,1,2,3,4], f"Host CPU allocation changed for {tag}")
     if meta.get("cpu_model"):
         must(meta["cpu_model"]==HOST,f"Host CPU changed for {tag}")
-    for field in ("cases","engines","cpus","stage","boundary","memory_mib","rtt_ms","cache_mib","reuse_index","rule"):
+    for field in ("cases","engines","cpus","stage","boundary","memory_mib","rtt_ms","cache_mib","reuse_index","rule","layout"):
         requested = flag(step,field.replace("_","-"))
         if requested is None:
             continue
@@ -138,6 +138,13 @@ def local(tag, folder, builds):
         if "skarve-skv" in meta["engines"] and tag not in ("scale-cpu","million"):
             costs["build"] = builds/("build-"+CANDIDATE[:7])
         report = analyze(folder,**costs)
+    if "layout" in meta:
+        from zarr_store import preparation
+        setup = preparation(builds/"build-zarr",meta)
+        report["common_conversion"] = setup
+        for c in report["cells"]:
+            c.update(raster="pop-"+meta["layout"]+".zarr",conversion_ms=setup["ms"],
+                     source_bytes=setup["bytes"],source_files=setup["files"])
     report.update(study=tag, title=SERIES[tag]["label"], driver=SERIES[tag]["driver"], machine=HOST,
                   source="data/measured/"+folder.name, location="Local")
     return report
@@ -159,6 +166,13 @@ def local_series(partial):
     return available,missing
 
 
+def driver_path(key):
+    if key in ("range_proxy.py","../sota/range_proxy.py"):
+        return "benchmarks/sota/range_proxy.py"
+    must(not Path(key).is_absolute() and ".." not in Path(key).parts,"Invalid recorded script path")
+    return "benchmarks/competitive/"+key
+
+
 def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
     import hashlib
@@ -173,9 +187,7 @@ def check_drivers():
             if meta.get("program"):
                 identities[step.split()[0]] = meta["program"]
             for key, digest in identities.items():
-                target = "benchmarks/competitive/"+key
-                if key=="range_proxy.py":
-                    target = "benchmarks/sota/"+key
+                target = driver_path(key)
                 raw = subprocess.check_output(["git","show",spec["driver"]+":"+target],cwd=ROOT)
                 must(hashlib.sha256(raw).hexdigest()==digest,f"Unexpected code for {tag}: {key}")
 

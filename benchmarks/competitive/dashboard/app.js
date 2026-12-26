@@ -39,6 +39,9 @@
     "skarve":"Skarve direct", "skarve-skv":"Skarve SKV", "skarve-rsi":"Skarve RSI",
     "skarve-preload":"Skarve direct · pandas loaded", "skarve-preload-skv":"Skarve SKV · pandas loaded",
     "gdal-feature-rows":"GDAL · feature · OGR rows", "gdal-raster-rows":"GDAL · raster · OGR rows",
+    "skarve-xarray":"Skarve · xarray", "skarve-dask":"Skarve · Dask",
+    "xarray-feature":"exactextract · xarray · feature", "xarray-raster":"exactextract · xarray · raster",
+    "dask-feature":"exactextract · Dask · feature", "dask-raster":"exactextract · Dask · raster",
     "cpp-feature":"C++ exactextract · feature", "cpp-raster":"C++ exactextract · raster",
     "cpp-parallel":"C++ exactextract · parallel", "cpp-parallel-small":"C++ exactextract · parallel, 1M",
     "prefix-map":"Row prefixes · mapped", "prefix-direct":"Row prefixes · direct",
@@ -357,6 +360,11 @@
       if(c.setup_rss_mib!=null) add("Peak at setup",number(c.setup_rss_mib)+" MiB");
       if(c.pandas_loaded!=null) add("pandas loaded",c.pandas_loaded?"Yes":"No");
       if(c.numpy_loaded!=null) add("NumPy loaded",c.numpy_loaded?"Yes":"No");
+      if(c.conversion_ms!=null) {
+        add("Common source conversion",ms(c.conversion_ms));
+        add("Source files",number(c.source_files));
+        add("Source size",mib(c.source_bytes));
+      }
       add("Server RSS",c.server_rss_mib==null?null:number(c.server_rss_mib)+" MiB");
       add("Server CPU",ms(c.server_cpu_ms));
       add("Command time",ms(c.command_ms));

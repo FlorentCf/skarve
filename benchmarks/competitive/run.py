@@ -21,6 +21,7 @@ from operators import EXTRA as OPERATORS
 from gdal_burn import BURN, INDEX as BURN_INDEX
 from sampling import METHODS as APPROX, PYTHON_METHODS, TERRA
 from retile import REPACKED
+from zarr_store import ARRAYS, LAYOUTS, READERS
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
@@ -82,6 +83,10 @@ def config(args, engine, name, cpus, boundary):
     elif engine == "prefix-map":
         path = args.row_prefix/str(cpus)/f"{path.stem}-{REG['secondary']['compile_reps']}.npy"
     extra = {}
+    if getattr(args,"layout",None):
+        from zarr_store import location
+        path = location(args.store,args.layout)
+        extra["layout"] = args.layout
     if engine == "eider":
         extra["eider"] = str(args.eider)
     if engine=="skarve-rsi":
@@ -168,6 +173,15 @@ def runtime(args, cfg):
         env["PYTHONPATH"] = str(args.exact_dev)
     if engine in EXACT_LOCAL:
         env["PYTHONPATH"] = str(args.exact_local)
+    if "layout" in cfg:
+        if cfg["boundary"].startswith("http"):
+            env.update(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR")
+            env.pop("CPL_VSIL_CURL_ALLOWED_EXTENSIONS",None)
+        if engine in ARRAYS:
+            packages = [str(args.store/"libs")]
+            if engine.startswith("skarve"):
+                packages.append(str(args.bindings))
+            env["PYTHONPATH"] = os.pathsep.join(packages)
     return command, env
 
 
@@ -215,7 +229,8 @@ class Process:
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
         if self.child is None:
             command, env = getattr(args, "launcher", runtime)(args, cfg)
-            if not cfg["raster"].startswith("http") and not Path(cfg["raster"]).is_file():
+            path = Path(cfg["raster"])
+            if not cfg["raster"].startswith("http") and not (path.is_dir() if "layout" in cfg else path.is_file()):
                 raise RuntimeError("Missing compiled or direct input")
             self.log = (args.logs / f"{cfg['engine']}.stderr").open("a")
             parent_start = time.perf_counter_ns()
@@ -299,7 +314,11 @@ def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
             rounds(args, name, cpus, boundary, configs, pairs, stream, stage)
     elif boundary.startswith("http"):
         files = {Path(c["raster"]).name:Path(c["raster"]) for c in configs.values()}
-        with serve(files, args.rtt_ms) as server:
+        layout = bool(getattr(args,"layout",None))
+        if layout:
+            root, = files.values()
+            files = {str(f.relative_to(root.parent)):f for f in root.rglob("*") if f.is_file()}
+        with serve(files, args.rtt_ms,suffixes=layout) as server:
             for c in configs.values():
                 c["raster"] = server.url_for(Path(c["raster"]).name)
             rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server)
@@ -343,6 +362,8 @@ def main():
     parser.add_argument("--engines", nargs="+", default=ALL)
     parser.add_argument("--boundary", default="warm-files")
     parser.add_argument("--stage", choices=("primary","confirmation","secondary","diagnostic"), default="primary")
+    parser.add_argument("--store",type=Path)
+    parser.add_argument("--layout",choices=list(LAYOUTS))
     parser.add_argument("--cache-mib", type=int, default=128)
     parser.add_argument("--memory-mib", type=int, help="Terminate over-budget workers on Linux")
     parser.add_argument("--rtt-ms", type=int, choices=REG["secondary"]["cases"]["loopback_ms"])
@@ -367,8 +388,13 @@ def main():
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
                                 *CARVE, *PRELOAD, *OGR_ROWS, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
-                                "sabre", "geotrellis-fractional","eider",*REPACKED)):
+                                "sabre", "geotrellis-fractional","eider",*REPACKED,*ARRAYS)):
         parser.error("Unknown engine")
+    if args.layout or args.store or set(args.engines).intersection(ARRAYS):
+        if (not args.layout or not args.store or set(args.engines)-set((*READERS,*ARRAYS)) or
+                args.stage not in ("diagnostic","secondary") or args.boundary not in ("warm-files","http","http-tuned")
+                or set(args.cases)-{"three","thirty","retail","drive","hex"}):
+            parser.error("Use a supported Zarr layout, store, reader and population workload")
     if set(args.engines).intersection((*PRELOAD,*OGR_ROWS)):
         if args.boundary not in ("warm-files","constrained","cold") or args.stage not in ("diagnostic","secondary"):
             parser.error("Import controls require a supplemental file, startup or RSS trial")
@@ -500,6 +526,12 @@ def main():
                 meta["rsi_indexes"][f"{n}/{name}.rsi"] = sha(index) if index.is_file() else None
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if args.layout:
+        from zarr_store import inventory, location
+        meta["layout"] = args.layout
+        meta["store"] = inventory(location(args.store,args.layout))
+        for path in ("zarr_store.py","env/wheels/zarr-http.lock"):
+            meta["scripts"][path] = sha(ROOT/path)
     if "geotrellis-fractional" in args.engines:
         register_geotrellis(args, meta)
     if set(args.engines).intersection(PLANAR):

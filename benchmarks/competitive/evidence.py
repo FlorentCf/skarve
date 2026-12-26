@@ -14,6 +14,7 @@ from statistics import median
 from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
 from run import ALL, CARVE, EXACT_DEV, EXACT_LOCAL, PRELOAD, sha
+from zarr_store import ARRAYS
 from sampling import METHODS as APPROX
 from operators import CACHED
 from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
@@ -438,7 +439,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                 continue
             group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
             summaries.extend(r for r,_ in group.values())
-            targets = [k for k in (*PLAN["targets"],*CARVE,*PRELOAD,"skarve-cog") if k in group]
+            array_targets = [k for k in ARRAYS if k.startswith("skarve-")]
+            targets = [k for k in (*PLAN["targets"],*CARVE,*PRELOAD,*array_targets,"skarve-cog") if k in group]
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)

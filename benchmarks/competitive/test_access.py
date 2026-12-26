@@ -71,10 +71,26 @@ class Limits(unittest.TestCase):
 
 
 class Transfer(unittest.TestCase):
+    def test_indexed_shard_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"chunk"
+            path.write_bytes(b"0123456789")
+            with serve({"a/data/c/1/1":path},0,suffixes=True) as server:
+                for n in (1,4,10,12):
+                    request = Request(server.url_for("a/data/c/1/1"),headers={"Range":f"bytes=-{n}"})
+                    with urlopen(request,timeout=5) as response:
+                        self.assertEqual(response.status,206)
+                        self.assertEqual(response.read(),path.read_bytes()[-n:])
+                self.assertEqual(server.snapshot_metrics()["body_bytes"],25)
+
     def test_http_options(self):
         c = dict(raster="http://127.0.0.1:8081/tiles.skv",boundary="http-tuned",engine="skarve-skv")
         self.assertIn("boundary_read_ahead",loopback_source(c)["http"])
         self.assertIn("max_range_bytes",loopback_source({**c,"engine":"skarve"})["http"])
+        zarr=loopback_source({**c,"engine":"skarve","layout":"shard"})["http"]
+        self.assertIn("coalesce_gap_bytes",zarr)
+        self.assertNotIn("metadata_prefetch_bytes",zarr)
+        self.assertNotIn("small_read_page_bytes",zarr)
         self.assertNotIn("max_concurrency",loopback_source({**c,"boundary":"http"})["http"])
         self.assertRaises(ValueError,loopback_source,{**c,"raster":"http://example.org/a"})
 

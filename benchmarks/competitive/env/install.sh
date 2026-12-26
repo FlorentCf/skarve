@@ -129,6 +129,9 @@ function component() (
         build_exact_module exactextract-dev cpp-dev
         install_r exactextractr-dev r-exact-dev "--configure-args=--with-geos-config=$r/bin/geos-config"
         ;;
+      zarr-http)
+        install_wheels zarr-http --target "$work/za/libs"
+        ;;
       sampling)
         "$py" -m venv "$work/bpython"
         "$work/bpython/bin/python" -m pip install --only-binary=:all: --require-hashes --no-deps -r "$root/wheels/sampling.lock"

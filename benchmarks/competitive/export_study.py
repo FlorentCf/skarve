@@ -15,6 +15,9 @@ from tradeoffs import advantage, external, faster
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
+    "pop-v2.zarr":"WorldPop · Zarr v2",
+    "pop-v3.zarr":"WorldPop · Zarr v3",
+    "pop-shard.zarr":"WorldPop · Sharded Zarr v3",
     "pop-cog.tif":"WorldPop · Djibouti COG",
     "rwanda_pop.tif":"WorldPop · Rwanda",
     "dem.tif":"EU DEM · São Miguel",

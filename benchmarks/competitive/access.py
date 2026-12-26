@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import importlib.util
 from pathlib import Path
+import re
 import selectors
 import threading
 import time
@@ -68,7 +69,7 @@ def in_flight_io(pid):
 
 
 @contextmanager
-def serve(files, delay):
+def serve(files, delay, *, suffixes=False):
     """One loopback server per paired block. Run a fresh client process each call."""
     spec = importlib.util.spec_from_file_location("range_proxy", PROXY)
     proxy = importlib.util.module_from_spec(spec)
@@ -78,6 +79,17 @@ def serve(files, delay):
     class Handler(server.RequestHandlerClass):
         # Avoid injecting a ~40 ms delayed ACK into a two-write response.
         disable_nagle_algorithm = True
+
+        def do_GET(self):
+            # Indexed Zarr clients request a shard's trailer by suffix. The
+            # established TIFF fixture accepts only absolute byte ranges.
+            if suffixes:
+                token = re.fullmatch(r"bytes=-(\d+)",self.headers.get("Range",""))
+                entry = self.server.files.get(self.path.split("?",1)[0])
+                if token and entry:
+                    start = max(0,entry["length"]-int(token.group(1)))
+                    self.headers.replace_header("Range",f"bytes={start}-")
+            return super().do_GET()
 
     server.RequestHandlerClass = Handler
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=.01), daemon=True)
