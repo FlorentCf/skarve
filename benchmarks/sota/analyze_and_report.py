@@ -568,6 +568,75 @@ def fmt_ratio(p: dict | None) -> str:
     return f"**{p['median_ratio']:.2f}×** [{p['ci95_low']:.2f}–{p['ci95_high']:.2f}]{tag}"
 
 
+def recorded_comparison(workload: dict, engine: str) -> str:
+    """Describe one run using only its recorded Class 1 pairs and outcomes."""
+    engines = workload.get("engines", {})
+    data = engines.get(engine)
+    if not data:
+        return "—"
+    competitor = workload.get("best_class1_competitor")
+    other = engines.get(competitor, {})
+    if data.get("disqualified"):
+        status = "Excluded by accuracy checks"
+    elif not data.get("ok_count"):
+        status = "No successful runs"
+    else:
+        status = "Completed without an eligible pair"
+        if (other.get("ok_count") and not other.get("disqualified")
+                and other.get("accuracy_class") == data.get("accuracy_class") == "class1_exact_fractional"):
+            for ref in workload.get("paired", {}).values():
+                if ref.get("skarve_engine") != engine:
+                    continue
+                pair = ref["comparisons"].get(competitor)
+                if pair and pair["n_pairs"] >= 2:
+                    status = f"{fmt_ratio(pair)} vs `{competitor}`"
+                    break
+    if data.get("fail_count"):
+        status += f" ({data['fail_count']} failed)"
+    if data.get("http_total_requests_median") is not None:
+        status += f" · {data['http_total_requests_median']} requests"
+    if data.get("http_body_bytes_median") is not None:
+        status += f" · {data['http_body_bytes_median']:,} bytes"
+    return status
+
+
+def baseline_table(baseline: dict, current: dict) -> list[str]:
+    """Compare within-run ratios. Historical summaries can have older eligibility rules."""
+    lines = ["### 1.1 Recorded results by build", ""]
+    runs = [baseline, current]
+    for label, run in zip(("Baseline", "Current"), runs):
+        info = run["host_info"]
+        host = info["host"]
+        lines.append(
+            f"- {label} build `{info['skarve_git_sha'][:7]}` on `{host['cpu_model']}` "
+            f"({host.get('github_run_url') or 'local'})"
+        )
+    lines += [
+        "",
+        "Each ratio and 95% interval uses paired measurements from one run. The fastest "
+        "eligible Class 1 competitor can differ between runs. Request and byte counts are "
+        "medians. A dash means that the run has no record for that engine and workload.",
+        "",
+        "| Workload | Skarve engine | Baseline | Current |",
+        "|---|---|---|---|",
+    ]
+    for wid in sorted(set(baseline["workloads"]) | set(current["workloads"])):
+        workloads = [run["workloads"].get(wid, {}) for run in runs]
+        # Include every recorded reference and every failure, even a configuration
+        # that was never selected for a paired comparison.
+        engines = {
+            ref["skarve_engine"] for w in workloads for ref in w.get("paired", {}).values()
+        }
+        engines.update(
+            eng for w in workloads for eng, data in w.get("engines", {}).items()
+            if eng.startswith("skarve-") and (data.get("fail_count") or data.get("disqualified"))
+        )
+        for eng in sorted(engines):
+            before, after = [recorded_comparison(w, eng) for w in workloads]
+            lines.append(f"| `{wid}` | `{eng}` | {before} | {after} |")
+    return [*lines, ""]
+
+
 def generate_report_md(
     summary: dict,
     out_dir: Path,
@@ -609,98 +678,7 @@ def generate_report_md(
     a("")
 
     if baseline_summary:
-        bhi = baseline_summary["host_info"]
-        bh = bhi["host"]
-        bws = baseline_summary["workloads"]
-        base_sk_errs = sum(
-            1
-            for w in bws.values()
-            for e, d in w["engines"].items()
-            if e.startswith("skarve") and d.get("fail_count", 0) > 0
-        )
-        new_sk_errs = sum(
-            1
-            for w in ws_all.values()
-            for e, d in w["engines"].items()
-            if e.startswith("skarve") and d.get("fail_count", 0) > 0
-        )
-        a("### 1.1 Before vs. After Engineering Verification (Frozen Baseline vs. Current Build)\n")
-        a(
-            f"- **Frozen Baseline**: commit `{bhi['skarve_git_sha'][:7]}` on `{bh['cpu_model']}` "
-            f"({bh.get('github_run_url', 'local')}) — **{base_sk_errs} Skarve workload-config errors**."
-        )
-        a(
-            f"- **Current Build**: commit `{hi['skarve_git_sha'][:7]}` on `{h['cpu_model']}` "
-            f"({h.get('github_run_url', 'local')}) — **{new_sk_errs} Skarve workload-config errors**.\n"
-        )
-        a(
-            "> **Cross-runner methodology note**: Because each GitHub Actions run executes on an independent VM "
-            f"(`{bh['cpu_model']}` vs. `{h['cpu_model']}`), **within-runner speedup ratios vs. the fastest Class 1 competitor**, "
-            "completion status, and exact HTTP request/byte counts are the valid cross-run comparators rather than raw milliseconds alone.\n"
-        )
-        a("| Workload | Skarve Engine | Baseline (`b4cc97f`) Ratio / Status | Current Ratio vs. Best C1 | Current Latency | Notes (HTTP Reqs / Fix) |")
-        a("|---|---|---|---|---:|---|")
-        highlights = [
-            ("catF_wc_scale_10km", "skarve-skv", "Accurate quadtree/row*vertex work budget"),
-            ("catF_wc_scale_25km", "skarve-skv", "Accurate quadtree/row*vertex work budget"),
-            ("catF_wc_scale_48km", "skarve-skv", "Accurate SKV budget (`O(perimeter)` α=0.21)"),
-            ("catF_wc_scale_48km", "skarve-native", "`MAX_CELLS` raised 100M → 500M"),
-            ("catD_wc_repeated_25", "skarve-skv", "Accurate SKV boundary work budget"),
-            ("catAB_wc_single_complex_real", "skarve-skv", "Removed upfront total-records×vertices cap"),
-            ("catH_adv_high_vertex_wc", "skarve-skv", "Removed upfront total-records×vertices cap"),
-            ("catH_adv_median_quantile", "skarve-skv", "IEEE-754 interval-certified exact quantiles"),
-            ("catH_adv_median_quantile", "skarve-native", "IEEE-754 interval-certified exact quantiles"),
-            ("catAB_wp20_single_large", "skarve-native", "Adaptive band-group split for ≤20 bands"),
-            ("catG_http35ms_wp20_medium", "skarve-skv-rowgroup-http", "Multi-leaf concurrent wave prefetch"),
-            ("catG_http35ms_wp20_medium", "skarve-skv-http", "Multi-leaf concurrent wave prefetch"),
-            ("catG_http35ms_wp20_medium", "skarve-native-http-tuned", "Adaptive band-group split for ≤20 bands"),
-            ("catG_http35ms_dem_large", "skarve-skv-http", "Wave prefetch (9.3× less bytes vs GDAL)"),
-        ]
-
-        def _best_c1(wdict: dict) -> float | None:
-            vals = [
-                v["compute_median_ms"]
-                for k, v in wdict.get("engines", {}).items()
-                if not k.startswith("skarve")
-                and v.get("accuracy_class") == "class1_exact_fractional"
-                and not v.get("disqualified")
-                and v.get("ok_count", 0) > 0
-                and v.get("compute_median_ms") is not None
-            ]
-            return min(vals) if vals else None
-
-        for wid, eng, note in highlights:
-            nw = ws_all.get(wid)
-            bw = bws.get(wid)
-            if not nw or eng not in nw["engines"]:
-                continue
-            nd = nw["engines"][eng]
-            bd = bw["engines"].get(eng, {}) if bw else {}
-            nbc = _best_c1(nw)
-            bbc = _best_c1(bw) if bw else None
-            if bd.get("compute_median_ms") is not None and bbc and not bd.get("disqualified"):
-                b_str = f"{bbc / bd['compute_median_ms']:.2f}× ({fmt_ms(bd['compute_median_ms'])})"
-            elif bd.get("fail_count", 0) > 0:
-                b_str = "**ERROR** (budget cap)"
-            else:
-                b_str = "—"
-            if nd.get("compute_median_ms") is not None and nbc and not nd.get("disqualified"):
-                n_str = f"**{nbc / nd['compute_median_ms']:.2f}×**"
-                n_ms = fmt_ms(nd["compute_median_ms"])
-            else:
-                n_str = "ERROR"
-                n_ms = "—"
-            extra_note = note
-            if nd.get("http_total_requests_median") is not None:
-                b_req = bd.get("http_total_requests_median")
-                n_req = nd["http_total_requests_median"]
-                kb = (nd.get("http_body_bytes_median") or 0) / 1024.0
-                if b_req is not None:
-                    extra_note = f"{note} ({b_req}→{n_req} reqs, {kb:.0f} KiB)"
-                else:
-                    extra_note = f"{note} ({n_req} reqs, {kb:.0f} KiB)"
-            a(f"| `{wid}` | `{eng}` | {b_str} | {n_str} | {n_ms} | {extra_note} |")
-        a("")
+        lines.extend(baseline_table(baseline_summary, summary))
 
     # 2. Datasets & SKV Preparation Costs
     a("## 2. Real Public Datasets & SKV Preparation Costs\n")
@@ -1332,15 +1310,17 @@ init();
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--baseline-summary", type=Path, default=None)
+    parser.add_argument("--baseline-summary", type=Path, help="Compare with a previous summary.json")
     args = parser.parse_args()
     out = args.out.resolve()
+    # Read the baseline before writing any output. It may be the previous
+    # summary in the same directory.
+    baseline_summary = None
+    if args.baseline_summary:
+        if not args.baseline_summary.is_file():
+            parser.error(f"Cannot find baseline summary {args.baseline_summary}")
+        baseline_summary = json.loads(args.baseline_summary.read_text(encoding="utf-8"))
     summary = analyze(out)
-    baseline_summary = (
-        json.loads(args.baseline_summary.resolve().read_text())
-        if args.baseline_summary and args.baseline_summary.is_file()
-        else None
-    )
     generate_report_md(summary, out, baseline_summary=baseline_summary)
     generate_dashboard_html(summary, out)
     print(f"[analyze] Wrote summary.json, summary.csv, REPORT.md, dashboard.html to {out}", flush=True)

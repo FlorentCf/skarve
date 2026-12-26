@@ -59,6 +59,11 @@ python3 benchmarks/sota/run_sota.py \
 python3 benchmarks/sota/analyze_and_report.py --out "$OUT"
 ```
 
+To include a previous run in the report, add `--baseline-summary path/to/summary.json` to
+the last command. Each column uses the paired ratios, uncertainty intervals and eligibility
+checks recorded on its own runner. The table names each competitor and keeps failed
+configurations visible. Use a fresh output directory for each run to preserve the evidence.
+
 ## Layout
 
 | File | Role |

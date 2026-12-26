@@ -115,3 +115,58 @@ def test_zero_quartiles_are_values(suite):
 
     props = dict(b1_q25=0.0, b1_median=0.0, b1_quantile_75=0.0)
     assert extract_band_dict(props, "b1_", "quantile") == dict(q25=0., median=0., q50=0., q75=0.)
+
+
+def test_baseline_comparison_uses_recorded_pairs_and_keeps_failures(suite):
+    _, report = suite
+    engine = "skarve-native"
+    competitor = "exactextract-raster"
+    measured = dict(ok_count=3, fail_count=0, accuracy_class="class1_exact_fractional")
+    pair = report.paired_bootstrap_ratio_ci({1: 1, 2: 100, 3: 101}, {1: 1, 2: 2, 3: 100})
+    trial = {
+        "best_class1_competitor": competitor,
+        "engines": {
+            engine: dict(measured, compute_median_ms=2, http_total_requests_median=0),
+            competitor: dict(measured, compute_median_ms=100),
+        },
+        "paired": {"vs_skarve_native": {"skarve_engine": engine, "comparisons": {competitor: pair}}},
+    }
+
+    def run(sha, **workloads):
+        return dict(host_info=dict(skarve_git_sha=sha, host={"cpu_model": "local"}), workloads=workloads)
+
+    failed = {"engines": {"skarve-skv": {"ok_count": 0, "fail_count": 2}}}
+    text = "\n".join(report.baseline_table(run("abcdef123", other=failed), run("987654321", trial=trial)))
+    assert "`abcdef1`" in text and "`9876543`" in text
+    assert "1.01×" in text and "50.00×" not in text
+    assert "2 failed" in text and "0 requests" in text and "budget cap" not in text
+    pair["n_pairs"] = 1
+    assert "×" not in report.recorded_comparison(trial, engine)
+    pair["n_pairs"] = 3
+    trial["engines"][competitor]["disqualified"] = True
+    assert "×" not in report.recorded_comparison(trial, engine)
+    trial["engines"][engine]["disqualified"] = True
+    assert "Excluded" in report.recorded_comparison(trial, engine)
+
+
+def test_baseline_is_read_before_writing_a_new_summary(suite, tmp_path, monkeypatch):
+    _, report = suite
+    previous = tmp_path / "summary.json"
+    argv = ["report", "--out", str(tmp_path), "--baseline-summary", str(previous)]
+    monkeypatch.setattr(sys, "argv", argv)
+    seen = []
+
+    def analyze(out):
+        assert out == tmp_path.resolve()
+        previous.write_text('{"build": "current"}')
+        return {"build": "current"}
+
+    monkeypatch.setattr(report, "analyze", analyze)
+    monkeypatch.setattr(report, "generate_dashboard_html", lambda *args: None)
+    monkeypatch.setattr(report, "generate_report_md", lambda *args, baseline_summary: seen.append(baseline_summary))
+    with pytest.raises(SystemExit) as error:
+        report.main()
+    assert error.value.code == 2 and not previous.exists()
+    previous.write_text('{"build": "previous"}')
+    assert report.main() == 0
+    assert seen == [{"build": "previous"}]
