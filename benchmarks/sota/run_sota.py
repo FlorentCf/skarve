@@ -1003,6 +1003,7 @@ def execute_item(item: dict, rt: RuntimeConfig, raw_fp) -> None:
                 "transport": item["transport"],
                 "emulated_rtt_ms": item["emulated_rtt_ms"],
                 "rep": rep_idx,
+                "planned_reps": item["reps"],
                 "engine": eng_id,
                 "accuracy_class": ENGINE_META[eng_id]["accuracy_class"],
                 "preprocessed": ENGINE_META[eng_id]["preprocessed"],

@@ -228,6 +228,13 @@ print(json.dumps({"tif": str(tif), "geojson": str(gj), "gpkg": str(gpkg), "oracl
     return {"cases": [r["zone_id"] for r in oracle_rows], "engines": results}
 
 
+def finite_number(value) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:  # an integer outside the float64 range
+        return False
+
+
 def compare_rows(
     actual_rows: list[dict],
     ref_rows: list[dict],
@@ -238,6 +245,10 @@ def compare_rows(
     fields: tuple[str, ...] = ("sum", "support", "mean", "min", "max"),
 ) -> dict:
     """Compare every zone, band and statistic. Keep only a sample of the errors."""
+    if (abs_tol is None) != (rel_tol is None) or any(
+        v is not None and (not finite_number(v) or v < 0) for v in (abs_tol, rel_tol)
+    ):
+        raise ValueError("Supply both nonnegative finite tolerances or neither")
     max_abs = dict.fromkeys(fields, 0.0)
     max_rel = dict.fromkeys(fields, 0.0)
     samples = []
@@ -251,7 +262,10 @@ def compare_rows(
 
     def index(rows, side):
         result = {}
-        for row in rows or []:
+        if not isinstance(rows, list):
+            mismatch(error="invalid_rows", side=side)
+            return result
+        for row in rows:
             zid = row.get("zone_id") if isinstance(row, dict) else None
             if not isinstance(zid, str) or not zid:
                 mismatch(error="invalid_zone_id", side=side)
@@ -285,7 +299,7 @@ def compare_rows(
                     continue
                 av, rv = ab[field], rb[field]
                 compared_slots += 1
-                if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v))
+                if any(v is not None and not finite_number(v)
                        for v in (av, rv)):
                     mismatch(**where, error="invalid_number")
                     continue
@@ -306,8 +320,8 @@ def compare_rows(
                     mismatch(**where, actual=av, ref=rv)
                     continue
                 ae = abs(av - rv)
-                re = ae / abs(rv) if abs(rv) > 1e-12 else ae
-                if not math.isfinite(ae) or not math.isfinite(re):
+                re = ae / abs(rv) if finite_number(ae) and abs(rv) > 1e-12 else ae
+                if not finite_number(ae) or not finite_number(re):
                     mismatch(**where, error="nonfinite_error")
                     continue
                 max_abs[field] = max(max_abs[field], ae)
@@ -318,13 +332,18 @@ def compare_rows(
                     if ae > limit:
                         mismatch(**where, actual=av, ref=rv, abs_err=ae, rel_err=re)
 
+    # Discrete engines can miss pixels that have a fractional overlap.
+    # Missing rows, broken schemas and nonfinite numbers are still failures.
+    passed = mismatch_count == 0
+    if abs_tol is None and mismatch_count == null_mismatches:
+        passed = None
     return {
-        "passed": mismatch_count == 0 if abs_tol is not None else None,
+        "passed": passed,
         "compared_slots": compared_slots,
         "null_mismatches": null_mismatches,
         "mismatch_count": mismatch_count,
-        "max_abs_err": {k: float(f"{v:.3e}") for k, v in max_abs.items()},
-        "max_rel_err": {k: float(f"{v:.3e}") for k, v in max_rel.items()},
+        "max_abs_err": max_abs,
+        "max_rel_err": max_rel,
         "sample_mismatches": samples,
     }
 
@@ -389,6 +408,7 @@ def run_real_checks(work: Path, out: Path, rt: RuntimeConfig) -> dict:
                 ("exactextract-raster", rmeta["path"], 1e-4, 1e-4),
                 ("gdal-zonal-frac-feature", rmeta["path"], 1e-4, 1e-4),
                 ("gdal-zonal-frac-raster", rmeta["path"], 1e-4, 1e-4),
+                ("gdal-zonal-frac-mt", rmeta["path"], 1e-4, 1e-4),
                 ("gdal-zonal-default", rmeta["path"], None, None),
                 ("rasterstats-center", rmeta["path"], None, None),
                 ("rasterio-mask", rmeta["path"], None, None),
@@ -450,7 +470,7 @@ def main() -> int:
         "class1_disqualified": disqualified,
         "all_class1_passed": len(disqualified) == 0,
     }
-    (args.out.resolve() / "correctness.json").write_text(json.dumps(payload, indent=2) + "\n")
+    (args.out.resolve() / "correctness.json").write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n")
     print(f"[correctness] Complete. all_class1_passed={payload['all_class1_passed']}, disqualified={disqualified}", flush=True)
     failed = [eng for eng in disqualified if ENGINE_META[eng]["family"] == "skarve"]
     for engine in failed:
