@@ -10,6 +10,17 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_native_receipts(self):
+        source = FILE.with_name("52014720814.json")
+        self.assertRaises(ValueError,load,source,SHA,RECIPES)
+        for result in load(source,SHA,NATIVE):
+            self.assertEqual(len(result["cells"]),112)
+            self.assertEqual(len(result["pairs"]),182)
+            self.assertEqual(len(result["costs"]),28)
+            self.assertTrue(all(c["eligible"] and c["completed"]==13 for c in result["cells"]))
+            for key in ("cells","pairs","costs"):
+                self.assertEqual({r["boundary"] for r in result[key]},{"cli"})
+
     def test_digest_checked_recovery(self):
         source = FILE.with_name("52012449064.json")
         proof = FILE.with_name("52014716099.json")

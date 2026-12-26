@@ -8,15 +8,15 @@ from pathlib import Path
 import shlex
 import subprocess
 
-from agreement import CASES, REG, ROOT
+from agreement import ROOT
 import belgium
+from costs import envelopes
 from discrete import analyze_discrete
 import discrete_results
 from evidence import analyze, must, read_json
 from inference import PLAN, triggered
 import replications
 from reproduce import CANDIDATE, SERIES, raw_path
-from run import sha
 
 DATA = ROOT/"data"
 ACTIONS = DATA/"actions"
@@ -244,6 +244,8 @@ def gather(partial=False):
     remote, other = remote_series(partial)
     series = local_runs + remote
     check_consistency(series)
+    for report in series:
+        report["all_in"] = list(envelopes(report))
     lookup = {a["study"]:a for a in local_runs}
     primary = lookup.get("primary")
     decisions = []
