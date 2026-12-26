@@ -38,8 +38,9 @@ def quantiles(source, zone, probabilities):
     return [band["quantiles"]["values"] for band in result["bands"]]
 
 
+@pytest.mark.parametrize("limit", [None, 1_000_000])
 @pytest.mark.parametrize("dtype,weighted", [("f4", False), ("i2", False), ("f4", True)])
-def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles(dtype, weighted):
+def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles(dtype, weighted, limit):
     # One 128² tile, split into 1,024 zones of 16 pixels each. Reserving
     # 65,536 samples per zone would cost more than 1.5 GiB.
     values = np.arange(128 * 128, dtype=dtype).reshape(128, 128)
@@ -54,6 +55,8 @@ def test_batch_uses_the_size_of_each_zone_to_budget_small_quantiles(dtype, weigh
             expected.append(block[[3, 7, 15]].tolist())
     statistic = "weighted_quantiles" if weighted else "quantiles"
     options = {"statistics": [statistic], "quantiles": [0.25, 0.5, 0.95]}
+    if limit is not None:
+        options["quantile_max_samples"] = limit
     if weighted:
         values = np.stack([values, np.ones_like(values)])
         options.update(bands=[0], weight_band=1)

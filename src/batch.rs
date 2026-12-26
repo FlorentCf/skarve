@@ -234,6 +234,7 @@ impl Geometry {
         source: &dyn WindowSource,
         output_bands: &[usize],
         probabilities: Option<Vec<f64>>,
+        sample_limit: Option<usize>,
         available: usize,
         cancel: &AtomicBool,
     ) -> Result<(Option<QuantileSelection>, usize)> {
@@ -246,13 +247,14 @@ impl Geometry {
             n.saturating_mul(4 * size_of::<Sample>())
                 .saturating_mul(bands)
         };
-        // Weighted quantiles, expressions and masks have no selection pass.
-        // They need space for all their contributions in the worst case.
+        // Weighted quantiles, expressions, masks and explicitly limited
+        // queries keep every contribution up to the per-zone sample limit.
         let Some(probabilities) = probabilities else {
+            let limit = sample_limit.unwrap_or(usize::MAX);
             let samples = self
                 .zones
                 .iter()
-                .fold(0usize, |n, z| n.saturating_add(z.intersecting));
+                .fold(0usize, |n, z| n.saturating_add(z.intersecting.min(limit)));
             let bytes = sample_bytes(samples);
             ensure!(bytes <= available, "batch quantile working budget exceeded");
             return Ok((None, bytes));
@@ -1232,13 +1234,7 @@ impl Job {
         }
         // Charge the samples after geometry compilation. A one-pixel zone
         // and a million-pixel zone should not both reserve 65,536 samples.
-        let plan_quantiles = options.quantile_max_samples.is_none() && options.needs_quantiles();
-        let samples = if plan_quantiles {
-            0
-        } else {
-            options.quantile_limit()
-        };
-        let acc_bytes = Acc::retained_bytes_with_samples(&options, samples)?
+        let acc_bytes = Acc::retained_bytes_with_samples(&options, 0)?
             .checked_mul(output_bands.len())
             .and_then(|n| n.checked_mul(self.spec.zones.len()))
             .and_then(|n| n.checked_add(Acc::transient_bytes(&options)))
@@ -1442,8 +1438,9 @@ impl Job {
             tracked <= self.spec.budget.working_bytes,
             "batch accumulator/geometry/output working budget exceeded"
         );
-        let (selection, extra) = if plan_quantiles {
-            let can_select = options.weight_band.is_none()
+        let (selection, extra) = if options.needs_quantiles() {
+            let can_select = options.quantile_max_samples.is_none()
+                && options.weight_band.is_none()
                 && !options.wants_new("weighted_median")
                 && !options.wants_new("weighted_quantiles")
                 && self.spec.expression.is_none()
@@ -1452,6 +1449,7 @@ impl Job {
                 source,
                 &output_bands,
                 can_select.then(|| options.target_unweighted_probabilities()),
+                options.quantile_max_samples,
                 self.spec.budget.working_bytes - tracked,
                 cancel,
             )?
