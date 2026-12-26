@@ -196,6 +196,13 @@ it needs next. It asks for all of them that fit in its memory for downloads, 256
 while others are on their way. If a server refuses so many requests at the same time, lower
 `max_concurrency`. If it is far away and the connection is fast, a higher number helps.
 
+For `carve` on a native GeoTIFF, adjacent tiles can share a request. The reader
+fetches groups that fit in the download cache, including the planes needed for
+weights. Even a small cache can serve a much larger query this way. Repeating
+a query on the same handle can reuse decoded tiles while still checking the
+file version. A small `max_requests` can still rule out scattered tiles or
+many separate bands.
+
 ### If something goes wrong
 
 A lost connection, a server that does not answer in time, and one that is busy (HTTP 408, 429,

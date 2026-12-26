@@ -2914,6 +2914,49 @@ impl NativeGeoTiff {
         }
     }
 
+    /// The first tiles that fit together in the download cache. Each task
+    /// needs one interleaved chunk or a set of planes including its weights.
+    fn prepare_tile_group(
+        &self,
+        tasks: &[NativeTileTask],
+        bands: &[usize],
+        wave_cap: Option<usize>,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(usize, Held)> {
+        if !matches!(self.backend, NativeBackend::Remote { .. })
+            || (wave_cap.is_none() && !self.shared_chunks.is_queried())
+        {
+            return Ok((tasks.len(), Held::new()));
+        }
+        let cap = wave_cap.unwrap_or(max_bytes).min(max_bytes);
+        let mut chunks = Vec::new();
+        let mut bytes = 0usize;
+        let mut count = 0;
+        let framing = self.layout.cog_leader_bytes + self.layout.cog_trailer_bytes;
+        for tile in tasks {
+            check_cancel(cancel)?;
+            let needed = self.chunks_to_download(Wanted {
+                window: [tile.x, tile.y, tile.width, tile.height],
+                bands,
+            });
+            let size = needed.iter().fold(0usize, |total, &key| {
+                let encoded = self.place_of(key).1;
+                total
+                    .saturating_add(encoded as usize)
+                    .saturating_add(framing as usize + 128)
+            });
+            if count > 0 && bytes.saturating_add(size) > cap {
+                break;
+            }
+            bytes = bytes.saturating_add(size);
+            count += 1;
+            chunks.extend(needed);
+        }
+        let held = self.prefetch_remote_chunks(&chunks, max_bytes, cancel)?;
+        Ok((count, held))
+    }
+
     /// Read chunks of the raster, and of the image that masks it, with few requests. They are here
     /// as long as the result exists, and may stay longer in the cache.
     fn prefetch_remote_chunks(
@@ -3776,50 +3819,7 @@ impl WindowSource for NativeGeoTiff {
             self.tile_cache_cap
         };
 
-        // Remote backend: for Pixel-interleaved or weighted Band queries, prefetch upfront.
-        // Unweighted Band-planar remote queries execute in physical-offset-sorted cache-bounded
-        // prefetch-then-decode waves below so every wave fits inside RangeSource's cache without
-        // evictions and never falls back to sequential un-prefetched single-tile GETs.
         let remote_wave_cap = self.remote_cache_wave_cap();
-        let use_remote_band_waves = self.layout.planar == PlanarConfig::Band
-            && weight_band.is_none()
-            && remote_wave_cap.is_some();
-        if !use_remote_band_waves
-            && matches!(self.backend, NativeBackend::Remote { .. })
-            && (remote_wave_cap.is_some() || self.shared_chunks.is_queried())
-        {
-            let mut needed_chunks = Vec::with_capacity(tasks.len());
-            for task in tasks {
-                match self.layout.planar {
-                    PlanarConfig::Pixel => {
-                        needed_chunks.push(self.layout.tile_index(0, task.tile_y, task.tile_x));
-                    }
-                    PlanarConfig::Band => {
-                        for &bi in bands {
-                            needed_chunks.push(self.layout.tile_index(
-                                self.mapping[bi],
-                                task.tile_y,
-                                task.tile_x,
-                            ));
-                        }
-                        if let Some(wb) = weight_band {
-                            if !bands.contains(&wb) {
-                                needed_chunks.push(self.layout.tile_index(
-                                    self.mapping[wb],
-                                    task.tile_y,
-                                    task.tile_x,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-            needed_chunks.sort_unstable();
-            needed_chunks.dedup();
-            let _held = self.prefetch_remote_chunks(&needed_chunks, max_bytes, cancel)?;
-        }
-
-        // Fast parallel execution path!
         // For BAND-planar multi-band rasters (e.g., 20-band WorldPop), parallelize across
         // `(task_idx, band_pos)` pairs when weight_band is None so even a 4-tile 20-band
         // query fans out across all 80 independent chunks across all CPU cores!
@@ -4019,7 +4019,9 @@ impl WindowSource for NativeGeoTiff {
                             let mut end = pos;
                             let mut bytes = 0usize;
                             let mut last_cidx = usize::MAX;
-                            while end < uncached.len() && wave_cidxs.len() < 128 {
+                            // The range source splits long lists at the request limit,
+                            // keeping adjacent demands together where possible.
+                            while end < uncached.len() {
                                 let cidx = uncached[end].1;
                                 if cidx != last_cidx {
                                     let enc = (self.layout.tile_byte_counts[cidx] as usize)
@@ -4207,10 +4209,25 @@ impl WindowSource for NativeGeoTiff {
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut max_res = 0usize;
-        waves.run(
+        let mut read_bands = std::borrow::Cow::Borrowed(bands);
+        if let Some(weight) = weight_band
+            && !read_bands.contains(&weight)
+        {
+            read_bands.to_mut().push(weight);
+        }
+        waves.run_prepared(
             1,
             effective_workers,
             cancel,
+            |jobs| {
+                self.prepare_tile_group(
+                    &tasks[jobs],
+                    &read_bands,
+                    remote_wave_cap,
+                    max_bytes,
+                    cancel,
+                )
+            },
             reduce,
             |(band_accs, rms, ams, h, m, io, db, mr)| {
                 for (dst, src) in accumulators.iter_mut().zip(band_accs) {

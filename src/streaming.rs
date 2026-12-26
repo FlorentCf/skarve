@@ -100,21 +100,60 @@ impl TileWaves {
         workers: usize,
         cancel: &AtomicBool,
         reduce: impl Fn(usize) -> Result<T> + Sync,
+        merge: impl FnMut(T) -> Result<()>,
+    ) -> Result<()> {
+        self.run_prepared(
+            jobs_per_tile,
+            workers,
+            cancel,
+            |jobs| Ok((jobs.len(), ())),
+            reduce,
+            merge,
+        )
+    }
+
+    /// Downloads and partial results have separate budgets. A single
+    /// download can feed several groups, or cover only part of one.
+    /// Hold its bytes for exactly the jobs that use them.
+    pub(crate) fn run_prepared<T: Send, H>(
+        &self,
+        jobs_per_tile: usize,
+        workers: usize,
+        cancel: &AtomicBool,
+        prepare: impl Fn(std::ops::Range<usize>) -> Result<(usize, H)>,
+        reduce: impl Fn(usize) -> Result<T> + Sync,
         mut merge: impl FnMut(T) -> Result<()>,
     ) -> Result<()> {
-        for jobs in self.ranges(jobs_per_tile) {
-            if workers <= 1 {
-                for job in jobs {
-                    check_cancel(cancel)?;
-                    merge(reduce(job)?)?;
+        let total = self
+            .tiles
+            .checked_mul(jobs_per_tile)
+            .context("tile job count overflow")?;
+        let group = self.per_wave.saturating_mul(jobs_per_tile);
+        let mut next = 0;
+        while next < total {
+            check_cancel(cancel)?;
+            let (n, _held) = prepare(next..total)?;
+            ensure!(
+                (1..=total - next).contains(&n),
+                "invalid number of prepared tiles"
+            );
+            let end = next + n;
+            while next < end {
+                let jobs = next..next.saturating_add(group).min(end);
+                next = jobs.end;
+                if workers <= 1 {
+                    for job in jobs {
+                        check_cancel(cancel)?;
+                        merge(reduce(job)?)?;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let results = crate::parallel::map_indexed(workers, jobs.len(), cancel, |i| {
-                reduce(jobs.start + i)
-            })?;
-            for result in results {
-                merge(result)?;
+                let results = crate::parallel::map_indexed(workers, jobs.len(), cancel, |i| {
+                    reduce(jobs.start + i)
+                })?;
+                for result in results {
+                    merge(result)?;
+                }
             }
         }
         Ok(())
@@ -1043,6 +1082,39 @@ mod tests {
     use super::*;
     use crate::source::NativeTileTask;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_download_can_cover_more_or_fewer_tiles_than_a_reducer_group() -> Result<()> {
+        let waves = TileWaves {
+            tiles: 13,
+            per_wave: 3,
+            bytes: 0,
+        };
+        let held = Arc::new(());
+        for workers in [1, 4] {
+            let mut merged = Vec::new();
+            waves.run_prepared(
+                1,
+                workers,
+                &AtomicBool::new(false),
+                |pending| {
+                    assert_eq!(Arc::strong_count(&held), 1);
+                    Ok((pending.len().min(6), Arc::clone(&held)))
+                },
+                |job| {
+                    assert_eq!(Arc::strong_count(&held), 2);
+                    Ok(job)
+                },
+                |job| {
+                    merged.push(job);
+                    Ok(())
+                },
+            )?;
+            assert_eq!(merged, (0..13).collect::<Vec<_>>());
+            assert_eq!(Arc::strong_count(&held), 1);
+        }
+        Ok(())
+    }
 
     #[test]
     fn tile_results_are_merged_before_the_next_group_starts() -> Result<()> {

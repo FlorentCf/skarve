@@ -256,6 +256,40 @@ def test_few_requests_for_one_zone(name, most, folder):
         assert len(server.requests) <= most, [(command, path, headers.get("range")) for command, path, headers in server.requests]
 
 
+@pytest.mark.parametrize("layout", ["pixel", "band"])
+def test_carve_fits_downloads_to_the_cache_and_skips_decoded_tiles(tmp_path, layout):
+    n = 512
+    name = "small-blocks.tif"
+    values = np.arange(n * n, dtype="f4").reshape(n, n)
+    with rasterio.open(
+        tmp_path / name, "w", driver="GTiff", width=n, height=n, count=2,
+        dtype="float32", crs=CRS, transform=Affine(10, 0, 500_000, 0, -10, 6_000_000),
+        tiled=True, blockxsize=32, blockysize=32, interleave=layout,
+    ) as dst:
+        dst.write(values, 1)
+        dst.write(np.full_like(values, 2), 2)
+
+    zone = box(500_000, 6_000_000 - 10 * n, 500_000 + 10 * n, 6_000_000).__geo_interface__
+    query = dict(bands=[0], weight_band=1, metrics=["sum", "weighted_sum"])
+    with Server(tmp_path) as server, Skarve() as engine:
+        # 2 MiB of data, much more than fits in the download cache. There
+        # are 256 tiles. Fetching each separately would exhaust the budget.
+        source = spec(server, name, cache_bytes=1 << 17, max_requests=96, max_concurrency=4)
+        with engine.infuse(source) as src:
+            first = src.carve(zone, **query)
+            assert first["bands"][0]["weighted_sum"] == 2 * values.sum(dtype="f8")
+            mark = len(server.requests)
+            second = src.carve(zone, **query)
+            assert second["bands"] == first["bands"]
+            # The decoded cache can hold all tiles. Check the version again
+            # without downloading pixels we already have.
+            assert [method for method, _, _ in server.requests[mark:]] == ["HEAD", "HEAD"]
+            stamp = (tmp_path / name).stat().st_mtime + 2
+            os.utime(tmp_path / name, (stamp, stamp))
+            with pytest.raises(EngineError, match="the remote source changed"):
+                src.carve(zone, **query)
+
+
 @pytest.mark.parametrize("name", RASTERS)
 def test_a_part_that_is_refused_ends_a_query(name, folder):
     with Server(folder, lambda request: "forbidden" if asks_for_pixels(request) else None) as server:
