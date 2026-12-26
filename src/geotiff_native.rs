@@ -2819,6 +2819,10 @@ impl NativeGeoTiff {
         );
         // A planar view holds all selected chunks at once. The window
         // reader can decode them one at a time when the views do not fit.
+        ensure!(
+            bands.iter().all(|&b| b < self.mapping.len()),
+            "band index out of range"
+        );
         let chunks = match layout.planar {
             PlanarConfig::Pixel => 1,
             PlanarConfig::Band => bands.len(),
@@ -3097,6 +3101,9 @@ impl WindowSource for NativeGeoTiff {
             NativeBackend::Local { .. } => self.verify_local_unchanged(),
             NativeBackend::Remote { source, .. } => source.lock().unwrap().verify_remote(),
         }
+    }
+    fn verify_after_failure(&self) -> Result<()> {
+        self.verify_local_unchanged()
     }
 
     fn verify_before_query(&self) -> Result<()> {

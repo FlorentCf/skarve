@@ -133,7 +133,7 @@ where
 
 /// Let workers take tasks in the order of their index. Every worker makes its own tools with
 /// `prepare`, and turns them into a result with `finish` when no tasks are left.
-fn take_turns<W, R: Send>(
+pub(crate) fn take_turns<W, R: Send>(
     threads: usize,
     count: usize,
     cancel: &AtomicBool,

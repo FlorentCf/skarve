@@ -1234,6 +1234,14 @@ impl WindowSource for MemoryRasterSource {
         Ok(())
     }
 
+    fn verify_after_failure(&self) -> Result<()> {
+        // Preserve the original mutation error if verification already failed.
+        if self.is_quarantined() {
+            return Ok(());
+        }
+        self.verify_immutable()
+    }
+
     fn access_layout(&self) -> Value {
         json!({
             "reader": "skarve_memory_source",
@@ -2092,6 +2100,40 @@ mod tests {
         );
         assert_eq!(res_a.min, res_b.min);
         assert_eq!(res_a.max, res_b.max);
+    }
+
+    #[test]
+    fn a_failed_query_also_quarantines_changed_pinned_memory() {
+        let mut buffer = vec![10u8; 64 * 64];
+        let storage =
+            unsafe { MemoryStorage::new_pinned_external(buffer.as_ptr(), buffer.len(), 64) }
+                .unwrap();
+        let source = MemoryRasterSource::new(
+            sample_grid(64, 64),
+            vec![MemoryBandInput::new(RawScalarType::Byte, storage)],
+            false,
+        )
+        .unwrap();
+        let reader = crate::batch::BorrowedSource(&source);
+        let fail = || anyhow::bail!("unexpected tile count");
+        let error = crate::source::check_on_failure::<()>(&reader, fail).unwrap_err();
+        assert_eq!(error.to_string(), "unexpected tile count");
+        assert!(!source.is_quarantined());
+        // Change a byte between reads on this thread. The reducer fails
+        // before the ordinary success-path check can run.
+        let error = crate::source::check_on_failure::<()>(&reader, || {
+            reader.verify_before_query()?;
+            buffer[1024] = 11;
+            fail()
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("changed since registration"),
+            "{error:#}"
+        );
+        buffer[1024] = 10;
+        assert!(source.is_quarantined());
+        assert!(source.verify_immutable().is_err());
     }
 
     #[test]

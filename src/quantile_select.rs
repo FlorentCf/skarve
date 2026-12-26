@@ -1109,7 +1109,7 @@ pub(crate) struct BatchQuantileTile<'a> {
 /// fraction of these pixels.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_batch(
-    source: &dyn WindowSource,
+    scan: &Scan<'_>,
     tiles: &[BatchQuantileTile<'_>],
     bands: &[usize],
     num_large: usize,
@@ -1118,7 +1118,6 @@ pub(crate) fn run_batch(
     cancel: &AtomicBool,
     mut small_sink: impl FnMut(usize, usize, &[f64], f64) -> Result<()>,
 ) -> Result<Reads> {
-    let scan = Scan::new(source);
     let mut reads = Reads::default();
     let nb = bands.len();
     debug_assert_eq!(selections.len(), num_large * nb);
@@ -1171,7 +1170,7 @@ pub(crate) fn run_batch(
                 Ok(())
             };
             read_batch_tile(
-                &scan, tile, bands, &wanted, io, cancel, &mut reads, &mut visit,
+                scan, tile, bands, &wanted, io, cancel, &mut reads, &mut visit,
             )?;
         }
         let mut undecided = Vec::with_capacity(open.len());
@@ -1236,8 +1235,7 @@ fn read_batch_tile(
             }
             Ok(())
         };
-        let mut native =
-            source.scan_native_window(request, max_bytes, cancel, &mut |v| accept(v, 0, 0))?;
+        let mut native = scan.visit_window(request, max_bytes, cancel, &mut |v| accept(v, 0, 0))?;
         // A normalized subwindow fitting the budget says nothing about
         // the size of the physical tile that contains it.
         if native.is_none()
@@ -1282,31 +1280,151 @@ fn read_batch_tile(
 
 /// Read tiles until every selection is exact. `bands[i]` belongs to `selections[i]`, and one read
 /// serves every band that needs the tile.
-pub(crate) fn run<T: Borrow<NativeTileTask>>(
-    source: &dyn WindowSource,
+pub(crate) fn run<T: Borrow<NativeTileTask> + Sync>(
+    scan: &Scan<'_>,
     tasks: &[T],
     bands: &[usize],
     selections: &mut [Selection],
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<Reads> {
-    let scan = Scan::new(source);
+    let budget = ReadBudget {
+        shared: None,
+        bytes: max_bytes,
+        windows: usize::MAX,
+        threads: 1,
+    };
+    run_bounded(scan, tasks, bands, selections, budget, cancel)
+}
+
+pub(crate) struct ReadBudget<'a> {
+    pub(crate) shared: Option<&'a crate::source::SharedSource>,
+    pub(crate) bytes: usize,
+    pub(crate) windows: usize,
+    pub(crate) threads: usize,
+}
+
+/// A collection pass has no worker histograms and discovers no new boundary
+/// cells. Its forks share the allowance for values. Fit their tile states and
+/// simultaneous reads in the existing read buffer. On a server keep the
+/// original request order.
+fn collection_workers<T: Borrow<NativeTileTask>>(
+    source: &dyn WindowSource,
+    tasks: &[T],
+    bands: &[usize],
+    selections: &[Selection],
+    budget: &ReadBudget<'_>,
+) -> Option<(usize, usize)> {
+    if budget.threads <= 1
+        || source.requests_at_once() != 0
+        || bands.len() > source.max_read_bands()
+        || selections.iter().any(|s| s.pass != Pass::Collect)
+    {
+        return None;
+    }
+    let mut scratch = 4096usize;
+    for selection in selections {
+        let state = selection.tiles.len() * (size_of::<Extent>() + 1)
+            + selection.ranges.len() * size_of::<Range>()
+            + selection.pixels.len() * size_of::<u64>()
+            + size_of::<Selection>();
+        scratch = scratch.checked_add(state)?;
+    }
+    let mut bound = 0;
+    let mut wanted = 0;
+    for (i, task) in tasks.iter().enumerate() {
+        if selections.iter().any(|s| s.needs(i)) {
+            let task = task.borrow();
+            bound = bound.max(
+                source
+                    .read_buffer_bound(task.width, task.height, bands)
+                    .ok()?,
+            );
+            wanted += 1;
+        }
+    }
+    let workers = budget
+        .threads
+        .min(wanted)
+        .min(budget.bytes / scratch.checked_add(bound)?);
+    (workers > 1).then(|| (workers, budget.bytes / workers - scratch))
+}
+
+/// Read only tiles still needed by a band. Repeated passes share one limit.
+pub(crate) fn run_bounded<T: Borrow<NativeTileTask> + Sync>(
+    scan: &Scan<'_>,
+    tasks: &[T],
+    bands: &[usize],
+    selections: &mut [Selection],
+    budget: ReadBudget<'_>,
+    cancel: &AtomicBool,
+) -> Result<Reads> {
+    let source = scan.source;
     let mut reads = Reads::default();
     let mut open: Vec<usize> = (0..selections.len()).collect();
     while !open.is_empty() {
-        for (ti, task) in tasks.iter().enumerate() {
-            let task = task.borrow();
-            let wanted: Vec<usize> = open
-                .iter()
-                .copied()
-                .filter(|&i| selections[i].needs(ti))
-                .collect();
-            let visit = |i: usize, band: TileBand<'_>| {
-                selections[i].observe(ti, &task.spans, &task.cells, &band)
+        check_cancel(cancel)?;
+        if budget.windows != usize::MAX {
+            let mut left = budget.windows.saturating_sub(reads.tiles);
+            let group = source.max_read_bands().max(1);
+            for ti in 0..tasks.len() {
+                if ti % 1024 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let count = open.iter().filter(|&&i| selections[i].needs(ti)).count();
+                left = left
+                    .checked_sub(count.div_ceil(group))
+                    .ok_or_else(|| anyhow::anyhow!("source summary read budget exceeded"))?;
+            }
+        }
+        let read =
+            |scan: &Scan<'_>, ti: usize, states: &mut [Selection], reads: &mut Reads, max_bytes| {
+                let task = tasks[ti].borrow();
+                let wanted: Vec<usize> = open
+                    .iter()
+                    .copied()
+                    .filter(|&i| states[i].needs(ti))
+                    .collect();
+                let visit = |i: usize, band: TileBand<'_>| {
+                    states[i].observe(ti, &task.spans, &task.cells, &band)
+                };
+                read_tile(scan, task, bands, &wanted, max_bytes, cancel, reads, visit)
             };
-            read_tile(
-                &scan, task, bands, &wanted, max_bytes, cancel, &mut reads, visit,
+        if open.len() == selections.len()
+            && let Some(reader) = budget.shared
+            && let Some((workers, bytes)) =
+                collection_workers(source, tasks, bands, selections, &budget)
+        {
+            let parts = crate::parallel::take_turns(
+                workers,
+                tasks.len(),
+                cancel,
+                || {
+                    Ok((
+                        Scan::bounded(reader),
+                        selections
+                            .iter()
+                            .map(|s| s.fork(workers))
+                            .collect::<Vec<_>>(),
+                        Reads::default(),
+                    ))
+                },
+                |(worker, forks, counted), ti| read(worker, ti, forks, counted, bytes),
+                |(_, forks, counted)| (forks, counted),
             )?;
+            for (forks, counted) in parts {
+                for (selection, fork) in selections.iter_mut().zip(forks) {
+                    selection.absorb(fork)?;
+                }
+                reads.tiles += counted.tiles;
+                reads.pixels += counted.pixels;
+                reads.metrics.raster_io_calls += counted.metrics.raster_io_calls;
+                reads.metrics.read_decode_ms += counted.metrics.read_decode_ms;
+            }
+        } else {
+            for ti in 0..tasks.len() {
+                read(scan, ti, selections, &mut reads, budget.bytes)?;
+            }
         }
         let mut undecided = Vec::with_capacity(open.len());
         for i in open {
@@ -1421,14 +1539,13 @@ pub(crate) struct Survey {
 /// Read every tile once for all bands, and reduce it into `accumulators` at the same time.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn survey(
-    source: &dyn WindowSource,
+    scan: &Scan<'_>,
     tasks: &[NativeTileTask],
     bands: &[usize],
     accumulators: &mut [Acc],
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<(Vec<Survey>, Reads)> {
-    let scan = Scan::new(source);
     let mut reads = Reads::default();
     let mut surveys: Vec<Survey> = bands.iter().map(|_| Survey::default()).collect();
     let all: Vec<usize> = (0..bands.len()).collect();
@@ -1452,7 +1569,7 @@ pub(crate) fn survey(
             Ok(())
         };
         read_tile(
-            &scan, task, bands, &all, max_bytes, cancel, &mut reads, visit,
+            scan, task, bands, &all, max_bytes, cancel, &mut reads, visit,
         )?;
     }
     Ok((surveys, reads))

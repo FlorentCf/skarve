@@ -94,6 +94,11 @@ impl SummaryLayout {
 /// checksums, immutable generation, state/count bounds and cancellation. A query
 /// never follows the original-source provenance to find boundary values.
 pub trait StoredSummarySource {
+    /// The same reader, if local worker threads can also read its raw tiles.
+    fn parallel_reader(&self) -> Option<&crate::source::SharedSource> {
+        None
+    }
+
     fn summary_layout(&self) -> &SummaryLayout;
     fn read_summary(
         &self,
@@ -182,9 +187,25 @@ pub(crate) fn selected_bands(options: &Options, band_count: usize) -> Result<Vec
 }
 
 const BOUNDARY_READ_BYTES: usize = 64 << 20;
+const SUMMARY_READ_LIMIT: usize = 16_384;
 // Fixed two-leaf descriptors and temporary window/cache keys. No output raster
 // is retained by the queue. Coverage-vector capacities are charged separately.
 const BOUNDARY_QUEUE_METADATA_BYTES: usize = 4096;
+
+/// The box test also flags an outline running exactly along a tile edge.
+/// The scan partitions the covered pixels into disjoint runs and single
+/// cells. A summary replaces raw values only if every pixel is present
+/// with its full weight, including at the short edges of the raster.
+fn covers_leaf(
+    [x0, y0, x1, y1]: [usize; 4],
+    spans: &[crate::coverage::Span],
+    cells: &[crate::coverage::Cell],
+) -> bool {
+    cells.iter().all(|cell| cell.fraction == 1.)
+        && cells.len() + spans.iter().map(|s| s.end - s.start).sum::<usize>()
+            == (x1 - x0) * (y1 - y0)
+}
+
 struct BoundaryLeaf {
     bounds: [usize; 4],
     spans: Vec<crate::coverage::Span>,
@@ -293,7 +314,7 @@ fn boundary_pair_quota_fits(
     state
         .raw_reads
         .checked_add(windows.len())
-        .is_some_and(|n| n <= 16384)
+        .is_some_and(|n| n <= SUMMARY_READ_LIMIT)
         && projected.is_some_and(|n| n <= 2 << 30)
 }
 #[allow(clippy::too_many_arguments)]
@@ -378,7 +399,7 @@ fn consume_boundary(
                 .checked_add((width * height * group.len() * 8) as u64)
                 .context("source summary decoded byte overflow")?;
             ensure!(
-                next_decoded <= 2 << 30 && metrics.raw_reads < 16384,
+                next_decoded <= 2 << 30 && metrics.raw_reads < SUMMARY_READ_LIMIT,
                 "source summary read budget exceeded"
             );
             let (local_spans, local_cells) = local_geometry.get_or_insert_with(|| {
@@ -439,7 +460,7 @@ fn consume_boundary(
                 .checked_add((width * height * group.len() * 8) as u64)
                 .context("source summary decoded byte overflow")?;
             ensure!(
-                metrics.decoded <= 2 << 30 && metrics.raw_reads < 16384,
+                metrics.decoded <= 2 << 30 && metrics.raw_reads < SUMMARY_READ_LIMIT,
                 "source summary read budget exceeded"
             );
             let (raster, read_metrics) = source.read_selected_window_cancellable(
@@ -610,7 +631,7 @@ fn flush_local_parallel_leaves(
         total_cells += l.cells.len();
     }
     ensure!(
-        projected_decoded <= 2 << 30 && metrics.raw_reads + batch.len() <= 16384,
+        projected_decoded <= 2 << 30 && metrics.raw_reads + batch.len() <= SUMMARY_READ_LIMIT,
         "source summary read budget exceeded"
     );
     let tasks: Vec<_> = batch.iter().map(|l| l.task(tw, th)).collect();
@@ -930,76 +951,21 @@ pub(crate) fn measure(
             continue;
         }
         let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
-        if relation == Relation::Inside {
-            if use_wave_queue {
-                wave_steps.push(WaveStep::Inside { record, bounds });
-                if wave_steps.len() >= 2048 {
-                    flush_boundary_wave(
-                        source,
-                        provider,
-                        layout,
-                        &bands,
-                        &mut wave_steps,
-                        &mut wave_leaves,
-                        &mut wave_cell_bytes,
-                        &mut wave_max_read_bound,
-                        &cache_identity,
-                        cache,
-                        cancel,
-                        &mut accumulators,
-                        &mut selected,
-                        &mut intersecting,
-                        &mut summary_reads,
-                        &mut full,
-                        &mut nodes,
-                        &mut boundary,
-                        &mut preparation_ms,
-                        &mut preparation_calls,
-                    )?;
-                }
-                continue;
-            }
-            if let Some(first) = queued.take() {
-                consume_boundary(
-                    source,
-                    &bands,
-                    first,
-                    &cache_identity,
-                    cache,
-                    cancel,
-                    &mut accumulators,
-                    &mut selected,
-                    &mut intersecting,
-                    &mut boundary,
-                )?;
-            }
-            consume_inside(
-                provider,
-                layout,
-                &bands,
-                record,
-                bounds,
-                cancel,
-                &mut accumulators,
-                &mut selected,
-                &mut intersecting,
-                &mut summary_reads,
-                &mut full,
-                &mut nodes,
-            )?;
-            continue;
+        let ambiguous = relation == Relation::Boundary;
+        if ambiguous {
+            boundary_work =
+                boundary_work.saturating_add(height.saturating_mul(predicate.vertices()));
+            ensure!(
+                boundary_work <= 500_000_000
+                    && boundary.raw_tiles
+                        + usize::from(queued.is_some())
+                        + wave_leaves.len()
+                        + local_parallel_leaves.len()
+                        < 16384,
+                "source summary boundary work budget exceeded"
+            );
         }
-        boundary_work = boundary_work.saturating_add(height.saturating_mul(predicate.vertices()));
-        ensure!(
-            boundary_work <= 500_000_000
-                && boundary.raw_tiles
-                    + usize::from(queued.is_some())
-                    + wave_leaves.len()
-                    + local_parallel_leaves.len()
-                    < 16384,
-            "source summary boundary work budget exceeded"
-        );
-        let full_read_bound = if read_ahead {
+        let full_read_bound = if ambiguous && read_ahead {
             let plan_started = Instant::now();
             let bound = full_boundary_read_bound(source, bounds, &bands);
             // Before constructing the next coverage vector, reserve its worst
@@ -1076,7 +1042,70 @@ pub(crate) fn measure(
         } else {
             None
         };
-        let (spans, cells) = predicate.boundary_parts(bounds, cancel)?;
+        let (spans, cells) = if ambiguous {
+            predicate.boundary_parts(bounds, cancel)?
+        } else {
+            Default::default()
+        };
+        if !ambiguous || covers_leaf(bounds, &spans, &cells) {
+            if use_wave_queue {
+                wave_steps.push(WaveStep::Inside { record, bounds });
+                if wave_steps.len() >= 2048 {
+                    flush_boundary_wave(
+                        source,
+                        provider,
+                        layout,
+                        &bands,
+                        &mut wave_steps,
+                        &mut wave_leaves,
+                        &mut wave_cell_bytes,
+                        &mut wave_max_read_bound,
+                        &cache_identity,
+                        cache,
+                        cancel,
+                        &mut accumulators,
+                        &mut selected,
+                        &mut intersecting,
+                        &mut summary_reads,
+                        &mut full,
+                        &mut nodes,
+                        &mut boundary,
+                        &mut preparation_ms,
+                        &mut preparation_calls,
+                    )?;
+                }
+                continue;
+            }
+            if let Some(first) = queued.take() {
+                consume_boundary(
+                    source,
+                    &bands,
+                    first,
+                    &cache_identity,
+                    cache,
+                    cancel,
+                    &mut accumulators,
+                    &mut selected,
+                    &mut intersecting,
+                    &mut boundary,
+                )?;
+            }
+            consume_inside(
+                provider,
+                layout,
+                &bands,
+                record,
+                bounds,
+                cancel,
+                &mut accumulators,
+                &mut selected,
+                &mut intersecting,
+                &mut summary_reads,
+                &mut full,
+                &mut nodes,
+            )?;
+            continue;
+        }
         if spans.is_empty() && cells.is_empty() {
             continue;
         }
@@ -1541,6 +1570,10 @@ pub(crate) fn measure_order_stats(
         if spans.is_empty() && cells.is_empty() {
             continue;
         }
+        if covers_leaf(bounds, &spans, &cells) {
+            inside_roots.push((level, tx, ty, record, bounds));
+            continue;
+        }
         boundary_pixels += spans.iter().map(|s| s.end - s.start).sum::<usize>();
         boundary_plan += spans.capacity() * std::mem::size_of::<Span>()
             + cells.capacity() * std::mem::size_of::<Cell>();
@@ -1567,8 +1600,14 @@ pub(crate) fn measure_order_stats(
         && native_edge == Some((layout.tile_edge, layout.tile_edge));
     let mut boundary_tasks: Vec<NativeTileTask> = Vec::new();
     let mut surveys: Vec<Survey> = bands.iter().map(|_| Survey::default()).collect();
+    let scan = crate::source::Scan::bounded(source);
     let mut accumulators: Vec<Acc>;
     if survey_boundary {
+        let groups = bands.len().div_ceil(source.max_read_bands().max(1));
+        ensure!(
+            boundary_leaves.len().saturating_mul(groups) <= SUMMARY_READ_LIMIT,
+            "source summary read budget exceeded"
+        );
         let edge = layout.tile_edge;
         boundary_tasks.extend(boundary_leaves.iter().map(|l| l.task(edge, edge)));
         for l in &boundary_leaves {
@@ -1591,7 +1630,7 @@ pub(crate) fn measure_order_stats(
         accumulators = bands.iter().map(|_| Acc::new(&others)).collect();
         let reads;
         (surveys, reads) = quantile_select::survey(
-            source,
+            &scan,
             &boundary_tasks,
             &bands,
             &mut accumulators,
@@ -1951,17 +1990,22 @@ pub(crate) fn measure_order_stats(
             needed += bands;
         }
         ensure!(
-            boundary.raw_reads + needed <= 16384,
+            boundary.raw_reads + needed <= SUMMARY_READ_LIMIT,
             "source summary read budget exceeded"
         );
         interior_leaves_read += needed;
         let source_bands: Vec<usize> = selected_bands.iter().map(|&bi| bands[bi]).collect();
-        let reads = quantile_select::run(
-            source,
+        let reads = quantile_select::run_bounded(
+            &scan,
             &tasks,
             &source_bands,
             &mut selections,
-            READ_BYTES,
+            quantile_select::ReadBudget {
+                shared: provider.parallel_reader(),
+                bytes: READ_BYTES,
+                windows: SUMMARY_READ_LIMIT - boundary.raw_reads,
+                threads,
+            },
             cancel,
         )?;
         boundary.add_reads(&reads);
@@ -1972,6 +2016,7 @@ pub(crate) fn measure_order_stats(
         }
     }
     boundary.raw_tiles += interior_leaves_read;
+    drop(scan);
     let straddling_spatial_tiles = straddling.iter().filter(|s| **s).count();
     let avoided_leaves = total_inside_leaves.saturating_sub(straddling_spatial_tiles);
     let avoided_band_leaves = total_inside_leaves
