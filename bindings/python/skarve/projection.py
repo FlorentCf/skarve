@@ -179,8 +179,8 @@ _threads_lock = threading.Lock()
 
 
 def _forget_threads():
-    global _threads, _threads_lock
-    _threads, _threads_lock = None, threading.Lock()
+    global _quiet, _threads, _threads_lock
+    _quiet, _threads, _threads_lock = threading.Lock(), None, threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):
@@ -208,5 +208,11 @@ def _move_points(_, points):
     try:
         return _run(_answer, points)
     except Exception as error:
-        _write(str(error)[: points.text_bytes // 4 - 1], points)
+        if points.text and points.text_bytes:
+            raw = str(error).encode("utf-8", "replace")[: points.text_bytes - 1]
+            while raw and (raw[-1] & 0xC0) == 0x80:
+                raw = raw[:-1]
+            if raw and raw[-1] >= 0xC0:
+                raw = raw[:-1]
+            ctypes.memmove(points.text, raw + b"\0", len(raw) + 1)
         return FAILED

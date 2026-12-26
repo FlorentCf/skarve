@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 
@@ -14,7 +15,16 @@ def build_env(target=None):
     env.setdefault('CARGO_BUILD_JOBS', '2')
     if target:
         env['CARGO_TARGET_DIR'] = str(Path(target).resolve())
-    env['RUSTFLAGS'] = f"{env.get('RUSTFLAGS', '')} --remap-path-prefix={ROOT}=skarve --remap-path-prefix={Path.home() / '.cargo/registry'}=registry".strip()
+    if 'CARGO_ENCODED_RUSTFLAGS' in env:
+        flags = [flag for flag in env['CARGO_ENCODED_RUSTFLAGS'].split('\x1f') if flag]
+    else:
+        flags = shlex.split(env.get('RUSTFLAGS', ''))
+    flags.extend([
+        f'--remap-path-prefix={ROOT}=skarve',
+        f"--remap-path-prefix={Path.home() / '.cargo/registry'}=registry",
+    ])
+    env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
+    env.pop('RUSTFLAGS', None)
     if os.name == 'posix' and not shutil.which('gdal-config') and not env.get('GDAL_LIB_DIR') and not env.get('GDAL_HOME'):
         # Compatibility with Ubuntu runtime-only installation.
         # Ordinary source builds should install libgdal-dev (Linux) or gdal (macOS).

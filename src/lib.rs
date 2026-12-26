@@ -94,6 +94,7 @@ mod zonal;
 
 use std::{
     ffi::{CStr, CString, OsString, c_char, c_int},
+    io::Write,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -463,19 +464,80 @@ unsafe fn answer(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn re_main(count: usize, arguments: *const *const c_char) -> c_int {
     let run = || {
-        let argument = |at| unsafe { os_string(CStr::from_ptr(*arguments.add(at))) };
-        cli::run((0..count).map(argument))
+        #[cfg(unix)]
+        let _stdio = BlockingStdio::enter();
+        if count > (isize::MAX as usize) / std::mem::size_of::<*const c_char>()
+            || (count > 0 && arguments.is_null())
+        {
+            let _ = writeln!(std::io::stderr(), "Error: invalid CLI argument array");
+            return 1;
+        }
+        let mut parsed = Vec::with_capacity(count);
+        for at in 0..count {
+            let ptr = unsafe { *arguments.add(at) };
+            if ptr.is_null() {
+                let _ = writeln!(std::io::stderr(), "Error: null CLI argument");
+                return 1;
+            }
+            match os_string(unsafe { CStr::from_ptr(ptr) }) {
+                Ok(arg) => parsed.push(arg),
+                Err(error) => {
+                    let _ = writeln!(std::io::stderr(), "Error: {error}");
+                    return 1;
+                }
+            }
+        }
+        cli::run(parsed)
     };
     // What went wrong is written already.
     std::panic::catch_unwind(run).unwrap_or(101).into()
 }
 
+/// Runtimes such as Node.js can leave standard file descriptors non-blocking, which breaks large
+/// synchronous writes in Rust when stdout and stderr share a pipe (`2>&1`).
+#[cfg(unix)]
+struct BlockingStdio([(c_int, c_int); 3]);
+
+#[cfg(unix)]
+impl BlockingStdio {
+    fn enter() -> Self {
+        let mut saved = [(-1, 0); 3];
+        for (slot, fd) in saved.iter_mut().zip([0, 1, 2]) {
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            if flags >= 0 && (flags & libc::O_NONBLOCK) != 0 {
+                if unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } == 0 {
+                    *slot = (fd, flags);
+                }
+            }
+        }
+        Self(saved)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for BlockingStdio {
+    fn drop(&mut self) {
+        for &(fd, flags) in &self.0 {
+            if fd >= 0 {
+                unsafe {
+                    libc::fcntl(fd, libc::F_SETFL, flags);
+                }
+            }
+        }
+    }
+}
+
 /// The bytes that a program gets from the shell, or UTF-8 on Windows.
-fn os_string(text: &CStr) -> OsString {
+fn os_string(text: &CStr) -> std::result::Result<OsString, &'static str> {
     #[cfg(unix)]
-    return std::os::unix::ffi::OsStringExt::from_vec(text.to_bytes().to_vec());
+    return Ok(std::os::unix::ffi::OsStringExt::from_vec(
+        text.to_bytes().to_vec(),
+    ));
     #[cfg(not(unix))]
-    return text.to_string_lossy().into_owned().into();
+    return text
+        .to_str()
+        .map(OsString::from)
+        .map_err(|_| "CLI argument is not valid UTF-8");
 }
 
 /// # Safety

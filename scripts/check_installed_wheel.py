@@ -129,8 +129,14 @@ def main() -> None:
         command = shutil.which("skarve", path=str(scripts)) or shutil.which("skarve")
         if command is None:
             raise SystemExit("the command skarve is not installed")
+        import re
         version = subprocess.check_output([command, "--version"], text=True).split()[1]
-        if version != skarve.__version__:
+        pep_version = re.sub(
+            r"-(alpha|beta|rc)\.(\d+)$",
+            lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2],
+            version,
+        )
+        if pep_version != skarve.__version__:
             raise SystemExit(f"the command has version {version}, and the package {skarve.__version__}")
         zone = Path(folder) / "zone.json"
         zone.write_text(json.dumps(shapes[0]), encoding="utf-8")

@@ -2,7 +2,7 @@
 import koffi from 'koffi';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { LIBRARY, finishedLibrary } from './platform.mjs';
+import { LIBRARY, finishedLibrary, packageName } from './platform.mjs';
 
 const RUNTIME_HELP = 'If it was built with GDAL, it also needs GDAL 3.8 or later at run time (libgdal on Linux, `brew install gdal` on macOS, or the DLLs of GDAL on PATH on Windows).';
 const libraries = new Map();
@@ -40,5 +40,5 @@ export function resolveLibrary(explicit) {
   if (finished) return finished;
   const checkout = fileURLToPath(new URL(`../../target/release/${LIBRARY}`, import.meta.url));
   if (existsSync(checkout)) return checkout;
-  throw new RasterEngineError(`Skarve has no library for ${process.platform}-${process.arch} here. npm installs it as the package @skarve/engine-${process.platform}-${process.arch}, unless optional dependencies are left out or package-lock.json is from another system. \`npm rebuild @skarve/engine\` builds it from source, which needs Rust.`, 'MISSING_LIBRARY');
+  throw new RasterEngineError(`Skarve has no library for ${process.platform}-${process.arch} here. npm installs it as the package ${packageName()}, unless optional dependencies are left out or package-lock.json is from another system. \`npm rebuild @skarve/engine\` builds it from source, which needs Rust.`, 'MISSING_LIBRARY');
 }

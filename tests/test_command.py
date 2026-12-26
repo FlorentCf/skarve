@@ -60,11 +60,28 @@ def test_the_command_measures_zones(folder):
 
 
 def test_the_exit_code_says_whether_it_worked(folder):
+    import re
     version, complaints, code = run(folder, "--version")
-    assert version.split()[:2] == ["skarve", skarve.__version__] and (complaints, code) == ("", 0)
+    cli_ver = re.sub(
+        r"-(alpha|beta|rc)\.(\d+)$",
+        lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2],
+        version.split()[1],
+    )
+    assert [version.split()[0], cli_ver] == ["skarve", skarve.__version__] and (complaints, code) == ("", 0)
     assert run(folder, "nothing") == ("", "Error: unknown command nothing; run skarve --help\n", 1)
     found, complaints, code = run(folder, "zonal-stats", "missing.gpkg", "raster.tif")
     assert found == "" and "missing.gpkg" in complaints and "Traceback" not in complaints and code == 1
+
+
+def test_re_main_rejects_null_arguments():
+    import ctypes
+    from skarve.engine import load_library
+
+    fn = load_library().re_main
+    fn.argtypes, fn.restype = [ctypes.c_size_t, ctypes.POINTER(ctypes.c_char_p)], ctypes.c_int
+    assert fn(1, None) == 1
+    null_item = (ctypes.c_char_p * 1)(None)
+    assert fn(1, null_item) == 1
 
 
 def test_a_reader_may_stop_early(folder):
