@@ -150,13 +150,23 @@ impl Map for Cassini {
 
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
         let foot = self.shape.from_distance(self.origin + y);
-        let (tangent, across) = (foot.tan(), self.shape.across(foot));
-        let d = x / across;
-        let bend = across * tangent / self.shape.along(foot) * d * d;
-        let square = 1. + 3. * tangent * tangent;
-        let latitude = foot - bend * (0.5 - square * d * d / 24.);
-        let more = 1. + (tangent * d).powi(2) * (-1. / 3. + square * d * d / 15.);
-        let start = (d * more / foot.cos(), latitude);
+        let start = if foot.abs() > std::f64::consts::FRAC_PI_2 - 1e-3 {
+            (
+                0.,
+                foot.clamp(
+                    -std::f64::consts::FRAC_PI_2 + 1e-4,
+                    std::f64::consts::FRAC_PI_2 - 1e-4,
+                ),
+            )
+        } else {
+            let (tangent, across) = (foot.tan(), self.shape.across(foot));
+            let d = x / across;
+            let bend = across * tangent / self.shape.along(foot) * d * d;
+            let square = 1. + 3. * tangent * tangent;
+            let latitude = foot - bend * (0.5 - square * d * d / 24.);
+            let more = 1. + (tangent * d).powi(2) * (-1. / 3. + square * d * d / 15.);
+            (d * more / foot.cos(), latitude)
+        };
         super::search(|east, north| self.forward(east, north), (x, y), start)
     }
 }

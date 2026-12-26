@@ -90,7 +90,14 @@ pub(super) fn conformal(plan: &Plan) -> Result<Cone> {
         }
         shape.from_stretched(first - (share * radius / width).ln() / share)
     };
-    ensure!(width > SAME, "a standard parallel is a pole");
+    let two = plan.values.lat_2;
+    ensure!(
+        width > SAME
+            && shape.parallel(two) > SAME
+            && one.abs() < FRAC_PI_2 - SAME
+            && two.abs() < FRAC_PI_2 - SAME,
+        "a standard parallel is a pole"
+    );
     Cone::new(share, radius, latitude, plan)
 }
 
@@ -173,7 +180,10 @@ impl Map for Bonne {
         let latitude = self.shape.from_distance(self.radius + self.first - radius);
         let wide = self.shape.parallel(latitude);
         if wide < SAME {
-            return Some((0., latitude));
+            if radius.abs() < SAME || (x.abs() < SAME && sign * y >= -SAME) {
+                return Some((0., latitude));
+            }
+            return None;
         }
         Some((radius * (sign * x).atan2(sign * y) / wide, latitude))
     }

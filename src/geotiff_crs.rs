@@ -68,17 +68,44 @@ impl GeoKeys {
     }
 
     /// The EPSG code of the CRS. A geographic code may also belong to the base of a projection
-    /// that has no code, or that GeoTIFF has no keys for.
+    /// that has no code, or that GeoTIFF has no keys for. Returns `None` if overriding keys
+    /// (units, prime meridian, ellipsoid, TOWGS84) modify the EPSG definition.
     fn code(&self) -> Option<String> {
-        let key = match self.number(MODEL) {
+        let model = self.number(MODEL);
+        let key = match model {
             Some(2) => GEOGRAPHIC_CRS,
             Some(1 | USER_DEFINED) | None => PROJECTED_CRS,
             _ => return None,
         };
         let code = self.number(key)?;
-        (1..USER_DEFINED)
-            .contains(&code)
-            .then(|| format!("EPSG:{code}"))
+        if !(1..USER_DEFINED).contains(&code) {
+            return None;
+        }
+        let name = format!("EPSG:{code}");
+        if model == Some(2) {
+            // Let `geotiff_wkt::describe` inspect geographic overrides (and still return `EPSG:code`
+            // if they match the table entry).
+            const GEOG_OVERRIDES: [u16; 10] =
+                [2050, 2051, 2054, 2055, 2056, 2057, 2058, 2059, 2061, 2062];
+            if GEOG_OVERRIDES
+                .iter()
+                .any(|&k| self.number(k).is_some() || self.doubles(k).is_some())
+            {
+                return None;
+            }
+        } else {
+            if self.doubles(2062).is_some() {
+                return None;
+            }
+            if self.number(3076).is_some() || self.double(3077).is_some() {
+                let meters = crate::geotiff_wkt::linear_unit_meters(self)?;
+                let factor = crs::factor(&name, Some(crs::Unit::Length(meters))).ok()?;
+                if (factor - 1.).abs() > 1e-9 {
+                    return None;
+                }
+            }
+        }
+        Some(name)
     }
 
     /// Whether the CRS is only described, and has no code.

@@ -41,7 +41,8 @@ pub(crate) fn describe(keys: &GeoKeys) -> Option<String> {
         1 => projected(keys),
         2 => geographic(keys, false).map(|(wkt, _)| wkt),
         _ => None,
-    };
+    }
+    .filter(|wkt| crs::Crs::read(wkt).is_ok());
     // ArcGIS and GDAL add the WKT of projections that GeoTIFF has no keys for.
     let noted = || {
         let texts = [PROJECTED_CITATION, CITATION].map(|key| keys.text(key));
@@ -53,6 +54,17 @@ pub(crate) fn describe(keys: &GeoKeys) -> Option<String> {
     };
     let wkt = described.or_else(noted)?;
     Some(crs::code(&wkt).unwrap_or(wkt))
+}
+
+/// The linear unit of a projected GeoTIFF in metres, if specified and known.
+pub(crate) fn linear_unit_meters(keys: &GeoKeys) -> Option<f64> {
+    match keys.number(LINEAR_UNIT) {
+        None => Some(1.),
+        Some(USER_DEFINED) => keys
+            .double(LINEAR_UNIT_SIZE)
+            .filter(|m| m.is_finite() && *m > 0.),
+        Some(code) => UNITS.iter().find(|unit| unit.0 == code).map(|unit| unit.2),
+    }
 }
 
 /// A text of the file as a name in the WKT.
@@ -119,11 +131,19 @@ fn own_axes(keys: &GeoKeys) -> Option<(f64, f64)> {
     if let Some((_, a, second)) = ELLIPSOIDS.iter().find(|known| Some(known.0) == number) {
         return Some(crs::half_axes(*a, *second));
     }
-    let a = keys.double(SEMI_MAJOR_AXIS)?;
-    let flattening = keys.double(INVERSE_FLATTENING).filter(|f| f.is_finite());
-    let b = flattening.map(|f| crs::half_axes(a, f).1);
-    let b = b.or(keys.double(SEMI_MINOR_AXIS))?;
-    Some((a, if a - b < 0.1 { a } else { b }))
+    let a = keys
+        .double(SEMI_MAJOR_AXIS)
+        .filter(|a| a.is_finite() && *a > 0.)?;
+    let b = match keys.double(INVERSE_FLATTENING) {
+        Some(f) if f == 0. => Some(a),
+        Some(f) if f.is_finite() && f > 1. => Some(a - a / f),
+        Some(_) => return None,
+        None => keys.double(SEMI_MINOR_AXIS),
+    }?;
+    if !(b.is_finite() && 0. < b && b <= a + 0.1) {
+        return None;
+    }
+    Some((a, if (a - b).abs() < 0.1 { a } else { b }))
 }
 
 /// The CRS with the longitudes and latitudes of the file, or those that its map is based on. The
@@ -325,10 +345,18 @@ fn projected(keys: &GeoKeys) -> Option<String> {
                 parallels[0] = Some(std::mem::take(&mut latitude)); // written by old software
             }
             match parallels[0] {
-                Some(_) if latitude != 0. => return None,
+                Some(_) if latitude != 0. || scale != 1. => return None,
                 Some(_) => ("Mercator_2SP", ON_PARALLEL),
                 None => ("Mercator_1SP", SCALED),
             }
+        }
+        POLAR_STEREOGRAPHIC if scale == 1. && parallels[0].is_some() => {
+            let p = parallels[0].unwrap();
+            if (latitude.abs() - 90.).abs() <= 1e-8 && latitude * p < 0. {
+                return None;
+            }
+            latitude = p;
+            ("Polar_Stereographic", AT_ORIGIN)
         }
         POLAR_STEREOGRAPHIC if scale == 1. && (latitude.abs() - 90.).abs() > 1e-8 => {
             // The scale is right at this latitude and not at the pole.
@@ -344,14 +372,15 @@ fn projected(keys: &GeoKeys) -> Option<String> {
         longitude = angle(POLE_LONGITUDE).unwrap_or(longitude);
     }
 
+    let azimuth = angle(AZIMUTH).unwrap_or(0.);
     let value = |name| match name {
         "latitude_of_origin" | "latitude_of_center" => latitude,
         "central_meridian" | "longitude_of_center" => longitude,
         "scale_factor" => scale,
         "standard_parallel_1" => parallels[0].unwrap_or(0.),
         "standard_parallel_2" => parallels[1].unwrap_or(0.),
-        "azimuth" => angle(AZIMUTH).unwrap_or(0.),
-        _ => angle(RECTIFIED_GRID_ANGLE).unwrap_or(90.),
+        "azimuth" => azimuth,
+        _ => angle(RECTIFIED_GRID_ANGLE).unwrap_or(azimuth),
     };
     let parameters = parameters.split(' ').map(|name| (name, value(name)));
     let parameters = parameters.chain([("false_easting", easting), ("false_northing", northing)]);
@@ -611,5 +640,70 @@ mod tests {
         assert!(numbers.is_sorted());
         let numbers = UNITS.map(|unit| unit.0);
         assert!(numbers.is_sorted());
+    }
+
+    #[test]
+    fn geotiff_overrides_and_edge_cases() {
+        // 1. find_crs must NOT short-circuit to EPSG:4807 (grads) when 2054=9102 (degrees) overrides it.
+        let paris_deg = keys(&[(1024, 2), (2048, 4807), (2054, 9102)], &[], &[]);
+        let found = crate::geotiff_crs::find_crs(None, Some(&paris_deg), None)
+            .unwrap()
+            .unwrap();
+        assert!(
+            found.starts_with("GEOGCS[") && !found.contains("\"4807\""),
+            "{found}"
+        );
+
+        // 2. find_crs must NOT short-circuit to EPSG:32631 (m) when 3076=9036 (km) overrides linear unit,
+        // while keeping EPSG:32631 when 3076=9001 (m) matches.
+        let utm_m = keys(&[(1024, 1), (3072, 32631), (3076, 9001)], &[], &[]);
+        assert_eq!(
+            crate::geotiff_crs::find_crs(None, Some(&utm_m), None)
+                .unwrap()
+                .as_deref(),
+            Some("EPSG:32631")
+        );
+        let utm_km = keys(&[(1024, 1), (3072, 32631), (3076, 9036)], &[], &[]);
+        let found_km = crate::geotiff_crs::find_crs(None, Some(&utm_km), None)
+            .ok()
+            .flatten();
+        assert_ne!(found_km.as_deref(), Some("EPSG:32631"));
+
+        // 3. Large INVERSE_FLATTENING (> a/2) must not be treated as semi-minor axis; prolate must fail.
+        let near_sphere = keys(
+            &[(1024, 2), (2048, 32767)],
+            &[(2057, &[6378137.]), (2059, &[5_000_000.])],
+            &[],
+        );
+        let wkt = describe(&near_sphere).unwrap();
+        assert!(crs::Crs::read(&wkt).unwrap().axes().1 > 6_378_130., "{wkt}");
+        let prolate = keys(
+            &[(1024, 2), (2048, 32767)],
+            &[(2057, &[6378137.]), (2058, &[6390000.])],
+            &[],
+        );
+        assert!(describe(&prolate).is_none());
+
+        // 4. Polar Stereographic Variant B with lat_0=90 and std_parallel_1=71 must resolve to EPSG:3995.
+        let pstere = keys(
+            &[(1024, 1), (2048, 4326), (3072, 32767), (3075, 15)],
+            &[(3081, &[90.]), (3078, &[71.]), (3092, &[1.])],
+            &[],
+        );
+        assert_eq!(describe(&pstere).as_deref(), Some("EPSG:3995"));
+
+        // 5. CT_ObliqueMercator without key 3096 must default rectified_grid_angle to azimuth (30), not 90.
+        let omerc = keys(
+            &[(1024, 1), (2048, 4326), (3072, 32767), (3075, 3)],
+            &[
+                (3089, &[40.]),
+                (3088, &[10.]),
+                (3094, &[30.]),
+                (3092, &[0.9996]),
+            ],
+            &[],
+        );
+        let wkt = describe(&omerc).unwrap();
+        assert!(wkt.contains("\"rectified_grid_angle\",30"), "{wkt}");
     }
 }

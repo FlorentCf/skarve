@@ -323,6 +323,7 @@ impl Crs {
         };
         let is_old = self.map.as_ref().is_some_and(is_plain)
             && self.datum.axes == (WGS_84_AXES.0, WGS_84_AXES.0)
+            && self.datum.shift.is_none()
             && self.meridian == 0.;
         let web = is_old.then(|| Self::of_number(WEB_MERCATOR)).flatten();
         web.unwrap_or(self)
@@ -354,7 +355,9 @@ impl Crs {
                 map.kind = listed.kind;
             }
         }
-        has_same_shape && (one.known.is_none() || one.is_same(other)) && crs.has_same_map(listed)
+        has_same_shape
+            && ((one.known.is_none() && one.shift.is_none()) || one.is_same(other))
+            && crs.has_same_map(listed)
     }
 
     fn has_same_map(&self, other: &Self) -> bool {
@@ -405,7 +408,9 @@ impl Projected {
                 return false;
             };
             match key {
-                "x_0" | "y_0" | "h" => is_near(one, two, 1e-6 * one.abs().max(1e3) / 1e3),
+                "x_0" | "y_0" | "h" => {
+                    is_near(one, two, 1e-6 * one.abs().max(two.abs()).max(1e3) / 1e3)
+                }
                 // Less than a millimetre on each map of a country.
                 "k" => is_near(one, two, 2e-9),
                 // A turn more or less makes no difference.

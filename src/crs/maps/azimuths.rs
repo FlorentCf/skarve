@@ -335,33 +335,36 @@ impl Map for Lines {
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
         let azimuth = x.atan2(y).to_degrees();
         let length = x.hypot(y);
-        let (latitude, longitude): (f64, f64) = self.earth.direct(self.first, 0., azimuth, length);
-        // Longer lines come back.
-        (length < PI).then(|| (longitude.to_radians(), latitude.to_radians()))
+        let (latitude, longitude, _, reduced, _, _, _, arc): (
+            f64,
+            f64,
+            f64,
+            f64,
+            f64,
+            f64,
+            f64,
+            f64,
+        ) = self.earth.direct(self.first, 0., azimuth, length);
+        // Longer lines pass the antipode and come back.
+        (arc < 180. && reduced >= -1e-12).then(|| (longitude.to_radians(), latitude.to_radians()))
     }
 }
 
 /// The map in which the shortest lines are straight. All ellipsoids but a sphere only allow that
 /// for lines through the middle.
 pub(super) fn gnomonic(plan: &Plan) -> Box<dyn Map> {
-    let view = View::from_inside(plan);
     if plan.shape.is_sphere() {
-        return Box::new(view);
+        return Box::new(View::from_inside(plan));
     }
-    let lines = Lines::new(plan);
-    Box::new(Straight { lines, view })
+    Box::new(Straight(Lines::new(plan)))
 }
 
-struct Straight {
-    lines: Lines,
-    /// The same for a sphere.
-    view: View,
-}
+struct Straight(Lines);
 
 impl Map for Straight {
     fn forward(&self, longitude: f64, latitude: f64) -> Option<Pair> {
         let (longitude, latitude) = (longitude.to_degrees(), latitude.to_degrees());
-        let Lines { earth, first } = &self.lines;
+        let Lines { earth, first } = &self.0;
         let (_, azimuth, _, reduced, scale, _, _): (f64, f64, f64, f64, f64, f64, f64) =
             earth.inverse(*first, 0., latitude, longitude);
         let (sine, cosine) = azimuth.to_radians().sin_cos();
@@ -370,8 +373,35 @@ impl Map for Straight {
     }
 
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
-        let start = self.view.inverse(x, y)?;
-        search(|east, north| self.forward(east, north), (x, y), start)
+        let rho = x.hypot(y);
+        if rho == 0. {
+            return Some((0., self.0.first.to_radians()));
+        }
+        let azimuth = x.atan2(y).to_degrees();
+        let mut length = rho.atan();
+        // Karney's 1D geodesic Newton inverse: d(m12 / M12)/ds = 1 / M12^2.
+        for _ in 0..20 {
+            let (_, _, _, reduced, scale, _): (f64, f64, f64, f64, f64, f64) =
+                self.0.earth.direct(self.0.first, 0., azimuth, length);
+            if !(scale > SAME) {
+                length *= 0.9;
+                continue;
+            }
+            let step = (rho - reduced / scale) * scale * scale;
+            if step.abs() <= 1e-12 * length.abs().max(1.) {
+                let (latitude, longitude, _, _, scale, _): (f64, f64, f64, f64, f64, f64) = self
+                    .0
+                    .earth
+                    .direct(self.0.first, 0., azimuth, (length + step).max(0.));
+                return (scale > SAME).then(|| (longitude.to_radians(), latitude.to_radians()));
+            }
+            if length + step <= 0. {
+                length *= 0.5;
+            } else {
+                length += step;
+            }
+        }
+        None
     }
 }
 
@@ -399,11 +429,26 @@ impl Map for Guam {
 
     fn inverse(&self, x: f64, y: f64) -> Option<Pair> {
         let mut latitude = self.shape.from_distance(self.origin + y);
-        for _ in 0..8 {
+        let mut converged = false;
+        for _ in 0..16 {
+            if !(latitude.abs() < FRAC_PI_2 - 1e-9) {
+                return None;
+            }
             let bend = x * x * latitude.tan() / self.shape.across(latitude) / 2.;
-            latitude = self.shape.from_distance(self.origin + y - bend);
+            let next = self.shape.from_distance(self.origin + y - bend);
+            let diff = (next - latitude).abs();
+            latitude = next;
+            if diff <= 1e-14 {
+                converged = true;
+                break;
+            }
         }
-        Some((x / self.shape.parallel(latitude), latitude))
+        let parallel = self.shape.parallel(latitude);
+        if !converged || !(parallel > SAME) {
+            return None;
+        }
+        let longitude = x / parallel;
+        (longitude.abs() < 0.5).then_some((longitude, latitude))
     }
 }
 
