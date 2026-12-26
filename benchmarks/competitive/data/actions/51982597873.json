@@ -1,0 +1,20 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51982597873",
+  "head_branch": "codex/combined-review",
+  "head_sha": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "created_at": "2026-12-26T17:28:08Z",
+  "updated_at": "2026-12-26T18:27:21Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51982597873,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "skarve-sota-benchmark-results",
+      "digest": "sha256:2f7fcd1d03657ce417f1d3186a69bdcd123f2a978949076b73f4ff945a0cbac0",
+      "size_in_bytes": 671743,
+      "expires_at": "2027-01-02T18:27:15Z",
+      "id": 17927782686
+    }
+  ]
+}

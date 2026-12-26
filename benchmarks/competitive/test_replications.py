@@ -1,0 +1,45 @@
+from copy import deepcopy
+import json
+import unittest
+
+from agreement import ROOT
+from replications import load, review
+
+SHA = "0d5a4f5fad666730b296c27f612582a77b472988"
+FILE = ROOT / "data/actions/51993118822.json"
+
+
+class ReplicationReview(unittest.TestCase):
+    def test_complete_hosts(self):
+        a,b = load(FILE,SHA)
+        self.assertNotEqual(a["name"],b["name"])
+        for report in (a,b):
+            self.assertEqual(len(report["cells"]),70)
+            self.assertEqual(len(report["pairs"]),110)
+            self.assertEqual(len(report["costs"]),20)
+            self.assertTrue(all(c["eligible"] for c in report["cells"]))
+            self.assertTrue(all(p["n"]==13 and p["verdict"]=="descriptive" for p in report["pairs"]))
+        self.assertRaises(ValueError,load,FILE,"f"*40)
+
+    def test_omissions_and_bad_values(self):
+        data = json.loads(FILE.read_bytes())
+        job = data["jobs"][0]
+        self.assertRaises(ValueError,review,{**job,"notices":job["notices"][:-1]},data["id"],SHA)
+        for what in ["missing","duplicate","nan","wrong_time"]:
+            bad = deepcopy(job)
+            entry = next(m for m in bad["notices"] if m["title"].endswith(" · three"))
+            lines = entry["message"].splitlines()
+            if what == "missing":
+                lines.pop()
+            elif what == "duplicate":
+                lines[-1] = lines[1]
+            else:
+                fields = lines[1].split(" | ")
+                fields[2] = "nan" if what=="nan" else "0.001"
+                lines[1] = " | ".join(fields)
+            entry["message"] = "\n".join(lines)
+            self.assertRaises(ValueError, review,bad,data["id"],SHA)
+
+
+if __name__ == "__main__":
+    unittest.main()

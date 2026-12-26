@@ -1,0 +1,20 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51301916462",
+  "head_branch": "feat/hyper-v04-turbo",
+  "head_sha": "22d80f4911f2bf64190efa8b2aa5cd9b929383de",
+  "created_at": "2026-12-23T09:48:49Z",
+  "updated_at": "2026-12-23T10:38:40Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51301916462,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "skarve-sota-benchmark-results",
+      "digest": "sha256:dd1af8e28aac3895ac5c8349768bdffc1603d510dc195a7e0cfed81dfdea6cce",
+      "size_in_bytes": 816955,
+      "expires_at": "2026-12-30T10:38:36Z",
+      "id": 17653413176
+    }
+  ]
+}

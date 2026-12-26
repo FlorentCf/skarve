@@ -1,0 +1,20 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51947514038",
+  "head_branch": "codex/benchmark-accuracy",
+  "head_sha": "d93da3a153cfc0a44a67235a5b91a368ffc5741f",
+  "created_at": "2026-12-26T12:26:22Z",
+  "updated_at": "2026-12-26T13:28:47Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51947514038,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "skarve-sota-benchmark-results",
+      "digest": "sha256:7bcb26edae7361c427320195211ebfcae25427493f0a3f3130a0f3b655ae69fa",
+      "size_in_bytes": 663687,
+      "expires_at": "2027-01-02T13:28:44Z",
+      "id": 17914950385
+    }
+  ]
+}

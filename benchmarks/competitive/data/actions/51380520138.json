@@ -1,0 +1,20 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51380520138",
+  "head_branch": "feat/v05-transcendence",
+  "head_sha": "055da9b6fc395df378688816b9ea64240dd679b9",
+  "created_at": "2026-12-23T16:21:56Z",
+  "updated_at": "2026-12-23T17:29:27Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51380520138,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "skarve-sota-benchmark-results",
+      "digest": "sha256:6bba8434b9eddc001c3b348e42dedc4834d47b08c4a341e1ff740feb6b2583a3",
+      "size_in_bytes": 667683,
+      "expires_at": "2026-12-30T17:29:22Z",
+      "id": 17689131026
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/51993114785",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "04f56051bb94b35867a92ea8dcf1b03c71abed93",
+  "created_at": "2026-12-26T18:55:04Z",
+  "updated_at": "2026-12-26T18:55:17Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 51993114785,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [],
+  "jobs": [
+    {
+      "id": 160755725470,
+      "name": "historical-review (51982597873, 0d5a4f5fad666730b296c27f612582a77b472988)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:55:08Z",
+      "completed_at": "2026-12-26T18:55:15Z",
+      "notices": [
+        {
+          "title": "Archived gates · archive-51982597873",
+          "message": "Engine 0d5a4f5fad666730b296c27f612582a77b472988 • {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}\nCorrectness SHA-256 174757c47219a57343ffe58269443592f478097fd766617bec389a52763a1259\nSynthetic skarve-native pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-native pass • 0 mismatches, 0 null, 72 slots • \nSynthetic skarve-skv pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-skv pass • 0 mismatches, 0 null, 72 slots • \nSynthetic exactextract-feature pass • 0 mismatches, 0 null, 90 slots • \nRank exactextract-feature failed • 49 mismatches, 0 null, 72 slots • {'zone_id': 'aligned_box', 'band': 0, 'field': 'q25', 'actual': -179.29400634765625, 'ref': -179.54400634765625, 'abs_err': 0.25, 'rel_err': 0.001392416294398142}\nSynthetic exactextract-raster pass • 0 mismatches, 0 null, 90 slots • \nRank exactextract-raster failed • 49 mismatches, 0 null, 72 slots • {'zone_id': 'aligned_box', 'band': 0, 'field': 'q25', 'actual': -179.29400634765625, 'ref': -179.54400634765625, 'abs_err': 0.25, 'rel_err': 0.001392416294398142}\nSynthetic gdal-zonal-frac-feature failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic gdal-zonal-frac-raster failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic terra-exact pass • 0 mismatches, 0 null, 90 slots • \nworldcover_10m_scale10km terra-exact failed • 0 mismatches, 0 null, ? slots • Timed out after 300s\ncopernicus_dem_medium12km terra-exact pass • 0 mismatches, 0 null, 5 slots • \ncopernicus_dem_admin_batch terra-exact absent\nworldpop_100m_medium15km terra-exact pass • 0 mismatches, 0 null, 5 slots • \nworldpop_20band_medium15km terra-exact pass • 0 mismatches, 0 null, 100 slots • \nworldpop_20band_rowgroup terra-exact absent\nRaw SHA-256 ff5541462e89fa1f11fcba1d4eaec276a6efd36137b256405d72de182a59fa5b\n40 workloads, 1265 trials, unknown missing, unknown unexpected, 0 duplicated\nRuntime failures {'gdal-zonal-frac-feature': 5, 'terra-exact': 6}, numerical rejections {}, without per-call gate 1265"
+        }
+      ]
+    },
+    {
+      "id": 160755725695,
+      "name": "historical-review (51970071655, c5267523a764cad7b49e012fcf7677e799290418)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:55:08Z",
+      "completed_at": "2026-12-26T18:55:15Z",
+      "notices": [
+        {
+          "title": "Archived gates · archive-51970071655",
+          "message": "Engine c5267523a764cad7b49e012fcf7677e799290418 • {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}\nCorrectness SHA-256 8e6c526d323bf1ee15465b8442d85fe59fe5162c0e6675e1f287f06d31b190f9\nSynthetic skarve-native pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-native pass • 0 mismatches, 0 null, 72 slots • \nSynthetic skarve-skv pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-skv pass • 0 mismatches, 0 null, 72 slots • \nSynthetic exactextract-feature pass • 0 mismatches, 0 null, 90 slots • \nSynthetic exactextract-raster pass • 0 mismatches, 0 null, 90 slots • \nSynthetic gdal-zonal-frac-feature failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic gdal-zonal-frac-raster failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic terra-exact pass • 0 mismatches, 0 null, 90 slots • \nworldcover_10m_scale10km terra-exact failed • 0 mismatches, 0 null, ? slots • Timed out after 300s\ncopernicus_dem_medium12km terra-exact pass • 0 mismatches, 0 null, 5 slots • \ncopernicus_dem_admin_batch terra-exact absent\nworldpop_100m_medium15km terra-exact pass • 0 mismatches, 0 null, 5 slots • \nworldpop_20band_medium15km terra-exact pass • 0 mismatches, 0 null, 100 slots • \nworldpop_20band_rowgroup terra-exact absent\nRaw SHA-256 090130fb395acfeba766858489c71678fb1b8beeca78c7357ce2771606ba966f\n40 workloads, 1265 trials, unknown missing, unknown unexpected, 0 duplicated\nRuntime failures {'gdal-zonal-frac-feature': 5, 'terra-exact': 6}, numerical rejections {}, without per-call gate 1265"
+        }
+      ]
+    },
+    {
+      "id": 160755725746,
+      "name": "historical-review (51947514038, d93da3a153cfc0a44a67235a5b91a368ffc5741f)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:55:09Z",
+      "completed_at": "2026-12-26T18:55:17Z",
+      "notices": [
+        {
+          "title": "Archived gates · archive-51947514038",
+          "message": "Engine d93da3a153cfc0a44a67235a5b91a368ffc5741f • {'python': '3.12.16', 'gdal': '3.13.4', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.4', 'shapely': '2.2.0', 'geos': '3.15.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}\nCorrectness SHA-256 b9774452517119e288df7cfaa9831a6a9e313bdf70edc3db41b1128693b14ec1\nSynthetic skarve-native pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-native pass • 0 mismatches, 0 null, 72 slots • \nSynthetic skarve-skv pass • 0 mismatches, 0 null, 90 slots • \nRank skarve-skv pass • 0 mismatches, 0 null, 72 slots • \nSynthetic exactextract-feature pass • 0 mismatches, 0 null, 90 slots • \nSynthetic exactextract-raster pass • 0 mismatches, 0 null, 90 slots • \nSynthetic gdal-zonal-frac-feature failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic gdal-zonal-frac-raster failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic terra-exact pass • 0 mismatches, 0 null, 90 slots • \nworldcover_10m_scale10km terra-exact failed • 0 mismatches, 0 null, ? slots • Timed out after 300s\ncopernicus_dem_medium12km terra-exact pass • 0 mismatches, 0 null, 5 slots • \ncopernicus_dem_admin_batch terra-exact absent\nworldpop_100m_medium15km terra-exact pass • 0 mismatches, 0 null, 5 slots • \nworldpop_20band_medium15km terra-exact pass • 0 mismatches, 0 null, 100 slots • \nworldpop_20band_rowgroup terra-exact absent\nRaw SHA-256 c57722806470884ded70919788117daa1b4a7eae1f676a7cabd8ad38ba103da0\n40 workloads, 1265 trials, unknown missing, unknown unexpected, 0 duplicated\nRuntime failures {'gdal-zonal-frac-feature': 5, 'terra-exact': 6}, numerical rejections {}, without per-call gate 1265"
+        }
+      ]
+    },
+    {
+      "id": 160755725914,
+      "name": "historical-review (51825465538, 19fda340a8626dc8f13e0a7b437c7f498475e07e)",
+      "conclusion": "success",
+      "started_at": "2026-12-26T18:55:08Z",
+      "completed_at": "2026-12-26T18:55:14Z",
+      "notices": [
+        {
+          "title": "Archived gates · archive-51825465538",
+          "message": "Engine 19fda340a8626dc8f13e0a7b437c7f498475e07e • {'python': '3.12.16', 'gdal': '3.13.3', 'rasterio': '1.5.2', 'rasterio_gdal': '3.13.3', 'shapely': '2.2.0', 'geos': '3.14.1', 'numpy': '2.5.5', 'exactextract': '0.3.0', 'rasterstats': '0.23.0', 'pyproj': '3.8.0', 'r': 'Rscript (R) version 4.6.2 (2026-10-29)', 'r_terra': '1.9.50'}\nCorrectness SHA-256 146ca82fc38901d4379db380473a44088d4353c587adb45d4ba4a2372204efdf\nSynthetic skarve-native pass • 0 mismatches, 0 null, 90 slots • \nSynthetic skarve-skv pass • 0 mismatches, 0 null, 90 slots • \nSynthetic exactextract-feature pass • 0 mismatches, 0 null, 90 slots • \nSynthetic exactextract-raster pass • 0 mismatches, 0 null, 90 slots • \nSynthetic gdal-zonal-frac-feature failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic gdal-zonal-frac-raster failed • 3 mismatches, 2 null, 90 slots • {'zone_id': 'nan_and_nodata', 'band': 0, 'field': 'sum', 'actual': None, 'ref': 4208.2078857421875}\nSynthetic terra-exact pass • 0 mismatches, 0 null, 90 slots • \nworldcover_10m_scale10km terra-exact absent\ncopernicus_dem_medium12km terra-exact pass • 0 mismatches, 0 null, 5 slots • \ncopernicus_dem_admin_batch terra-exact absent\nworldpop_100m_medium15km terra-exact pass • 0 mismatches, 0 null, 5 slots • \nworldpop_20band_medium15km terra-exact pass • 0 mismatches, 0 null, 100 slots • \nworldpop_20band_rowgroup terra-exact absent\nRaw SHA-256 3612893c7d354c3737dd43b6aaf6eebfb50af32a2ef3232e03a27a86ab29effe\n40 workloads, 1265 trials, unknown missing, unknown unexpected, 0 duplicated\nRuntime failures {'gdal-zonal-frac-feature': 5, 'terra-exact': 6}, numerical rejections {}, without per-call gate 1265"
+        }
+      ]
+    }
+  ]
+}
