@@ -37,6 +37,11 @@
     "gdal-feature":"GDAL · feature", "gdal-raster":"GDAL · raster", "terrio":"Terrio",
     "cogzilla":"Cogzilla", "exactextractr":"exactextractr", "terra":"terra",
     "skarve":"Skarve direct", "skarve-skv":"Skarve SKV", "skarve-rsi":"Skarve RSI",
+    "skarve-skv-128":"SKV · 128 px", "skarve-skv-64":"SKV · 64 px",
+    "skarve-skv-128d":"SKV · 128 px, delta", "skarve-skv-256d":"SKV · 256 px, delta",
+    "skarve-skv-128d1":"SKV · 128 px, delta, group 1", "skarve-skv-128d20":"SKV · 128 px, delta, group 20",
+    "skarve-skv-128r20":"SKV · 128 px, delta, row group 20", "skarve-skv-64r20":"SKV · 64 px, delta, row group 20",
+    "terrio-cli":"Terrio · native command",
     "skarve-preload":"Skarve direct · pandas loaded", "skarve-preload-skv":"Skarve SKV · pandas loaded",
     "gdal-feature-rows":"GDAL · feature · OGR rows", "gdal-raster-rows":"GDAL · raster · OGR rows",
     "skarve-xarray":"Skarve · xarray", "skarve-dask":"Skarve · Dask",
@@ -71,7 +76,7 @@
   const source = a => a.location==="Local" ? directory+a.source : a.source;
   const getCell = row => cellsById.get(cellKey(row,row.target || row.engine));
   const otherCell = row => cellsById.get(cellKey(row,row.rival || row.alternative));
-  const label = c => data.short[c.case] || c.label;
+  const label = c => c.boundary==="reuse" ? c.label : data.short[c.case] || c.label;
   const fresh = c => ["cold","cli","cli-geojson","belgium-process","belgium-compute","http","http-tuned"].includes(c.boundary);
   const clock = c => [data.clocks[c.boundary],c.transport?.replaceAll("_"," "),c.cache?c.cache+" OS cache":null,
     c.rtt_ms==null ? null : c.rtt_ms+" ms delay"].filter(Boolean).join(" · ");

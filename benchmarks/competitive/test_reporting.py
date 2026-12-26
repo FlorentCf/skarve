@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from reporting import compare_time, page, render, table, write
+from reporting import compare_time, oriented_pair, page, render, table, write
 from study import ROOT, gather
 from stability import diagnostics, replication_checks, within_direction
 
@@ -55,6 +55,12 @@ class Reporting(unittest.TestCase):
     def test_no_ratio_for_excluded_results(self):
         self.assertEqual(compare_time({"n":0}),"—")
         self.assertEqual(compare_time(None),"—")
+
+    def test_reverse_ratios_on_odd_schedules(self):
+        pairs={("skv","direct"):dict(ratio=2.,pointwise=[1.25,4.],n=13)}
+        self.assertEqual(oriented_pair(pairs,"direct","skv"),dict(ratio=.5,pointwise=[.25,.8],n=13))
+        pairs["skv","direct"]["n"]=12
+        self.assertIsNone(oriented_pair(pairs,"direct","skv"))
 
     def test_safe_output_and_rerun(self):
         self.assertRaises(ValueError,write,dict(self.data,pending=["x"]),ROOT)

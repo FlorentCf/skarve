@@ -364,13 +364,26 @@ def compare_time(pair):
     return number(pair["ratio"],3)+" "+interval(pair.get("pointwise"))
 
 
+def oriented_pair(peers, target, row):
+    direct = peers.get((target,row))
+    if direct is not None:
+        return direct
+    reverse = peers.get((row,target))
+    # Odd samples have a single median. Their reciprocals reverse the exact
+    # order-statistic interval, including for within-Skarve contrasts.
+    if not reverse or not reverse.get("n") or reverse["n"] % 2 == 0:
+        return None
+    ci = reverse.get("pointwise")
+    return dict(n=reverse["n"],ratio=1/reverse["ratio"],pointwise=[1/v for v in reversed(ci)] if ci else None)
+
+
 def method(c):
     return c["engine"]+(" (P)" if c["index"] else "")
 
 
 def cell_rows(cells,extra,peers,targets):
     for c in cells.values():
-        comparison = [compare_time(peers.get((t,c["engine"]))) for t in targets]
+        comparison = [compare_time(oriented_pair(peers,t,c["engine"])) for t in targets]
         amount = [number(c[k]/scale) if c.get(k) is not None else DASH for k,_,scale in extra]
         remark = c["status"]
         if c.get("reason"):
@@ -393,6 +406,11 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    if s["study"]=="sessions":
+        yield ("**Whole-session clock.** The median includes a new build on each prepared path. "
+               "The verification column is a separate measurement after the last call. "
+               "Through 1st includes construction when applicable. Visit cycles the same 25 stores three "
+               "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
     if "common_conversion" in s:
         info=s["common_conversion"]
         yield (f"All methods read the same Zarr store of {info['files']} files "
@@ -423,7 +441,7 @@ def report_rows(s):
             yield table(["Preparation","Build ms","MiB","Compared with","First cheaper call","Observed by end",
                          "Saving ms at end"],
                         [[b["target"],number(b["build_ms"]),number(b["bytes"]/2**20),b["alternative"],
-                          b["first"] or "never", b["first_observed"] or "none",number(b["saving_at_n"])]
+                          b["first"] or "no finite", b["first_observed"] or "none",number(b["saving_at_n"])]
                          for b in costs])
 
 
@@ -439,7 +457,8 @@ def section(title,reports):
            "winner interpretation. Missing comparisons and incompatible definitions have no ratio. "
            "Any time shown beside a failed or incompatible gate is diagnostic only. See the gate and the "
            "[complete reasons](../data/export/cells.csv).")
-    yield ("(P) means there was a preparation step. Its time is separate. The first cheaper call is estimated "
+    yield ("(P) indicates preparation. Its time is separate except in the whole-session experiment. "
+           "The first cheaper call is estimated "
            "from build and query medians. Observed gives the first cumulative crossing of the measured "
            "sequence with the build charged once. An early crossing can be temporary. Savings at the end can "
            "be negative. Storage rent, upload charges, hardware changes and data invalidations "
@@ -451,6 +470,15 @@ def section(title,reports):
         yield ("Compute and process are two clocks on the same calls. The established suite has its own "
                "validation protocol and measures one index build per shard. The "
                "[artifact review](../data/actions/51997843431.json) retains the original identifiers.")
+    if any(s["study"]=="layouts" for s in reports):
+        from layouts import LAYOUTS
+        yield ("### How to read the matched storage experiment")
+        yield ("These settings apply **only to the two layout jobs**. The first row uses the default SKV "
+               "settings. The 128d1 and 128r20 rows reproduce the established band's and grouped "
+               "file recipes at the warm file-call boundary. See [settings](../layouts.py).")
+        yield table(["Engine ID","Edge px","Predictor","Layout","Band group","Work MiB"],
+                    [[e,a["chunk_edge"],a["predictor"],a["payload_layout"],a["band_group"],
+                      a["working_bytes"]//2**20] for e,a in LAYOUTS.items()])
     if any(s["study"]=="center" for s in reports):
         yield ("A center, all-touched or hybrid answer can be correct for that policy. It does not enter the "
                "planar fractional comparison. The sampling block reports deviation from planar overlap "
