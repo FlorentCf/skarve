@@ -118,16 +118,18 @@ def definition(name, engine):
     return "Planar fractional"
 
 
-def summarize(series, meta, name, cpus, engine, trials):
+def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
     """A missing warm-up, last round or whole worker must never disappear."""
     n = meta["pairs"]
+    spec = batch if batch is not None else CASES[name]
+    width = 3 if batch is not None else len(fields(name))
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
-                    semantics=definition(name,engine),
+                    semantics="Planar fractional" if batch is not None else definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
                     index=engine in ("skarve-skv","skarve-carve-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
                     or engine.startswith("postgis-") or engine in REPACKED,
-                    raster=CASES[name]["raster"])
+                    raster=spec["raster"])
     valid, problems, counts = {}, [], Counter()
     seen = set()
     for r in trials:
@@ -157,7 +159,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                         and finite_number(check.get("max_scaled")) and check["max_scaled"] <= 1e-5)
         if not ((within_limit or descriptive)
                 and check.get("null_mismatches") == 0 and check.get("answer_sha256")
-                and check["slots"] == CASES[name]["count"] * len(fields(name))
+                and check["slots"] == spec["count"] * width
                 and finite_number(check["max_scaled"]) and check["max_scaled"] >= 0):
             problems.append(("invalid", f"Round {i} invalid numerical evidence"))
             continue
@@ -214,7 +216,7 @@ def summarize(series, meta, name, cpus, engine, trials):
                    max_abs=max(c["max_abs"] for c in answers),
                    tighter=max(c["tighter"] for c in answers), slots=answers[0]["slots"],
                    answer_count=len({c["answer_sha256"] for c in answers}),
-                   throughput=CASES[name]["count"]*1000/median(times.values()))
+                   throughput=spec["count"]*1000/median(times.values()))
     if meta["boundary"] == "persistent":
         seq = [r.get("query_ms") for r in valid.values()]
         if any(not isinstance(a,list) or len(a) != CASES[name]["count"] or
@@ -344,8 +346,9 @@ def cog_builds(folder, meta):
     return {key:result for key in meta["engines"] if key in REPACKED}
 
 
-def crossovers(group, competitors, builds, folder, name, cpu, meta):
-    raster = CASES[name]["raster"]
+def crossovers(group, competitors, builds, folder, name, cpu, meta, *, raster=None):
+    if raster is None:
+        raster = CASES[name]["raster"]
     eligible = [r for r in competitors if group[r][1] and not group[r][0]["index"]]
     fastest = min(eligible, key=lambda k:group[k][0]["ms"]) if eligible else None
     boundary = meta["boundary"]
@@ -389,6 +392,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     if meta.get("category") == "discrete":
         from discrete import analyze_discrete
         return analyze_discrete(folder,meta)
+    if meta.get("category") == "many-zones":
+        from million import analyze_scale
+        return analyze_scale(folder,meta)
     validate(meta)
     integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}

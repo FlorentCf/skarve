@@ -1,0 +1,19 @@
+{
+  "oracle": "f3c1ec8438ea73b9773a0a4486c02b82a24cb2871796d8fcd8700389a37b6a69",
+  "generator": "edee28f53f7dd90d6daea9c4791844b60807a129a7539dc4bdb435fc11122c83",
+  "count": 1000000,
+  "radius": 3.5,
+  "raster": "018a7ba97665254ce395f6798b9c3015b59e90ce4535c6c381c1089c295c3df2",
+  "zones": "cee21f53731f651c3346939c926cd09d0f07b913ea9bfb9599f56026bb123506",
+  "raster_bytes": 250419504,
+  "zones_bytes": 296710144,
+  "reference": "7edd3e3041f9abd07f987f5e9cf4b2b06ee66f58e894a337aff01b110d6b4262",
+  "identity": {
+    "grid": "5a55aa50f980be2cf4719806f4e61548991cf6a0af407d0f3e8c1f9aaafdbd6f",
+    "polygons": "f238459820021907ad595c50b24413dfd0638556443a52b1e351f2a9f52597c3"
+  },
+  "geos_zones": 1790,
+  "geos_max_scaled": 2.195125037624213e-15,
+  "min_positive_overlap": 3.264648868136604e-14,
+  "empty": 2751
+}

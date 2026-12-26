@@ -13,6 +13,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef COMMAND_TIMEOUT_SECONDS
+#define COMMAND_TIMEOUT_SECONDS 180
+#endif
+
 static int64_t nanos(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now)) {
@@ -29,7 +33,7 @@ int main(int argc, char **argv) {
     if (pid < 0) { perror("fork"); return 125; }
     if (!pid) {
         if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) _exit(125);
-        alarm(180);
+        alarm(COMMAND_TIMEOUT_SECONDS);
         execv(argv[1], argv + 1);
         perror("execv");
         _exit(127);

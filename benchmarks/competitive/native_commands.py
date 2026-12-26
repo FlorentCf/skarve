@@ -24,27 +24,32 @@ def command(args, engine, name, n, dest):
     key = CASES[name]["raster"]
     raster = args.work / MANIFEST["rasters"][key]["path"]
     zones = args.work/"zones"/f"{name}.gpkg"
+    if engine=="skarve-skv":
+        raster = args.skv/str(n)/(key+".skv")
+    return native_args(args, engine, raster, zones, n, dest, "zone_id", ["sum"], 128)
+
+
+def native_args(args, engine, raster, zones, n, dest, field, stats, cache):
     env = {k:os.environ[k] for k in ("PATH","TMPDIR","LANG","HOME") if k in os.environ}
     env.update(SKARVE_THREADS=str(n), RAYON_NUM_THREADS=str(n), GDAL_NUM_THREADS=str(n),
-               GDAL_CACHEMAX="128", PROJ_NETWORK="OFF", OPENBLAS_NUM_THREADS="1",
+               GDAL_CACHEMAX=str(cache), PROJ_NETWORK="OFF", OPENBLAS_NUM_THREADS="1",
                OMP_NUM_THREADS=str(n), MKL_NUM_THREADS="1")
     if engine.startswith("skarve"):
-        if engine == "skarve-skv":
-            raster = args.skv/str(n)/(key+".skv")
-        cmd = [args.binary,"zonal-stats",zones,raster,"--stats","sum","--include","zone_id","--output",dest]
+        cmd = [args.binary,"zonal-stats",zones,raster,"--stats",",".join(stats),"--include",field,"--output",dest]
     else:
         env.update(GDAL_DATA=str(args.bench/"share/gdal"),PROJ_DATA=str(args.bench/"share/proj"),
                    LD_LIBRARY_PATH=f"{args.bench}/lib:{args.tbb}/lib")
         if engine.startswith("cpp-"):
             strategy = {"cpp-feature":"feature-sequential", "cpp-raster":"raster-sequential",
                         "cpp-parallel":"raster-parallel", "cpp-parallel-small":"raster-parallel"}[engine]
-            cmd = [args.exact, "-p", zones, "-r", raster, "-f","zone_id", "--strategy",strategy,
-                   "--threads",str(n), "-s","sum","-o",dest]
+            cmd = [args.exact, "-p", zones, "-r", raster, "-f",field, "--strategy",strategy,
+                   "--threads",str(n), "-s",*stats,"-o",dest]
             if engine.endswith("-small"):
                 cmd.extend(["--max-cells","1"])
         else:
             cmd = [args.bench/"bin/gdal", "raster","zonal-stats","--zones",zones,"--pixels","fractional",
-                   "--strategy",engine.split("-")[1],"--include-field","zone_id","--stat","sum",
+                   "--strategy",engine.split("-")[1],"--include-field",field,
+                   *(word for stat in stats for word in ("--stat",stat)),
                    "--output-format","CSV","--quiet",raster,dest]
     return [str(args.meter), *map(str,cmd)], env
 
@@ -64,11 +69,15 @@ def csv_result(path):
 
 
 def once(args, engine, name, n, check):
+    return measure(args,engine,name,n,command,lambda dest:check.check(csv_result(dest)),180)
+
+
+def measure(args, engine, name, n, launch, verify, limit):
     with tempfile.TemporaryDirectory(dir=args.logs) as work:
         dest = Path(work)/"table.csv"
-        cmd, env = command(args,engine,name,n,dest)
+        cmd, env = launch(args,engine,name,n,dest)
         try:
-            proc = subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=185,check=True)
+            proc = subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=limit+5,check=True)
             code, ns, cpu, rss, logical, physical = map(int,proc.stdout.split())
             ms = ns / 1e6
             record = dict(ms=ms,client_ms=ms,time_ms=ms,cpu_ms=cpu/1000,rss_mib=rss/1024,
@@ -78,7 +87,7 @@ def once(args, engine, name, n, check):
                     print(name,code,proc.stderr,file=log)
                 return dict(ok=False,status="timeout" if code == -14 else "failed",
                             error=f"Exit {code}", **record)
-            proof = check.check(csv_result(dest))
+            proof = verify(dest)
             return dict(ok=True,status="ok" if proof["valid"] else "invalid",check=proof,
                         csv_bytes=dest.stat().st_size,**record)
         except subprocess.TimeoutExpired:
