@@ -32,7 +32,7 @@ use crate::{
     parallel::{self, MAX_THREADS, Permits},
     projection::{is_same, title},
     reproject::Route,
-    source::{RawScalarType, SharedSource},
+    source::{RawScalarType, Scan, SharedSource},
 };
 use anyhow::{Context, Result, ensure};
 use measure::{LIMITS, Limits};
@@ -246,22 +246,6 @@ fn run_with(query: &Query<'_>, limits: Limits) -> Result<Table> {
         invalid,
         faults,
     })
-}
-
-/// Ends the scan of a source, also if a query fails.
-struct Scan<'a>(&'a SharedSource);
-
-impl<'a> Scan<'a> {
-    fn new(source: &'a SharedSource) -> Self {
-        source.begin_scan();
-        Self(source)
-    }
-}
-
-impl Drop for Scan<'_> {
-    fn drop(&mut self) {
-        self.0.end_scan();
-    }
 }
 
 struct Engine<'a> {

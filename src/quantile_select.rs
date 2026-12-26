@@ -7,11 +7,12 @@
 //! counted, so the final selection in [`Reducers`] still sees exact ranks.
 use crate::{
     aggregate::Acc,
+    batch::SliceIo,
     coverage::{Cell, Span},
     downloads::in_waves,
     model::check_cancel,
     reducers::{Reducers, Whole},
-    source::{Ahead, NativeTileTask, ReadMetrics, WindowSource},
+    source::{Ahead, NativeTileTask, ReadMetrics, Scan, Wanted, WindowSource},
     typed_reduce::{self, BLOCK, TypedBandView, reduce_typed_tile_into},
     vectors::wide_vectors,
 };
@@ -1001,10 +1002,11 @@ pub(crate) fn run_batch(
     bands: &[usize],
     num_large: usize,
     selections: &mut [Selection],
-    max_bytes: usize,
+    io: &mut SliceIo,
     cancel: &AtomicBool,
     mut small_sink: impl FnMut(usize, usize, &[f64], f64) -> Result<()>,
 ) -> Result<Reads> {
+    let scan = Scan::new(source);
     let mut reads = Reads::default();
     let nb = bands.len();
     debug_assert_eq!(selections.len(), num_large * nb);
@@ -1056,7 +1058,7 @@ pub(crate) fn run_batch(
                 Ok(())
             };
             read_batch_tile(
-                source, tile, bands, &wanted, max_bytes, cancel, &mut reads, &mut visit,
+                &scan, tile, bands, &wanted, io, cancel, &mut reads, &mut visit,
             )?;
         }
         let mut undecided = Vec::with_capacity(open.len());
@@ -1073,25 +1075,42 @@ pub(crate) fn run_batch(
 
 #[allow(clippy::too_many_arguments)]
 fn read_batch_tile(
-    source: &dyn WindowSource,
+    scan: &Scan<'_>,
     tile: &BatchQuantileTile<'_>,
     bands: &[usize],
-    wanted: &[usize],
-    max_bytes: usize,
+    mut wanted: &[usize],
+    io: &mut SliceIo,
     cancel: &AtomicBool,
     reads: &mut Reads,
     visit: &mut impl FnMut(usize, TileBand<'_>) -> Result<()>,
 ) -> Result<()> {
-    check_cancel(cancel)?;
-    for wanted in wanted.chunks(source.max_read_bands().max(1)) {
-        let group: Vec<usize> = wanted.iter().map(|&i| bands[i]).collect();
+    let source = scan.source;
+    let max_bytes = io.tile_bytes;
+    while !wanted.is_empty() {
+        check_cancel(cancel)?;
+        let n = wanted.len().min(source.max_read_bands().max(1));
+        let mut group: Vec<usize> = wanted[..n].iter().map(|&i| bands[i]).collect();
+        while source.read_buffer_bound(tile.width, tile.height, &group)? > max_bytes {
+            ensure!(
+                group.len() > 1,
+                "batch tile allocation budget exceeded even for one band"
+            );
+            group.pop();
+        }
+        let (positions, rest) = wanted.split_at(group.len());
+        wanted = rest;
+        io.reserve(tile.width, tile.height, group.len())?;
         let native = if let Some((pty, ptx, ly, lx)) = tile.phys_tile {
-            source.visit_native_tile(pty, ptx, &group, max_bytes, cancel, &mut |views| {
+            let request = Wanted {
+                window: [tile.x, tile.y, tile.width, tile.height],
+                bands: &group,
+            };
+            scan.visit_physical(pty, ptx, request, max_bytes, cancel, &mut |views| {
                 ensure!(
-                    views.len() == wanted.len(),
+                    views.len() == positions.len(),
                     "source returned incompatible tile band count"
                 );
-                for (&i, view) in wanted.iter().zip(views) {
+                for (&i, view) in positions.iter().zip(views) {
                     let tb = if ly == 0 && lx == 0 {
                         TileBand::Native(view)
                     } else {
@@ -1120,11 +1139,14 @@ fn read_batch_tile(
                     max_bytes,
                     cancel,
                 )?;
-                ensure!(
-                    raster.bands.len() == wanted.len(),
-                    "source returned incompatible tile band count"
-                );
-                for (&i, band) in wanted.iter().zip(&raster.bands) {
+                check_cancel(cancel)?;
+                crate::source::validate_window(
+                    source.metadata(),
+                    &raster,
+                    [tile.x, tile.y, tile.width, tile.height],
+                    &group,
+                )?;
+                for (&i, band) in positions.iter().zip(&raster.bands) {
                     let tb = TileBand::Window {
                         values: &band.values,
                         valid: &band.valid,
@@ -1136,7 +1158,7 @@ fn read_batch_tile(
             }
         };
         reads.tiles += 1;
-        reads.pixels += (tile.width * tile.height * wanted.len()) as u64;
+        reads.pixels += (tile.width * tile.height * positions.len()) as u64;
         reads.metrics.raster_io_calls += metrics.raster_io_calls;
         reads.metrics.read_decode_ms += metrics.read_decode_ms;
     }
@@ -1153,6 +1175,7 @@ pub(crate) fn run<T: Borrow<NativeTileTask>>(
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<Reads> {
+    let scan = Scan::new(source);
     let mut reads = Reads::default();
     let mut open: Vec<usize> = (0..selections.len()).collect();
     while !open.is_empty() {
@@ -1167,7 +1190,7 @@ pub(crate) fn run<T: Borrow<NativeTileTask>>(
                 selections[i].observe(ti, &task.spans, &task.cells, &band)
             };
             read_tile(
-                source, task, bands, &wanted, max_bytes, cancel, &mut reads, visit,
+                &scan, task, bands, &wanted, max_bytes, cancel, &mut reads, visit,
             )?;
         }
         let mut undecided = Vec::with_capacity(open.len());
@@ -1290,6 +1313,7 @@ pub(crate) fn survey(
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<(Vec<Survey>, Reads)> {
+    let scan = Scan::new(source);
     let mut reads = Reads::default();
     let mut surveys: Vec<Survey> = bands.iter().map(|_| Survey::default()).collect();
     let all: Vec<usize> = (0..bands.len()).collect();
@@ -1313,7 +1337,7 @@ pub(crate) fn survey(
             Ok(())
         };
         read_tile(
-            source, task, bands, &all, max_bytes, cancel, &mut reads, visit,
+            &scan, task, bands, &all, max_bytes, cancel, &mut reads, visit,
         )?;
     }
     Ok((surveys, reads))
@@ -1322,7 +1346,7 @@ pub(crate) fn survey(
 /// Decode one tile for the bands at positions `wanted`, and pass each of them to `visit`.
 #[allow(clippy::too_many_arguments)]
 fn read_tile(
-    source: &dyn WindowSource,
+    scan: &Scan<'_>,
     task: &NativeTileTask,
     bands: &[usize],
     wanted: &[usize],
@@ -1331,13 +1355,17 @@ fn read_tile(
     reads: &mut Reads,
     mut visit: impl FnMut(usize, TileBand<'_>) -> Result<()>,
 ) -> Result<()> {
+    let source = scan.source;
     check_cancel(cancel)?;
     for wanted in wanted.chunks(source.max_read_bands().max(1)) {
         let group: Vec<usize> = wanted.iter().map(|&i| bands[i]).collect();
-        let native = source.visit_native_tile(
+        let native = scan.visit_physical(
             task.tile_y,
             task.tile_x,
-            &group,
+            Wanted {
+                window: [task.x, task.y, task.width, task.height],
+                bands: &group,
+            },
             max_bytes,
             cancel,
             &mut |views| {

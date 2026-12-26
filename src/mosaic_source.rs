@@ -15,8 +15,8 @@ use crate::{
     source::{
         Ahead, BandMetadata, Chunks, Counted, MAX_BANDS, NativeBatchReduction, NativeBatchTile,
         NativeTileReduction, NativeTileTask, RasterMetadata, RawBandMetadata, RawBandWindow,
-        RawRasterMetadata, RawWindow, ReadMetrics, SharedSource, Wanted, WindowSource, enough_for,
-        source_window_overhead,
+        RawRasterMetadata, RawWindow, ReadMetrics, Scan, SharedSource, Wanted, WindowSource,
+        enough_for, source_window_overhead,
     },
     together::{Together, traffic},
     typed_reduce::{
@@ -232,22 +232,6 @@ pub struct MosaicSource {
     verified: Mutex<Option<Verified>>,
     scans: Mutex<Scans>,
     canvases: Arc<Canvases>,
-}
-
-/// Tells the files of a mosaic when a query begins and ends that reads many tiles.
-struct Scan<'a>(&'a MosaicSource);
-
-impl<'a> Scan<'a> {
-    fn new(mosaic: &'a MosaicSource) -> Self {
-        mosaic.begin_scan();
-        Self(mosaic)
-    }
-}
-
-impl Drop for Scan<'_> {
-    fn drop(&mut self) {
-        self.0.end_scan();
-    }
 }
 
 impl MosaicSource {

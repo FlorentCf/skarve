@@ -563,3 +563,61 @@ fn large_zone_cleave_unweighted_quantiles_match_zonal_stats_exact() {
         .call(json!({"op": "close_job", "id": "j"}), &cancel)
         .unwrap();
 }
+
+#[test]
+fn every_quantile_pass_uses_the_same_slice_io_budget() {
+    // All nine windows are the same size. A second pass is needed even though
+    // this is a single band and every pixel has a value.
+    let edge = 768;
+    let mut source = Source::new(0, None);
+    source.meta.grid.width = edge;
+    source.meta.grid.height = edge;
+    source.meta.grid.transform[3] = edge as f64;
+    source.meta.bands.truncate(1);
+    source.values = vec![(0..edge * edge).map(|i| i as f64).collect()];
+    source.masks = vec![vec![true; edge * edge]];
+
+    let bytes = 256 * 256 * 8;
+    let cancel = AtomicBool::new(false);
+    let measure = |windows, decoded| {
+        let mut request = spec(
+            "tile",
+            "compact",
+            json!({"bands":[0],"statistics":["median"]}),
+        );
+        request.slices.truncate(1);
+        request.zones.truncate(1);
+        request.zones[0].geometry = json!({"type": "Polygon", "coordinates": [
+            rectangle([0., 0., edge as f64, edge as f64])
+        ]});
+        request.tile_edge = 256;
+        request.budget.max_windows = windows;
+        request.budget.decoded_bytes = decoded;
+        let mut job = Job::new(request, None, 32_768, 1024 << 20).unwrap();
+        source.reads.store(0, Ordering::SeqCst);
+        let page = job.next(1, |_| Ok(Box::new(BorrowedSource(&source))), &cancel);
+        (job, page, source.reads.load(Ordering::SeqCst))
+    };
+
+    let (job, page, reads) = measure(100, 100 * bytes);
+    assert_eq!(
+        page.unwrap()["rows"][0]["bands"][0]["median"],
+        (edge * edge / 2 - 1) as f64
+    );
+    assert!(reads > 9);
+    assert_eq!(job.metrics.windows_read, reads);
+    assert_eq!(job.metrics.band_group_reads, reads);
+    assert_eq!(job.metrics.decoded_value_bytes, reads as u64 * bytes);
+
+    for (windows, decoded) in [(reads - 1, 100 * bytes), (100, reads as u64 * bytes - 1)] {
+        let (job, page, served) = measure(windows, decoded);
+        assert!(page.unwrap_err().to_string().contains("IO budget"));
+        assert_eq!(
+            served,
+            reads - 1,
+            "reject the read before the source sees it"
+        );
+        assert_eq!(job.metrics.output_rows, 0);
+        assert_eq!(job.checkpoint().next_row, 0);
+    }
+}
