@@ -10,6 +10,7 @@ import subprocess
 
 from agreement import ROOT
 import belgium
+from candidate import PRODUCTS, verify
 from costs import envelopes
 from discrete import analyze_discrete
 import discrete_results
@@ -105,6 +106,18 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     must(meta["cpu_ids"]==[0,1,2,3,4], f"Host CPU allocation changed for {tag}")
     if meta.get("cpu_model"):
         must(meta["cpu_model"]==HOST,f"Host CPU changed for {tag}")
+    binaries = {"binary":"skarve","library":"libraster_engine.so","exact":"exactextract","gdal":"gdal",
+                "meter":"cli_meter600" if tag=="million" else "cli_meter","grid":"geos_grid.so",
+                "coverage":"coverage_trials.so","sabre":"sabre-server","saga":"saga_cmd",
+                "terra_current":"r-current/terra/libs/terra.so","controlledburn":"r-extra/controlledburn/libs/controlledburn.so",
+                "gridburn":"r-grid/gridburn/libs/gridburn.so","libgeos":"r-grid/libgeos/libs/libgeos.so",
+                "exactextractr_dev":"r-exact-dev/exactextractr/libs/exactextractr.so"}
+    for k, product in binaries.items():
+        if k+"_sha256" in meta:
+            must(meta[k+"_sha256"]==PRODUCTS["local_artifacts"][product],f"Different {product} for {tag}")
+    if tag in ("native-cli","features-cli","million"):
+        must(all(k+"_sha256" in meta for k in ("binary","library","exact","gdal","meter")),
+             f"Missing command binary or meter receipt for {tag}")
     for field in ("cases","engines","cpus","stage","boundary","memory_mib","rtt_ms","cache_mib","reuse_index","rule","layout"):
         requested = flag(step,field.replace("_","-"))
         if requested is None:
@@ -181,6 +194,13 @@ def driver_path(key):
 def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
     import hashlib
+    identity = read_json(DATA/"definitions/candidate.json")
+    for key,value in verify().items():
+        if key!="archive_compared":
+            must(identity[key]==value,f"Unexpected candidate identity in {key}")
+    must(identity["archive_compared"] is True and
+         all(identity[key]==PRODUCTS["local_artifacts"][key] for key in ("libraster_engine.so","skarve")),
+         "Original build receipt disagrees with product manifest")
     for tag, spec in SERIES.items():
         for step in spec["steps"]:
             area,name = raw_path(step)

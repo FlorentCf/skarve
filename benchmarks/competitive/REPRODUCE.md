@@ -10,6 +10,7 @@ Use a full clone of `codex/competitive-evaluation`. The pinned benchmark commits
 
 ```bash
 cd benchmarks/competitive
+python -S candidate.py
 python -S study.py --check-git
 python -S export_study.py
 python -S reporting.py
