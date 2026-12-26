@@ -38,7 +38,9 @@ impl<'a> Outlines<'a> {
         let named = |name: &str| footer.fields.iter().find(|field| field.name == name);
         let primary = geo["primary_column"].as_str().and_then(named);
         let is = |field: &&Field, right: fn(&Meaning) -> bool| match &field.form {
-            Form::Leaf(leaf) => leaf.physical == Physical::Bytes && right(&leaf.meaning),
+            Form::Leaf(leaf) => {
+                leaf.physical == Physical::Bytes && leaf.most_repeated == 0 && right(&leaf.meaning)
+            }
             _ => false,
         };
         let outline = |field: &&Field| is(field, |meaning| matches!(meaning, Meaning::Outline(..)));
@@ -61,11 +63,15 @@ impl<'a> Outlines<'a> {
             warnings: Vec::new(),
         };
         let about = &geo["columns"][&field.name];
-        let (mut crs, mut edges) = (None, Edges::Planar);
+        let (mut crs, mut edges, mut has_native_crs) = (None, Edges::Planar, false);
         if let Form::Leaf(leaf) = &field.form
             && let Meaning::Outline(named, own_edges) = &leaf.meaning
         {
-            let named = named.as_deref().unwrap_or(LONGITUDE_LATITUDE);
+            has_native_crs = true;
+            let named = named
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(LONGITUDE_LATITUDE);
             // This number means that nobody knows it.
             crs = (named != "srid:0").then_some(named);
             edges = *own_edges;
@@ -79,6 +85,7 @@ impl<'a> Outlines<'a> {
                 edges = Edges::Spherical;
             }
             crs = match about.get("crs") {
+                None if has_native_crs => crs,
                 None => Some(LONGITUDE_LATITUDE),
                 // Nobody knows it.
                 Some(Value::Null) => None,
@@ -95,6 +102,19 @@ impl<'a> Outlines<'a> {
             if !encoding.eq_ignore_ascii_case("wkb") {
                 found.lists = Some(Lists::of(field, encoding)?);
             }
+        }
+        if found.lists.is_none() {
+            let is_wkb = matches!(
+                &field.form,
+                Form::Leaf(leaf) if leaf.physical == Physical::Bytes && leaf.most_repeated == 0
+            );
+            ensure!(
+                is_wkb,
+                refusal(format!(
+                    "the column {} does not contain WKB outlines",
+                    field.name
+                ))
+            );
         }
         if let Some(crs) = crs {
             found.crs = named_crs(crs, footer);
@@ -144,6 +164,7 @@ impl Lists {
         let encoding = encoding.to_ascii_lowercase();
         let encoding = encoding.strip_prefix("geoarrow.").unwrap_or(&encoding);
         let other = || unsupported(format!("its outlines are stored as {encoding}"));
+        ensure!(field.repeated.is_none(), other());
         let (kind, depth) = match encoding {
             "point" => (1, 0),
             "linestring" => (2, 1),
@@ -168,7 +189,9 @@ impl Lists {
         let member = |name: &str| {
             let member = members.iter().find(|field| field.name == name)?;
             match &member.form {
-                Form::Leaf(leaf) if leaf.is_double() => Some(leaf),
+                Form::Leaf(leaf) if leaf.is_double() && leaf.most_repeated == depth as u8 => {
+                    Some(leaf)
+                }
                 _ => None,
             }
         };
@@ -203,10 +226,13 @@ impl Lists {
         begin(self.kind, columns, out);
         // Where it says how many items each list has, and how many there are so far.
         let depth = self.items.len();
-        let mut lists = [(0, 0_u32); 3];
-        let open = |list: usize, lists: &mut [(usize, u32); 3], out: &mut Vec<u8>| {
+        let mut lists: [Option<(usize, u32)>; 3] = [None; 3];
+        let open = |list: usize, lists: &mut [Option<(usize, u32)>; 3], out: &mut Vec<u8>| {
+            if list < lists.len() {
+                lists[list..].fill(None);
+            }
             if list < depth {
-                lists[list] = (out.len(), 0);
+                lists[list] = Some((out.len(), 0));
                 out.extend([0; 4]);
             }
         };
@@ -219,7 +245,9 @@ impl Lists {
                 if defined < *level {
                     break;
                 }
-                let (at, count) = &mut lists[list];
+                let (at, count) = lists[list]
+                    .as_mut()
+                    .context("the file is damaged: an outline has broken lists")?;
                 *count += 1;
                 out[*at..*at + 4].copy_from_slice(&count.to_le_bytes());
                 if list == 0 && self.kind > 3 {
@@ -239,12 +267,19 @@ impl Lists {
             } else {
                 skip(columns)?;
             }
-            match columns[0].repeated() {
+            let level = columns[0].repeated();
+            ensure!(
+                columns[1..]
+                    .iter_mut()
+                    .all(|column| column.repeated() == level),
+                "the file is damaged: lists that belong together have different lengths"
+            );
+            match level {
                 0 => return Ok(()),
                 level => new = usize::from(level) - 1,
             }
             ensure!(
-                new < depth,
+                new < depth && lists[new].is_some(),
                 "the file is damaged: an outline has too many lists"
             );
         }

@@ -116,7 +116,7 @@ const UNITS: [(&str, f64); 21] = [
 ];
 
 /// What makes no difference for places.
-const IGNORED: [&str; 14] = [
+const IGNORED: [&str; 13] = [
     "no_defs",
     "wktext",
     "type",
@@ -130,7 +130,6 @@ const IGNORED: [&str; 14] = [
     "approx",
     "algo",
     "tilt",
-    "towgs84",
 ];
 
 /// The parameters of a string by their names. The first one with a name counts.
@@ -254,7 +253,15 @@ pub(super) fn read(text: &str) -> Result<Definition> {
                 !is_moved,
                 "longitudes from another middle are not supported"
             );
-            for name in ["units", "to_meter", "axis"] {
+            if let Some(axes) = words.take("axis") {
+                ensure!(
+                    !axes
+                        .bytes()
+                        .any(|b| matches!(b.to_ascii_lowercase(), b'w' | b's')),
+                    "its axes point to the west or south (+axis={axes})"
+                );
+            }
+            for name in ["units", "to_meter"] {
                 words.take(name);
             }
             None
@@ -341,7 +348,8 @@ fn base(words: &mut Words, kind: &str) -> Result<Base> {
         let is_known = datum.is_some() || ellipsoid.is_some();
         let a = a.unwrap_or(base.axes.0);
         let b = match (rf, f, es, b) {
-            (Some(rf), ..) if rf != 0. => a - a / rf,
+            (Some(rf), ..) if rf == 0. => a,
+            (Some(rf), ..) => a - a / rf,
             (_, Some(f), ..) => a - a * f,
             (_, _, Some(es), _) => a * (1. - es).sqrt(),
             (_, _, _, Some(b)) => b,
@@ -357,16 +365,18 @@ fn base(words: &mut Words, kind: &str) -> Result<Base> {
         let text = known(&MERIDIANS, meridian).unwrap_or(meridian);
         base.meridian = degrees(text).with_context(|| format!("unknown +pm={meridian}"))?;
     }
-    let way = words.0.iter().find(|(name, _)| *name == "towgs84");
-    if let Some((_, numbers)) = way {
+    if let Some(numbers) = words.take("towgs84") {
         let numbers = numbers
             .split(',')
             .map(|number| number.trim().parse::<f64>());
         let numbers = numbers.collect::<Result<Vec<_>, _>>();
-        let shift = numbers.ok().and_then(|numbers| datum::numbers(&numbers));
-        base.shift = Some(shift.context("+towgs84= has other numbers")?);
-        if base.number.is_some_and(|number| number != WGS_84) {
-            // Whoever adds this wants to have it.
+        let shift = numbers
+            .ok()
+            .and_then(|numbers| datum::numbers(&numbers))
+            .context("+towgs84= has other numbers")?;
+        base.shift = Some(shift);
+        if base.number.is_some() && (base.number != Some(WGS_84) || shift != [0.; 7]) {
+            // Whoever adds a shift wants to have it.
             base.number = None;
         }
     }
@@ -387,6 +397,10 @@ fn conversion(kind: &str, words: &mut Words) -> Result<Conversion> {
         }
         None => words.number("to_meter")?.unwrap_or(1.),
     };
+    ensure!(
+        unit > 0. && unit.is_finite(),
+        "the unit +to_meter={unit} is impossible"
+    );
     let axes = match words.take("axis") {
         Some(axes) => {
             let name = |letter| match letter {

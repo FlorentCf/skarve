@@ -66,14 +66,20 @@ impl Definition {
     /// understood, then what the tables say about the number.
     pub fn crs(&self) -> Result<Crs> {
         let listed = self.number.and_then(Crs::of_number);
+        if self.base.axes == (0., 0.) && self.conversion.is_none() {
+            if let Some(listed) = listed {
+                return Ok(listed);
+            }
+        }
         let has_axes = self
             .conversion
             .as_ref()
             .is_some_and(|conversion| conversion.axes.is_some());
         match (self.described(), listed) {
             (Ok(crs), Some(listed)) if !crs.is_like(&listed, has_axes) => Ok(crs),
-            (_, Some(listed)) => Ok(listed),
-            (described, None) => described,
+            (Ok(_), Some(listed)) => Ok(listed),
+            (Err(fault), Some(listed)) if is_unknown_projection(&fault) => Ok(listed),
+            (described, _) => described,
         }
     }
 
@@ -96,17 +102,35 @@ impl Definition {
     }
 }
 
+/// Whether a failure is solely an unknown projection method (which may still be known by EPSG/Esri
+/// code in the tables) rather than an explicit invalid parameter or axis conflict.
+fn is_unknown_projection(fault: &anyhow::Error) -> bool {
+    let text = fault.to_string();
+    text.starts_with("the projection ") && text.ends_with(" is not known")
+}
+
 impl Definition {
-    /// Add the way to another CRS. It only counts if the tables do not know the CRS.
+    /// Add the way to another CRS. Explicit non-zero 7-parameter shifts to WGS 84 are honored.
     pub fn bind(&mut self, target: Definition, shift: Option<Numbers>) -> Result<()> {
+        let is_right = target.base.datum().known == Some(WGS_84);
         if self.base.datum().known.is_none() {
-            let is_right = target.base.datum().known == Some(WGS_84);
             ensure!(
                 is_right && shift.is_some(),
                 "its way to {} is not known",
                 target.name
             );
             self.base.shift = shift;
+        } else if let Some(custom) = shift
+            && custom != [0.; 7]
+        {
+            ensure!(is_right, "its way to {} is not known", target.name);
+            self.base.shift = Some(custom);
+            self.base.number = None;
+            self.base.datum_number = None;
+            self.base.datum.clear();
+            self.base.name.clear();
+        } else {
+            ensure!(is_right, "its way to {} is not known", target.name);
         }
         Ok(())
     }
@@ -115,6 +139,15 @@ impl Definition {
 impl Base {
     /// One of the tables, if its numbers or names say so and it has the same shape of the Earth.
     fn datum(&self) -> Datum {
+        if self.shift.is_some_and(|shift| shift != [0.; 7]) {
+            return Datum {
+                axes: self.axes,
+                known: None,
+                other: None,
+                shift: self.shift,
+                name: self.datum.clone(),
+            };
+        }
         let is_right = |system: &Geographic| {
             let (a, b) = system.axes;
             (a - self.axes.0).abs() < 1. && (b - self.axes.1).abs() < 1.
@@ -165,8 +198,10 @@ pub(super) fn shift(method: &str, parameters: &[Parameter]) -> Option<Numbers> {
     };
     let [rx, ry, rz] = ["xaxisrotation", "yaxisrotation", "zaxisrotation"].map(seconds);
     let scale = of("scaledifference").map_or(0., |given| match given.unit {
-        // Either as a factor, or as what is missing to it.
-        _ if (given.value - 1.).abs() < 0.1 => (given.value - 1.) * 1e6,
+        // Either as a dimensionless factor near 1 (`unity`), or in parts per million.
+        Some(unit) if (unit - 1.).abs() < 1e-9 && (given.value - 1.).abs() < 0.1 => {
+            (given.value - 1.) * 1e6
+        }
         Some(unit) => given.value * unit * 1e6,
         None => given.value,
     });

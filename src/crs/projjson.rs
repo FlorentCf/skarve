@@ -9,7 +9,23 @@ use serde_json::Value;
 
 pub(super) fn read(text: &str) -> Result<Definition> {
     let value = serde_json::from_str(text)?;
-    crs(&value).or_else(|fault| id(&value).and_then(Definition::numbered).ok_or(fault))
+    crs(&value).or_else(|fault| {
+        if is_semantic_fault(&fault) {
+            return Err(fault);
+        }
+        id(&value).and_then(Definition::numbered).ok_or(fault)
+    })
+}
+
+fn is_semantic_fault(fault: &anyhow::Error) -> bool {
+    let text = fault.to_string();
+    text.contains("its axes point to")
+        || text.contains("its coordinates are")
+        || text.contains("its axes have different units")
+        || text.contains("its way to")
+        || text.contains("is not a number")
+        || text.contains("impossible")
+        || text.contains("above the ground")
 }
 
 /// Definitions may contain others, but not many.
@@ -149,7 +165,10 @@ fn base(value: &Value) -> Result<Base> {
         },
         _ => bail!("its ellipsoid is missing"),
     };
-    let meridian = match &datum["prime_meridian"]["longitude"] {
+    let pm = datum
+        .get("prime_meridian")
+        .or_else(|| value.get("prime_meridian"));
+    let meridian = match pm.map_or(&Value::Null, |pm| &pm["longitude"]) {
         Value::Null => 0.,
         // Without a unit, this is in degrees.
         Value::Number(degrees) => degrees.as_f64().context("a number is missing")?,

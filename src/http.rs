@@ -581,10 +581,24 @@ impl Server {
                     sent.accept();
                     return Ok(Some(None));
                 }
-                let Ok(version) = self.check_part(&answer, part) else {
-                    // Some servers send the whole file instead, or say that this is not possible.
-                    sent.accept();
-                    return Ok(None);
+                let version = match self.check_part(&answer, part) {
+                    Ok(version) => version,
+                    Err(error)
+                        if matches!(
+                            answer.status(),
+                            StatusCode::OK | StatusCode::RANGE_NOT_SATISFIABLE
+                        ) || (answer.status() == StatusCode::BAD_REQUEST
+                            && buckets::why(&answer).is_empty())
+                            || (answer.status() == StatusCode::PARTIAL_CONTENT
+                                && error
+                                    .to_string()
+                                    .contains("remote Content-Range does not match")) =>
+                    {
+                        // Some servers send the whole file, the beginning, or say that this is not possible.
+                        sent.accept();
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(error.into()),
                 };
                 let length = version.length.min(bytes as u64) as usize;
                 let body = self.receive_all(answer, length, sent)?;
@@ -655,6 +669,9 @@ impl Server {
                     return Ok(Whole::Missing);
                 }
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                    return Ok(Whole::Hidden(refusal(&answer)));
+                }
+                StatusCode::CONFLICT if !buckets::why(&answer).is_empty() => {
                     return Ok(Whole::Hidden(refusal(&answer)));
                 }
                 _ => return Err(refusal(&answer).into()),

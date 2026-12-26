@@ -247,7 +247,7 @@ impl<'a> Attributes<'a> {
         // Nothing else has the ellipsoid of WGS 84.
         let usual = inverse_flattening(WGS_84_AXES);
         let is_usual = a == WGS_84_AXES.0 && (flattening - usual).abs() < 1e-6;
-        let is_wgs_84 = is_usual && names[..2] == [None, None];
+        let is_wgs_84 = is_usual && names[..2] == [None, None] && self.0.get("towgs84").is_none();
         let other = if is_wgs_84 { "WGS 84" } else { "unknown" };
         let [name, datum, ellipsoid] = names.map(|name| quoted(name.unwrap_or(other)));
         let meridian = self.number(&["longitude_of_prime_meridian"])?.unwrap_or(0.);
@@ -271,9 +271,11 @@ impl<'a> Attributes<'a> {
             Ok(length.map(|length| if length < 1e4 { length * 1e3 } else { length }))
         };
         if let Some(a) = metres(&["semi_major_axis", "earth_radius"])? {
-            let flattening = self
-                .number(&["inverse_flattening"])?
-                .filter(|number| *number > 0.);
+            let flattening = self.number(&["inverse_flattening"])?;
+            if let Some(f) = flattening {
+                ensure!(f >= 0., "its inverse_flattening is negative");
+            }
+            let flattening = flattening.filter(|number| *number > 0.);
             let b = metres(&["semi_minor_axis"])?.unwrap_or(a);
             return Ok((a, flattening.unwrap_or_else(|| inverse_flattening((a, b)))));
         }
@@ -411,7 +413,11 @@ impl<'a> Attributes<'a> {
                 let axis = |name| self.text(name).map(str::to_ascii_lowercase);
                 let sweep = match (axis("sweep_angle_axis"), axis("fixed_angle_axis")) {
                     (Some(axis), _) => axis,
-                    (None, Some(axis)) => if axis == "x" { "y" } else { "x" }.to_owned(),
+                    (None, Some(axis)) => match axis.as_str() {
+                        "x" => "y".to_owned(),
+                        "y" => "x".to_owned(),
+                        _ => bail!("its fixed_angle_axis is {axis}"),
+                    },
                     (None, None) => bail!("its sweep_angle_axis is missing"),
                 };
                 let method = match sweep.as_str() {

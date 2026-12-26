@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -342,6 +343,16 @@ def main() -> None:
         if not parts or not sys.platform.startswith("linux"):
             parser.error("--target names a Linux to build for on Linux")
         machine, musl = parts[1], parts[2] == "musl"
+    elif sys.platform.startswith("linux"):
+        rustc = shutil.which("rustc")
+        if rustc:
+            host_info = run_capture([rustc, "-vV"])
+            musl = any(
+                line.startswith("host:") and line.strip().endswith("-musl")
+                for line in host_info.splitlines()
+            )
+        else:
+            musl = platform.libc_ver()[0] != "glibc"
 
     if not args.skip_node:
         npm_packages.find_npm()
@@ -351,13 +362,29 @@ def main() -> None:
 
     cargo_toml = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     version = cargo_toml["package"]["version"]
+    pep_version = re.sub(
+        r"-(alpha|beta|rc)\.(\d+)$",
+        lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2],
+        version,
+    )
     py_toml = tomllib.loads((ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8"))
-    if py_toml["project"]["version"] != version:
+    if py_toml["project"]["version"] != pep_version:
         raise SystemExit(
-            f"Version mismatch: Cargo.toml={version} vs pyproject.toml={py_toml['project']['version']}"
+            f"Version mismatch: Cargo.toml={version} (PEP 440 {pep_version}) vs pyproject.toml={py_toml['project']['version']}"
+        )
+    init_text = (ROOT / "bindings/python/skarve/__init__.py").read_text(encoding="utf-8")
+    init_match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
+    if not init_match or init_match.group(1) != pep_version:
+        raise SystemExit(
+            f"Version mismatch: Cargo.toml={version} vs skarve/__init__.py={init_match.group(1) if init_match else None}"
+        )
+    if npm_packages.description()["version"] != version:
+        raise SystemExit(
+            f"Version mismatch: Cargo.toml={version} vs bindings/node/package.json={npm_packages.description()['version']}"
         )
 
-    cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    cargo_name = "cargo.exe" if sys.platform == "win32" else "cargo"
+    cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / cargo_name)
     lib_name, bin_name = native_names()
 
     with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-", ignore_cleanup_errors=True) as tmp_str:
@@ -366,14 +393,19 @@ def main() -> None:
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(cargo_target)
         env.setdefault("CARGO_BUILD_JOBS", "2")
-        flags = [env.get("RUSTFLAGS", ""), f"--remap-path-prefix={ROOT}=skarve"]
+        if "CARGO_ENCODED_RUSTFLAGS" in env:
+            flags = [flag for flag in env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f") if flag]
+        else:
+            flags = shlex.split(env.get("RUSTFLAGS", ""))
+        flags.append(f"--remap-path-prefix={ROOT}=skarve")
         if sys.platform == "win32":
             # Windows itself does not have the runtime library of Visual C++.
             flags.append("-Ctarget-feature=+crt-static")
         elif musl:
             # Without this, Rust makes no shared libraries for musl.
             flags.append("-Ctarget-feature=-crt-static")
-        env["RUSTFLAGS"] = " ".join(flags).strip()
+        env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+        env.pop("RUSTFLAGS", None)
 
         build = ["build"] if args.target is None else ["zigbuild", "--target", args.target]
         subprocess.run(

@@ -84,13 +84,27 @@ def main() -> None:
     if status and not args.allow_dirty:
         raise SystemExit("Commit all source changes before preparing a registry candidate")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    import re
+    pep_version = re.sub(
+        r"-(alpha|beta|rc)\.(\d+)$",
+        lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2],
+        version,
+    )
+    py_version = tomllib.loads((ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    if py_version != pep_version:
+        raise SystemExit(f"Rust and Python versions differ: {version} vs {py_version}")
+    init_text = (ROOT / "bindings/python/skarve/__init__.py").read_text(encoding="utf-8")
+    init_match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
+    if not init_match or init_match.group(1) != pep_version:
+        raise SystemExit("Rust and Python __version__ differ")
     if npm_packages.description()["version"] != version:
         raise SystemExit("Rust and Node versions differ")
     with tempfile.TemporaryDirectory(prefix="skarve-registry-source-") as temporary:
         work = Path(temporary)
         target = work / "target"
-        cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+        cargo_name = "cargo.exe" if sys.platform == "win32" else "cargo"
+        cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / cargo_name)
         run([cargo, "package", "--locked", "--allow-dirty", "--no-verify", "--target-dir", str(target)], cwd=ROOT)
         crate = target / "package" / f"skarve-{version}.crate"
         if not crate.is_file():
@@ -103,7 +117,11 @@ def main() -> None:
         python.mkdir()
         for name in ("pyproject.toml", "setup.py", "README.md"):
             copy(ROOT / "bindings/python" / name, python / name)
-        shutil.copytree(ROOT / "bindings/python/skarve", python / "skarve", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(
+            ROOT / "bindings/python/skarve",
+            python / "skarve",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "_native"),
+        )
         for name in ("LICENSE", "NOTICE"):
             copy(ROOT / name, python / name)
         shutil.copytree(source, python / "native_source" / source.name)

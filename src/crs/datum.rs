@@ -114,7 +114,7 @@ impl Shift {
         let turn = [0, 1, 2].map(|i| [0, 1, 2].map(|k| self.turn[k][i] / square));
         Self {
             place: self.place,
-            before: self.after,
+            before: self.after.map(|offset| -offset),
             after: self.before.map(|offset| -offset),
             first: self.last,
             last: self.first,

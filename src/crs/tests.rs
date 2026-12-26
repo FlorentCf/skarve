@@ -550,3 +550,179 @@ fn others_are_asked_if_grids_may_tell_more() {
         assert!(!may_be_better(to, from), "{to} {from}");
     }
 }
+
+#[test]
+fn edge_cases_and_audited_crs_fixes() {
+    let wgs84 = read("EPSG:4326");
+
+    // 1. CRITICAL: Helmert Scale difference in (0.9, 1.1) ppm must not be treated as a factor near 1.
+    let ed50_wkt = r#"BOUNDCRS[
+        SOURCECRS[GEOGCRS["ED50 Turkey",DATUM["Unknown",ELLIPSOID["International 1924",6378388,297]],CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]]],
+        TARGETCRS[GEOGCRS["WGS 84",DATUM["WGS 84",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],AXIS["lat",north],AXIS["lon",east],ANGLEUNIT["degree",0.0174532925199433]]],
+        ABRIDGEDTRANSFORMATION["ED50 to WGS84",METHOD["Position Vector transformation (geog2D domain)"],
+            PARAMETER["X-axis translation",-84.1,LENGTHUNIT["metre",1]],
+            PARAMETER["Y-axis translation",-101.8,LENGTHUNIT["metre",1]],
+            PARAMETER["Z-axis translation",-129.7,LENGTHUNIT["metre",1]],
+            PARAMETER["X-axis rotation",0,ANGLEUNIT["arc-second",4.84813681109536e-06]],
+            PARAMETER["Y-axis rotation",0,ANGLEUNIT["arc-second",4.84813681109536e-06]],
+            PARAMETER["Z-axis rotation",0.468,ANGLEUNIT["arc-second",4.84813681109536e-06]],
+            PARAMETER["Scale difference",1.05,SCALEUNIT["parts per million",1e-06]]]]"#;
+    let ed50_proj = "+proj=longlat +ellps=intl +towgs84=-84.1,-101.8,-129.7,0,0,0.468,1.05";
+    let p_wkt = moved(&read(ed50_wkt), &wgs84, 32., 39.);
+    let p_proj = moved(&read(ed50_proj), &wgs84, 32., 39.);
+    assert!(
+        distance(&wgs84, p_wkt, p_proj) < 1e-6,
+        "{p_wkt:?} {p_proj:?}"
+    );
+
+    // 2. Non-finite inputs must never invert to valid Earth coordinates.
+    for crs in [
+        "ESRI:54030", // robin
+        "EPSG:3395",  // merc
+        "EPSG:3857",  // webmerc
+        "EPSG:2056",  // somerc
+        "+proj=poly +ellps=WGS84",
+        "ESRI:54029", // vandg
+    ] {
+        let way = Transformation::new(&read(crs), &wgs84).unwrap();
+        for bad in [
+            Coord { x: 0., y: f64::NAN },
+            Coord { x: f64::NAN, y: 0. },
+            Coord {
+                x: 0.,
+                y: f64::INFINITY,
+            },
+            Coord {
+                x: 0.,
+                y: f64::NEG_INFINITY,
+            },
+        ] {
+            assert!(way.apply(bad).is_none(), "{crs} accepted {bad:?}");
+        }
+    }
+
+    // 3. Hotine omerc with alpha=±90° at lat_0=40° must succeed and round-trip.
+    for omerc in [
+        "+proj=omerc +lat_0=40 +lonc=10 +alpha=90 +gamma=0 +k=0.9996 +ellps=WGS84",
+        "+proj=omerc +lat_0=40 +lonc=10 +alpha=-90 +gamma=-90 +k=0.9996 +ellps=WGS84",
+        "+proj=omerc +lat_0=40 +lonc=10 +alpha=90 +gamma=90 +no_uoff +k=0.9996 +ellps=WGS84",
+    ] {
+        let crs = read(omerc);
+        let fwd = moved(&wgs84, &crs, 11., 41.);
+        let back = moved(&crs, &wgs84, fwd.x, fwd.y);
+        assert!(
+            distance(&wgs84, back, Coord { x: 11., y: 41. }) < 1e-6,
+            "{omerc}"
+        );
+    }
+
+    // 4. Impossible omerc two-point geometry must fail closed.
+    assert!(
+        Crs::read(
+            "+proj=omerc +lat_0=40 +lat_1=-10 +lon_1=0 +lat_2=20 +lon_2=60 +k=0.9996 +ellps=WGS84"
+        )
+        .and_then(|crs| Transformation::new(&wgs84, &crs))
+        .is_err()
+    );
+
+    // 5. +init=epsg:CODE with trailing parameters must fail closed.
+    for bad in [
+        "+init=epsg:32631 +units=km",
+        "+init=epsg:4326 +towgs84=500,500,500",
+        "+init=epsg:32631 +x_0=100000",
+    ] {
+        assert!(Crs::read(bad).is_err(), "{bad} should fail");
+    }
+
+    // 6. LCC with lat_2 = ±90° must fail closed.
+    for bad in [
+        "+proj=lcc +lat_1=45 +lat_2=90 +lat_0=45 +lon_0=0 +ellps=WGS84",
+        "+proj=lcc +lat_1=45 +lat_2=-90 +lat_0=45 +lon_0=0 +ellps=WGS84",
+    ] {
+        assert!(
+            Crs::read(bad)
+                .and_then(|crs| Transformation::new(&wgs84, &crs))
+                .is_err(),
+            "{bad}"
+        );
+    }
+
+    // 7. Turned::inverse must reject |y| > 90°.
+    let rotated =
+        read("+proj=ob_tran +o_proj=longlat +o_lat_p=39.25 +lon_0=18 +to_meter=0.0174532925199433");
+    let inv_rot = Transformation::new(&rotated, &wgs84).unwrap();
+    assert!(inv_rot.apply(Coord { x: 0., y: 100. }).is_none());
+
+    // 8. Ellipsoidal Gnomonic inverse must work at the North Pole.
+    let gnom = read("+proj=gnom +lat_0=80 +lon_0=0 +ellps=WGS84");
+    let pole = moved(&wgs84, &gnom, 0., 90.);
+    let back = moved(&gnom, &wgs84, pole.x, pole.y);
+    assert!(
+        distance(&wgs84, back, Coord { x: 0., y: 90. }) < 1e-4,
+        "{back:?}"
+    );
+
+    // 9. Bonne inverse must reject out-of-domain points on the polar radius circle.
+    let bonne = read("+proj=bonne +lat_1=45 +R=6371000");
+    let inv_bonne = Transformation::new(&bonne, &read("+proj=longlat +R=6371000")).unwrap();
+    assert!(
+        inv_bonne
+            .apply(Coord {
+                x: 1_367_228.3,
+                y: 6_371_000.0
+            })
+            .is_none()
+    );
+
+    // 10. Antipodal TwoPoints, non-positive k, bad axis/to_meter, west GEOGCRS with ID must fail closed.
+    for bad in [
+        "+proj=tpeqd +lat_1=30 +lon_1=0 +lat_2=-30 +lon_2=180 +R=6371000",
+        "+proj=tmerc +k=0 +ellps=WGS84",
+        "+proj=tmerc +k=-1 +ellps=WGS84",
+        "+proj=longlat +axis=wsu",
+        "+proj=tmerc +to_meter=0 +ellps=WGS84",
+        r#"GEOGCRS["West",DATUM["WGS 84",ELLIPSOID["WGS 84",6378137,298.257223563]],CS[ellipsoidal,2],AXIS["lon",west],AXIS["lat",north],ID["EPSG",4326]]"#,
+    ] {
+        assert!(
+            Crs::read(bad)
+                .and_then(|crs| Transformation::new(&wgs84, &crs))
+                .is_err(),
+            "{bad}"
+        );
+    }
+
+    // 11. Polar stereographic with lat_0=90, lat_ts=0 must work.
+    let pstere = read("+proj=stere +lat_0=90 +lat_ts=0 +ellps=WGS84");
+    let p = moved(&wgs84, &pstere, 10., 70.);
+    let b = moved(&pstere, &wgs84, p.x, p.y);
+    assert!(distance(&wgs84, b, Coord { x: 10., y: 70. }) < 1e-5);
+
+    // 12. +ellps=WGS84 +rf=0 produces a sphere; +datum=WGS84 +towgs84=100,200,300 shifts.
+    let sph = read("+proj=longlat +ellps=WGS84 +rf=0");
+    assert_eq!(sph.axes(), (WGS_84_AXES.0, WGS_84_AXES.0));
+    let shifted = read("+proj=longlat +datum=WGS84 +towgs84=100,200,300");
+    let moved_pt = moved(&shifted, &wgs84, 10., 50.);
+    assert!(distance(&wgs84, moved_pt, Coord { x: 10., y: 50. }) > 100.);
+
+    // 13. PROJJSON datum_ensemble with sibling prime_meridian must preserve Paris meridian.
+    let ensemble_paris = json!({
+        "type": "GeographicCRS",
+        "name": "Paris Ensemble",
+        "datum_ensemble": {
+            "name": "Custom Ensemble",
+            "ellipsoid": {"name": "WGS 84", "semi_major_axis": 6378137, "inverse_flattening": 298.257223563}
+        },
+        "prime_meridian": {"name": "Paris", "longitude": 2.33722917},
+        "coordinate_system": {"subtype": "ellipsoidal", "axis": [{"unit": "degree"}, {"unit": "degree"}]}
+    })
+    .to_string();
+    assert!((read(&ensemble_paris).meridian - 2.33722917).abs() < 1e-9);
+
+    // 14. CF grid_mapping with WGS84 ellipsoid + towgs84 must honor towgs84.
+    let gm = json!({"grid_mapping_name": "latitude_longitude", "towgs84": [500, 100, 200]});
+    let gm_wkt = grid_mapping::describe(gm.as_object().unwrap(), None)
+        .unwrap()
+        .unwrap();
+    let gm_pt = moved(&read(&gm_wkt), &wgs84, 10., 50.);
+    assert!(distance(&wgs84, gm_pt, Coord { x: 10., y: 50. }) > 100.);
+}

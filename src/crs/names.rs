@@ -16,6 +16,9 @@ pub(crate) fn authority_and_code(name: &str) -> Option<(&str, &str)> {
     {
         return Some(("OGC", name));
     }
+    if name.bytes().any(|byte| byte.is_ascii_whitespace()) {
+        return None;
+    }
     let (authority, code) =
         if let Some(rest) = after(name, &["urn:ogc:def:crs", "urn:x-ogc:def:crs"]) {
             // `:EPSG:9.8:4326`, or for a CRS with heights `,crs:EPSG::27700,crs:EPSG::5701`.
@@ -43,8 +46,16 @@ pub(crate) fn authority_and_code(name: &str) -> Option<(&str, &str)> {
             let (authority, code) = named?;
             (authority, code.strip_prefix(':').unwrap_or(code))
         };
-    // With one for heights after a plus sign.
-    let code = code.split('+').next()?;
+    // With a numeric vertical CRS code for heights after a plus sign.
+    let code = match code.split_once('+') {
+        Some((horizontal, vertical))
+            if !vertical.is_empty() && vertical.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            horizontal
+        }
+        Some(_) => return None,
+        None => code,
+    };
     let (authority, code) = (authority.trim(), code.trim());
     let known = ["EPSG", "ESRI", "OGC", "CRS"];
     let is_known = known

@@ -99,3 +99,36 @@ test('without any library, the message says what to do', () => inFolder(folder =
   assert.equal(status, 1);
   assert.match(stderr, new RegExp(`no library for ${system} here.*@skarve/engine-${system}.*npm rebuild @skarve/engine`));
 }));
+
+test('wrong-libc package is never loaded on Linux', onLinux, () => inFolder(folder => {
+  const isGlibc = Boolean(process.report?.getReport?.()?.header?.glibcVersionRuntime);
+  const wrong = isGlibc ? `engine-${system}-musl` : `engine-${system}`;
+  const { engine, env } = install(folder, [wrong]);
+  const { status, stderr } = run(join(engine, 'cli.mjs'), ['--version'], { env });
+  assert.equal(status, 1);
+  assert.match(stderr, /no library for /);
+}));
+
+test('SKARVE_GDAL rebuilds even if a native library already exists', () => inFolder(folder => {
+  const { engine, env } = install(folder, []);
+  mkdirSync(join(engine, 'native', system), { recursive: true });
+  writeFileSync(join(engine, 'native', system, LIBRARY), '');
+  const script = join(engine, 'install.mjs');
+  assert.deepEqual(run(script, [], { env }), { status: 0, stdout: '', stderr: '' });
+  assert.match(run(script, [], { env: { ...env, SKARVE_GDAL: '1' } }).stderr, /missing Rust crate/);
+}));
+
+test('large output over merged 2>&1 pipe does not fail with EAGAIN', { skip: process.platform === 'win32' }, () => {
+  const lines = 1500;
+  const input = '{"op": "stats"}\n'.repeat(lines);
+  const result = spawnSync('sh', ['-c', '"$1" "$2" session 2>&1', '_', process.execPath, command], {
+    input,
+    encoding: 'utf8',
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout.slice(-200));
+  const out = result.stdout.trim().split('\n');
+  assert.equal(out.length, lines);
+  assert.equal(JSON.parse(out[0]).ok, true);
+  assert.equal(JSON.parse(out[lines - 1]).ok, true);
+});

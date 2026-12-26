@@ -148,16 +148,30 @@ impl Part {
 
     /// Count what has become more, as soon as it is worth it. This has to happen after each zone.
     fn count(&mut self, growth: &Growth) -> Result<()> {
-        let pieces = self.columns.iter().chain([&self.outlines]);
-        let bytes = |piece: &Piece| piece.bytes.len() + size_of_val(&piece.ends[..]);
-        let bytes = pieces.map(|piece| size_of::<Piece>() + bytes(piece));
-        let bytes = bytes.sum::<usize>() as u64;
+        let bytes = self.tracked_bytes();
         // All threads change the same number, for which they would have to wait very often.
-        if bytes - self.counted >= 1 << 16 {
+        if bytes.saturating_sub(self.counted) >= 1 << 16 {
             growth.add(bytes - self.counted)?;
             self.counted = bytes;
         }
         Ok(())
+    }
+
+    /// Count any remaining tracked bytes when a part is complete.
+    fn flush(&mut self, growth: &Growth) -> Result<()> {
+        let bytes = self.tracked_bytes();
+        if bytes > self.counted {
+            growth.add(bytes - self.counted)?;
+            self.counted = bytes;
+        }
+        Ok(())
+    }
+
+    fn tracked_bytes(&self) -> u64 {
+        let pieces = self.columns.iter().chain([&self.outlines]);
+        let bytes = |piece: &Piece| piece.bytes.len() + size_of_val(&piece.ends[..]);
+        let bytes = pieces.map(|piece| size_of::<Piece>() + bytes(piece));
+        bytes.sum::<usize>() as u64
     }
 }
 
@@ -270,6 +284,35 @@ impl JsonColumn {
     /// The values of all zones.
     pub fn iter(&self) -> impl Iterator<Item = Option<&str>> {
         self.0.pieces.iter().flat_map(Piece::iter).map(as_text)
+    }
+
+    /// Estimated byte size when serialized as a JSON array of values.
+    pub(super) fn byte_hint(&self) -> usize {
+        self.0
+            .pieces
+            .iter()
+            .map(|p| p.bytes.len() + p.ends.len() * 5)
+            .sum()
+    }
+
+    /// Append all values directly as comma-separated JSON literals (`null` for missing).
+    pub(super) fn write_json_array(&self, out: &mut Vec<u8>) {
+        let mut first = true;
+        for piece in &self.0.pieces {
+            let mut start = 0;
+            for &end in &piece.ends {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                if end > start {
+                    out.extend_from_slice(&piece.bytes[start..end]);
+                } else {
+                    out.extend_from_slice(b"null");
+                }
+                start = end;
+            }
+        }
     }
 }
 
@@ -462,7 +505,7 @@ fn read_as(
         return read_input("geojson", Input::Bytes(bytes), wanted, threads, cancel);
     }
     let path = path_of(wanted.path);
-    let found = if path.starts_with("/vsi") {
+    let found = if !is_url(wanted.path) && path.starts_with("/vsi") {
         Err(unsupported("only GDAL can read paths that begin with /vsi"))
     } else {
         let place = match is_url(wanted.path) {

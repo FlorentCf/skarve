@@ -3783,21 +3783,27 @@ fn parse_shard_index_table(sharding: &ShardingPlan, encoded_idx: &[u8]) -> Resul
 /// The content of a file that may have the metadata of an array, and its version if it is remote.
 type Candidate = (Vec<u8>, Option<Result<Version>>);
 
+enum MetadataProbe {
+    Found(Candidate),
+    Missing,
+    Hidden(anyhow::Error),
+}
+
 fn read_metadata_candidate(
     backend: &ZarrBackend,
     rel_key: &str,
     cancel: &AtomicBool,
-) -> Result<Option<Candidate>> {
+) -> Result<MetadataProbe> {
     match backend {
-        ZarrBackend::Local(s) => Ok(s
-            .get_key(rel_key, MAX_METADATA_JSON_BYTES, cancel)?
-            .map(|b| (b, None))),
+        ZarrBackend::Local(s) => Ok(match s.get_key(rel_key, MAX_METADATA_JSON_BYTES, cancel)? {
+            Some(b) => MetadataProbe::Found((b, None)),
+            None => MetadataProbe::Missing,
+        }),
         ZarrBackend::Remote(r) => r.ask(rel_key, &[cancel], |url, task| {
             Ok(match r.server.whole(url, MAX_METADATA_JSON_BYTES, task)? {
-                Whole::File(bytes, version) => Some((bytes, Some(version))),
-                // Many servers do not say whether a file exists that they do not show. If it
-                // does, the next one says the same or nothing.
-                Whole::Missing | Whole::Hidden(_) => None,
+                Whole::File(bytes, version) => MetadataProbe::Found((bytes, Some(version))),
+                Whole::Missing => MetadataProbe::Missing,
+                Whole::Hidden(why) => MetadataProbe::Hidden(why),
             })
         }),
     }
@@ -3809,25 +3815,40 @@ fn read_metadata_candidates<const N: usize>(
     backend: &ZarrBackend,
     names: [&str; N],
     cancel: &AtomicBool,
-) -> Result<[Option<Candidate>; N]> {
+) -> Result<([Option<Candidate>; N], Option<anyhow::Error>)> {
     let ZarrBackend::Remote(store) = backend else {
         let mut found = [const { None }; N];
         for (found, name) in found.iter_mut().zip(names) {
-            *found = read_metadata_candidate(backend, name, cancel)?;
-            if found.is_some() {
+            if let MetadataProbe::Found(candidate) = read_metadata_candidate(backend, name, cancel)?
+            {
+                *found = Some(candidate);
                 break;
             }
         }
-        return Ok(found);
+        return Ok((found, None));
     };
     let all = at_once(&store.permits, N, cancel, |i, _| {
         read_metadata_candidate(backend, names[i], cancel).map(Mutex::new)
     })?;
     let mut all = all.into_iter();
-    Ok(names.map(|_| {
-        all.next()
-            .and_then(|found| found.into_inner().ok().flatten())
-    }))
+    let mut hidden: Option<anyhow::Error> = None;
+    let found = names.map(|_| {
+        match all
+            .next()
+            .and_then(|found| found.into_inner().ok())
+            .unwrap_or(MetadataProbe::Missing)
+        {
+            MetadataProbe::Found(candidate) => Some(candidate),
+            MetadataProbe::Missing => None,
+            MetadataProbe::Hidden(why) => {
+                if hidden.is_none() {
+                    hidden = Some(why);
+                }
+                None
+            }
+        }
+    });
+    Ok((found, hidden))
 }
 
 #[allow(clippy::type_complexity)]
@@ -3843,7 +3864,7 @@ fn discover_and_parse_zarr_metadata(
     String,
     Option<Result<Version>>,
 )> {
-    let [consolidated, v3] =
+    let ([consolidated, v3], hidden_first) =
         read_metadata_candidates(backend, [".zmetadata", "zarr.json"], cancel)?;
 
     // 1. Try Zarr v2 consolidated `.zmetadata` first (1 HTTP GET for entire hierarchy!).
@@ -4017,7 +4038,8 @@ fn discover_and_parse_zarr_metadata(
         return Ok((parsed, None, cons_v3, "zarr.json".to_owned(), version));
     }
 
-    let [array, group] = read_metadata_candidates(backend, [".zarray", ".zgroup"], cancel)?;
+    let ([array, group], hidden_second) =
+        read_metadata_candidates(backend, [".zarray", ".zgroup"], cancel)?;
 
     // 3. Try Zarr v2 `.zarray` directly at root.
     if let Some((bytes, version)) = array {
@@ -4082,6 +4104,10 @@ fn discover_and_parse_zarr_metadata(
         let parsed = parse_zarr_v2_array(prefix, &zarray_val, array_attrs, root_attrs)?;
         *out_pinned_bytes = bytes;
         return Ok((parsed, None, None, ".zgroup".to_owned(), version));
+    }
+
+    if let Some(why) = hidden_first.or(hidden_second) {
+        return Err(why);
     }
 
     bail!(

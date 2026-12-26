@@ -89,8 +89,19 @@ pub(super) fn read(mut text: &str) -> Result<Definition> {
         rest.is_empty() || rest.starts_with(','),
         "there is something after the last bracket"
     );
-    tree.crs()
-        .or_else(|fault| tree.id().and_then(Definition::numbered).ok_or(fault))
+    tree.crs().or_else(|fault| {
+        let text = fault.to_string();
+        let is_semantic = text.contains("its axes point to")
+            || text.contains("its coordinates are")
+            || text.contains("its axes have different units")
+            || text.contains("its way to")
+            || text.contains("impossible")
+            || text.contains("above the ground");
+        if is_semantic {
+            return Err(fault);
+        }
+        tree.id().and_then(Definition::numbered).ok_or(fault)
+    })
 }
 
 impl<'a> Node<'a> {
@@ -140,18 +151,30 @@ impl<'a> Node<'a> {
         number(id.text(0)?, id.text(1)?)
     }
 
-    /// The first of its units, or that of its first axis.
+    /// The first of its units, or that of its horizontal axes (which must agree).
     fn unit(&self) -> Result<Option<f64>> {
         const UNITS: &[&str] = &["UNIT", "LENGTHUNIT", "ANGLEUNIT", "SCALEUNIT"];
-        let unit = self
-            .find(UNITS)
-            .or_else(|| self.find(&["AXIS"])?.find(UNITS));
-        unit.map(|unit| {
+        let read_unit = |unit: &Node<'a>| -> Result<f64> {
             let size = unit.number(1)?;
             ensure!(size > 0., "the unit {} has an impossible size", unit.name());
             Ok(size)
-        })
-        .transpose()
+        };
+        if let Some(unit) = self.find(UNITS) {
+            return Ok(Some(read_unit(unit)?));
+        }
+        let mut axes = self.all(&["AXIS"]);
+        let Some(first) = axes.next().and_then(|axis| axis.find(UNITS)) else {
+            return Ok(None);
+        };
+        let first_size = read_unit(first)?;
+        if let Some(second) = axes.next().and_then(|axis| axis.find(UNITS)) {
+            let second_size = read_unit(second)?;
+            ensure!(
+                (first_size / second_size - 1.).abs() < 1e-9,
+                "its axes have different units"
+            );
+        }
+        Ok(Some(first_size))
     }
 
     fn crs(&self) -> Result<Definition> {

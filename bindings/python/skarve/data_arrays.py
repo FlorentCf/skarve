@@ -81,7 +81,9 @@ def file_of(data):
         if data.sizes[dim] != size or dim not in data.coords:
             return None
         places = np.asarray(data.coords[dim].values, dtype="f8")
-        if np.abs(places - start - step * (np.arange(size) + 0.5)).max() > 0.01 * abs(step):
+        if not np.all(np.isfinite(places)) or not (
+            np.abs(places - start - step * (np.arange(size) + 0.5)).max() <= 0.01 * abs(step)
+        ):
             return None
     crs = _crs_of(data)
     if isinstance(crs, dict) or (crs is None) != (dataset.crs is None):
@@ -108,11 +110,32 @@ def _nodata_of(data):
 
     # What was set through rioxarray belongs to this object, and not to arrays made from it.
     rio = getattr(data, "rio", None)
-    if rio is not None and rio.nodata is not None:
-        values = [rio.nodata]
+    rio_nodata = None
+    if rio is not None:
+        with contextlib.suppress(Exception):
+            rio_nodata = rio.nodata
+    if rio_nodata is not None:
+        values = [rio_nodata]
     else:
-        values = [data.attrs[name] for name in ("_FillValue", "missing_value", "nodata") if name in data.attrs]
-    return np.asarray(values[0]).ravel()[0].item() if values else None
+        values = [
+            data.attrs[name]
+            for name in ("_FillValue", "missing_value", "nodata")
+            if data.attrs.get(name) is not None
+        ]
+    if not values:
+        return None
+    flat = np.asarray(values[0]).ravel()
+    if flat.size == 0:
+        return None
+    value = flat[0].item()
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return value
 
 
 def _scales_of(data, count):
@@ -124,9 +147,14 @@ def _scales_of(data, count):
         numbers = data.attrs.get(several)
         if numbers is None:
             return [float(data.attrs.get(one, default))] * count
+        numbers = list(numbers)
         if "band" in data.coords:
             bands = np.atleast_1d(data.coords["band"].values)
-            return [float(numbers[int(band) - 1]) for band in bands]
+            if bands.dtype.kind in "iu":
+                if all(1 <= int(band) <= len(numbers) for band in bands):
+                    return [float(numbers[int(band) - 1]) for band in bands]
+                if all(0 <= int(band) < len(numbers) for band in bands) and len(bands) == count:
+                    return [float(numbers[int(band)]) for band in bands]
         return list(map(float, numbers))
 
     return each("scale_factor", "scales", 1.0), each("add_offset", "offsets", 0.0)
@@ -175,7 +203,13 @@ def in_memory(data, read_crs):
     np = need("numpy", "a DataArray")
     if len(data.dims) < 2:
         raise ValueError(f"a raster has rows and columns, and not only {data.dims}")
-    y, x = (_dimension(data, axis) or data.dims[at] for axis, at in (("Y", -2), ("X", -1)))
+    y, x = _dimension(data, "Y"), _dimension(data, "X")
+    if y is None and x is None:
+        y, x = data.dims[-2], data.dims[-1]
+    elif y is None:
+        y = next(dim for dim in reversed(data.dims) if dim != x)
+    elif x is None:
+        x = next(dim for dim in reversed(data.dims) if dim != y)
     others = [dim for dim in data.dims if dim not in (x, y)]
     values = np.asarray(data.values)
     values = values.transpose([data.dims.index(dim) for dim in (*others, y, x)])
@@ -246,10 +280,19 @@ def _crs_of(data):
         if "grid_mapping_name" in holder:
             described = described or _plain(holder)
     rio = getattr(data, "rio", None)
-    crs = rio.crs if rio is not None else None
+    crs = None
+    if rio is not None:
+        with contextlib.suppress(Exception):
+            crs = rio.crs
     # The engine knows attributes better than rioxarray does, but not what somebody has said since.
-    if crs is None or isinstance(described, dict) and type(rio)(data).crs == crs:
+    if crs is None:
         return described
+    if isinstance(described, dict):
+        from_attrs = None
+        with contextlib.suppress(Exception):
+            from_attrs = data.copy(deep=False).rio.crs
+        if from_attrs == crs:
+            return described
     return crs.to_wkt()
 
 
@@ -277,7 +320,11 @@ def _place(data, x, y, crs, read_crs):
         step = (places[-1] - places[0]) / (len(places) - 1)
         # Coordinates are often rounded to a few digits, or stored as Float32.
         even = places[0] + step * np.arange(len(places))
-        if not step or np.abs(places - even).max() > 0.01 * abs(step):
+        if (
+            not np.all(np.isfinite(places))
+            or not step
+            or not (np.abs(places - even).max() <= 0.01 * abs(step))
+        ):
             raise ValueError(f"the coordinates along {dim} are not evenly spaced")
         start, step = (places[0] - 0.5 * step) * factor, step * factor
         transform += [start, step if dim == x else 0.0, 0.0 if dim == x else step]

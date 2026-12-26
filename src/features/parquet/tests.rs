@@ -435,18 +435,25 @@ fn random_numbers_in_all_ways_to_store_them() {
         for (i, byte) in plain.iter().enumerate() {
             sorted[i % 8 * count + i / 8] = *byte;
         }
+        let growth = Growth::of(0);
         for (encoding, page) in [
             (values::PLAIN, plain.clone()),
             (5, differences(&numbers, &mut random)),
             (9, sorted),
         ] {
             let physical = footer::Physical::Number(8);
-            let mut found = values::Values::new(encoding, physical, &page, count).unwrap();
+            let mut found = values::Values::new(encoding, physical, &page, count, &growth).unwrap();
             for number in &numbers {
                 assert_eq!(found.next().unwrap(), number.to_le_bytes());
             }
             if count > 0 {
-                let few = values::Values::new(encoding, physical, &page[..page.len() - 1], count);
+                let few = values::Values::new(
+                    encoding,
+                    physical,
+                    &page[..page.len() - 1],
+                    count,
+                    &growth,
+                );
                 assert!(few.is_err());
             }
         }
@@ -542,4 +549,107 @@ fn runs(numbers: &[u32], width: usize, random: &mut Random) -> Vec<u8> {
         rest = &rest[count..];
     }
     out
+}
+
+#[test]
+fn all_null_pages_and_flba_delta_and_hadoop_lz4_and_varints_are_checked() {
+    let growth = Growth::of(0);
+    // Valid empty all-null pages for RLE bool, DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY, DELTA_BYTE_ARRAY.
+    for (encoding, physical) in [
+        (3, footer::Physical::Flag),
+        (5, footer::Physical::Number(4)),
+        (6, footer::Physical::Bytes),
+        (7, footer::Physical::Bytes),
+        (7, footer::Physical::Fixed(16)),
+    ] {
+        assert!(values::Values::new(encoding, physical, &[], 0, &growth).is_ok());
+    }
+    // Unsupported encoding still fails even when count == 0.
+    assert!(values::Values::new(99, footer::Physical::Number(4), &[], 0, &growth).is_err());
+
+    // DELTA_BYTE_ARRAY on FIXED_LEN_BYTE_ARRAY(4) must reject wrong reconstructed byte length.
+    let mut delta_flba = Vec::new();
+    let mut rng = Random(7);
+    delta_flba.extend(differences(&[0], &mut rng));
+    delta_flba.extend(differences(&[3], &mut rng));
+    delta_flba.extend(b"abc");
+    let mut vals =
+        values::Values::new(7, footer::Physical::Fixed(4), &delta_flba, 1, &growth).unwrap();
+    assert!(vals.next().is_err());
+
+    // Thrift 10th varint byte > 1 must be rejected instead of truncating.
+    let mut overflow = vec![0x80; 9];
+    overflow.push(0x02);
+    assert!(thrift::Rest(&overflow).number().is_err());
+
+    // Snappy 5th varint byte >= 16 must be rejected.
+    let snappy_bad = [0x80, 0x80, 0x80, 0x80, 0x10];
+    let mut out = Vec::new();
+    assert!(crate::lz::snappy(&snappy_bad, &mut out).is_err());
+
+    // Hadoop LZ4 block split into two compressed sub-blocks decompresses cleanly.
+    let sub1 = [0x40, b'a', b'b', b'c', b'd'];
+    let sub2 = [0x40, b'e', b'f', b'g', b'h'];
+    let mut hadoop = Vec::new();
+    hadoop.extend(8_u32.to_be_bytes());
+    hadoop.extend((sub1.len() as u32).to_be_bytes());
+    hadoop.extend(sub1);
+    hadoop.extend((sub2.len() as u32).to_be_bytes());
+    hadoop.extend(sub2);
+    let mut rest_buf = [0_u8; 8];
+    pages::decompress(5, &hadoop, &mut rest_buf).unwrap();
+    assert_eq!(&rest_buf, b"abcdefgh");
+
+    // GeoParquet 2.0: native Parquet GEOMETRY CRS must not be clobbered when `geo` omits `crs`.
+    let mut native_crs_footer = Footer {
+        rows: 0,
+        fields: vec![footer::Field {
+            name: "geometry".into(),
+            defined: 1,
+            repeated: None,
+            form: footer::Form::Leaf(footer::Leaf {
+                number: 0,
+                physical: footer::Physical::Bytes,
+                meaning: footer::Meaning::Outline(Some("EPSG:32631".into()), footer::Edges::Planar),
+                most_defined: 1,
+                most_repeated: 0,
+            }),
+        }],
+        groups: Vec::new(),
+        notes: [(
+            "geo".into(),
+            r#"{"version":"2.0.0","primary_column":"geometry","columns":{"geometry":{"encoding":"WKB"}}}"#.into(),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let found = outlines::Outlines::find(&native_crs_footer).unwrap();
+    assert_eq!(found.crs.as_deref(), Some("EPSG:32631"));
+
+    // Empty native Parquet GEOMETRY crs `""` defaults to OGC:CRS84 (EPSG:4326).
+    native_crs_footer.notes.clear();
+    if let footer::Form::Leaf(leaf) = &mut native_crs_footer.fields[0].form {
+        leaf.meaning = footer::Meaning::Outline(Some(String::new()), footer::Edges::Planar);
+    }
+    let found = outlines::Outlines::find(&native_crs_footer).unwrap();
+    assert_eq!(found.crs.as_deref(), Some("EPSG:4326"));
+
+    // Non-leaf primary_column Struct with WKB encoding must be rejected cleanly, not panic later.
+    let struct_primary = Footer {
+        rows: 0,
+        fields: vec![footer::Field {
+            name: "geometry".into(),
+            defined: 0,
+            repeated: None,
+            form: footer::Form::Struct(vec![]),
+        }],
+        groups: Vec::new(),
+        notes: [(
+            "geo".into(),
+            r#"{"primary_column":"geometry","columns":{"geometry":{"encoding":"WKB"}}}"#.into(),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    assert!(outlines::Outlines::find(&struct_primary).is_err());
 }

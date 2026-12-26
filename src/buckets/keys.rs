@@ -118,7 +118,7 @@ impl Keys {
     }
 
     pub fn ends_within(&self, seconds: u64) -> bool {
-        let soon = Moment::now().seconds + seconds;
+        let soon = Moment::now().seconds.saturating_add(seconds);
         self.until.is_some_and(|until| until.seconds <= soon)
     }
 
@@ -231,19 +231,32 @@ struct Ticket {
     /// In seconds. Some servers write it as text.
     #[serde(default)]
     expires_in: serde_json::Value,
+    /// Unix epoch seconds (or ISO-8601) used by Azure App Service / Functions managed identity.
+    #[serde(default)]
+    expires_on: serde_json::Value,
 }
 
 /// Read a token that is written as JSON.
 pub(super) fn token_of(json: &str, from: impl Into<String>) -> Result<Keys> {
     let found: Ticket = read_json(json)?;
-    let time = match &found.expires_in {
-        serde_json::Value::String(text) => text.parse().ok(),
+    let duration = match &found.expires_in {
+        serde_json::Value::String(text) => text.parse::<u64>().ok(),
         other => other.as_u64(),
     };
+    let until = duration
+        .map(|seconds| Moment {
+            seconds: Moment::now().seconds.saturating_add(seconds),
+        })
+        .or_else(|| match &found.expires_on {
+            serde_json::Value::String(text) => text
+                .parse::<u64>()
+                .ok()
+                .map(|seconds| Moment { seconds })
+                .or_else(|| Moment::parse(text)),
+            other => other.as_u64().map(|seconds| Moment { seconds }),
+        });
     let mut keys = Keys::new(Kind::Token(found.access_token), from);
-    keys.until = time.map(|time| Moment {
-        seconds: Moment::now().seconds + time,
-    });
+    keys.until = until;
     Ok(keys)
 }
 

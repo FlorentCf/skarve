@@ -62,7 +62,7 @@ impl Map for Rows {
             None => {
                 let most = self.angle.as_ref().map_or(FRAC_PI_2, |angle| angle.most);
                 let miss = |at: f64| (self.row)(at).1 - y;
-                if miss(-most) > 1e-9 || miss(most) < -1e-9 {
+                if !(miss(-most) <= 1e-9 && miss(most) >= -1e-9) {
                     return None;
                 }
                 root(miss, -most, most)

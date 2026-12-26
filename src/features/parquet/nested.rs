@@ -2,7 +2,7 @@
 use super::{
     super::{Growth, Piece, write_json},
     footer::{Field, Form},
-    pages::{Content, count},
+    pages::{Content, count, flush},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::ops::Range;
@@ -51,6 +51,18 @@ impl<'a> Cursor<'a> {
         None
     }
 
+    /// Whether this cursor now stands at `expected` (or at the end if `None`).
+    fn is_at(&mut self, expected: Option<Self>) -> bool {
+        let _ = self.page();
+        match expected {
+            Some(mut other) => {
+                let _ = other.page();
+                self.pages.len() == other.pages.len() && self.at == other.at
+            }
+            None => self.pages.is_empty(),
+        }
+    }
+
     /// How much of what it is in is there for the next value.
     pub fn defined(&mut self) -> Result<u8> {
         let page = self.page();
@@ -75,11 +87,12 @@ impl<'a> Cursor<'a> {
 }
 
 /// Write [`ROWS`] rows, or as many as there are, given a function that writes one.
-pub(super) fn write_rows(
-    mut columns: Vec<Cursor<'_>>,
+pub(super) fn write_rows<'a>(
+    mut columns: Vec<Cursor<'a>>,
+    ends: &[Option<Cursor<'a>>],
     rows: usize,
     growth: &Growth,
-    mut write: impl FnMut(&mut [Cursor<'_>], &mut Vec<u8>) -> Result<()>,
+    mut write: impl FnMut(&mut [Cursor<'a>], &mut Vec<u8>) -> Result<()>,
 ) -> Result<Piece> {
     let (mut piece, mut counted) = (Piece::default(), 0);
     growth.add(8 * rows as u64)?;
@@ -91,6 +104,14 @@ pub(super) fn write_rows(
         );
         count(&piece, &mut counted, growth)?;
     }
+    ensure!(
+        columns
+            .iter_mut()
+            .zip(ends)
+            .all(|(column, end)| column.is_at(*end)),
+        "the file is damaged: lists that belong together have different lengths"
+    );
+    flush(&piece, &mut counted, growth)?;
     piece.bytes.shrink_to_fit();
     Ok(piece)
 }
@@ -234,7 +255,14 @@ impl Node {
                 }
                 loop {
                     write(&items.item, columns, out)?;
-                    if columns[first].repeated() != items.repeated {
+                    let next = columns[first].repeated();
+                    ensure!(
+                        columns[self.columns.clone()]
+                            .iter_mut()
+                            .all(|column| column.repeated() == next),
+                        "the file is damaged: lists that belong together have different lengths"
+                    );
+                    if next != items.repeated {
                         return Ok(());
                     }
                     out.push(b',');

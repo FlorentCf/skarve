@@ -113,7 +113,9 @@ pub(crate) fn unescape(text: &str) -> String {
     let mut rest = text;
     while let Some((before, entity)) = rest.split_once('&') {
         plain += before;
-        let known = entity.split_once(';').and_then(|(name, after)| {
+        let limit = entity.floor_char_boundary(entity.len().min(12));
+        let known = entity[..limit].find(';').and_then(|semi| {
+            let (name, after) = (&entity[..semi], &entity[semi + 1..]);
             let c = match name {
                 "lt" => '<',
                 "gt" => '>',
@@ -182,5 +184,11 @@ mod tests {
             assert!(Element::parse(text).is_none(), "{text}");
         }
         assert!(Element::parse(&"<a>".repeat(100_000)).is_none());
+    }
+
+    #[test]
+    fn unclosed_ampersands_are_linear_time() {
+        let many = "&".repeat(200_000);
+        assert_eq!(unescape(&many).len(), many.len());
     }
 }
