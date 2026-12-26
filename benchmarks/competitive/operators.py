@@ -10,10 +10,11 @@ import json
 from pathlib import Path
 
 from sparse_trials import image_window
+from gdal_burn import FRESH as BURN_FRESH, INDEX as BURN_INDEX
 
 
-FRESH = ("geohalo", "extractrs", "pixtract")
-CACHED = ("geohalo-ram", "extractrs-ram", "geohalo-npz")
+FRESH = ("geohalo", "extractrs", "pixtract", BURN_FRESH)
+CACHED = ("geohalo-ram", "extractrs-ram", "geohalo-npz", BURN_INDEX)
 EXTRA = FRESH + CACHED
 
 

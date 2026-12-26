@@ -18,6 +18,7 @@ import time
 from agreement import CASES, FIELDS, MANIFEST, REG, ROOT, Check, fields, finite_number
 from access import PROXY, BudgetExceeded, in_flight_io, measured_call, read_reply, serve
 from operators import EXTRA as OPERATORS
+from gdal_burn import BURN, INDEX as BURN_INDEX
 
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
@@ -35,6 +36,17 @@ def sha(path):
 
 def emit(stream, row):
     print(json.dumps(row, separators=(",", ":"), allow_nan=False), file=stream, flush=True)
+
+
+def register_geotrellis(args, meta):
+    for driver in ("GeoTile.scala", "env/geo-jvm/pom.xml"):
+        meta["scripts"][driver] = sha(ROOT/driver)
+    meta["java"] = subprocess.check_output(["java","--version"],text=True).splitlines()[0]
+    jars = (args.geotrellis/"classpath").read_text().strip().split(os.pathsep)
+    paths = list(map(Path,jars))+list((args.geotrellis/"classes").glob("*.class"))
+    meta["jvm_sha256"] = {p.name:sha(p) for p in paths}
+    if "GeoTile.class" not in meta["jvm_sha256"] or len(meta["jvm_sha256"]) != len(paths):
+        raise ValueError("Missing or ambiguous JVM class files")
 
 
 def safe(message, args):
@@ -60,9 +72,9 @@ def config(args, engine, name, cpus, boundary):
                            **args.tables[engine][job["raster"]])
     if engine in SAGA:
         extra.update(saga=str(args.saga),meter=str(args.meter))
-    if engine=="geohalo-npz":
+    if engine in ("geohalo-npz", BURN_INDEX):
         from operator_builds import destination
-        extra["operator"] = str(destination(args.operator_data, cpus, name))
+        extra["operator"] = str(destination(args.operator_data, cpus, name, engine=engine))
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
                 fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
@@ -81,12 +93,21 @@ def runtime(args, cfg):
                    CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.skv", CPL_VSIL_CURL_CHUNK_SIZE="32768")
     payload = json.dumps(cfg, separators=(",", ":"))
     engine = cfg["engine"]
-    if engine in R_ENGINES:
+    if engine in ("geotrellis", "geotrellis-fractional"):
+        root = None
+        jars = (args.geotrellis/"classpath").read_text().strip()
+        command = ["java", f"-XX:ActiveProcessorCount={cpus}", "-Xmx2g", "-Xms64m",
+                   f"-Djava.util.concurrent.ForkJoinPool.common.parallelism={max(1,int(cpus)-1)}",
+                   "-cp", f"{args.geotrellis}/classes:{jars}", "GeoTile",
+                   cfg.get("rule","fractional"), cfg["raster"],cfg["zones"]]
+    elif engine in R_ENGINES:
         root = args.r
         command = [str(root/"bin/Rscript"), "--vanilla", str(ROOT/"worker.R"), payload]
-    elif engine.startswith(("gdal-", "exact-")):
-        root = args.bench
+    elif engine.startswith(("gdal-", "exact-")) or engine in BURN:
+        root = args.burn_prefix if engine in BURN else args.bench
         command = [str(root/"bin/python"), str(ROOT/"worker.py"), payload]
+        if engine in BURN:
+            env["GDAL_DRIVER_PATH"] = f"{args.burn_plugin}:{root}/lib/gdalplugins"
     else:
         root = None
         command = [sys.executable, str(ROOT/"worker.py"), payload]
@@ -110,7 +131,7 @@ def runtime(args, cfg):
         env["R_LIBS_USER"] = str(args.gridburn)
     if engine in COVERAGE:
         env["PYTHONPATH"] = str(args.coverage_trials)
-    if engine in OPERATORS:
+    if engine in OPERATORS and engine not in BURN:
         env["PYTHONPATH"] = str(args.operators)
     return command, env
 
@@ -297,7 +318,8 @@ def main():
     parser.add_argument("--coverage-trials", type=lambda p:Path(p).resolve(), help="Directory of coverage_trials.so")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
-    for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data"):
+    for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
+                "burn-prefix","burn-plugin","geotrellis"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -307,14 +329,22 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS, "sabre")):
+    if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
+                                "sabre", "geotrellis-fractional")):
         parser.error("Unknown engine")
+    if "geotrellis-fractional" in args.engines:
+        if (not args.geotrellis or args.boundary!="warm-files" or
+                any(fields(name)!=["sum"] for name in args.cases)):
+            parser.error("Supply --geotrellis for single-band GeoTrellis file-to-table sums")
     if set(args.engines).intersection(OPERATORS):
-        if (not args.operators or args.boundary!="warm-files" or
+        if ((set(args.engines).intersection(OPERATORS)-set(BURN) and not args.operators)
+                or args.boundary!="warm-files" or
                 any(fields(name)!=["sum"] for name in args.cases)):
             parser.error("Coverage operators require --operators and single-band warm-files sums")
-        if "geohalo-npz" in args.engines and not args.operator_data:
-            parser.error("Missing --operator-data for saved stencils")
+        if set(BURN).intersection(args.engines) and not (args.burn_prefix and args.burn_plugin):
+            parser.error("Supply --burn-prefix and --burn-plugin for the GDAL BURN study")
+        if set(args.engines).intersection(("geohalo-npz",BURN_INDEX)) and not args.operator_data:
+            parser.error("Missing --operator-data for saved coverages")
     if set(args.engines).intersection(COVERAGE):
         if (not args.coverage_trials or args.boundary != "warm-files" or
                 any(fields(name) != ["sum"] for name in args.cases)):
@@ -378,6 +408,8 @@ def main():
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
     if args.boundary.startswith("http"):
         meta["scripts"]["../sota/range_proxy.py"] = sha(PROXY)
+    if "geotrellis-fractional" in args.engines:
+        register_geotrellis(args, meta)
     if set(args.engines).intersection(OPERATORS):
         from operator_builds import register as register_operators
         register_operators(args, meta)

@@ -12,11 +12,11 @@ import platform
 from agreement import CASES, REG, ROOT
 from evidence import contrast, must, read_json, rows, summarize, validate
 from inference import crossover
-from run import config, rounds, runtime, sha
+from run import config, register_geotrellis, rounds, runtime, sha
 
 COMMANDS = ["grass-label","whitebox-label"]
 LABELS = ["numpy-label","xrspatial","flox","dask-flox","duck-group",*COMMANDS]
-DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb","julia"]
+DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb","julia","geotrellis"]
 ROSTERS = dict(center=[*DIRECT,"terrio-center","numpy-rasterize",*LABELS],
                touch=[*DIRECT,"duck-raster"],hybrid=["qgis","qgis4"])
 SEMANTICS = dict(center="Pixel center",touch="All touched",hybrid="QGIS center / fractional fallback")
@@ -119,7 +119,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("work","output","logs","reference"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
-    for key in ("bench","geoarrow","labels","build","qgis","grass","whitebox","meter","julia","julia-project"):
+    for key in ("bench","geoarrow","labels","build","qgis","grass","whitebox","meter",
+                "julia","julia-project","geotrellis"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--cpus",type=int,default=4)
     parser.add_argument("--rule",choices=ROSTERS,required=True)
@@ -129,7 +130,9 @@ def main():
     parser.add_argument("--diagnostic",action="store_true")
     args = parser.parse_args()
     args.reference = args.reference/args.rule
-    args.engines = args.engines or [k for k in ROSTERS[args.rule] if k!="julia"]
+    args.engines = args.engines or [k for k in ROSTERS[args.rule] if k not in ("julia","geotrellis")]
+    if "geotrellis" in args.engines and not args.geotrellis:
+        parser.error("Provide --geotrellis for the JVM worker")
     if "julia" in args.engines and not (args.julia and args.julia_project):
         parser.error("Provide --julia and --julia-project for the Julia worker")
     if set(args.engines)-set(ROSTERS[args.rule]):
@@ -174,6 +177,8 @@ def main():
         meta["scripts"]["rasters.jl"] = sha(ROOT/"rasters.jl")
         for key in ("Project.toml","Manifest.toml"):
             meta["scripts"]["env/julia/"+key] = sha(args.julia_project/key)
+    if "geotrellis" in args.engines:
+        register_geotrellis(args,meta)
     if indexed.intersection(COMMANDS):
         meta["scripts"]["label_commands.py"] = sha(ROOT/"label_commands.py")
         meta["scripts"]["cli_meter.c"] = sha(ROOT/"cli_meter.c")

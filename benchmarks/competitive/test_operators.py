@@ -11,12 +11,41 @@ import numpy as np
 from rasterio.transform import from_origin
 
 from agreement import REG
+from gdal_burn import INDEX, decode, inventory
 from label_commands import grass_table
-from operator_builds import checked
+from operator_builds import checked, destination
 from operators import apply, signature
 
 
 class FixedZoneTests(TestCase):
+    def test_feature_join_preserves_nonconsecutive_ids(self):
+        names = {"14":"A","2":"B"}
+        csv_data = "id,fid,sum,count\n0,2,4,8\n1,14,0,0\n"
+        self.assertEqual(decode(names, csv_data), (["B","A"], [[4, 0]], []))
+        for bad in ("2,14,7,5\n","2,1,7,5\n"):
+            with self.assertRaisesRegex(ValueError, "Invalid BURN"):
+                decode(names, csv_data+bad)
+        with self.assertRaisesRegex(ValueError, "Missing BURN"):
+            decode(names, csv_data.split("1,14")[0])
+
+    def test_burn_files_do_not_overwrite_stencil_header(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = destination(Path(temp),4,"three",engine=INDEX)
+            path.mkdir(parents=True)
+            sidecar = path.with_suffix(".json")
+            self.assertNotEqual(destination(Path(temp),4,"three").with_suffix(".json"), sidecar)
+            (path/"tables").mkdir()
+            payload = path/"tables"/"edges.parquet"
+            payload.write_bytes(b"abc")
+            with self.assertRaises(ValueError):
+                inventory(path)
+            sidecar.write_bytes(b"{}")
+            size, tables, header = inventory(path)
+            self.assertEqual(size,5)
+            payload.write_bytes(b"xyz")
+            self.assertNotEqual(tables, inventory(path)[1])
+            self.assertEqual(header, inventory(path)[2])
+
     def test_south_to_north_and_mask(self):
         data = np.ma.array([[50, 70], [20, 10]], mask=[[False, True], [False, False]])
         src = SimpleNamespace(width=2, height=2, transform=from_origin(0, 0, 4, 1),

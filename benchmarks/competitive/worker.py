@@ -36,7 +36,10 @@ def kept_open(config):
     expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels","operator")
                 if key in config and "://" not in config[key]}
     if "operator" in config:
-        expected.add(str(Path(config["operator"]).resolve().with_suffix(".json")))
+        operator = Path(config["operator"]).resolve()
+        expected.add(str(operator.with_suffix(".json")))
+        if operator.is_dir():
+            expected.update(str(p) for p in operator.rglob("*") if p.is_file())
     count = 0
     for link in directory.iterdir():
         try:
@@ -316,6 +319,9 @@ def setup(config):
     if engine.startswith(("geohalo", "extractrs", "pixtract")):
         from operators import operator_api
         return operator_api(config)
+    if engine.startswith("burn-parquet"):
+        from gdal_burn import burn_api
+        return burn_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,

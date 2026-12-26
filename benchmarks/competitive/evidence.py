@@ -15,6 +15,7 @@ from agreement import CASES, MANIFEST, REG, ROOT, fields, finite_number
 from inference import PLAN, STAGES, bounds, crossover, paired, triggered
 from run import ALL, sha
 from operators import CACHED
+from gdal_burn import INDEX as BURN_INDEX, FRESH as BURN_FRESH
 
 
 def read_json(path):
@@ -310,8 +311,9 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
         if key == "numpy-integral":
             others.append("numpy-direct")
         if key in CACHED:
-            others.append(key.split("-")[0])
-            storage = "RAM, no disk file" if key.endswith("-ram") else "NPZ on disk"
+            others.append(BURN_FRESH if key == BURN_INDEX else key.split("-")[0])
+            storage = ("RAM, no disk file" if key.endswith("-ram") else
+                       "Parquet on disk" if key == BURN_INDEX else "NPZ on disk")
             cost_scope = f"fixed zones and grid in {storage}, original bytes refer to polygons"
         for other in dict.fromkeys(others):
             direct = group.get(other)
