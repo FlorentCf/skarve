@@ -1,0 +1,82 @@
+{
+  "clip-function": {
+    "bytes": 984926,
+    "sha256": "bcc8dd20895580ca16f939c7fb1db207c89487be0fe15daa99eba8c00a589b19",
+    "url": "https://codeload.github.com/Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis/tar.gz/086f066738d78bb2f4b12ac974213b2978b67af6"
+  },
+  "cogzilla": {
+    "bytes": 11291210,
+    "sha256": "586002e8ab1b435f341b05e1ab301f8bd17c2bc8f0c1cc00a432bf5f7d1155de",
+    "url": "https://codeload.github.com/moradology/cogzilla/tar.gz/cb9955497ca4d1e70656db05845aee361d5ea7ef"
+  },
+  "controlledburn": {
+    "bytes": 1430888,
+    "sha256": "8721b269a1bcc3b1fa6092ca00f4aa66ed7cd809dafcb64a64529061128ccfff",
+    "url": "https://codeload.github.com/hypertidy/controlledburn/tar.gz/9fad82383682992701a15aa69c565e1f28e00f73"
+  },
+  "controlledburn-cpp": {
+    "bytes": 1954164,
+    "sha256": "f70b9c463589d8f358d4ead7ee60eaae45afc2d3143485f03946bc36520e7ea6",
+    "url": "https://codeload.github.com/hypertidy/controlledburn/tar.gz/52cd376647bf2b93b79b9b29c5438f106267af4e"
+  },
+  "exactextract": {
+    "bytes": 303347,
+    "sha256": "d6b72056342bfa89839da2436575abaa1ad0cdd177e9901ec1abd5b74aee0c0e",
+    "url": "https://codeload.github.com/isciences/exactextract/tar.gz/94f5882ad6904d9d44d9199164d671fa48dc78eb"
+  },
+  "exactextract-dev": {
+    "bytes": 304516,
+    "sha256": "fa6bad302c04adab971a0e9b413e5407c1de1d6f5f273a64ce40e81e112f7ba6",
+    "url": "https://codeload.github.com/isciences/exactextract/tar.gz/c41ab0f4741c25c5aa12676c8963242e0079f4c6"
+  },
+  "exactextractr-dev": {
+    "bytes": 485370,
+    "sha256": "cd07fb395378e9ce580633ca9e342cc187c50197fd3e0ca55cc1339d5d8c746c",
+    "url": "https://codeload.github.com/isciences/exactextractr/tar.gz/6e0226c30d6ba99755ceb536e796559b0667abd7"
+  },
+  "gdal-burn": {
+    "bytes": 40948,
+    "sha256": "a874bdcfb7adc015844a2d4e28417dff1397b8ff8fc9874b87074835a15be895",
+    "url": "https://codeload.github.com/hypertidy/gdal-burn/tar.gz/49c2f0b22dfa899ef267535f01eee80ffb29f796"
+  },
+  "gridburn": {
+    "bytes": 63355,
+    "sha256": "082ff609b8ceaf0db25cc1305fb6f79c0c3bfe63430cc1df5693c96a8b99b1c3",
+    "url": "https://codeload.github.com/mdsumner/gridburn/tar.gz/8582d2341d2989f2676f412b676be168dfd3fb2c"
+  },
+  "libgeos": {
+    "bytes": 1079004,
+    "sha256": "6f5c145fa48258c0c8478e83319b62c911da487642973bf0c9cf81a442c67be8",
+    "url": "https://codeload.github.com/cran/libgeos/tar.gz/d84abf8ea6e32f6b85eb702b4b89e6cbdaf5f43b"
+  },
+  "pixtract": {
+    "bytes": 80942,
+    "sha256": "cdf83e75ea9ab745d311308e316932d444ccad09911c633475d8493ddf611b06",
+    "url": "https://codeload.github.com/mdsumner/pixtract/tar.gz/80c3bc8d92062ba9755877a067ebcf0cb9ebd009"
+  },
+  "sabre": {
+    "bytes": 1036887,
+    "sha256": "c8aba43f83872def2deeed7d22181dbd83a695d4bf522cc265ae59243ffda5ef",
+    "url": "https://codeload.github.com/IndawoMaps/sabre/tar.gz/a1abfe3f468dca85be21ebe39ba35d6cc20abc71"
+  },
+  "terra": {
+    "bytes": 1637970,
+    "sha256": "ad24b2189d011d90e7f48dcab2aa9a8113b0f7fc988fa77d29d210deb31318b2",
+    "url": "https://codeload.github.com/cran/terra/tar.gz/3159f59b80074889b3b3bbe388db7db510cd3d9e"
+  },
+  "vaster": {
+    "bytes": 374937,
+    "sha256": "c7dad9c418e17b8bfcf90a0cd185f5bee8a3564d50421fd91ec3a838a8eb7f82",
+    "url": "https://codeload.github.com/cran/vaster/tar.gz/9e0b89686192174252a1d8e5347b24ed73d640a5"
+  },
+  "whitebox": {
+    "bytes": 71767034,
+    "sha256": "898e24b73c5a5145071029c558f465f58b1742d0e15f55f77cd5fe112c347951",
+    "url": "https://codeload.github.com/jblindsay/whitebox-tools/tar.gz/28ed01f506f2024cfb52db85348b887f2ded4e5d"
+  },
+  "ximage": {
+    "bytes": 1464650,
+    "sha256": "093c4f0f2b11fba717ee37882ee134e23c5d3cd515d0e64ebcde9a09b2f2cbda",
+    "url": "https://codeload.github.com/cran/ximage/tar.gz/70c1cfa6a94e1249e2786bb497903089aef29091"
+  }
+}

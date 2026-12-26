@@ -1,0 +1,192 @@
+# Reproduce the comparison
+
+Two distinct tasks are possible. **Auditing the committed measurements** takes seconds, works offline and needs no geospatial packages. **Remeasuring** starts with a new scratch directory, builds selected engines and fetches the permitted inputs. A repeat is a new experiment with its own timings, uncertainty and failures.
+
+The evaluation object is [`0d5a4f5fad666730b296c27f612582a77b472988`](https://github.com/FlorentCf/skarve/commit/0d5a4f5fad666730b296c27f612582a77b472988). The benchmark branch contains the drivers. See [the registration](BENCHMARK_METHODOLOGY.md), [deviations and extensions](DECISIONS.md) and [independent audit](AUDIT.md).
+
+## 1. Audit without running the engines
+
+Use a full clone of `codex/competitive-evaluation`. The pinned benchmark commits must be in the local object database. Run these commands from the repository root with CPython 3.12.
+
+```bash
+cd benchmarks/competitive
+python -S study.py --check-git
+python -S export_study.py
+git diff --exit-code -- data/export dashboard.html
+```
+
+`study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity, not an independent rerun of an engine. Do not copy new measurements into the historical directories.
+
+* [Local calls](data/measured) include a host receipt and lossless compressed JSON lines. Round 0 is warm-up. [Preprocessing](data/build) contains the separate build records. The large batch has its own compile receipts in its host file.
+* [Signals from Actions](data/actions) include workflow, revision, job identifiers, artifact names, sizes, digests, expiration dates and the reported per-round clocks where available. See the retention limits below.
+* [Reference receipts](data/definitions) contain hashes and rule probes. The separate [scale receipts](data/scale) include decoded identities and GEOS cross-checks. The [pilot](data/pilot) and [adapter checks](data/diagnostic) never enter a ranking. A diagnostic runs only a warm-up. Some precede a correction to an adapter or a change to the requested calculation.
+* [The export](data/export) includes `cells.csv` for configurations, `pairs.csv` for both stages and secondary contrasts, `decisions.csv` for the 306 registered slots, `costs.csv` for direct crossovers, `all_in.csv` for competition against all priced alternatives, and `study.json.gz` for the nested, typed records. Null means missing or inapplicable. For example, a failed operation has no usable latency. CSV list fields are JSON. Leading formula characters in strings are quoted for spreadsheet safety.
+* Download [dashboard.html](dashboard.html) as a file and open it locally with JavaScript enabled. Its observations and code are embedded. The source links are optional. A group uses one machine, input, operation, timing boundary and CPU budget. Ratios divide second time by first time within a paired round. The paired CSV includes consistency checks as well as registered tests. For confirmatory statements use `decisions.csv`, which resolves the stages.
+
+A minimal example reads one configuration and its paired decision without any software beyond Python.
+
+```bash
+python -S - <<'PY'
+import gzip, json
+from pathlib import Path
+data = json.loads(gzip.decompress(Path("data/export/study.json.gz").read_bytes()))
+row, = (r for r in data["decisions"] if r["case"] == "three" and
+        r["target"] == "skarve" and r["rival"] == "terrio" and r["cpus"] == 1)
+print(row)
+series, = (s for s in data["series"] if s["name"] == row["series"])
+print([(c["engine"], c["ms"]) for c in series["cells"] if c["case"] == row["case"]
+       and c["cpus"] == row["cpus"] and c["engine"] in (row["target"], row["rival"])])
+PY
+```
+
+## 2. Build the registered comparison
+
+Use an unprivileged x86-64 Linux account. The measured system was Debian 13. See [environment details](ENVIRONMENT.md) for precise versions, build flags, dependencies, storage and differences between hosts. Review the licenses in the [inventory](COMPETITIVE_LANDSCAPE.md) and [input manifest](sources.json) before fetching. None of the following dispatches cloud jobs or publishes data.
+
+Start in `benchmarks/competitive`. Choose a short, private scratch path outside the repository. Avoid spaces in the prefix for the R and JVM build tools. Keep this shell for the later commands.
+
+```bash
+work=$(mktemp -d)
+export PYTHON=python3.12 RUSTUP_TOOLCHAIN=1.98.1 JOBS=2
+export PROJ_NETWORK=OFF OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 OMP_NUM_THREADS=1
+unset PYTHONPATH GDAL_DATA GDAL_DRIVER_PATH PROJ_DATA PROJ_LIB LD_LIBRARY_PATH
+bash env/install.sh "$work" py engine gdal r cogzilla
+py="$work/py/bin/python"
+"$py" prepare.py --work "$work/frozen"
+"$py" oracle.py --work "$work/frozen" --output "$work/ref"
+"$py" verify_inputs.py --work "$work"
+```
+
+The [input builder](prepare.py) verifies downloads and checks the regenerated holdout manifest. [Verification](verify_inputs.py) checks every TIFF, GeoJSON, ordered zone ID, coordinate, CRS and reference digest. A different GeoPackage creation timestamp is harmless. Investigate any other mismatch before benchmarking. No calls to the candidate are needed to create the planar answer keys.
+
+### Run paired trials
+
+```bash
+"$py" reproduce.py primary --work "$work" --show
+"$py" reproduce.py compile --work "$work"
+"$py" reproduce.py primary --work "$work"
+"$py" reproduce.py confirm --work "$work"
+"$py" evidence.py "$work/raw/closed-0d5a4f5" --build "$work/raw/build-0d5a4f5" --out "$work/primary.json"
+```
+
+[series.json](series.json) lists the exact arguments and full driver commit for each local series. [reproduce.py](reproduce.py) extracts the selected driver under `$work/tmp` and launches the original scripts. `--show` prints the recipe before any automatic restriction to confirmation cases. The confirmation command recomputes the trigger from *your* first stage. It skips untriggered workloads and exits successfully if none qualify. The two samples never pool. To reconstruct the decisions from your own run, use the same resolver.
+
+```bash
+"$py" - "$work" <<'PY'
+from pathlib import Path
+import sys
+from collections import Counter
+from evidence import analyze
+from study import resolve, claims
+raw = Path(sys.argv[1])/"raw"
+first = analyze(raw/"closed-0d5a4f5")
+repeat = analyze(raw/"confirm-0d5a4f5") if first["confirmation"] else None
+decisions = resolve(first,repeat)
+for target in ("skarve", "skarve-skv"):
+    print(target,Counter(r["verdict"] for r in decisions if r["target"]==target))
+    print("Ahead of all eligible external settings",
+          sum(r["all_eligible"] for r in claims(decisions) if r["target"]==target))
+PY
+```
+
+Do not start concurrent timing jobs on the same host. Use at least four available logical CPUs. Preserve stderr under `$work/errors`, host receipts, build records and warm-ups. A trial failure remains visible. A driver or machine failure calls for a new independent series and a recorded deviation. A different hash, implementation or host can change which settings win.
+
+## 3. Replay an extension
+
+The table gives additional components beyond the registered install. Install each component once with `bash env/install.sh "$work" COMPONENT ...`. Reuse the verified `compile` output. Each command below runs one whole study, including any associated non-SKV build step. Do not select only the fastest query plan.
+
+| Series argument to `reproduce.py` | Extra installation or dependency |
+|---|---|
+| `defaults`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
+| `resident`, `interactive`, `service` | `cli r-current sabre` |
+| `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
+| `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
+| `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
+| `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
+| `sql` | `postgis`. Run as a non-root account |
+| `sparse` | `cli r-current coverage` |
+| `operators` | `coverage operators` |
+| `planar` | `coverage planar` |
+| `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
+| `sampling` | `cli r-current sampling` |
+| `dev` | `dev` |
+| `cog` | `eider` |
+| `geotrellis` | `geo-jvm` |
+| `labels` | Discrete answer keys below |
+| `center` | `cli geo-jvm discrete whitebox` and `labels` |
+| `touch` | `geo-jvm discrete` and discrete answer keys |
+| `hybrid` | `discrete`, system QGIS and discrete answer keys |
+
+For example, to check the native executables and the specialized row-prefix alternative in a fresh registered installation, run the following.
+
+```bash
+bash env/install.sh "$work" cli coverage planar
+"$py" reproduce.py native-cli --work "$work"
+"$py" reproduce.py planar --work "$work"
+"$py" evidence.py "$work/raw/planar" --build "$work/raw/build-0d5a4f5" \
+    --integral-build "$work/raw/build-prefix" --out "$work/planar.json"
+```
+
+The input generators below never time a candidate. The scale command will create a 100-million-pixel TIFF and two GeoPackages if absent. For this comparison allow space for the transient million-row CSV files and several GiB of RAM.
+
+```bash
+"$py" discrete_reference.py --work "$work/frozen" --out "$work/discrete" --fractional "$work/ref"
+"$py" reproduce.py labels --work "$work"
+for name in small million; do
+  "$py" million_oracle.py --work "$work/many" --name "$name" --out "$work/scale-ref"
+done
+"$py" verify_inputs.py --work "$work" --discrete --scale
+"$py" reproduce.py million --work "$work"
+```
+
+Use `evidence.py --help` for separate inputs to the cost model. A measured CPU budget without a matching build gets no same-budget crossover. The two-CPU series reuses a four-CPU index. [study.py](study.py) also joins verified rasterized labels to the center-only comparison and computes total-cost windows from [costs.py](costs.py). Calculations use medians and a strict inequality. Where applicable the export gives both the individual builds and the first actual cumulative crossing in measured round order. Rebuilding the input resets reuse.
+
+## 4. Check the public replications
+
+The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes a benchmark ref and a separate `engine_sha`. The historical workflow does not support all these modes. Use the driver revisions in the linked receipts to inspect exactly what ran. Running this workflow on another account or repository can incur charges. It is not required for offline review.
+
+| Intensity | Filter or input | Retained evidence |
+|---|---|---|
+| `review` | Historical combined benchmark | [Read-only historical review](data/actions/51993114785.json) |
+| `rigorous` | Empty | [Four Belgian shards](data/actions/51988753607.json) |
+| `review-pairs` | `source_run=51988753607` | [Final two-page review](data/actions/51997843431.json) and [earlier reading](data/actions/51996728786.json) |
+| `replicate` | Empty, then `remaining` | [Population](data/actions/51993118822.json) and [other four workloads](data/actions/52008148022.json), two additional machines each |
+| `replicate` | `recipes` | [Sum operators](data/actions/52012449064.json) plus [two-page artifact replay](data/actions/52014716099.json) |
+| `replicate` | `native` | [Native commands](data/actions/52014720814.json) |
+| `discrete-sql` | Empty | [First attempt](data/actions/51999710132.json) and [signed installation](data/actions/52001941664.json) |
+| `discrete-julia` | Empty | [Julia and controls](data/actions/52003425224.json) |
+
+The GitHub runner could read the archived ZIPs. The research workstation could read GitHub job annotations but its requests to the artifact storage host were denied. Reanalysis therefore uses the preserved numeric clocks and gate records, including digest-checked re-reads on GitHub where required. It does **not** rely on a workstation copy of every ZIP. Reported numeric strings have finite display precision. Do not expect bitwise identity with arbitrary-precision timings. Runner archives also contain additional environment, diagnostic and per-attempt detail. Download them while available using their recorded IDs and validate the SHA-256 of each ZIP before unpacking.
+
+```bash
+run=51988753607
+artifact=$("$py" -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifacts"][0]["id"])' "data/actions/$run.json")
+gh api "repos/FlorentCf/skarve/actions/artifacts/$artifact/zip" > "$work/$artifact.zip"
+"$py" - "data/actions/$run.json" "$work/$artifact.zip" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+f = Path(sys.argv[2])
+entry, = (a for a in json.load(open(sys.argv[1]))["artifacts"] if a["id"] == int(f.stem))
+with f.open("rb") as stream:
+    if entry["digest"] != "sha256:"+hashlib.file_digest(stream, "sha256").hexdigest():
+        raise ValueError("Artifact SHA-256 differs")
+print(entry["name"],entry["digest"])
+PY
+```
+
+The [reader](action_data.py) uses the GitHub API. For example, `"$py" action_data.py --notes --out "$work/actions" 52014720814` captures a run without changing this evidence. A review workflow does not execute programs from the source archives. [The Belgian driver notes](../sota/RUNNER_CHANGES.md) describe the two clocks and relevant historical limits.
+
+## 5. Regression checks
+
+The optional coverage, GIS and browser packages are separate. Report skips explicitly.
+
+```bash
+GRID_SO="$work/geos_grid.so" GDAL_PREFIX="$work/gdal" DUCK_LIBS="$work/dds/libs" \
+  "$py" -m unittest discover -s .
+"$work/bpython/bin/python" -m unittest discover -s . -p test_sampling.py
+(cd ../.. && "$py" -m pytest -q tests/test_sota.py tests/test_sota_runner.py tests/test_many_zones.py)
+npm install --prefix "$work/browser" --ignore-scripts --no-audit --no-fund playwright@1.62.1 axe-core@4.14.1
+NODE_PATH="$work/browser/node_modules" CHROMIUM=/usr/bin/chromium node dashboard/test.cjs
+```
+
+The browser test runs offline, checks all matrix decisions, visits every detail, tests the filters, download contents, reuse calculator, accessibility and six viewport widths. Its CSV reader uses `python` from PATH. The displayed outcome categories keep unsupported methods and other definitions visible.

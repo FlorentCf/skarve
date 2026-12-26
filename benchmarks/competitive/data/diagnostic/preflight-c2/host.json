@@ -1,0 +1,52 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "5163aa452bf1c2923a2e468b93428c9247e149d5f36cca47d564c6e322b0e22c",
+    "run.py": "d803d568c6bee1518983d683acf219bb4f6b64dda1f52c9e603abc319be837bb",
+    "worker.py": "b5e28616ee0c4d1fec4c0e749602b1e94ca31554544d02853013ba88a1459bd4",
+    "worker.R": "6ff74bb3c69b567bca05b9404d5866eaaa9c81cf175ac74745be750002aa5e2e",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65"
+  },
+  "reference": {
+    "coast": "e34c6e81a9540b1cb3a5528624f8a8ab54124f7edc66515bd1caf280ba1cdc47",
+    "islands": "5ab134654b65dc08934d8ec32fea0eb328093b8753db144de4b2715f2542656e",
+    "fragments": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80",
+    "weather": "9c6609e378dcfead72203f5b62a7257be52a7c143f96897201f26c510d805baf"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-26T18:07:57.802367+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "coast",
+    "islands",
+    "fragments",
+    "weather"
+  ],
+  "engines": [
+    "cogzilla"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 0,
+  "cache_mib": 128
+}
