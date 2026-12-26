@@ -297,6 +297,9 @@ def setup(config):
     if engine.startswith("postgis-"):
         from postgis import database_api
         return database_api(config)
+    if engine=="sabre":
+        from sabre import sabre_api
+        return sabre_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
@@ -319,6 +322,7 @@ def once(run):
     extra = {}
     if server_before:
         server = run.server_counters()
+        extra.update(getattr(run,"transfer",{}))
         extra["server_rss_mib"] = server["rss_mib"]
         for k in ("cpu_ms","logical_read","physical_read"):
             extra["server_"+k] = (server[k]-server_before[k] if server[k] is not None

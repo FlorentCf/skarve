@@ -78,6 +78,11 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
+    if row.get("engine")=="sabre":
+        if (row.get("service_requests") != CASES[row["workload"]]["count"]
+                or not all(finite_number(row.get(key)) and row[key]>0 for key in
+                           ("service_request_bytes","service_response_bytes","server_rss_mib"))):
+            return "Missing service observations"
     if boundary.startswith("http"):
         network = row.get("network") or {}
         heads, gets = network.get("head_requests"), network.get("get_requests")
@@ -179,6 +184,8 @@ def summarize(series, meta, name, cpus, engine, trials):
                    cpu_ms=metric("cpu_ms"), rss_mib=metric("rss_mib",max), median_rss_mib=metric("rss_mib"),
                    server_rss_mib=metric("server_rss_mib",max), server_cpu_ms=metric("server_cpu_ms"),
                    server_logical_read=metric("server_logical_read"), server_physical_read=metric("server_physical_read"),
+                   service_requests=metric("service_requests"),service_sent=metric("service_request_bytes"),
+                   service_received=metric("service_response_bytes"),
                    logical_read=metric("logical_read"), physical_read=metric("physical_read"),
                    open_inputs=metric("open_inputs_after",max), requests=metric("http_requests"),
                    transferred=metric("http_bytes"), max_scaled=max(c["max_scaled"] for c in answers),

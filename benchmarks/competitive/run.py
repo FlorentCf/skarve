@@ -221,7 +221,13 @@ def evaluate(reply, gate, boundary):
 
 def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
     configs = {key:config(args, key, name, cpus, boundary) for key in engines}
-    if boundary.startswith("http"):
+    if "sabre" in configs:
+        from sabre import serve as serve_query
+        root = Path(configs["sabre"]["raster"]).parent
+        with serve_query(args.sabre, root, args.logs/"sabre-server.log", cpus) as instance:
+            configs["sabre"]["sabre"] = instance
+            rounds(args, name, cpus, boundary, configs, pairs, stream, stage)
+    elif boundary.startswith("http"):
         files = {Path(c["raster"]).name:Path(c["raster"]) for c in configs.values()}
         with serve(files, args.rtt_ms) as server:
             for c in configs.values():
@@ -274,6 +280,7 @@ def main():
     parser.add_argument("--tbb", type=lambda p:Path(p).resolve(), help="Prefix for the optional oneTBB build")
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
+    parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
@@ -284,8 +291,10 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE):
+    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE) - {"sabre"}:
         parser.error("Unknown engine")
+    if "sabre" in args.engines and (not args.sabre or args.boundary not in ("persistent","resident")):
+        parser.error("Sabre requires --sabre and a resident or persistent study")
     if set(args.engines).intersection(DATABASE):
         if (args.cpus != [1] or args.boundary != "database" or
                 not all([args.db_build, args.db_socket, args.db_client])):
@@ -343,6 +352,10 @@ def main():
     if set(args.engines).intersection(DATABASE):
         from postgis import register
         register(args, meta, cpu_ids)
+    if "sabre" in args.engines:
+        meta["sabre_sha256"] = sha(args.sabre)
+        for key in ("postgis.py","sabre.py"):
+            meta["scripts"][key] = sha(ROOT/key)
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
     if "numpy-integral" in args.engines:
