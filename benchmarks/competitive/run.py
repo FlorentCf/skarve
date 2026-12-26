@@ -147,7 +147,7 @@ class Process:
         if cold:
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
         if self.child is None:
-            command, env = runtime(args, cfg)
+            command, env = getattr(args, "launcher", runtime)(args, cfg)
             if not cfg["raster"].startswith("http") and not Path(cfg["raster"]).is_file():
                 raise RuntimeError("Missing compiled or direct input")
             self.log = (args.logs / f"{cfg['engine']}.stderr").open("a")

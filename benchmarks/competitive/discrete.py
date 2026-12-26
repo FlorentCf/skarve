@@ -1,0 +1,172 @@
+"""Class C and label-map studies. No comparison to fractional Skarve is defined here."""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import datetime
+import json
+import os
+from pathlib import Path
+import platform
+
+from agreement import CASES, REG, ROOT
+from evidence import contrast, must, read_json, rows, summarize, validate
+from inference import crossover
+from run import config, rounds, runtime, sha
+
+LABELS = ["numpy-label","xrspatial","flox","dask-flox","duck-group"]
+DIRECT = ["rasterio","rasterstats","gdal-feature","gdal-raster","sedonadb"]
+ROSTERS = dict(center=[*DIRECT,"terrio-center","numpy-rasterize",*LABELS],
+               touch=[*DIRECT,"duck-raster"],hybrid=["qgis"])
+SEMANTICS = dict(center="Pixel center",touch="All touched",hybrid="QGIS center / fractional fallback")
+
+
+def launch(args,cfg):
+    command, env = runtime(args,cfg)
+    engine = cfg["engine"]
+    if engine=="qgis":
+        home = args.logs/"qgis"
+        home.mkdir(mode=0o700,parents=True,exist_ok=True)
+        env.update(QT_QPA_PLATFORM="offscreen",XDG_RUNTIME_DIR=str(home),HOME=str(home))
+        command[0] = "/usr/bin/python3"
+    elif engine=="sedonadb" and args.geoarrow:
+        env["PYTHONPATH"] = str(args.geoarrow)
+    return command,env
+
+
+def checked_costs(meta,folder):
+    selected = set(meta["engines"]) & set(LABELS)
+    if not selected:
+        return {}
+    host = read_json(folder/"host.json")
+    for key in ("cpu_ids","holdout","cpus"):
+        must(meta[key]==host[key],f"Label builds have different {key}")
+    must(meta["scripts"]["labels.py"]==host["program"],"Label generation changed")
+    records = list(rows(folder/"builds.jsonl"))
+    result = {}
+    for case in meta["cases"]:
+        group = sorted([r for r in records if r["case"]==case],key=lambda r:r["rep"])
+        must([r["rep"] for r in group]==list(range(1,REG["secondary"]["compile_reps"]+1))
+             and all(r["status"]=="ok" and r["cpus"]==meta["cpus"][0] for r in group),"Missing label builds")
+        last = group[-1]
+        for key in ("sha256","meta_sha256"):
+            must(last[key]==meta["labels"][case][key],"Labels differ from the timed build")
+        result[case] = dict(bytes=last["bytes"],original=last["original"],costs=[r["ms"] for r in group])
+    return result
+
+
+def analyze_discrete(folder,meta=None,build=None):
+    if meta is None:
+        meta = read_json(folder/"host.json")
+    validate(meta)
+    must(meta["category"]=="discrete" and meta["stage"]=="secondary","Wrong category")
+    rule = meta["rule"]
+    must(meta["boundary"]=="discrete-"+rule and set(meta["engines"])<=set(ROSTERS[rule]),
+         "Incompatible operations")
+    must(set(meta["cases"])<=set(REG["secondary"]["cases"]["label_map"]),"Unknown discrete case")
+    indexed = checked_costs(meta,build) if build else {}
+    records = defaultdict(list)
+    for row in rows(folder/"trials.jsonl"):
+        key = row["workload"],row["cpus"],row["engine"]
+        must(all(k in meta[field] for k,field in zip(key,("cases","cpus","engines"))),"Unscheduled record")
+        records[key].append(row)
+    report = dict(name=folder.name,commit=None,rule=rule,cells=[],cases=[],pairs=[],costs=[],confirmation=[])
+    for name in meta["cases"]:
+        for cpu in meta["cpus"]:
+            group = {}
+            for engine in meta["engines"]:
+                key = name,cpu,engine
+                item,times = summarize(folder.name,meta,*key,records[key])
+                item.update(semantics=SEMANTICS[rule],index=engine in LABELS,stage="discrete")
+                report["cells"].append(item)
+                group[engine] = (item,times)
+            direct = [k for k in group if k not in LABELS and group[k][1]]
+            if not direct:
+                continue
+            anchor = "rasterio" if "rasterio" in group else direct[0]
+            fastest = min(direct,key=lambda k:group[k][0]["ms"])
+            for engine in group:
+                if engine!=anchor:
+                    report["pairs"].append(contrast(group[anchor],group[engine],"discrete"))
+                if engine in LABELS and name in indexed and group[engine][1]:
+                    b = indexed[name]
+                    for baseline in dict.fromkeys(["numpy-rasterize",fastest]):
+                        if baseline not in direct:
+                            continue
+                        report["costs"].append(dict(series=folder.name,stage="discrete",case=name,cpus=cpu,
+                            target=engine,alternative=baseline,boundary=meta["boundary"],bytes=b["bytes"],
+                            original=b["original"],cost_scope="one label map, original bytes refer to source polygons",
+                            **crossover(b["costs"],group[engine][1],group[baseline][1])))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("work","output","logs","reference"):
+        parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
+    for key in ("bench","geoarrow","labels","build"):
+        parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
+    parser.add_argument("--cpus",type=int,default=4)
+    parser.add_argument("--rule",choices=ROSTERS,required=True)
+    cases = REG["secondary"]["cases"]["label_map"]
+    parser.add_argument("--cases",nargs="+",choices=cases,default=cases)
+    parser.add_argument("--engines",nargs="+")
+    parser.add_argument("--diagnostic",action="store_true")
+    args = parser.parse_args()
+    args.reference = args.reference/args.rule
+    args.engines = args.engines or ROSTERS[args.rule]
+    if set(args.engines)-set(ROSTERS[args.rule]):
+        parser.error("Different definition")
+    if len(set(args.engines))!=len(args.engines) or len(set(args.cases))!=len(args.cases):
+        parser.error("Duplicate case or engine")
+    indexed = set(args.engines)&set(LABELS)
+    if indexed and not (args.labels and args.build):
+        parser.error("Supply verified label maps and their construction records")
+    if not args.bench and any(k.startswith("gdal-") for k in args.engines):
+        parser.error("Pass --bench with a GDAL Python prefix")
+    ids = sorted(os.sched_getaffinity(0))
+    n = args.cpus
+    if not 1<=n<=len(ids):
+        parser.error("Invalid CPU count")
+    for directory in (args.output,args.logs):
+        directory.mkdir(parents=True,exist_ok=True)
+    args.r = args.skv = args.library = args.work
+    args.bench = args.bench or args.work
+    args.cache_mib = 128
+    args.memory_mib = None
+    args.launcher = launch
+    stage = "diagnostic" if args.diagnostic else "secondary"
+    boundary = "discrete-"+args.rule
+    pairs = 0 if args.diagnostic else REG["secondary"]["repetitions"]
+    scripts = ["worker.py","run.py","agreement.py","discrete_api.py","discrete.py","discrete_reference.py","labels.py"]
+    meta = dict(category="discrete",cpus=[n],cpu_ids=ids,rule=args.rule,engines=args.engines,cases=args.cases,
+                stage=stage,boundary=boundary,pairs=pairs,cache_mib=args.cache_mib,platform=platform.platform(),
+                reference={c:sha(args.reference/f"{c}.json") for c in args.cases},python=platform.python_version(),
+                started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                cpu_model=next((x.split(":")[-1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines()
+                                if x.startswith("model name")),None),
+                scripts={p:sha(ROOT/p) for p in scripts},registration=sha(ROOT/"registration.json"),
+                holdout=sha(ROOT/"holdout.json"))
+    if indexed:
+        meta["labels"] = {}
+        for case in args.cases:
+            path = args.labels/f"{case}-{REG['secondary']['compile_reps']}.tif"
+            meta["labels"][case] = dict(sha256=sha(path),meta_sha256=sha(path.with_suffix(".json")))
+        checked_costs(meta,args.build)
+    with (args.output/"host.json").open("x") as f:
+        print(json.dumps(meta,indent=2),file=f)
+    os.sched_setaffinity(0,ids[:n])
+    with (args.output/"trials.jsonl").open("x") as f:
+        for case in args.cases:
+            jobs = {}
+            for key in args.engines:
+                cfg = config(args,key,case,n,boundary)
+                cfg["rule"] = args.rule
+                if key in LABELS:
+                    cfg["labels"] = str(args.labels/f"{case}-{REG['secondary']['compile_reps']}.tif")
+                jobs[key] = cfg
+            rounds(args,case,n,boundary,jobs,pairs,f,stage)
+
+
+if __name__=="__main__":
+    main()

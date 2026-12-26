@@ -13,6 +13,7 @@ on:
           - replicate
           - review
           - review-pairs
+          - discrete-sql
       source_run:
         description: Completed four-shard rigorous run ID (review-pairs only)
         type: string
@@ -30,10 +31,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-sota-${{ github.ref }}${{ (inputs.intensity == 'replicate' || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
+  group: bench-sota-${{ github.ref }}${{ (inputs.intensity == 'replicate' || inputs.intensity == 'discrete-sql' || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
   cancel-in-progress: true
 
 jobs:
+  signed-duckdb-raster:
+    if: inputs.intensity == 'discrete-sql' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMEXPR_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      PROJ_NETWORK: 'OFF'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned clients and the signed SQL extensions
+        run: |
+          cd benchmarks/competitive
+          mkdir -p "$RUNNER_TEMP/extra" "$RUNNER_TEMP/report"
+          python -m pip install --only-binary=:all: --no-cache-dir -r requirements.lock -r env/sedona-extra.lock
+          python -m pip freeze --all > "$RUNNER_TEMP/report/requirements.txt"
+          python discrete_sql.py install "$RUNNER_TEMP/extra" "$RUNNER_TEMP/report"
+      - name: Check frozen inputs and compare all-touched sums against GEOS
+        run: |
+          cd benchmarks/competitive
+          python prepare.py --work "$RUNNER_TEMP/data"
+          python discrete_reference.py --work "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/reference"
+          python discrete.py --work "$RUNNER_TEMP/data" --reference "$RUNNER_TEMP/reference" \
+            --output "$RUNNER_TEMP/report" --logs "$RUNNER_TEMP/logs" --cpus 4 --rule touch \
+            --engines rasterio rasterstats sedonadb duck-raster
+          python discrete_sql.py report "$RUNNER_TEMP/extra" "$RUNNER_TEMP/report"
+      - name: Retain every trial including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: discrete-sql
+          path: ${{ runner.temp }}/report/
+          retention-days: 30
+
   paired-review:
     if: inputs.intensity == 'review-pairs' && github.event.repository.private == false
     runs-on: ubuntu-24.04
@@ -145,7 +187,7 @@ jobs:
           retention-days: 30
 
   sota-ubuntu-x64:
-    if: inputs.intensity != 'replicate' && !startsWith(inputs.intensity, 'review')
+    if: inputs.intensity != 'replicate' && inputs.intensity != 'discrete-sql' && !startsWith(inputs.intensity, 'review')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:

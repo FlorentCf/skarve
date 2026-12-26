@@ -319,6 +319,9 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta):
 
 def analyze(folder, build=None, complete_only=False, integral=None, database=None):
     meta = read_json(folder / "host.json")
+    if meta.get("category") == "discrete":
+        from discrete import analyze_discrete
+        return analyze_discrete(folder,meta)
     validate(meta)
     builds = {"skarve-skv":verified_builds(build, meta), "numpy-integral":integral_builds(integral,meta)}
     builds.update(database_builds(database,meta))

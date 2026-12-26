@@ -33,7 +33,7 @@ def kept_open(config):
     directory = Path("/proc/self/fd")
     if not directory.exists():
         return None
-    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson")
+    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels")
                 if key in config and "://" not in config[key]}
     count = 0
     for link in directory.iterdir():
@@ -157,7 +157,9 @@ def gdal_api(config):
     if "median" in fields:
         raise NotImplementedError("No equivalent fractional quantile")
     kwargs = dict(output="", output_format="MEM", stat=fields, include_field=["zone_id"])
-    if config["boundary"] != "default" or config["engine"] != "gdal-center":
+    if "rule" in config:
+        kwargs["pixels"] = "all-touched" if config["rule"]=="touch" else "default"
+    elif config["boundary"] != "default" or config["engine"] != "gdal-center":
         kwargs["pixels"] = "default" if config["engine"] == "gdal-center" else "fractional"
     if config["boundary"] != "default" and config["engine"] != "gdal-center":
         kwargs["strategy"] = config["engine"].split("-")[1]
@@ -291,6 +293,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if "rule" in config:
+        from discrete_api import setup as discrete
+        return discrete(config)
     if engine.startswith("numpy-"):
         from rectangles import numpy_api
         return numpy_api(config)
