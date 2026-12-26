@@ -54,6 +54,18 @@ Which pixels are missing is decided as in GDAL, with a few differences:
 
 ## Zarr stores
 
+**Raster arrays.** The native v2 and v3 readers take `[rows, columns]` or
+`[bands, rows, columns]`. For a four-dimensional array, select a time or
+level first. Pixels can be signed or unsigned 8-, 16- or 32-bit integers,
+or 32- or 64-bit floats. This excludes boolean, 16-bit float and 64-bit
+integer pixels. These limits apply to the raster values. Coordinate arrays
+can also contain 64-bit integers.
+
+In v2, the only supported filter is `shuffle`. Chunks can be uncompressed
+or compressed with zlib, gzip, Zstandard or Blosc. In v3, use a regular
+chunk grid. The reader understands `bytes`, `transpose`, `gzip`, `zstd`,
+`blosc`, `crc32c` and `sharding_indexed`.
+
 **Position.** The transform comes from the `GeoTransform` or `proj:transform`
 attribute (of the array, its `grid_mapping` variable or the root group), and
 otherwise from evenly spaced `x`/`y` coordinates. If a store has both, they must
