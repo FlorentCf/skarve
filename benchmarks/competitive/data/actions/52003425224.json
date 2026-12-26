@@ -1,0 +1,63 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52003425224",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "2709b6dcdbc6e127d698ebacfb8293f91fbb2a1f",
+  "created_at": "2026-12-26T20:21:28Z",
+  "updated_at": "2026-12-26T20:27:45Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 52003425224,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "discrete-julia",
+      "digest": "sha256:9e55acd4edef9869c83d19476479a8891dcf5c128fc1b195617e3807c56d270d",
+      "size_in_bytes": 28829,
+      "expires_at": "2027-01-25T20:27:39Z",
+      "id": 17934010716
+    }
+  ],
+  "jobs": [
+    {
+      "id": 160788773331,
+      "name": "discrete-julia",
+      "conclusion": "success",
+      "started_at": "2026-12-26T20:21:33Z",
+      "completed_at": "2026-12-26T20:27:44Z",
+      "notices": [
+        {
+          "title": "All touched · hex",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 334.78515625 | 959.480641 | 11027911 | 0 | 991.1569599999999 988.715215 992.598989 991.839793 982.9222689999999 964.587859 969.600278 960.9396049999999 957.2084269999999 968.4604569999999 973.0227299999999 970.5423599999999 976.5005339999999\nsedonadb | ok | 13 | 568.85546875 | 71.849952 | 595059 | 0 | 35.597546 35.893429 37.697744 35.509862 37.581021 32.961487 36.53877 36.609049999999996 36.492585 36.601383 37.358249 34.226284 37.095714\njulia | ok | 13 | 998.45703125 | 130.544704 | 11039974 | 0 | 81.226549 127.543208 56.985253 57.394571 48.088747 49.812038 48.380299 115.309219 47.755265 56.227339 48.321893 49.749138 116.559729"
+        },
+        {
+          "title": "All touched · boxes",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 322.3359375 | 1863.519867 | 3604608 | 0 | 1896.332487 1876.31254 1914.907418 1948.0045499999999 1958.9010449999998 1945.5647159999999 1924.056302 1924.026787 1895.685193 1897.460893 1938.7923509999998 1931.304498 1925.319386\nsedonadb | ok | 13 | 575.1796875 | 124.682504 | 819892 | 0 | 60.991392 60.672537 61.011283 61.398332999999994 61.629853999999995 61.730737999999995 62.492999999999995 59.959632 61.64541 62.477306 61.633567 62.336012999999994 62.677459\njulia | ok | 13 | 997.37109375 | 145.585719 | 3625378 | 0 | 80.512045 82.687619 63.582447 126.065402 58.304023 63.58484 117.982505 50.955169 55.942571 120.829831 58.559582 62.123272 116.686945"
+        },
+        {
+          "title": "All touched reference and host",
+          "message": "Host Intel(R) Xeon(R) 6975P-C • CPU IDs [0, 1, 2, 3]\nHoldout be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f\nRaw trials 1518c61f63e453411a489ea4eec17eb12053a98710f005fc1fcad657e9dcabcd\nboxes GEOS 4d2c825d6ae01cc1470c0b505a60c19fdd8a5086ce05727cfb08d806356fc682\nhex GEOS ea53a44ae7d22a5195f0ecf11bfffac0007985d924d28d2b74004dde851e663e"
+        },
+        {
+          "title": "Pixel center · hex",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 337.11328125 | 937.1970329999999 | 11027911 | 0 | 958.8279839999999 953.44551 950.706652 933.873342 950.078391 970.868423 960.2534019999999 952.2769159999999 959.841235 937.761117 939.5622999999999 935.8104119999999 942.996934\nsedonadb | ok | 13 | 576.2890625 | 63.550472 | 595059 | 0 | 36.127854 34.943968999999996 34.794353 33.677768 34.563609 33.568993999999996 35.701917 35.714369999999995 35.379728 35.047993 35.651250999999995 33.813477 34.834410999999996\njulia | ok | 13 | 989.9375 | 127.144776 | 11039974 | 0 | 79.807948 128.720937 53.795067 56.607357 44.757981 49.03144 51.460279 121.869364 42.644099 54.249234 48.099308 47.708122 112.176138"
+        },
+        {
+          "title": "Pixel center · boxes",
+          "message": "Engine | status | valid | peak MiB | median CPU ms | median logical bytes | max scaled deviation | query ms in round order\nrasterio | ok | 13 | 319.65234375 | 1831.111032 | 3604608 | 0 | 1932.1293429999998 1901.431914 1928.323453 1866.3967659999998 1880.203918 1887.8419709999998 1872.0088959999998 1863.3591 1863.072532 1879.016997 1918.19092 1911.925288 1861.290587\nsedonadb | ok | 13 | 576.0078125 | 120.64551999999999 | 819896 | 0 | 60.118303999999995 60.909422 58.477335 62.224961 60.93317 62.484913 60.59889 60.177569999999996 59.671982 60.590199 60.320693999999996 60.072911999999995 61.268885999999995\njulia | ok | 13 | 995.55859375 | 141.109703 | 3625378 | 0 | 78.450499 77.52657 61.319001 126.179992 51.25417 61.685529 112.096354 49.493897 53.454572 115.861863 50.77826 55.781691 113.38797"
+        },
+        {
+          "title": "Pixel center reference and host",
+          "message": "Host Intel(R) Xeon(R) 6975P-C • CPU IDs [0, 1, 2, 3]\nHoldout be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f\nRaw trials fbfa24fbb0672d98fcfc8827b0fa6e58ebf71c1decbabf4f8729563a43f3d0a8\nboxes GEOS 33ca122d10a660fa50083adff4177767a063ab54de2128b55db0f7b8a282a078\nhex GEOS 06a063e63747dd1770696f842dbaa426d3ce34b1e5bd177b3c0c02c103d7e6f4"
+        },
+        {
+          "title": "Manifest digest",
+          "message": "615332a4e55e834c11e391cdbeb91f2d1903b0c392644c8c6905efd311d0a0ab"
+        },
+        {
+          "title": "Julia environment",
+          "message": "Julia 1.13.5 with Rasters 0.15.0, GeoDataFrames 0.4.4, ArchGDAL 0.10.12 and JSON 1.14.0"
+        }
+      ]
+    }
+  ]
+}

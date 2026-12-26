@@ -1,0 +1,14 @@
+{
+  "center": {
+    "boxes": "33ca122d10a660fa50083adff4177767a063ab54de2128b55db0f7b8a282a078",
+    "hex": "06a063e63747dd1770696f842dbaa426d3ce34b1e5bd177b3c0c02c103d7e6f4"
+  },
+  "hybrid": {
+    "boxes": "3d015abdc38dc4a327f60d09142780d0f87c84dff76873eca5fc8204784a7bf1",
+    "hex": "f5d51e9c0b96ee795d85991b698a84ef684542d900595146bd51fed7008e9d0e"
+  },
+  "touch": {
+    "boxes": "4d2c825d6ae01cc1470c0b505a60c19fdd8a5086ce05727cfb08d806356fc682",
+    "hex": "ea53a44ae7d22a5195f0ecf11bfffac0007985d924d28d2b74004dde851e663e"
+  }
+}

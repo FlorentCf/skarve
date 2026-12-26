@@ -13,6 +13,49 @@ from discrete_api import remap
 
 
 class Inclusion(TestCase):
+    def test_julia_rules_never_pool(self):
+        from agreement import ROOT
+        from discrete_results import review
+        data = json.loads((ROOT/"data/actions/52003425224.json").read_bytes())
+        center, touch = review(data)
+        self.assertNotEqual(center["name"], touch["name"])
+        self.assertEqual(len(center["cells"]),6)
+        self.assertEqual(len(touch["cells"]),6)
+        self.assertTrue(all(c["eligible"] and c["semantics"]=="Pixel center" for c in center["cells"]))
+        self.assertTrue(all(c["eligible"] and c["semantics"]=="All touched" for c in touch["cells"]))
+        self.assertTrue(all(p["n"]==13 for rep in (center,touch) for p in rep["pairs"]))
+
+    def test_signed_run_replay(self):
+        from agreement import ROOT
+        from discrete_results import review
+        source = ROOT/"data/actions"
+        initial, = review(json.loads((source/"51999710132.json").read_bytes()))
+        self.assertEqual(len([c for c in initial["cells"] if not c["eligible"]]),2)
+        data = json.loads((source/"52001941664.json").read_bytes())
+        final, = review(data)
+        self.assertEqual(len(final["cells"]),8)
+        self.assertTrue(all(c["eligible"] and c["semantics"]=="All touched" for c in final["cells"]))
+        self.assertTrue(all(p["n"]==13 and p["verdict"]=="descriptive" for p in final["pairs"]))
+        msg = next(n for n in data["jobs"][0]["notices"] if n["title"]=="Extension check")
+        msg["message"] = msg["message"].replace("raster 1.8.1","other")
+        with self.assertRaisesRegex(ValueError,"signed extension digest"):
+            review(data)
+
+    def test_missing_accurate_trial_or_reference(self):
+        from agreement import ROOT
+        from discrete_results import review
+        data = json.loads((ROOT/"data/actions/52001941664.json").read_bytes())
+        msg = next(n for n in data["jobs"][0]["notices"] if n["title"].endswith(" · hex"))
+        raw = msg["message"]
+        msg["message"] = raw.rsplit(" ",1)[0]
+        with self.assertRaisesRegex(ValueError,"Incomplete discrete vector"):
+            review(data)
+        msg["message"] = raw
+        host = next(n for n in data["jobs"][0]["notices"] if n["title"].endswith("reference and host"))
+        host["message"] = host["message"].replace("hex GEOS","hex OTHER")
+        with self.assertRaisesRegex(ValueError,"reference mismatch"):
+            review(data)
+
     def test_signed_installer_tracks_both_failures(self):
         if platform.system()!="Linux" or platform.machine()!="x86_64":
             self.skipTest("Linux x86_64 only")
