@@ -12,7 +12,7 @@ from export_study import compact, csv_bytes, html, label, pack, write_exports
 
 
 def example():
-    row = dict(engine="test", series="a", case="retail", raster="pop.tif", boundary="warm-files",
+    row = dict(engine="test", series="a", case="retail", cpus=4, raster="pop.tif", boundary="warm-files",
                ms=None, answer_count=0, eligible=False, reason="</script><script>unexpected()</script>")
     report = dict(name="a", cells=[row], pairs=[], costs=[], all_in=[])
     return dict(candidate="a"*40, pending=[], series=[report], decisions=[])
@@ -56,6 +56,6 @@ class Export(unittest.TestCase):
             write_exports(data,out)
             first = (out/"study.json.gz").read_bytes()
             self.assertEqual(json.loads(gzip.decompress(first)),data)
-            self.assertEqual(len(list(out.glob("*.csv"))),5)
+            self.assertEqual(len(list(out.glob("*.csv"))),6)
             write_exports(data,out)
             self.assertEqual((out/"study.json.gz").read_bytes(),first)

@@ -11,6 +11,7 @@ from pathlib import Path
 from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
 from study import gather
+from tradeoffs import advantage, external, faster
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -133,6 +134,12 @@ def write_exports(data,out):
     tables = display_data(data)
     for k in (*VIEWS,"decisions"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
+    # Keep a complete denominator. Resource counters, total-cost windows,
+    # availability and wall-clock direction are distinct kinds of evidence.
+    cases = list(external(data))
+    for r in cases:
+        r.update(speed_signal=faster(r),any_signal=advantage(r))
+    (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
 
 
 def html(data):
