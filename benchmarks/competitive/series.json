@@ -357,5 +357,12 @@
     "steps": [
       "sessions.py --sha $sha --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --geos-grid $work/geos_grid.so --output $work/raw/sessions --logs $work/errors/sessions --bench $gdal"
     ]
+  },
+  "features-cli": {
+    "driver": "1b1c266c33c35a1ab56f995b8b795c3283555780",
+    "label": "Native commands with polygon output",
+    "steps": [
+      "native_commands.py --terrio $work/terrio-release/terrio --work $work/frozen --skv $work/skv-$rev --reference $work/ref --output $work/raw/features-cli --logs $work/errors/features-cli --meter $work/meter --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --library $library --sha $sha"
+    ]
   }
 }
