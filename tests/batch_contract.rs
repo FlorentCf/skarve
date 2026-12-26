@@ -624,8 +624,8 @@ fn every_quantile_pass_uses_the_same_slice_io_budget() {
 
 #[test]
 fn narrow_quantiles_trade_passes_for_memory_across_zones() {
-    // Every value falls in one first-pass bucket. Keeping that entire bucket would
-    // take 8 MiB per zone just for the values, before any scratch or geometry.
+    // Two outliers keep the first histogram wide. All other values fall in
+    // one bucket. Keeping them would cost nearly 8 MiB per zone before scratch.
     let edge = 1024;
     let n = edge * edge;
     let mut source = Source::new(0, None);
@@ -634,6 +634,8 @@ fn narrow_quantiles_trade_passes_for_memory_across_zones() {
     source.meta.grid.transform[3] = edge as f64;
     source.meta.bands.truncate(1);
     source.values = vec![(0..n).map(|i| 1024. + i as f64 / n as f64).collect()];
+    source.values[0][0] = -1.0e100;
+    source.values[0][n - 1] = 1.0e100;
     source.masks = vec![vec![true; n]];
     let cancel = AtomicBool::new(false);
     let measure = |working_bytes| {

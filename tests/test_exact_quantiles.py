@@ -137,6 +137,27 @@ def test_batch_can_skip_row_summaries_when_only_the_pixels_fit():
             assert bool(page["metrics"]["row_prefix_builds"]) == bool(extra)
 
 
+def test_batch_uses_the_range_seen_in_the_quantile_survey():
+    # All values share their high bits. A first histogram over all possible
+    # floats would put them in the same bucket and take a fourth pass.
+    edge = 768
+    values = np.random.default_rng(42).uniform(1024, 1025, (edge, edge))
+    with Skarve() as engine, engine.infuse_array(values, TRANSFORM, "EPSG:3857", copy=False) as source:
+        page, = engine.cleave({
+            "zones": [dict(id="z", version="1", geometry=rectangle(edge, edge))],
+            "slices": [dict(id="s", source=source.id)],
+            "crs": "EPSG:3857",
+            "tile_edge": 256,
+            "options": {"statistics": ["median"]},
+            "budget": dict(working_bytes=8 << 20, geometry_bytes=1 << 20,
+                           tile_bytes=1 << 20, output_bytes=1 << 18, max_windows=27),
+        })
+    band = page["rows"][0]["bands"][0]
+    assert band["median"] == inverted_cdf(values.ravel(), [0.5])[0]
+    assert band.get("min") is None and band.get("max") is None
+    assert page["metrics"]["windows_read"] <= 27
+
+
 def test_values_that_share_their_leading_bits_do_not_exhaust_the_sample_budget():
     # Nine million distinct values, more than can be kept, all in one coarse histogram bucket.
     edge = 3000

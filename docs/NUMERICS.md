@@ -63,6 +63,11 @@ Geometry, boundary samples and tile buffers also need memory. In a native
 across the zones and bands. Smaller budgets can require more reads. Every
 pass uses the same quantile definition.
 
+When Skarve first counts pixels by range, it uses the high bits that the
+values have in common to make the ranges narrower. If a later value widens
+the range, each old bucket still falls entirely inside one new bucket.
+Its exact count can move with it. Workers combine counts the same way.
+
 Some requests have to keep all distinct values of a zone, and fail if a band has
 more than 8,388,608 of them: weighted quantiles, statistics such as `majority` and
 `variety`, `carve_partial`, `cleave` with an expression or a mask, and `carve` on

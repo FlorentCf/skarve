@@ -280,6 +280,39 @@ impl Range {
         let lo = self.lo + ((bucket as u64) << self.shift);
         (lo, lo.saturating_add((1 << self.shift) - 1).min(self.hi))
     }
+
+    /// Use the common high bits of the keys seen in the survey. As more
+    /// values arrive we can lose high bits, never gain them. Each old bucket
+    /// then belongs entirely to one new bucket. Fold adjacent counts in
+    /// place before moving them to their new offset.
+    fn cover(&mut self, mut lo: u64, mut hi: u64, first: bool) {
+        if !first {
+            if self.lo <= lo && hi <= self.hi {
+                return;
+            }
+            lo = lo.min(self.lo);
+            hi = hi.max(self.hi);
+        }
+        let n = self.counts.len();
+        let shared_bits = (lo ^ hi | (n - 1) as u64).leading_zeros();
+        let mask = u64::MAX >> shared_bits;
+        let shift = 64 - shared_bits - n.ilog2();
+        let start = lo & !mask;
+        if !first {
+            let stride = 1 << (shift - self.shift).min(n.ilog2());
+            let kept = n / stride;
+            for i in 0..kept {
+                self.counts[i] = self.counts[i * stride..(i + 1) * stride].iter().sum();
+            }
+            let offset = ((self.lo - start) >> shift) as usize;
+            self.counts.copy_within(..kept, offset);
+            self.counts[..offset].fill(0);
+            self.counts[offset + kept..].fill(0);
+        }
+        self.lo = start;
+        self.hi = hi | mask;
+        self.shift = shift;
+    }
 }
 
 /// Exact pixel counts of distinct keys, up to a limit.
@@ -490,14 +523,27 @@ impl Selection {
         if self.pass == Pass::Survey {
             let (mut count, mut extrema) = (0, [f64::INFINITY, f64::NEG_INFINITY]);
             band.each_block(spans, |values| {
+                if values.is_empty() {
+                    return Ok(());
+                }
                 count += values.len() as u64;
                 extend(&mut extrema, values);
+                let first = self.pixels[1] == 0 && self.fixed.is_empty();
+                self.ranges[0].cover(key_of(extrema[0]), key_of(extrema[1]), first);
                 self.survey_block(values);
                 Ok(())
             })?;
+            let first = self.pixels[1] == 0 && self.fixed.is_empty();
+            let (mut lo, mut hi) = (u64::MAX, 0);
             band.each_cell(cells, |value, fraction| {
-                self.fixed.push((key_of(value), fraction))
+                let key = key_of(value);
+                lo = lo.min(key);
+                hi = hi.max(key);
+                self.fixed.push((key, fraction));
             });
+            if lo <= hi {
+                self.ranges[0].cover(lo, hi, first);
+            }
             if count > 0 {
                 self.tiles[tile] = Extent::new(count, extrema[0], extrema[1]);
             }
@@ -523,8 +569,9 @@ impl Selection {
         find_keys(values, keys);
         self.pixels[1] += values.len() as u64;
         let everything = &mut self.ranges[0];
-        for key in &*keys {
-            everything.counts[(key >> everything.shift) as usize] += 1;
+        for &key in &*keys {
+            let bucket = everything.bucket(key);
+            everything.counts[bucket] += 1;
         }
         if !self.found.full {
             keys.iter().for_each(|&key| self.found.add(key, 1));
@@ -603,12 +650,19 @@ impl Selection {
     }
 
     /// Take over what a fork has found.
-    fn absorb(&mut self, fork: Self) -> Result<()> {
+    fn absorb(&mut self, mut fork: Self) -> Result<()> {
         for (tile, unread) in self.unread.iter_mut().enumerate() {
             if *unread && !fork.unread[tile] {
                 *unread = false;
                 self.tiles[tile] = fork.tiles[tile];
             }
+        }
+        if self.pass == Pass::Survey && (fork.pixels[1] > 0 || !fork.fixed.is_empty()) {
+            // Both surveys must use the same buckets before adding counts.
+            let first = self.pixels[1] == 0 && self.fixed.is_empty();
+            let (own, other) = (&mut self.ranges[0], &mut fork.ranges[0]);
+            own.cover(other.lo, other.hi, first);
+            other.cover(own.lo, own.hi, false);
         }
         self.fixed.extend(fork.fixed);
         for (range, more) in self.ranges.iter_mut().zip(fork.ranges) {
@@ -675,6 +729,12 @@ impl Selection {
             self.unread.iter().all(|u| !u),
             "exact quantile selection skipped a tile"
         );
+        if self.pass == Pass::Survey {
+            for target in &mut self.targets {
+                target.lo = self.ranges[0].lo;
+                target.hi = self.ranges[0].hi;
+            }
+        }
         if self.pass == Pass::Collect || !self.found.full {
             return Ok(true);
         }
@@ -1451,6 +1511,35 @@ mod tests {
     use num_bigint::BigInt;
     use num_rational::BigRational;
     use num_traits::Zero;
+
+    #[test]
+    fn widening_the_survey_retains_every_count_in_its_new_bucket() {
+        for bits in [2, 8, 16] {
+            let mut range = Range::new(0, u64::MAX, bits);
+            range.counts = vec![0; range.buckets()];
+            let mut seen = Vec::new();
+            let center = key_of(-1024.);
+            let keys = (0..64).map(|bit| center ^ (1 << bit));
+            for key in [center, center]
+                .into_iter()
+                .chain(keys)
+                .chain([0, u64::MAX])
+            {
+                range.cover(key, key, seen.is_empty());
+                let i = range.bucket(key);
+                range.counts[i] += 1;
+                seen.push(key);
+                let mut expected = vec![0; 1 << bits];
+                for &value in &seen {
+                    let bucket = range.bucket(value);
+                    let (lo, hi) = range.bucket_keys(bucket);
+                    assert!((lo..=hi).contains(&value));
+                    expected[bucket] += 1;
+                }
+                assert_eq!(range.counts, expected);
+            }
+        }
+    }
 
     struct Random(u64);
     impl Random {
