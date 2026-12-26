@@ -56,14 +56,24 @@ try {
 
 ### Rasters in typed arrays
 
+Save this as `example.mjs` and run `node example.mjs`. The zone covers a pixel
+with value 2 and half of one with value 8. Its sum is `2 + 0.5 × 8 = 6`.
+
 ```js
-const raster = {
-  width: 100, height: 50, crs: 'EPSG:32631',
-  // West edge, pixel width, 0, north edge, 0, negative pixel height
-  transform: [500000, 10, 0, 6000000, 0, -10],
-  bands: [{ values: new Float32Array(5000), nodata: -9999 }],
+import { zonalStats } from '@skarve/engine';
+
+const zone = {
+  type: 'Polygon',
+  coordinates: [[[0, 0], [1.5, 0], [1.5, 1], [0, 1], [0, 0]]],
 };
-await zonalStats(zones, raster, 'mean');
+const raster = {
+  width: 2, height: 1, crs: 'EPSG:3857',
+  // West edge, pixel width, 0, north edge, 0, negative pixel height
+  transform: [0, 1, 0, 1, 0, -1],
+  bands: [{ values: new Float32Array([2, 8]) }],
+};
+console.log(await zonalStats([zone], raster, ['count', 'sum', 'mean', 'median']));
+// [{ count: 1.5, sum: 6, mean: 4, median: 2 }]
 ```
 
 ## Persistent sessions (`Skarve` / `Source`)

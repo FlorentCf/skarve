@@ -14,6 +14,8 @@ table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], in
 1  Condroz  248.119402  352.0  301.0
 ```
 
+The default result is a pandas DataFrame. For a list of dictionaries with just Skarve installed, add `output="records"`. You can [try a two-pixel example](docs/getting-started.md#try-it-without-data-files) before opening your own files.
+
 Skarve is an engine for zonal statistics, written in Rust, for Linux, macOS and Windows. The same call exists in [Python](docs/zonal-stats.md), in [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`), in [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`) and on the [command line](docs/cli.md#statistics-of-zones):
 
 ```sh
@@ -33,9 +35,11 @@ For repeated queries you can keep a raster open, process many slices in one job 
 
 ## Install
 
+To try this checkout before the 0.5.0 packages are available, follow [From a checkout](docs/INSTALL.md#from-a-checkout). For a published release, use the command for your language.
+
 ```sh
-# Python 3.10+: `import skarve` and the command `skarve`
-pip install skarve-engine==0.5.0
+# Python 3.10+ with the DataFrame output shown above
+python -m pip install skarve-engine==0.5.0 pandas
 
 # Node.js 20+ / TypeScript, also with the command `skarve`
 npm install @skarve/engine@0.5.0
@@ -44,13 +48,13 @@ npm install @skarve/engine@0.5.0
 uv tool install skarve-engine==0.5.0
 ```
 
-On Linux, macOS and Windows, nothing else is needed: no GDAL and no compiler. `cargo` compiles Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF and rare formats, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+The [prebuilt packages](docs/INSTALL.md#finished-packages) run without GDAL or a compiler. In Python you can omit `pandas` for records, CSV or JSON. Try `python -m skarve smoke` to check the installation. The result includes `"ok":true` and a fractional sum of 2.
 
-If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
+Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See the [Rust guide](docs/rust.md) and [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 ## How fast
 
-Seconds for the mean, the smallest and the largest pixel of every zone, on a raster of 100 million pixels and 4 cores:
+Seconds for the mean, the smallest and the largest pixel of every zone, on a raster of 100 million pixels and 4 cores. These are the fastest of four runs, except for exactextract and GDAL on a million zones, which ran once.
 
 | | 10,000 small zones | 10,000 medium | 500 large | 1,000,000 small |
 |---|---:|---:|---:|---:|

@@ -17,6 +17,9 @@
   over HTTP, Zarr stores, SKV v0 snapshots, and the selected CF scientific-grid
   envelope are explicit reader contracts, not every format GDAL can open. See the
   [capability manifest](capability-manifest.json).
+- **[Zarr](sources-and-caching.md#zarr-stores)** takes two or three dimensions
+  with rows and columns last. The raster data types are 8-, 16- and 32-bit
+  integers and 32- and 64-bit floats. The only v2 filter is `shuffle`.
 - **SKV v0 snapshots**: Optional self-contained lossless snapshots for the
   declared typed TIFF/COG contract. Preserves raw sample/mask bits and exposed
   metadata, with up to 64 stored bands and 128 GiB per object (131,072 leaf

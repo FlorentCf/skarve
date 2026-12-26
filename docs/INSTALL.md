@@ -1,5 +1,8 @@
 # Install Skarve
 
+If 0.5.0 is not on your registry yet, you can [use a wheel from GitHub or build
+from a checkout](#from-a-checkout).
+
 | For | Install | You get |
 |---|---|---|
 | Python 3.10 or later | `pip install skarve-engine==0.5.0` | `import skarve` and the command `skarve` |
@@ -7,8 +10,6 @@
 | Rust | `cargo add skarve@0.5.0` | the library `raster_engine`, see the [Rust guide](rust.md) |
 | Command line only | `uv tool install skarve-engine==0.5.0` or `pipx install skarve-engine==0.5.0` | the command `skarve` |
 | C | a build of the library, see [below](#build-and-test-from-source) | [`skarve_v05.h`](../include/skarve_v05.h), [`skarve_bulk.h`](../include/skarve_bulk.h), [`skarve_source_buffer.h`](../include/skarve_source_buffer.h) |
-
-If a registry doesn't offer this version yet, [install it from a checkout](#from-a-checkout).
 
 ## Finished packages
 
@@ -26,8 +27,15 @@ On other systems, `pip` and `npm` build Skarve [from source](#builds-from-source
 
 ## Python
 
-Skarve needs no other package. Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
-NumPy or a list. Zones can be GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, in
+Check the installation with `python -m skarve smoke`. A successful query prints
+`"ok":true` and a fractional sum of 2.
+
+`zonal_stats` returns a pandas DataFrame by default. Install pandas with
+`python -m pip install pandas`, or pass `output="records"` to get a list of
+dictionaries with just Skarve installed. The other [output options](zonal-stats.md#results)
+include GeoPandas, Polars, PyArrow and NumPy.
+
+Zones can be GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, in
 any [coordinate system](coordinate-systems.md). For the other formats that GDAL knows, there is
 
 ```sh
@@ -150,7 +158,16 @@ $env:PATH = "$gdalHome\bin;$env:PATH"
 
 ### From a checkout
 
-This builds the packages for the registries, in a clean Git checkout:
+For Python, you can skip compilation if a [Wheels run](https://github.com/FlorentCf/skarve/actions/workflows/build-wheels.yml)
+has built the commit you want. Sign in to GitHub, check the repository and commit
+on the run page, and download the artifact for your system, such as
+`wheel-linux-x86_64`. Extract the ZIP and use `python -m pip install` with the
+path to the `.whl` file. The artifacts expire after 14 days.
+
+To build the source packages instead, start in the root of a clean Git checkout.
+The packaging step needs [Rust](#builds-from-source), Python and npm. On
+Windows use `py` to create the environment and `.venv\Scripts\python.exe`
+where the commands show `.venv/bin/python`.
 
 ```sh
 python3 -m venv .venv
@@ -161,14 +178,13 @@ python3 -m venv .venv
 Then install the one you need:
 
 ```sh
-python3 -m pip install dist/registry-source/skarve_engine-0.5.0.tar.gz
+.venv/bin/python -m pip install dist/registry-source/skarve_engine-0.5.0.tar.gz
+.venv/bin/python -m skarve smoke
 npm install /path/to/skarve/dist/registry-source/skarve-engine-0.5.0.tgz
 cargo install --path . --locked
 ```
 
-The [workflow for wheels](../.github/workflows/build-wheels.yml) also keeps its wheels and npm packages
-for 14 days, as files of each run on GitHub. [This](REGISTRY_PACKAGES.md#finished-packages) is how to
-build one yourself.
+You can also [build wheels and npm packages](REGISTRY_PACKAGES.md#finished-packages) for your system.
 
 ## Try generated data
 

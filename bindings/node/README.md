@@ -28,7 +28,12 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
 npm install @skarve/engine@0.5.0
 ```
 
-This works with Node.js 20 or later on Linux, also Alpine, macOS and Windows. It needs no compiler and no GDAL.
+Try the [two-pixel example](https://github.com/FlorentCf/skarve/blob/main/docs/node.md#rasters-in-typed-arrays)
+without downloading any data.
+
+Prebuilt packages work with Node.js 20 or later on
+[supported systems](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#finished-packages)
+without a compiler or GDAL.
 On other systems, and if you want [what GDAL adds](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#what-gdal-adds),
 npm compiles the included Rust library, see
 [Builds from source](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#builds-from-source).
@@ -36,6 +41,7 @@ npm compiles the included Rust library, see
 The package also has the command `skarve`:
 
 ```sh
+npx skarve smoke
 npx skarve zonal-stats counties.geojson elevation.tif --stats mean,max --include name
 ```
 
