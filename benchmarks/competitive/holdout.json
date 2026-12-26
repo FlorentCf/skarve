@@ -1,0 +1,423 @@
+{
+  "rasters": {
+    "azores.tif": {
+      "bands": 1,
+      "blocks": [
+        2,
+        3840
+      ],
+      "bytes": 156592,
+      "cols": 3840,
+      "compression": "deflate",
+      "crs": "EPSG:4326",
+      "dtype": "uint8",
+      "nodata": null,
+      "path": "inputs/azores.tif",
+      "rows": 1920,
+      "sha256": "397a015dce0483e530c1c4a37fa3968a813b1909ccd4073af2363976cc747444"
+    },
+    "buildings.tif": {
+      "bands": 1,
+      "blocks": [
+        512,
+        512
+      ],
+      "bytes": 3985401,
+      "cols": 2444,
+      "compression": "lzw",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -99999.0,
+      "path": "inputs/buildings.tif",
+      "rows": 2150,
+      "sha256": "74de77aedce8c8c6f12fa70d4a89fd946407a7d53fb7428c469b9dd248ec8a0e"
+    },
+    "dem.tif": {
+      "bands": 1,
+      "blocks": [
+        5,
+        384
+      ],
+      "bytes": 33849,
+      "cols": 384,
+      "compression": "deflate",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -3.4028234663852886e+38,
+      "path": "inputs/dem.tif",
+      "rows": 192,
+      "sha256": "7603c5486f97bb9e11b962511bf99fee2be03285c4fa8ce2487537538aeed21f"
+    },
+    "fragments.tif": {
+      "bands": 4,
+      "blocks": [
+        32,
+        32
+      ],
+      "bytes": 11032769,
+      "cols": 1128,
+      "compression": "deflate",
+      "crs": "EPSG:32612",
+      "dtype": "uint16",
+      "nodata": 65535.0,
+      "path": "derived/fragments.tif",
+      "rows": 1428,
+      "sha256": "0d67f0be24ccb4df14e5e2efccc3be71fa2a61b654235128487b88935e1154ea"
+    },
+    "gpw.tif": {
+      "bands": 1,
+      "blocks": [
+        21,
+        96
+      ],
+      "bytes": 4635,
+      "cols": 96,
+      "compression": "deflate",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -3.4028230607370965e+38,
+      "path": "inputs/gpw.tif",
+      "rows": 48,
+      "sha256": "2b66994c8a6e7d6aae47a65b0218f31997027d0b93054b0c0b27fd18758c24ff"
+    },
+    "landsat.tif": {
+      "bands": 4,
+      "blocks": [
+        1,
+        1128
+      ],
+      "bytes": 11748770,
+      "cols": 1128,
+      "compression": "deflate",
+      "crs": "EPSG:32612",
+      "dtype": "uint16",
+      "nodata": 65535.0,
+      "path": "inputs/landsat.tif",
+      "rows": 1428,
+      "sha256": "80eb1df57203c2221d1c13f2e8ca7edac234b92bae5fdc7bd069768214be1f19"
+    },
+    "night.tif": {
+      "bands": 1,
+      "blocks": [
+        512,
+        512
+      ],
+      "bytes": 2874945,
+      "cols": 2444,
+      "compression": "lzw",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -99999.0,
+      "path": "inputs/night.tif",
+      "rows": 2150,
+      "sha256": "d0916202545a9ada10376629bc511f09e8578db87fa82d459a158e5cd13b9efc"
+    },
+    "pop-cog.tif": {
+      "bands": 1,
+      "blocks": [
+        256,
+        256
+      ],
+      "bytes": 8868602,
+      "cols": 1976,
+      "compression": "deflate",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -99999.0,
+      "path": "derived/pop-cog.tif",
+      "rows": 2151,
+      "sha256": "a5746b5b44285f014b67a0bbd972da34077d135c808aa277a30a6c4895cb72db"
+    },
+    "pop.tif": {
+      "bands": 1,
+      "blocks": [
+        512,
+        1976
+      ],
+      "bytes": 10512682,
+      "cols": 1976,
+      "compression": "lzw",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -99999.0,
+      "path": "inputs/pop.tif",
+      "rows": 2151,
+      "sha256": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff"
+    },
+    "rgb.tif": {
+      "bands": 3,
+      "blocks": [
+        3,
+        791
+      ],
+      "bytes": 1745956,
+      "cols": 791,
+      "compression": "none",
+      "crs": "EPSG:32618",
+      "dtype": "uint8",
+      "nodata": 0.0,
+      "path": "inputs/rgb.tif",
+      "rows": 718,
+      "sha256": "d7cbe932c7ed74a627706a9e9df99f706df3e5abc7d45a49e9d00677a6b09eb4"
+    },
+    "rwanda_pop.tif": {
+      "bands": 1,
+      "blocks": [
+        215,
+        245
+      ],
+      "bytes": 122834,
+      "cols": 245,
+      "compression": "lzw",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": -99999.0,
+      "path": "inputs/rwanda_pop.tif",
+      "rows": 215,
+      "sha256": "a3bdbf81428543718952be2a544296aebe0525ae691290a87af7db2a65dcfd27"
+    },
+    "stress.tif": {
+      "bands": 20,
+      "blocks": [
+        256,
+        256
+      ],
+      "bytes": 556592860,
+      "cols": 4096,
+      "compression": "deflate",
+      "crs": "EPSG:32612",
+      "dtype": "uint16",
+      "nodata": 65535.0,
+      "path": "derived/stress.tif",
+      "rows": 4096,
+      "sha256": "a2bcd98c18504dd41cb7750afc87b8eac402426de20bef017e5fd7f39b33eb7f"
+    },
+    "temperature.tif": {
+      "bands": 20,
+      "blocks": [
+        25,
+        53
+      ],
+      "bytes": 50983,
+      "cols": 53,
+      "compression": "deflate",
+      "crs": "EPSG:4326",
+      "dtype": "float32",
+      "nodata": null,
+      "path": "derived/temperature.tif",
+      "rows": 25,
+      "sha256": "df5766f8d3ffe53f7d7fdc812ea4e4ebd828c0873cb29e5ddc3cd7f63bdd7444"
+    }
+  },
+  "schema": 1,
+  "seed": 173877,
+  "workloads": {
+    "admin": {
+      "count": 416,
+      "geojson_sha256": "3c53cda5e5289d4cea4a5502dacf1098a9a0ef28d43a7501d8d58bfdf49edd59",
+      "label": "416 Rwanda reporting areas, population",
+      "mode": "batch",
+      "raster": "rwanda_pop.tif",
+      "stats": "sum",
+      "vertices": 136704
+    },
+    "boxes": {
+      "count": 4096,
+      "geojson_sha256": "9ee4ab6779cba508ed2acc036848351fecdbcdbd7660c92227b9a4943b91bd0f",
+      "label": "4,096 disjoint rectangles, night lights",
+      "mode": "batch",
+      "raster": "night.tif",
+      "stats": "sum",
+      "vertices": 20480
+    },
+    "buildings": {
+      "count": 416,
+      "geojson_sha256": "3c53cda5e5289d4cea4a5502dacf1098a9a0ef28d43a7501d8d58bfdf49edd59",
+      "label": "416 Rwanda reporting areas, buildings",
+      "mode": "batch",
+      "raster": "buildings.tif",
+      "stats": "sum",
+      "vertices": 136704
+    },
+    "coast": {
+      "count": 6,
+      "geojson_sha256": "9164efbc8cb4b8450b3d1647fbafbe2a0c02ccd250e79d92740e8329bc6880e8",
+      "label": "S\u00e3o Miguel coastal districts, elevation",
+      "mode": "batch",
+      "raster": "dem.tif",
+      "stats": "standard5",
+      "vertices": 3184
+    },
+    "cover": {
+      "count": 6,
+      "geojson_sha256": "9164efbc8cb4b8450b3d1647fbafbe2a0c02ccd250e79d92740e8329bc6880e8",
+      "label": "S\u00e3o Miguel coastal districts, land-cover support and range",
+      "mode": "batch",
+      "raster": "azores.tif",
+      "stats": "range",
+      "vertices": 3184
+    },
+    "direct": {
+      "count": 1,
+      "geojson_sha256": "960c99ce83f83a08def01f04851e6588f4aadc3c7d299137788d54015abc6c3f",
+      "label": "The local file used for HTTP",
+      "mode": "single",
+      "raster": "pop-cog.tif",
+      "stats": "sum",
+      "vertices": 129
+    },
+    "drive": {
+      "count": 12,
+      "geojson_sha256": "99a51c36efba5c1595fa5a402da4c496399c35f9dac21cdee446cbea6dde98db",
+      "label": "12 modeled road catchments of 12 minutes",
+      "mode": "batch",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 8463
+    },
+    "fragments": {
+      "count": 1,
+      "geojson_sha256": "5bf3164d88241bd79f42cc75fd27de541cb775a23ea3bb03b93318b8c009f0d4",
+      "label": "Same pixels in 32 \u00d7 32 compressed blocks",
+      "mode": "single",
+      "raster": "fragments.tif",
+      "stats": "standard5",
+      "vertices": 7
+    },
+    "gpw": {
+      "count": 6,
+      "geojson_sha256": "9164efbc8cb4b8450b3d1647fbafbe2a0c02ccd250e79d92740e8329bc6880e8",
+      "label": "S\u00e3o Miguel coastal districts, population",
+      "mode": "batch",
+      "raster": "gpw.tif",
+      "stats": "sum",
+      "vertices": 3184
+    },
+    "hex": {
+      "count": 2048,
+      "geojson_sha256": "1fe19b300b97981deb7a384bb371f794177096e8faf6d3ae6fa565293d2c1c50",
+      "label": "2,048 H3 cells at resolution 7",
+      "mode": "batch",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 14336
+    },
+    "http": {
+      "count": 1,
+      "geojson_sha256": "960c99ce83f83a08def01f04851e6588f4aadc3c7d299137788d54015abc6c3f",
+      "label": "30 km over HTTP",
+      "mode": "single",
+      "raster": "pop-cog.tif",
+      "stats": "sum",
+      "vertices": 129
+    },
+    "islands": {
+      "count": 1,
+      "geojson_sha256": "e7ea84b228a67aaad50a4ebc3a40bf29e1d5c71623f3e70545bfd02f65d900ea",
+      "label": "256 disjoint parts in one polygon on sparse RGB",
+      "mode": "single",
+      "raster": "rgb.tif",
+      "stats": "standard5",
+      "vertices": 1280
+    },
+    "landsat": {
+      "count": 1,
+      "geojson_sha256": "5bf3164d88241bd79f42cc75fd27de541cb775a23ea3bb03b93318b8c009f0d4",
+      "label": "Four Landsat bands, original strips",
+      "mode": "single",
+      "raster": "landsat.tif",
+      "stats": "standard5",
+      "vertices": 7
+    },
+    "ranks": {
+      "count": 1,
+      "geojson_sha256": "960c99ce83f83a08def01f04851e6588f4aadc3c7d299137788d54015abc6c3f",
+      "label": "Fractional median on the 30 km catchment",
+      "mode": "single",
+      "raster": "pop.tif",
+      "stats": "median",
+      "vertices": 129
+    },
+    "retail": {
+      "count": 256,
+      "geojson_sha256": "ea849febda5b9a6291113412ad9309ab1169f6040e5243ca68646321116c89f7",
+      "label": "256 overlapping proxy store catchments",
+      "mode": "batch",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 33024
+    },
+    "return": {
+      "count": 25,
+      "geojson_sha256": "e9cb52170f5cbb9ef739155fce9cc19a4a2949201bff02f9d5c77ba5a43eadf2",
+      "label": "25 successive visits to one store",
+      "mode": "sequence",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 3225
+    },
+    "scale16": {
+      "count": 16,
+      "geojson_sha256": "af5c819f6bacb17a39688f10012c93ff464e6b29ff2a8505f42986c12ec185a3",
+      "label": "First 16 store catchments",
+      "mode": "batch",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 2064
+    },
+    "scale64": {
+      "count": 64,
+      "geojson_sha256": "5e03b3051a361ed6f37c55aa8929d5bedeece98793e02c082b8c89b5f85d83dc",
+      "label": "First 64 store catchments",
+      "mode": "batch",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 8256
+    },
+    "stack": {
+      "count": 1,
+      "geojson_sha256": "50abbd903045dccb964b5d8761b6693a83fe75635c1f6c24c4aab21fd55cb119",
+      "label": "20-band 4096\u00b2 synthetic locality stress",
+      "mode": "single",
+      "raster": "stress.tif",
+      "stats": "sum",
+      "vertices": 257
+    },
+    "thirty": {
+      "count": 1,
+      "geojson_sha256": "960c99ce83f83a08def01f04851e6588f4aadc3c7d299137788d54015abc6c3f",
+      "label": "Djibouti population within 30 km",
+      "mode": "single",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 129
+    },
+    "three": {
+      "count": 1,
+      "geojson_sha256": "3c20e68ecdc533deea842b7a607ee0a39546bc86dafb88fd3f7905ae089bcd2f",
+      "label": "Djibouti population within 3 km",
+      "mode": "single",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 129
+    },
+    "visit": {
+      "count": 25,
+      "geojson_sha256": "bc4b528beef4b1654dc55fbaaf5888a5617012e146677924e9a6767b8054be2e",
+      "label": "25 successive store queries",
+      "mode": "sequence",
+      "raster": "pop.tif",
+      "stats": "sum",
+      "vertices": 3225
+    },
+    "weather": {
+      "count": 15,
+      "geojson_sha256": "a33816bad93d4c4a964a6078367685334c2eb35bf3b444b5e2a5195f8fd7fd61",
+      "label": "20 daily noon temperature grids",
+      "mode": "batch",
+      "raster": "temperature.tif",
+      "stats": "standard5",
+      "vertices": 735
+    }
+  }
+}

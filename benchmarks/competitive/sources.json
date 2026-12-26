@@ -1,0 +1,87 @@
+{
+  "azores.tif": {
+    "bytes": 156592,
+    "sha256": "397a015dce0483e530c1c4a37fa3968a813b1909ccd4073af2363976cc747444",
+    "url": "https://raw.githubusercontent.com/isciences/exactextractr/6e0226c30d6ba99755ceb536e796559b0667abd7/inst/sao_miguel/clc2018_v2020_20u1.tif"
+  },
+  "buildings.tif": {
+    "bytes": 3985401,
+    "sha256": "74de77aedce8c8c6f12fa70d4a89fd946407a7d53fb7428c469b9dd248ec8a0e",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_count_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+  },
+  "dem.tif": {
+    "bytes": 33849,
+    "sha256": "7603c5486f97bb9e11b962511bf99fee2be03285c4fa8ce2487537538aeed21f",
+    "url": "https://raw.githubusercontent.com/isciences/exactextractr/6e0226c30d6ba99755ceb536e796559b0667abd7/inst/sao_miguel/eu_dem_v11.tif"
+  },
+  "districts.gpkg": {
+    "bytes": 172032,
+    "sha256": "3b829e1e2a3585433cc5d43f735bd01df7d01355de31bdef67caa752227d5687",
+    "url": "https://raw.githubusercontent.com/isciences/exactextractr/6e0226c30d6ba99755ceb536e796559b0667abd7/inst/sao_miguel/concelhos.gpkg"
+  },
+  "gpw.tif": {
+    "bytes": 4635,
+    "sha256": "2b66994c8a6e7d6aae47a65b0218f31997027d0b93054b0c0b27fd18758c24ff",
+    "url": "https://raw.githubusercontent.com/isciences/exactextractr/6e0226c30d6ba99755ceb536e796559b0667abd7/inst/sao_miguel/gpw_v411_2020_count_2020.tif"
+  },
+  "landsat.tif": {
+    "bytes": 11748770,
+    "sha256": "80eb1df57203c2221d1c13f2e8ca7edac234b92bae5fdc7bd069768214be1f19",
+    "url": "https://raw.githubusercontent.com/Nowosad/spDataLarge/d75b765711931463de59f8c8431814bff565fc3e/inst/raster/landsat.tif"
+  },
+  "night.tif": {
+    "bytes": 2874945,
+    "sha256": "d0916202545a9ada10376629bc511f09e8578db87fa82d459a158e5cd13b9efc",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_viirs_fvf_2023_100m_v1.tif"
+  },
+  "pop.tif": {
+    "bytes": 10512682,
+    "sha256": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff",
+    "url": "https://raw.githubusercontent.com/BLSQ/geohealthaccess/4d2b20e23d9a87831565a6745fa7201857f08c64/tests/data/dji-test-data/raw/worldpop/dji_ppp_2020_UNadj.tif"
+  },
+  "rgb.tif": {
+    "bytes": 1745956,
+    "sha256": "d7cbe932c7ed74a627706a9e9df99f706df3e5abc7d45a49e9d00677a6b09eb4",
+    "url": "https://raw.githubusercontent.com/pydata/xarray-data/a35297e9da2cc99c811014f0c8a4297345a5c28d/RGB.byte.tif"
+  },
+  "roads.gpkg": {
+    "bytes": 3493888,
+    "sha256": "eb9ceb3f5844aa7ef3f801df2d57ef558588a85bf8828e947da6bd487454ba7c",
+    "url": "https://raw.githubusercontent.com/BLSQ/geohealthaccess/4d2b20e23d9a87831565a6745fa7201857f08c64/tests/data/dji-test-data/input/roads.gpkg"
+  },
+  "rwanda.json": {
+    "bytes": 1856,
+    "sha256": "adb66b3b045d5aee820694424e30d2f51e44f34d59720386e27e3fb856bb9a80",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/DATA_MANIFEST.json"
+  },
+  "rwanda.md": {
+    "bytes": 2387,
+    "sha256": "56de0c3f081f6fcd829b0e4df4a9b4441f13ebbb17f993327de45816ca910ac6",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/README.md"
+  },
+  "rwanda_codes.csv": {
+    "bytes": 9954,
+    "sha256": "00f5ada9b3cb50497d0f7eed672f22d1390d3b44b72cbd0297c0a799109f8056",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/RWA_2026.csv"
+  },
+  "rwanda_labels.tif": {
+    "bytes": 546204,
+    "sha256": "a1e3cf81baa82f5ad55ca7c0ef04cf16404f3f4866cb5c648707ca8c4f9814d8",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_mastergrid.tif"
+  },
+  "rwanda_pop.tif": {
+    "bytes": 122834,
+    "sha256": "a3bdbf81428543718952be2a544296aebe0525ae691290a87af7db2a65dcfd27",
+    "url": "https://raw.githubusercontent.com/ashokkrish/spatialEpisim/67d499e18ae97c7f1334cdc25890814553467aff/tif/rwa_ppp_2020_1km_Aggregated_UNadj.tif"
+  },
+  "sites.gpkg": {
+    "bytes": 106496,
+    "sha256": "b7c4667909b22fd9bca26c031f0026233bf5be53bf0da421cb3de9656c9d21da",
+    "url": "https://raw.githubusercontent.com/BLSQ/geohealthaccess/4d2b20e23d9a87831565a6745fa7201857f08c64/tests/data/dji-test-data/input/health.gpkg"
+  },
+  "temperature.nc": {
+    "bytes": 7751328,
+    "sha256": "c606b89c35970a2983b914b76df4adbb409003ef34aa7cfd7f582e41f307482b",
+    "url": "https://raw.githubusercontent.com/pydata/xarray-data/a35297e9da2cc99c811014f0c8a4297345a5c28d/air_temperature.nc"
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "question": "Matched, full-resolution planar fractional polygon statistics. Positive ratios above 1 favor Skarve.",
+  "holdout": "Unseen data and geometry definitions selected without inspecting any candidate or rival timings on them. A repeat on a later engine is a locked replication, not a second unseen test.",
+  "seed": 173877,
+  "primary": {
+    "boundary": "warm-files",
+    "inputs": "identical local GeoPackage and GeoTIFF paths, pre-imported process, open files through normalized table per call",
+    "os_cache": "uncontrolled, warm-up required",
+    "cpu_budgets": [
+      1,
+      4
+    ],
+    "warmup_pairs": 1,
+    "repetitions": 21,
+    "workloads": [
+      "three",
+      "thirty",
+      "retail",
+      "hex",
+      "drive",
+      "admin",
+      "coast",
+      "landsat",
+      "boxes"
+    ],
+    "targets": [
+      "skarve",
+      "skarve-skv"
+    ],
+    "comparators": [
+      "exact-feature",
+      "exact-raster",
+      "gdal-feature",
+      "gdal-raster",
+      "exactextractr",
+      "terra",
+      "terrio",
+      "cogzilla"
+    ],
+    "includes_additional_comparison": "skarve-skv relative to direct on each workload and CPU budget",
+    "confidence": 0.95,
+    "equivalence": [
+      0.9523809523809523,
+      1.05
+    ],
+    "family_size": 306,
+    "stage_alpha": [
+      0.025,
+      0.025
+    ],
+    "extra_pairs": 31,
+    "confirmation_trigger": "For unresolved primary pairs with point estimates in [0.8, 1.25] on three, thirty and retail at four CPUs, repeat the whole roster as a fresh block. Treat it as a new stage. Never pool stages or reverse significant findings.",
+    "decision": "Order statistics of paired ratios using the largest equal-tail exact sign interval index k for which 2*P(Binomial(n, 1/2) < k) <= stage_alpha/family_size. Inside both margins establishes equivalence. Entirely beyond either margin establishes a material advantage. Otherwise inconclusive. Failed, incomplete and unsupported cells consume their slot."
+  },
+  "secondary": {
+    "repetitions": 13,
+    "warmup_pairs": 1,
+    "inference": "descriptive and pointwise 95% exact sign intervals only, no dataset-wide or winner claims",
+    "cases": {
+      "warm_files": [
+        "buildings",
+        "cover",
+        "gpw",
+        "islands",
+        "fragments",
+        "weather",
+        "stack",
+        "scale16",
+        "scale64",
+        "direct",
+        "ranks"
+      ],
+      "cold_process": [
+        "three",
+        "thirty",
+        "retail"
+      ],
+      "persistent": [
+        "visit",
+        "return"
+      ],
+      "prepared_geometry": [
+        "three",
+        "thirty",
+        "retail"
+      ],
+      "default_settings": [
+        "three",
+        "thirty",
+        "retail"
+      ],
+      "cpu_scaling": [
+        1,
+        2,
+        4
+      ],
+      "loopback_ms": [
+        0,
+        20
+      ],
+      "loopback": [
+        "http"
+      ],
+      "constrained": [
+        "landsat",
+        "thirty",
+        "stack"
+      ],
+      "label_map": [
+        "boxes",
+        "hex"
+      ],
+      "fixed_rectangles": [
+        "boxes"
+      ],
+      "city_population": [
+        "three",
+        "thirty",
+        "drive",
+        "retail",
+        "hex",
+        "visit",
+        "return",
+        "admin"
+      ],
+      "observed_20band": "Retained Belgium WorldPop age/sex data on standard runners. Weather and synthetic stress are separate."
+    },
+    "compile_reps": 3,
+    "extreme_host_limits": "Retain errors and implementation limits. Bound each evaluation call, including data-dependent failures, to 180 seconds. Run resource-heavy cells last. Do not repair the input to obtain a better timing."
+  },
+  "accuracy": {
+    "agreement": "Exact row, band, field and empty mask agreement, unique ordered or realigned IDs, finite numeric values. Suppress invalid comparisons. Sum for zero support is 0 or a documented null, never infinity.",
+    "reference": "Independent GEOS double precision cell intersections with accurate summation. Existing synthetic pathological gates retained separately. Fractional calculations in raster grid space, not ellipsoidal area.",
+    "primary_tolerance": "abs(err) <= 1e-5 * max(1, abs(reference)) for all engines. Compute tighter sensitivity separately. Also require matching valid extrema. Incompatible NaN and rank semantics affect only relevant cells.",
+    "rank": "Exact weighted inverted CDF. Interpolated ranks separate.",
+    "exclusion": "Any missing repetition or correctness failure disqualifies a comparison for its affected workload, metric and configuration. Document unresolved oracle discrepancies and leave unranked."
+  }
+}
