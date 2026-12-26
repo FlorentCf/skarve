@@ -23,6 +23,7 @@ ALL = PRIMARY["targets"] + PRIMARY["comparators"]
 R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid", "controlledburn")
 RECTANGLES = ("numpy-direct", "numpy-integral")
 DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
+SAGA = ("saga-grid","saga-original")
 
 
 def sha(path):
@@ -55,6 +56,8 @@ def config(args, engine, name, cpus, boundary):
     if engine in DATABASE:
         extra["pg"] = dict(socket=str(args.db_socket),client=str(args.db_client),
                            **args.tables[engine][job["raster"]])
+    if engine in SAGA:
+        extra.update(saga=str(args.saga),meter=str(args.meter))
     return dict(engine=engine, raster=str(path), zones=str(args.work / "zones" / f"{name}.gpkg"),
                 geojson=str(args.work / "zones" / f"{name}.geojson"), crs=raster["crs"],
                 fields=FIELDS[job["stats"]], bands=raster["bands"], cpus=cpus, boundary=boundary,
@@ -281,7 +284,7 @@ def main():
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
-    for key in ("db-build","db-socket","db-client"):
+    for key in ("db-build","db-socket","db-client","saga","meter"):
         parser.add_argument("--"+key,type=lambda p:Path(p).resolve())
     parser.add_argument("--reuse-index", type=int, help="Reuse the specified build budget in a secondary study")
     args = parser.parse_args()
@@ -291,8 +294,11 @@ def main():
     args.logs.mkdir(exist_ok=True, parents=True)
     if any(len(set(xs)) != len(xs) for xs in (args.engines, args.cases, args.cpus)):
         parser.error("Repeated engines, cases or budgets")
-    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE) - {"sabre"}:
+    if set(args.engines) - set(ALL) - set(R_ENGINES) - set(RECTANGLES) - set(DATABASE) - set(SAGA) - {"sabre"}:
         parser.error("Unknown engine")
+    if set(args.engines).intersection(SAGA):
+        if not (args.saga and args.meter and args.boundary=="cold"):
+            parser.error("SAGA requires --saga, --meter and a full cold-process comparison")
     if "sabre" in args.engines and (not args.sabre or args.boundary not in ("persistent","resident")):
         parser.error("Sabre requires --sabre and a resident or persistent study")
     if set(args.engines).intersection(DATABASE):
@@ -356,6 +362,11 @@ def main():
         meta["sabre_sha256"] = sha(args.sabre)
         for key in ("postgis.py","sabre.py"):
             meta["scripts"][key] = sha(ROOT/key)
+    if set(args.engines).intersection(SAGA):
+        meta["scripts"]["saga.py"] = sha(ROOT/"saga.py")
+        meta["meter_sha256"] = sha(args.meter)
+        meta["saga_library_sha256"] = sha(args.saga/"lib/x86_64-linux-gnu/saga/libshapes_grid.so")
+        meta["saga_sha256"] = sha(args.saga/"bin/saga_cmd")
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
     if "numpy-integral" in args.engines:

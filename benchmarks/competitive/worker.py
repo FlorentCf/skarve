@@ -300,6 +300,9 @@ def setup(config):
     if engine=="sabre":
         from sabre import sabre_api
         return sabre_api(config)
+    if engine.startswith("saga-"):
+        from saga import saga_api
+        return saga_api(config)
     adapters = {
         "skarve": skarve_api, "exact": exact_api, "gdal": gdal_api,
         "terrio": terrio_api, "cogzilla": cogzilla_api,
@@ -320,6 +323,7 @@ def once(run):
     after = counters()
     rss = peak_mib()
     extra = {}
+    extra.update(getattr(run,"extra",{}))
     if server_before:
         server = run.server_counters()
         extra.update(getattr(run,"transfer",{}))

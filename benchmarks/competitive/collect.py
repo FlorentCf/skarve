@@ -35,6 +35,9 @@ def publish(folder, out, category, build=None):
         file = "builds.jsonl"
     elif category == "measured":
         analyze(folder,build)
+    elif category == "diagnostic":
+        if info.get("stage")!="diagnostic" or info.get("pairs")!=0:
+            raise ValueError("An adapter diagnostic cannot contain measured pairs")
     elif category == "pilot":
         if not info.get("scripts") or info["commit"][:7] != "0d5a4f5":
             raise ValueError("Unrecognized pilot")
@@ -64,7 +67,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--build",type=Path)
-    p.add_argument("--category",choices=["pilot","build","measured"],default="measured")
+    p.add_argument("--category",choices=["pilot","diagnostic","build","measured"],default="measured")
     p.add_argument("folder",type=Path,nargs="+")
     args = p.parse_args()
     for path in args.folder:

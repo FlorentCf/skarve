@@ -1,0 +1,62 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "77992c90ff04a0dc66c50e8c10fd09e642424cd291506f5761c607dbf9131fc0",
+    "worker.py": "c84188be09ff3da9f0eff8a79c44b20febf25e2f1009f9f421e7b9c4bebd5fe4",
+    "worker.R": "652fd45aa689010afebce172c2ebca03b3cb3372d6f4848c817ba8a0405fbf03",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "saga.py": "5d1e8c2c9a8ac66ae5629097a92929e1bc9fecba9b4cfd57334b5321032664a4"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    4
+  ],
+  "started": "2026-12-26T19:36:09.159902+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "cold",
+  "cases": [
+    "three",
+    "admin",
+    "drive",
+    "hex",
+    "retail",
+    "boxes",
+    "thirty"
+  ],
+  "engines": [
+    "saga-grid",
+    "saga-original"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128,
+  "meter_sha256": "f424fba72c9a2d4b3ba81459e5e017bcbba5696e9ddcb769ceb2b403a245b46a",
+  "saga_library_sha256": "112cc0ce78445b678da2281acbaaebc3874f79ab37a6d2eba4d8e791d38ce367",
+  "saga_sha256": "42f52bba8c1f5d4bfa1e27ae4158e0b9fe2ea5d74f02239274e597d433371025"
+}

@@ -1,0 +1,44 @@
+{
+  "grass-core": {
+    "Filename": "pool/main/g/grass/grass-core_8.4.1-1_amd64.deb",
+    "SHA256": "2803fb8d2fd3e66f921e269275be4955c0c7d55e4c5a9addb69d9436f9bb53b4",
+    "Size": "6202304",
+    "Version": "8.4.1-1"
+  },
+  "libhpdf-2.3.0": {
+    "Filename": "pool/main/libh/libharu/libhpdf-2.3.0_2.3.0+dfsg-1+b3_amd64.deb",
+    "SHA256": "284dc5b85c732997bfc4e2461a4e8357d1e719e93c233539bd472d5d75a6c823",
+    "Size": "343440",
+    "Version": "2.3.0+dfsg-1+b3"
+  },
+  "libsaga-api9": {
+    "Filename": "pool/main/s/saga/libsaga-api9_9.8.0+dfsg-1_amd64.deb",
+    "SHA256": "2fcc172412669d5bf9d42c7ff1dc6f8c325367b664477b80f4a2147380b5cf67",
+    "Size": "722724",
+    "Version": "9.8.0+dfsg-1"
+  },
+  "libsaga-gdi9": {
+    "Filename": "pool/main/s/saga/libsaga-gdi9_9.8.0+dfsg-1_amd64.deb",
+    "SHA256": "ae78335b3a9adfd42f6cca906404282602bf2e37f56718fbb21777b45f6a5a1d",
+    "Size": "124560",
+    "Version": "9.8.0+dfsg-1"
+  },
+  "libsvm3": {
+    "Filename": "pool/main/libs/libsvm/libsvm3_3.24+ds-6.1_amd64.deb",
+    "SHA256": "b48c417eddb3ed71f64cb2738719d7017f0f0454bd9bd64efb8c3e73c2c80e4b",
+    "Size": "41568",
+    "Version": "3.24+ds-6.1"
+  },
+  "saga": {
+    "Filename": "pool/main/s/saga/saga_9.8.0+dfsg-1_amd64.deb",
+    "SHA256": "a10885335999bea788fda058742daec44586bd3321670723715c0cd2675eb778",
+    "Size": "5315892",
+    "Version": "9.8.0+dfsg-1"
+  },
+  "saga-common": {
+    "Filename": "pool/main/s/saga/saga-common_9.8.0+dfsg-1_all.deb",
+    "SHA256": "57d8fbd7998081460d64b5f927a47ff03f61bb4d29586426a5e975b948cbb9e0",
+    "Size": "283292",
+    "Version": "9.8.0+dfsg-1"
+  }
+}

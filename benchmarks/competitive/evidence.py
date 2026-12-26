@@ -186,6 +186,8 @@ def summarize(series, meta, name, cpus, engine, trials):
                    server_logical_read=metric("server_logical_read"), server_physical_read=metric("server_physical_read"),
                    service_requests=metric("service_requests"),service_sent=metric("service_request_bytes"),
                    service_received=metric("service_response_bytes"),
+                   command_ms=metric("command_ms"),command_rss_mib=metric("command_rss_mib",max),
+                   command_cpu_ms=metric("command_cpu_ms"),
                    logical_read=metric("logical_read"), physical_read=metric("physical_read"),
                    open_inputs=metric("open_inputs_after",max), requests=metric("http_requests"),
                    transferred=metric("http_bytes"), max_scaled=max(c["max_scaled"] for c in answers),
