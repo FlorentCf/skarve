@@ -1253,9 +1253,35 @@ struct ParsedZarrArray {
     key_encoding: ChunkKeyEncoding,
     leaf_pipeline: LeafCodecPipeline,
     sharding: Option<ShardingPlan>,
-    dim_names: Option<Vec<String>>,
+    spatial_dims: [Option<String>; 2],
     array_attrs: Map<String, Value>,
     root_attrs: Map<String, Value>,
+}
+
+/// Row and column names are independent. In v3 any dimension can be unnamed,
+/// including a band dimension in front of two named spatial dimensions.
+fn spatial_dimensions(names: Option<&Value>) -> [Option<String>; 2] {
+    let Some([.., rows, columns]) = names.and_then(Value::as_array).map(Vec::as_slice) else {
+        return [None, None];
+    };
+    [rows, columns].map(|name| {
+        name.as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+impl ParsedZarrArray {
+    /// An unqualified CF variable belongs to the group of the raster. A
+    /// variable in the root group can also be shared by several groups.
+    fn variable_names(&self, name: &str) -> impl Iterator<Item = String> {
+        let group = self.array_prefix.rsplit_once('/').map(|(group, _)| group);
+        let local = group
+            .filter(|_| !name.starts_with('/'))
+            .map(|group| join_prefix_key(group, name));
+        let root = name.strip_prefix('/').unwrap_or(name).to_owned();
+        local.into_iter().chain([root])
+    }
 }
 
 fn gdal_scalar_name(st: RawScalarType) -> &'static str {
@@ -1616,14 +1642,7 @@ fn parse_zarr_v2_array(
         }
     }
 
-    let dim_names = array_attrs
-        .get("_ARRAY_DIMENSIONS")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .map(|v| v.as_str().map(ToOwned::to_owned))
-                .collect::<Option<Vec<_>>>()
-        });
+    let spatial_dims = spatial_dimensions(array_attrs.get("_ARRAY_DIMENSIONS"));
 
     let fill_nodata = nodata_from_fill_value(2, fill_raw, &array_attrs);
     let (nodata, scale, offset, unit) =
@@ -1653,7 +1672,7 @@ fn parse_zarr_v2_array(
             bytes_codecs,
         },
         sharding: None,
-        dim_names,
+        spatial_dims,
         array_attrs,
         root_attrs,
     })
@@ -1984,14 +2003,7 @@ fn parse_zarr_v3_array(
         )
     };
 
-    let dim_names = obj
-        .get("dimension_names")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .map(|v| v.as_str().map(ToOwned::to_owned))
-                .collect::<Option<Vec<_>>>()
-        });
+    let spatial_dims = spatial_dimensions(obj.get("dimension_names"));
 
     let array_attrs = obj
         .get("attributes")
@@ -2021,7 +2033,7 @@ fn parse_zarr_v3_array(
         key_encoding,
         leaf_pipeline,
         sharding,
-        dim_names,
+        spatial_dims,
         array_attrs,
         root_attrs,
     })
@@ -2225,6 +2237,56 @@ struct CoordinateArray {
     pipeline: LeafCodecPipeline,
 }
 
+/// Keep the decoded bytes in their original type. Missing chunks use a
+/// single fill value, even when the axis is very long.
+struct CoordinateChunk<'a> {
+    array: &'a CoordinateArray,
+    bytes: Option<Vec<u8>>,
+    len: usize,
+}
+
+impl CoordinateChunk<'_> {
+    fn at(&self, index: usize) -> f64 {
+        let a = self.array;
+        let raw = match &self.bytes {
+            Some(bytes) => {
+                let width = a.value_type.layout().byte_width();
+                let at = index * width;
+                a.value_type.read(&bytes[at..at + width])
+            }
+            None => a.fill,
+        };
+        raw * a.scale + a.offset
+    }
+}
+
+/// Look for a coordinate in the raster's own group before the root. A
+/// same-named variable in the root must not replace a local description.
+fn coordinate_metadata(
+    backend: &ZarrBackend,
+    parsed: &ParsedZarrArray,
+    cons_v2: Option<&Map<String, Value>>,
+    cons_v3: Option<&Map<String, Value>>,
+    dimension: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<(String, Value, Map<String, Value>)>> {
+    if parsed.array_prefix.is_empty() {
+        return Ok(None);
+    }
+    for name in parsed.variable_names(dimension) {
+        if validate_rel_key(&name).is_err() {
+            continue;
+        }
+        let format = parsed.zarr_format;
+        if let Some((doc, attrs)) =
+            load_coordinate_metadata(backend, cons_v2, cons_v3, format, &name, cancel)?
+        {
+            return Ok(Some((name, doc, attrs)));
+        }
+    }
+    Ok(None)
+}
+
 /// Array document and attributes of a coordinate variable, if the store has it.
 fn load_coordinate_metadata(
     backend: &ZarrBackend,
@@ -2398,46 +2460,95 @@ impl CoordinateArray {
         backend: &ZarrBackend,
         index: usize,
         cancel: &AtomicBool,
-    ) -> Result<Vec<f64>> {
+    ) -> Result<CoordinateChunk<'_>> {
         check_cancel(cancel)?;
-        let cells = self.chunk_len.min(self.len - index * self.chunk_len);
-        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
-        let Some(encoded) = backend.get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)? else {
-            return Ok(vec![self.fill * self.scale + self.offset; cells]);
-        };
         let layout = self.value_type.layout();
-        let decoded = decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline)?;
-        Ok(decoded
-            .chunks_exact(layout.byte_width())
-            .take(cells)
-            .map(|bytes| self.value_type.read(bytes) * self.scale + self.offset)
-            .collect())
+        ensure!(
+            self.chunk_len <= MAX_DECODED_CHUNK_BYTES / layout.byte_width(),
+            "decoded Zarr coordinate chunk exceeds the limit of 1 GiB"
+        );
+        let key = join_prefix_key(&self.name, &self.key_encoding.encode(&[index]));
+        let bytes = backend
+            .get_key(&key, MAX_DECODED_CHUNK_BYTES, cancel)?
+            .map(|encoded| decode_leaf_chunk(&encoded, &[self.chunk_len], layout, &self.pipeline))
+            .transpose()?;
+        Ok(CoordinateChunk {
+            array: self,
+            bytes,
+            len: self.chunk_len.min(self.len - index * self.chunk_len),
+        })
     }
 
-    fn read_all(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<Vec<f64>> {
+    fn precision(&self) -> f64 {
+        match self.value_type {
+            CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
+            _ => f64::EPSILON,
+        }
+    }
+
+    /// Infer the step from the two endpoints, checking each chunk once.
+    fn uniform_centers(
+        &self,
+        backend: &ZarrBackend,
+        axis: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(f64, f64)> {
+        ensure!(
+            self.len >= 2,
+            "1D coordinate georeferencing without explicit GeoTransform requires width >= 2 and height >= 2"
+        );
         ensure!(
             self.len <= 10_000_000,
             "1D coordinate array length exceeds 10,000,000 budget"
         );
-        let mut values = Vec::with_capacity(self.len);
-        for index in 0..self.len.div_ceil(self.chunk_len) {
-            values.extend(self.read_chunk(backend, index, cancel)?);
-        }
-        Ok(values)
-    }
-
-    /// The first and the last coordinate.
-    fn read_ends(&self, backend: &ZarrBackend, cancel: &AtomicBool) -> Result<(f64, f64)> {
+        let last = (self.len - 1) / self.chunk_len;
         let first = self.read_chunk(backend, 0, cancel)?;
-        let last_index = (self.len - 1) / self.chunk_len;
-        let end = |values: &[f64]| *values.last().expect("a coordinate chunk has values");
-        if last_index == 0 {
-            return Ok((first[0], end(&first)));
+        let end = (last != 0)
+            .then(|| self.read_chunk(backend, last, cancel))
+            .transpose()?;
+        let start = first.at(0);
+        let tail = end.as_ref().unwrap_or(&first);
+        let stop = tail.at(tail.len - 1);
+        ensure!(
+            start.is_finite() && stop.is_finite(),
+            "1D Zarr coordinate array contains non-finite values"
+        );
+        let step = (stop - start) / (self.len - 1) as f64;
+        ensure!(
+            step.is_finite() && step != 0.,
+            "degenerate 1D Zarr coordinate step"
+        );
+        // Both the reference line and each sample can be half a unit in the
+        // last place away from the original grid. Never forgive more than
+        // one percent of a cell, even for coarse Float32 coordinates.
+        let rounding = self.precision() * start.abs().max(stop.abs());
+        let tolerance = rounding.clamp(step.abs() * 1e-5, step.abs() * 0.01);
+        let check = |chunk: usize, values: CoordinateChunk<'_>| -> Result<()> {
+            for offset in 0..values.len {
+                if offset % 65_536 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let i = chunk * self.chunk_len + offset;
+                let value = values.at(offset);
+                ensure!(
+                    value.is_finite(),
+                    "1D Zarr coordinate array contains non-finite values"
+                );
+                ensure!(
+                    (value - (start + (i as f64) * step)).abs() <= tolerance,
+                    "irregular/non-uniform {axis} coordinate spacing in Zarr coordinate array at index {i}"
+                );
+            }
+            Ok(())
+        };
+        check(0, first)?;
+        if let Some(tail) = end {
+            check(last, tail)?;
         }
-        Ok((
-            first[0],
-            end(&self.read_chunk(backend, last_index, cancel)?),
-        ))
+        for chunk in 1..last {
+            check(chunk, self.read_chunk(backend, chunk, cancel)?)?;
+        }
+        Ok((start - 0.5 * step, step))
     }
 }
 
@@ -2451,11 +2562,36 @@ struct Meaning {
 
 impl Meaning {
     /// `data_arrays.py` does the same for those of xarray.
-    fn read(variable: &str, attrs: &Map<String, Value>) -> Self {
+    fn read(variable: &str, attrs: &Map<String, Value>, expected: &str) -> Result<Self> {
         let text = |name| attrs.get(name).and_then(Value::as_str).unwrap_or_default();
         let (units, standard_name) = (text("units"), text("standard_name"));
         let variable = variable.rsplit('/').next().unwrap_or(variable);
         let variable = variable.to_ascii_lowercase();
+        // The layout is [rows, columns] or [bands, rows, columns]. The
+        // directions of the steps alone cannot establish which axis is X.
+        let axis = match standard_name {
+            "longitude"
+            | "grid_longitude"
+            | "projection_x_coordinate"
+            | "projection_x_angular_coordinate" => "X",
+            "latitude"
+            | "grid_latitude"
+            | "projection_y_coordinate"
+            | "projection_y_angular_coordinate" => "Y",
+            _ if !text("axis").is_empty() => text("axis"),
+            _ if units.starts_with("degrees_e") => "X",
+            _ if units.starts_with("degrees_n") => "Y",
+            _ => match variable.as_str() {
+                "x" | "lon" | "longitude" | "easting" | "xc" | "rlon" => "X",
+                "y" | "lat" | "latitude" | "northing" | "yc" | "rlat" => "Y",
+                _ => expected,
+            },
+        };
+        ensure!(
+            axis.eq_ignore_ascii_case(expected),
+            "Zarr coordinate '{variable}' describes axis {axis} where {expected} is expected. \
+             Transpose the raster to [rows, columns] or [bands, rows, columns]"
+        );
         let is_global = match standard_name {
             "" => {
                 let starts = ["degrees_e", "degrees_n"];
@@ -2465,66 +2601,47 @@ impl Meaning {
             }
             name => ["longitude", "latitude"].contains(&name),
         };
-        Self {
+        Ok(Self {
             unit: Unit::read(units),
             is_global,
-        }
+        })
     }
 }
 
-/// The first and the last coordinate along a dimension, as a variable has them.
-struct Ends {
-    variable: String,
-    values: [f64; 2],
-    /// By which part of itself a coordinate can be rounded.
-    rounding: f64,
+/// A coordinate variable that can be compared with the stored transform.
+struct Axis {
+    array: CoordinateArray,
     meaning: Meaning,
 }
 
 /// The coordinates along both dimensions of a raster, if its own group has variables for them.
-fn read_ends(
+fn stored_axes(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
     cancel: &AtomicBool,
-) -> Result<[Option<Ends>; 2]> {
+) -> Result<[Option<Axis>; 2]> {
     let mut found = [None, None];
-    let Some([.., y_dim, x_dim]) = parsed.dim_names.as_deref() else {
-        return Ok(found);
-    };
-    if parsed.array_prefix.is_empty() {
-        return Ok(found);
-    }
-    let group = parsed.array_prefix.rsplit_once('/').map_or("", |g| g.0);
-    let cells = [parsed.width, parsed.height];
-    for ((dim, cells), found) in [x_dim, y_dim].into_iter().zip(cells).zip(&mut found) {
-        let name = join_prefix_key(group, dim);
-        if validate_rel_key(&name).is_err() {
-            continue;
-        }
-        let Some((doc, attrs)) =
-            load_coordinate_metadata(backend, cons_v2, cons_v3, parsed.zarr_format, &name, cancel)?
+    let [y_dim, x_dim] = &parsed.spatial_dims;
+    for (out, (dim, cells, axis)) in found
+        .iter_mut()
+        .zip([(x_dim, parsed.width, "X"), (y_dim, parsed.height, "Y")])
+    {
+        let Some(dim) = dim else { continue };
+        let Some((name, doc, attrs)) =
+            coordinate_metadata(backend, parsed, cons_v2, cons_v3, dim, cancel)?
         else {
+            Meaning::read(dim, &Map::new(), axis)?;
             continue;
         };
+        let meaning = Meaning::read(dim, &attrs, axis)?;
         // A variable that is not readable here, such as text, cannot contradict the transform.
         let array = CoordinateArray::parse(parsed.zarr_format, &name, &doc, &attrs, cells);
         let Ok(Some(array)) = array else {
             continue;
         };
-        let (first, last) = array.read_ends(backend, cancel)?;
-        if first.is_finite() && last.is_finite() {
-            *found = Some(Ends {
-                variable: name,
-                values: [first, last],
-                rounding: match array.value_type {
-                    CoordinateType::Raster(RawScalarType::Float32) => f64::from(f32::EPSILON),
-                    _ => f64::EPSILON,
-                },
-                meaning: Meaning::read(dim, &attrs),
-            });
-        }
+        *out = Some(Axis { array, meaning });
     }
     Ok(found)
 }
@@ -2537,87 +2654,124 @@ fn read_ends(
 /// describe another raster, while coordinates always follow the data. They may name the centers of
 /// the cells or their first corners, so this only settles which cells they belong to.
 fn check_transform(
+    backend: &ZarrBackend,
     transform: [f64; 6],
-    size: [usize; 2],
-    ends: &[Option<Ends>; 2],
+    axes: &[Option<Axis>; 2],
     factors: [f64; 2],
+    cancel: &AtomicBool,
 ) -> Result<([f64; 6], Vec<String>)> {
     // A rotated grid cannot have coordinates along its dimensions.
     let north_up = transform[2] == 0.0 && transform[4] == 0.0;
-    if !north_up || transform[1] * transform[5] == 0.0 {
+    if !north_up || transform[1] * transform[5] == 0.0 || axes.iter().all(Option::is_none) {
         return Ok((transform, Vec::new()));
     }
-    /// The coordinate that names one cell, and where it lies in that cell according to the
-    /// transform: 0 for the first corner, 0.5 for the center.
-    struct Label<'a> {
-        variable: &'a str,
-        cell: String,
-        coordinate: f64,
-        center: f64,
-        position: f64,
-        tolerance: f64,
-    }
-    let axes = [
+    let directions = [
         ("column", transform[0], transform[1]),
         ("row", transform[3], transform[5]),
     ];
-    let labels = |factors: [f64; 2]| {
-        let mut labels = Vec::new();
-        for (at, (axis, origin, step)) in axes.into_iter().enumerate() {
-            let Some(ends) = &ends[at] else { continue };
-            for (index, coordinate) in [0, size[at] - 1].into_iter().zip(ends.values) {
-                let coordinate = coordinate * factors[at];
-                let rounded = coordinate.abs().max(origin.abs()) * ends.rounding;
-                labels.push(Label {
-                    variable: &ends.variable,
-                    cell: format!("{axis} {index}"),
-                    coordinate,
-                    center: origin + (index as f64 + 0.5) * step,
-                    position: (coordinate - origin) / step - index as f64,
-                    tolerance: 0.1 + (rounded / step).abs(),
-                });
+    // Both dimensions must agree on centers vs first corners, and whether
+    // the transform uses the units of the CRS or those of the coordinates.
+    struct Label<'a> {
+        distance: f64,
+        dimension: &'a str,
+        index: usize,
+        center: f64,
+        variable: &'a str,
+        coordinate: f64,
+    }
+    let check = |at: usize| {
+        let mut fits = [[true; 2]; 2];
+        let mut numbered = true;
+        let mut worst: Option<Label<'_>> = None;
+        let Some(info) = &axes[at] else {
+            return Ok((fits, numbered, worst));
+        };
+        let (axis, origin, step) = directions[at];
+        let array = &info.array;
+        let float32 = array.value_type == CoordinateType::Raster(RawScalarType::Float32);
+        // A slice or permutation can preserve both endpoints. Check each
+        // coordinate while retaining at most one decoded chunk.
+        for chunk in 0..array.len.div_ceil(array.chunk_len) {
+            let values = array.read_chunk(backend, chunk, cancel)?;
+            for offset in 0..values.len {
+                if offset % 65_536 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let value = values.at(offset);
+                let index = chunk * array.chunk_len + offset;
+                numbered &= value == index as f64;
+                ensure!(
+                    value.is_finite(),
+                    "Zarr transform does not match the coordinates: non-finite value in '{}' at {axis} {index}",
+                    array.name
+                );
+                for (unit, factor) in [factors[at], 1.].into_iter().enumerate() {
+                    let coordinate = value * factor;
+                    let position = (coordinate - origin) / step - index as f64;
+                    let distance = (position - 0.5).abs();
+                    // At large eastings a Float32 unit in the last place can
+                    // span entire pixels. Compare with the actual rounding
+                    // of the expected coordinate instead of widening the cell.
+                    let rounded = |place: f64| {
+                        if !float32 || array.scale == 0. {
+                            return false;
+                        }
+                        let expected = origin + (index as f64 + place) * step;
+                        let raw = (expected / factor - array.offset) / array.scale;
+                        value == f64::from(raw as f32) * array.scale + array.offset
+                    };
+                    let center_fits = distance <= 0.1 || rounded(0.5);
+                    fits[unit][0] &= center_fits;
+                    fits[unit][1] &= position.abs() <= 0.1 || rounded(0.);
+                    if unit == 0
+                        && !center_fits
+                        && worst.as_ref().is_none_or(|old| distance > old.distance)
+                    {
+                        worst = Some(Label {
+                            distance,
+                            dimension: axis,
+                            index,
+                            center: origin + (index as f64 + 0.5) * step,
+                            variable: &array.name,
+                            coordinate,
+                        });
+                    }
+                }
             }
         }
-        labels
+        Ok((fits, numbered, worst))
     };
-    let fits = |labels: &[Label]| {
-        [0.5, 0.0].iter().any(|position| {
-            let is_there = |label: &Label| (label.position - position).abs() <= label.tolerance;
-            labels.iter().all(is_there)
-        })
-    };
+    let ((x, x_numbers, x_worst), (y, y_numbers, y_worst)) =
+        both(backend, cancel, || check(0), || check(1))?;
     // Cells that are simply numbered have no location to compare.
-    let is_numbered = |(at, ends): (usize, &Option<Ends>)| {
-        let numbers = [0., (size[at] - 1) as f64];
-        ends.as_ref().is_none_or(|ends| ends.values == numbers)
-    };
-    if ends.iter().enumerate().all(is_numbered) {
+    if x_numbers && y_numbers {
         return Ok((transform, Vec::new()));
     }
+    let fits = |unit: usize| (0..2).any(|p| x[unit][p] && y[unit][p]);
     let names = || {
-        ends.iter()
+        axes.iter()
             .flatten()
-            .map(|ends| ends.variable.clone())
+            .map(|axis| axis.array.name.clone())
             .collect()
     };
-    let own = labels(factors);
-    if fits(&own) {
+    if fits(0) {
         return Ok((transform, names()));
     }
-    if fits(&labels([1.; 2])) {
+    if fits(1) {
         return Ok((scaled(transform, factors), names()));
     }
-    let distance = |label: &&Label| (label.position - 0.5).abs();
-    let worst = own
-        .iter()
-        .max_by(|a, b| distance(a).total_cmp(&distance(b)));
-    let worst = worst.expect("without labels all cells count as numbered");
+    let worst = x_worst
+        .into_iter()
+        .chain(y_worst)
+        .max_by(|a, b| a.distance.total_cmp(&b.distance))
+        .context("Zarr coordinate array has no values")?;
     bail!(
-        "Zarr transform does not match the coordinates: it puts the center of {} at {}, but '{}' \
+        "Zarr transform does not match the coordinates: it puts the center of {} {} at {}, but '{}' \
          says {}. The transform probably describes another raster, as it does after slicing with \
          xarray. Write it again (rioxarray: `ds.rio.write_transform()`) or remove it to use the \
          coordinates",
-        worst.cell,
+        worst.dimension,
+        worst.index,
         worst.center,
         worst.variable,
         worst.coordinate
@@ -2627,40 +2781,6 @@ fn check_transform(
 /// The transform of a grid without rotation in other units.
 fn scaled([x, dx, a, y, b, dy]: [f64; 6], [fx, fy]: [f64; 2]) -> [f64; 6] {
     [x * fx, dx * fx, a, y * fy, b, dy * fy]
-}
-
-fn affine_from_1d_centers(xs: &[f64], ys: &[f64]) -> Result<[f64; 6]> {
-    ensure!(
-        xs.len() >= 2 && ys.len() >= 2,
-        "1D coordinate georeferencing without explicit GeoTransform requires width >= 2 and height >= 2"
-    );
-    ensure!(
-        xs.iter().all(|v| v.is_finite()) && ys.iter().all(|v| v.is_finite()),
-        "1D Zarr coordinate array contains non-finite values"
-    );
-    let dx = (xs[xs.len() - 1] - xs[0]) / ((xs.len() - 1) as f64);
-    let dy = (ys[ys.len() - 1] - ys[0]) / ((ys.len() - 1) as f64);
-    ensure!(
-        dx.is_finite() && dy.is_finite() && dx != 0.0 && dy != 0.0,
-        "degenerate 1D Zarr coordinate step"
-    );
-    let tol_x = dx.abs() * 1e-5;
-    for (i, &x) in xs.iter().enumerate() {
-        let expected = xs[0] + (i as f64) * dx;
-        ensure!(
-            (x - expected).abs() <= tol_x,
-            "irregular/non-uniform X coordinate spacing in Zarr coordinate array at index {i}"
-        );
-    }
-    let tol_y = dy.abs() * 1e-5;
-    for (j, &y) in ys.iter().enumerate() {
-        let expected = ys[0] + (j as f64) * dy;
-        ensure!(
-            (y - expected).abs() <= tol_y,
-            "irregular/non-uniform Y coordinate spacing in Zarr coordinate array at index {j}"
-        );
-    }
-    Ok([xs[0] - 0.5 * dx, dx, 0.0, ys[0] - 0.5 * dy, 0.0, dy])
 }
 
 #[inline]
@@ -4088,14 +4208,22 @@ fn resolve_georeferencing(
         if transform.is_some() && known_text(&holders).is_some() {
             break;
         }
-        let attrs =
-            load_auxiliary_node_attrs(backend, parsed.zarr_format, name, cons_v2, cons_v3, cancel)?;
-        if let Some(attrs) = attrs {
-            transform = match transform {
-                None => extract_transform_from_attrs(&attrs)?,
-                known => known,
-            };
-            holders.push(attrs);
+        for candidate in parsed.variable_names(name) {
+            let attrs = load_auxiliary_node_attrs(
+                backend,
+                parsed.zarr_format,
+                &candidate,
+                cons_v2,
+                cons_v3,
+                cancel,
+            )?;
+            if let Some(attrs) = attrs {
+                if transform.is_none() {
+                    transform = extract_transform_from_attrs(&attrs)?;
+                }
+                holders.push(attrs);
+                break;
+            }
         }
     }
     if is_nested {
@@ -4108,14 +4236,14 @@ fn resolve_georeferencing(
 
     /// Where the pixels are.
     enum Places {
-        Stored([f64; 6], [Option<Ends>; 2]),
+        Stored([f64; 6], [Option<Axis>; 2]),
         /// The coordinates of all columns and rows.
-        Centers([(String, Meaning, Vec<f64>); 2]),
+        Centers([UniformAxis; 2]),
     }
     let places = match transform {
         Some(transform) => Some(Places::Stored(
             transform,
-            read_ends(backend, parsed, cons_v2, cons_v3, cancel)?,
+            stored_axes(backend, parsed, cons_v2, cons_v3, cancel)?,
         )),
         None if is_nested => {
             read_centers(backend, parsed, cons_v2, cons_v3, cancel)?.map(Places::Centers)
@@ -4126,11 +4254,10 @@ fn resolve_georeferencing(
         "Zarr dataset lacks affine geotransform metadata (GeoTransform, proj:transform, or uniform 1D x/y coordinate arrays)",
     )?;
     let meanings = match &places {
-        Places::Stored(_, ends) => ends.each_ref().map(|ends| {
-            let meaning = ends.as_ref().map(|ends| ends.meaning);
-            meaning.unwrap_or_default()
-        }),
-        Places::Centers(centers) => centers.each_ref().map(|center| center.1),
+        Places::Stored(_, axes) => axes
+            .each_ref()
+            .map(|axis| axis.as_ref().map(|axis| axis.meaning).unwrap_or_default()),
+        Places::Centers(axes) => axes.each_ref().map(|axis| axis.meaning),
     };
 
     let crs = merge_resolved_crs(crs_of(&holders, meanings)?, explicit)?;
@@ -4139,17 +4266,16 @@ fn resolve_georeferencing(
         *factor = crate::crs::factor(&crs, meaning.unit)?;
     }
     let (transform, receipt) = match places {
-        Places::Stored(transform, ends) => {
-            let size = [parsed.width, parsed.height];
-            let (transform, names) = check_transform(transform, size, &ends, factors)?;
+        Places::Stored(transform, axes) => {
+            let (transform, names) = check_transform(backend, transform, &axes, factors, cancel)?;
             let receipt = (!names.is_empty()).then(|| json!({"transform_confirmed_by": names}));
             (transform, receipt.unwrap_or_default())
         }
-        Places::Centers([(x, _, xs), (y, _, ys)]) => {
-            let transform = scaled(affine_from_1d_centers(&xs, &ys)?, factors);
+        Places::Centers([x, y]) => {
+            let transform = scaled([x.origin, x.step, 0., y.origin, 0., y.step], factors);
             let receipt = json!({
-                "x_coordinate": x,
-                "y_coordinate": y,
+                "x_coordinate": x.name,
+                "y_coordinate": y.name,
                 "uniform_centers_verified": true,
             });
             (transform, receipt)
@@ -4185,18 +4311,22 @@ fn crs_of(holders: &[Map<String, Value>], meanings: [Meaning; 2]) -> Result<Opti
     }
 }
 
-/// The coordinates of all columns and rows with the names of their variables.
+struct UniformAxis {
+    name: String,
+    meaning: Meaning,
+    origin: f64,
+    step: f64,
+}
+
+/// Grid derived from all columns and rows, with the names of their variables.
 fn read_centers(
     backend: &ZarrBackend,
     parsed: &ParsedZarrArray,
     cons_v2: Option<&Map<String, Value>>,
     cons_v3: Option<&Map<String, Value>>,
     cancel: &AtomicBool,
-) -> Result<Option<[(String, Meaning, Vec<f64>); 2]>> {
-    let own = match parsed.dim_names.as_deref() {
-        Some([.., y, x]) => [Some(y.as_str()), Some(x.as_str())],
-        _ => [None, None],
-    };
+) -> Result<Option<[UniformAxis; 2]>> {
+    let own = parsed.spatial_dims.each_ref().map(Option::as_deref);
     let names = |own: Option<&str>, usual: [&str; 4]| {
         let others = usual.into_iter().filter(|name| Some(*name) != own);
         let names = own.into_iter().chain(others).map(str::to_owned);
@@ -4204,16 +4334,23 @@ fn read_centers(
     };
     let y_names = names(own[0], ["y", "lat", "latitude", "Y"]);
     let x_names = names(own[1], ["x", "lon", "longitude", "X"]);
-    let find = |names: &[String], cells: usize| {
-        for name in names {
-            let format = parsed.zarr_format;
-            let found = load_coordinate_metadata(backend, cons_v2, cons_v3, format, name, cancel)?;
-            let Some((doc, attrs)) = found else {
+    let find = |names: &[String], cells: usize, axis: &str| {
+        let format = parsed.zarr_format;
+        for dim in names {
+            let Some((name, doc, attrs)) =
+                coordinate_metadata(backend, parsed, cons_v2, cons_v3, dim, cancel)?
+            else {
                 continue;
             };
-            if let Some(array) = CoordinateArray::parse(format, name, &doc, &attrs, cells)? {
-                let values = array.read_all(backend, cancel)?;
-                return Ok(Some((name.clone(), Meaning::read(name, &attrs), values)));
+            if let Some(array) = CoordinateArray::parse(format, &name, &doc, &attrs, cells)? {
+                let meaning = Meaning::read(&name, &attrs, axis)?;
+                let (origin, step) = array.uniform_centers(backend, axis, cancel)?;
+                return Ok(Some(UniformAxis {
+                    name,
+                    meaning,
+                    origin,
+                    step,
+                }));
             }
         }
         Ok(None)
@@ -4221,8 +4358,8 @@ fn read_centers(
     let (xs, ys) = both(
         backend,
         cancel,
-        || find(&x_names, parsed.width),
-        || find(&y_names, parsed.height),
+        || find(&x_names, parsed.width, "X"),
+        || find(&y_names, parsed.height, "Y"),
     )?;
     Ok(xs.zip(ys).map(|(xs, ys)| [xs, ys]))
 }

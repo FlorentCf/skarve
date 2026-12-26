@@ -76,6 +76,24 @@ transform again before saving (`ds.rio.write_transform()` in rioxarray), or
 remove the attribute to use the coordinates. Coordinates may name the centers of
 the cells or their first corners.
 
+When inferring a grid from cell centers, Skarve checks the spacing along
+the whole axis. For Float32 coordinates, it allows for rounding of the
+centers and endpoints up to one percent of a pixel. If the stored numbers
+cannot describe the grid that precisely, use Float64 coordinates or provide
+an explicit transform.
+
+For example, opening `west/temperature` looks for its coordinates and grid
+mapping in `west` first. The root group can also supply shared variables.
+If the axes are reversed, transpose the raster to put rows before columns
+before saving it, for example with `data.transpose(..., "latitude", "longitude")`
+in xarray.
+
+For a grid without rotation, checking a stored transform reads all chunks
+of each readable numeric coordinate axis. Checking only the endpoints can
+miss a change in the middle. These reads count toward the HTTP limits. For
+remote stores, keeping each axis in one chunk can save many requests without
+changing how the raster pixels are chunked.
+
 **Coordinate system.** The array, its `grid_mapping` variable or the root group can
 name it as a code, WKT, PROJJSON or PROJ string, in `spatial_ref`, `crs_wkt`, `proj:epsg`,
 `_CRS` and other attributes that programs write. Climate and weather data describe it
