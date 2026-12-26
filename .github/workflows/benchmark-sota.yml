@@ -3,13 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       intensity:
-        description: Benchmark intensity (rigorous uses four standard public runners)
+        description: SOTA intensity, independent holdout replication, or historical artifact review
         type: choice
         default: standard
         options:
           - standard
           - quick
           - rigorous
+          - replicate
+          - review
       engine_sha:
         description: Optional full engine commit in this repository. Leave empty to test the dispatch ref.
         type: string
@@ -23,11 +25,87 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-sota-${{ github.ref }}
+  group: bench-sota-${{ github.ref }}${{ (inputs.intensity == 'replicate' || inputs.intensity == 'review') && inputs.intensity || '' }}
   cancel-in-progress: true
 
 jobs:
+  historical-review:
+    if: inputs.intensity == 'review' && github.repository == 'FlorentCf/skarve' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: '51825465538'
+            engine: '19fda340a8626dc8f13e0a7b437c7f498475e07e'
+          - run: '51947514038'
+            engine: 'd93da3a153cfc0a44a67235a5b91a368ffc5741f'
+          - run: '51970071655'
+            engine: 'c5267523a764cad7b49e012fcf7677e799290418'
+          - run: '51982597873'
+            engine: '0d5a4f5fad666730b296c27f612582a77b472988'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Read the original artifact in GitHub Actions
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: skarve-sota-benchmark-results
+          path: ${{ runner.temp }}/archive-${{ matrix.run }}
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+      - name: Verify the recorded engine and inspect gate results and failures
+        env:
+          EXPECTED: ${{ matrix.engine }}
+          SOURCE_ID: ${{ matrix.run }}
+        run: python3 benchmarks/competitive/runner_review.py "$RUNNER_TEMP/archive-$SOURCE_ID" --expected-engine "$EXPECTED"
+
+  holdout-replication:
+    if: inputs.intensity == 'replicate' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    env:
+      ENGINE_SHA: ${{ inputs.engine_sha }}
+    steps:
+      - name: Require an immutable commit
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Use a full commit SHA"; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.engine_sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Compile the candidate and install pinned dependencies
+        run: bash benchmarks/competitive/replicate.sh install
+      - name: Rebuild the locked inputs, oracle and indexes
+        run: bash benchmarks/competitive/replicate.sh input
+      - name: Run paired replications at both CPU budgets
+        run: bash benchmarks/competitive/replicate.sh measure
+      - name: Keep raw observations and environment
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: holdout-replica-${{ matrix.replica }}
+          path: scratch/replication/
+          retention-days: 30
+
   sota-ubuntu-x64:
+    if: inputs.intensity != 'replicate' && inputs.intensity != 'review'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
