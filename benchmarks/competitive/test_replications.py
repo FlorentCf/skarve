@@ -3,13 +3,31 @@ import json
 import unittest
 
 from agreement import ROOT
-from replications import load, parse_recipes, review, RECIPES, REMAINING, WORKLOADS
+from replications import load, pages, parse_recipes, replay, review, NATIVE, RECIPES, REMAINING, WORKLOADS
 
 SHA = "0d5a4f5fad666730b296c27f612582a77b472988"
 FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_digest_checked_recovery(self):
+        source = FILE.with_name("52012449064.json")
+        proof = FILE.with_name("52014716099.json")
+        self.assertRaises(ValueError,load,source,SHA,RECIPES)
+        self.assertRaises(ValueError,load,source,SHA,NATIVE)
+        for result in replay(source,proof,SHA):
+            self.assertEqual(len(result["cells"]),196)
+            self.assertEqual(len(result["pairs"]),350)
+            self.assertEqual(len(result["costs"]),70)
+            self.assertTrue(all(c["eligible"] and c["completed"]==13 for c in result["cells"]))
+            self.assertIn("52012449064",result["source"])
+            self.assertIn("52014716099",result["review"])
+        self.assertRaises(ValueError,replay,source,proof,"0"*40)
+        notices = json.loads(proof.read_bytes())["jobs"][0]["notices"]
+        self.assertRaises(ValueError,pages,notices[1:])
+        self.assertRaises(ValueError,pages,notices+[notices[0]])
+        self.assertRaises(ValueError,pages,notices,source={"source":0})
+
     def test_recipe_ledger(self):
         from agreement import CASES
         rasters = sorted({CASES[c]["raster"] for c in RECIPES})

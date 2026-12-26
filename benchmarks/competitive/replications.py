@@ -145,5 +145,60 @@ def load(path,commit,workloads=WORKLOADS):
     data = read_json(path)
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
-    reports = [review(job,data["id"],commit,workloads) for job in data["jobs"]]
+    reports = []
+    for job in data["jobs"]:
+        if workloads==RECIPES and any(r["title"].endswith(" CPU") for r in job["notices"]):
+            joined = pages(job["notices"],workloads)
+            job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
+        reports.append(review(job,data["id"],commit,workloads))
+    return reports
+
+def pages(notices, workloads=RECIPES, source=None):
+    """Reassemble the two CPU budgets without dropping labels or changing order."""
+    tables = {n["title"]:n["message"] for n in notices}
+    must(len(tables)==len(notices),"Duplicate review table")
+    if source is not None:
+        receipt = json.loads(tables.pop("Reviewed holdout source","{}"))
+        must(receipt==source, "Different archive source or raw digest")
+    for case in workloads:
+        title = f"Holdout replication · {case}"
+        header, lines = None, []
+        for n in BUDGETS:
+            block = tables.pop(f"{title} · {n} CPU","").splitlines()
+            must(len(block)>1 and (header is None or block[0]==header)
+                 and all(line.startswith(f"{n} | ") for line in block[1:]),"Truncated or mismatched CPU table")
+            header = block[0]
+            lines.extend(block[1:])
+        must(title not in tables, "Repeated budget")
+        tables[title] = "\n".join([header,*lines])
+    return tables
+
+
+def replay(source_path, review_path, commit):
+    """Connect a digest-checked read of the original trial files to their truncated public tables."""
+    original, archive = map(read_json,(source_path,review_path))
+    for capture in (original,archive):
+        must(capture["conclusion"]=="success" and len(capture["jobs"])==2 and
+             len({j["id"] for j in capture["jobs"]})==2,"Expected two successful jobs")
+    artifacts = {a["name"]:a["digest"] for a in original["artifacts"]}
+    must(set(artifacts)=={"holdout-replica-1","holdout-replica-2"} and len(original["artifacts"])==2 and
+         all(re.fullmatch("sha256:[0-9a-f]{64}",v) for v in artifacts.values()),"Missing raw archives")
+    reports = []
+    for i in (1,2):
+        job, = (j for j in original["jobs"] if j["name"]==f"holdout-replication ({i})")
+        audited, = (j for j in archive["jobs"] if j["name"]==f"paired-review ({i})")
+        must(audited["conclusion"]=="success","Unsuccessful artifact review")
+        before = {n["title"]:n["message"] for n in job["notices"]}
+        sha_line = before["Replication host and build costs"].splitlines()[3]
+        identity = dict(source=original["id"],driver=original["head_sha"],engine=commit,
+                        sha256=sha_line.removeprefix("Trials SHA-256 "))
+        joined = pages(audited["notices"], source=identity)
+        must(len(before)==len(job["notices"]) and set(before)==set(joined),"Different original reports")
+        for title, prior in before.items():
+            must(prior==joined[title] or (len(prior)==4096 and joined[title].startswith(prior)),
+                 f"Public measurements changed for {title}")
+        notices = [dict(title=k,message=v) for k,v in joined.items()]
+        result = review({**job,"notices":notices},original["id"],commit,RECIPES)
+        result["review"] = archive["html_url"]+"/job/"+str(audited["id"])
+        reports.append(result)
     return reports
