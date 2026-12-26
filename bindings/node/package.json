@@ -5,9 +5,16 @@
   "type": "module",
   "main": "index.mjs",
   "types": "index.d.ts",
+  "bin": {
+    "skarve": "cli.mjs"
+  },
   "files": [
     "index.mjs",
     "bulk.mjs",
+    "cli.mjs",
+    "install.mjs",
+    "library.mjs",
+    "platform.mjs",
     "zonal.mjs",
     "index.d.ts",
     "README.md",

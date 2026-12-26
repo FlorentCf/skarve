@@ -1,6 +1,6 @@
 //! The command `skarve zonal-stats`.
+use crate::{Include, TableFormat, Weights, ZonalStats};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use raster_engine::{Include, TableFormat, Weights, ZonalStats};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -168,9 +168,9 @@ fn format_of(options: &BTreeMap<&str, &str>, output: Option<&str>) -> Result<Tab
     Ok(*format)
 }
 
-pub(crate) fn run(args: &[String], cancel: &AtomicBool) -> Result<()> {
+pub(super) fn run(args: &[String], cancel: &AtomicBool) -> Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        print!("{HELP}");
+        write!(io::stdout(), "{HELP}")?;
         return Ok(());
     }
     let (plain, options) = split(args)?;
@@ -259,7 +259,7 @@ pub(crate) fn run(args: &[String], cancel: &AtomicBool) -> Result<()> {
         anyhow!(text.replace("`crs` in the source specification", "--raster-crs"))
     })?;
     for warning in &table.warnings {
-        eprintln!("Warning: {warning}");
+        let _ = writeln!(io::stderr(), "Warning: {warning}");
     }
     let mut out: Box<dyn Write> = match output {
         None => Box::new(io::stdout().lock()),
@@ -268,14 +268,6 @@ pub(crate) fn run(args: &[String], cancel: &AtomicBool) -> Result<()> {
             Box::new(file.with_context(|| format!("cannot write {path}"))?)
         }
     };
-    match table.write(format, &mut out) {
-        // Another program such as `head` needs no more lines.
-        Err(error) if is_closed(&error) => Ok(()),
-        written => written.with_context(|| format!("cannot write {}", output.unwrap_or("-"))),
-    }
-}
-
-fn is_closed(error: &anyhow::Error) -> bool {
-    let error = error.downcast_ref::<io::Error>();
-    error.is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
+    let written = table.write(format, &mut out);
+    written.with_context(|| format!("cannot write {}", output.unwrap_or("-")))
 }

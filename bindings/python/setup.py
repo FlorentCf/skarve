@@ -13,12 +13,8 @@ from setuptools.command.build_py import build_py
 from wheel.bdist_wheel import bdist_wheel
 
 
-def _native_filenames():
-    if sys.platform == "win32":
-        return "raster_engine.dll", "raster-engine.exe", "skarve.exe"
-    if sys.platform == "darwin":
-        return "libraster_engine.dylib", "raster-engine", "skarve"
-    return "libraster_engine.so", "raster-engine", "skarve"
+LIBRARIES = {"win32": "raster_engine.dll", "darwin": "libraster_engine.dylib"}
+LIBRARY = LIBRARIES.get(sys.platform, "libraster_engine.so")
 
 
 def _asked(name):
@@ -60,10 +56,8 @@ def _features():
 class BuildWithNative(build_py):
     def run(self):
         root = Path(__file__).resolve().parent
-        lib_name, built_bin_name, installed_bin_name = _native_filenames()
-        library = root / "skarve" / "_native" / lib_name
-        binary = root / "skarve" / "_native" / installed_bin_name
-        if not library.is_file() or not binary.is_file():
+        library = root / "skarve" / "_native" / LIBRARY
+        if not library.is_file():
             sources = list((root / "native_source").glob("skarve-*/Cargo.toml"))
             if len(sources) != 1:
                 raise RuntimeError("Skarve source package is incomplete: missing Rust crate")
@@ -80,15 +74,13 @@ class BuildWithNative(build_py):
                 remap = f"--remap-path-prefix={sources[0].parent}=skarve"
                 env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
                 jobs = env["CARGO_BUILD_JOBS"]
-                cargo_cmd = [cargo, "build", "--locked", "--release", "-j", jobs, *features]
+                cargo_cmd = [cargo, "build", "--locked", "--release", "--lib", "-j", jobs, *features]
                 subprocess.run(cargo_cmd, cwd=sources[0].parent, env=env, check=True)
-                built = Path(temporary) / "release" / lib_name
-                built_binary = Path(temporary) / "release" / built_bin_name
-                if not built.is_file() or not built_binary.is_file():
-                    raise RuntimeError("Cargo did not produce the Skarve native library and CLI")
+                built = Path(temporary) / "release" / LIBRARY
+                if not built.is_file():
+                    raise RuntimeError(f"Cargo did not produce {LIBRARY}")
                 library.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(built, library)
-                shutil.copy2(built_binary, binary)
         super().run()
 
 

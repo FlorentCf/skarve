@@ -156,7 +156,8 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 
 ### 14. Installed without a compiler
 - **Python wheels** for Linux with glibc 2.17 or later, Alpine Linux, macOS and Windows, on x86-64 and (except Windows) ARM. They need no GDAL, no compiler and no other package. Wheels built before said that they fit any Linux, although they needed the glibc of the machine that built them, and Windows needed the runtime library of Visual C++.
-- Each wheel is installed on its system in CI and has to pass the Python tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes them.
+- **npm packages with a finished library** for the same systems. `npm install @skarve/engine` gets the one that fits, and used to need Rust and a C compiler. No script has to run, so it also works with pnpm, Yarn and Bun, which run none unless they are told to.
+- Each wheel and each npm package is installed on its system in CI and has to pass tests as installed, and [the workflow that publishes to PyPI](docs/REGISTRY_PACKAGES.md#publishing-workflow-maintainers) now includes the wheels.
 - **`pip` and `npm` build without GDAL if there is none**, instead of stopping. `SKARVE_GDAL=1` insists on GDAL, and `SKARVE_GDAL=0` leaves it out.
 - `pip install "skarve-engine[geo]"` also installs GeoPandas, PyArrow and rasterio, for zones and rasters in all formats of GDAL. An error that a package is missing says so.
 - The pages of the packages on PyPI, npm and crates.io say what Skarve does and how to begin.
@@ -184,7 +185,7 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 
 ### 17. The same call everywhere
 
-- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL. For 200,000 zones on a raster of 100 million pixels, reading the files, measuring and writing the table take 0.9 s on 4 cores if the zones are GeoJSON, and 0.5 s if they are a GeoPackage, a shapefile or a FlatGeobuf file. See [CLI](docs/cli.md#statistics-of-zones).
+- **On the command line**: `skarve zonal-stats counties.geojson elevation.tif`. It needs neither Python nor GDAL, and comes with all packages: `npx skarve` works as well, `python -m skarve` too, and `cargo install skarve` installs it by this name. For 200,000 zones on a raster of 100 million pixels, reading the files, measuring and writing the table take 0.9 s on 4 cores if the zones are GeoJSON, and 0.5 s if they are a GeoPackage, a shapefile or a FlatGeobuf file. See [CLI](docs/cli.md#statistics-of-zones).
 - **In Node.js**: `zonalStats(zones, raster, stats, options)`, with types for TypeScript. It runs in native threads, can be cancelled, and any number of calls can run at the same time. See [Node](docs/node.md#statistics-of-many-zones).
 - **In Rust**: `ZonalStats`. See [Rust](docs/rust.md#statistics-of-many-zones).
 - **Files with zones are read by the engine** in all of them: GeoPackage, Shapefile, FlatGeobuf, GeoParquet, GeoJSON and WKB, also in a ZIP file or on a server. This needs neither GDAL nor another package. In Python, those 200,000 zones take 0.9 s from the GeoJSON file (122 MB) to a DataFrame with all properties, and `geopandas.read_file` needs 2.8 s only to read them. In Node.js, it does not block the event loop. See [Files with zones](docs/zonal-stats.md#files-with-zones).
@@ -192,7 +193,8 @@ See [Areas on the ground](docs/zonal-stats.md#areas-on-the-ground).
 - Shapefiles may have texts in any encoding that their `.cpg` or `.dbf` file names, and a GeoPackage may be open in another program that has not written everything into the file yet. `NaN` in the properties of GeoJSON, which Python writes, is a missing value. GeoJSON may name its CRS once, as GDAL writes it, or in each geometry, as PostGIS does.
 - A file that is damaged is an error that says what is wrong with it, and never takes much memory or time. This was tried with more than 140,000 files that were damaged at random.
 - All of them have the same statistics, checks, warnings and names of columns.
-- Errors of the command line are one line that says what is wrong, for all commands.
+- Errors of the command line are one line that says what is wrong, for all commands. It is no error if the program that reads its output stops early, as `head` does.
+- The command is a part of the library (`re_main` in C), so wheels are a quarter smaller. `import skarve` takes 15 ms, and took 40.
 
 ### 18. Coordinate systems without GDAL or PROJ
 

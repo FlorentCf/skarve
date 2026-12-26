@@ -1,15 +1,12 @@
 """The check that a prebuilt binary links no GDAL, PROJ, GEOS or libdeflate."""
-import importlib.util
 from pathlib import Path
 import struct
 import sys
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/package_wheel.py"
-spec = importlib.util.spec_from_file_location("package_wheel_under_test", SCRIPT)
-package = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import package_wheel as package  # noqa: E402
 
 
 def windows_binary(imports, delayed=(), text=b""):

@@ -5,7 +5,7 @@ linked runtime are separate questions. This document records a finite review
 of the Ubuntu 24.04 x86-64 development configuration. It does not certify that
 every resulting binary combination can be distributed under Apache-2.0 alone.
 
-This is about builds with GDAL. The [wheels](REGISTRY_PACKAGES.md#wheels) are
+This is about builds with GDAL. The [wheels](REGISTRY_PACKAGES.md#finished-packages) are
 built without it, and link only the C library and other parts of the system.
 
 The inspected library directly links `libgdal.so.34`, `libgcc_s.so.1`,

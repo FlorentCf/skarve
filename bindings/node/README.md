@@ -28,12 +28,16 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
 npm install @skarve/engine@0.5.0
 ```
 
-This works on Linux, macOS and Windows with Node.js 20 or later. It compiles the included Rust library on your
-machine, which takes a few minutes and needs [Rust](https://rustup.rs/) and a C compiler, but no GDAL. If GDAL
-3.8 or later is installed with its headers, the package uses it. See
+This works with Node.js 20 or later on Linux, also Alpine, macOS and Windows. It needs no compiler and no GDAL.
+On other systems, and if you want [what GDAL adds](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#what-gdal-adds),
+npm compiles the included Rust library, see
 [Builds from source](https://github.com/FlorentCf/skarve/blob/main/docs/INSTALL.md#builds-from-source).
 
-The script that compiles the library is `install.mjs`, so do not install with `--ignore-scripts`.
+The package also has the command `skarve`:
+
+```sh
+npx skarve zonal-stats counties.geojson elevation.tif --stats mean,max --include name
+```
 
 ## A raster that stays open
 

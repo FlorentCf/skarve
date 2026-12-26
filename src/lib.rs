@@ -28,6 +28,8 @@ mod buckets;
 pub mod bulk;
 mod calendar;
 pub mod caller_source;
+#[doc(hidden)]
+pub mod cli;
 pub mod coverage;
 mod crs;
 pub mod cumulative;
@@ -91,7 +93,7 @@ pub mod zarr_native;
 mod zonal;
 
 use std::{
-    ffi::{CStr, CString, c_char},
+    ffi::{CStr, CString, OsString, c_char, c_int},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -451,6 +453,29 @@ unsafe fn answer(
     CString::new(envelope)
         .expect("JSON contains no NUL")
         .into_raw()
+}
+
+/// Run the command line in this process, and return its exit code. The arguments do not include the
+/// name of the program.
+///
+/// # Safety
+/// `arguments` must point to `count` valid NUL-terminated strings. It can be null if there are none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_main(count: usize, arguments: *const *const c_char) -> c_int {
+    let run = || {
+        let argument = |at| unsafe { os_string(CStr::from_ptr(*arguments.add(at))) };
+        cli::run((0..count).map(argument))
+    };
+    // What went wrong is written already.
+    std::panic::catch_unwind(run).unwrap_or(101).into()
+}
+
+/// The bytes that a program gets from the shell, or UTF-8 on Windows.
+fn os_string(text: &CStr) -> OsString {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::from_vec(text.to_bytes().to_vec());
+    #[cfg(not(unix))]
+    return text.to_string_lossy().into_owned().into();
 }
 
 /// # Safety

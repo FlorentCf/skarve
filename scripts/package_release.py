@@ -260,15 +260,12 @@ def main():
             manifest['policies'].extend(['exactextract_fractional_v030', 'exactextract_rasterio_v030'])
             manifest['optional_source_interpretations']=['skarve_normalized_f64_v1','rasterio_unscaled_raw_v030']
             manifest['optional_exactextract']=json.loads((ROOT/'native/exactextract/upstream.json').read_text())
-        def native_files(destination,include_cli=False):
+        def native_files(destination):
             destination.mkdir(parents=True);shutil.copy2(library,destination/'libraster_engine.so')
             if sha(destination/'libraster_engine.so')!=library_sha:raise SystemExit('Native library changed while copying.')
             copy_verified('include/skarve_bulk.h',destination/'skarve_bulk.h',source_hashes)
             copy_verified('include/skarve_source_buffer.h',destination/'skarve_source_buffer.h',source_hashes)
             copy_verified('include/skarve_v05.h',destination/'skarve_v05.h',source_hashes)
-            if include_cli:
-                shutil.copy2(binary,destination/'skarve')
-                if sha(destination/'skarve')!=binary_sha:raise SystemExit('Native CLI changed while copying.')
             (destination/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n');shutil.copy2(inventory_path,destination/'DEPENDENCIES.json');shutil.copytree(notice_dir,destination/'notices')
             for name in ['LICENSE','NOTICE']:copy_verified(name,destination/name,source_hashes)
             (destination/'SYSTEM_RUNTIME.json').write_text(json.dumps(system_inventory,indent=2)+'\n')
@@ -277,10 +274,10 @@ def main():
         for name in ['pyproject.toml','setup.py','README.md']:copy_verified(Path('bindings/python')/name,python/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,python/name,source_hashes)
         (python/'MANIFEST.in').write_text('recursive-include skarve/_native *\n')
-        copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native',True)
+        copy_verified_tree('bindings/python/skarve',python/'skarve',source_hashes);native_files(python/'skarve/_native')
         run([sys.executable,'-m','build','--wheel','--no-isolation','--outdir',out,python],env=os.environ|{'SOURCE_DATE_EPOCH':'1789171200'})
         node=stage/'node';node.mkdir()
-        for name in ['index.mjs','bulk.mjs','zonal.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
+        for name in ['index.mjs','bulk.mjs','cli.mjs','library.mjs','platform.mjs','zonal.mjs','index.d.ts','package.json','README.md']:copy_verified(Path('bindings/node')/name,node/name,source_hashes)
         for name in ['LICENSE','NOTICE']:copy_verified(name,node/name,source_hashes)
         node_pkg=json.loads((node/'package.json').read_text())
         koffi_version=node_pkg['dependencies']['koffi']

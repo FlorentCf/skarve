@@ -17,8 +17,6 @@ import sysconfig
 import tempfile
 import zlib
 
-import skarve
-
 WIDTH, HEIGHT, PIXEL, LEFT, TOP, NODATA = 300, 200, 10.0, 500_000.0, 5_600_000.0, -9999.0
 
 
@@ -98,6 +96,9 @@ def compare(found: dict, right: dict, tolerance: float = 1e-9) -> None:
 
 
 def main() -> None:
+    # `check_npm_packages.py` uses the functions above without it.
+    import skarve
+
     home = Path(skarve.__file__).resolve().parent
     if not (home / "_native").is_dir():
         raise SystemExit(f"{home} is not an installed wheel")

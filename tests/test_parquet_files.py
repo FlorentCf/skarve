@@ -448,8 +448,11 @@ def test_a_server_that_only_sends_whole_files(tmp_path):
 def test_what_only_other_programs_read(tmp_path):
     content = table({"n": pa.array(range(50))}, 50)
     path = write(content, tmp_path / "zones.parquet", geo={}, compression="brotli")
-    with pytest.raises(EngineError, match="the column geometry: it is compressed with Brotli"):
-        own(path)
+    try:
+        # Some builds of GDAL have a driver for Parquet, such as the one of Homebrew.
+        assert own(path)[1] == {"n": list(range(50))}
+    except EngineError as error:
+        assert "the column geometry: it is compressed with Brotli" in str(error)
     found = measure(path, include=True, crs="EPSG:4326")
     assert found == measure(content.replace_schema_metadata({"geo": json.dumps({
         "primary_column": "geometry", "columns": {"geometry": {"encoding": "WKB"}}})}), include=True)

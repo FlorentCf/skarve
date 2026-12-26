@@ -6,7 +6,6 @@ JSON registration and serialization/copy costs remain explicit.
 """
 from __future__ import annotations
 
-import asyncio
 import base64
 import ctypes
 import json
@@ -517,6 +516,9 @@ class Engine:
         return response["result"]
 
     async def call_async(self, request, *, _binary=None):
+        # Loading it takes longer than all of Skarve, and most programs don't need it.
+        import asyncio
+
         # Shield preserves the worker task so native work finishes before callers
         # can safely destroy its handle after a cancellation.
         abort, native_started = threading.Event(), threading.Event()

@@ -1,24 +1,20 @@
-// Build Skarve from the included Rust source; registry archives carry no core binary.
+// npm runs this after it has installed Skarve. Most systems have a package with a finished library, and
+// there is nothing to do. Otherwise, or if a build with GDAL is asked for, this builds the library
+// from the Rust source in this package.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LIBRARY, finishedLibrary } from './platform.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const supportedPlatforms = new Set(['linux', 'darwin', 'win32']);
-const supportedArches = new Set(['x64', 'arm64']);
-if (!supportedPlatforms.has(process.platform) || !supportedArches.has(process.arch)) {
-  throw new Error(`Unsupported platform ${process.platform}-${process.arch}; Skarve supports Linux, macOS, and Windows (x64/arm64)`);
-}
-const libName = process.platform === 'win32'
-  ? 'raster_engine.dll'
-  : process.platform === 'darwin'
-    ? 'libraster_engine.dylib'
-    : 'libraster_engine.so';
-const prebuiltDestination = join(root, 'native', `${process.platform}-${process.arch}`, libName);
-if (existsSync(prebuiltDestination)) {
-  process.exit(0);
+const system = `${process.platform}-${process.arch}`;
+const destination = join(root, 'native', system);
+const wantsOwn = asked('SKARVE_GDAL') || asked('SKARVE_PURE_RUST');
+if (existsSync(join(destination, LIBRARY)) || (!wantsOwn && finishedLibrary())) process.exit(0);
+if (!/^(linux|darwin|win32)-(x64|arm64)$/.test(system)) {
+  throw new Error(`Skarve supports Linux, macOS and Windows on x64 and arm64, and not ${system}`);
 }
 const sourceParent = join(root, 'native_source');
 const sourceNames = existsSync(sourceParent)
@@ -34,7 +30,7 @@ const env = {
 
 // Whether an environment variable says yes or no, or undefined if it says nothing.
 function asked(name) {
-  const value = (env[name] ?? '').toLowerCase();
+  const value = (process.env[name] ?? '').toLowerCase();
   return value ? ['1', 'true', 'yes'].includes(value) : undefined;
 }
 
@@ -66,7 +62,11 @@ function features() {
 }
 
 const cargo = spawnSync('cargo', ['--version'], { env, stdio: 'ignore', shell: process.platform === 'win32' });
-if (cargo.status !== 0) throw new Error('Skarve needs Rust (cargo) to build from source; install rustup first');
+if (cargo.status !== 0) {
+  const why = wantsOwn ? 'You asked for a build of Skarve on this machine.'
+    : `There is no finished library of Skarve for ${system} here. If npm was told to leave out optional dependencies, or package-lock.json is from another system, change that and install again.`;
+  throw new Error(`${why} Building it needs Rust: install rustup first.`);
+}
 const chosen = features();
 const target = mkdtempSync(join(tmpdir(), 'skarve-node-native-'));
 try {
@@ -76,11 +76,10 @@ try {
   const result = spawnSync('cargo', cargoArgs,
     { cwd: source, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (result.status !== 0) throw new Error(`Skarve Rust build failed (exit ${result.status ?? 'signal'}). Its messages are above.`);
-  const built = join(target, 'release', libName);
-  if (!existsSync(built)) throw new Error(`Cargo did not produce ${libName}`);
-  const destination = join(root, 'native', `${process.platform}-${process.arch}`);
+  const built = join(target, 'release', LIBRARY);
+  if (!existsSync(built)) throw new Error(`Cargo did not produce ${LIBRARY}`);
   mkdirSync(destination, { recursive: true });
-  copyFileSync(built, join(destination, libName));
+  copyFileSync(built, join(destination, LIBRARY));
 } finally {
   rmSync(target, { recursive: true, force: true });
 }

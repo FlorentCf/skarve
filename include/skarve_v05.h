@@ -227,10 +227,12 @@ char *re_zonal_stats(
 /* Read the zones of a file for re_zonal_stats. request_json is
  *   {"path": "counties.geojson", "include": ["name"]}
  * with these options:
- *   path        file with GeoJSON or WKB, a GeoPackage, shapefile or FlatGeobuf file, all of
- *               these in a ZIP file, or in builds with GDAL any vector format. It can also be a URL.
+ *   path        file with GeoJSON or WKB, a GeoPackage, shapefile, FlatGeobuf or GeoParquet file,
+ *               all of these in a ZIP file, or in builds with GDAL any vector format. It can also be
+ *               a URL.
  *   layer       layer of a file that has several (default: the first)
  *   include     names of the properties to read, or true for all (default: none)
+ *   values      false to get only the names of these properties (default: true)
  *   geometries  form of the outlines: "wkb" or "geojson" with all that the file has, such as
  *               heights, or "short" for WKB that is measured fastest and may lack some of that
  *               (default: "short")
@@ -249,6 +251,11 @@ char *re_read_zones(
     struct ArrowArray *out_array,
     struct ArrowSchema *out_schema
 );
+
+/* Run the command line `skarve` in this process, and return its exit code. The arguments are UTF-8 on
+ * Windows, and do not include the name of the program. It reads the standard input, and writes to the
+ * standard output and the standard error. */
+int re_main(size_t count, const char *const *arguments);
 
 #ifdef __cplusplus
 }

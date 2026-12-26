@@ -37,6 +37,10 @@ fast-codecs = ["dep:libdeflate-sys", "dep:zstd-safe"]
 exactextract = ["gdal"]
 
 [[bin]]
+name = "skarve"
+path = "src/bin/skarve.rs"
+
+[[bin]]
 name = "raster-engine"
 path = "src/main.rs"
 

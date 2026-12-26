@@ -1,7 +1,8 @@
 # CLI
 
-The installed `skarve` command uses the same native session/source contracts as
-Python and Node. `raster-engine` is the native executable compatibility name.
+The packages for Python and Node.js and `cargo install skarve` [install](INSTALL.md) the command `skarve`.
+It does the same everywhere, because it is a part of the library. Builds with `cargo` also have it by
+its older name, `raster-engine`.
 
 ## Statistics of zones
 

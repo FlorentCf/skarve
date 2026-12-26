@@ -1,10 +1,11 @@
 import koffi from 'koffi';
-import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { prepareBulk, bulkMemoryStats } from './bulk.mjs';
+import { RasterEngineError, nativeApi, resolveLibrary } from './library.mjs';
 import { engineOf, zonalStats as measureZones } from './zonal.mjs';
 export { BULK_ABI_VERSION, BULK_LIMITS, bulkMemoryStats } from './bulk.mjs';
+export { RasterEngineError } from './library.mjs';
 
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 4;
@@ -13,43 +14,7 @@ let liveSessions = 0;
 let ownSessions = 0;
 const waitingCalls = new Set();
 const DEFAULT_STATISTICS = ['count', 'min', 'max', 'mean'];
-const libraries = new Map();
-
-export class RasterEngineError extends Error {
-  constructor(message, code = 'ENGINE_ERROR') { super(message); this.name = 'RasterEngineError'; this.code = code; }
-}
-const RUNTIME_HELP = 'If it was built with GDAL, it also needs GDAL 3.8 or later at run time (libgdal on Linux, `brew install gdal` on macOS, or the DLLs of GDAL on PATH on Windows).';
 const aborted = () => new RasterEngineError('Request cancelled', 'ABORTED');
-
-function nativeApi(filename) {
-  if (libraries.has(filename)) return libraries.get(filename);
-  let lib;
-  try { lib = koffi.load(filename); }
-  catch (error) {
-    throw new RasterEngineError(`Skarve could not load its native runtime: ${error.message}. ${RUNTIME_HELP}`, 'NATIVE_RUNTIME');
-  }
-  const api = {
-    lib,
-    create: lib.func('void *re_new(void)'),
-    call: lib.func('void *re_call(void *session, const char *request)'),
-    freeString: lib.func('void re_free_string(void *text)'),
-    cancel: lib.func('void re_cancel(void *session)'),
-    drop: lib.func('void re_drop(void *session)'),
-  };
-  libraries.set(filename, api);
-  return api;
-}
-
-function resolveLibrary(explicit) {
-  const filename = explicit || process.env.SKARVE_LIBRARY || process.env.RASTER_ENGINE_LIBRARY;
-  if (filename) return filename;
-  const platformName = process.platform === 'win32' ? 'raster_engine.dll' : process.platform === 'darwin' ? 'libraster_engine.dylib' : 'libraster_engine.so';
-  const installed = fileURLToPath(new URL(`./native/${process.platform}-${process.arch}/${platformName}`, import.meta.url));
-  if (existsSync(installed)) return installed;
-  const candidate = fileURLToPath(new URL(`../../target/release/${platformName}`, import.meta.url));
-  if (!existsSync(candidate)) throw new RasterEngineError(`Skarve native core was not found. Build or install the native package. ${RUNTIME_HELP}`, 'MISSING_LIBRARY');
-  return candidate;
-}
 
 function normalizeGeometry(geometry) {
   if (geometry instanceof Uint8Array) {

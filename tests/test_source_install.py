@@ -34,7 +34,7 @@ def build(request, tmp_path):
         programs / "cargo",
         f'[ "$1" = build ] || exit 0\necho "$GDAL_VERSION" "$@" > {tmp_path}/built\n'
         f'mkdir -p "$CARGO_TARGET_DIR/release"\n'
-        f'touch "$CARGO_TARGET_DIR/release/{name}" "$CARGO_TARGET_DIR/release/raster-engine"\n',
+        f'touch "$CARGO_TARGET_DIR/release/{name}"\n',
     )
     if request.param == "pip":
         (package / "skarve").mkdir()
@@ -45,7 +45,8 @@ def build(request, tmp_path):
             shutil.copy(ROOT / name, package)
         command = [sys.executable, "setup.py", "build_py"]
     else:
-        shutil.copy(ROOT / "bindings/node/install.mjs", package)
+        for name in ("install.mjs", "platform.mjs"):
+            shutil.copy(ROOT / "bindings/node" / name, package)
         command = [shutil.which("node"), "install.mjs"]
 
     def run(gdal=None, **variables):

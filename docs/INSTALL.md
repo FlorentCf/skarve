@@ -3,17 +3,16 @@
 | For | Install | You get |
 |---|---|---|
 | Python 3.10 or later | `pip install skarve-engine==0.5.0` | `import skarve` and the command `skarve` |
-| Node.js 20 or later | `npm install @skarve/engine@0.5.0` | `import { Skarve } from '@skarve/engine'`, with types |
+| Node.js 20 or later | `npm install @skarve/engine@0.5.0` | `import { zonalStats } from '@skarve/engine'`, with types, and the command `skarve` |
 | Rust | `cargo add skarve@0.5.0` | the library `raster_engine`, see the [Rust guide](rust.md) |
-| Command line only | `cargo install skarve --version 0.5.0 --locked` | the command `raster-engine` |
+| Command line only | `uv tool install skarve-engine==0.5.0` or `pipx install skarve-engine==0.5.0` | the command `skarve` |
 | C | a build of the library, see [below](#build-and-test-from-source) | [`skarve_v05.h`](../include/skarve_v05.h), [`skarve_bulk.h`](../include/skarve_bulk.h), [`skarve_source_buffer.h`](../include/skarve_source_buffer.h) |
 
 If a registry doesn't offer this version yet, [install it from a checkout](#from-a-checkout).
 
-## Python
+## Finished packages
 
-`pip` finds a finished package, a wheel, for these systems. It needs no compiler, no GDAL and no
-other package:
+`pip` and `npm` find a finished package for these systems. It needs no compiler and no GDAL:
 
 | System | Processor | Oldest version |
 |---|---|---|
@@ -23,9 +22,11 @@ other package:
 | macOS | Intel | macOS 10.12 |
 | Windows | x86-64 | Windows 10 |
 
-On other systems, `pip` builds Skarve [from source](#builds-from-source).
+On other systems, `pip` and `npm` build Skarve [from source](#builds-from-source).
 
-Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
+## Python
+
+Skarve needs no other package. Statistics come as whatever table your program already uses: pandas, GeoPandas, Polars, PyArrow,
 NumPy or a list. Zones can be GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, in
 any [coordinate system](coordinate-systems.md). For the other formats that GDAL knows, there is
 
@@ -36,6 +37,23 @@ pip install "skarve-engine[geo]==0.5.0"
 which also installs [GeoPandas](https://geopandas.org/), PyArrow and
 [rasterio](https://rasterio.readthedocs.io/). With them, Skarve reads all vector files and all
 rasters.
+
+The command `skarve` is also `python -m skarve`.
+
+## Node.js
+
+npm, pnpm, Yarn and Bun install the library for your system as an optional dependency of
+`@skarve/engine`, such as `@skarve/engine-linux-x64`. No script has to run for that, so
+`--ignore-scripts` works as well. If Skarve says that it has no library:
+
+- `npm install --omit=optional` leaves it out. Install without that option.
+- `node_modules` or `package-lock.json` may come from another system. Remove both, and install again.
+
+Programs that bundle JavaScript cannot put a library into a bundle. Tell them to leave the package
+where it is, for example with `--external:@skarve/engine` for esbuild, or with
+`serverExternalPackages: ['@skarve/engine']` in the configuration of Next.js.
+
+In a project with the package, `npx skarve` is the command.
 
 ## What GDAL adds
 
@@ -50,19 +68,20 @@ reads
 - the grids of PROJ, if they are installed, for
   [changes of datum](coordinate-systems.md#how-exact-it-is) that are right to centimeters.
 
-The wheels are built without GDAL. To build one with GDAL, install
+The finished packages are built without GDAL. To build one with GDAL, install
 [GDAL and Rust](#builds-from-source) first:
 
 ```sh
 SKARVE_GDAL=1 pip install --no-binary skarve-engine skarve-engine==0.5.0
+SKARVE_GDAL=1 npm install @skarve/engine@0.5.0
 ```
 
 `sk.call({"op": "backends"})["gdal"]` tells whether a build has GDAL.
 
 ## Builds from source
 
-The npm package, `cargo install` and `pip` on a system without a wheel compile Skarve on your
-machine. This takes a few minutes and needs
+`cargo`, and `pip` and `npm` on a system without a finished package, compile Skarve on your machine.
+This takes a few minutes and needs
 
 - [Rust](https://rustup.rs/), in the version that [`rust-toolchain.toml`](../rust-toolchain.toml)
   names or a later one;
@@ -75,12 +94,13 @@ instead:
 
 | Variable | Effect |
 |---|---|
-| `SKARVE_GDAL=1` | Stop with an error if there is no GDAL |
+| `SKARVE_GDAL=1` | Stop with an error if there is no GDAL. `npm` also builds if there is a finished package |
 | `SKARVE_GDAL=0` | Build without GDAL, even if there is one |
-| `SKARVE_PURE_RUST=1` | Also build without the C libraries for DEFLATE and ZSTD. Their Rust counterparts are 2 to 5 times as slow |
+| `SKARVE_PURE_RUST=1` | Also build without the C libraries for DEFLATE and ZSTD. Their Rust counterparts are 2 to 5 times as slow. `npm` also builds if there is a finished package |
 | `CARGO_BUILD_JOBS=8` | Compile up to 8 files at once, instead of 2 |
 
-`cargo` doesn't look for GDAL but expects it. Tell it to build without, or without both:
+`cargo install skarve --version 0.5.0 --locked` installs the command `skarve`, also by its older name
+`raster-engine`. It doesn't look for GDAL but expects it. Tell it to build without, or without both:
 
 ```sh
 cargo install skarve --version 0.5.0 --locked --no-default-features --features fast-codecs
@@ -146,8 +166,9 @@ npm install /path/to/skarve/dist/registry-source/skarve-engine-0.5.0.tgz
 cargo install --path . --locked
 ```
 
-The [workflow for wheels](../.github/workflows/build-wheels.yml) also keeps its wheels for 14 days,
-as files of each run on GitHub. [This](REGISTRY_PACKAGES.md#wheels) is how to build one yourself.
+The [workflow for wheels](../.github/workflows/build-wheels.yml) also keeps its wheels and npm packages
+for 14 days, as files of each run on GitHub. [This](REGISTRY_PACKAGES.md#finished-packages) is how to
+build one yourself.
 
 ## Try generated data
 

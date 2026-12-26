@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Python wheels, Node packages and command-line archives that need nothing else.
+"""Build the Python wheel, the npm package and the archive with the program for one system.
 
 They work without GDAL, PROJ and GEOS, and contain no code under the GPL or LGPL. libdeflate and
 zstd are compiled in. Never uploads to any external registry.
@@ -28,6 +28,8 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+
+import npm_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,12 +65,13 @@ def run_capture(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | N
     return res.stdout
 
 
-def native_names() -> tuple[str, str, str]:
+def native_names() -> tuple[str, str]:
+    """The names of the library and of the program."""
     if sys.platform == "win32":
-        return "raster_engine.dll", "raster-engine.exe", "skarve.exe"
+        return "raster_engine.dll", "skarve.exe"
     if sys.platform == "darwin":
-        return "libraster_engine.dylib", "raster-engine", "skarve"
-    return "libraster_engine.so", "raster-engine", "skarve"
+        return "libraster_engine.dylib", "skarve"
+    return "libraster_engine.so", "skarve"
 
 
 def pe_imports(binary: Path) -> list[str]:
@@ -329,7 +332,7 @@ def main() -> None:
     parser.add_argument(
         "--skip-node",
         action="store_true",
-        help="Skip building the prebuilt Node.js tarball",
+        help="Do not make the npm package, which needs npm",
     )
     args = parser.parse_args()
     machine = platform.machine().lower()
@@ -339,6 +342,9 @@ def main() -> None:
         if not parts or not sys.platform.startswith("linux"):
             parser.error("--target names a Linux to build for on Linux")
         machine, musl = parts[1], parts[2] == "musl"
+
+    if not args.skip_node:
+        npm_packages.find_npm()
 
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -352,7 +358,7 @@ def main() -> None:
         )
 
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    lib_name, built_bin_name, cli_name = native_names()
+    lib_name, bin_name = native_names()
 
     with tempfile.TemporaryDirectory(prefix="skarve-wheel-build-", ignore_cleanup_errors=True) as tmp_str:
         work = Path(tmp_str)
@@ -376,6 +382,9 @@ def main() -> None:
                 *build,
                 "--locked",
                 "--release",
+                "--lib",
+                "--bin",
+                "skarve",
                 *FEATURES,
                 "-j",
                 env["CARGO_BUILD_JOBS"],
@@ -387,7 +396,7 @@ def main() -> None:
 
         folder = "" if args.target is None else re.sub(r"\.\d+\.\d+$", "", args.target)
         built_lib = cargo_target / folder / "release" / lib_name
-        built_bin = cargo_target / folder / "release" / built_bin_name
+        built_bin = cargo_target / folder / "release" / bin_name
         if not built_lib.is_file() or not built_bin.is_file():
             raise RuntimeError("Cargo build did not produce the library and CLI binary")
 
@@ -430,8 +439,8 @@ def main() -> None:
 
         native_dir = py_stage / "skarve" / "_native"
         native_dir.mkdir(parents=True, exist_ok=True)
+        # The command `skarve` is a part of it.
         shutil.copy2(built_lib, native_dir / lib_name)
-        shutil.copy2(built_bin, native_dir / cli_name)
         shutil.copytree(notices_staging, native_dir / "notices")
         (native_dir / "THIRD_PARTY_NOTICES.json").write_text(
             json.dumps(notice_manifest, indent=2) + "\n", encoding="utf-8"
@@ -462,8 +471,7 @@ def main() -> None:
         cli_stage = work / cli_stem
         (cli_stage / "bin").mkdir(parents=True)
         (cli_stage / "lib").mkdir(parents=True)
-        shutil.copy2(built_bin, cli_stage / "bin" / cli_name)
-        shutil.copy2(built_bin, cli_stage / "bin" / built_bin_name)
+        shutil.copy2(built_bin, cli_stage / "bin" / bin_name)
         shutil.copy2(built_lib, cli_stage / "lib" / lib_name)
         shutil.copytree(ROOT / "include", cli_stage / "include")
         for fname in ("LICENSE", "NOTICE", "README.md", "THIRD_PARTY.md"):
@@ -487,63 +495,14 @@ def main() -> None:
             with tarfile.open(cli_archive, "w:gz") as tf:
                 tf.add(cli_stage, arcname=cli_stem)
 
-        # 3. Optional prebuilt Node.js tarball
-        npm = shutil.which("npm.cmd" if sys.platform == "win32" else "npm") or shutil.which("npm")
-        if not args.skip_node and npm:
+        # 3. Build the npm package with the library, which `@skarve/engine` depends on
+        if not args.skip_node:
+            processor = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64"}.get(machine, machine)
+            system = f"{sys.platform}-{processor}{'-musl' if musl else ''}"
             node_stage = work / "node"
             node_stage.mkdir()
-            for fname in ("index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "README.md", "install.mjs"):
-                shutil.copy2(ROOT / "bindings/node" / fname, node_stage / fname)
-            for fname in ("LICENSE", "NOTICE", "THIRD_PARTY.md"):
-                shutil.copy2(ROOT / fname, node_stage / fname)
-            node_plat = {"linux": "linux", "darwin": "darwin", "win32": "win32"}.get(
-                sys.platform, sys.platform
-            )
-            node_arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-                machine, machine
-            )
-            node_native = node_stage / "native" / f"{node_plat}-{node_arch}"
-            node_native.mkdir(parents=True)
-            shutil.copy2(built_lib, node_native / lib_name)
-            shutil.copytree(notices_staging, node_stage / "notices")
-            (node_stage / "THIRD_PARTY_NOTICES.json").write_text(
-                json.dumps(notice_manifest, indent=2) + "\n", encoding="utf-8"
-            )
-            node_pkg = json.loads((ROOT / "bindings/node/package.json").read_text(encoding="utf-8"))
-            node_pkg["private"] = False
-            node_pkg.pop("bundledDependencies", None)
-            node_pkg["os"] = [node_plat]
-            node_pkg["cpu"] = [node_arch]
-            if node_plat == "linux":
-                node_pkg["libc"] = ["musl" if musl else "glibc"]
-            node_pkg["files"] = [
-                "index.mjs",
-                "bulk.mjs",
-                "zonal.mjs",
-                "index.d.ts",
-                "install.mjs",
-                "native",
-                "notices",
-                "THIRD_PARTY_NOTICES.json",
-                "README.md",
-                "LICENSE",
-                "NOTICE",
-                "THIRD_PARTY.md",
-            ]
-            (node_stage / "package.json").write_text(
-                json.dumps(node_pkg, indent=2) + "\n", encoding="utf-8"
-            )
-            pack_dir = work / "npm-pack"
-            pack_dir.mkdir()
-            subprocess.run(
-                [npm, "pack", "--ignore-scripts", "--pack-destination", str(pack_dir)],
-                cwd=node_stage,
-                check=True,
-            )
-            packed = list(pack_dir.glob("*.tgz"))
-            if len(packed) == 1:
-                node_system = f"{node_plat}{'-musl' if musl else ''}-{node_arch}"
-                shutil.copy2(packed[0], output / f"skarve-engine-prebuilt-{version}-{node_system}.tgz")
+            npm_packages.write_finished(node_stage, system, built_lib, notices_staging, notice_manifest)
+            npm_packages.pack(node_stage, output)
 
     artifacts = sorted(
         p

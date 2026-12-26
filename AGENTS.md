@@ -19,13 +19,13 @@ Core capabilities:
 
 | Path | Role |
 |---|---|
-| `src/` | Rust core engine (`raster_engine` lib + `raster-engine` CLI binary) |
+| `src/` | Rust core engine (`raster_engine` lib, which includes the command line + `skarve` program, also named `raster-engine`) |
 | `include/` | Public C ABI headers (`skarve_v05.h`, `skarve_bulk.h`, `skarve_source_buffer.h`) |
 | `bindings/python/` | `skarve-engine` Python package (`ctypes` wrapper + `setup.py` source/prebuilt builder) |
-| `bindings/node/` | `@skarve/engine` Node.js/TypeScript package (`koffi` async FFI + `install.mjs` source/prebuilt builder) |
+| `bindings/node/` | `@skarve/engine` Node.js/TypeScript package (`koffi` async FFI + `library.mjs`, which finds the library + `install.mjs`, which builds it if there is no finished one) |
 | `tests/` | Rust integration tests (`tests/*.rs`) and Python test suites (`tests/test_*.py`, `tests/standalone_suite.py`) |
 | `examples/` | Self-contained Rust, Python, Node, and fixture-generation examples (zero private data) |
-| `scripts/` | Build (`build.py`), wheels without GDAL (`package_wheel.py`) and their check (`check_installed_wheel.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
+| `scripts/` | Build (`build.py`), wheels and npm packages without GDAL (`package_wheel.py`, `npm_packages.py`) and their checks (`check_installed_wheel.py`, `check_npm_packages.py`), source/registry packaging (`package_registry_source.py`, `package_release.py`, `package_source.py`), and publication audit (`audit_publication.py`) |
 | `benchmarks/sota/` | Reproducible SOTA zonal-statistics benchmark suite (GitHub Actions `benchmark-sota.yml` + local; Categories A–I) |
 | `benchmarks/many-zones/` | Skarve, exactextract and GDAL on many zones in one call, for [How fast Skarve is](docs/performance.md) |
 | `benchmarks/native-skv/` | Earlier native SKV benchmark archive (retained immutable for history) |
@@ -54,7 +54,7 @@ Input Geometry (GeoJSON / WKB / GeoArrow WKB; reproject.rs if in another CRS)
                 typed_reduce.rs (AVX2/SSE2) + aggregate.rs + reducers.rs + spherical.rs
                                        │
                                        ▼
-                     session.rs ──► api.rs (Rust) / lib.rs (C ABI) / main.rs (CLI)
+                     session.rs ──► api.rs (Rust) / lib.rs (C ABI) / cli.rs (CLI)
 ```
 
 Key files by task:
@@ -72,7 +72,7 @@ Key files by task:
 - **Single-polygon streaming & band-group splitting**: `src/streaming.rs`
 - **Exact quantiles of large zones, for native tiles, batch `cleave`, and SKV**: `src/quantile_select.rs`
 - **Statistics of any number of zones**: `src/zonal.rs`, `src/zonal/`. `request.rs` reads the request of the bindings, `opening.rs` opens and names the rasters, `rasters.rs` brings those with the same pixels together
-- **The same as a call for users**: Python `bindings/python/skarve/zonal.py` with `zones.py`, `rasters.py`, `data_arrays.py` and `outputs.py`, Node `bindings/node/zonal.mjs`, Rust `src/zonal/files.rs`, command line `src/zonal_cli.rs`. All four must have the same names, checks and messages
+- **The same as a call for users**: Python `bindings/python/skarve/zonal.py` with `zones.py`, `rasters.py`, `data_arrays.py` and `outputs.py`, Node `bindings/node/zonal.mjs`, Rust `src/zonal/files.rs`, command line `src/cli/zonal.rs`. All four must have the same names, checks and messages
 - **Zones in files & tables as CSV, JSON and GeoJSON**: `src/features.rs` chooses the reader and puts together what its threads read. `src/features/request.rs` answers the bindings, `bindings/python/skarve/zones.py` asks GeoPandas for formats that only GDAL reads, and pyarrow for the columns of Parquet files, `src/zonal/table.rs` writes tables
 - **One reader for each format**: in `src/features/`, `geojson.rs`, `geopackage.rs` on `sqlite.rs`, `shapefile.rs` with `dbf.rs`, `encodings.rs` and `rings.rs`, `flatgeobuf.rs`, `parquet.rs`, and `ogr.rs` for what GDAL reads. In `src/features/parquet/`, `footer.rs` reads what a file says about itself with `thrift.rs`, `pages.rs` and `values.rs` read the columns, `nested.rs` puts lists and structures together, and `outlines.rs` finds the column with the zones. `input.rs` and `zip.rs` find the files. A damaged file must be an error, and must never take much memory or time
 - **CRS of a GeoTIFF or a vector file, & its description without GDAL if it has no EPSG code**: `src/geotiff_crs.rs`, `src/geotiff_wkt.rs`
@@ -100,7 +100,8 @@ Key files by task:
 - **Accumulators, central moments, categories, exact quantiles/median**: `src/aggregate.rs`, `src/reducers.rs`, `src/model.rs`
 - **Mean and spread of many pixels at once, & the few of many values that can be a quantile**: `src/reducers/blocks.rs`, `src/reducers/whole.rs`
 - **Sums and products that are certainly not too large or too small**: `src/rounding.rs`
-- **Session resource accounting, C ABI, Rust facade, CLI**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bulk.rs`
+- **Session resource accounting, C ABI, Rust facade**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/bulk.rs`
+- **The command `skarve`**: `src/cli.rs`. The library has it as `re_main`, which the Python (`cli.py`) and npm (`cli.mjs`) packages call, so that they need no program of their own. `src/bin/skarve.rs` and `src/main.rs` are the programs
 - **Optional `exactextract` backend**: `src/backend.rs`, `src/exactextract.rs`, `src/exactextract_job.rs`
 
 ## 3. Non-Negotiable Invariants
@@ -137,7 +138,7 @@ cargo test --locked
 # The same library with nothing but Rust: no GDAL, libdeflate or zstd
 cargo test --locked --no-default-features --lib
 
-# Release build (produces libraster_engine.{so,dylib,dll} + raster-engine CLI)
+# Release build (produces libraster_engine.{so,dylib,dll} + the programs skarve and raster-engine)
 cargo build --locked --release
 
 # Python tests (requires scripts/test-requirements.txt)
@@ -176,4 +177,4 @@ When bumping the release version, keep all of these files synchronized in one co
 8. `CITATION.cff` (`version`)
 9. `CHANGELOG.md`, `docs/INSTALL.md`, `docs/REGISTRY_PACKAGES.md`, `bindings/node/README.md`
 
-Validate tagged candidates with `.github/workflows/release.yml` (`workflow_dispatch`, input `tag: vX.Y.Z`). PyPI Trusted Publishing is owner-triggered via `.github/workflows/publish-pypi-source.yml`; crates.io and npm are published separately by the repository owner from verified clean archives produced by `scripts/package_registry_source.py`.
+Validate tagged candidates with `.github/workflows/release.yml` (`workflow_dispatch`, input `tag: vX.Y.Z`). PyPI Trusted Publishing is owner-triggered via `.github/workflows/publish-pypi-source.yml`; crates.io and npm are published separately by the repository owner, see `docs/REGISTRY_PACKAGES.md`.

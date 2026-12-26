@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build source-only PyPI and npm candidates from the packaged Rust crate.
 
-These archives contain no Skarve native binary. Installation compiles the
-native library on the consumer's machine and requires Rust and GDAL headers.
-This command never uploads to a registry.
+These archives contain no Skarve native binary. `pip` compiles the library if there is no wheel for a
+system, and `npm` if there is no package with a finished library, which needs Rust. `package_wheel.py`
+makes both. This command never uploads to a registry.
 """
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+
+import npm_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,8 +85,7 @@ def main() -> None:
         raise SystemExit("Commit all source changes before preparing a registry candidate")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-    node_package = json.loads((ROOT / "bindings/node/package.json").read_text())
-    if node_package["version"] != version:
+    if npm_packages.description()["version"] != version:
         raise SystemExit("Rust and Node versions differ")
     with tempfile.TemporaryDirectory(prefix="skarve-registry-source-") as temporary:
         work = Path(temporary)
@@ -111,17 +112,8 @@ def main() -> None:
 
         node = work / "node"
         node.mkdir()
-        for name in ("index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "README.md", "install.mjs"):
-            copy(ROOT / "bindings/node" / name, node / name)
-        for name in ("LICENSE", "NOTICE"):
-            copy(ROOT / name, node / name)
-        shutil.copytree(source, node / "native_source" / source.name)
-        node_package["private"] = False
-        node_package.pop("bundledDependencies", None)
-        node_package["scripts"] = {"install": "node install.mjs"}
-        node_package["files"] = ["index.mjs", "bulk.mjs", "zonal.mjs", "index.d.ts", "install.mjs", "native_source", "README.md", "LICENSE", "NOTICE"]
-        (node / "package.json").write_text(json.dumps(node_package, indent=2) + "\n")
-        run(["npm", "pack", "--ignore-scripts", "--pack-destination", str(output)], cwd=node)
+        npm_packages.write_main(node, source)
+        npm_packages.pack(node, output)
 
     archives = sorted(path for path in output.iterdir() if path.suffix in (".crate", ".gz", ".tgz"))
     if len(archives) != 3:

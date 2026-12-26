@@ -37,14 +37,14 @@ For programs that ask one raster again and again, there are open sources, many s
 # Python 3.10+: `import skarve` and the command `skarve`
 pip install skarve-engine==0.5.0
 
-# Node.js 20+ / TypeScript
+# Node.js 20+ / TypeScript, also with the command `skarve`
 npm install @skarve/engine@0.5.0
 
-# Command line (`raster-engine`)
-cargo install skarve --version 0.5.0 --locked
+# Only the command `skarve`
+uv tool install skarve-engine==0.5.0
 ```
 
-For Python on Linux, macOS and Windows, nothing else is needed: no GDAL, no compiler and no other package. The npm package and `cargo` compile Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF and rare formats, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+On Linux, macOS and Windows, nothing else is needed: no GDAL and no compiler. `cargo` compiles Skarve on your machine, with GDAL 3.8+ or without. GDAL adds NetCDF and rare formats, see [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 If a registry doesn't offer this version yet, [install it from a checkout](docs/INSTALL.md#from-a-checkout). Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`, see the [Rust guide](docs/rust.md). Everything else is in [Install Skarve](docs/INSTALL.md).
 
