@@ -13,175 +13,175 @@ COMPETITIVE_RESULTS.md,59,"1.522 [1.069, 2.868]",pairs.csv,279,simultaneous,seri
 COMPETITIVE_RESULTS.md,59,"1.529 [1.006, 2.752]",pairs.csv,287,simultaneous,series=closed-63efb72 case=landsat cpus=4 target=skarve-skv rival=terrio boundary=warm-files
 COMPETITIVE_RESULTS.md,61,"[0.323, 0.628]",strongest.csv,7,simultaneous,case=thirty cpus=4 target=skarve
 COMPETITIVE_RESULTS.md,61,"[2.887, 7.476]",strongest.csv,8,simultaneous,case=thirty cpus=4 target=skarve-skv
-COMPETITIVE_RESULTS.md,98,"1.586 [1.070, 4.084]",pairs.csv,90,simultaneous,series=closed-63efb72 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
-COMPETITIVE_RESULTS.md,98,"0.913 [0.856, 1.030]",pairs.csv,10429,pointwise,series=gha-52049175449-160935885399 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
-COMPETITIVE_RESULTS.md,98,"0.899 [0.839, 1.003]",pairs.csv,10735,pointwise,series=gha-52049175449-160935885652 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
-COMPETITIVE_RESULTS.md,100,"0.903 [0.812, 1.048]",pairs.csv,5419,pointwise,series=temporal case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
-COMPETITIVE_RESULTS.md,122,"1.104 [1.070, 1.122]",pairs.csv,6006,pointwise,series=default-geo case=admin cpus=4 target=skarve rival=gdal-feature boundary=default
-COMPETITIVE_RESULTS.md,122,"1.643 [1.594, 1.701]",pairs.csv,6053,pointwise,series=default-satellite case=landsat cpus=4 target=skarve rival=terrio boundary=default
-COMPETITIVE_RESULTS.md,122,"0.967 [0.899, 1.126]",pairs.csv,6019,pointwise,series=default-geo case=coast cpus=4 target=skarve rival=terrio boundary=default
-COMPETITIVE_RESULTS.md,124,"0.151 [0.149, 0.155]",pairs.csv,364,pointwise,series=defaults case=three cpus=4 target=skarve rival=cogzilla boundary=default
-COMPETITIVE_RESULTS.md,124,"0.379 [0.375, 0.390]",pairs.csv,379,pointwise,series=defaults case=thirty cpus=4 target=skarve rival=cogzilla boundary=default
-COMPETITIVE_RESULTS.md,138,"0.347 [0.344, 0.353]",pairs.csv,3593,pointwise,series=imports-cold case=three cpus=4 target=skarve rival=terrio boundary=cold
-COMPETITIVE_RESULTS.md,138,"0.359 [0.356, 0.367]",pairs.csv,3638,pointwise,series=imports-cold case=thirty cpus=4 target=skarve rival=terrio boundary=cold
-COMPETITIVE_RESULTS.md,138,"0.457 [0.449, 0.511]",pairs.csv,3683,pointwise,series=imports-cold case=retail cpus=4 target=skarve rival=terrio boundary=cold
-COMPETITIVE_RESULTS.md,140,"0.381 [0.378, 0.386]",pairs.csv,3618,pointwise,series=imports-cold case=three cpus=4 target=skarve-preload rival=skarve boundary=cold
-COMPETITIVE_RESULTS.md,140,"1.002 [0.995, 1.015]",pairs.csv,3784,pointwise,series=imports-warm case=three cpus=4 target=skarve-preload rival=skarve boundary=warm-files
-COMPETITIVE_RESULTS.md,156,"0.190 [0.187, 0.193]",import_pairs.csv,4,pointwise,run=52101914700 case=http clock=ms state=pyproj
-COMPETITIVE_RESULTS.md,156,"0.999 [0.979, 1.007]",import_pairs.csv,3,pointwise,run=52101914700 case=http clock=process_ms state=pyproj
-COMPETITIVE_RESULTS.md,158,"0.524 [0.520, 0.528]",import_pairs.csv,7,pointwise,run=52101914700 case=http clock=process_ms state=minimal
-COMPETITIVE_RESULTS.md,158,"0.563 [0.555, 0.565]",import_pairs.csv,15,pointwise,run=52101914700 case=three clock=process_ms state=minimal
-COMPETITIVE_RESULTS.md,158,"0.561 [0.548, 0.574]",import_pairs.csv,23,pointwise,run=52101914700 case=admin clock=process_ms state=minimal
-COMPETITIVE_RESULTS.md,196,"1.119 [1.081, 1.129]",package_pairs.csv,16,pointwise,series=dev run=52095473380 case=drive cpus=4 target=exact-feature rival=exact-feature-local
-COMPETITIVE_RESULTS.md,196,"0.993 [0.984, 1.007]",package_pairs.csv,18,pointwise,series=dev run=52095473380 case=drive cpus=4 target=exact-feature-local rival=exact-feature-dev
-COMPETITIVE_RESULTS.md,198,"0.382 [0.377, 0.395]",pairs.csv,3117,pointwise,series=dev case=drive cpus=4 target=skarve rival=exact-raster-dev boundary=warm-files
-COMPETITIVE_RESULTS.md,214,"0.712 [0.649, 0.995]",pairs.csv,10099,pointwise,series=batch-readers-63efb72 case=admin cpus=4 target=skarve rival=gdal-feature-processes boundary=warm-files
-COMPETITIVE_RESULTS.md,214,"0.734 [0.641, 0.950]",pairs.csv,10112,pointwise,series=batch-readers-63efb72 case=admin cpus=4 target=skarve-skv rival=gdal-feature-processes boundary=warm-files
-COMPETITIVE_RESULTS.md,216,"1.130 [0.983, 1.238]",pairs.csv,10180,pointwise,series=batch-readers-63efb72 case=boxes cpus=4 target=skarve rival=gdal-feature-processes boundary=warm-files
-COMPETITIVE_RESULTS.md,232,"0.254 [0.229, 0.271]",pairs.csv,460,pointwise,series=resident case=three cpus=4 target=skarve rival=terrio boundary=resident
-COMPETITIVE_RESULTS.md,232,"2.391 [2.347, 2.521]",pairs.csv,479,pointwise,series=resident case=thirty cpus=4 target=skarve rival=terrio boundary=resident
-COMPETITIVE_RESULTS.md,232,"0.937 [0.822, 0.947]",pairs.csv,1654,pointwise,series=service case=admin cpus=4 target=skarve rival=gdal-feature boundary=resident
-COMPETITIVE_RESULTS.md,234,"1.112 [1.061, 1.138]",pairs.csv,526,pointwise,series=interactive case=visit cpus=4 target=skarve-skv rival=terrio boundary=persistent
-COMPETITIVE_RESULTS.md,234,"1.358 [1.331, 1.440]",pairs.csv,545,pointwise,series=interactive case=return cpus=4 target=skarve-skv rival=terrio boundary=persistent
-COMPETITIVE_RESULTS.md,275,"0.042 [0.041, 0.046]",pairs.csv,7262,pointwise,series=decoded case=three cpus=4 target=skarve-array rival=exactcover boundary=decoded
-COMPETITIVE_RESULTS.md,275,"0.281 [0.271, 0.297]",pairs.csv,7375,pointwise,series=decoded case=thirty cpus=4 target=skarve-array rival=burnscars boundary=decoded
-COMPETITIVE_RESULTS.md,275,"0.140 [0.123, 0.144]",pairs.csv,7831,pointwise,series=decoded case=admin cpus=4 target=skarve-array rival=burnscars boundary=decoded
-COMPETITIVE_RESULTS.md,277,"0.809 [0.751, 0.839]",pairs.csv,8030,pointwise,series=decoded-five case=coast cpus=4 target=skarve-array rival=terrio boundary=decoded
-COMPETITIVE_RESULTS.md,277,"2.487 [2.368, 2.576]",pairs.csv,8114,pointwise,series=decoded-five case=landsat cpus=4 target=skarve-array rival=terrio boundary=decoded
-COMPETITIVE_RESULTS.md,298,"0.887 [0.823, 0.924]",pairs.csv,994,pointwise,series=environment case=weather cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,298,"0.839 [0.807, 0.868]",pairs.csv,1002,pointwise,series=environment case=weather cpus=4 target=skarve-skv rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,300,"0.291 [0.284, 0.301]",pairs.csv,1006,pointwise,series=environment case=scale16 cpus=4 target=skarve rival=exact-raster boundary=warm-files
-COMPETITIVE_RESULTS.md,300,"0.380 [0.334, 0.398]",pairs.csv,1028,pointwise,series=environment case=scale64 cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,300,"3.432 [3.318, 3.658]",pairs.csv,1014,pointwise,series=environment case=scale16 cpus=4 target=skarve-skv rival=exact-raster boundary=warm-files
-COMPETITIVE_RESULTS.md,300,"2.020 [1.775, 2.127]",pairs.csv,1036,pointwise,series=environment case=scale64 cpus=4 target=skarve-skv rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,302,"1.877 [1.799, 1.897]",pairs.csv,1079,pointwise,series=stress case=stack cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,302,"2.061 [1.965, 2.127]",pairs.csv,1087,pointwise,series=stress case=stack cpus=4 target=skarve-skv rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,326,"0.673 [0.667, 0.680]",pairs.csv,5743,pointwise,series=higher case=moments_admin cpus=1 target=skarve rival=gdal-raster boundary=warm-files
-COMPETITIVE_RESULTS.md,326,"1.167 [1.031, 1.199]",pairs.csv,5756,pointwise,series=higher case=moments_admin cpus=4 target=skarve rival=gdal-raster boundary=warm-files
-COMPETITIVE_RESULTS.md,326,"0.844 [0.834, 0.859]",pairs.csv,5898,pointwise,series=higher case=weighted_boxes cpus=1 target=skarve rival=gdal-feature boundary=warm-files
-COMPETITIVE_RESULTS.md,326,"2.162 [2.108, 2.214]",pairs.csv,5911,pointwise,series=higher case=weighted_boxes cpus=4 target=skarve rival=gdal-feature boundary=warm-files
-COMPETITIVE_RESULTS.md,347,"0.517 [0.506, 0.591]",pairs.csv,7076,pointwise,series=percentiles case=ranks_admin cpus=4 target=skarve rival=geos-cdf boundary=warm-files
-COMPETITIVE_RESULTS.md,347,"0.593 [0.569, 0.607]",pairs.csv,7088,pointwise,series=percentiles case=ranks_admin cpus=4 target=skarve-skv rival=geos-cdf boundary=warm-files
-COMPETITIVE_RESULTS.md,359,"1.199 [1.078, 1.491]",pairs.csv,9964,pointwise,series=satellite-63efb72 case=landsat cpus=1 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,360,"1.826 [1.715, 2.032]",pairs.csv,9981,pointwise,series=satellite-63efb72 case=landsat cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,361,"2.104 [1.852, 2.184]",pairs.csv,9998,pointwise,series=satellite-63efb72 case=fragments cpus=1 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,362,"2.419 [2.215, 2.899]",pairs.csv,10015,pointwise,series=satellite-63efb72 case=fragments cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,363,"1.735 [1.358, 1.959]",pairs.csv,10032,pointwise,series=satellite-63efb72 case=stack cpus=1 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,364,"2.036 [1.825, 2.244]",pairs.csv,10049,pointwise,series=satellite-63efb72 case=stack cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,368,"0.805 [0.740, 0.836]",pairs.csv,10009,pointwise,series=satellite-63efb72 case=fragments cpus=1 target=skarve-skv rival=skarve boundary=warm-files
-COMPETITIVE_RESULTS.md,368,"0.967 [0.836, 1.119]",pairs.csv,10060,pointwise,series=satellite-63efb72 case=stack cpus=4 target=skarve-skv rival=skarve boundary=warm-files
-COMPETITIVE_RESULTS.md,388,"0.870 [0.848, 0.896]",pairs.csv,1345,pointwise,series=native-cli case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,388,"1.010 [0.951, 1.067]",pairs.csv,5258,pointwise,series=features-cli case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
-COMPETITIVE_RESULTS.md,388,"0.898 [0.881, 0.915]",pairs.csv,5156,pointwise,series=features-cli case=thirty cpus=1 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,388,"0.726 [0.715, 0.750]",pairs.csv,5171,pointwise,series=features-cli case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,404,"0.812 [0.796, 0.824]",pairs.csv,12774,pointwise,series=gha-52083187143-161044508229 case=thirty cpus=4 target=skarve rival=gdal-feature boundary=cli
-COMPETITIVE_RESULTS.md,404,"0.730 [0.720, 0.734]",pairs.csv,12956,pointwise,series=gha-52083187143-161044508512 case=thirty cpus=4 target=skarve rival=gdal-feature boundary=cli
-COMPETITIVE_RESULTS.md,404,"0.869 [0.831, 0.881]",pairs.csv,12851,pointwise,series=gha-52083187143-161044508229 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,404,"0.792 [0.756, 0.810]",pairs.csv,13033,pointwise,series=gha-52083187143-161044508512 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,416,"1.194 [1.180, 1.253]",pairs.csv,13114,pointwise,series=gha-52081747833-161039950897 case=three cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,416,"1.086 [1.067, 1.122]",pairs.csv,13324,pointwise,series=gha-52081747833-161039951436 case=three cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,417,"0.725 [0.721, 0.760]",pairs.csv,13144,pointwise,series=gha-52081747833-161039950897 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,417,"0.664 [0.645, 0.687]",pairs.csv,13354,pointwise,series=gha-52081747833-161039951436 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,418,"1.039 [1.019, 1.097]",pairs.csv,13231,pointwise,series=gha-52081747833-161039950897 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
-COMPETITIVE_RESULTS.md,418,"0.950 [0.925, 1.001]",pairs.csv,13441,pointwise,series=gha-52081747833-161039951436 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
-COMPETITIVE_RESULTS.md,419,"3.956 [3.904, 4.050]",pairs.csv,13262,pointwise,series=gha-52081747833-161039950897 case=admin cpus=4 target=skarve rival=gdal-feature boundary=cli-geojson
-COMPETITIVE_RESULTS.md,419,"3.820 [3.796, 3.835]",pairs.csv,13473,pointwise,series=gha-52081747833-161039951436 case=admin cpus=4 target=skarve rival=gdal-raster boundary=cli-geojson
-COMPETITIVE_RESULTS.md,429,"1.249 [1.218, 1.272]",input_cache.csv,2,pointwise,case=three cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,429,"1.482 [1.318, 1.623]",input_cache.csv,9,pointwise,case=three cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,430,"1.223 [1.182, 1.238]",input_cache.csv,12,pointwise,case=thirty cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,430,"1.592 [1.527, 1.631]",input_cache.csv,10,pointwise,case=thirty cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,431,"1.189 [1.101, 1.221]",input_cache.csv,19,pointwise,case=retail cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,431,"1.356 [1.318, 1.372]",input_cache.csv,25,pointwise,case=retail cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,432,"1.029 [0.984, 1.066]",input_cache.csv,30,pointwise,case=hex cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,432,"1.453 [1.383, 1.464]",input_cache.csv,33,pointwise,case=hex cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,433,"1.206 [1.188, 1.220]",input_cache.csv,37,pointwise,case=drive cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,433,"1.306 [1.273, 1.335]",input_cache.csv,44,pointwise,case=drive cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,434,"1.040 [1.025, 1.068]",input_cache.csv,50,pointwise,case=admin cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,434,"1.034 [1.010, 1.076]",input_cache.csv,51,pointwise,case=admin cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,435,"1.118 [1.087, 1.146]",input_cache.csv,57,pointwise,case=boxes cpus=4 engine=skarve
-COMPETITIVE_RESULTS.md,435,"1.148 [1.120, 1.191]",input_cache.csv,55,pointwise,case=boxes cpus=4 engine=skarve-skv
-COMPETITIVE_RESULTS.md,439,"0.742 [0.726, 0.768]",pairs.csv,9617,pointwise,series=page-cold-63efb72 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,439,"0.718 [0.685, 0.754]",pairs.csv,9722,pointwise,series=page-warm-63efb72 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
-COMPETITIVE_RESULTS.md,439,"1.010 [0.979, 1.032]",pairs.csv,9659,pointwise,series=page-cold-63efb72 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
-COMPETITIVE_RESULTS.md,439,"1.006 [0.984, 1.043]",pairs.csv,9764,pointwise,series=page-warm-63efb72 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
-COMPETITIVE_RESULTS.md,443,"4.678 [3.710, 5.424]",pairs.csv,3561,pointwise,series=million-63efb72 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,460,"2.922 [2.467, 3.070]",pairs.csv,3546,pointwise,series=million-63efb72 case=small cpus=4 target=skarve rival=cpp-raster boundary=cli
-COMPETITIVE_RESULTS.md,460,"0.757 [0.570, 0.906]",pairs.csv,3557,pointwise,series=million-63efb72 case=small cpus=4 target=skarve-skv rival=skarve boundary=cli
-COMPETITIVE_RESULTS.md,460,"0.927 [0.801, 1.036]",pairs.csv,3570,pointwise,series=million-63efb72 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
-COMPETITIVE_RESULTS.md,464,"4.635 [4.588, 4.699]",pairs.csv,19064,pointwise,series=gha-52084436103-161048525343 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,464,"4.235 [4.188, 4.251]",pairs.csv,19090,pointwise,series=gha-52084436103-161048525733 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
-COMPETITIVE_RESULTS.md,464,"2.635 [2.620, 2.688]",pairs.csv,19050,pointwise,series=gha-52084436103-161048525343 case=small cpus=4 target=skarve rival=cpp-parallel boundary=cli
-COMPETITIVE_RESULTS.md,464,"2.363 [2.343, 2.371]",pairs.csv,19076,pointwise,series=gha-52084436103-161048525733 case=small cpus=4 target=skarve rival=cpp-parallel boundary=cli
-COMPETITIVE_RESULTS.md,466,"0.992 [0.982, 1.007]",pairs.csv,19073,pointwise,series=gha-52084436103-161048525343 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
-COMPETITIVE_RESULTS.md,466,"0.985 [0.978, 0.989]",pairs.csv,19099,pointwise,series=gha-52084436103-161048525733 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
-COMPETITIVE_RESULTS.md,482,"16.66 [16.58, 16.76]",pairs.csv,18009,pointwise,series=be-52048207364-0-compute case=catH_adv_high_vertex_wc cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,483,"43.24 [42.75, 44.23]",pairs.csv,18150,pointwise,series=be-52048207364-2-compute case=catF_wc_scale_48km cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,484,"9.30 [9.22, 9.35]",pairs.csv,18402,pointwise,series=be-52048207364-3-compute case=catE_wc_batch_hex_1000 cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,485,"4.16 [4.11, 4.19]",pairs.csv,18189,pointwise,series=be-52048207364-2-compute case=catAB_dem_single_medium cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,486,"4.14 [4.11, 4.18]",pairs.csv,18111,pointwise,series=be-52048207364-0-compute case=catAB_dem_single_large_cold_os cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,487,"2.78 [2.76, 2.79]",pairs.csv,18253,pointwise,series=be-52048207364-1-compute case=catE_dem_batch_admin cpus=1 target=skarve-native rival=gdal-zonal-frac-raster boundary=belgium-compute
-COMPETITIVE_RESULTS.md,488,"1.44 [1.44, 1.45]",pairs.csv,18023,pointwise,series=be-52048207364-0-compute case=catD_wp20_repeated_25 cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,489,"2.98 [2.94, 3.00]",pairs.csv,18172,pointwise,series=be-52048207364-2-compute case=catE_wp20_batch_hex_1000 cpus=1 target=skarve-native rival=exactextract-raster boundary=belgium-compute
-COMPETITIVE_RESULTS.md,490,"2.60 [2.58, 2.61]",pairs.csv,18412,pointwise,series=be-52048207364-3-compute case=catE_wp20_batch_admin cpus=1 target=skarve-native rival=exactextract-raster boundary=belgium-compute
-COMPETITIVE_RESULTS.md,492,"22.70 [22.31, 23.26]",pairs.csv,18694,pointwise,series=be-52048207364-2-process case=catF_wc_scale_48km cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-process
-COMPETITIVE_RESULTS.md,492,"1.63 [1.60, 1.78]",pairs.csv,18655,pointwise,series=be-52048207364-0-process case=catAB_dem_single_large_cold_os cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-process
-COMPETITIVE_RESULTS.md,511,"51.52 [50.59, 52.37]",pairs.csv,14756,pointwise,series=gha-52059733106-160969771999 case=cover_48 cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,511,"53.60 [53.15, 54.44]",pairs.csv,14996,pointwise,series=gha-52059733106-160969772260 case=cover_48 cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,513,"0.785 [0.721, 0.836]",pairs.csv,14906,pointwise,series=gha-52059733106-160969771999 case=dem_tiny cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,513,"0.742 [0.731, 0.808]",pairs.csv,15146,pointwise,series=gha-52059733106-160969772260 case=dem_tiny cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,513,"0.825 [0.789, 0.895]",pairs.csv,14913,pointwise,series=gha-52059733106-160969771999 case=dem_tiny cpus=4 target=skarve-skv rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,513,"0.811 [0.763, 0.873]",pairs.csv,15153,pointwise,series=gha-52059733106-160969772260 case=dem_tiny cpus=4 target=skarve-skv rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,520,"2.268 [2.262, 2.275]",pairs.csv,18350,pointwise,series=be-52048207364-3-compute case=catG_http35ms_wp20_medium cpus=1 target=skarve-native-http-tuned rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,522,"0.729 [0.717, 0.738]",pairs.csv,18363,pointwise,series=be-52048207364-3-compute case=catG_http0ms_wp20_medium cpus=1 target=skarve-native-http-default rival=gdal-zonal-frac-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,522,"1.096 [1.086, 1.115]",pairs.csv,18907,pointwise,series=be-52048207364-3-process case=catG_http0ms_wp20_medium cpus=1 target=skarve-native-http-default rival=gdal-zonal-frac-feature boundary=belgium-process
-COMPETITIVE_RESULTS.md,524,"1.172 [1.134, 1.225]",pairs.csv,18343,pointwise,series=be-52048207364-3-compute case=catG2_live_s3_dem cpus=1 target=skarve-native-http-tuned rival=exactextract-feature boundary=belgium-compute
-COMPETITIVE_RESULTS.md,530,"1.038 [0.997, 1.102]",pairs.csv,17884,pointwise,series=gha-52063399169-160981399808 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,531,"1.028 [0.965, 1.128]",pairs.csv,17910,pointwise,series=gha-52063399169-160981400055 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,532,"0.995 [0.935, 1.012]",pairs.csv,17897,pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,533,"0.880 [0.833, 0.955]",pairs.csv,17923,pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,535,"0.930 [0.899, 0.962]",pairs.csv,17903,pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-tuned rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,535,"0.906 [0.881, 0.929]",pairs.csv,17929,pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-tuned rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,537,"0.981 [0.926, 0.999]",clocks.csv,369,process_pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,537,"0.876 [0.832, 0.944]",clocks.csv,395,process_pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,537,"1.025 [0.985, 1.085]",clocks.csv,356,process_pointwise,series=gha-52063399169-160981399808 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,537,"1.014 [0.954, 1.105]",clocks.csv,382,process_pointwise,series=gha-52063399169-160981400055 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
-COMPETITIVE_RESULTS.md,556,"0.176 [0.169, 0.181]",pairs.csv,674,pointwise,series=http-0 case=http cpus=4 target=skarve rival=terrio boundary=http
-COMPETITIVE_RESULTS.md,556,"0.499 [0.492, 0.502]",pairs.csv,708,pointwise,series=http-20 case=http cpus=4 target=skarve rival=terrio boundary=http
-COMPETITIVE_RESULTS.md,558,"1.925 [1.915, 1.940]",pairs.csv,702,pointwise,series=http-20 case=http cpus=4 target=skarve rival=exact-feature boundary=http
-COMPETITIVE_RESULTS.md,558,"0.584 [0.582, 0.589]",pairs.csv,719,pointwise,series=http-tuned-20 case=http cpus=4 target=skarve rival=exact-feature boundary=http-tuned
-COMPETITIVE_RESULTS.md,558,"1.968 [1.957, 1.988]",pairs.csv,704,pointwise,series=http-20 case=http cpus=4 target=skarve rival=gdal-feature boundary=http
-COMPETITIVE_RESULTS.md,558,"0.622 [0.616, 0.626]",pairs.csv,721,pointwise,series=http-tuned-20 case=http cpus=4 target=skarve rival=gdal-feature boundary=http-tuned
-COMPETITIVE_RESULTS.md,571,"1.396 [1.372, 1.423]",client_pool_pairs.csv,2,pointwise,run=52094294801 delay=0 call=2
-COMPETITIVE_RESULTS.md,571,"1.040 [1.036, 1.045]",client_pool_pairs.csv,5,pointwise,run=52094294801 delay=20 call=2
-COMPETITIVE_RESULTS.md,575,"1.218 [1.202, 1.247]",reopen_pairs.csv,40,pointwise,run=52097519325 target=skarve other=terrio clock=open_3_ms boundary=http delay=0
-COMPETITIVE_RESULTS.md,575,"0.365 [0.358, 0.373]",reopen_pairs.csv,37,pointwise,run=52097519325 target=skarve other=terrio clock=queries_ms boundary=http delay=0
-COMPETITIVE_RESULTS.md,575,"0.462 [0.458, 0.467]",reopen_pairs.csv,36,pointwise,run=52097519325 target=skarve other=terrio clock=process_ms boundary=http delay=0
-COMPETITIVE_RESULTS.md,588,"0.341 [0.340, 0.345]",reopen_pairs.csv,292,pointwise,run=52097519325 target=skarve other=terrio clock=queries_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"0.578 [0.570, 0.581]",reopen_pairs.csv,262,pointwise,run=52097519325 target=skarve other=exact-feature clock=queries_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"0.591 [0.587, 0.598]",reopen_pairs.csv,272,pointwise,run=52097519325 target=skarve other=gdal-feature clock=queries_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"0.879 [0.865, 0.883]",reopen_pairs.csv,261,pointwise,run=52097519325 target=skarve other=exact-feature clock=process_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"0.873 [0.869, 0.883]",reopen_pairs.csv,271,pointwise,run=52097519325 target=skarve other=gdal-feature clock=process_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"0.895 [0.881, 0.905]",reopen_pairs.csv,297,pointwise,run=52097519325 target=skarve other=cogzilla clock=queries_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,588,"2.140 [2.133, 2.157]",reopen_pairs.csv,296,pointwise,run=52097519325 target=skarve other=cogzilla clock=process_ms boundary=http-tuned delay=20
-COMPETITIVE_RESULTS.md,606,"0.912 [0.665, 1.291]",pairs.csv,4388,pointwise,series=zarr-v2 case=three cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,606,"0.970 [0.851, 1.368]",pairs.csv,4475,pointwise,series=zarr-v3 case=three cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,606,"1.442 [1.192, 2.084]",pairs.csv,4562,pointwise,series=zarr-shard case=three cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,607,"1.879 [1.441, 1.973]",pairs.csv,4417,pointwise,series=zarr-v2 case=thirty cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,607,"1.869 [1.437, 2.330]",pairs.csv,4504,pointwise,series=zarr-v3 case=thirty cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,607,"1.654 [1.357, 2.690]",pairs.csv,4594,pointwise,series=zarr-shard case=thirty cpus=4 target=skarve rival=exact-feature boundary=warm-files
-COMPETITIVE_RESULTS.md,607,"1.452 [1.312, 2.010]",pairs.csv,4649,pointwise,series=zarr-shard case=retail cpus=4 target=skarve rival=terrio boundary=warm-files
-COMPETITIVE_RESULTS.md,616,"0.422 [0.404, 0.447]",pairs.csv,4678,pointwise,series=zarr-http-v2 case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,617,"5.622 [4.808, 6.492]",pairs.csv,4707,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,618,"0.380 [0.333, 0.412]",pairs.csv,4736,pointwise,series=zarr-http-v3 case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,619,"5.326 [4.405, 6.158]",pairs.csv,4765,pointwise,series=zarr-http-v3 case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,620,"0.487 [0.408, 0.512]",pairs.csv,4794,pointwise,series=zarr-http-shard case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,621,"0.746 [0.739, 0.789]",pairs.csv,4823,pointwise,series=zarr-http-shard case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,622,"0.491 [0.458, 0.524]",pairs.csv,4852,pointwise,series=zarr-default-shard case=three cpus=4 target=skarve rival=terrio boundary=http
-COMPETITIVE_RESULTS.md,623,"0.722 [0.689, 0.810]",pairs.csv,4881,pointwise,series=zarr-default-shard case=thirty cpus=4 target=skarve rival=terrio boundary=http
-COMPETITIVE_RESULTS.md,625,"2.019 [1.774, 2.133]",pairs.csv,4710,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve rival=exact-feature boundary=http-tuned
-COMPETITIVE_RESULTS.md,625,"1.863 [1.633, 1.936]",pairs.csv,4768,pointwise,series=zarr-http-v3 case=thirty cpus=4 target=skarve rival=exact-feature boundary=http-tuned
-COMPETITIVE_RESULTS.md,631,"2.373 [1.926, 2.564]",pairs.csv,4716,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve-xarray rival=terrio boundary=http-tuned
-COMPETITIVE_RESULTS.md,631,"0.748 [0.642, 0.883]",clocks.csv,158,process_pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve-xarray rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,99,"1.586 [1.070, 4.084]",pairs.csv,90,simultaneous,series=closed-63efb72 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
+COMPETITIVE_RESULTS.md,99,"0.913 [0.856, 1.030]",pairs.csv,10429,pointwise,series=gha-52049175449-160935885399 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
+COMPETITIVE_RESULTS.md,99,"0.899 [0.839, 1.003]",pairs.csv,10735,pointwise,series=gha-52049175449-160935885652 case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
+COMPETITIVE_RESULTS.md,101,"0.903 [0.812, 1.048]",pairs.csv,5419,pointwise,series=temporal case=drive cpus=1 target=skarve rival=exactextractr boundary=warm-files
+COMPETITIVE_RESULTS.md,123,"1.104 [1.070, 1.122]",pairs.csv,6006,pointwise,series=default-geo case=admin cpus=4 target=skarve rival=gdal-feature boundary=default
+COMPETITIVE_RESULTS.md,123,"1.643 [1.594, 1.701]",pairs.csv,6053,pointwise,series=default-satellite case=landsat cpus=4 target=skarve rival=terrio boundary=default
+COMPETITIVE_RESULTS.md,123,"0.967 [0.899, 1.126]",pairs.csv,6019,pointwise,series=default-geo case=coast cpus=4 target=skarve rival=terrio boundary=default
+COMPETITIVE_RESULTS.md,125,"0.151 [0.149, 0.155]",pairs.csv,364,pointwise,series=defaults case=three cpus=4 target=skarve rival=cogzilla boundary=default
+COMPETITIVE_RESULTS.md,125,"0.379 [0.375, 0.390]",pairs.csv,379,pointwise,series=defaults case=thirty cpus=4 target=skarve rival=cogzilla boundary=default
+COMPETITIVE_RESULTS.md,139,"0.347 [0.344, 0.353]",pairs.csv,3593,pointwise,series=imports-cold case=three cpus=4 target=skarve rival=terrio boundary=cold
+COMPETITIVE_RESULTS.md,139,"0.359 [0.356, 0.367]",pairs.csv,3638,pointwise,series=imports-cold case=thirty cpus=4 target=skarve rival=terrio boundary=cold
+COMPETITIVE_RESULTS.md,139,"0.457 [0.449, 0.511]",pairs.csv,3683,pointwise,series=imports-cold case=retail cpus=4 target=skarve rival=terrio boundary=cold
+COMPETITIVE_RESULTS.md,141,"0.381 [0.378, 0.386]",pairs.csv,3618,pointwise,series=imports-cold case=three cpus=4 target=skarve-preload rival=skarve boundary=cold
+COMPETITIVE_RESULTS.md,141,"1.002 [0.995, 1.015]",pairs.csv,3784,pointwise,series=imports-warm case=three cpus=4 target=skarve-preload rival=skarve boundary=warm-files
+COMPETITIVE_RESULTS.md,157,"0.190 [0.187, 0.193]",import_pairs.csv,4,pointwise,run=52101914700 case=http clock=ms state=pyproj
+COMPETITIVE_RESULTS.md,157,"0.999 [0.979, 1.007]",import_pairs.csv,3,pointwise,run=52101914700 case=http clock=process_ms state=pyproj
+COMPETITIVE_RESULTS.md,159,"0.524 [0.520, 0.528]",import_pairs.csv,7,pointwise,run=52101914700 case=http clock=process_ms state=minimal
+COMPETITIVE_RESULTS.md,159,"0.563 [0.555, 0.565]",import_pairs.csv,15,pointwise,run=52101914700 case=three clock=process_ms state=minimal
+COMPETITIVE_RESULTS.md,159,"0.561 [0.548, 0.574]",import_pairs.csv,23,pointwise,run=52101914700 case=admin clock=process_ms state=minimal
+COMPETITIVE_RESULTS.md,197,"1.119 [1.081, 1.129]",package_pairs.csv,16,pointwise,series=dev run=52095473380 case=drive cpus=4 target=exact-feature rival=exact-feature-local
+COMPETITIVE_RESULTS.md,197,"0.993 [0.984, 1.007]",package_pairs.csv,18,pointwise,series=dev run=52095473380 case=drive cpus=4 target=exact-feature-local rival=exact-feature-dev
+COMPETITIVE_RESULTS.md,199,"0.382 [0.377, 0.395]",pairs.csv,3117,pointwise,series=dev case=drive cpus=4 target=skarve rival=exact-raster-dev boundary=warm-files
+COMPETITIVE_RESULTS.md,215,"0.712 [0.649, 0.995]",pairs.csv,10099,pointwise,series=batch-readers-63efb72 case=admin cpus=4 target=skarve rival=gdal-feature-processes boundary=warm-files
+COMPETITIVE_RESULTS.md,215,"0.734 [0.641, 0.950]",pairs.csv,10112,pointwise,series=batch-readers-63efb72 case=admin cpus=4 target=skarve-skv rival=gdal-feature-processes boundary=warm-files
+COMPETITIVE_RESULTS.md,217,"1.130 [0.983, 1.238]",pairs.csv,10180,pointwise,series=batch-readers-63efb72 case=boxes cpus=4 target=skarve rival=gdal-feature-processes boundary=warm-files
+COMPETITIVE_RESULTS.md,233,"0.254 [0.229, 0.271]",pairs.csv,460,pointwise,series=resident case=three cpus=4 target=skarve rival=terrio boundary=resident
+COMPETITIVE_RESULTS.md,233,"2.391 [2.347, 2.521]",pairs.csv,479,pointwise,series=resident case=thirty cpus=4 target=skarve rival=terrio boundary=resident
+COMPETITIVE_RESULTS.md,233,"0.937 [0.822, 0.947]",pairs.csv,1654,pointwise,series=service case=admin cpus=4 target=skarve rival=gdal-feature boundary=resident
+COMPETITIVE_RESULTS.md,235,"1.112 [1.061, 1.138]",pairs.csv,526,pointwise,series=interactive case=visit cpus=4 target=skarve-skv rival=terrio boundary=persistent
+COMPETITIVE_RESULTS.md,235,"1.358 [1.331, 1.440]",pairs.csv,545,pointwise,series=interactive case=return cpus=4 target=skarve-skv rival=terrio boundary=persistent
+COMPETITIVE_RESULTS.md,276,"0.042 [0.041, 0.046]",pairs.csv,7262,pointwise,series=decoded case=three cpus=4 target=skarve-array rival=exactcover boundary=decoded
+COMPETITIVE_RESULTS.md,276,"0.281 [0.271, 0.297]",pairs.csv,7375,pointwise,series=decoded case=thirty cpus=4 target=skarve-array rival=burnscars boundary=decoded
+COMPETITIVE_RESULTS.md,276,"0.140 [0.123, 0.144]",pairs.csv,7831,pointwise,series=decoded case=admin cpus=4 target=skarve-array rival=burnscars boundary=decoded
+COMPETITIVE_RESULTS.md,278,"0.809 [0.751, 0.839]",pairs.csv,8030,pointwise,series=decoded-five case=coast cpus=4 target=skarve-array rival=terrio boundary=decoded
+COMPETITIVE_RESULTS.md,278,"2.487 [2.368, 2.576]",pairs.csv,8114,pointwise,series=decoded-five case=landsat cpus=4 target=skarve-array rival=terrio boundary=decoded
+COMPETITIVE_RESULTS.md,299,"0.887 [0.823, 0.924]",pairs.csv,994,pointwise,series=environment case=weather cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,299,"0.839 [0.807, 0.868]",pairs.csv,1002,pointwise,series=environment case=weather cpus=4 target=skarve-skv rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,301,"0.291 [0.284, 0.301]",pairs.csv,1006,pointwise,series=environment case=scale16 cpus=4 target=skarve rival=exact-raster boundary=warm-files
+COMPETITIVE_RESULTS.md,301,"0.380 [0.334, 0.398]",pairs.csv,1028,pointwise,series=environment case=scale64 cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,301,"3.432 [3.318, 3.658]",pairs.csv,1014,pointwise,series=environment case=scale16 cpus=4 target=skarve-skv rival=exact-raster boundary=warm-files
+COMPETITIVE_RESULTS.md,301,"2.020 [1.775, 2.127]",pairs.csv,1036,pointwise,series=environment case=scale64 cpus=4 target=skarve-skv rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,303,"1.877 [1.799, 1.897]",pairs.csv,1079,pointwise,series=stress case=stack cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,303,"2.061 [1.965, 2.127]",pairs.csv,1087,pointwise,series=stress case=stack cpus=4 target=skarve-skv rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,327,"0.673 [0.667, 0.680]",pairs.csv,5743,pointwise,series=higher case=moments_admin cpus=1 target=skarve rival=gdal-raster boundary=warm-files
+COMPETITIVE_RESULTS.md,327,"1.167 [1.031, 1.199]",pairs.csv,5756,pointwise,series=higher case=moments_admin cpus=4 target=skarve rival=gdal-raster boundary=warm-files
+COMPETITIVE_RESULTS.md,327,"0.844 [0.834, 0.859]",pairs.csv,5898,pointwise,series=higher case=weighted_boxes cpus=1 target=skarve rival=gdal-feature boundary=warm-files
+COMPETITIVE_RESULTS.md,327,"2.162 [2.108, 2.214]",pairs.csv,5911,pointwise,series=higher case=weighted_boxes cpus=4 target=skarve rival=gdal-feature boundary=warm-files
+COMPETITIVE_RESULTS.md,348,"0.517 [0.506, 0.591]",pairs.csv,7076,pointwise,series=percentiles case=ranks_admin cpus=4 target=skarve rival=geos-cdf boundary=warm-files
+COMPETITIVE_RESULTS.md,348,"0.593 [0.569, 0.607]",pairs.csv,7088,pointwise,series=percentiles case=ranks_admin cpus=4 target=skarve-skv rival=geos-cdf boundary=warm-files
+COMPETITIVE_RESULTS.md,360,"1.199 [1.078, 1.491]",pairs.csv,9964,pointwise,series=satellite-63efb72 case=landsat cpus=1 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,361,"1.826 [1.715, 2.032]",pairs.csv,9981,pointwise,series=satellite-63efb72 case=landsat cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,362,"2.104 [1.852, 2.184]",pairs.csv,9998,pointwise,series=satellite-63efb72 case=fragments cpus=1 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,363,"2.419 [2.215, 2.899]",pairs.csv,10015,pointwise,series=satellite-63efb72 case=fragments cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,364,"1.735 [1.358, 1.959]",pairs.csv,10032,pointwise,series=satellite-63efb72 case=stack cpus=1 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,365,"2.036 [1.825, 2.244]",pairs.csv,10049,pointwise,series=satellite-63efb72 case=stack cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,369,"0.805 [0.740, 0.836]",pairs.csv,10009,pointwise,series=satellite-63efb72 case=fragments cpus=1 target=skarve-skv rival=skarve boundary=warm-files
+COMPETITIVE_RESULTS.md,369,"0.967 [0.836, 1.119]",pairs.csv,10060,pointwise,series=satellite-63efb72 case=stack cpus=4 target=skarve-skv rival=skarve boundary=warm-files
+COMPETITIVE_RESULTS.md,389,"0.870 [0.848, 0.896]",pairs.csv,1345,pointwise,series=native-cli case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,389,"1.010 [0.951, 1.067]",pairs.csv,5258,pointwise,series=features-cli case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
+COMPETITIVE_RESULTS.md,389,"0.898 [0.881, 0.915]",pairs.csv,5156,pointwise,series=features-cli case=thirty cpus=1 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,389,"0.726 [0.715, 0.750]",pairs.csv,5171,pointwise,series=features-cli case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,405,"0.812 [0.796, 0.824]",pairs.csv,12774,pointwise,series=gha-52083187143-161044508229 case=thirty cpus=4 target=skarve rival=gdal-feature boundary=cli
+COMPETITIVE_RESULTS.md,405,"0.730 [0.720, 0.734]",pairs.csv,12956,pointwise,series=gha-52083187143-161044508512 case=thirty cpus=4 target=skarve rival=gdal-feature boundary=cli
+COMPETITIVE_RESULTS.md,405,"0.869 [0.831, 0.881]",pairs.csv,12851,pointwise,series=gha-52083187143-161044508229 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,405,"0.792 [0.756, 0.810]",pairs.csv,13033,pointwise,series=gha-52083187143-161044508512 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,417,"1.194 [1.180, 1.253]",pairs.csv,13114,pointwise,series=gha-52081747833-161039950897 case=three cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,417,"1.086 [1.067, 1.122]",pairs.csv,13324,pointwise,series=gha-52081747833-161039951436 case=three cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,418,"0.725 [0.721, 0.760]",pairs.csv,13144,pointwise,series=gha-52081747833-161039950897 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,418,"0.664 [0.645, 0.687]",pairs.csv,13354,pointwise,series=gha-52081747833-161039951436 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,419,"1.039 [1.019, 1.097]",pairs.csv,13231,pointwise,series=gha-52081747833-161039950897 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
+COMPETITIVE_RESULTS.md,419,"0.950 [0.925, 1.001]",pairs.csv,13441,pointwise,series=gha-52081747833-161039951436 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
+COMPETITIVE_RESULTS.md,420,"3.956 [3.904, 4.050]",pairs.csv,13262,pointwise,series=gha-52081747833-161039950897 case=admin cpus=4 target=skarve rival=gdal-feature boundary=cli-geojson
+COMPETITIVE_RESULTS.md,420,"3.820 [3.796, 3.835]",pairs.csv,13473,pointwise,series=gha-52081747833-161039951436 case=admin cpus=4 target=skarve rival=gdal-raster boundary=cli-geojson
+COMPETITIVE_RESULTS.md,430,"1.249 [1.218, 1.272]",input_cache.csv,2,pointwise,case=three cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,430,"1.482 [1.318, 1.623]",input_cache.csv,9,pointwise,case=three cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,431,"1.223 [1.182, 1.238]",input_cache.csv,12,pointwise,case=thirty cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,431,"1.592 [1.527, 1.631]",input_cache.csv,10,pointwise,case=thirty cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,432,"1.189 [1.101, 1.221]",input_cache.csv,19,pointwise,case=retail cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,432,"1.356 [1.318, 1.372]",input_cache.csv,25,pointwise,case=retail cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,433,"1.029 [0.984, 1.066]",input_cache.csv,30,pointwise,case=hex cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,433,"1.453 [1.383, 1.464]",input_cache.csv,33,pointwise,case=hex cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,434,"1.206 [1.188, 1.220]",input_cache.csv,37,pointwise,case=drive cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,434,"1.306 [1.273, 1.335]",input_cache.csv,44,pointwise,case=drive cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,435,"1.040 [1.025, 1.068]",input_cache.csv,50,pointwise,case=admin cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,435,"1.034 [1.010, 1.076]",input_cache.csv,51,pointwise,case=admin cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,436,"1.118 [1.087, 1.146]",input_cache.csv,57,pointwise,case=boxes cpus=4 engine=skarve
+COMPETITIVE_RESULTS.md,436,"1.148 [1.120, 1.191]",input_cache.csv,55,pointwise,case=boxes cpus=4 engine=skarve-skv
+COMPETITIVE_RESULTS.md,440,"0.742 [0.726, 0.768]",pairs.csv,9617,pointwise,series=page-cold-63efb72 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,440,"0.718 [0.685, 0.754]",pairs.csv,9722,pointwise,series=page-warm-63efb72 case=thirty cpus=4 target=skarve rival=terrio-cli boundary=cli-geojson
+COMPETITIVE_RESULTS.md,440,"1.010 [0.979, 1.032]",pairs.csv,9659,pointwise,series=page-cold-63efb72 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
+COMPETITIVE_RESULTS.md,440,"1.006 [0.984, 1.043]",pairs.csv,9764,pointwise,series=page-warm-63efb72 case=drive cpus=4 target=skarve rival=cpp-parallel-small boundary=cli-geojson
+COMPETITIVE_RESULTS.md,444,"4.678 [3.710, 5.424]",pairs.csv,3561,pointwise,series=million-63efb72 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,461,"2.922 [2.467, 3.070]",pairs.csv,3546,pointwise,series=million-63efb72 case=small cpus=4 target=skarve rival=cpp-raster boundary=cli
+COMPETITIVE_RESULTS.md,461,"0.757 [0.570, 0.906]",pairs.csv,3557,pointwise,series=million-63efb72 case=small cpus=4 target=skarve-skv rival=skarve boundary=cli
+COMPETITIVE_RESULTS.md,461,"0.927 [0.801, 1.036]",pairs.csv,3570,pointwise,series=million-63efb72 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
+COMPETITIVE_RESULTS.md,465,"4.635 [4.588, 4.699]",pairs.csv,19064,pointwise,series=gha-52084436103-161048525343 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,465,"4.235 [4.188, 4.251]",pairs.csv,19090,pointwise,series=gha-52084436103-161048525733 case=million cpus=4 target=skarve rival=cpp-parallel-small boundary=cli
+COMPETITIVE_RESULTS.md,465,"2.635 [2.620, 2.688]",pairs.csv,19050,pointwise,series=gha-52084436103-161048525343 case=small cpus=4 target=skarve rival=cpp-parallel boundary=cli
+COMPETITIVE_RESULTS.md,465,"2.363 [2.343, 2.371]",pairs.csv,19076,pointwise,series=gha-52084436103-161048525733 case=small cpus=4 target=skarve rival=cpp-parallel boundary=cli
+COMPETITIVE_RESULTS.md,467,"0.992 [0.982, 1.007]",pairs.csv,19073,pointwise,series=gha-52084436103-161048525343 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
+COMPETITIVE_RESULTS.md,467,"0.985 [0.978, 0.989]",pairs.csv,19099,pointwise,series=gha-52084436103-161048525733 case=million cpus=4 target=skarve-skv rival=skarve boundary=cli
+COMPETITIVE_RESULTS.md,483,"16.66 [16.58, 16.76]",pairs.csv,18009,pointwise,series=be-52048207364-0-compute case=catH_adv_high_vertex_wc cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,484,"43.24 [42.75, 44.23]",pairs.csv,18150,pointwise,series=be-52048207364-2-compute case=catF_wc_scale_48km cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,485,"9.30 [9.22, 9.35]",pairs.csv,18402,pointwise,series=be-52048207364-3-compute case=catE_wc_batch_hex_1000 cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,486,"4.16 [4.11, 4.19]",pairs.csv,18189,pointwise,series=be-52048207364-2-compute case=catAB_dem_single_medium cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,487,"4.14 [4.11, 4.18]",pairs.csv,18111,pointwise,series=be-52048207364-0-compute case=catAB_dem_single_large_cold_os cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,488,"2.78 [2.76, 2.79]",pairs.csv,18253,pointwise,series=be-52048207364-1-compute case=catE_dem_batch_admin cpus=1 target=skarve-native rival=gdal-zonal-frac-raster boundary=belgium-compute
+COMPETITIVE_RESULTS.md,489,"1.44 [1.44, 1.45]",pairs.csv,18023,pointwise,series=be-52048207364-0-compute case=catD_wp20_repeated_25 cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,490,"2.98 [2.94, 3.00]",pairs.csv,18172,pointwise,series=be-52048207364-2-compute case=catE_wp20_batch_hex_1000 cpus=1 target=skarve-native rival=exactextract-raster boundary=belgium-compute
+COMPETITIVE_RESULTS.md,491,"2.60 [2.58, 2.61]",pairs.csv,18412,pointwise,series=be-52048207364-3-compute case=catE_wp20_batch_admin cpus=1 target=skarve-native rival=exactextract-raster boundary=belgium-compute
+COMPETITIVE_RESULTS.md,493,"22.70 [22.31, 23.26]",pairs.csv,18694,pointwise,series=be-52048207364-2-process case=catF_wc_scale_48km cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-process
+COMPETITIVE_RESULTS.md,493,"1.63 [1.60, 1.78]",pairs.csv,18655,pointwise,series=be-52048207364-0-process case=catAB_dem_single_large_cold_os cpus=1 target=skarve-native rival=gdal-zonal-frac-feature boundary=belgium-process
+COMPETITIVE_RESULTS.md,512,"51.52 [50.59, 52.37]",pairs.csv,14756,pointwise,series=gha-52059733106-160969771999 case=cover_48 cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,512,"53.60 [53.15, 54.44]",pairs.csv,14996,pointwise,series=gha-52059733106-160969772260 case=cover_48 cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,514,"0.785 [0.721, 0.836]",pairs.csv,14906,pointwise,series=gha-52059733106-160969771999 case=dem_tiny cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,514,"0.742 [0.731, 0.808]",pairs.csv,15146,pointwise,series=gha-52059733106-160969772260 case=dem_tiny cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,514,"0.825 [0.789, 0.895]",pairs.csv,14913,pointwise,series=gha-52059733106-160969771999 case=dem_tiny cpus=4 target=skarve-skv rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,514,"0.811 [0.763, 0.873]",pairs.csv,15153,pointwise,series=gha-52059733106-160969772260 case=dem_tiny cpus=4 target=skarve-skv rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,521,"2.268 [2.262, 2.275]",pairs.csv,18350,pointwise,series=be-52048207364-3-compute case=catG_http35ms_wp20_medium cpus=1 target=skarve-native-http-tuned rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,523,"0.729 [0.717, 0.738]",pairs.csv,18363,pointwise,series=be-52048207364-3-compute case=catG_http0ms_wp20_medium cpus=1 target=skarve-native-http-default rival=gdal-zonal-frac-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,523,"1.096 [1.086, 1.115]",pairs.csv,18907,pointwise,series=be-52048207364-3-process case=catG_http0ms_wp20_medium cpus=1 target=skarve-native-http-default rival=gdal-zonal-frac-feature boundary=belgium-process
+COMPETITIVE_RESULTS.md,525,"1.172 [1.134, 1.225]",pairs.csv,18343,pointwise,series=be-52048207364-3-compute case=catG2_live_s3_dem cpus=1 target=skarve-native-http-tuned rival=exactextract-feature boundary=belgium-compute
+COMPETITIVE_RESULTS.md,531,"1.038 [0.997, 1.102]",pairs.csv,17884,pointwise,series=gha-52063399169-160981399808 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,532,"1.028 [0.965, 1.128]",pairs.csv,17910,pointwise,series=gha-52063399169-160981400055 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,533,"0.995 [0.935, 1.012]",pairs.csv,17897,pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,534,"0.880 [0.833, 0.955]",pairs.csv,17923,pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,536,"0.930 [0.899, 0.962]",pairs.csv,17903,pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-tuned rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,536,"0.906 [0.881, 0.929]",pairs.csv,17929,pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-tuned rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,538,"0.981 [0.926, 0.999]",clocks.csv,369,process_pointwise,series=gha-52063399169-160981399808 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,538,"0.876 [0.832, 0.944]",clocks.csv,395,process_pointwise,series=gha-52063399169-160981400055 case=live_dem cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,538,"1.025 [0.985, 1.085]",clocks.csv,356,process_pointwise,series=gha-52063399169-160981399808 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,538,"1.014 [0.954, 1.105]",clocks.csv,382,process_pointwise,series=gha-52063399169-160981400055 case=live_cover cpus=1 target=skarve-https-default rival=terrio boundary=live-s3
+COMPETITIVE_RESULTS.md,557,"0.176 [0.169, 0.181]",pairs.csv,674,pointwise,series=http-0 case=http cpus=4 target=skarve rival=terrio boundary=http
+COMPETITIVE_RESULTS.md,557,"0.499 [0.492, 0.502]",pairs.csv,708,pointwise,series=http-20 case=http cpus=4 target=skarve rival=terrio boundary=http
+COMPETITIVE_RESULTS.md,559,"1.925 [1.915, 1.940]",pairs.csv,702,pointwise,series=http-20 case=http cpus=4 target=skarve rival=exact-feature boundary=http
+COMPETITIVE_RESULTS.md,559,"0.584 [0.582, 0.589]",pairs.csv,719,pointwise,series=http-tuned-20 case=http cpus=4 target=skarve rival=exact-feature boundary=http-tuned
+COMPETITIVE_RESULTS.md,559,"1.968 [1.957, 1.988]",pairs.csv,704,pointwise,series=http-20 case=http cpus=4 target=skarve rival=gdal-feature boundary=http
+COMPETITIVE_RESULTS.md,559,"0.622 [0.616, 0.626]",pairs.csv,721,pointwise,series=http-tuned-20 case=http cpus=4 target=skarve rival=gdal-feature boundary=http-tuned
+COMPETITIVE_RESULTS.md,572,"1.396 [1.372, 1.423]",client_pool_pairs.csv,2,pointwise,run=52094294801 delay=0 call=2
+COMPETITIVE_RESULTS.md,572,"1.040 [1.036, 1.045]",client_pool_pairs.csv,5,pointwise,run=52094294801 delay=20 call=2
+COMPETITIVE_RESULTS.md,576,"1.218 [1.202, 1.247]",reopen_pairs.csv,40,pointwise,run=52097519325 target=skarve other=terrio clock=open_3_ms boundary=http delay=0
+COMPETITIVE_RESULTS.md,576,"0.365 [0.358, 0.373]",reopen_pairs.csv,37,pointwise,run=52097519325 target=skarve other=terrio clock=queries_ms boundary=http delay=0
+COMPETITIVE_RESULTS.md,576,"0.462 [0.458, 0.467]",reopen_pairs.csv,36,pointwise,run=52097519325 target=skarve other=terrio clock=process_ms boundary=http delay=0
+COMPETITIVE_RESULTS.md,589,"0.341 [0.340, 0.345]",reopen_pairs.csv,292,pointwise,run=52097519325 target=skarve other=terrio clock=queries_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"0.578 [0.570, 0.581]",reopen_pairs.csv,262,pointwise,run=52097519325 target=skarve other=exact-feature clock=queries_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"0.591 [0.587, 0.598]",reopen_pairs.csv,272,pointwise,run=52097519325 target=skarve other=gdal-feature clock=queries_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"0.879 [0.865, 0.883]",reopen_pairs.csv,261,pointwise,run=52097519325 target=skarve other=exact-feature clock=process_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"0.873 [0.869, 0.883]",reopen_pairs.csv,271,pointwise,run=52097519325 target=skarve other=gdal-feature clock=process_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"0.895 [0.881, 0.905]",reopen_pairs.csv,297,pointwise,run=52097519325 target=skarve other=cogzilla clock=queries_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,589,"2.140 [2.133, 2.157]",reopen_pairs.csv,296,pointwise,run=52097519325 target=skarve other=cogzilla clock=process_ms boundary=http-tuned delay=20
+COMPETITIVE_RESULTS.md,607,"0.912 [0.665, 1.291]",pairs.csv,4388,pointwise,series=zarr-v2 case=three cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,607,"0.970 [0.851, 1.368]",pairs.csv,4475,pointwise,series=zarr-v3 case=three cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,607,"1.442 [1.192, 2.084]",pairs.csv,4562,pointwise,series=zarr-shard case=three cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,608,"1.879 [1.441, 1.973]",pairs.csv,4417,pointwise,series=zarr-v2 case=thirty cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,608,"1.869 [1.437, 2.330]",pairs.csv,4504,pointwise,series=zarr-v3 case=thirty cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,608,"1.654 [1.357, 2.690]",pairs.csv,4594,pointwise,series=zarr-shard case=thirty cpus=4 target=skarve rival=exact-feature boundary=warm-files
+COMPETITIVE_RESULTS.md,608,"1.452 [1.312, 2.010]",pairs.csv,4649,pointwise,series=zarr-shard case=retail cpus=4 target=skarve rival=terrio boundary=warm-files
+COMPETITIVE_RESULTS.md,617,"0.422 [0.404, 0.447]",pairs.csv,4678,pointwise,series=zarr-http-v2 case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,618,"5.622 [4.808, 6.492]",pairs.csv,4707,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,619,"0.380 [0.333, 0.412]",pairs.csv,4736,pointwise,series=zarr-http-v3 case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,620,"5.326 [4.405, 6.158]",pairs.csv,4765,pointwise,series=zarr-http-v3 case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,621,"0.487 [0.408, 0.512]",pairs.csv,4794,pointwise,series=zarr-http-shard case=three cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,622,"0.746 [0.739, 0.789]",pairs.csv,4823,pointwise,series=zarr-http-shard case=thirty cpus=4 target=skarve rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,623,"0.491 [0.458, 0.524]",pairs.csv,4852,pointwise,series=zarr-default-shard case=three cpus=4 target=skarve rival=terrio boundary=http
+COMPETITIVE_RESULTS.md,624,"0.722 [0.689, 0.810]",pairs.csv,4881,pointwise,series=zarr-default-shard case=thirty cpus=4 target=skarve rival=terrio boundary=http
+COMPETITIVE_RESULTS.md,626,"2.019 [1.774, 2.133]",pairs.csv,4710,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve rival=exact-feature boundary=http-tuned
+COMPETITIVE_RESULTS.md,626,"1.863 [1.633, 1.936]",pairs.csv,4768,pointwise,series=zarr-http-v3 case=thirty cpus=4 target=skarve rival=exact-feature boundary=http-tuned
+COMPETITIVE_RESULTS.md,632,"2.373 [1.926, 2.564]",pairs.csv,4716,pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve-xarray rival=terrio boundary=http-tuned
+COMPETITIVE_RESULTS.md,632,"0.748 [0.642, 0.883]",clocks.csv,158,process_pointwise,series=zarr-http-v2 case=thirty cpus=4 target=skarve-xarray rival=terrio boundary=http-tuned
 HORIZON.md,28,"[0.363, 1.008]",pairs.csv,7,simultaneous,series=closed-63efb72 case=three cpus=4 target=skarve rival=terrio boundary=warm-files
 HORIZON.md,60,"1.030 [0.997, 1.062]",pairs.csv,6690,pointwise,series=owned case=retail cpus=4 target=skarve rival=terrio boundary=warm-files
 HORIZON.md,64,"1.031 [0.943, 1.115]",pairs.csv,6620,pointwise,series=owned case=three cpus=4 target=skarve-skv rival=skarve boundary=warm-files

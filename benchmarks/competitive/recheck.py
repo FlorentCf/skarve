@@ -159,6 +159,8 @@ def diagnostics(group,folder,candidate):
         import band_review as reader
     elif group=="partitions":
         import partition_review as reader
+    elif group=="prefixes":
+        import strip_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:

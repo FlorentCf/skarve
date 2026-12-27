@@ -9,6 +9,7 @@ import challenge_review
 from evidence import must, read_json
 import probe_review
 import partition_review
+import strip_review
 from reproduce import CANDIDATE, ROOT
 
 
@@ -47,9 +48,11 @@ def load(data):
     extra=read("challenge",challenge_review)
     affine=read("affine",affine_review)
     return dict(candidate=sha,base=base.relative_to(ROOT).as_posix(),
-                runs={k:read_json(base/k/"receipt.json")["run"] for k in ("probes","challenge","affine","partitions")},
+                runs={k:read_json(base/k/"receipt.json")["run"]
+                      for k in ("probes","challenge","affine","partitions","prefixes")},
                 identical_raw=p["identical_raw"],changed=sorted(p["changed"]),passes=reopen(p),
                 partitions=partition_summaries(read("partitions",partition_review)),
+                prefixes=read("prefixes",strip_review),
                 challenge=extra,affine=summarize(affine))
 
 
@@ -217,6 +220,7 @@ def output(report,prior=None):
         put(f"[Every disagreement with exact class masses](../{data}/affine_disagreements.csv). "
             "Counts include both median fields and repeated configurations.")
     result.extend(partition_section(report,prior))
+    result.extend(strip_section(report,prior))
     return page(result)
 
 
@@ -293,3 +297,41 @@ def partition_section(report,prior=None):
             yield table(["Field","Wrong whole","Wrong ranks only","Wrong merges","Different from whole"],
                         [[k,s["whole"]["fields"].get(k,0),s["ranks"]["fields"].get(k,0),s["fields"].get(k,0),
                           s["disagree"].get(k,0)] for k in names])
+
+def strip_section(report,prior=None):
+    from reporting import table
+    current=report["prefixes"]
+    run=report["runs"]["prefixes"]
+    yield "## Small windows in large LZW blocks"
+    yield ("The [additional run](https://github.com/FlorentCf/skarve/actions/runs/"+str(run)+") "
+           "starts with a shallow request. Each of the [nine images](../strip_windows.py) has a "
+           "separate pass through 24 windows on one handle and eight fresh table calls of 129 zones "
+           "each. Test shallow then mixed batches. Each uses one thread, then four "
+           "threads with three zone orders. Each rectangle is small. Some groups need "
+           "the last row of the first block. The test makes no claim about which optimizations ran.")
+    yield ("For each window compare typed little-endian samples and mask bytes with "
+           "[a coordinate-based calculation](../strip_review.py). For each zone and band compare "
+           "the sum, count, minimum and maximum. Dyadic values make these small sums exactly "
+           "representable. Empty zones allow null or zero sums with no extrema. Failures before "
+           "a result count separately. A difference across orders counts a returned table "
+           "whose reordered digest differs from the first available for that batch. "
+           "[Raw outputs](../"+report["base"]+"/prefixes/probes.json).")
+    items=[(report["candidate"][:7],current)]
+    if prior:
+        items.insert(0,(prior["candidate"][:7],prior["prefixes"]))
+        changed=[k for k,s in current["inputs"].items() if s!=prior["prefixes"]["inputs"][k]]
+        yield ("Different input fingerprints for "+", ".join(changed)+"." if changed else
+               "All nine compressed input files match the original byte for byte.")
+    def row(prefix,q):
+        return [*prefix,*[q.get(k,0) for k in ("windows","samples","wrong_windows","failed_handles",
+                "failed_windows","tables","failed_tables","rows","bands","wrong_bands","changed_order")]]
+    headers=["Windows","Samples","Wrong windows","Failed raw handles","Window errors","Tables","Failed tables",
+             "Zone rows","Zone and band pairs","Wrong pairs","Order differences"]
+    yield table(["Build","Pass",*headers],(row([key,i],v)
+                for key,entry in items for i,v in enumerate(entry["passes"],1)))
+    yield ("The repeated pass changed on "+", ".join(current["changed"])+"."
+           if current["changed"] else "Both passes returned identical observations on this build.")
+    for i in range(len(current["passes"]) if current["changed"] else 1):
+        yield "### Small window detail · pass "+str(i+1)
+        yield table(["Image",*headers],(row([s.name],current["details"][s.name][i]["counts"])
+                    for s in strip_review.sw.IMAGES))

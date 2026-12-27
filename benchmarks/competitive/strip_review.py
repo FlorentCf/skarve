@@ -166,7 +166,7 @@ def replay(doc):
             checks.append(item)
         details[s.name]=checks
     must(set(archive)==used,"Unclaimed table")
-    return dict(changed=changed,details=details,passes=[dict(c) for c in counts])
+    return dict(changed=changed,details=details,inputs=doc["inputs"],passes=[dict(c) for c in counts])
 
 
 def analyze(folder=BASE,candidate=CANDIDATE):
@@ -187,4 +187,4 @@ if __name__=="__main__":
     result=analyze(args.folder,args.candidate)
     if args.out:
         args.out.write_text(json.dumps(result,indent=2,sort_keys=True,allow_nan=False)+"\n")
-    print(json.dumps({k:v for k,v in result.items() if k!="details"}))
+    print(json.dumps({k:v for k,v in result.items() if k not in ("inputs","details")}))

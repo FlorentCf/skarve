@@ -325,6 +325,7 @@ python -BS challenge_review.py --out "$work/challenge-review.json"
 python -BS affine_review.py --out "$work/affine-review.json"
 python -BS band_review.py --out "$work/band-review.json"
 python -BS partition_review.py --out "$work/partitions.json"
+python -BS strip_review.py --out "$work/prefixes.json"
 # Rebuild the rational masses and independently compare all clipped cells with GEOS.
 "$py" -B affine_oracle.py --geos
 # To also rebuild every codec answer from the seeded arrays, use the NumPy environment.
@@ -365,7 +366,7 @@ Use the frozen SHA with the same manual workflow commands as above. The complete
 | Workflow mode | Filters | Evidence |
 |---|---|---|
 | `study` | `family temporal http zarr tiles commands sessions formats metrics geometry defaults methods` | Measured series, including construction on that VM where required |
-| `study` | `probes challenge effects versions reopens footprint imports affine bands partitions` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
+| `study` | `probes challenge effects versions reopens footprint imports affine bands partitions prefixes` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
 | `replicate` | `layouts full population native transfer strips` | Both hosts plus `review-pairs` with `filter=rounds` for the same source run |
 | `replicate` | `live scale` | Original records for both hosts, no paired review |
 

@@ -821,6 +821,38 @@
     "trials": 0
   },
   {
+    "artifact_sha256": "sha256:947811013a72686221fe642698f46d5ddfc1bbd9708cf702c4ed469f8baeadcf",
+    "binaries": {
+      "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+      "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+    },
+    "builds": 0,
+    "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "cpu_ids": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "diagnostic_sha256": "656d52df1cc443b9de3c77ca2c502d184cc101203837c34872d947a5e1aeae25",
+    "driver": "4aae16220946532261ebcca8b342faa72a404917",
+    "finished": "2026-12-27T13:34:00Z",
+    "kernel": "7.0.0-1018-aws",
+    "measurement": 52115706948,
+    "parts": 1,
+    "python": "3.12.16",
+    "receipt": "data/rc/public/prefixes/receipt.json",
+    "receipt_sha256": "2d4e88d405b77fb0aa21a1136380ff5d80518e40557116e0a184d84d67d943c2",
+    "review": 52116340585,
+    "review_driver": "4aae16220946532261ebcca8b342faa72a404917",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "series": [],
+    "started": "2026-12-27T13:29:05Z",
+    "study": "prefixes",
+    "trials": 0
+  },
+  {
     "artifact_sha256": "sha256:5cf7c90ac7556f7fb559712403086dd14742de490df1406464544bfa0fdad55f",
     "binaries": {
       "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",

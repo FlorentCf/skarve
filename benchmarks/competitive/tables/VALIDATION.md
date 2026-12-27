@@ -236,3 +236,30 @@ Each case row combines four formats and 192 planned full merges. Each format row
 | p25 | 8 | 8 | 384 | 0 |
 | p50 | 8 | 8 | 384 | 0 |
 | p75 | 8 | 8 | 384 | 0 |
+
+## Small windows in large LZW blocks
+
+The [additional run](https://github.com/FlorentCf/skarve/actions/runs/52115706948) starts with a shallow request. Each of the [nine images](../strip_windows.py) has a separate pass through 24 windows on one handle and eight fresh table calls of 129 zones each. Test shallow then mixed batches. Each uses one thread, then four threads with three zone orders. Each rectangle is small. Some groups need the last row of the first block. The test makes no claim about which optimizations ran.
+
+For each window compare typed little-endian samples and mask bytes with [a coordinate-based calculation](../strip_review.py). For each zone and band compare the sum, count, minimum and maximum. Dyadic values make these small sums exactly representable. Empty zones allow null or zero sums with no extrema. Failures before a result count separately. A difference across orders counts a returned table whose reordered digest differs from the first available for that batch. [Raw outputs](../data/rc/public/prefixes/probes.json).
+
+| Build | Pass | Windows | Samples | Wrong windows | Failed raw handles | Window errors | Tables | Failed tables | Zone rows | Zone and band pairs | Wrong pairs | Order differences |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 63efb72 | 1 | 216 | 100382 | 0 | 0 | 0 | 72 | 0 | 9288 | 15480 | 0 | 0 |
+| 63efb72 | 2 | 216 | 100382 | 0 | 0 | 0 | 72 | 0 | 9288 | 15480 | 0 | 0 |
+
+Both passes returned identical observations on this build.
+
+### Small window detail · pass 1
+
+| Image | Windows | Samples | Wrong windows | Failed raw handles | Window errors | Tables | Failed tables | Zone rows | Zone and band pairs | Wrong pairs | Order differences |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| binary | 24 | 33332 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |
+| seven | 24 | 9530 | 0 | 0 | 0 | 8 | 0 | 1032 | 3096 | 0 | 0 |
+| twelve | 24 | 6794 | 0 | 0 | 0 | 8 | 0 | 1032 | 3096 | 0 | 0 |
+| fifteen | 24 | 16948 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |
+| run | 24 | 8744 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |
+| population | 24 | 8744 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |
+| bands | 24 | 6794 | 0 | 0 | 0 | 8 | 0 | 1032 | 3096 | 0 | 0 |
+| double | 24 | 4652 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |
+| tiled | 24 | 4844 | 0 | 0 | 0 | 8 | 0 | 1032 | 1032 | 0 | 0 |

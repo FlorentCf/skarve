@@ -56,6 +56,26 @@ class Results(unittest.TestCase):
         self.assertIn("diamond_225_215",view)
         self.assertNotIn("Partition detail · pass 2",view)
 
+    def test_small_windows_cover_first_rows_partial_strips_and_tiles(self):
+        test=self.base["prefixes"]
+        self.assertEqual(test["changed"],[])
+        self.assertEqual(test["passes"],[dict(windows=216,samples=100382,tables=72,
+                                             rows=9288,bands=15480)]*2)
+        first=[entry["first_block"] for entry in test["inputs"].values()]
+        self.assertEqual(len(first),9)
+        self.assertEqual(sum(r["next_slot"]>0 for r in first),6)
+        self.assertTrue(all(min(r["counts"])>0 and r["clears"]>=2 for r in first))
+        self.assertTrue(all(not row["problems"] for item in test["details"].values() for row in item))
+        view="\n".join(v.strip_section(self.base,self.base))
+        self.assertIn("All nine compressed input files match",view)
+        self.assertNotIn("Small window detail · pass 2",view)
+        other=deepcopy(self.base)
+        other["prefixes"]["changed"].append("seven")
+        other["prefixes"]["inputs"]["seven"]["sha256"]="f"*64
+        view="\n".join(v.strip_section(other,self.base))
+        self.assertIn("Small window detail · pass 2",view)
+        self.assertIn("Different input fingerprints for seven",view)
+
     def test_empty_second_pass_is_still_a_change(self):
         changes=dict(identical_raw=False,first=self.base["passes"][0],changed={"cli":[]})
         report=dict(self.base,passes=v.reopen(changes),changed=["cli"],identical_raw=False)

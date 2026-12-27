@@ -80,6 +80,8 @@ class StudyLedger(unittest.TestCase):
         from public_review import DIAGNOSTICS
         self.assertIn("partitions",DIAGNOSTICS)
         self.assertEqual(plans["partitions"],"")
+        self.assertIn("prefixes",DIAGNOSTICS)
+        self.assertEqual(plans["prefixes"],"")
         from recheck import WORKERS
         for key,steps in WORKERS.items():
             self.assertEqual(plans[key].split(),steps.split())
