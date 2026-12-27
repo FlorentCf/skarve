@@ -12,5 +12,19 @@
     "steps": [
       "batch_readers.py --sha $sha --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --library $library --bindings $engine/bindings/python --output $work/raw/batch-readers-$rev --logs $work/errors/batch-readers-$rev --bench $gdal --r $r"
     ]
+  },
+  "zonal-bundle": {
+    "driver": "d9839d78e789e0b0a9140791ea3c0c6a35cd2a41",
+    "label": "Original files together with R weighting grids",
+    "steps": [
+      "changing.py --work $work/frozen --reference $work/ref --output $work/raw/zonal-bundle-$rev --logs $work/errors/zonal-bundle-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary bundle --grid $work/changing --operators $work/weights/libs --zonal-root $work --engines skarve exactextractr geohalo zonal-r"
+    ]
+  },
+  "zonal-arrivals": {
+    "driver": "d9839d78e789e0b0a9140791ea3c0c6a35cd2a41",
+    "label": "Successive arrivals with R weighting grids",
+    "steps": [
+      "changing.py --work $work/frozen --reference $work/ref --output $work/raw/zonal-arrivals-$rev --logs $work/errors/zonal-arrivals-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary arrivals --grid $work/changing --operators $work/weights/libs --zonal-root $work --engines skarve exactextractr geohalo zonal-r"
+    ]
   }
 }
