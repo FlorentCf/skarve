@@ -114,6 +114,28 @@ compute <- function(image, v) {
 }
 
 run <- function() {
+    if (!is.null(cfg$grid_files)) {
+        start <- as.numeric(Sys.time())
+        v <- read_zones()
+        if (cfg$boundary == "bundle") {
+            image <- rast(cfg$grid_files)
+            names(image) <- paste0("band_", seq_along(cfg$grid_files))
+            ans <- exact_extract(image, v, "sum", append_cols = "zone_id", force_df = TRUE, progress = FALSE)
+            keys <- paste0("sum.band_", seq_along(cfg$grid_files))
+            stopifnot(all(keys %in% names(ans)))
+            return(list(ids=as.list(as.character(ans$zone_id)),
+                        columns=unname(lapply(keys,function(k) as.list(ans[[k]])))))
+        }
+        columns <- times <- list()
+        ids <- as.character(v$zone_id)
+        for (i in seq_along(cfg$grid_files)) {
+            ans <- compute(rast(cfg$grid_files[i]), v)
+            stopifnot(identical(ans$ids,as.list(ids)))
+            columns[[i]] <- ans$columns[[1]]
+            times[[i]] <- 1000*(as.numeric(Sys.time())-start)
+        }
+        return(list(ids=as.list(ids),columns=columns,query_ms=times[-length(times)]))
+    }
     if (cfg$boundary == "resident") return(compute(session, saved))
     image <- read_image()
     v <- if (prepare) saved else read_zones()
@@ -154,7 +176,7 @@ once <- function() {
     }
     open <- if (dir.exists("/proc/self/fd")) {
         targets <- Sys.readlink(list.files("/proc/self/fd", full.names=TRUE))
-        sum(targets %in% c(cfg$zones, cfg$geojson, cfg$raster, cfg$weight))
+        sum(targets %in% c(cfg$zones, cfg$geojson, cfg$raster, cfg$weight, cfg$grid_files))
     } else NA_integer_
     list(ok=TRUE, open_inputs_after=open, table=list(ids=tab$ids, columns=tab$columns), query_ms=tab$query_ms,
          ms=elapsed, cpu_ms=1000 * sum(used[c("user.self","sys.self")]), rss_mib=rss,

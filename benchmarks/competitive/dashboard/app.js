@@ -42,6 +42,7 @@
     "skarve-skv-128d1":"SKV · 128 px, delta, group 1", "skarve-skv-128d20":"SKV · 128 px, delta, group 20",
     "skarve-skv-128r20":"SKV · 128 px, delta, row group 20", "skarve-skv-64r20":"SKV · 64 px, delta, row group 20",
     "terrio-cli":"Terrio · native command",
+    "terrio-reducer":"Terrio · ZonalReducer",
     "skarve-preload":"Skarve direct · pandas loaded", "skarve-preload-skv":"Skarve SKV · pandas loaded",
     "gdal-feature-rows":"GDAL · feature · OGR rows", "gdal-raster-rows":"GDAL · raster · OGR rows",
     "skarve-xarray":"Skarve · xarray", "skarve-dask":"Skarve · Dask",

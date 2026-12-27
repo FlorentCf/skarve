@@ -35,6 +35,7 @@ def kept_open(config):
         return None
     expected = {str(Path(config[key]).resolve()) for key in ("raster","zones","geojson","labels","operator","rsi","weight")
                 if key in config and "://" not in config[key]}
+    expected.update(str(Path(p).resolve()) for p in config.get("grid_files",[]))
     if "operator" in config:
         operator = Path(config["operator"]).resolve()
         expected.add(str(operator.with_suffix(".json")))
@@ -333,6 +334,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if "grid_files" in config:
+        from grid_api import api
+        return api(config)
     if "metrics_profile" in config:
         from higher_api import api
         return api(config)

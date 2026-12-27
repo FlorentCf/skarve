@@ -55,6 +55,9 @@ def validate(metadata):
     if metadata.get("category") == "higher":
         from higher import verify
         verify(metadata)
+    elif metadata.get("category")=="grid":
+        from changing import verify
+        verify(metadata)
     else:
         must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
     stage = metadata["stage"]
@@ -179,9 +182,12 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
                 and finite_number(check["max_scaled"]) and check["max_scaled"] >= 0):
             problems.append(("invalid", f"Round {i} invalid numerical evidence"))
             continue
-        if meta["boundary"] == "warm-files" and r.get("open_inputs_after") != 0:
+        if meta["boundary"] in ("warm-files","bundle","arrivals") and r.get("open_inputs_after") != 0:
             problems.append(("invalid", f"Round {i} missing release proof or open inputs"))
             continue
+        if meta["boundary"]=="arrivals":
+            from changing import prefix_times
+            prefix_times(r)
         if issue := access_issue(meta, r):
             problems.append(("invalid", f"Round {i} {issue}"))
             continue
@@ -247,6 +253,11 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
             summary.update(first_ms=median(a[0] for a in seq),
                            next_ms=median(median(a[1:]) for a in seq),
                            query_p95_ms=median(percentile(a, .95) for a in seq))
+    if meta["boundary"]=="arrivals":
+        from changing import prefix_times
+        prefixes = [prefix_times(r) for r in valid.values()]
+        summary.update(first_total_ms=median(t[0] for t in prefixes),
+                       cumulative_ms=[median(values) for values in zip(*prefixes)])
     return summary, times if summary["eligible"] else {}
 
 
@@ -427,6 +438,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     extra = {}
     if meta.get("category")=="higher":
         from higher import DESIGN
+        extra = DESIGN
+    elif meta.get("category")=="grid":
+        from changing import DESIGN
         extra = DESIGN
     integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}

@@ -323,7 +323,8 @@ SECTIONS = {
                 ("temporal","replica","remaining","full","recipes","native","features")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","belgium")),
     "FILES":("Environmental data, source versions and large batches",
-             ("native-cli","features-cli","million","environment","stress","higher","dev","more-r","more-r-five")),
+             ("native-cli","features-cli","million","environment","stress","higher","bundle","arrivals",
+              "dev","more-r","more-r-five")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
                     ("rectangles","sparse","operators","planar","cog","saga-radius","saga-batches",
                      "geotrellis","sql")),
@@ -412,6 +413,11 @@ def report_rows(s):
                "The verification column is a separate measurement after the last call. "
                "Through 1st includes construction when applicable. Visit cycles the same 25 stores three "
                "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
+    if s["study"] in ("bundle","arrivals"):
+        yield ("All inputs start closed. Each repetition includes preparing any coverage operator. "
+               "The four source files contain count, perimeter, surface and volume. Each uses its own valid mask. "
+               "Bundle permits a single multi-source call. Arrivals requires an answer before opening the "
+               "next raster. See [the observed arrival curves](../data/export/arrivals.csv).")
     if "weight_preparation" in s:
         info = s["weight_preparation"]
         yield (f"Both weighted workloads use the same aligned weight file ({number(info['bytes']/2**20)} MiB). "

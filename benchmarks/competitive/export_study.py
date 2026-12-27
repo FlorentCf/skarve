@@ -31,6 +31,7 @@ RASTERS = {
     "rgb.tif":"Sparse RGB",
     "stress.tif":"Synthetic 20-band stress",
     "temperature.tif":"Air temperature · 20 days",
+    "building-grid":"Building indicators · Rwanda",
     "worldpop_bel_100m":"WorldPop · Belgium",
     "worldpop_bel_20band":"WorldPop · Belgium age and sex",
     "worldcover_10m_cog":"ESA WorldCover",
@@ -38,6 +39,8 @@ RASTERS = {
     "many-zones/raster.tif":"Synthetic hills · 100M pixels",
 }
 BOUNDARIES = {
+    "bundle":"Four sources at once",
+    "arrivals":"Four successive rasters",
     "warm-files":"Warm process, reopen files",
     "cold":"Cold process, API",
     "cli":"Cold process, native CSV",
@@ -151,6 +154,9 @@ def write_exports(data,out):
     for r in cases:
         r.update(speed_signal=faster(r),any_signal=advantage(r))
     (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
+    if any(s.get("study")=="arrivals" for s in data["series"]):
+        from changing import prefix_results
+        (out/"arrivals.csv").write_bytes(csv_bytes(pack(list(prefix_results(ROOT/"data/measured/arrivals")))))
     if any(s.get("study") == "sessions" for s in data["series"]):
         from session_review import curves
         folder = ROOT/"data/measured/sessions"

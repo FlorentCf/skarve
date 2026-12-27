@@ -112,6 +112,7 @@ The table gives additional components beyond the registered install. Install eac
 | `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
 | `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
 | `higher` | Extra metric answer keys and shared building weight file below |
+| `bundle`, `arrivals` | `operators`, four building layers and answer keys below. Every call starts without a coverage plan. [Observed file-by-file costs](data/export/arrivals.csv) include operator creation. |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
@@ -150,6 +151,10 @@ The input generators below never time a candidate. The scale command will create
 cmp data/definitions/higher.json "$work/higher/receipt.json"
 "$py" verify_inputs.py --work "$work" --higher
 "$py" reproduce.py higher --work "$work"
+"$py" grid_reference.py --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
+cmp data/definitions/grid.json "$work/changing/grid.json"
+"$py" reproduce.py bundle --work "$work"
+"$py" reproduce.py arrivals --work "$work"
 "$py" reproduce.py labels --work "$work"
 for name in small million; do
   "$py" million_oracle.py --work "$work/many" --name "$name" --out "$work/scale-ref"

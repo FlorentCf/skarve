@@ -298,7 +298,7 @@ def evaluate(reply, gate, boundary):
         return dict(ok=False, status="failed", error="No result or invalid time")
     check = gate.check(data)
     reply.update(status="ok" if check["valid"] else "invalid", check=check)
-    if boundary == "warm-files" and reply.get("open_inputs_after") != 0:
+    if boundary in ("warm-files","bundle","arrivals") and reply.get("open_inputs_after") != 0:
         reply.update(status="invalid", error="Unverified file release or retained input handle")
     reply["time_ms"] = reply["client_ms"] if boundary == "cold" else reply["ms"]
     return reply

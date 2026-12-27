@@ -132,6 +132,13 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         from higher import verify as verify_stats
         verify_stats(meta)
         return
+    if tag in ("bundle","arrivals"):
+        from changing import verify as verify_grid
+        verify_grid(meta)
+        original = read_json(DATA/"measured/operators/host.json")["operators"]
+        must(all(meta["operators"][k]==original[k] for k in ("geohalo","extractrs")),
+             "Grid trial changed installed operators")
+        return
     if tag=="native-cli":
         from native_commands import CASES_SUM, ROSTER
         must(meta["engines"]==ROSTER and meta["cases"]==CASES_SUM and meta["cpus"]==[1,4]
