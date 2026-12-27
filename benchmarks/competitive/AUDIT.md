@@ -239,3 +239,31 @@ On the [locked weather grid](holdout.json) the effect is visible in the first de
 The [reference code](weather_models.py) intersects the polygons and cells in the coordinates appropriate to each model. For [xagg's projection](https://github.com/ks905383/xagg/blob/e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20/xagg/core.py#L476-L501) these northern zones use EASE-Grid North. For [xESMF](https://pypi.org/project/xesmf/0.9.2/) we supplied explicit bounds and tested the great-circle model by intersecting in a local gnomonic chart and evaluating the resulting rings on the sphere. Summed cell intersections recovered each zone's area within 10⁻¹² relative error under each of the four geometric models. Whole-cell correction approximates partial areas and has no such identity.
 
 The Skarve spherical result needs an explicit recipe. On this uniform angular grid, whole-cell areas are proportional to the cosine of latitude at each cell center. Compute the spherical mass of temperature times this coefficient and divide by the spherical mass of the coefficient alone. The shared denominator works here because all days have complete observations. Recompute valid support when masks change. This test exercises nonnegative temperatures in kelvin. It supplies **no speed ranking** across these definitions. [Procedure](weather_probe.py) · [All 2,400 outputs and 1,500 reference values](data/definitions/weather.json) · [Checks](test_weather_models.py)
+
+## Why a remote default can appear to beat the tuned settings
+
+The [new table trials](live_call.py) use `zonal_stats`. The [Belgian worker](../sota/workers/skarve_worker.py) calls `infuse` and `carve` for one zone. Both use a ceiling of 4,096 requests and 128 MiB downloaded. They inherit different settings for everything else. In particular, "tuned" reduces the table's outstanding request limit and increases the single-zone limit.
+
+| HTTP option | Single-zone baseline | Table baseline | Tuned TIFF in both |
+|---|---:|---:|---:|
+| Maximum concurrent requests | 1 | 16 | 8 |
+| Maximum range | 4 MiB | 8 MiB | 8 MiB |
+| Download cache | 4 MiB | 16 MiB | 16 MiB |
+| Metadata prefetch | 0 | 64 KiB | 32 KiB |
+| Fused open | Off | On | On |
+
+See [source defaults](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/src/source.rs#L1302-L1323), [table overrides](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/src/zonal/opening.rs#L94-L140) and the [published API distinction](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/docs/sources-and-caching.md#L178-L205). A bare table URL also permits much larger request and byte budgets. Its counters matched the capped table baseline on these five inputs. All fixtures supplied a strong ETag. Default policies for requiring one differ.
+
+**Hold the options constant.** [The local probe](open_policy.py) uses one polygon and requests every band sum from an immutable, full-resolution TIFF. The fresh handle and table use the same explicit table policy, including concurrent request limit, cache and opening. On each row, both methods requested exactly the same union of byte positions, with one HEAD and no duplicated payload. GET counts still differed.
+
+| Workload | Single-zone GETs | Table GETs | Disjoint intervals | Response bytes per method |
+|---|---:|---:|---:|---:|
+| Djibouti 3 km | 2 | 2 | 2 | 2,830,294 |
+| Djibouti 30 km | 3 | 3 | 2 | 8,908,047 |
+| Landsat, original | 10 | 5 | 2 | 8,773,476 |
+| Landsat, 32 × 32 blocks | 145 | 217 | 145 | 3,753,099 |
+| Synthetic 20 bands | 124 | 521 | 121 | 60,959,111 |
+
+The table can be better on the original Landsat tile layout and worse on the same samples in small blocks. On the synthetic stack the request difference persisted even with a 256 KiB coalescing gap. A large gap is costly in a different way on fragmented Landsat. The **table** went from 217 GETs to 170 with a 32 KiB allowance, then 13 with 256 KiB. Payload grew from 3,753,099 to 5,042,068 then 12,095,797 bytes. The entire object is 11,032,769 bytes. At 256 KiB, 3,632,758 distinct positions were sent twice and 148,392 three times. The **single-zone** path with that allowance used 21 GETs, 8,166,255 bytes and no repeated positions.
+
+Each of the 13 combinations of API and settings returned the same sums on each input. Two independent executions reproduced the same counters and sorted request lists. A separate [sweep over the range endpoints](test_open_policy.py) verifies total wire and unique body bytes. The estimates exclude headers. They cannot establish latency or explain all of the difference between public machines. [Results](data/definitions/open_policy.json) · [Sorted GET ranges](data/definitions/open_ranges.json.gz), keyed by digest, with inclusive start, exclusive end and the presence of If-Match.

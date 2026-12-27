@@ -48,6 +48,8 @@ A usable native distribution combines the readers, [version and cache rules](htt
 
 The [other operations](data/definitions/shard_operations_release.json) show why a smaller request count alone is insufficient. A sequence of three edge windows on a two-band store with a 64 KiB HTTP cache, 32 KiB maximum range and 1 KiB coalescing gap used 61 GETs and 199,266 bytes against [154 GETs and 194,547 bytes initially](data/definitions/shard_operations_initial.json). A repeat still needed 39 GETs. In contrast, the complete sequence with the ordinary cache repeated without transferring a body. The separate masks and native values agreed byte for byte. Cache state, source organization, request latency and bandwidth all matter.
 
+The [controlled HTTP trace](AUDIT.md#why-a-remote-default-can-appear-to-beat-the-tuned-settings) isolates another choice. For one polygon on the 20-band stress raster, the two APIs requested exactly the same bytes with the same explicit settings. The single-zone reader issued 124 GETs, the table planner 521. Original Landsat reversed the ordering, 10 against 5. A useful design must account for both scheduling and repeated payload when it combines ranges.
+
 ## What to defend in review
 
 1. Preserve independent answer checks across direct, prepared, chunked and multi-threaded paths. A fast estimate should carry an explicit different definition.

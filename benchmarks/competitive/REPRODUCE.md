@@ -306,6 +306,11 @@ SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
 diff -u data/definitions/shard_access_release.json "$work/shard_access.json"
 PYTHONPATH="$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
   taskset -c 0 "$py" shard_operations.py --out "$work/shard_operations.json"
+SKARVE_THREADS=1 RAYON_NUM_THREADS=1 taskset -c 0 "$py" open_policy.py \
+  --work "$work/frozen" --reference "$work/ref" --library "$work/engine/target/release/libraster_engine.so" \
+  --bindings "$work/engine/bindings/python" --output "$work/open_policy.json" \
+  --ranges "$work/open_ranges.json.gz"
+diff <(gzip -dc data/definitions/open_ranges.json.gz) <(gzip -dc "$work/open_ranges.json.gz")
 ```
 
 For the [multi-operation diagnostic](data/definitions/shard_operations_release.json), compare the exact window hashes, weighted answers and network counters. A new compilation may change the library hash. The seeded fixture has partial edge shards and separate value and weight bands. The complete and edge-only selections each open a fresh source, with one repeat on that handle. The recorded CPU numbers were 0 for the request cap and 4 for the multi-operation checks. A different available CPU is sufficient for these untimed checks.
