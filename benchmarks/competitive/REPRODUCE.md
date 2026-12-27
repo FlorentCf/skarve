@@ -193,6 +193,8 @@ For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). 
 
 ## 4. Check the public replications
 
+The [Belgian direct comparisons](data/export/belgium.csv) pair each workload, CPU budget and clock with two selection policies. The baseline uses the standard HTTP settings. The second picks the lowest observed eligible direct Skarve time, including tuning. A row without an eligible external rival has empty comparisons. For a strict reading check the lowest individual pointwise lower endpoint across eligible rivals, bearing in mind that these intervals are descriptive. All 50 workload and CPU combinations appear under both policies and clocks.
+
 The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes a benchmark ref and a separate `engine_sha`. The historical workflow does not support all these modes. Use the driver revisions in the linked receipts to inspect exactly what ran. Running this workflow on another account or repository can incur charges. It is not required for offline review.
 
 | Intensity | Filter or input | Retained evidence |

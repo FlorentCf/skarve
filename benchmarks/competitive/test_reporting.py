@@ -80,6 +80,26 @@ class Reporting(unittest.TestCase):
             self.assertIn(r["series"],self.files["tables/FORMATS.md"])
             self.assertEqual(len(r["scenarios"]),4)
 
+    def test_baseline_and_retrospective_selection_on_each_belgian_clock(self):
+        from belgium import direct_checks
+        rows=list(direct_checks(self.data["series"]))
+        self.assertEqual(len(rows),200)
+        for clock in ("belgium-compute","belgium-process"):
+            for policy in ("baseline","lowest-observed"):
+                group=[r for r in rows if r["boundary"]==clock and r["policy"]==policy]
+                self.assertEqual(len(group),50)
+                self.assertEqual(sum(r["cpus"]==4 for r in group),6)
+                missing,=[r for r in group if not r["rivals"]]
+                self.assertEqual(missing["case"],"catH_adv_median_quantile")
+                self.assertIsNone(missing["lower_median"])
+                self.assertIsNone(missing["all_beyond_margin"])
+                baseline=45 if clock=="belgium-compute" else 46
+                expected=baseline if policy=="baseline" else 49
+                for column in ("lower_median","all_beyond_margin"):
+                    self.assertEqual(sum(r[column] is True for r in group),expected)
+                if policy=="baseline":
+                    self.assertFalse(any(r["target"].endswith("-tuned") for r in group))
+
     def test_sensitivity_uses_exactly_one_stage(self):
         samples=diagnostics(self.data)
         self.assertEqual(len(samples["pairs"]),sum(p["n"]>0 for p in self.data["decisions"]))

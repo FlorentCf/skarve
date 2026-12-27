@@ -158,6 +158,10 @@ def write_exports(data,out):
     for k in (*VIEWS,"decisions"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
+    from belgium import direct_checks
+    controls=list(direct_checks(data["series"]))
+    if controls:
+        (out/"belgium.csv").write_bytes(csv_bytes(pack(controls)))
     formats = list(format_choices(data))
     if formats:
         (out/"formats.csv").write_bytes(csv_bytes(pack(formats)))

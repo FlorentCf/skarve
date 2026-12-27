@@ -173,3 +173,34 @@ def load(path, source, commit):
         must(len(names)==44 or "catAB_dem_single_large_cold_os" not in names,"Missing non-optional workload")
         reports.extend(group)
     return reports
+
+def direct_checks(reports):
+    """Distinguish a fixed baseline from choosing the lowest observed unprepared latency."""
+    from inference import HIGH
+    for series in reports:
+        if series["study"]!="belgium":
+            continue
+        grouped=defaultdict(list)
+        for c in series["cells"]:
+            grouped[c["case"],c["cpus"],c["boundary"]].append(c)
+        lookup={(p["case"],p["cpus"],p["target"],p["rival"]):p for p in series["pairs"]}
+        for (case,cpu,clock), cells in grouped.items():
+            direct=[c for c in cells if c["engine"].startswith("skarve-native") and c["eligible"]]
+            peers=[c for c in cells if not c["engine"].startswith("skarve") and c["eligible"]]
+            best=min(peers,key=lambda c:c["ms"],default=None)
+            excluded=[c["engine"] for c in cells if not c["engine"].startswith("skarve") and not c["eligible"]]
+            baseline=[c for c in direct if not c["engine"].endswith("-tuned")]
+            must(len(baseline)<=1,"Ambiguous direct baseline")
+            for policy,options in (("baseline",baseline),("lowest-observed",direct)):
+                choice=min(options,key=lambda c:c["ms"],default=None)
+                name=choice["engine"] if choice else None
+                pairs=[lookup[case,cpu,name,c["engine"]] for c in peers] if choice else []
+                must(all(p["n"]==13 and p.get("pointwise") and p["boundary"]==clock for p in pairs),
+                     "Missing same-clock observation")
+                lower=min((p["pointwise"][0] for p in pairs),default=None)
+                yield dict(series=series["name"],case=case,cpus=cpu,boundary=clock,policy=policy,
+                           target=name,target_ms=choice["ms"] if choice else None,
+                           rivals=[c["engine"] for c in peers],excluded=excluded,
+                           rival=best["engine"] if best else None,rival_ms=best["ms"] if best else None,
+                           lower_median=choice["ms"]<best["ms"] if pairs else None,
+                           smallest_pointwise_lower=lower,all_beyond_margin=lower>HIGH if pairs else None)
