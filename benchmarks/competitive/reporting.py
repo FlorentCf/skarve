@@ -95,9 +95,10 @@ def registered(data):
     yield ("[Report](../COMPETITIVE_RESULTS.md) · [Decision rule](../BENCHMARK_METHODOLOGY.md) · "
            "[Every pair and both intervals](../data/export/pairs.csv) · "
            "[Selected stages](../data/export/decisions.csv)")
+    machine=word(first["machine"]) if "worker_receipt" in first else "local Xeon"
     yield ("All latencies are median milliseconds for one complete call from file paths to a numeric table. "
            "Each process imports its packages in advance and reopens its inputs. One or four logical CPUs "
-           "on the same local Xeon are available to each method. The OS page cache can be warm. "
+           f"on the same {machine} are available to each method. The OS page cache can be warm. "
            "The indexed clock starts with a built SKV. Its construction is charged below.")
     counts = []
     for target,inside in ((DIRECT,False),(INDEX,False),(INDEX,True)):
@@ -216,8 +217,9 @@ def registered(data):
                      span(both),span(both,"_with_builds")])
     yield table(["ID","CPUs","vs direct","vs external","vs either, estimate",
                  "vs either, fixed build","vs either, varying build"],rows)
+    measured="Original RC sessions" if data.get("recheck") else "Measured sessions including fresh builds"
     yield ("[All endpoints and possible fastest readers](../data/export/payback.csv) · "
-           "[Measured sessions including fresh builds](SESSIONS.md). These calculations use "
+           f"[{measured}](SESSIONS.md). These calculations use "
            "differences of marginal medians. The pointwise paired saving in the dashboard "
            "instead takes the median difference within rounds.")
     yield "## Precision sensitivity"
@@ -233,12 +235,13 @@ def registered(data):
                          f"{max(x['max_scaled'] for x in xs):.4g}",sum(x["tighter"]>0 for x in xs),
                          sum(x["answer_count"]>1 for x in xs)])
     yield table(["Engine","Eligible","Max abs","Max scaled","Over tighter bound","Digest changed"],rows)
-    if "imports-warm" in reports:
+    if "imports-warm" in reports or data.get("recheck"):
         yield from stability(data)
     yield "## Throughput and resource counters"
+    access="original RC startup checks" if data.get("recheck") else "startup and memory checks"
     yield ("Zones/s counts whole reported zones and divides by median elapsed seconds. CPU is median "
            "process CPU time in ms. Peak is the highest process high-water mark in MiB across timed rounds. "
-           "**Skarve includes an unnecessary pandas import here.** See the [startup and memory checks]"
+           f"**Skarve includes an unnecessary pandas import here.** See the [{access}]"
            "(ACCESS.md) for identical records without that dependency and the [audit log](../DECISIONS.md). "
            "Logical reads can include repeated cached reads. Physical read counters may be zero on a warm cache.")
     rows = []
@@ -265,9 +268,10 @@ def stability(data):
            f"The smallest order subset had only {minimum} rounds. This check can reveal a reversal. "
            "The subsets overlap, give no new significance decision and cannot establish independence. "
            "[All complete pairs](../data/export/sensitivity.csv) include inconclusive cases.")
-    yield ("The [answer digests](../data/export/answers.csv) cover the direct and SKV paths in the primary, "
-           "fresh confirmation and warm import-control runs at both available budgets, including the workers "
-           "that preload pandas. Only successful timed calls enter this diagnostic. A digest covers the "
+    extra=" and the warm import controls, including workers that preload pandas" if any(
+        s["study"]=="imports-warm" for s in data["series"]) else ""
+    yield ("The [answer digests](../data/export/answers.csv) cover the direct and SKV paths in the primary "
+           f"and any fresh confirmation blocks{extra}. Only successful timed calls enter this diagnostic. A digest covers the "
            "serialized numeric columns and IDs in output order. Stability alone cannot establish accuracy.")
     yield table(["ID","Answers","Distinct digests"],
                 [[c["case"],c["answers"],c["unique"]] for c in observed["answers"]])

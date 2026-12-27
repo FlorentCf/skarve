@@ -102,11 +102,26 @@ def check_links(root, files):
 def check_exports(data, root, files):
     expected = render(data)
     expected.update({"dashboard.html": html(data), "COMPETITIVE_LANDSCAPE.md": catalog.render()})
+    extra=0
+    if Path("data/recheck/freeze.json") in files:
+        import recheck
+        updated=recheck.gather(compare_git=True)
+        expected.update(recheck.render(updated))
+        directory=Path("data/recheck/export")
+        extra=verify_exports(updated,root,files,directory)
+        audit_decisions.verify(audit_decisions.recalculate(updated["candidate"]),root/directory/"decisions.csv")
     for name, body in expected.items():
         must(Path(name) in files and (root / name).read_bytes() == body.encode(), f"Stale {name}")
     table_set = {p.as_posix() for p in files if p.parts[0] == "tables"}
     must(table_set == {p for p in expected if p.startswith("tables/")}, "Unexpected table")
     exports = Path("data/export")
+    count=verify_exports(data,root,files,exports)
+    audit_decisions.verify(audit_decisions.recalculate(), root / exports / "decisions.csv")
+    audit_decisions.verify(audit_decisions.recalculate(audit_decisions.EARLY), root / exports / "preliminary.csv")
+    return len(expected) + count + extra
+
+
+def verify_exports(data,root,files,exports):
     with TemporaryDirectory() as scratch:
         work = Path(scratch)
         write_exports(data, work)
@@ -118,9 +133,7 @@ def check_exports(data, root, files):
             if name.endswith(".gz"):
                 old, new = gzip.decompress(old), gzip.decompress(new)
             must(old == new, f"Stale export {name}")
-    audit_decisions.verify(audit_decisions.recalculate(), root / exports / "decisions.csv")
-    audit_decisions.verify(audit_decisions.recalculate(audit_decisions.EARLY), root / exports / "preliminary.csv")
-    return len(expected) + len(names)
+    return len(names)
 
 
 def verify(record=False):

@@ -97,15 +97,21 @@
     c.rtt_ms==null ? null : c.rtt_ms+" ms delay"].filter(Boolean).join(" · ");
   const scope = (a,c) => a.title+" · "+clock(c)+" · "+c.cpus+" CPU"+(c.cpus===1?"":"s");
   q("candidate").append("Engine ",el("code",data.candidate.slice(0,7)));
-  q("edition").textContent="Independent comparison · "+(data.release?"v0.5.0 release candidate":"preliminary build");
+  q("edition").textContent="Independent comparison · "+(data.recheck?"v0.5.0 replacement candidate":
+    data.release?"initial v0.5.0 candidate":"preliminary build");
   setLink(q("candidate"),base+"commit/"+data.candidate);
   setLink(q("method"),root+"BENCHMARK_METHODOLOGY.md");
-  setLink(q("sources"),directory+"data/rc");
+  setLink(q("sources"),directory+(data.recheck?"data/recheck":"data/rc"));
   setLink(q("inventory"),root+"COMPETITIVE_LANDSCAPE.md");
   q("accuracy").hidden=!data.release;
   setLink(q("edge-test"),root+"AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve");
   setLink(q("rank-test"),root+"AUDIT.md#a-balanced-diamond-changes-the-median-and-majority");
-  if (data.pending.length) {
+  if (data.recheck && !data.pending.length) {
+    q("notice").hidden=false;
+    q("notice").replaceChildren("This view covers only the replacement runs. ",
+      setLink(el("a","Read the correctness checks and verdict"),root+"RECHECK.md"),
+      " · ",setLink(el("a","See the original study"),root+"COMPETITIVE_RESULTS.md"));
+  } else if (data.pending.length) {
     q("notice").hidden=false;
     q("notice").textContent="Development view · "+data.pending.length+
       (data.pending.length===1?" study step remains.":" study steps remain.");

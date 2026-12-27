@@ -136,6 +136,7 @@ def display_data(data):
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
                 scaling=pack(by_size),
                 methods=lookup(),host_answers=pack(host_checks(data)),release=data["candidate"]==CANDIDATE,
+                recheck=data.get("recheck",False),
                 strongest=pack(strongest(data["decisions"])),
                 payback=pack(payback(data)),
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
@@ -173,9 +174,10 @@ def write_exports(data,out):
     for k in (*VIEWS,"decisions","strongest"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
-    if data["candidate"]==CANDIDATE and any(s["study"]=="million" for s in data["series"]):
+    if (data["candidate"]==CANDIDATE and any(s["study"]=="million" for s in data["series"])) or (
+            data.get("recheck") and any(s["study"]=="native-cli" for s in data["series"])):
         from cli_io import export_rows as io_rows
-        (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows()))))
+        (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows(candidate=data["candidate"])))))
     cache = [s for s in data["series"] if s["study"]=="page-cache"]
     if cache:
         from page_cache import changes
@@ -243,10 +245,16 @@ def write_exports(data,out):
     if prefixes:
         (out/"sessions.csv").write_bytes(csv_bytes(pack(prefixes)))
     if data["decisions"]:
-        from revisions import baseline, compare
-        earlier = baseline()
-        (out/"preliminary.csv").write_bytes(csv_bytes(pack(earlier)))
-        (out/"revisions.csv").write_bytes(csv_bytes(pack(list(compare(earlier,data["decisions"])))))
+        if data.get("recheck"):
+            from recheck import contrast
+            revisions=contrast(data)
+            (out/"versions.csv").write_bytes(csv_bytes(pack(data["diagnostics"]["versions"])))
+        else:
+            from revisions import baseline, compare
+            earlier = baseline()
+            (out/"preliminary.csv").write_bytes(csv_bytes(pack(earlier)))
+            revisions=list(compare(earlier,data["decisions"]))
+        (out/"revisions.csv").write_bytes(csv_bytes(pack(revisions)))
         checks=diagnostics(data)
         (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))
         if tables["host_answers"]["rows"]:
