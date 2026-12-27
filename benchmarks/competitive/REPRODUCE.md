@@ -171,6 +171,7 @@ The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes
 | `review-pairs` | `source_run=51988753607` | [Final two-page review](data/actions/51997843431.json) and [earlier reading](data/actions/51996728786.json) |
 | `replicate` | Empty, then `remaining` | [Population](data/actions/51993118822.json) and [other four workloads](data/actions/52008148022.json), two additional machines each |
 | `replicate` | `recipes` | [Sum operators](data/actions/52012449064.json) plus [two-page artifact replay](data/actions/52014716099.json) |
+| `replicate` | `features` | [GeoJSON command output](data/actions/52029033465.json), checked for geometry, IDs and values |
 | `replicate` | `native` | [Native commands](data/actions/52014720814.json) |
 | `replicate` | `population` | [Brussels one- and twenty-band sums](data/actions/52024124830.json) |
 | `replicate` | `layouts` | [Fixed-file SKV settings](data/actions/52026462211.json) on the twenty-band Brussels inputs |

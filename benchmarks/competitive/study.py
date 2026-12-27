@@ -236,6 +236,7 @@ def remote_series(partial):
         ("remaining", "Additional hardware", 52008148022, replications.REMAINING),
         ("recipes", "Additional sum algorithms", 52012449064, replications.RECIPES),
         ("native", "Native command replicas", 52014720814, replications.NATIVE),
+        ("features", "Native GeoJSON replications", 52029033465, replications.NATIVE),
         ("population", "Brussels population replications", 52024124830, replications.POPULATION),
         ("layouts", "Matched Belgian SKV layouts", 52026462211, None),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
@@ -257,6 +258,8 @@ def remote_series(partial):
         elif tag=="layouts":
             from layout_review import load as read_layouts
             reports = read_layouts(path(run),CANDIDATE)
+        elif tag=="features":
+            reports = replications.load(path(run),CANDIDATE,cases,geojson=True)
         elif cases:
             reports = replications.load(path(run),CANDIDATE,cases)
         else:

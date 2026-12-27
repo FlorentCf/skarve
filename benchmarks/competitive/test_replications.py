@@ -10,6 +10,16 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_feature_replicas(self):
+        path = FILE.with_name("52029033465.json")
+        for result in load(path,SHA,NATIVE,geojson=True):
+            self.assertEqual(len(result["cells"]),126)
+            self.assertTrue(all(c["eligible"] and c["output_bytes"]>0 and c["boundary"]=="cli-geojson"
+                                for c in result["cells"]))
+            self.assertEqual(len(result["pairs"]),210)
+            self.assertEqual(len(result["costs"]),28)
+        self.assertRaises(ValueError,load,path,SHA,NATIVE)
+
     def test_full_replication_definition_and_drivers(self):
         from agreement import REG
         from replications import FULL, FULL_ENGINES, cell, verify_full, sha
