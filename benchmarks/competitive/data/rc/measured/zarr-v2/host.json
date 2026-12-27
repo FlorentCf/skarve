@@ -1,0 +1,72 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "24eb862bcf6af04e0e23039f7ed27e69b8eeb65ff05d4d4e112dbc6bf00d24b6",
+    "worker.py": "76d5760295572427c05e1237b93e8f21623a3437bc6bea27dfaa4597d551e974",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "zarr_store.py": "889f7a3f136d56387dd8fe0152038204b67fc1003d3ff0fe0e75b1d9fba47f68",
+    "env/wheels/zarr-http.lock": "efdade6866ee924bf5712fb285ff76d15c2094a0ffa3841d69cf75bd01883b94"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-27T07:13:47.327404+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive"
+  ],
+  "engines": [
+    "skarve",
+    "terrio",
+    "gdal-feature",
+    "gdal-raster",
+    "exact-feature",
+    "exact-raster",
+    "skarve-xarray",
+    "skarve-dask",
+    "xarray-feature",
+    "xarray-raster",
+    "dask-feature",
+    "dask-raster"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "layout": "v2",
+  "store": {
+    "sha256": "e182d7fa9a843fcc5d4abd443012a319cf58deb5212e5fc8f065d322b20c2616",
+    "bytes": 8862477,
+    "files": 211
+  }
+}
