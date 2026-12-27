@@ -14,6 +14,7 @@ on:
           - study
           - review
           - review-pairs
+          - review-study
           - discrete-sql
           - discrete-julia
       source_run:
@@ -33,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-sota-${{ github.ref }}${{ inputs.intensity == 'study' && github.run_id || (inputs.intensity == 'replicate' || startsWith(inputs.intensity, 'discrete-') || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
+  group: bench-sota-${{ github.ref }}${{ (inputs.intensity == 'study' || inputs.intensity == 'review-study') && github.run_id || (inputs.intensity == 'replicate' || startsWith(inputs.intensity, 'discrete-') || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -66,6 +67,58 @@ jobs:
           path: scratch/locked/
           if-no-files-found: warn
           retention-days: 30
+
+  study-review:
+    if: inputs.intensity == 'review-study' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.filter == '6' && '[0,1,2,3,4,5]' || inputs.filter == '5' && '[0,1,2,3,4]' || inputs.filter == '4' && '[0,1,2,3]' || inputs.filter == '3' && '[0,1,2]' || inputs.filter == '2' && '[0,1]' || '[0]') }}
+    env:
+      ENGINE_SHA: ${{ inputs.engine_sha }}
+      SOURCE_RUN: ${{ inputs.source_run }}
+      PART: ${{ matrix.part }}
+      TOTAL: ${{ inputs.filter }}
+    steps:
+      - name: Require an immutable object and a bounded review
+        run: |
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_RUN" =~ ^[0-9]+$ && "$TOTAL" =~ ^[1-6]$ ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check the published artifact digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: locked-study
+          path: ${{ runner.temp }}/measurements
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          digest-mismatch: error
+      - name: Check programs, data fields and complete record digests
+        run: python3 -S benchmarks/competitive/public_review.py "$RUNNER_TEMP/measurements" "$SOURCE_RUN" "$ENGINE_SHA" "$PART" "$TOTAL"
+      - name: Publish reviewed JSON pages 1 through 9
+        run: cat "$RUNNER_TEMP/measurements/review-0.txt"
+      - name: Publish reviewed JSON pages 10 through 18
+        run: cat "$RUNNER_TEMP/measurements/review-1.txt"
+      - name: Publish reviewed JSON pages 19 through 27
+        run: cat "$RUNNER_TEMP/measurements/review-2.txt"
+      - name: Publish reviewed JSON pages 28 through 36
+        run: cat "$RUNNER_TEMP/measurements/review-3.txt"
+      - name: Publish reviewed JSON pages 37 through 45
+        run: cat "$RUNNER_TEMP/measurements/review-4.txt"
+      - name: Publish reviewed JSON pages 46 through 54
+        run: cat "$RUNNER_TEMP/measurements/review-5.txt"
+      - name: Publish reviewed JSON pages 55 through 63
+        run: cat "$RUNNER_TEMP/measurements/review-6.txt"
+      - name: Publish reviewed JSON pages 64 through 72
+        run: cat "$RUNNER_TEMP/measurements/review-7.txt"
+      - name: Publish reviewed JSON pages 73 through 81
+        run: cat "$RUNNER_TEMP/measurements/review-8.txt"
 
   discrete-julia:
     if: inputs.intensity == 'discrete-julia' && github.event.repository.private == false
