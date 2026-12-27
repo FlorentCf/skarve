@@ -8,6 +8,7 @@ import unittest
 
 from edge_probe import exact, ENGINES, OFFSETS, OPS, summarize, ZONES
 from edge_values import normalize
+import contact_probe as contact
 from envelope_probe import collection
 
 RECORDS = Path(__file__).parent/"data"/"definitions"
@@ -97,6 +98,43 @@ class EdgeTest(unittest.TestCase):
                     value = 7+8192*i*sweep["delta"] if touched else 7
                     self.assertEqual(batch["direct"][name][0::4],[value,expected])
                     self.assertEqual(batch["direct-carve"][name],[value,1+int(touched),expected])
+
+    def test_support_at_an_exact_rank_boundary(self):
+        half = [4099.5, 1, 4099.5, 7, 8192, 7]
+        self.assertEqual(contact.reference(contact.VALUES["rank"], 0, 2.0**-31, 1), half)
+        for i in [1, 4, 7, 8, 22, 23, 256]:
+            expected = contact.reference(contact.VALUES["rank"], i, 2.0**-31, 1)
+            self.assertEqual(expected[-1], 8192)
+            self.assertGreater(expected[1], 1)
+            self.assertEqual(contact.reference(contact.VALUES["masked"], i, 2.0**-31, 1)[2:], [8192]*4)
+
+    def test_contact_receipts_and_separate_requests(self):
+        result = load("contact.json")
+        self.assertEqual(result["library"], load("edges.json")["library"])
+        self.assertEqual(result["fields"], list(contact.FIELDS))
+        self.assertEqual(result["values"], {k:list(v) for k,v in contact.VALUES.items()})
+        for name,cfg in contact.GRIDS.items():
+            fixture = result["fixtures"][name]
+            self.assertEqual(fixture["grid"], list(cfg))
+            _,_,_,size,step,last = cfg
+            ref = {k:[contact.reference(v,i,step,size) for i in range(last+1)]
+                   for k,v in contact.VALUES.items()}
+            self.assertEqual(fixture["reference_sha256"], contact.digest(ref))
+            observed = fixture["rows"]
+            for role, col in [("extreme",4), ("masked",2), ("rank",5)]:
+                self.assertEqual(len(observed[role]), last+1)
+                self.assertEqual([r[col] for r in ref[role][1:]], [8192]*last)
+                first = None if role=="masked" else 7
+                shifts = {"zero":[[0,first],[1,8192]],
+                          "shift":[[0,first],[5,8192],[8,first],[23,8192]],
+                          "equator":[[0,first],[23,8192]], "north":[[0,first],[257,8192]]}
+                self.assertEqual(contact.transitions(observed[role],contact.FIELDS[col]), shifts[name])
+            ordered = [row for role in contact.VALUES for row in observed[role]]
+            for fmt in ("tif","skv"):
+                for n,subset in [(6,ordered),(5,[r[:5] for r in ordered]),(1,[r[-1:] for r in ordered])]:
+                    check = fixture["checks"][f"{fmt}-{n}"]
+                    self.assertTrue(check["same_as_direct_bundle"])
+                    self.assertEqual(check["sha256"], contact.digest(subset))
 
     def test_envelope_controls(self):
         data = load("envelope.json")

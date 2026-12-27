@@ -105,6 +105,29 @@ The [documented edge convention](https://github.com/FlorentCf/skarve/blob/63efb7
 
 This is a numerical limitation at very small overlaps. It matters most for extrema, binary presence and valid counts, and can affect a mean when no other pixel has support. Its frequency in real data is unknown. A near-zero change to the fractional sum cannot certify the extrema. Keep the affected exactness claim qualified and retest after any change. No engine was modified in this study.
 
+### The same effect can erase all support and lower a median
+
+The [next experiment](contact_probe.py) changes one edge of a two-cell-wide rectangle, half a cell high. Its first two weights are exactly ½. Extend the east edge by d metres into a third pixel, with cell width w metres. The new weight is d / (2w). Test three separate rows of the same single-band Int16 grid.
+
+| Row | First two values | Third | Statistic | At d = 0 | At every represented d > 0 |
+|---|---|---:|---|---:|---:|
+| Extreme | 7, 7 | 8,192 | Maximum | 7 | 8,192 |
+| Masked | NoData, NoData | 8,192 | Mean | Null | 8,192 |
+| Rank | 7, 8,192 | 8,192 | Lower weighted median | 7 | 8,192 |
+
+On the rank row, the first value has exactly half of all mass at contact. **Any** positive new contribution from the third cell makes that share less than half. The [recorded inputs and outputs](data/definitions/contact.json) use exact rational masses as a reference. Within each grid, array indices 0 through the final index give successive eastward steps. The raster, GeoPackage coordinates and IDs round-trip unchanged. The table shows every range of steps where all three statistics reached 8,192. Elsewhere they returned the value at contact.
+
+| CRS and lower-left origin in metres | Pixel width | Step in metres | Steps tested | Steps reporting the third pixel |
+|---|---:|---:|---|---|
+| EPSG:3857 at (0, 0) | 1 | 2⁻³¹ | 0–40 | 1–40 |
+| EPSG:3857 at (4,000,000, 4,000,000) | 1 | 2⁻³¹ | 0–40 | 5–7, 23–40 |
+| EPSG:32631 at (500,000, 0) | 10 | 2⁻³⁴ | 0–300 | 23–300 |
+| EPSG:32631 at (500,000, 5,600,000) | 10 | 2⁻³⁴ | 0–300 | 257–300 |
+
+The change from step 7 to 8 in the second row drops the median from 8,192 to 7. The masked row changes from a valid mean to null. The 10 m control holds the easting constant. Changing only the northing changes the first accepted step from 23 to 257. Even 256 steps amount to just 1.49 × 10⁻⁸ metres, or about 15 nanometres. This is a stress test of the stated edge convention. It gives no estimate of the prevalence of such contacts.
+
+Both executions reproduced all 2,052 rectangles per request mode, on direct TIFF and SKV. Separate requests for the median and the other five summaries agreed with their corresponding columns in the combined request. The examples expose a coverage decision before rank selection. They do not establish that the selector chooses the wrong rank **given** the retained weights.
+
 ## Distinguishing arithmetic, support and missing results
 
 In the [arithmetic control](edge_probe.py) each fixture contains 45 polygons on one Float64 band. The [expected answers](data/definitions/edges.json) start from the exact integer values and represented coordinates. Rational intersection widths and heights, area products, inclusion of holes and accumulated sums are rounded to binary64 only for the final answers. Each of the 225 fields per origin is checked against the ordinary five-field gate. These are selected difficult inputs. A failure count here cannot estimate a user's failure rate.

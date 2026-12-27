@@ -184,6 +184,8 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
     --output "$work/edge_values.json"
 "$py" edge_sweep.py --library "$work/engine/target/release/libraster_engine.so" \
     --bindings "$work/engine/bindings/python" --output "$work/edge_sweep.json"
+"$py" contact_probe.py --library "$work/engine/target/release/libraster_engine.so" \
+    --bindings "$work/engine/bindings/python" --output "$work/contact.json"
 LD_LIBRARY_PATH="$work/gdal/lib" PROJ_DATA="$work/gdal/share/proj" GDAL_DATA="$work/gdal/share/gdal" \
     "$work/gdal/bin/python" envelope_probe.py --output "$work/envelope.json"
 "$py" slivers.py --work "$work/frozen" --reference "$work/ref" --output "$work/slivers.json"
