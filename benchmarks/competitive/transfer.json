@@ -1,0 +1,102 @@
+{
+  "crs": "EPSG:4326",
+  "sites": {
+    "cri": [
+      "San Jos\u00e9",
+      -84.09,
+      9.93,
+      32616
+    ],
+    "lka": [
+      "Kandy",
+      80.63,
+      7.29,
+      32644
+    ],
+    "mwi": [
+      "Lilongwe",
+      33.78,
+      -13.98,
+      32736
+    ]
+  },
+  "sources": {
+    "cri_ppp_2020_UNadj.tif": "https://data.worldpop.org/GIS/Population/Global_2000_2020/2020/CRI/cri_ppp_2020_UNadj.tif",
+    "lka_ppp_2020_UNadj.tif": "https://data.worldpop.org/GIS/Population/Global_2000_2020/2020/LKA/lka_ppp_2020_UNadj.tif",
+    "mwi_ppp_2020_UNadj.tif": "https://data.worldpop.org/GIS/Population/Global_2000_2020/2020/MWI/mwi_ppp_2020_UNadj.tif"
+  },
+  "workloads": {
+    "cri_stores": {
+      "count": 256,
+      "geojson_sha256": "7159e9f06cab28e2ac876f5856604d03443ac8f96a1f32273847ff6cd35fec80",
+      "label": "San Jos\u00e9 \u00b7 256 overlapping 3 km zones",
+      "mode": "batch",
+      "raster": "cri_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "cri_thirty": {
+      "count": 1,
+      "geojson_sha256": "7fbf579b20163b1d9d04838cb875a69699d373876a9947a7678dc1eed55af391",
+      "label": "San Jos\u00e9 \u00b7 30 km radius",
+      "mode": "single",
+      "raster": "cri_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "cri_three": {
+      "count": 1,
+      "geojson_sha256": "af07fe07c2cfd99cb5fc750de0f15d83c3d631f30e6060f37f6671e47a89f496",
+      "label": "San Jos\u00e9 \u00b7 3 km radius",
+      "mode": "single",
+      "raster": "cri_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "lka_stores": {
+      "count": 256,
+      "geojson_sha256": "0c2d50b59e55c14269c89f65afdf7eb33bda9acc6d3cb20b861a43246b7b8375",
+      "label": "Kandy \u00b7 256 overlapping 3 km zones",
+      "mode": "batch",
+      "raster": "lka_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "lka_thirty": {
+      "count": 1,
+      "geojson_sha256": "35bd64daaed3d49e3dc79a349171966c149684879af377f88ce31397144bd508",
+      "label": "Kandy \u00b7 30 km radius",
+      "mode": "single",
+      "raster": "lka_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "lka_three": {
+      "count": 1,
+      "geojson_sha256": "ac78163bcc08c704e217557b877e9533860c23a3e4c22fe813a0bf367197d887",
+      "label": "Kandy \u00b7 3 km radius",
+      "mode": "single",
+      "raster": "lka_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "mwi_stores": {
+      "count": 256,
+      "geojson_sha256": "effb501c92a413cf90c79543fac0de2ce945664982a367bd0e6e7b0f34b2f37a",
+      "label": "Lilongwe \u00b7 256 overlapping 3 km zones",
+      "mode": "batch",
+      "raster": "mwi_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "mwi_thirty": {
+      "count": 1,
+      "geojson_sha256": "25ef6d6fedc095b4a176be74e54ac5509af39b84c0d772f0f1340b86ca0c6cd9",
+      "label": "Lilongwe \u00b7 30 km radius",
+      "mode": "single",
+      "raster": "mwi_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    },
+    "mwi_three": {
+      "count": 1,
+      "geojson_sha256": "a368c9215a9ac68af793a24a4430429d515e98537ed6877881325629487ba1d7",
+      "label": "Lilongwe \u00b7 3 km radius",
+      "mode": "single",
+      "raster": "mwi_ppp_2020_UNadj.tif",
+      "stats": "sum"
+    }
+  }
+}

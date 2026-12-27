@@ -119,7 +119,7 @@ def validate_info(name,meta):
     return dict(sha256=meta["sha256"],bytes=meta["bytes"])
 
 
-def stage(work,driver,manifest):
+def stage(work,driver,manifest,*,cases=CASES,vectors=geometry,grids=GRIDS):
     import geopandas as gpd
     import shapely as sh
     driver.mkdir()
@@ -132,14 +132,14 @@ def stage(work,driver,manifest):
     shutil.copyfile(work/"holdout.json",driver/"holdout.json")
     zones = work/"zones"
     zones.mkdir()
-    for name in CASES:
-        data = geometry(name)
+    for name in cases:
+        data = vectors(name)
         spec = manifest["workloads"][name]
         raw = encode(data)
         if digest(raw)!=spec["geojson_sha256"]:
             raise ValueError(f"Geometry changed for {name}")
         (zones/(name+".geojson")).write_bytes(raw)
-        grid = GRIDS[spec["raster"]]
+        grid = grids[spec["raster"]]
         frame = gpd.GeoDataFrame.from_features(data["features"],crs=grid["crs"])
         if (not frame.is_valid.all() or not frame.zone_id.is_unique or len(frame)!=spec["count"]
                 or not sh.box(*grid["bounds"]).covers(frame.union_all().envelope)):
