@@ -47,26 +47,54 @@ def compare(expected, actual):
     must(not changed, f"Inventory mismatch in {len(changed)} files: {', '.join(changed[:10])}")
 
 
+def prose(path):
+    return re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
+
+
+def headings(path):
+    """GitHub anchors for the simple ATX headings used in this report."""
+    seen = set()
+    for title in re.findall(r"^#{1,6}[ \t]+(.+)$", prose(path), flags=re.M):
+        base = re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
+        name, suffix = base, 0
+        while name in seen:
+            suffix += 1
+            name = f"{base}-{suffix}"
+        seen.add(name)
+    return seen
+
+
 def check_links(root, files):
-    """Check relative paths in Markdown prose, including directory and repository links."""
+    """Check report links including section names and source line ranges."""
     total = 0
+    root = root.resolve()
+    anchors = {}
     known = {(root / rel).resolve() for rel in files | {MANIFEST}}
     known.update(parent for rel in list(known) for parent in rel.parents)
     for rel in sorted(files):
         if rel.suffix != ".md":
             continue
         path = root / rel
-        prose = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
-        for link in re.findall(r"\]\(([^ )\n]+)\)", prose):
+        for link in re.findall(r"\]\(([^ )\n]+)\)", prose(path)):
             parsed = urlsplit(link)
-            if parsed.scheme or parsed.netloc or not parsed.path:
+            if parsed.scheme or parsed.netloc:
                 continue
-            target = (path.parent / unquote(parsed.path)).resolve()
+            target = (path.parent / unquote(parsed.path)).resolve() if parsed.path else path
             if target.is_relative_to(root):
                 ok = target in known
             else:
                 ok = target.is_relative_to(root.parent.parent) and target.exists()
             must(ok, f"Untracked or broken link in {rel}: {link}")
+            fragment = unquote(parsed.fragment)
+            if fragment and target.suffix == ".md" and target.is_relative_to(root):
+                if target not in anchors:
+                    anchors[target] = headings(target)
+                must(fragment in anchors[target], f"Missing heading in {rel}: {link}")
+            elif match := re.fullmatch(r"L(\d+)(?:-L(\d+))?", fragment):
+                start = int(match[1])
+                stop = int(match[2]) if match[2] else start
+                must(target.is_file() and 1 <= start <= stop <= len(target.read_bytes().splitlines()),
+                     f"Invalid line range in {rel}: {link}")
             total += 1
     return total
 

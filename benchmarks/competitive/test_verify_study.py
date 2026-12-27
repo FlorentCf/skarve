@@ -15,7 +15,7 @@ class InventoryTests(unittest.TestCase):
         (self.root / "tables").mkdir()
         (self.root / "tables/table.md").write_text("[home](../README.md#overview)")
         self.doc = self.root / "README.md"
-        self.doc.write_text("[table](tables/table.md) and [folder](tables)\n\n"
+        self.doc.write_text("# Overview\n[table](tables/table.md) and [folder](tables)\n\n"
                             "[reference](https://example.org/ref)\n```\n[code](example.md)\n```\n")
         self.paths = {Path("README.md"), Path("tables/table.md")}
 
@@ -25,6 +25,27 @@ class InventoryTests(unittest.TestCase):
         self.doc.write_text("[untracked](local.md)")
         with self.assertRaisesRegex(ValueError, "local.md"):
             check_links(self.root, self.paths)
+
+    def test_duplicate_and_escaped_headings(self):
+        self.doc.write_text("# Overview\n## Zürich, 3 km?\n## Zürich, 3 km?\n"
+                            "[second](#z%C3%BCrich-3-km-1)\n")
+        self.assertEqual(check_links(self.root, self.paths), 2)
+        self.doc.write_text("# Overview\n[missing](#removed)\n```\n# Removed\n```\n")
+        with self.assertRaisesRegex(ValueError, "Missing heading.*removed"):
+            check_links(self.root, self.paths)
+        self.doc.write_text("# Summary\n")
+        with self.assertRaisesRegex(ValueError, "Missing heading.*overview"):
+            check_links(self.root, self.paths)
+
+    def test_source_links(self):
+        paths = self.paths | {Path("example.py")}
+        (self.root / "example.py").write_text("one\ntwo\n")
+        self.doc.write_text("# Overview\n[code](example.py#L1-L2)")
+        self.assertEqual(check_links(self.root, paths), 2)
+        for span in ("L2-L1", "L0", "L3", "L1-L3"):
+            self.doc.write_text(f"# Overview\n[code](example.py#{span})")
+            with self.assertRaisesRegex(ValueError, "Invalid line range"):
+                check_links(self.root, paths)
 
     def test_fingerprints(self):
         known = fingerprint(self.root, self.paths)
