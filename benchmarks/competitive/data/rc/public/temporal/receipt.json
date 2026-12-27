@@ -1,0 +1,46 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "a299dcc9d04b01b2c7455d6a222e6a8957b4c7ab25c7afbc61503d134d05ad07"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "5e304df0a2d75cdca478eeedd57e00ec76b26d99",
+  "files": {
+    "build/build-63efb72": {
+      "host": "a7b22ebe0fe587510f7d9ebae23ce0791c005a70370cab50853faf7b99ded3f1",
+      "records": 78,
+      "sha256": "53e66dd61608e081d1b5bf674a62fbaf3d9c16d48b8805dbcc693259cc0f26a3",
+      "tag": "compile"
+    },
+    "measured/temporal": {
+      "host": "a7bd31d177a89730ab99f20ff7581465618541eb0740c6e303b609bac94a6c2c",
+      "records": 2520,
+      "sha256": "cd9078353b10879048a0746d48e35a737b49c51d647e69d482a87ae3d0bf9621",
+      "tag": "temporal"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "temporal": "08608369ad04b1e4c4cd68514303367d83e7591e"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52093874659,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "temporal"
+  ],
+  "study": "temporal"
+}
