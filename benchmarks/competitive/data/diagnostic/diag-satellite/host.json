@@ -1,0 +1,53 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "category": "satellite",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "satellite.py": "5d78f38beddd2b66ab0b6bbb98c69f254c53c05f9ee09f7d5bd709babccaf9e2",
+    "cogzilla_blocks.py": "3b8be604646a187ab383848aa4e8b85d0e300b01ecb0f81e6c2237dd5ed1d2e2",
+    "cogzilla_parts.py": "4b03a6ce60dddc6cb061d68dbab6bcd11979456caa33be8f9e83a7169db15de1",
+    "run.py": "862cdb73270c1efcd432f589570208281a97b5ed8d6e0a1d2d9f179dd347cdee",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "worker.R": "c93d7018c2be9e89212e7e0f1706cc374d6f3b2c59c6a4f724eae75962b7d55c",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    4
+  ],
+  "reference": {
+    "landsat": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80",
+    "fragments": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80",
+    "stack": "ab60025041a99b6b24b20d2f7b64cad38ea80a0c90c6eee10da7ee3e03a26757"
+  },
+  "indexes": {},
+  "started": "2026-12-27T04:52:26.731111+00:00",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "landsat",
+    "fragments",
+    "stack"
+  ],
+  "engines": [
+    "cogzilla",
+    "cogzilla-blocks"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128,
+  "memory_mib": null,
+  "reuse_index": null
+}
