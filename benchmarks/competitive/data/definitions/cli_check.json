@@ -1,0 +1,653 @@
+{
+  "binary": "908f60f3e3cf52673a676eb1522b4a3c102d26909823697a7ea9be336c390421",
+  "steps": [
+    0,
+    5,
+    6,
+    7,
+    8,
+    9,
+    22,
+    23,
+    24,
+    40
+  ],
+  "observed": {
+    "contact": {
+      "tif": {
+        "r0_0": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_5": {
+          "sum": 7.000009536743164,
+          "count": 1.0000000011641532,
+          "mean": 7.000009528594081,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_6": {
+          "sum": 7.000011444091797,
+          "count": 1.0000000013969839,
+          "mean": 7.000011434312894,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_7": {
+          "sum": 7.00001335144043,
+          "count": 1.0000000016298145,
+          "mean": 7.000013340031707,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_8": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_9": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_22": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_23": {
+          "sum": 7.000043869018555,
+          "count": 1.0000000053551048,
+          "mean": 7.000043831532587,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_24": {
+          "sum": 7.0000457763671875,
+          "count": 1.0000000055879354,
+          "mean": 7.000045737251384,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_40": {
+          "sum": 7.0000762939453125,
+          "count": 1.0000000093132257,
+          "mean": 7.000076228752023,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r1_0": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_5": {
+          "sum": 9.5367431640625e-06,
+          "count": 1.1641532182693481e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_6": {
+          "sum": 1.1444091796875e-05,
+          "count": 1.3969838619232178e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_7": {
+          "sum": 1.33514404296875e-05,
+          "count": 1.6298145055770874e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_8": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_9": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_22": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_23": {
+          "sum": 4.38690185546875e-05,
+          "count": 5.3551048040390015e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_24": {
+          "sum": 4.57763671875e-05,
+          "count": 5.587935447692871e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_40": {
+          "sum": 7.62939453125e-05,
+          "count": 9.313225746154785e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_0": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_5": {
+          "sum": 4099.500009536743,
+          "count": 1.0000000011641532,
+          "mean": 4099.500004764297,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_6": {
+          "sum": 4099.500011444092,
+          "count": 1.0000000013969839,
+          "mean": 4099.5000057171565,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_7": {
+          "sum": 4099.50001335144,
+          "count": 1.0000000016298145,
+          "mean": 4099.500006670016,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_8": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_9": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_22": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_23": {
+          "sum": 4099.500043869019,
+          "count": 1.0000000053551048,
+          "mean": 4099.500021915766,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_24": {
+          "sum": 4099.500045776367,
+          "count": 1.0000000055879354,
+          "mean": 4099.500022868626,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_40": {
+          "sum": 4099.500076293945,
+          "count": 1.0000000093132257,
+          "mean": 4099.500038114376,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        }
+      },
+      "skv": {
+        "r0_0": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_5": {
+          "sum": 7.000009536743164,
+          "count": 1.0000000011641532,
+          "mean": 7.000009528594081,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_6": {
+          "sum": 7.000011444091797,
+          "count": 1.0000000013969839,
+          "mean": 7.000011434312894,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_7": {
+          "sum": 7.00001335144043,
+          "count": 1.0000000016298145,
+          "mean": 7.000013340031707,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_8": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_9": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_22": {
+          "sum": 7.0,
+          "count": 1.0,
+          "mean": 7.0,
+          "min": 7.0,
+          "max": 7.0,
+          "median": 7.0
+        },
+        "r0_23": {
+          "sum": 7.000043869018555,
+          "count": 1.0000000053551048,
+          "mean": 7.000043831532587,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_24": {
+          "sum": 7.0000457763671875,
+          "count": 1.0000000055879354,
+          "mean": 7.000045737251384,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r0_40": {
+          "sum": 7.0000762939453125,
+          "count": 1.0000000093132257,
+          "mean": 7.000076228752023,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r1_0": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_5": {
+          "sum": 9.5367431640625e-06,
+          "count": 1.1641532182693481e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_6": {
+          "sum": 1.1444091796875e-05,
+          "count": 1.3969838619232178e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_7": {
+          "sum": 1.33514404296875e-05,
+          "count": 1.6298145055770874e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_8": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_9": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_22": {
+          "sum": 0.0,
+          "count": 0.0,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "median": null
+        },
+        "r1_23": {
+          "sum": 4.38690185546875e-05,
+          "count": 5.3551048040390015e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_24": {
+          "sum": 4.57763671875e-05,
+          "count": 5.587935447692871e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r1_40": {
+          "sum": 7.62939453125e-05,
+          "count": 9.313225746154785e-09,
+          "mean": 8192.0,
+          "min": 8192.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_0": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_5": {
+          "sum": 4099.500009536743,
+          "count": 1.0000000011641532,
+          "mean": 4099.500004764297,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_6": {
+          "sum": 4099.500011444092,
+          "count": 1.0000000013969839,
+          "mean": 4099.5000057171565,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_7": {
+          "sum": 4099.50001335144,
+          "count": 1.0000000016298145,
+          "mean": 4099.500006670016,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_8": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_9": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_22": {
+          "sum": 4099.5,
+          "count": 1.0,
+          "mean": 4099.5,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 7.0
+        },
+        "r2_23": {
+          "sum": 4099.500043869019,
+          "count": 1.0000000053551048,
+          "mean": 4099.500021915766,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_24": {
+          "sum": 4099.500045776367,
+          "count": 1.0000000055879354,
+          "mean": 4099.500022868626,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        },
+        "r2_40": {
+          "sum": 4099.500076293945,
+          "count": 1.0000000093132257,
+          "mean": 4099.500038114376,
+          "min": 7.0,
+          "max": 8192.0,
+          "median": 8192.0
+        }
+      }
+    },
+    "diamonds": {
+      "tif": {
+        "d2_5_0": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 1.0,
+          "minority": 1.0
+        },
+        "d2_5_-1": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 1.0,
+          "minority": 500.0
+        },
+        "d2_5_1": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 500.0,
+          "minority": 1.0
+        },
+        "d1_3_0": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 9.0,
+          "minority": 500.0
+        },
+        "d1_3_-1": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 9.0,
+          "minority": 8192.0
+        },
+        "d1_3_1": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 500.0,
+          "minority": 1.0
+        }
+      },
+      "skv": {
+        "d2_5_0": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 1.0,
+          "minority": 1.0
+        },
+        "d2_5_-1": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 1.0,
+          "minority": 500.0
+        },
+        "d2_5_1": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 500.0,
+          "minority": 1.0
+        },
+        "d1_3_0": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 9.0,
+          "minority": 500.0
+        },
+        "d1_3_-1": {
+          "p25": 1.0,
+          "p50": 9.0,
+          "p75": 500.0,
+          "p95": 8192.0,
+          "median": 9.0,
+          "majority": 9.0,
+          "minority": 8192.0
+        },
+        "d1_3_1": {
+          "p25": 9.0,
+          "p50": 500.0,
+          "p75": 8192.0,
+          "p95": 8192.0,
+          "median": 500.0,
+          "majority": 500.0,
+          "minority": 1.0
+        }
+      }
+    }
+  },
+  "failures": [
+    "tif max falls from 8192 to 7.0 at steps 7 to 8",
+    "tif row 0 sum decreases during expansion",
+    "tif row 0 count decreases during expansion",
+    "tif mean falls from 8192 to None at steps 7 to 8",
+    "tif row 1 sum decreases during expansion",
+    "tif row 1 count decreases during expansion",
+    "tif median falls from 8192 to 7.0 at steps 7 to 8",
+    "tif row 2 sum decreases during expansion",
+    "tif row 2 count decreases during expansion",
+    "tif d2_5_0 p25 expected 1, got 9.0",
+    "tif d2_5_0 p50 expected 9, got 500.0",
+    "tif d2_5_0 p75 expected 500, got 8192.0",
+    "tif d2_5_0 median expected 9, got 500.0",
+    "tif d1_3_0 majority expected 1, got 9.0",
+    "tif d1_3_0 minority expected 1, got 500.0",
+    "tif d1_3_-1 majority expected 1, got 9.0",
+    "tif d1_3_-1 minority expected 500, got 8192.0",
+    "skv max falls from 8192 to 7.0 at steps 7 to 8",
+    "skv row 0 sum decreases during expansion",
+    "skv row 0 count decreases during expansion",
+    "skv mean falls from 8192 to None at steps 7 to 8",
+    "skv row 1 sum decreases during expansion",
+    "skv row 1 count decreases during expansion",
+    "skv median falls from 8192 to 7.0 at steps 7 to 8",
+    "skv row 2 sum decreases during expansion",
+    "skv row 2 count decreases during expansion",
+    "skv d2_5_0 p25 expected 1, got 9.0",
+    "skv d2_5_0 p50 expected 9, got 500.0",
+    "skv d2_5_0 p75 expected 500, got 8192.0",
+    "skv d2_5_0 median expected 9, got 500.0",
+    "skv d1_3_0 majority expected 1, got 9.0",
+    "skv d1_3_0 minority expected 1, got 500.0",
+    "skv d1_3_-1 majority expected 1, got 9.0",
+    "skv d1_3_-1 minority expected 500, got 8192.0"
+  ]
+}

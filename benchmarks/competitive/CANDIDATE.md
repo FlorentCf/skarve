@@ -15,6 +15,18 @@
 * The [initial identity check](data/definitions/candidate.json) and the release check each cover 655 tracked files under the engine, native dependencies, headers, bindings and build inputs selected in [candidate.py](candidate.py) in the archive used to build the library and command. Each check compares the measured SHA-256 digests against its own manifest. The [earlier manifest](env/local.json) is retained. The check covers tracked bytes in that inventory. External libraries, build directories, compiler state and extra files are outside it.
 * The library and CLI use the normal release profile with `--locked --no-default-features --features fast-codecs`. A package build linked to GDAL, a locally optimized binary or a different Rust compiler can give different results. Do not expect a rebuild at another path to have identical binary digests.
 
+## Check both numerical failures in one command
+
+With the [standalone script](check_candidate.py), a local Skarve executable and Python 3.10 or later, from this directory run
+
+```bash
+python -S check_candidate.py /path/to/skarve
+```
+
+This needs no third-party packages, network, benchmark installation or input files. It writes two 16 × 16 signed Int16 GeoTIFFs in a temporary directory, creates projected GeoJSON polygons, compiles and verifies both snapshots and queries the TIFF and SKV. For each raster there are 30 expanding rectangles or six diamonds. All the coordinates are exactly representable. In the first example the maximum, valid support and lower median must not disappear as the edge advances. This checks monotonicity without requiring a specific threshold for tiny positive areas. In the second, each quadrant covers a right triangle. Their areas give the lower ranks and the smallest value in a class tie without calling any external geometry library.
+
+On the frozen binary this **should exit 1**, reporting 34 failed checks, including a median change from 8,192 to 7 between steps seven and eight. Several checks reflect the same cause. The [complete returns](data/definitions/cli_check.json) matched the larger GeoPackage experiments on all common fields. [The offline tests](test_check_candidate.py) repeat that comparison. For a replacement executable add `--out new.json` to retain its SHA-256 and rows in a new file. An exit code of zero would clear these examples alone. Follow it with the wider [audit](AUDIT.md) and [revalidation plan](RELEASE_PLAN.md).
+
 ## Verification
 
 Run the following from the competitive benchmark directory in a Git clone containing the original objects. The last command checks the then-current head of the candidate branch by full ID. They never check out that branch over the study.

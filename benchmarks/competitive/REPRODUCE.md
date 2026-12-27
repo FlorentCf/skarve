@@ -4,6 +4,8 @@ Two distinct tasks are possible. **Auditing the committed measurements** takes s
 
 The evaluation object is [`63efb72361b9f4abd6b102a4292ac45da09c148b`](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b). The benchmark branch contains the drivers. See [the registration](BENCHMARK_METHODOLOGY.md), [deviations and extensions](DECISIONS.md) and [independent audit](AUDIT.md).
 
+For a quick correctness check with only a Skarve executable and Python, run [the two tiny CLI examples](CANDIDATE.md#check-both-numerical-failures-in-one-command). This is separate from verifying the archived results.
+
 ## 1. Audit without running the engines
 
 Use a full clone of `codex/competitive-evaluation` with LF line endings. The pinned benchmark commits and the release object must be in the local object database. Check with `git cat-file -t 63efb72361b9f4abd6b102a4292ac45da09c148b`. If missing, fetch `git fetch origin refs/heads/rc/v0.5.0` and check for the precise object again. [Candidate verification](CANDIDATE.md) uses both source trees. From the repository root with CPython 3.12, run `python -BS benchmarks/competitive/verify_study.py` for a read-only audit. It checks all tracked files in the study directory against [the inventory](data/manifest.json), which excludes itself. It also verifies the archived drivers, regenerates derived data in memory or a temporary directory, compares the results including the dashboard, checks local Markdown paths and recalculates registered decisions. The inventory covers compressed bytes as stored. The regeneration test compares decompressed content to allow for differences between zlib implementations. This detects drift in the package. Authenticate the Git revision separately.
