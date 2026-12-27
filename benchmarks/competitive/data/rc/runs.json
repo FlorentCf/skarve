@@ -12,7 +12,7 @@
   "terrain": null,
   "fixed": null,
   "live": null,
-  "transfer_lock": null,
+  "transfer_lock": 52057686946,
   "transfer": null,
   "rust": null
 }
