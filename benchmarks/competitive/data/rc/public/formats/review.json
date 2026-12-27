@@ -1,0 +1,66 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-27T11:14:49Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "7fd39af86bf123b4fda00f6e0d74fb4c045ef083",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52100130179",
+  "id": 52100130179,
+  "jobs": [
+    {
+      "completed_at": "2026-12-27T11:15:04Z",
+      "conclusion": "success",
+      "id": 161098893431,
+      "name": "study-review (3)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"09a6e7948385a26a4c424d8e71deee6d349c0d7c\", \"pages\": 190, \"part\": 3, \"parts\": 4, \"receipt\": \"9e53e4d3403c075347b0d228131e12edcb9dd130cd447c83634bfb754465b3c8\", \"records\": 2170, \"sha256\": \"37fc3433cbca43b5cfb0d4b98cb75da17f3f56eb5186b51a282d1d03b6613d7f\", \"source\": 52094257783, \"study\": \"formats\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-27T11:14:54Z"
+    },
+    {
+      "completed_at": "2026-12-27T11:15:04Z",
+      "conclusion": "success",
+      "id": 161098893747,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"09a6e7948385a26a4c424d8e71deee6d349c0d7c\", \"pages\": 190, \"part\": 0, \"parts\": 4, \"receipt\": \"9e53e4d3403c075347b0d228131e12edcb9dd130cd447c83634bfb754465b3c8\", \"records\": 2170, \"sha256\": \"37fc3433cbca43b5cfb0d4b98cb75da17f3f56eb5186b51a282d1d03b6613d7f\", \"source\": 52094257783, \"study\": \"formats\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-27T11:14:54Z"
+    },
+    {
+      "completed_at": "2026-12-27T11:15:06Z",
+      "conclusion": "success",
+      "id": 161098893789,
+      "name": "study-review (2)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"09a6e7948385a26a4c424d8e71deee6d349c0d7c\", \"pages\": 190, \"part\": 2, \"parts\": 4, \"receipt\": \"9e53e4d3403c075347b0d228131e12edcb9dd130cd447c83634bfb754465b3c8\", \"records\": 2170, \"sha256\": \"37fc3433cbca43b5cfb0d4b98cb75da17f3f56eb5186b51a282d1d03b6613d7f\", \"source\": 52094257783, \"study\": \"formats\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-27T11:14:54Z"
+    },
+    {
+      "completed_at": "2026-12-27T11:15:07Z",
+      "conclusion": "success",
+      "id": 161098893888,
+      "name": "study-review (1)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"09a6e7948385a26a4c424d8e71deee6d349c0d7c\", \"pages\": 190, \"part\": 1, \"parts\": 4, \"receipt\": \"9e53e4d3403c075347b0d228131e12edcb9dd130cd447c83634bfb754465b3c8\", \"records\": 2170, \"sha256\": \"37fc3433cbca43b5cfb0d4b98cb75da17f3f56eb5186b51a282d1d03b6613d7f\", \"source\": 52094257783, \"study\": \"formats\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-27T11:14:54Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-27T11:15:08Z"
+}

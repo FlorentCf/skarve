@@ -1,0 +1,54 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "geos_grid.so": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+    "geos_percentiles.so": "688ea63e38bf51e9a05af068efce7bb65780f930e3f1ed605fa8e334a33a3fd7",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "09a6e7948385a26a4c424d8e71deee6d349c0d7c",
+  "files": {
+    "measured/repeat-owned": {
+      "host": "40f5e480341dbcb63bc7f91cfc48be528243a111e4809bfb8641a4da200aeb7a",
+      "records": 840,
+      "sha256": "84785a3c72527d8c41f6d4c4e1c8a0071abbd22a9046ba94cb0b5cedf379b3e1",
+      "tag": "repeat-owned"
+    },
+    "measured/repeat-tiles": {
+      "host": "18e38ccd015a3043df39d43551e4a0bee97ac861b6e55216d402da77d700a6d9",
+      "records": 1330,
+      "sha256": "9699460e90a8b6ed79f8edc9144afe29fbb5b0682b76ba104bec038902aaaf66",
+      "tag": "repeat-tiles"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "repeat-owned": "deb3c4d679e2245ba1c4ee65761f34a4c2206892",
+    "repeat-tiles": "deb3c4d679e2245ba1c4ee65761f34a4c2206892"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52094257783,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "repeat-tiles",
+    "repeat-owned"
+  ],
+  "session_inputs": {
+    "clean": "a5746b5b44285f014b67a0bbd972da34077d135c808aa277a30a6c4895cb72db",
+    "encoded": "7148b55424d0912cea1b2d1ff3fb4de34fb928a40b73c48c039a247573a3c178",
+    "owned": "508eb8ceb253a387622a5f1197aa00b2466ad15fb474b515dd5e9c98519842d1",
+    "sidecar": "d574c21c8558cc3132520a4d4e5f9080df0d66f40e94ecebc573857bac8d6087"
+  },
+  "study": "formats"
+}
