@@ -95,6 +95,7 @@ class Intervals(unittest.TestCase):
         self.assertIsNone(first_cheaper(3,5,5))
         self.assertRaises(ValueError, first_cheaper,3,5,float("nan"))
         r = crossover([4,3,5], {1:1,2:2,3:1}, {1:3,2:4,3:3})
+        self.assertEqual(r["build_samples_ms"], [4,3,5])
         self.assertEqual(r["first"],3)
         self.assertEqual(r["first_observed"],3)
         self.assertEqual(r["saving_at_n"],2)

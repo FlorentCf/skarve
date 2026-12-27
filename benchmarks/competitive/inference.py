@@ -123,7 +123,8 @@ def crossover(builds, indexed, direct):
         running += direct[k]-indexed[k]
         if running > 0:
             earlier.append(k)
-    return dict(build_ms=b, indexed_ms=i, direct_ms=d, first=first_cheaper(b, i, d), **paired_info,
+    return dict(build_ms=b, build_samples_ms=list(builds), indexed_ms=i, direct_ms=d,
+                first=first_cheaper(b, i, d), **paired_info,
                 by_build=[first_cheaper(cost, i, d) for cost in sorted(builds)],
                 amortized_1=b+i, amortized_10=b/10+i, amortized_100=b/100+i,
                 first_observed=earlier[0] if earlier else None, observed_n=len(direct),

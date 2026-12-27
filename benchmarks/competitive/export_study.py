@@ -190,6 +190,10 @@ def write_exports(data,out):
     examples_by_reader = list(examples(data))
     if examples_by_reader:
         (out/"mixes.csv").write_bytes(csv_bytes(pack(examples_by_reader)))
+    from mix_bounds import results as mix_results
+    bounds = list(mix_results(data))
+    if bounds:
+        (out/"mix_bounds.csv").write_bytes(csv_bytes(pack(bounds)))
     # Keep a complete denominator. Resource counters, total-cost windows,
     # availability and wall-clock direction are distinct kinds of evidence.
     cases = list(external(data))
