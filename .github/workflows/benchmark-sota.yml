@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed or layouts.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live or layouts.
         type: string
         default: ''
 
@@ -252,7 +252,7 @@ jobs:
         run: bash benchmarks/competitive/replicate.sh install
       - name: Rebuild the locked inputs, oracle and indexes
         run: bash benchmarks/competitive/replicate.sh input
-      - name: Run paired replications at both CPU budgets
+      - name: Run paired measurements at each selected CPU budget
         run: bash benchmarks/competitive/replicate.sh measure
       - name: Display single-CPU measurements on the extended roster
         if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed'

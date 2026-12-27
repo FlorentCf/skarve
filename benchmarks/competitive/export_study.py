@@ -40,6 +40,7 @@ RASTERS = {
     "worldpop_bel_20band":"WorldPop · Belgium age and sex",
     "worldcover_10m_cog":"ESA WorldCover",
     "copernicus_dem_30m_utm":"Copernicus DEM",
+    "copernicus_live":"Copernicus DEM · native S3 tile",
     "many-zones/raster.tif":"Synthetic hills · 100M pixels",
 }
 BOUNDARIES = {
@@ -58,6 +59,7 @@ BOUNDARIES = {
     "default":"Package defaults",
     "http":"Metered HTTP",
     "http-tuned":"Tuned HTTP",
+    "live-s3":"Direct HTTPS · public S3",
     "discrete-center":"Pixel center",
     "discrete-touch":"All touched",
     "discrete-hybrid":"QGIS hybrid",

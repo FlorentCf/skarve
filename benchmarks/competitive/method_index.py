@@ -31,6 +31,8 @@ def recipes():
     add(s,"skarve-native-mt","Established suite, direct source with the runner's CPU budget.")
     add(s,"skarve-native-http-default","Established suite, direct HTTP with concurrency one.")
     add(s,"skarve-native-http-tuned","Established suite, tuned direct HTTP with concurrency eight.")
+    add(s,"skarve-https-default","Fresh Python API call, public S3 HTTPS with normal range settings and request limits.")
+    add(s,"skarve-https-tuned","Fresh Python API call, public S3 HTTPS, fused open and concurrency eight.")
     add(s,"skarve-skv-mt","Established suite, summarized SKV with the runner's CPU budget.")
     add(s,"skarve-skv-nosum","Established suite, read SKV with summary use disabled.")
     add(s,"skarve-skv-rowgroup","Established suite, 20 bands grouped by row.")

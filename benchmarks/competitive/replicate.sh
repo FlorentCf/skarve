@@ -30,6 +30,7 @@ case "${REPLICATION_SET:-}" in
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   fixed) cases=(admin drive retail hex three thirty boxes)
          rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  live) cases=(live_cover live_dem) ;;
   tiles) cases=(three thirty drive retail hex admin boxes)
          rasters=(pop.tif rwanda_pop.tif night.tif)
          frozen="$PWD/original-driver/benchmarks/competitive"
@@ -69,7 +70,7 @@ case "$1" in
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
         'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
     fi
-    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain ]]; then
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/env/vendor.py" "$base" cogzilla
       py="$(command -v python)"
       (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
@@ -104,6 +105,10 @@ case "$1" in
     ;;
   input)
     python -m unittest discover -s "$driver"
+    if [[ "${REPLICATION_SET:-}" == live ]]; then
+      python "$driver/live.py" prepare --work "$base" --report "$report"
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
       host_python="$(command -v python)"
       PATH="$base/gdal/bin:$PATH" "$host_python" "$driver/terrain.py" prepare --base "$base" --report "$report"
@@ -157,6 +162,10 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == live ]]; then
+      python "$driver/live.py" measure --work "$base" --report "$report"
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == full ]]; then
       python "$frozen/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
         --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \

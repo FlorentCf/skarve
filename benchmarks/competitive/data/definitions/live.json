@@ -1,0 +1,32 @@
+{
+  "live_cover": {
+    "center": [
+      4.42,
+      51.22
+    ],
+    "geometry": "fccad38bf7805874a643f69f5ec2dbdffd150f83960e10d911303d8d41f1589b",
+    "label": "WorldCover, 10 km near Antwerp, anonymous HTTPS",
+    "radius": 10000,
+    "raster": "worldcover_10m_cog",
+    "shape": [
+      36000,
+      36000
+    ],
+    "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N51E003_Map.tif"
+  },
+  "live_dem": {
+    "center": [
+      4.55,
+      50.55
+    ],
+    "geometry": "052cd357ccf3fcea3b3104a24bbd6a9304110ff426f6d6f6ba44ffc96bf39b79",
+    "label": "Copernicus, 12 km in Belgium, native tile via HTTPS",
+    "radius": 12000,
+    "raster": "copernicus_live",
+    "shape": [
+      3600,
+      2400
+    ],
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E004_00_DEM/Copernicus_DSM_COG_10_N50_00_E004_00_DEM.tif"
+  }
+}
