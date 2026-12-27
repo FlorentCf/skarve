@@ -317,7 +317,8 @@ def losses(data,rows):
 SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
-               "scale-cpu","rss","carve","carve-interactive","service","sessions")),
+               "scale-cpu","rss","carve","carve-interactive","service","sessions",
+               "decoded","decoded-five","decoded-r")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
@@ -450,7 +451,8 @@ def report_rows(s):
         if example.get("rtt_ms") is not None:
             notes.append(f"{example['rtt_ms']:g} ms delay")
         yield " · ".join(map(word,notes))
-        targets = [k for k in (DIRECT,"skarve-native","skarve-native-mt",INDEX,"skarve-skv-mt") if k in cells]
+        targets = [k for k in (DIRECT,"skarve-native","skarve-native-mt",INDEX,"skarve-skv-mt",
+                               "skarve-array","skarve-https-default","skarve-https-tuned") if k in cells]
         if not targets and "rasterio" in cells:
             targets.append("rasterio")
         headers = ["Setting","ms",*("vs "+target_name(t) for t in targets),"CPU ms","Peak MiB",

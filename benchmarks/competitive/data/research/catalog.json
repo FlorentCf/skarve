@@ -789,7 +789,7 @@
       "formats": "RasterLayer, RasterStack and SpatialPolygons",
       "remote": "Through backing reader",
       "install": "R raster, exactextractr for exact path",
-      "assessment": "Legacy workflow. Exact path delegates. Weight normalization and nonempty fallback can alter sums. CRAN mirror activity only.",
+      "assessment": "Legacy exactextractr path with normalization and the small-polygon fallback disabled. Test raw fractions on decoded rasters for 3 km, 30 km and road zones. CRAN mirror activity only.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/cran/raster",
       "development": "3f64977b51a3b7c565f1309a462cb35f66daeafe",
@@ -797,7 +797,7 @@
       "maintenance": "No 2026 commit seen",
       "source_url": "https://github.com/cran/raster/tree/3f64977b51a3b7c565f1309a462cb35f66daeafe",
       "release_url": "https://github.com/cran/raster/blob/3f64977b51a3b7c565f1309a462cb35f66daeafe/DESCRIPTION",
-      "status": "Related"
+      "status": "Study"
     },
     {
       "name": "stars and sf",
@@ -816,7 +816,7 @@
       "formats": "GDAL, NetCDF, sf and stars objects",
       "remote": "GDAL and NetCDF provider dependent",
       "install": "R stars and sf, recent GEOS and GDAL",
-      "assessment": "Development 0.7-5. A user function requires explicit weighting and ID policy. Test the actual selected reducer separately.",
+      "assessment": "Development 0.7-5. Use exact aggregation with sum on the decoded 3 km, 30 km and road-zone inputs. The dense pixel-by-zone coverage matrix precludes a full H3 run on this host.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/r-spatial/stars",
       "development": "e53f35696841c3730969c5fbdb18ea46e72f1279",
@@ -824,7 +824,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/r-spatial/stars/blob/e53f35696841c3730969c5fbdb18ea46e72f1279/R/aggregate.R",
       "release_url": "https://github.com/cran/stars/blob/2617f3d5f412e4c36383b434fabefb837391b982/DESCRIPTION",
-      "status": "Related"
+      "status": "Study"
     },
     {
       "name": "zonal for R",
@@ -869,7 +869,7 @@
       "formats": "xarray, geometry coordinates, vector cubes",
       "remote": "Via xarray loaders",
       "install": "Python xvec and method-specific extras",
-      "assessment": "Exact path delegates, and binary aggregations have different overlap constraints. Array integration is unmeasured.",
+      "assessment": "Exactextract method on decoded xarray data, both traversal strategies. Results include conversion to the labeled output. Binary aggregation and distributed execution remain unmeasured.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/xarray-contrib/xvec",
       "development": "7bc89b7219e51a496a6695313727e8dbb1162652",
@@ -877,7 +877,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/xarray-contrib/xvec/blob/7bc89b7219e51a496a6695313727e8dbb1162652/xvec/zonal.py",
       "release_url": "https://pypi.org/project/xvec/0.5.2/",
-      "status": "Related"
+      "status": "Study"
     },
     {
       "name": "rasterix",
@@ -897,7 +897,7 @@
       "formats": "xarray and vector coordinates",
       "remote": "Via xarray loaders",
       "install": "Python package and selected backend",
-      "assessment": "Kernel families represented separately. Distributed wrapper overhead and memory remain open. Check release compatibility with default branch.",
+      "assessment": "Sparse exactextract coverage on decoded xarray data, both traversals, with a timed NumPy weighted sum. Distributed scheduling and cached weights are outside this test.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/xarray-contrib/rasterix",
       "development": "0af186d0d12dfb13b0012a7f228dec5b307c3a04",
@@ -905,7 +905,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/xarray-contrib/rasterix/tree/0af186d0d12dfb13b0012a7f228dec5b307c3a04",
       "release_url": "https://pypi.org/project/rasterix/0.3.0/",
-      "status": "Related"
+      "status": "Study"
     },
     {
       "name": "regionmask",

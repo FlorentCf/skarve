@@ -130,6 +130,7 @@ The table gives additional components beyond the registered install. Install eac
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
 | `sql` | `postgis`. Run as a non-root account |
 | `sparse` | `cli r-current coverage` |
+| `decoded`, `decoded-five`, `decoded-r` | `cli r-current coverage arrays`. The R lock includes raster and stars. The additional Python wheels live under `$work/arrays/libs`. |
 | `operators` | `coverage operators` |
 | `planar` | `coverage planar` |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |

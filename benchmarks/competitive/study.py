@@ -130,6 +130,12 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(meta[field]==value,f"Recorded {field} do not match {tag} command")
     if meta.get("category")=="many-zones":
         return
+    if tag in ("decoded","decoded-r","decoded-five"):
+        from decoded import verify as verify_arrays
+        verify_arrays(meta)
+        must(meta["roster"]==tag and all(k+"_sha256" in meta for k in ("coverage","terra_current")),
+             "Wrong array roster or missing binary")
+        return
     if tag=="higher":
         from higher import verify as verify_stats
         verify_stats(meta)

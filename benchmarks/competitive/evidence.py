@@ -61,6 +61,9 @@ def validate(metadata):
     elif metadata.get("category")=="grid":
         from changing import verify
         verify(metadata)
+    elif metadata.get("category")=="decoded":
+        from decoded import verify
+        verify(metadata)
     else:
         must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
     stage = metadata["stage"]
@@ -93,13 +96,17 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
-    if meta.get("category") in ("higher", "grid", "percentiles"):
+    if meta.get("category") in ("higher", "grid", "percentiles", "decoded"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
                 or not isinstance(observed,list) or not observed
                 or any(type(c) is not int or c not in expected for c in observed)):
             return "Missing or out-of-budget CPU affinity evidence"
+    if boundary=="decoded" and (row.get("open_inputs_after")!=0
+                                or not finite_number(row.get("setup_rss_mib"))
+                                or row["setup_rss_mib"]<=0):
+        return "Missing memory observations or open decoded file"
     if boundary=="cli-geojson":
         from native_commands import TERRIO_DIGEST
         if (meta.get("terrio_sha256")!=TERRIO_DIGEST or type(row.get("geojson_bytes")) is not int
@@ -237,9 +244,10 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
         return reducer(values) if all(finite_number(x) and x >= 0 for x in values) else None
 
     answers = [r["check"] for r in valid.values()]
+    if all("setup_rss_mib" in r for r in valid.values()):
+        summary.update(setup_rss_mib=metric("setup_rss_mib",max))
     if all("pandas_loaded" in r for r in valid.values()):
-        summary.update(setup_rss_mib=metric("setup_rss_mib",max),
-                       pandas_loaded=any(r["pandas_loaded"] for r in valid.values()),
+        summary.update(pandas_loaded=any(r["pandas_loaded"] for r in valid.values()),
                        numpy_loaded=any(r["numpy_loaded"] for r in valid.values()))
     summary["max_mismatches"] = max(c["mismatches"] for c in answers)
     if summary["max_mismatches"] and not problems:
@@ -512,9 +520,14 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
             summaries.extend(r for r,_ in group.values())
             array_targets = [k for k in ARRAYS if k.startswith("skarve-")]
             targets = [k for k in (*PLAN["targets"],*CARVE,*PRELOAD,*array_targets,"skarve-cog") if k in group]
+            if meta.get("category")=="decoded":
+                from decoded import SKARVE
+                targets = [k for k in SKARVE if k in group]
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)
+                if meta.get("category")=="decoded":
+                    rivals.extend(targets[:targets.index(target)])
                 if target != "skarve" and "skarve" in group:
                     rivals.append("skarve")
                 if target in ("skarve-rsi","skarve-carve-skv") and "skarve-carve" in group:

@@ -23,7 +23,7 @@ CANDIDATE = "0d5a4f5fad666730b296c27f612582a77b472988"
 SERIES = json.loads((ROOT/"series.json").read_bytes())
 PROGRAMS = {"run.py","native_commands.py","discrete.py","build_index.py","rectangles.py","labels.py",
             "operator_builds.py","million.py","retile.py","postgis.py","zarr_store.py","sessions.py","higher.py",
-            "changing.py","percentiles.py"}
+            "changing.py","percentiles.py","decoded.py"}
 REPO = ROOT.parent.parent
 
 

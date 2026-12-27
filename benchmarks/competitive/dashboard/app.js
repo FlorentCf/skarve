@@ -78,7 +78,7 @@
   const getCell = row => cellsById.get(cellKey(row,row.target || row.engine));
   const otherCell = row => cellsById.get(cellKey(row,row.rival || row.alternative));
   const label = c => c.boundary==="reuse" ? c.label : data.short[c.case] || c.label;
-  const fresh = c => ["cold","cli","cli-geojson","belgium-process","belgium-compute","http","http-tuned"].includes(c.boundary);
+  const fresh = c => ["cold","cli","cli-geojson","belgium-process","belgium-compute","http","http-tuned","live-s3"].includes(c.boundary);
   const clock = c => [data.clocks[c.boundary],c.transport?.replaceAll("_"," "),c.cache?c.cache+" OS cache":null,
     c.rtt_ms==null ? null : c.rtt_ms+" ms delay"].filter(Boolean).join(" · ");
   const scope = (a,c) => a.title+" · "+clock(c)+" · "+c.cpus+" CPU"+(c.cpus===1?"":"s");
@@ -354,8 +354,11 @@
       p.append(el("strong",method.project+" · "+id+" "),document.createTextNode(method.recipe));
       wrap.append(p);
     }
-    if (fresh(c) && (c.boundary.startsWith("http") || c.boundary==="belgium-compute")) {
+    if (fresh(c) && (c.boundary.startsWith("http") || c.boundary==="belgium-compute" || c.boundary==="live-s3")) {
       wrap.append(el("p","A fresh worker ran each call. This clock excludes startup."));
+    }
+    if (c.boundary === "decoded") {
+      wrap.append(el("p","Pixels and geometry were already in memory. The clock includes coverage and the result table. Peak memory includes input setup."));
     }
     if (c.boundary === "reuse") {
       wrap.append(el("p","This clock includes a fresh build for each prepared path and all calls. Verification follows the last query and is timed separately."));

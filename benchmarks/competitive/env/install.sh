@@ -135,6 +135,9 @@ function component() (
       zarr-http)
         install_wheels zarr-http --target "$work/za/libs"
         ;;
+      arrays)
+        install_wheels arrays --target "$work/arrays/libs"
+        ;;
       sampling)
         "$py" -m venv "$work/bpython"
         "$work/bpython/bin/python" -m pip install --only-binary=:all: --require-hashes --no-deps -r "$root/wheels/sampling.lock"

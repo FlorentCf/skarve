@@ -44,6 +44,7 @@ RASTERS = {
     "many-zones/raster.tif":"Synthetic hills · 100M pixels",
 }
 BOUNDARIES = {
+    "decoded":"Decoded raster and zones in memory",
     "bundle":"Four sources at once",
     "arrivals":"Four successive rasters",
     "warm-files":"Warm process, reopen files",

@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 38 supplemental studies or components and 70 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 42 supplemental studies or components and 66 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -514,7 +514,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** Python and geospatial wheels
 * **Comparison** Category screening is a different result. Its reference implementation delegates coverage to the measured C++ family.
 
-### [raster](https://github.com/cran/raster) · A B C · Related
+### [raster](https://github.com/cran/raster) · A B C · Study
 
 [Source](https://github.com/cran/raster/tree/3f64977b51a3b7c565f1309a462cb35f66daeafe) · [development 3f64977b5](https://github.com/cran/raster/tree/3f64977b51a3b7c565f1309a462cb35f66daeafe) · 2025-03-28 · No 2026 commit seen
 
@@ -527,9 +527,9 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** R cluster option
 * **Inputs** RasterLayer, RasterStack and SpatialPolygons · **Remote** Through backing reader
 * **Install** R raster, exactextractr for exact path
-* **Comparison** Legacy workflow. Exact path delegates. Weight normalization and nonempty fallback can alter sums. CRAN mirror activity only.
+* **Comparison** Legacy exactextractr path with normalization and the small-polygon fallback disabled. Test raw fractions on decoded rasters for 3 km, 30 km and road zones. CRAN mirror activity only.
 
-### [stars and sf](https://github.com/r-spatial/stars) · A C · Related
+### [stars and sf](https://github.com/r-spatial/stars) · A C · Study
 
 [Source](https://github.com/r-spatial/stars/blob/e53f35696841c3730969c5fbdb18ea46e72f1279/R/aggregate.R) · [development e53f35696](https://github.com/r-spatial/stars/tree/e53f35696841c3730969c5fbdb18ea46e72f1279) · 2026-12-10 · Activity in 2026
 
@@ -542,7 +542,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** GDAL, NetCDF, sf and stars objects · **Remote** GDAL and NetCDF provider dependent
 * **Install** R stars and sf, recent GEOS and GDAL
-* **Comparison** Development 0.7-5. A user function requires explicit weighting and ID policy. Test the actual selected reducer separately.
+* **Comparison** Development 0.7-5. Use exact aggregation with sum on the decoded 3 km, 30 km and road-zone inputs. The dense pixel-by-zone coverage matrix precludes a full H3 run on this host.
 
 ### [zonal for R](https://github.com/mikejohnson51/zonal) · A D · Related
 
@@ -559,7 +559,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** R source and geospatial dependencies
 * **Comparison** Shares extraction backend. Fixed-grid reuse matters for time series. No transfer of Python cache timings.
 
-### [xvec](https://github.com/xarray-contrib/xvec) · A C · Related
+### [xvec](https://github.com/xarray-contrib/xvec) · A C · Study
 
 [Source](https://github.com/xarray-contrib/xvec/blob/7bc89b7219e51a496a6695313727e8dbb1162652/xvec/zonal.py) · [development 7bc89b721](https://github.com/xarray-contrib/xvec/tree/7bc89b7219e51a496a6695313727e8dbb1162652) · 2026-12-03 · Activity in 2026
 
@@ -572,9 +572,9 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Dask use depends on chosen method
 * **Inputs** xarray, geometry coordinates, vector cubes · **Remote** Via xarray loaders
 * **Install** Python xvec and method-specific extras
-* **Comparison** Exact path delegates, and binary aggregations have different overlap constraints. Array integration is unmeasured.
+* **Comparison** Exactextract method on decoded xarray data, both traversal strategies. Results include conversion to the labeled output. Binary aggregation and distributed execution remain unmeasured.
 
-### [rasterix](https://github.com/xarray-contrib/rasterix) · A C E · Related
+### [rasterix](https://github.com/xarray-contrib/rasterix) · A C E · Study
 
 [Source](https://github.com/xarray-contrib/rasterix/tree/0af186d0d12dfb13b0012a7f228dec5b307c3a04) · [development 0af186d0d](https://github.com/xarray-contrib/rasterix/tree/0af186d0d12dfb13b0012a7f228dec5b307c3a04) · 2026-10-27 · Activity in 2026
 
@@ -587,7 +587,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Dask-aware wrappers
 * **Inputs** xarray and vector coordinates · **Remote** Via xarray loaders
 * **Install** Python package and selected backend
-* **Comparison** Kernel families represented separately. Distributed wrapper overhead and memory remain open. Check release compatibility with default branch.
+* **Comparison** Sparse exactextract coverage on decoded xarray data, both traversals, with a timed NumPy weighted sum. Distributed scheduling and cached weights are outside this test.
 
 ### [regionmask](https://github.com/regionmask/regionmask) · B C · Study
 
