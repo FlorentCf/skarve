@@ -70,8 +70,11 @@ def key(row):
 
 def resolve(primary, repeat, *, candidate=CANDIDATE):
     """The only function that decides which stage may support a claim."""
+    if candidate not in PRODUCTS:
+        from freeze import RECHECK, frozen
+        must((RECHECK/"freeze.json").is_file() and candidate==frozen(),"Unverified replacement")
     p = {key(r):r for r in primary["pairs"]}
-    must(candidate in PRODUCTS and primary["commit"]==candidate and len(p)==len(primary["pairs"])==PLAN["family_size"]
+    must(primary["commit"]==candidate and len(p)==len(primary["pairs"])==PLAN["family_size"]
          and all(r["stage"]=="primary" for r in p.values()), "Missing or duplicate primary slots")
     expected = {k for k in p if triggered(p[k])}
     selected = {k[0] for k in expected}
@@ -166,6 +169,11 @@ def validate_launch(tag, meta, candidate=CANDIDATE, *, public=None):
         if field in ("cpus","memory_mib","rtt_ms","cache_mib","reuse_index"):
             requested = list(map(int,requested))
         value = requested if field in ("cases","engines","cpus") else requested[0]
+        if tag=="confirm" and field=="cases":
+            # reproduce.restrict_confirmation retains an ordered subset.
+            # resolve() independently requires the complete triggered roster.
+            must(meta[field],"Empty confirmation")
+            value=[name for name in value if name in meta[field]]
         must(meta[field]==value,f"Recorded {field} do not match {tag} command")
     if meta.get("category")=="many-zones":
         return

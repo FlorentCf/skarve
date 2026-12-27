@@ -29,9 +29,23 @@ def require(condition, context):
         raise ValueError(f"Inconsistent evidence: {context}")
 
 
+def location(revision):
+    if revision in (ENGINE,EARLY):
+        return HERE/("data/rc" if revision==ENGINE else "data")
+    # Keep this reader independent of the study code, including freeze.py.
+    path=HERE/"data/recheck/freeze.json"
+    require(path.is_file(),"Unknown evaluation object")
+    receipt=json.loads(path.read_bytes())
+    require(revision==receipt["branch_commit"]==receipt["engine"]["commit"]==receipt["handoff"]["commit"]
+            and len(revision)==40 and all(c in "0123456789abcdef" for c in revision)
+            and receipt["branch"]=="rc/v0.5.0" and len(receipt["workflows"])==2 and
+            all(w["head_sha"]==revision and w["conclusion"]=="success" for w in receipt["workflows"]),
+            "Inconsistent replacement identity")
+    return HERE/"data/recheck/public/family"
+
+
 def clocks(directory, stage, names, cpus, n, revision):
-    require(revision in (ENGINE,EARLY), "Unknown evaluation object")
-    root = HERE/("data/rc" if revision==ENGINE else "data")
+    root = location(revision)
     path = root/"measured"/(directory+"-"+revision[:7])
     h = json.loads((path/"host.json").read_bytes())
     engines = PLAN["targets"] + PLAN["comparators"]
@@ -145,10 +159,17 @@ def verify(rows, file):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv",type=Path,default=HERE/"data/export/decisions.csv")
+    parser.add_argument("--csv",type=Path)
+    parser.add_argument("--replacement",action="store_true")
     args = parser.parse_args()
-    outcomes = list(recalculate())
-    verify(outcomes,args.csv)
+    revision=ENGINE
+    dest=HERE/"data/export/decisions.csv"
+    if args.replacement:
+        revision=json.loads((HERE/"data/recheck/freeze.json").read_bytes())["engine"]["commit"]
+        require(revision not in (ENGINE,EARLY),"Replacement must be a different commit")
+        dest=HERE/"data/recheck/export/decisions.csv"
+    outcomes = list(recalculate(revision))
+    verify(outcomes,args.csv or dest)
     for group in ("direct vs others","SKV vs others","SKV vs direct"):
         selected = [r for (_,_,a,b),r in outcomes if group==(
             "direct vs others" if a=="skarve" else "SKV vs direct" if b=="skarve" else "SKV vs others")]

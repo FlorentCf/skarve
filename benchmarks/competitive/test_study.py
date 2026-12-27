@@ -65,6 +65,16 @@ class Study(unittest.TestCase):
         self.assertRaises(ValueError,resolve,a,dict(b,pairs=b["pairs"][:-1]))
         self.assertRaises(ValueError,resolve,dict(a,pairs=a["pairs"]+[a["pairs"][0]]),b)
         self.assertRaises(ValueError,resolve,dict(a,confirmation=[]),b)
+        self.assertRaises(ValueError,resolve,dict(a,commit="d"*40),dict(b,commit="d"*40),candidate="d"*40)
+
+    def test_confirm_command_keeps_only_scheduled_cases(self):
+        from study import validate_launch, RELEASE, read_json
+        folder=RELEASE/"measured"/("confirm-"+CANDIDATE[:7])
+        meta=read_json(folder/"host.json")
+        for names in (["three"],["retail"],["three","thirty"],["thirty","retail"]):
+            validate_launch("confirm",dict(meta,cases=names))
+        for names in ([],["drive"],["three","three"],["retail","three"]):
+            self.assertRaises(ValueError,validate_launch,"confirm",dict(meta,cases=names))
 
     def test_local_recipes(self):
         args = Namespace(engine=None,library=None,binary=None,gdal=None,r=None)
