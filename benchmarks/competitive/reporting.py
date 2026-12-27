@@ -13,7 +13,7 @@ from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
 from inference import PLAN
 from method_index import counted
 from study import gather
-from stability import diagnostics, replication_checks
+from stability import diagnostics, host_checks, replication_checks
 from tradeoffs import external, faster, skarve
 
 DASH = "—"
@@ -222,6 +222,28 @@ def stability(data):
            "serialized numeric columns and IDs in output order. Stability alone cannot establish accuracy.")
     yield table(["ID","Answers","Distinct digests"],
                 [[c["case"],c["answers"],c["unique"]] for c in observed["answers"]])
+    panel = host_checks(data)
+    if panel:
+        active = [r for r in panel if r["eligible"]]
+        selected = {(r["case"],r["engine"]):r["common_sha256"] for r in active if r["identical"]}
+        matches = sum(bool(selected.get((k,"skarve"))) and
+                      selected[k,"skarve"] == selected.get((k,"skarve-skv"))
+                      for k in PLAN["workloads"])
+        yield "## Did the same method return the same table across machines?"
+        yield (f"The [full panel](../data/export/host_answers.csv) covers {len(panel)} case and method "
+               "combinations. It checks all timed calls on one and four CPUs in the initial and later local "
+               "samples and both complete public replicas. Each combination must be eligible in all eight "
+               "settings. The selected confirmation block and warm-ups have no part in this comparison. "
+               f"Of {len(active)} eligible combinations, {sum(r['identical'] for r in active)} returned a "
+               f"single digest throughout. Direct and SKV also matched each other on {matches} of "
+               f"{len(PLAN['workloads'])} cases. These checks cover the serialized outputs of each adapter. "
+               "A different digest can reflect row order or numeric formatting. A shared error can repeat.")
+        values = []
+        for engine in PLAN["targets"] + PLAN["comparators"]:
+            items = [r for r in active if r["engine"] == engine]
+            values.append([engine, len(items), len(PLAN["workloads"])-len(items),
+                           sum(r["successful"] for r in items), sum(r["identical"] for r in items)])
+        yield table(["Setting","Eligible cases","Excluded cases","Eligible answers","Identical cases"],values)
     yield "## Which directions held on repetition?"
     yield ("[One row per original slot and applicable job](../data/export/replications.csv) records the "
            "later sample on the same host and the separate public jobs for each roster. Count only previously "

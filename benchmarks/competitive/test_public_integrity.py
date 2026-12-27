@@ -78,3 +78,25 @@ class ProvenanceTests(unittest.TestCase):
         for note in (generic, layout):
             self.assertEqual(library(dict(notices=[note])),identity)
         self.assertRaises(ValueError,library,dict(notices=[]))
+
+    def test_identical_counters_between_independent_artifact_reviews(self):
+        from public_calls import attach
+        from replications import FIXED, FULL, load
+        from reproduce import CANDIDATE
+
+        def archived(run):
+            return json.loads((ROOT / "data/actions" / f"{run}.json").read_bytes())
+
+        for cases, source, first, second, n in [(FULL,52049175449,52057707913,52061395704,5040),
+                                                (FIXED,52058633079,52059755494,52061436515,4704)]:
+            reports = load(ROOT / "data/actions" / f"{source}.json", CANDIDATE, cases)
+            old = list(attach(archived(source), archived(first), reports))
+            builds = {}
+            new = list(attach(archived(source), archived(second), reports, builds=builds))
+            self.assertEqual(len(builds), 2)
+            self.assertEqual(len(new), n)
+            self.assertTrue(all(bool(c["answer_sha256"]) == (c["status"] == "ok") for c in new))
+            for record in new:
+                record.pop("answer_sha256")
+                record["review_run"] = first
+            self.assertEqual(old, new)

@@ -14,7 +14,7 @@ from study import gather
 from method_index import counted, lookup
 from costs import format_choices
 from tradeoffs import advantage, external, faster
-from stability import diagnostics, replication_checks
+from stability import diagnostics, host_checks, replication_checks
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -202,6 +202,9 @@ def write_exports(data,out):
         (out/"revisions.csv").write_bytes(csv_bytes(pack(list(compare(earlier,data["decisions"])))))
         checks=diagnostics(data)
         (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))
+        panel = host_checks(data)
+        if panel:
+            (out/"host_answers.csv").write_bytes(csv_bytes(pack(panel)))
         for name,group in (("sensitivity","pairs"),("answers","answers")):
             (out/(name+".csv")).write_bytes(csv_bytes(pack(checks[group])))
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from itertools import product
 from statistics import median
 
 from evidence import must, rows
@@ -14,6 +15,74 @@ def within_direction(samples,verdict):
     if not samples or verdict not in ("win","loss"):
         return None
     return median(samples)>HIGH if verdict=="win" else median(samples)<LOW
+
+
+def host_checks(data):
+    """Compare complete rosters, including failed and ineligible settings.
+
+    The confirmation has a selected set of cases at one CPU budget only.
+    Its answers appear in diagnostics instead of changing this denominator.
+    """
+    from public_calls import export_rows
+    from public_integrity import HASH
+    local = [s for s in data["series"] if s["study"] in ("primary", "temporal")]
+    remote = [s for s in data["series"] if s["study"] == "full"]
+    if not remote or not any("environment" in s for s in remote) or len(local) < 2:
+        return []
+    samples = local + remote
+    must(len({s["name"] for s in samples}) == 4 and len(remote) == 2 and
+         {s["study"] for s in local} == {"primary", "temporal"} and len(local) == 2 and
+         all("environment" in s for s in remote) and
+         all(s["commit"] == data["candidate"] for s in samples), "Incomplete host panel")
+    methods = PLAN["targets"] + PLAN["comparators"]
+    keys = list(product(PLAN["workloads"], methods))
+    expected = {(case, method, cpu) for case, method in keys for cpu in PLAN["cpu_budgets"]}
+    settings = defaultdict(Counter)
+    outcomes = defaultdict(Counter)
+    digests = defaultdict(Counter)
+    scheduled = set()
+    for s in samples:
+        n = PLAN["repetitions"] if s["study"] == "primary" else 13
+        roster = {(c["case"], c["engine"], c["cpus"]) for c in s["cells"]}
+        must(len(s["cells"]) == len(roster) and roster == expected, "Unmatched host roster")
+        for c in s["cells"]:
+            key = c["case"], c["engine"]
+            must(c["planned"] == n, "Unexpected host panel size")
+            settings[key][c["status"]] += 1
+            must(c["eligible"] == (c["status"] == "ok"), "Mislabeled eligibility")
+            scheduled.update((s["name"], *key, c["cpus"], i) for i in range(1, n+1))
+
+    def observe(series, case, record, digest):
+        i = record["rep"]
+        if not i:
+            return
+        key = case, record["engine"]
+        slot = series, *key, record["cpus"], i
+        must(slot in scheduled, "Unexpected or duplicated host round")
+        scheduled.remove(slot)
+        outcomes[key][record["status"]] += 1
+        if record["status"] == "ok":
+            must(HASH.fullmatch(digest or ""), "Successful call without fingerprint")
+            digests[key][digest] += 1
+
+    for s in local:
+        for r in rows(ROOT/s["source"]/"trials.jsonl"):
+            observe(s["name"], r["workload"], r, (r.get("check") or {}).get("answer_sha256"))
+    for r in export_rows(dict(series=remote)):
+        observe(r["series"], r["case"], r, r["answer_sha256"])
+    must(not scheduled, "Missing host rounds")
+    result = []
+    for key in keys:
+        hashes = digests[key]
+        total = outcomes[key].total()
+        eligible = set(settings[key]) == {"ok"}
+        must(not eligible or hashes.total() == total, "Eligible panel with missing answers")
+        stable = len(hashes) == 1 if eligible else None
+        result.append(dict(case=key[0], engine=key[1], samples=len(samples), slots=total,
+                           successful=hashes.total(), distinct=len(hashes), eligible=eligible,
+                           identical=stable, common_sha256=next(iter(hashes)) if stable else None,
+                           settings=dict(settings[key]), statuses=dict(outcomes[key]), digests=dict(hashes)))
+    return result
 
 
 def diagnostics(data):
