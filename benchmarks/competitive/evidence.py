@@ -187,7 +187,7 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
     n = meta["pairs"]
     spec = batch if batch is not None else CASES[name]
     semantics = "Planar fractional" if batch is not None else definition(name,engine)
-    if batch is not None and batch["profile"] == "percentiles" and engine == "cogzilla":
+    if batch is not None and batch.get("profile") == "percentiles" and engine == "cogzilla":
         semantics = COGZILLA_RANKS
     width = spec.get("width",3) if batch is not None else len(fields(name))
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
