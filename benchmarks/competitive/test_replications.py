@@ -20,9 +20,10 @@ class ReplicationReview(unittest.TestCase):
                                       for grid in GRIDS for n in BUDGETS])
         ref = json.loads((ROOT/"data/definitions/planar.json").read_bytes())
         local = ROOT/"data/measured/tiles/host.json"
-        scripts = (json.loads(local.read_bytes())["scripts"] if local.is_file() else
-                   {s:sha(ROOT/s) for s in ("run.py","worker.py","worker.R","oracle.py",
-                                              "access.py","agreement.py","retile.py")})
+        scripts = json.loads((ROOT/"data/definitions/public_drivers.json").read_bytes())[
+            "63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc"]
+        if local.is_file():
+            self.assertEqual(json.loads(local.read_bytes())["scripts"],scripts)
         holdout = sha(ROOT/"holdout.json")
         info = dict(cpus=[1,4],cpu_ids=[0,1,2,3],holdout=holdout,settings=SETTINGS,
                     rasterio="1.5.2",gdal="3.12.2",program=scripts["retile.py"])

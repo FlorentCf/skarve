@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population or layouts.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain or layouts.
         type: string
         default: ''
 
@@ -218,7 +218,7 @@ jobs:
     if: inputs.intensity == 'replicate' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     # The full roster also keeps the slower alternate-area measurements.
-    timeout-minutes: ${{ inputs.filter == 'full' && 300 || 90 }}
+    timeout-minutes: ${{ inputs.filter == 'full' && 300 || inputs.filter == 'terrain' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -257,6 +257,9 @@ jobs:
       - name: Display single-CPU measurements on the extended roster
         if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles'
         run: python benchmarks/competitive/runner_review.py scratch/replication --budget 1
+      - name: Check single-CPU measurements against the terrain manifest
+        if: inputs.filter == 'terrain'
+        run: python "$RUNNER_TEMP/holdout/driver/runner_review.py" scratch/replication --budget 1
       - name: Keep raw observations and environment
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

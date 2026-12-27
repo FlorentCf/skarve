@@ -1,0 +1,75 @@
+{
+  "dem_tiles": [
+    "N50_00_E003_00",
+    "N50_00_E004_00",
+    "N50_00_E005_00",
+    "N51_00_E004_00"
+  ],
+  "workloads": {
+    "cover_03": {
+      "count": 1,
+      "geojson_sha256": "463d40ccbe84e2d6059045d22698cfc2f449cd616ce5f488c4aa522910517eca",
+      "label": "WorldCover \u00b7 3 km radius",
+      "mode": "single",
+      "raster": "worldcover_10m_cog.tif",
+      "stats": "range"
+    },
+    "cover_10": {
+      "count": 1,
+      "geojson_sha256": "3033bded23d8af5edc8f8a9530a613318247fe37dea310e1e126198dda7d2ece",
+      "label": "WorldCover \u00b7 10 km radius",
+      "mode": "single",
+      "raster": "worldcover_10m_cog.tif",
+      "stats": "range"
+    },
+    "cover_48": {
+      "count": 1,
+      "geojson_sha256": "78b9d16f4f1595cb1dbd47195536554ed68960c9c25b5a724c72d9d81345df5a",
+      "label": "WorldCover \u00b7 48 km radius",
+      "mode": "single",
+      "raster": "worldcover_10m_cog.tif",
+      "stats": "range"
+    },
+    "cover_h3": {
+      "count": 1000,
+      "geojson_sha256": "6f51f4624c8680763e5e592f363b43fb9c0030b651816835396ac2b39f3f5e85",
+      "label": "WorldCover \u00b7 1,000 H3 cells at resolution 8",
+      "mode": "batch",
+      "raster": "worldcover_10m_cog.tif",
+      "stats": "range"
+    },
+    "dem_02": {
+      "count": 1,
+      "geojson_sha256": "8851c4c46390f88115cbe6372dda98e690ce30719cea021a348957d34b0b5b98",
+      "label": "Elevation \u00b7 2 km radius",
+      "mode": "single",
+      "raster": "copernicus_dem_30m_utm.tif",
+      "stats": "standard5"
+    },
+    "dem_12": {
+      "count": 1,
+      "geojson_sha256": "293a7b91f17204ee2d394370144decc88212942faf2f9bd38bd5f63a3926e01c",
+      "label": "Elevation \u00b7 12 km radius",
+      "mode": "single",
+      "raster": "copernicus_dem_30m_utm.tif",
+      "stats": "standard5"
+    },
+    "dem_35": {
+      "count": 1,
+      "geojson_sha256": "d1520b730e26930dcdabdba4ebefad54c5dfd724c6464e8a407de6748f276116",
+      "label": "Elevation \u00b7 35 km radius",
+      "mode": "single",
+      "raster": "copernicus_dem_30m_utm.tif",
+      "stats": "standard5"
+    },
+    "dem_tiny": {
+      "count": 100,
+      "geojson_sha256": "d61050ee1438216bff0453cd0b9750830acf62a4a3b18ba78e3677f9edcb5795",
+      "label": "Elevation \u00b7 100 subpixel squares",
+      "mode": "batch",
+      "raster": "copernicus_dem_30m_utm.tif",
+      "stats": "standard5"
+    }
+  },
+  "worldcover": "33190aed23427fede8bcb6b99d70aa423ba718644cf2c07453cb6ce09ff08464"
+}

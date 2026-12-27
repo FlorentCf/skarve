@@ -20,6 +20,8 @@ case "${REPLICATION_SET:-}" in
       rasters=(pop.tif rwanda_pop.tif) ;;
   remaining) cases=(hex boxes coast landsat)
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
+  terrain) cases=(cover_03 cover_10 cover_48 cover_h3 dem_02 dem_12 dem_35 dem_tiny)
+           rasters=(worldcover_10m_cog.tif copernicus_dem_30m_utm.tif) ;;
   full) cases=(three thirty drive admin coast boxes retail hex landsat)
         rasters=(pop.tif rwanda_pop.tif dem.tif night.tif landsat.tif)
         frozen="$PWD/original-driver/benchmarks/competitive"
@@ -60,7 +62,7 @@ case "$1" in
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
         'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
     fi
-    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles ]]; then
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain ]]; then
       python "$driver/env/vendor.py" "$base" cogzilla
       py="$(command -v python)"
       (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
@@ -95,7 +97,11 @@ case "$1" in
     ;;
   input)
     python -m unittest discover -s "$driver"
-    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
+    if [[ "${REPLICATION_SET:-}" == terrain ]]; then
+      host_python="$(command -v python)"
+      PATH="$base/gdal/bin:$PATH" "$host_python" "$driver/terrain.py" prepare --base "$base" --report "$report"
+      driver="$base/driver"
+    elif [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       # Use the same CLI tools as the other readers for raster preprocessing.
       host_python="$(command -v python)"
       PATH="$base/gdal/bin:$PATH" "$host_python" "$driver/population.py" prepare --base "$base" --report "$report"
@@ -118,6 +124,9 @@ PY
       driver="$frozen"
     fi
     python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
+    if [[ "${REPLICATION_SET:-}" == terrain ]]; then
+      python benchmarks/competitive/terrain.py emit --base "$base" --report "$report"
+    fi
     if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       python benchmarks/competitive/population.py emit --base "$base" --report "$report"
       if [[ "${REPLICATION_SET:-}" == layouts ]]; then
@@ -150,7 +159,7 @@ PY
         --logs "$base/logs" --output "$report/paired"
       exit 0
     fi
-    if [[ "${REPLICATION_SET:-}" == population ]]; then
+    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == terrain ]]; then
       driver="$base/driver"
     fi
     if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
@@ -168,6 +177,9 @@ PY
       exit 0
     fi
     extra=()
+    if [[ "${REPLICATION_SET:-}" == terrain ]]; then
+      extra=(cogzilla)
+    fi
     if [[ "${REPLICATION_SET:-}" == tiles ]]; then
       extra=(cogzilla skarve-cog exact-feature-cog exact-raster-cog gdal-feature-cog gdal-raster-cog terrio-cog
         cogzilla-cog --cog "$base/cog")
@@ -181,7 +193,7 @@ PY
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles ]]; then
+    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain ]]; then
       python "$driver/runner_review.py" "$report" --budget 4
     else
       python "$driver/runner_review.py" "$report"

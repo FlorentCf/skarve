@@ -11,6 +11,7 @@ from evidence import contrast, must, percentile, read_json
 from inference import bounds, crossover
 from native_commands import CASES_SUM, GEOMETRY_ROSTER, ROSTER, TERRIO_DIGEST
 from population import CASES as POPULATION, checked_manifest, digest, encode
+from terrain import CASES as TERRAIN, HEADER as TERRAIN_INPUTS, checked_manifest as terrain_manifest
 from run import sha
 
 
@@ -31,6 +32,26 @@ REPACKED = tuple(k+"-cog" for k in UNPACKED if k!="skarve-skv")
 TILE_ENGINES = UNPACKED + REPACKED
 TILE_HEADER = "COG sources and readers"
 TILE_COST = "COG conversion costs"
+TERRAIN_HEADER = "Terrain program receipts and verified CPU assignments"
+
+
+def verify_terrain(inputs, receipt):
+    refs = inputs["references"]
+    must(set(refs)==set(TERRAIN) and all(re.fullmatch("[0-9a-f]{64}",v) for v in refs.values()),
+         "Invalid terrain answer keys")
+    must(receipt["reference"]==refs and receipt["engines"]==list(UNPACKED)
+         and receipt["cases"]==list(TERRAIN) and receipt["cpus"]==list(BUDGETS)
+         and receipt["boundary"]=="warm-files" and receipt["cache_mib"]==128
+         and receipt["stage"]=="secondary" and receipt["pairs"]==REG["secondary"]["repetitions"]
+         and receipt["registration"]==sha(ROOT/"registration.json")
+         and receipt["cogzilla"]=="0.18.0" and receipt["python"].startswith("3.12.")
+         and re.fullmatch("[0-9a-f]{64}",receipt["module"])
+         and receipt["source"]==read_json(ROOT/"env/sources.json")["cogzilla"]["sha256"]
+         and receipt["gdal_lock"]==sha(ROOT/"env/gdal-linux-64.lock")
+         and digest(json.dumps(receipt["scripts"],sort_keys=True).encode())==
+             "eafc569111d927f444a2bc9350271ef29201a38d11f9b09543a1da1bc38919a4",
+         "Different terrain program, inputs or lock")
+    return terrain_manifest(inputs)
 
 
 def verify_tiles(receipt, costs):
@@ -77,7 +98,7 @@ def verify_full(obj):
 def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST):
     first, library, locked, trials, header, *builds = text.splitlines()
     must(first.startswith(f"Engine {commit} • "), "Engine mismatch")
-    expected = digest(encode(manifest)) if workloads==POPULATION else sha(ROOT/"holdout.json")
+    expected = digest(encode(manifest)) if workloads in (POPULATION,TERRAIN) else sha(ROOT/"holdout.json")
     must(locked == "Holdout SHA-256 "+expected, "Input mismatch")
     must(re.fullmatch("Library SHA-256 [0-9a-f]{64}",library) and
          re.fullmatch("Trials SHA-256 [0-9a-f]{64}",trials), "Missing binary or raw data digest")
@@ -120,7 +141,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
                 boundary="cli" if engines == ROSTER else "warm-files",
                 planned=n,index=engine in ("skarve-skv","prefix-map",*REPACKED),raster=spec["raster"],
                 semantics="Planar fractional")
-    if name in POPULATION:
+    if name in POPULATION or name in TERRAIN:
         info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
                     bands=manifest["rasters"][spec["raster"]]["bands"],profile=spec["stats"],mode=spec["mode"])
     if engines==GEOMETRY_ROSTER:
@@ -151,7 +172,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
         must(workloads==NATIVE,"Unexpected native workloads")
@@ -163,6 +184,10 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
+    if workloads==TERRAIN:
+        engines = UNPACKED
+        expected.update((TERRAIN_INPUTS,TERRAIN_HEADER))
+        manifest=verify_terrain(json.loads(tables[TERRAIN_INPUTS]),json.loads(tables[TERRAIN_HEADER]))
     if workloads==TILES:
         engines = TILE_ENGINES
         expected.update((TILE_HEADER,TILE_COST))
@@ -246,12 +271,15 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
     reports = []
+    if workloads==TERRAIN:
+        inputs = [n["message"] for j in data["jobs"] for n in j["notices"] if n["title"]==TERRAIN_INPUTS]
+        must(len(inputs)==2 and inputs[0]==inputs[1],"Different terrain sources, conversion or answer keys")
     if workloads==POPULATION:
         inputs = [n["message"] for j in data["jobs"] for n in j["notices"]
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if (workloads in (FULL,RECIPES,TILES) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads in (FULL,RECIPES,TILES,TERRAIN) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
         reports.append(review(job,data["id"],commit,workloads,geojson=geojson))

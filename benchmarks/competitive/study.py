@@ -231,6 +231,10 @@ def driver_path(key):
 def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
     import hashlib
+    for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
+        for key,digest in files.items():
+            raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)
+            must(hashlib.sha256(raw).hexdigest()==digest,f"Public program changed at {rev} · {key}")
     identity = read_json(DATA/"definitions/candidate.json")
     for key,value in verify().items():
         if key!="archive_compared":

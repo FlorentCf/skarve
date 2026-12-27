@@ -88,7 +88,21 @@ def replication(folder, budget=None, expected=None, source=None):
             lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row['ms'])} "
                          f"{row['bytes']} {row['status']}")
         notice("COG conversion costs","\n".join(lines))
-    if "cogzilla" in meta["engines"] and not tiles and budget==1:
+    if (folder/"terrain.json").is_file() and budget==1:
+        info = full_receipt(meta)
+        info.pop("r_lock")
+        for r in rows(run/"trials.jsonl"):
+            if not r.get("ok"):
+                continue
+            expected_mask = meta["cpu_ids"][:r["cpus"]]
+            if (r.get("assigned_cpus") != expected_mask or not r.get("observed_cpus")
+                    or not set(r["observed_cpus"]) <= set(expected_mask)):
+                raise ValueError("Missing or unexpected CPU assignment")
+        raw = json.dumps(info,separators=(",",":"))
+        if len(raw.encode())>4060:
+            raise ValueError("Terrain metadata too large")
+        notice("Terrain program receipts and verified CPU assignments",raw)
+    elif "cogzilla" in meta["engines"] and not tiles and budget==1:
         # Nine case tables plus one header per job step.
         info = json.dumps(full_receipt(meta),separators=(",",":"))
         if len(info.encode())>4060:

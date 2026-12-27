@@ -328,7 +328,7 @@ def acquire_copernicus_dem(raw_dir: Path, raster_dir: Path) -> dict:
     meta = inspect_raster(out_cog)
     meta.update({
         "id": "copernicus_dem_30m_utm",
-        "title": "Copernicus DEM GLO-30 2x2 Mosaic (Belgium, EPSG:32631 30m)",
+        "title": "Copernicus DEM GLO-30 four-tile mosaic (Belgium, EPSG:32631 30m)",
         "source_url": tile_urls[1],
         "source_urls": tile_urls,
         "live_s3_tile_url": tile_urls[1],
@@ -544,7 +544,7 @@ def build_workloads(rasters: dict[str, dict], boundaries: dict[str, dict], zones
     bel_adm4 = Path(boundaries["bel_adm4"]["path"])
     nld_adm2 = Path(boundaries["nld_adm2"]["path"])
 
-    # --- 1. WorldCover 10m COG (EPSG:4326, 36,000 x 36,000, [3E..6E, 51N..52N]) ---
+    # --- 1. WorldCover 10m COG (EPSG:4326, 36,000 x 36,000, [3E..6E, 51N..54N]) ---
     wc = rasters["worldcover_10m_cog"]
     wc_dir = zones_dir / "worldcover_10m_cog"
     # Center (4.50E, 51.50N) cleanly fits circles up to 48 km radius inside N51E003
