@@ -113,6 +113,8 @@ function component() (
       cli)
         cc -O2 -Wall -Wextra -Werror "$bench/cli_meter.c" -o "$work/meter"
         cc -O2 -Wall -Wextra -Werror -DCOMMAND_TIMEOUT_SECONDS=600 "$bench/cli_meter.c" -o "$work/meter600"
+        cc -std=c11 -O2 -Wall -Wextra -Werror -DCLI_CLOCK "$bench/cli_io.c" -o "$work/page-meter"
+        cc -std=c11 -O2 -Wall -Wextra -Werror "$bench/cli_io.c" -o "$work/cli_io"
         bash "$bench/install_cli.sh" "$gdal" "$work/cpp" "$jobs"
         ;;
       r-current)

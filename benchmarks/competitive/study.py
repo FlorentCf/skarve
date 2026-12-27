@@ -124,10 +124,12 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
                 "terra_current":"r-current/terra/libs/terra.so","controlledburn":"r-extra/controlledburn/libs/controlledburn.so",
                 "gridburn":"r-grid/gridburn/libs/gridburn.so","libgeos":"r-grid/libgeos/libs/libgeos.so",
                 "exactextractr_dev":"r-exact-dev/exactextractr/libs/exactextractr.so"}
+    if tag=="page-cache":
+        binaries["meter"] = "page_meter"
     for k, product in binaries.items():
         if k+"_sha256" in meta:
             must(meta[k+"_sha256"]==artifacts[product],f"Different {product} for {tag}")
-    if tag in ("native-cli","features-cli","million"):
+    if tag in ("native-cli","features-cli","million","page-cache"):
         must(all(k+"_sha256" in meta for k in ("binary","library","exact","gdal","meter")),
              f"Missing command binary or meter receipt for {tag}")
     for field in ("cases","engines","cpus","stage","boundary","memory_mib","rtt_ms","cache_mib","reuse_index","rule","layout"):
@@ -175,6 +177,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     if tag=="pip-readers":
         from pip_readers import verify as verify_pip
         verify_pip(meta)
+    if tag=="page-cache":
+        from page_cache import verify as verify_cache
+        verify_cache(meta)
     if tag=="satellite":
         from satellite import verify as verify_satellite
         verify_satellite(meta)
@@ -234,6 +239,13 @@ def local(tag, folder, builds, *, candidate=CANDIDATE):
     root = data_root(tag,candidate)
     report.update(study=tag, title=SERIES[tag]["label"], driver=SERIES[tag]["driver"], machine=HOST,
                   source=str(root.relative_to(ROOT)/"measured"/folder.name), location="Local")
+    if tag=="page-cache":
+        state = meta["input_cache"]
+        report["title"] += f" · {state} file cache"
+        for cell in report["cells"]:
+            cell["cache"] = state
+        for price in report["costs"]:
+            price["cost_scope"] = f"separate local build, {state} input pages before each read"
     return report
 
 
@@ -255,6 +267,13 @@ def local_series(partial,candidate):
         area,name = raw_path(spec["steps"][-1],candidate[:7])
         if (root,area,name) not in present:
             missing.append(tag)
+        elif tag=="page-cache":
+            from page_cache import paired_trials
+            start = raw_path(spec["steps"][0],candidate[:7])[1]
+            cold,warm = root/area/start,root/area/name
+            list(paired_trials(cold,warm))
+            for path in (cold,warm):
+                available.append(local(tag,path,root/"build",candidate=candidate))
         elif area=="measured":
             available.append(local(tag,root/area/name,root/"build",candidate=candidate))
     if "confirm" in missing and any(q["study"]=="primary" and not q["confirmation"] for q in available):

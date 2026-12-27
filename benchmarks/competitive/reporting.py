@@ -365,7 +365,7 @@ SECTIONS = {
                 ("temporal","replica","remaining","full","recipes","native","features","retiled","fixed","transfer","strips","rust")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","terrain","belgium")),
     "FILES":("Environmental data, source versions and large batches",
-             ("native-cli","features-cli","million","scale","environment","stress","higher","percentiles","bundle","arrivals",
+             ("native-cli","features-cli","page-cache","million","scale","environment","stress","higher","percentiles","bundle","arrivals",
               "zonal-bundle","zonal-arrivals",
               "dev","more-r","more-r-five","satellite")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",

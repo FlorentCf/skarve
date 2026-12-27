@@ -81,10 +81,12 @@ def verify(receipt,folder):
 
 
 def export_rows():
+    binary = read_json(ROOT/"env/rc.json")["local_artifacts"]["cli_io"]
     for tag in TAGS:
         receipt = read_json(ROOT/"data/definitions"/f"io_{tag}.json")
         series = f"million-{CANDIDATE[:7]}" if tag=="million" else tag
-        must(receipt["study"]==tag and receipt["series"]==series,"Different CLI experiment")
+        must(receipt["study"]==tag and receipt["series"]==series and receipt["meter"]==binary,
+             "Different CLI experiment or meter")
         verify(receipt,ROOT/"data/rc/measured"/series)
         for r in receipt["calls"]:
             yield dict(study=tag,series=series,source="untimed replay",case=r["workload"],

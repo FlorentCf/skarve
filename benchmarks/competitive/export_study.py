@@ -167,6 +167,11 @@ def write_exports(data,out):
     if data["candidate"]==CANDIDATE and any(s["study"]=="million" for s in data["series"]):
         from cli_io import export_rows as io_rows
         (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows()))))
+    cache = [s for s in data["series"] if s["study"]=="page-cache"]
+    if cache:
+        from page_cache import changes
+        cold,warm = [ROOT/s["source"] for s in cache]
+        (out/"input_cache.csv").write_bytes(csv_bytes(pack(list(changes(cold,warm)))))
     from public_calls import export_rows
     recovered=list(export_rows(data))
     if recovered:

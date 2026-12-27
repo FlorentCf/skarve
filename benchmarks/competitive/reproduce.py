@@ -29,7 +29,7 @@ SERIES.update(SUPPLEMENTS)
 PROGRAMS = {"run.py","native_commands.py","discrete.py","build_index.py","rectangles.py","labels.py",
             "operator_builds.py","million.py","retile.py","postgis.py","zarr_store.py","sessions.py","higher.py",
             "changing.py","percentiles.py","decoded.py","satellite.py","batch_readers.py","response.py",
-            "pip_readers.py"}
+            "pip_readers.py","page_cache.py"}
 REPO = ROOT.parent.parent
 
 

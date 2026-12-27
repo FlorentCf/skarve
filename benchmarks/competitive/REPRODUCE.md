@@ -145,6 +145,7 @@ The table gives additional components beyond the registered install. Install eac
 | `zonal-bundle`, `zonal-arrivals` | Same inputs, plus the optional R zonal setup below. A separate set of four readers. |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
+| `page-cache` | Same as `features-cli`, on Linux with `mincore`, `posix_fadvise` and about 80 MiB of disposable local storage. Both temperature ledgers are generated in one run. |
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
 | `sql` | `postgis`. Run as a non-root account |
 | `sparse` | `cli r-current coverage` |
@@ -264,6 +265,12 @@ done
 ```
 
 [cli_io.csv](data/export/cli_io.csv) keeps these observations separate from the timed trials. `matches` counts the matching answer checks, including the ordered numerical digest, **and** file sizes among the 14 original calls (including warm-up). A matching size does not establish a byte-identical file. Check `valid` separately. A failed gate can reproduce too.
+
+### Check the effect of file residency
+
+`"$py" reproduce.py page-cache --work "$work"` uses the [same native geometry commands](native_commands.py) with the [input page experiment](page_cache.py). The `cli` installation builds two versions of the [wait-based meter](cli_io.c). The version here adds a clock, stopped before reading any counters. Its calibration is recorded in both host files. The temporary directory must support synchronization, per-file eviction and residency checks on private copies. If any file cannot reach the chosen state the experiment stops. There is no global cache flush.
+
+Each record's `before` and `after` arrays give resident pages of the vector and raster in that order. Multiply by `page_bytes` for page capacity. Bytes in the final page may be unused. `within_pair` is 0 for the first temperature and 1 for the second. Use [input_cache.csv](data/export/input_cache.csv) to compare a reader against itself across the two states. Ratios divide cold by warm wall time within rounds, excluding warm-up. `identical` counts identical ordered numerical answers. This experiment measures the state of input file pages in the guest OS. Storage devices, filesystem metadata and library pages may remain warm.
 
 ### Cost accounting
 

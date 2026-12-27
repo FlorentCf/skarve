@@ -24,6 +24,8 @@
   "engine": "63efb72361b9f4abd6b102a4292ac45da09c148b",
   "kernel": "6.18.64 x86_64",
   "local_artifacts": {
+    "page_meter": "7c7b4af4967e52b16ce242cc281a4f380754e03244f365cf7d87d1c480492332",
+    "cli_io": "82ce094d4b593c2e7537a9f591ff151cfd7e4061cfca0db5d2496f18d93b6e56",
     "cli_meter": "f424fba72c9a2d4b3ba81459e5e017bcbba5696e9ddcb769ceb2b403a245b46a",
     "cli_meter600": "f6436c3cb388aec13b096adeaff6f76f1bb666b6e9b35d5106bcbd3dbdce4cf6",
     "cog-src/dist/cogzilla-0.18.0-cp39-abi3-manylinux_2_35_x86_64.whl": "6c914eaebfe622f0c835dc74dc126bc7819f794bcf0a4233ef50bc41d3302676",
