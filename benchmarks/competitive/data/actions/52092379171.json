@@ -1,0 +1,22 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52092379171",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "ef08728d64cbb7b7ec5395de9e1d289271c9029c",
+  "created_at": "2026-12-27T10:05:59Z",
+  "updated_at": "2026-12-27T10:19:19Z",
+  "run_attempt": 1,
+  "conclusion": "failure",
+  "id": 52092379171,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [],
+  "jobs": [
+    {
+      "id": 161073954741,
+      "name": "locked-study",
+      "conclusion": "failure",
+      "started_at": "2026-12-27T10:06:03Z",
+      "completed_at": "2026-12-27T10:19:18Z",
+      "notices": []
+    }
+  ]
+}

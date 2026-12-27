@@ -36,6 +36,8 @@ def record(work,out,series):
                      "geos_percentiles.so":"geos_percentiles.so",
                      "coverage_trials.so":"rust-extensions/coverage_trials.so",
                      "sabre-server":"sabre-target/release/sabre-server",
+                     "saga_cmd":"debian/root/usr/bin/saga_cmd",
+                     "libshapes_grid.so":"debian/root/usr/lib/x86_64-linux-gnu/saga/libshapes_grid.so",
                      "r-extra/controlledburn/libs/controlledburn.so":"r-extra/controlledburn/libs/controlledburn.so",
                      "r-grid/gridburn/libs/gridburn.so":"r-grid/gridburn/libs/gridburn.so",
                      "r-grid/libgeos/libs/libgeos.so":"r-grid/libgeos/libs/libgeos.so",
@@ -45,6 +47,11 @@ def record(work,out,series):
             meta["binaries"][key]=sha(work/path)
     must("libraster_engine.so" in meta["binaries"] and "skarve" in meta["binaries"],
          "Missing engine binaries")
+    if meta["study"]=="saga":
+        meta["runtime"]=dict(line.split(" ",1) for line in subprocess.check_output(
+            ["dpkg-query","-W","-f=${Package} ${Version}\\n","libgdal36","libproj25",
+             "libwxbase3.2-1t64","libwxgtk3.2-1t64"],text=True).splitlines())
+        must({"saga_cmd","libshapes_grid.so","cli_meter"}<=meta["binaries"].keys(),"Missing SAGA components")
     if meta["study"] in ("probes","challenge","effects"):
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())

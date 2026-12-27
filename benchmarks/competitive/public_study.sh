@@ -59,6 +59,11 @@ case "${STUDY:?}" in
         components+=(postgis)
         series=(compile sql)
         ;;
+    saga)
+        components+=(saga)
+        reference=(three thirty admin drive retail hex boxes)
+        series=(compile saga-radius saga-batches)
+        ;;
     geotrellis)
         components+=(geo-jvm)
         series=(compile geotrellis)
@@ -133,7 +138,18 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == changing ]]; then
+        if [[ $STUDY == saga ]]; then
+            phase="verify SAGA runtime"
+            lib="$work/debian/root/usr/lib/x86_64-linux-gnu"
+            for f in "$work/debian/root/usr/bin/saga_cmd" "$lib/saga/"{libshapes_grid,libio_gdal}.so; do
+                LD_LIBRARY_PATH="$lib" ldd "$f" > "$work/runtime"
+                if grep 'not found' "$work/runtime"; then
+                    echo "::error title=SAGA::Missing runtime dependency"
+                    exit 1
+                fi
+            done
+            cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
+        elif [[ $STUDY == changing ]]; then
             phase="install geometry reuse readers"
             "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
@@ -147,6 +163,8 @@ case "$1" in
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
+        phase="acquire registered inputs"
+        "$py" "$root/public_inputs.py" "$work/frozen/inputs"
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"

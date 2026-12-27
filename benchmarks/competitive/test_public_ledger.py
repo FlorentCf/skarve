@@ -38,6 +38,24 @@ def fetch(root,**changes):
 
 
 class StudyLedger(unittest.TestCase):
+    def test_only_retry_input_transfer(self):
+        from unittest.mock import Mock, call
+        from urllib.error import HTTPError, URLError
+        from public_inputs import download
+        server = HTTPError("https://example.org",503,"busy",{},None)
+        with patch("public_inputs.time.sleep") as delay, redirect_stdout(StringIO()):
+            obtain=Mock(side_effect=[URLError("timeout"),server,True])
+            self.assertTrue(download(obtain,"unchanged"))
+            self.assertEqual(obtain.call_args_list,[call("unchanged")]*3)
+            self.assertEqual(delay.call_args_list,[call(3),call(6)])
+            for error in (ValueError("wrong digest"),HTTPError("https://example.org",404,"gone",{},None)):
+                obtain=Mock(side_effect=error)
+                self.assertRaises(type(error),download,obtain,"input")
+                obtain.assert_called_once_with("input")
+            obtain=Mock(side_effect=server)
+            self.assertRaises(HTTPError,download,obtain,"input")
+            self.assertEqual(obtain.call_count,4)
+
     def test_statistics_sidecar_has_no_added_metadata(self):
         from session_inputs import SIDE, PAM, ET
         self.assertEqual(sha(SIDE),PAM)

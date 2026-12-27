@@ -41,6 +41,9 @@ jobs:
   locked-study:
     if: inputs.intensity == 'study' && github.event.repository.private == false
     runs-on: ubuntu-24.04
+    # SAGA 9.8.0 is a Debian 13 build. Keep all methods for that comparison in
+    # the same pinned python:3.12-trixie container on a standard public VM.
+    container: ${{ inputs.filter == 'saga' && 'python@sha256:6a5147c10864953ec4f0bfb231392018cf6eef451f6226a1355f8009864d4a31' || '' }}
     timeout-minutes: 345
     env:
       ENGINE_SHA: ${{ inputs.engine_sha }}
@@ -51,8 +54,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: inputs.filter != 'saga'
         with:
           python-version: '3.12'
+      - name: Prepare the Debian runtime for SAGA
+        if: inputs.filter == 'saga'
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwxgtk3.2-1t64 libgdal36 libproj25 cmake
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init -o rustup-init
+          echo '20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  rustup-init' | sha256sum --check
+          chmod +x rustup-init
+          ./rustup-init -y --profile minimal --default-toolchain none --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build the selected engine and pinned readers
         run: bash benchmarks/competitive/public_study.sh install
       - name: Verify the original inputs and compute independent references

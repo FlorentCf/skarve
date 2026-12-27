@@ -41,6 +41,7 @@ PUBLIC_STUDIES = {
     "operators":"operators",
     "dev":"dev",
     "sql":"sql",
+    "saga":"saga-radius saga-batches",
     "geotrellis":"geotrellis",
     "cog":"cog",
     "temporal":"temporal",
