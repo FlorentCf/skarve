@@ -1,0 +1,117 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "r-extra/controlledburn/libs/controlledburn.so": "b5ef36f3c6fe6801ccf9e0276a961012a01047a4a0ff030f5b103a85aa97ca20",
+    "r-grid/gridburn/libs/gridburn.so": "31919e344e1e5f62eab0eef811646334f0e91053a72cd2a1d258617723aef231",
+    "r-grid/libgeos/libs/libgeos.so": "94cbd8e75e4606ff4d846ad26f0e5ee388b11947c38160dd3c0fd0833fae0df2",
+    "sabre-server": "2b212a7de2fe72d97cca3b849433e6065edef5c6102bca1fd00915f33a4328cc",
+    "skarve": "a299dcc9d04b01b2c7455d6a222e6a8957b4c7ab25c7afbc61503d134d05ad07"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "driver": "bb465dbc8820f6bb6697d78cf40510d7f2a11ff3",
+  "files": {
+    "build/build-63efb72": {
+      "host": "f98d8a6f48f9b12bbfd1687f8ed2a5628a7a055052a7e1f759027300acc6f5cb",
+      "records": 78,
+      "sha256": "07caa4b20e60374794d4d394647bcf3998d4cc23140127a488766a73e0f3f176",
+      "tag": "compile"
+    },
+    "build/build-sat": {
+      "host": "dac346ecfca4b4d97467eb8af7a1b792fc3cacfa207d6c7344c8496cbdf8ed41",
+      "records": 6,
+      "sha256": "30637754e56d7d20a1a9d068a192af63f6f5cf51617b82e654675bf66caebc57",
+      "tag": "rectangles"
+    },
+    "measured/environment": {
+      "host": "7a478944ea70dd3a126e62d38ba43a2822486fd1fd5a7b5a39932d3b7ba4e1ab",
+      "records": 1400,
+      "sha256": "ee255cff13a52d7fd71d8d9c8299c755cbc2fe30755bc40bf56e41b6faada643",
+      "tag": "environment"
+    },
+    "measured/interactive": {
+      "host": "84f277724ced02027c66c244f2c27212b2543439eb60a10e99477dd5b1b89c59",
+      "records": 308,
+      "sha256": "1300dbab10fa37859e96ea674f31051b0204cb466f79ef7a41be7555436e23f0",
+      "tag": "interactive"
+    },
+    "measured/rectangles": {
+      "host": "4c104dbe8cddac2c3a12688aa00372f3c7131b2d3ef9e8a938b8c3d8380c594a",
+      "records": 252,
+      "sha256": "6af92ed2580ee7bfaf102b9b4ceff99b147d3ff87ed8feab0b06c39bd5f3fbba",
+      "tag": "rectangles"
+    },
+    "measured/resident": {
+      "host": "e9cad041acbd0a9ae969c6840e5627813878b432e5aac5bf9c3d2b913e585fd2",
+      "records": 462,
+      "sha256": "9d9487f490f40d51ef3b64f4ac767fce8149a26e8d40aa68e9bc77db4d6167b0",
+      "tag": "resident"
+    },
+    "measured/rss": {
+      "host": "6ed003469d5ffb9801dfd26259bfff3dddc44edb960b23ed29e83d588d096170",
+      "records": 588,
+      "sha256": "cc53ea9bfa153c85913b009aa95e42b9535a92c17e0a5791510319d940f107cf",
+      "tag": "rss"
+    },
+    "measured/sampling": {
+      "host": "e72cf911de0a7506a67edb9feb6db981eec22624c6762b7cd13e9b57ee362d6b",
+      "records": 378,
+      "sha256": "5b1c0e2597f5c7aeb4116776addcae840c7e2eba728271c58854c46fdb40fce6",
+      "tag": "sampling"
+    },
+    "measured/service": {
+      "host": "d54312902fc47cffe06d5719566b10b1de4f73b73da365f8d009b7ef0b5005d3",
+      "records": 252,
+      "sha256": "0ee542c9156a4e830ef5e0782103dff38a3da362c9941488ba2365942410d557",
+      "tag": "service"
+    },
+    "measured/stress": {
+      "host": "f9cd06cc45e6e05349e6027daac574176badda3d23babb4d3d0f50d438256c18",
+      "records": 140,
+      "sha256": "366d80eaa39767255fd680cbc84dddac22ce02ad99862b0a50b099a9a0bc4a1e",
+      "tag": "stress"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "environment": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "interactive": "3ca9e029a8bae4fd121a4ae541d0c1c9c5a0d271",
+    "rectangles": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "resident": "3ca9e029a8bae4fd121a4ae541d0c1c9c5a0d271",
+    "rss": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "sampling": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "service": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "stress": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52089788624,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "resident",
+    "interactive",
+    "service",
+    "environment",
+    "stress",
+    "rss",
+    "sampling",
+    "rectangles"
+  ],
+  "study": "methods"
+}

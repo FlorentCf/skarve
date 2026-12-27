@@ -1,0 +1,82 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "buildings": "3528f1c5074c9dff81329f10bfcddbf13b40586a8c4719da1b66bced7358f867",
+    "cover": "b45cd6b237ad95123308fdaf3def86943c9537e87c864c54f84f342bc72f63fa",
+    "gpw": "6ae09fc75372d3889a62db850a869dec3b12aae7f930f25e157fad0474a6c665",
+    "islands": "5ab134654b65dc08934d8ec32fea0eb328093b8753db144de4b2715f2542656e",
+    "fragments": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80",
+    "weather": "9c6609e378dcfead72203f5b62a7257be52a7c143f96897201f26c510d805baf",
+    "scale16": "7bf451f732750c80c2c6d1871a5628311acfc9e4b7df9ae3ddeea27807fe31ff",
+    "scale64": "ec928be43e5321b14c22d3bed75b35ac9423add309df9e76105505337d98f61a",
+    "direct": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "ranks": "cf39ef65f2bfc769b36551995d2cfa3ad2feea5e717caf16c40c7f9f09dc8e47"
+  },
+  "indexes": {
+    "4/buildings.tif.skv": "140888d55d441136d099141c1a8e762ef31f015b8ee32851d687490c220b241a",
+    "4/azores.tif.skv": "f9b28c5ac227b183a3ad3223d93dbde70350d582a902cc960f2689cb8186a405",
+    "4/gpw.tif.skv": "fe1e29f8697eff9b1b787e6cc7da9f43226ade929f09a91713aa565153ad92f2",
+    "4/rgb.tif.skv": "57a412d234f2602a2ac2ac32648b5ba525d0fa551a453064589535352a88a7e5",
+    "4/fragments.tif.skv": "4d0790a7f1bf2778a1c7d68bc1f5023a98055c205d817fd34fce47314f2dd74a",
+    "4/temperature.tif.skv": "9459537061af5e8dc5d7ebdce85b7068ad94911f472d337711c818b3b085c483",
+    "4/pop.tif.skv": "14af5826eb73752252ecc51f1424c025a3fc17a47ce80b6062fd92ee68387601",
+    "4/pop-cog.tif.skv": "e0d7fb5b7a45003661b4834ea38718f19f7b4e575f02e724f0b634f3f0c109bd"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-27T10:17:46.092324+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "buildings",
+    "cover",
+    "gpw",
+    "islands",
+    "fragments",
+    "weather",
+    "scale16",
+    "scale64",
+    "direct",
+    "ranks"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terra-latest-grid",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "terra_current_sha256": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723"
+}
