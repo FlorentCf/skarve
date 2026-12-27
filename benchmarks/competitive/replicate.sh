@@ -4,6 +4,7 @@
 set -euo pipefail
 
 driver="$PWD/benchmarks/competitive"
+frozen=""
 engine="$PWD/engine"
 base="${RUNNER_TEMP:?}/holdout"
 report="$PWD/scratch/replication"
@@ -26,7 +27,9 @@ case "${REPLICATION_SET:-}" in
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   tiles) cases=(three thirty drive retail hex admin boxes)
-         rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+         rasters=(pop.tif rwanda_pop.tif night.tif)
+         frozen="$PWD/original-driver/benchmarks/competitive"
+         test "$(git -C "$frozen" rev-parse HEAD)" = 63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc ;;
   native|features) cases=(three thirty retail hex drive admin boxes)
           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   population|layouts) cases=(brussels_1_three brussels_20_three brussels_1_thirty
@@ -111,7 +114,7 @@ PY
     fi
     cmp "$driver/holdout.json" "$base/frozen/holdout.json"
     cp "$base/frozen/holdout.json" "$report"
-    if [[ "${REPLICATION_SET:-}" == full ]]; then
+    if [[ -n "$frozen" ]]; then
       driver="$frozen"
     fi
     python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
@@ -173,7 +176,7 @@ PY
       extra=(controlledburn-rs burnscars exactcover geos-grid duck-spatial prefix-direct prefix-map
         --coverage-trials "$base" --geos-grid "$base/geos_grid.so" --duck-spatial "$base" --row-prefix "$base/rows")
     fi
-    python "$driver/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
+    python "${frozen:-$driver}/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
       --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
