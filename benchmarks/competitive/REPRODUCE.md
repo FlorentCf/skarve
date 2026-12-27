@@ -180,6 +180,10 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
 "$py" edge_probe.py --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/edges.json"
+"$py" orientation_probe.py --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
+    --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
+    --output "$work/orientations.json"
+"$py" orientation_cli.py --bench "$work/gdal" --output "$work/orientation_cli.json"
 "$py" edge_values.py --bench "$work/gdal" --r "$work/r" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/edge_values.json"

@@ -179,3 +179,29 @@ The [actual extended requests](data/definitions/extrema.json) covered 6,830 zone
 Cogzilla's converted table differed in eight extrema. One store and one H3 cell had a different minimum, and six H3 cells had a different maximum. The IDs and replacement values exactly match the 10⁻⁶ cutoff model. For example, the minimum for store `z000244` moved from 2.7028923 to 2.7196712. These are differences on real cells. They leave the registered sum comparisons intact.
 
 The release-candidate reversal above therefore warrants a regression case and narrower numerical wording. There is no evidence here of a timing verdict changing because of that specific failure. This check covers the selected geometries and masks. It does not bound worst-case errors on other inputs.
+
+## What if the rows run south to north?
+
+A 64 × 64 Int16 terrain-like grid contains a different value in every valid cell and a periodic NoData mask. Seven polygons include a single cell, a clipped edge, a hole, a crossing of several TIFF blocks and the complete raster. [The probe](orientation_probe.py) moves **both** the pixels and the polygons by the same invertible affine map. All stored coordinates are exactly representable. The area multiplier cancels from each cell fraction. Without any resampling, the same rational pixel-coordinate calculation therefore gives the expected answers for each orientation. The [tables](data/definitions/orientations.json) retain the five fields and adapter outcomes. A separate [command-line check](orientation_cli.py) avoids the GDAL Python module and Arrow conversion. [Command results](data/definitions/orientation_cli.json)
+
+Each number below counts discrepancies out of 35 fields. **Pass** means all fields agreed within the usual gates, **refused** means no usable table was returned, and **empty** means a separate inspection recovered zero support on all seven polygons, each of which should have support. In these empty cases the original worker rejected nonfinite results. The [inspection](edge_values.py) records such values without treating them as valid observations.
+
+| File reader | North-up | South-up | Westward columns | Rotated | Sheared | Quarter turn |
+|---|---|---|---|---|---|---|
+| Skarve Python table API | Pass | Pass | Pass via Rasterio | Pass | Pass | Pass |
+| Skarve native single polygon, opt-in | Pass | Pass | Refused | Pass | Pass | Pass |
+| Cogzilla | Pass | Pass | Pass | Pass | Pass | Pass |
+| Terrio | Pass | Pass | Pass | 2 | 4 | Pass |
+| GDAL feature | Pass | 11 | 11 | Empty | Empty | Empty |
+| GDAL raster | Pass | 11 | 11 | Refused | Refused | Refused |
+| exactextract Python, either strategy | Pass | Empty | Refused | Refused | Refused | Refused |
+| exactextractr | Pass | Pass | 27 | Refused | Refused | Empty |
+| terra 1.9-50 and planar 1.9-67 | Pass | Pass | 27 | Refused | Refused | Refused |
+
+**Skarve.** The public table call agreed with all reference numbers. In a separate instrumented pass the [binding](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/bindings/python/skarve/rasters.py#L349-L375) opened the westward file through Rasterio once. The other five tables required no Rasterio open. The standalone library's single-geometry reader rejected that westward file. It could only build SKV for north-up. The other four native calls explicitly rejected compilation, consistent with the [documented scope](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/docs/limitations.md). Only the north-up SKV had a query to verify.
+
+**GDAL 3.13.4.** For the partly covered `joint` zone the answer is 7,152.375 with support 11.8125. Both strategies gave 7,332.375 on the south-up file and 7,149.75 when columns ran west, preserving the support on this particular zone. A [negative control](test_orientation_probe.py) clips each polygon to the raster and reflects **only the coverage** within that polygon's integer pixel window, vertically for the first file and horizontally for the second. It reproduces every returned field on both files in both traversals, including the masked hole. The [fractional call](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/alg/zonal.cpp#L1939-L1943) passes ordered bounds and dimensions to GEOS. Those arguments cannot encode the direction of either axis. The standalone command repeats both discrepancies. For the other three nonstandard transforms the feature command exited successfully with seven zero sums while the raster command exited with code 1.
+
+**Other readers.** In the westward case both tested terra variants and exactextractr returned 636 for cell (4, 9), the value at column 59, instead of 581. Both R paths open through terra. The exactextract Python binding explicitly rejects rotation. In the rotated one-cell example Terrio returned a sum within 2 × 10⁻⁸ of 581 but a minimum of 517, the value one row away. The other five Terrio errors were also extrema. Cogzilla's largest scaled error was below 2 × 10⁻¹⁶.
+
+These are compatibility checks on specific files. Rewriting the coordinates and running on a north-up pixel grid is a possible control for planar fractions, as the first column illustrates. Rectifying a raster by interpolation can change its samples. Neither approach was substituted in the timings. All registered grids are north-up.
