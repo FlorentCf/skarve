@@ -119,6 +119,18 @@ async function test(page) {
   assert.ok(warmRows.length && warmRows.every(r=>!fresh.includes(r.boundary)));
   assert.equal(warmRows.length+coldRows.length,lengths.cells);
   await select("study","primary");
+  await select("threads","1");
+  const singleThread = await csv("#download");
+  assert.equal(singleThread.length,90);
+  assert.ok(singleThread.every(r=>r.configured_threads==="1" && r.thread_control && r.thread_note));
+  await select("cpus","4");
+  assert.ok(await page.locator("#empty").isVisible());
+  await select("threads","4");
+  const fourThreads = await csv("#download");
+  assert.equal(fourThreads.length,90);
+  assert.ok(fourThreads.every(r=>r.configured_threads==="4" && r.cpus==="4"));
+  await select("threads","");
+  await select("cpus","");
   await select("metrics","Sum, count, mean, min, max");
   const five = await csv("#download");
   assert.ok(five.length===40 && five.every(r=>r.profile==="standard5"));

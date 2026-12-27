@@ -16,6 +16,7 @@ from costs import format_choices
 from tradeoffs import advantage, external, faster
 from stability import diagnostics, host_checks, replication_checks
 from strongest import strongest
+from thread_settings import columns as thread_columns
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -122,7 +123,7 @@ def display_data(data):
             must(c["raster"] in RASTERS and c["boundary"] in BOUNDARIES,"Unknown labels")
             info = label(c)
             must(info["profile"] in FIELDS,"Unknown metric")
-            content["cells"].append(dict(c,**info))
+            content["cells"].append(dict(c,**info,**thread_columns(report["study"],c)))
         for name in VIEWS[1:]:
             content[name].extend(report[name])
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,

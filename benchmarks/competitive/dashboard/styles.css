@@ -112,6 +112,7 @@ label :is(select,input) { display:block; width:100%; margin-top:5px; font-size:.
 label.changed select,label.changed input { border-color:var(--accent); background:#f6fffc; color:var(--win) }
 input::placeholder { opacity:1; color:#61727d }
 .filters-end { justify-content:flex-end; align-self:end }
+#threads-note { margin:8px 0 0 }
 #scenario { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:14px }
 #scenario input[type=number] { width:128px }
 #scenario input[type=range] { flex:1 1 200px; max-width:360px; padding:0 }

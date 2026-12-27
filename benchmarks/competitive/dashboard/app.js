@@ -367,6 +367,7 @@
       case "metrics": return data.metrics[c.profile];
       case "semantics": return c.semantics;
       case "cpus": return String(c.cpus);
+      case "threads": return c.configured_threads!=null?String(c.configured_threads):c.thread_control==="Default"?"Default":"Other controls";
       case "execution": return c.boundary;
       case "index": return c.index?"Preprocessed":"Direct";
       case "series": return row.series;
@@ -381,6 +382,7 @@
       case "dataset": return data.datasets[value];
       case "execution": return data.clocks[value];
       case "cpus": return value+" CPU"+(value==="1"?"":"s");
+      case "threads": return /^\d+$/.test(value)?value+" thread"+(value==="1"?"":"s"):value;
       case "series": return a.title+" · "+cleanCPU(a)+" · "+row.series;
       default: return value;
     }
@@ -388,6 +390,7 @@
   function setupFilters(options={}) {
     const view=state.view, rows=views[view];
     q("prep-label").textContent=view==="pairs"?"First method input":"Preprocessing";
+    q("threads-label").textContent=view==="cells"?"Thread setting":"First method threads";
     const methods = new Set(rows.flatMap(r=>[r.engine,r.target,r.rival,r.alternative].filter(Boolean)));
     q("engine-list").replaceChildren(...Array.from(methods).sort().map(key=>new Option(engineName(key),key)));
     for(const input of controls) {
@@ -507,6 +510,12 @@
       const method=data.methods[id], p=el("p");
       p.append(el("strong",method.project+" · "+id+" "),document.createTextNode(method.recipe));
       wrap.append(p);
+      const settings=cellsById.get(cellKey(row,id));
+      if(settings) {
+        const n=settings.configured_threads;
+        const prefix=n==null?settings.thread_control:n+" thread"+(n===1?"":"s")+" · "+settings.thread_control;
+        wrap.append(el("p",prefix+" · "+settings.thread_note,"caption thread-setting"));
+      }
     }
     if (fresh(c) && (c.boundary.startsWith("http") || c.boundary==="belgium-compute" || c.boundary==="live-s3")) {
       wrap.append(el("p","A fresh worker ran each call. This clock excludes startup."));

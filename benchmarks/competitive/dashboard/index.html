@@ -77,7 +77,8 @@
     <section id="data-view" aria-labelledby="view-title" hidden>
       <div class="heading">
         <div><h2 id="view-title"></h2><p id="subtitle"></p></div>
-        <button class="action" id="download">Export filtered CSV</button>
+        <div class="filters-end"><button type="button" class="link" id="reset">Clear filters</button>
+          <button class="action" id="download">Export filtered CSV</button></div>
       </div>
       <form id="filters">
         <label id="find">Engine or configuration<input type="search" name="engine" list="engine-list" placeholder="Search" autocomplete="off"></label>
@@ -88,12 +89,13 @@
         <label>Statistics<select name="metrics"></select></label>
         <label>Inclusion rule<select name="semantics"></select></label>
         <label>CPU budget<select name="cpus"></select></label>
+        <label><span id="threads-label">Thread setting</span><select name="threads" aria-describedby="threads-note"></select></label>
         <label>Execution<select name="execution"></select></label>
         <label><span id="prep-label">Preprocessing</span><select name="index"></select></label>
         <label>Runner<select name="series"></select></label>
         <label>Result<select name="status"></select></label>
-        <div class="filters-end"><button type="button" class="link" id="reset">Clear filters</button></div>
       </form>
+      <p class="caption" id="threads-note">CPU budget limits available processors. Thread setting is the requested pool size or runtime limit for the first method. Actual use can be lower. Expand a row for details.</p>
       <div id="scenario" hidden>
         <label for="uses">Queries per build</label>
         <input id="uses" type="number" step="1" min="1" max="1000000000" value="10" inputmode="numeric">
