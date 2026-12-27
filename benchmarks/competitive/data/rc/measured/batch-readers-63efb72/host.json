@@ -1,0 +1,76 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "category": "batch-readers",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "batch_readers.py": "a54009cbe664b59257075cc0cbba7e006f1241144499057c80a9d009ccc0702c",
+    "pool_reader.py": "b1c43e2d77de986bb0a0cf0b5f5ff1a07241ef4823a9a924767a1d8342fd0a87",
+    "run.py": "862cdb73270c1efcd432f589570208281a97b5ed8d6e0a1d2d9f179dd347cdee",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "reference": {
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/night.tif.skv": "cace69f60e1bf8cf87faf8b727bdc38a1e3d4c75a01e73b0a15af9e9495045c4",
+    "4/pop.tif.skv": "8ceeb8b8ceca5d05ac62688709c751501dbbce3aed1dc460dc8bc16505774def",
+    "4/rwanda_pop.tif.skv": "6ba5a41e23b8d067982e63382a6aaa667288c6fd6c30c41136aaacde13772022"
+  },
+  "started": "2026-12-27T08:07:16.114310+00:00",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "drive",
+    "admin",
+    "retail",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "terrio",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exact-feature-threads",
+    "exact-raster-threads",
+    "gdal-feature-threads",
+    "gdal-raster-threads",
+    "exact-feature-processes",
+    "exact-raster-processes",
+    "gdal-feature-processes",
+    "gdal-raster-processes"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "memory_mib": null,
+  "reuse_index": null
+}
