@@ -378,5 +378,19 @@
     "steps": [
       "higher.py --work $work/frozen --reference $work/ref --output $work/raw/higher --logs $work/errors/higher --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --higher $work/higher"
     ]
+  },
+  "bundle": {
+    "driver": "30dd54501c9729d521d1c6ff534d282587c36f13",
+    "label": "Four co-registered rasters together",
+    "steps": [
+      "changing.py --work $work/frozen --reference $work/ref --output $work/raw/bundle --logs $work/errors/bundle --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary bundle --grid $work/changing --operators $work/weights/libs"
+    ]
+  },
+  "arrivals": {
+    "driver": "30dd54501c9729d521d1c6ff534d282587c36f13",
+    "label": "New rasters arriving on the same grid",
+    "steps": [
+      "changing.py --work $work/frozen --reference $work/ref --output $work/raw/arrivals --logs $work/errors/arrivals --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary arrivals --grid $work/changing --operators $work/weights/libs"
+    ]
   }
 }
