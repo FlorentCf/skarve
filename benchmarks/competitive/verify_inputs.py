@@ -22,7 +22,7 @@ def check(path, expected):
         raise ValueError(f"{path} differs from receipt, expected {expected}, got {actual}")
 
 
-def verify(work, discrete=False, scale=False, higher=False):
+def verify(work, discrete=False, scale=False, higher=False, percentiles=False):
     from pyproj import CRS
     import pyogrio
     import shapely as sh
@@ -57,6 +57,15 @@ def verify(work, discrete=False, scale=False, higher=False):
             check(work/"higher"/"ref"/(case+".json"),info["sha256"])
         check(work/"higher"/"weights.tif",receipt["weight"]["sha256"])
         print("Verified",len(DESIGN),"additional metric references and their common weight raster")
+    if percentiles:
+        from percentiles import DESIGN, RECEIPT, PERCENT
+        receipt = json.loads(RECEIPT.read_bytes())
+        if (receipt["design"] != DESIGN or set(receipt["cases"]) != set(DESIGN)
+                or receipt["percentiles"] != list(PERCENT)):
+            raise ValueError("Unexpected percentile plan")
+        for case, info in receipt["cases"].items():
+            check(work/"ranks"/"ref"/(case+".json"),info["sha256"])
+        print("Verified",len(DESIGN),"lower percentile references")
     if discrete:
         rules = json.loads((DEFINITIONS/"discrete.json").read_text())
         for rule, cases in rules.items():
@@ -81,5 +90,6 @@ if __name__ == "__main__":
     p.add_argument("--discrete", action="store_true")
     p.add_argument("--scale", action="store_true")
     p.add_argument("--higher", action="store_true")
+    p.add_argument("--percentiles", action="store_true")
     args = p.parse_args()
-    verify(args.work, args.discrete, args.scale, args.higher)
+    verify(args.work, args.discrete, args.scale, args.higher, args.percentiles)

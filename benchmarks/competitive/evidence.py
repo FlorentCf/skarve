@@ -55,6 +55,9 @@ def validate(metadata):
     if metadata.get("category") == "higher":
         from higher import verify
         verify(metadata)
+    elif metadata.get("category") == "percentiles":
+        from percentiles import verify
+        verify(metadata)
     elif metadata.get("category")=="grid":
         from changing import verify
         verify(metadata)
@@ -123,6 +126,9 @@ def access_issue(meta, row):
     return None
 
 
+COGZILLA_RANKS = "Ground-area rank with midpoint at exact crossings"
+
+
 def definition(name, engine):
     """Source and adversarial checks take precedence over a coincidental numeric match."""
     if engine in APPROX:
@@ -131,6 +137,8 @@ def definition(name, engine):
     crs = MANIFEST["rasters"][spec["raster"]]["crs"]
     if engine == "terra" or (engine == "terra-latest" and crs == "EPSG:4326"):
         return "Ellipsoidal cell fraction"
+    if spec["stats"] == "median" and engine == "cogzilla":
+        return COGZILLA_RANKS
     if spec["stats"] == "median" and engine in ("exact-feature", "exact-raster", "exactextractr",
                                                 "terrio", "exactextractr-dev", *EXACT_DEV, *EXACT_LOCAL):
         return "Interpolated weighted median"
@@ -141,9 +149,12 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
     """A missing warm-up, last round or whole worker must never disappear."""
     n = meta["pairs"]
     spec = batch if batch is not None else CASES[name]
+    semantics = "Planar fractional" if batch is not None else definition(name,engine)
+    if batch is not None and batch["profile"] == "percentiles" and engine == "cogzilla":
+        semantics = COGZILLA_RANKS
     width = spec.get("width",3) if batch is not None else len(fields(name))
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
-                    semantics="Planar fractional" if batch is not None else definition(name,engine),
+                    semantics=semantics,
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
                     rtt_ms=meta.get("rtt_ms"), memory_mib=meta.get("memory_mib"),
                     index=engine in ("skarve-skv","skarve-carve-skv","skarve-preload-skv","skarve-rsi","numpy-integral","prefix-map",*CACHED)
@@ -200,7 +211,8 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
     if missing := sorted(set(range(n+1)) - seen):
         problems.append(("missing", f"Missing rounds {missing}"))
     status, reason = problems[0] if problems else ("ok", None)
-    if status == "failed" and "unsupported" in str(reason).lower():
+    if status == "failed" and ("unsupported" in str(reason).lower()
+                               or "NotImplementedError" in str(reason)):
         status = "unsupported"
     summary = dict(**identity, status=status, reason=reason, recorded=len(trials), completed=len(valid),
                    failed=n-len(valid), counts=dict(counts), eligible=not problems)
@@ -450,6 +462,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     extra = {}
     if meta.get("category")=="higher":
         from higher import DESIGN
+        extra = DESIGN
+    elif meta.get("category")=="percentiles":
+        from rank_oracle import DESIGN
         extra = DESIGN
     elif meta.get("category")=="grid":
         from changing import DESIGN

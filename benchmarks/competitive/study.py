@@ -110,6 +110,7 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     binaries = {"binary":"skarve","library":"libraster_engine.so","exact":"exactextract","gdal":"gdal",
                 "meter":"cli_meter600" if tag=="million" else "cli_meter","grid":"geos_grid.so",
                 "coverage":"coverage_trials.so","sabre":"sabre-server","saga":"saga_cmd",
+                "rank_grid":"geos_percentiles.so",
                 "terra_current":"r-current/terra/libs/terra.so","controlledburn":"r-extra/controlledburn/libs/controlledburn.so",
                 "gridburn":"r-grid/gridburn/libs/gridburn.so","libgeos":"r-grid/libgeos/libs/libgeos.so",
                 "exactextractr_dev":"r-exact-dev/exactextractr/libs/exactextractr.so"}
@@ -132,6 +133,12 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     if tag=="higher":
         from higher import verify as verify_stats
         verify_stats(meta)
+        return
+    if tag=="percentiles":
+        from percentiles import verify as verify_percentiles
+        verify_percentiles(meta)
+        must(all(k+"_sha256" in meta for k in ("rank_grid","terra_current")),
+             "Missing GEOS or terra binary")
         return
     if tag in ("bundle","arrivals"):
         from changing import verify as verify_grid

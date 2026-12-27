@@ -1,0 +1,149 @@
+{
+  "design": {
+    "ranks_three": {
+      "count": 1,
+      "raster": "pop.tif",
+      "profile": "percentiles",
+      "source": "three",
+      "width": 4,
+      "bands": 1,
+      "mode": "single",
+      "label": "Djibouti population within 3 km"
+    },
+    "ranks_thirty": {
+      "count": 1,
+      "raster": "pop.tif",
+      "profile": "percentiles",
+      "source": "thirty",
+      "width": 4,
+      "bands": 1,
+      "mode": "single",
+      "label": "Djibouti population within 30 km"
+    },
+    "ranks_drive": {
+      "count": 12,
+      "raster": "pop.tif",
+      "profile": "percentiles",
+      "source": "drive",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "12 modeled road catchments of 12 minutes"
+    },
+    "ranks_retail": {
+      "count": 256,
+      "raster": "pop.tif",
+      "profile": "percentiles",
+      "source": "retail",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "256 overlapping proxy store catchments"
+    },
+    "ranks_hex": {
+      "count": 2048,
+      "raster": "pop.tif",
+      "profile": "percentiles",
+      "source": "hex",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "2,048 H3 cells at resolution 7"
+    },
+    "ranks_admin": {
+      "count": 416,
+      "raster": "rwanda_pop.tif",
+      "profile": "percentiles",
+      "source": "admin",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "416 Rwanda reporting areas, population"
+    },
+    "ranks_boxes": {
+      "count": 4096,
+      "raster": "night.tif",
+      "profile": "percentiles",
+      "source": "boxes",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "4,096 disjoint rectangles, night lights"
+    },
+    "ranks_coast": {
+      "count": 6,
+      "raster": "dem.tif",
+      "profile": "percentiles",
+      "source": "coast",
+      "width": 4,
+      "bands": 1,
+      "mode": "batch",
+      "label": "São Miguel coastal districts, elevation"
+    }
+  },
+  "percentiles": [
+    25,
+    50,
+    75,
+    95
+  ],
+  "block": 32,
+  "cases": {
+    "ranks_three": {
+      "sha256": "c6b369c719e8474ba9345d5af527efde19e1e0f80aa17530683682e2a310360b",
+      "rows": 1,
+      "empty": 0,
+      "smallest_relative_margin": 0.00010679779764092469,
+      "near_threshold": 0
+    },
+    "ranks_thirty": {
+      "sha256": "84e4dd98959cdeaab46552ec56f9e44ff026207ab6b5e7adb5f5c4a3c213ce28",
+      "rows": 1,
+      "empty": 0,
+      "smallest_relative_margin": 4.958473961962678e-07,
+      "near_threshold": 0
+    },
+    "ranks_drive": {
+      "sha256": "910fa4d43a43f40f38315e2467b19afb7a3bb514b0cb01d8e746dee9fcd66f0c",
+      "rows": 12,
+      "empty": 0,
+      "smallest_relative_margin": 2.138410897908588e-06,
+      "near_threshold": 0
+    },
+    "ranks_retail": {
+      "sha256": "9c9aeb662be076c2bce150226511c24a962c3d2186b533ac0ed30a09b3edaa2a",
+      "rows": 256,
+      "empty": 0,
+      "smallest_relative_margin": 1.8798486373515038e-07,
+      "near_threshold": 0
+    },
+    "ranks_hex": {
+      "sha256": "85edf9f82e27cf5e7333c665b2de75d7d5cd960fa5b9769b73fde3e7c1f6bde0",
+      "rows": 2048,
+      "empty": 0,
+      "smallest_relative_margin": 6.146461864991004e-08,
+      "near_threshold": 0
+    },
+    "ranks_admin": {
+      "sha256": "d4c3fc9d6ef2e390499e39a04cda6dfb11bf52cef7554ab792c492619cfdb731",
+      "rows": 416,
+      "empty": 0,
+      "smallest_relative_margin": 2.3080539920722915e-07,
+      "near_threshold": 0
+    },
+    "ranks_boxes": {
+      "sha256": "a6c5a3e1ae945489f30de77791a10c7776fb1aa4cdd8ce64871bbfbfbdc56d9a",
+      "rows": 4096,
+      "empty": 1666,
+      "smallest_relative_margin": 2.156840361934636e-06,
+      "near_threshold": 0
+    },
+    "ranks_coast": {
+      "sha256": "4c6089323dd2431359371042824727fbda33e8be96eb320fc5db0a421b2b31c6",
+      "rows": 6,
+      "empty": 0,
+      "smallest_relative_margin": 1.2160800109422137e-05,
+      "near_threshold": 0
+    }
+  }
+}

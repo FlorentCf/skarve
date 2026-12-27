@@ -160,6 +160,8 @@ function component() (
       planar)
         g++ -std=c++17 -O3 -fopenmp -fPIC -shared -Wall -Wextra -Werror -I"$gdal/include" \
           -L"$gdal/lib" -Wl,-rpath,"$gdal/lib" -Wl,-z,defs "$bench/geos_grid.cpp" -lgdal -lgeos_c -o "$work/geos_grid.so"
+        g++ -std=c++17 -O3 -fopenmp -fPIC -shared -Wall -Wextra -Werror -I"$gdal/include" \
+          -L"$gdal/lib" -Wl,-rpath,"$gdal/lib" -Wl,-z,defs "$bench/geos_percentiles.cpp" -lgdal -lgeos_c -o "$work/geos_percentiles.so"
         "$py" -m pip install --only-binary=:all: --no-deps --require-hashes --target="$work/dds/libs" -r "$root/duck-spatial.lock"
         ;;
       operators)

@@ -92,7 +92,8 @@ class Check:
                     if ratio > scaled:
                         scaled = ratio
                         worst = [zone, j, field, actual, target]
-                    exact = field in {"min","max","median","majority","minority","variety"}
+                    exact = (field in {"min","max","median","majority","minority","variety"}
+                             or (field.startswith("p") and field[1:].isdigit()))
                     bad = ratio > 1e-5 or (exact and actual != target)
                     if field == "count" and ((actual <= 0) != (target <= 0) or actual < 0):
                         bad = True

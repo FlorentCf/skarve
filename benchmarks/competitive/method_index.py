@@ -46,7 +46,14 @@ def recipes():
     python = "exactextract Python"
     cpp = "exactextract CLI and library"
     gdal = "GDAL raster zonal-stats"
+    add("exactextractr","exactextractr-cdf","Cell values and fractions, lower percentiles computed in R.")
+    add("terra","terra-latest-grid-cdf","Planar exact coverage, lower percentiles computed in R.")
+    add("GEOS GridIntersection","geos-cdf","C++ lower percentiles using GDAL and GEOS grid intersections.")
     for order in ("feature","raster"):
+        for lib, project in (("exact",python),("gdal",gdal)):
+            for recipe, output in (("pixels","sample and coverage"),("shares","value and frequency")):
+                add(project, f"{lib}-{order}-{recipe}",
+                    f"{order.capitalize()} traversal, {output} arrays. Lower percentiles computed in NumPy.")
         add(python, "exact-"+order, f"Python, {order}-sequential strategy. Leave strategy unset in the defaults study.")
         add(python, "exactextract-"+order, f"Established suite, {order}-sequential Python strategy.")
         add(python, "exact-"+order+"-local",f"Local source build of 0.3.0 with {order} traversal.")

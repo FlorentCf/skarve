@@ -35,6 +35,7 @@
     "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
     "gdal_BURN.so": "507bc8265239e470d6cb843add4c0cf24d7b6f302396ded41617109dfebe81fe",
     "geos_grid.so": "32aa313a6ceb001a6fff369186cd4ba06ad8b9ef31bac23a1872624678702059",
+    "geos_percentiles.so": "2d58dcce8a31a39ac0511a70a9ef907d2cd609223b4e7556f7cba486a7f59c68",
     "libraster_engine.so": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
     "r-current/terra/libs/terra.so": "1d3d133ab8d16b0f5de9a18d2355d1456a36be00046010ca4dd4a8baca684d79",
     "r-exact-dev/exactextractr/libs/exactextractr.so": "7296856fa168fb785e42e6f804581a8d439c4f55a50f0d7622441993b3a4a5b2",

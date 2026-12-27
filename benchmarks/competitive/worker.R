@@ -23,6 +23,10 @@ if (cfg$engine %in% c("controlledburn","gridburn")) suppressPackageStartupMessag
     source(file.path(dirname(script), "burn.R"))
 })
 terraOptions(progress = 0)
+if (!is.null(cfg$rank_recipe)) {
+    script <- sub("^--file=", "", grep("^--file=", commandArgs(), value=TRUE))
+    source(file.path(dirname(script), "rank_api.R"))
+}
 fields <- cfg$fields
 nb <- cfg$bands
 segment <- cfg$boundary == "persistent"
@@ -49,6 +53,7 @@ if (cfg$boundary == "resident") {
 }
 
 compute <- function(image, v) {
+    if (!is.null(cfg$rank_recipe)) return(rank_table(image, v))
     ids <- as.character(v$zone_id)
     if (cfg$engine %in% c("controlledburn","gridburn")) {
         if (nb != 1L || !identical(fields,"sum")) stop("unsupported in sparse sum adapter")

@@ -334,6 +334,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if "rank_recipe" in config:
+        from rank_api import api
+        return api(config)
     if "grid_files" in config:
         from grid_api import api
         return api(config)
