@@ -175,6 +175,11 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
     --geos-grid "$work/geos_percentiles.so" --library "$work/engine/target/release/libraster_engine.so" \
     --bindings "$work/engine/bindings/python" --output "$work/ranks/probe.json"
 "$py" reproduce.py percentiles --work "$work"
+"$py" edge_probe.py --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
+    --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
+    --output "$work/edges.json"
+"$py" edge_sweep.py --library "$work/engine/target/release/libraster_engine.so" \
+    --bindings "$work/engine/bindings/python" --output "$work/edge_sweep.json"
 "$py" grid_reference.py --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
 cmp data/definitions/grid.json "$work/changing/grid.json"
 "$py" verify_inputs.py --work "$work" --grid
