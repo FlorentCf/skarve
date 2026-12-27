@@ -9,6 +9,17 @@ from run import sha
 
 
 class Layouts(unittest.TestCase):
+    def test_complete_public_roster(self):
+        from layout_review import load
+        from reproduce import CANDIDATE
+        a,b = load(ROOT/"data/actions/52026462211.json",CANDIDATE)
+        self.assertNotEqual(a["name"],b["name"])
+        for r in (a,b):
+            self.assertEqual(len(r["cells"]),78)
+            self.assertEqual(len(r["costs"]),108)
+            self.assertEqual(len(r["pairs"]),450)
+            self.assertTrue(all(c["eligible"] and c["completed"]==13 for c in r["cells"]))
+
     def setUp(self):
         file = ROOT/"data/actions/52024124830.json"
         self.ref = next(json.loads(m["message"]) for m in json.loads(file.read_bytes())["jobs"][0]["notices"]

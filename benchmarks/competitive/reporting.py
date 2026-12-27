@@ -474,7 +474,7 @@ def section(title,reports):
         from layouts import LAYOUTS
         yield ("### How to read the matched storage experiment")
         yield ("These settings apply **only to the two layout jobs**. The first row uses the default SKV "
-               "settings. The 128d1 and 128r20 rows reproduce the established band's and grouped "
+               "settings. The 128d1 and 128r20 rows reproduce the established per-band and grouped "
                "file recipes at the warm file-call boundary. See [settings](../layouts.py).")
         yield table(["Engine ID","Edge px","Predictor","Layout","Band group","Work MiB"],
                     [[e,a["chunk_edge"],a["predictor"],a["payload_layout"],a["band_group"],

@@ -226,6 +226,7 @@ def remote_series(partial):
         ("recipes", "Additional sum algorithms", 52012449064, replications.RECIPES),
         ("native", "Native command replicas", 52014720814, replications.NATIVE),
         ("population", "Brussels population replications", 52024124830, replications.POPULATION),
+        ("layouts", "Matched Belgian SKV layouts", 52026462211, None),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
         ("sql-touch", "DuckDB Raster and SedonaDB", 52001941664, None),
         ("julia", "Julia and SedonaDB", 52003425224, None),
@@ -242,6 +243,9 @@ def remote_series(partial):
             reports = replications.replay(path(run),path(52014716099),CANDIDATE)
         elif tag=="belgium":
             reports = belgium.load(path(51997843431),run,CANDIDATE)
+        elif tag=="layouts":
+            from layout_review import load as read_layouts
+            reports = read_layouts(path(run),CANDIDATE)
         elif cases:
             reports = replications.load(path(run),CANDIDATE,cases)
         else:
