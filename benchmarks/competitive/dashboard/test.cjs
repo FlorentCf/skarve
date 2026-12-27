@@ -105,6 +105,65 @@ async function test(page) {
     }
   }
   assert.equal(total,lengths.decisions);
+  assert.equal(await page.isVisible("#version-study"),replacement);
+  assert.equal(await page.isVisible("#version-jump"),replacement);
+  if (replacement) {
+    await page.click("#version-jump");
+    await page.click("#version-study summary");
+    const {versions,sha}=await page.evaluate(()=>{
+      const data=JSON.parse(document.getElementById("observations").textContent);
+      const {columns,rows}=data.controls.versions;
+      return {sha:data.candidate,versions:rows.map(r=>Object.fromEntries(columns.map((k,i)=>[k,r[i]])))};
+    });
+    assert.equal(versions.length,12);
+    assert.deepEqual(await page.locator("#version-host a").evaluateAll(links=>links.map(a=>a.href.split("/").pop())),
+      [versions[0].original_sha,sha,String(versions[0].run)]);
+    for (const cpus of [1,4]) {
+      await page.selectOption("#version-cpu",String(cpus));
+      const rows=versions.filter(v=>v.cpus===cpus);
+      assert.equal(rows.length,6);
+      const values=await csv("#version-export");
+      assert.equal(values.length,6);
+      for (const id of ["#version-table","#version-control"]) {
+        assert.equal(await page.locator(id+" tbody tr").count(),6);
+        assert.equal(await page.locator(id+" .missing").count(),rows.filter(r=>!r.n).length);
+      }
+      const dots=await page.locator("#version-table circle").evaluateAll(nodes=>
+        nodes.map(n=>parseFloat(n.getAttribute("cx"))));
+      assert.equal(dots.length,rows.filter(r=>r.n).length);
+      let i=0;
+      for (const [j,r] of rows.entries()) {
+        const v=values[j];
+        assert.equal(v.case,r.case);
+        assert.equal(Number(v.cpus),cpus);
+        assert.equal(v.replacement_sha,sha);
+        assert.equal(v.original_sha,r.original_sha);
+        assert.equal(Number(v.run),r.run);
+        assert.deepEqual(JSON.parse(v.status),r.status);
+        if (!r.n) {
+          assert.equal(v.ratio||"","");
+          continue;
+        }
+        const x=dots[i++];
+        assert.ok(x>0 && x<100 && (Math.abs(x-50)<1e-10 || Math.sign(x-50)===Math.sign(r.ratio-1)));
+        assert.equal(Number(v.identical),r.identical);
+        assert.equal(Number(v.ratio),r.ratio);
+        assert.equal(Number(v.paired_saving_ms),r.paired_saving_ms);
+        assert.deepEqual(JSON.parse(v.pointwise),r.pointwise);
+      }
+    }
+    await audit();
+    for (const width of [344,768,1366]) {
+      await page.setViewportSize({width,height:935});
+      assert.ok(await page.evaluate(()=>{
+        const section=document.getElementById("version-study");
+        return section.scrollWidth===section.clientWidth &&
+          (innerWidth>960 || Array.from(section.querySelectorAll(".scroll")).every(v=>v.scrollWidth===v.clientWidth)) &&
+          !/\b(undefined|NaN|null|Infinity)\b/.test(section.textContent);
+      }));
+    }
+    await page.click("#version-study summary");
+  }
   await page.locator("#matrix td button").first().click();
   await page.getByText("See this group", {exact:true}).click();
   assert.equal(await page.locator("#results tr.row").count(), 10);

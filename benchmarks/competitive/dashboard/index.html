@@ -46,7 +46,7 @@
       <div class="heading">
         <div>
           <h2 id="outcomes">Where does Skarve lead?</h2>
-          <p>Full-resolution planar fractions, local files and a warm process. Higher ratios favor Skarve.</p>
+          <p>Full-resolution planar fractions, local files and a warm process. Higher ratios favor Skarve. <a id="version-jump" href="#version-study" hidden>Compare Skarve revisions</a></p>
         </div>
         <div class="switches">
           <div class="segment" role="group" aria-label="Skarve input">
@@ -74,6 +74,30 @@
         <p>Only unresolved four-CPU pairs in three specified workloads with an initial ratio from 0.8 to 1.25 qualify for the second-stage decision. It uses 31 new pairs. There is no pooling or reversal of established findings. The measurements and paired views retain the other rerun rows for inspection.</p>
         <p>SKV times omit compilation. Use Build costs to include it. Terra with a geographic CRS uses a different area convention in the registered study. See the separate planar measurements for current terra. An inconclusive comparison gives insufficient evidence to distinguish the alternatives.</p>
       </details>
+      <section id="version-study" class="diagnostic" aria-labelledby="version-title" tabindex="-1" hidden>
+        <div class="heading">
+          <div><h2 id="version-title">How did direct GeoTIFF performance change?</h2>
+            <p>Two builds of Skarve on one machine. Each uses its own warm Python process and reopens the same files on every call. This comparison always uses direct access.</p></div>
+          <div class="switches">
+            <label>CPU budget for both builds<select id="version-cpu"><option value="4">4 CPUs</option><option value="1">1 CPU</option></select></label>
+            <button type="button" class="action" id="version-export">Export revision CSV</button>
+          </div>
+        </div>
+        <p id="version-host" class="hint"></p>
+        <p id="version-fact" class="control-fact" role="status" aria-atomic="true"></p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Direct reader timings by revision">
+          <table id="version-table" aria-label="Median times and within-round comparisons"></table>
+        </div>
+        <p class="hint">A dot to the right of 1× favors the new build. Each dot is the median of 13 original / new time ratios. The horizontal lines give pointwise 95% intervals on a log scale. Saved time is the median of paired differences. These results have no effect on the competitive verdicts.</p>
+        <p class="hint">The last column counts pairs with identical answer digests. Different digests can still pass the numerical tolerance. One failed or invalid call, including warm-up, excludes the row. The CSV includes all statuses, order checks and resource counters.</p>
+        <details>
+          <summary>Check call order, CPU time, memory and reads</summary>
+          <p class="hint">Ratios use original / new in both orders. Counters show original then new. Times and reads are medians. Memory is the highest recorded resident set. Logical reads can include data served from cache.</p>
+          <div class="scroll" tabindex="0" role="region" aria-label="Revision controls">
+            <table id="version-control" aria-label="Order checks and process counters"></table>
+          </div>
+        </details>
+      </section>
     </section>
     <section id="data-view" aria-labelledby="view-title" hidden>
       <div class="heading">

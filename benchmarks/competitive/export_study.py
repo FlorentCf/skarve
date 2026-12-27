@@ -304,8 +304,9 @@ def write_exports(data,out):
     if data["decisions"]:
         if data.get("recheck"):
             from recheck import contrast
+            from version_report import rows as versions
             revisions=contrast(data)
-            (out/"versions.csv").write_bytes(csv_bytes(pack(data["diagnostics"]["versions"])))
+            (out/"versions.csv").write_bytes(csv_bytes(pack(versions(data))))
         else:
             from revisions import baseline, compare
             earlier = baseline()
@@ -335,6 +336,9 @@ def html(data):
             if tag=="footprint_pairs":
                 rows=[r for r in rows if r["comparison"]=="four_over_one"]
             observations["controls"][tag]=pack(rows)
+        if observations["recheck"]:
+            from version_report import rows as versions
+            observations["controls"]["versions"]=pack(versions(data))
     parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
                  controls=(folder/"controls.js").read_text(),
                  scaling=(folder/"scaling.js").read_text(),

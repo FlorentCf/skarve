@@ -388,6 +388,8 @@ python -BS audit_decisions.py --replacement
 
 The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. The new methods inventory shows which series ran on each revision, including older observations that were never repeated. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
 
+The [revision comparison](version_report.py) has two different sources. Use `revisions.csv` for changes in the registered competitive decisions. Only `versions.csv` measures the two Skarve builds in pairs on one machine. Its twelve rows, the direct-reader chart and `tables/RECHECK_VERSIONS.md` all come from [one diagnostic](version_pairs.py) with six workloads and two CPU budgets. Each summary retains both commits, the public run number and the status counts for both processes, including warm-ups. A change in the competitive decision alone cannot measure an engine speedup.
+
 ### Paired runs and special workloads
 
 The [Belgian direct comparisons](data/export/belgium.csv) pair each workload, CPU budget and clock with two selection policies. The baseline uses the standard HTTP settings. The second picks the lowest observed eligible direct Skarve time, including tuning. A row without an eligible external rival has empty comparisons. For a strict reading check the lowest individual pointwise lower endpoint across eligible rivals, bearing in mind that these intervals are descriptive. All 50 workload and CPU combinations appear under both policies and clocks.

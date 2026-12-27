@@ -464,6 +464,18 @@ input::placeholder { opacity:1; color:#61727d }
 .diagnostic details { margin-top:14px; font-size:.875rem }
 .diagnostic summary { color:var(--accent); font-weight:600 }
 .diagnostic details .scroll { max-height:354px; margin-top:8px }
+#version-study .switches { align-items:flex-end; gap:12px }
+#version-study .heading { margin-bottom:6px }
+#version-table th:nth-child(4),#version-table td:nth-child(4) { width:23%; min-width:216px; padding:4px 8px }
+#version-table .ratio-axis { display:grid; grid-template-columns:repeat(3,1fr); align-items:center; font-size:.78rem; text-align:center }
+#version-table .ratio-axis span:first-child { text-align:left }
+#version-table .ratio-axis span:last-child { text-align:right }
+#version-table tbody .ratio-axis { display:none }
+#version-table svg { display:block; height:26px; width:100%; overflow:visible }
+#version-table .parity { stroke:#647881; stroke-width:1.2 }
+#version-table .range { stroke:var(--accent); stroke-width:3; stroke-linecap:round }
+#version-table circle { fill:var(--ink); stroke:var(--paper); stroke-width:1 }
+#version-study .missing { color:var(--loss) }
 #foot-chart svg { cursor:crosshair; max-width:100%; display:block }
 #foot-chart text { font-size:12px; fill:var(--muted) }
 #foot-chart .grid { stroke:var(--line) }
@@ -481,14 +493,21 @@ input::placeholder { opacity:1; color:#61727d }
 .control-key span+span::before,#foot-counter dt:nth-of-type(2)::before { border-top:2px dashed #ac570b }
 .read-value { font-size:1.6rem; font-weight:650; letter-spacing:-.03em; overflow-wrap:anywhere; margin-top:8px }
 @media (max-width:960px) {
-  :is(#open-table,#band-table),:is(#open-table,#band-table) tbody { display:block }
-  :is(#open-table,#band-table) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-  :is(#open-table,#band-table) tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:12px 0 }
-  :is(#open-table,#band-table) tr+tr { border-top:1px solid var(--line) }
-  :is(#open-table,#band-table) tbody th { position:static; white-space:normal; padding:0; border:0; background:none }
-  :is(#open-table,#band-table) tbody td { border:0; padding:0; text-align:left; white-space:normal; overflow-wrap:anywhere }
+  :is(#open-table,#band-table,#version-table,#version-control),
+  :is(#open-table,#band-table,#version-table,#version-control) tbody { display:block }
+  :is(#open-table,#band-table,#version-table,#version-control) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  :is(#open-table,#band-table,#version-table,#version-control) tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:12px 0 }
+  :is(#open-table,#band-table,#version-table,#version-control) tr+tr { border-top:1px solid var(--line) }
+  :is(#open-table,#band-table,#version-table,#version-control) tbody th { position:static; white-space:normal; padding:0; border:0; background:none }
+  :is(#open-table,#band-table,#version-table,#version-control) tbody td { border:0; padding:0; text-align:left; white-space:normal; overflow-wrap:anywhere }
   :is(#open-table,#band-table) tbody td:nth-child(2) { min-width:0; width:auto; text-align:right }
-  :is(#open-table,#band-table) tbody td:nth-child(n+3)::before { display:block; content:attr(data-field); color:var(--muted); font-size:.75rem }
+  :is(#open-table,#band-table) tbody td:nth-child(n+3)::before,
+  :is(#version-table,#version-control) td[data-field]::before { display:block; content:attr(data-field); color:var(--muted); font-size:.75rem }
+  :is(#version-table,#version-control) :is(tbody th,.missing td) { grid-column:1/-1 }
+  #version-table tbody td:nth-child(4) { grid-column:1/-1; width:auto; min-width:0; padding:0 }
+  #version-table tbody td:nth-child(4)::before { display:none }
+  #version-table tbody .ratio-axis { display:grid; color:var(--muted); font-size:.75rem }
+  #version-table tbody td:nth-child(7) { grid-column:1/-1 }
   :is(#open-table,#band-table) .reference th { padding-left:8px }
   #band-study .control-options { grid-template-columns:repeat(2,minmax(0,1fr)) }
   #band-study .control-options label:last-child { grid-column:auto }

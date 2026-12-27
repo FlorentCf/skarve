@@ -111,7 +111,7 @@
   setLink(q("rank-test"),root+"AUDIT.md#a-balanced-diamond-changes-the-median-and-majority");
   if (data.recheck && !data.pending.length) {
     q("notice").hidden=false;
-    q("notice").replaceChildren("This view covers only the replacement runs. ",
+    q("notice").replaceChildren("Competitive verdicts use the replacement runs. ",
       setLink(el("a","Read the correctness checks and verdict"),root+"RECHECK.md"),
       " · ",setLink(el("a","See the original study"),root+"COMPETITIVE_RESULTS.md"));
   } else if (data.pending.length) {

@@ -12,7 +12,7 @@ from agreement import ROOT
 from evidence import must
 
 ORIGINAL=("COMPETITIVE_RESULTS.md","HORIZON.md","SPECIALISTS.md","CLAIMS.md",
-          "PIXEL_RULES.md","EXECUTIVE_SUMMARY.md","BACKLOG.md")
+          "PIXEL_RULES.md","EXECUTIVE_SUMMARY.md","BACKLOG.md","ARCHITECTURE.md")
 NUMBER=r"-?[0-9]+(?:\.[0-9]+)?"
 PRINTED=re.compile(rf"(?:(?<![0-9.,\-])({NUMBER})×? )?\[({NUMBER}), ({NUMBER})\](?!\()")
 FIELDS={"pointwise":"ratio","simultaneous":"ratio","saving_pointwise":"paired_saving_ms",

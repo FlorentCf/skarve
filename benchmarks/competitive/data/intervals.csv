@@ -294,3 +294,4 @@ PIXEL_RULES.md,67,"1.049 [0.842, 1.851]",pairs.csv,17950,pointwise,series=gha-52
 PIXEL_RULES.md,67,"1.546 [1.349, 3.220]",pairs.csv,17953,pointwise,series=gha-52003425224-center case=hex cpus=4 target=sedonadb rival=julia boundary=discrete-center
 PIXEL_RULES.md,67,"1.042 [0.946, 1.888]",pairs.csv,17956,pointwise,series=gha-52003425224-touch case=boxes cpus=4 target=sedonadb rival=julia boundary=discrete-touch
 PIXEL_RULES.md,67,"1.512 [1.309, 3.142]",pairs.csv,17959,pointwise,series=gha-52003425224-touch case=hex cpus=4 target=sedonadb rival=julia boundary=discrete-touch
+ARCHITECTURE.md,47,"1.002 [0.995, 1.015]",pairs.csv,3784,pointwise,series=imports-warm case=three cpus=4 target=skarve-preload rival=skarve boundary=warm-files

@@ -472,6 +472,18 @@ input::placeholder { opacity:1; color:#61727d }
 .diagnostic details { margin-top:14px; font-size:.875rem }
 .diagnostic summary { color:var(--accent); font-weight:600 }
 .diagnostic details .scroll { max-height:354px; margin-top:8px }
+#version-study .switches { align-items:flex-end; gap:12px }
+#version-study .heading { margin-bottom:6px }
+#version-table th:nth-child(4),#version-table td:nth-child(4) { width:23%; min-width:216px; padding:4px 8px }
+#version-table .ratio-axis { display:grid; grid-template-columns:repeat(3,1fr); align-items:center; font-size:.78rem; text-align:center }
+#version-table .ratio-axis span:first-child { text-align:left }
+#version-table .ratio-axis span:last-child { text-align:right }
+#version-table tbody .ratio-axis { display:none }
+#version-table svg { display:block; height:26px; width:100%; overflow:visible }
+#version-table .parity { stroke:#647881; stroke-width:1.2 }
+#version-table .range { stroke:var(--accent); stroke-width:3; stroke-linecap:round }
+#version-table circle { fill:var(--ink); stroke:var(--paper); stroke-width:1 }
+#version-study .missing { color:var(--loss) }
 #foot-chart svg { cursor:crosshair; max-width:100%; display:block }
 #foot-chart text { font-size:12px; fill:var(--muted) }
 #foot-chart .grid { stroke:var(--line) }
@@ -489,14 +501,21 @@ input::placeholder { opacity:1; color:#61727d }
 .control-key span+span::before,#foot-counter dt:nth-of-type(2)::before { border-top:2px dashed #ac570b }
 .read-value { font-size:1.6rem; font-weight:650; letter-spacing:-.03em; overflow-wrap:anywhere; margin-top:8px }
 @media (max-width:960px) {
-  :is(#open-table,#band-table),:is(#open-table,#band-table) tbody { display:block }
-  :is(#open-table,#band-table) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-  :is(#open-table,#band-table) tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:12px 0 }
-  :is(#open-table,#band-table) tr+tr { border-top:1px solid var(--line) }
-  :is(#open-table,#band-table) tbody th { position:static; white-space:normal; padding:0; border:0; background:none }
-  :is(#open-table,#band-table) tbody td { border:0; padding:0; text-align:left; white-space:normal; overflow-wrap:anywhere }
+  :is(#open-table,#band-table,#version-table,#version-control),
+  :is(#open-table,#band-table,#version-table,#version-control) tbody { display:block }
+  :is(#open-table,#band-table,#version-table,#version-control) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  :is(#open-table,#band-table,#version-table,#version-control) tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:12px 0 }
+  :is(#open-table,#band-table,#version-table,#version-control) tr+tr { border-top:1px solid var(--line) }
+  :is(#open-table,#band-table,#version-table,#version-control) tbody th { position:static; white-space:normal; padding:0; border:0; background:none }
+  :is(#open-table,#band-table,#version-table,#version-control) tbody td { border:0; padding:0; text-align:left; white-space:normal; overflow-wrap:anywhere }
   :is(#open-table,#band-table) tbody td:nth-child(2) { min-width:0; width:auto; text-align:right }
-  :is(#open-table,#band-table) tbody td:nth-child(n+3)::before { display:block; content:attr(data-field); color:var(--muted); font-size:.75rem }
+  :is(#open-table,#band-table) tbody td:nth-child(n+3)::before,
+  :is(#version-table,#version-control) td[data-field]::before { display:block; content:attr(data-field); color:var(--muted); font-size:.75rem }
+  :is(#version-table,#version-control) :is(tbody th,.missing td) { grid-column:1/-1 }
+  #version-table tbody td:nth-child(4) { grid-column:1/-1; width:auto; min-width:0; padding:0 }
+  #version-table tbody td:nth-child(4)::before { display:none }
+  #version-table tbody .ratio-axis { display:grid; color:var(--muted); font-size:.75rem }
+  #version-table tbody td:nth-child(7) { grid-column:1/-1 }
   :is(#open-table,#band-table) .reference th { padding-left:8px }
   #band-study .control-options { grid-template-columns:repeat(2,minmax(0,1fr)) }
   #band-study .control-options label:last-child { grid-column:auto }
@@ -550,7 +569,7 @@ input::placeholder { opacity:1; color:#61727d }
       <div class="heading">
         <div>
           <h2 id="outcomes">Where does Skarve lead?</h2>
-          <p>Full-resolution planar fractions, local files and a warm process. Higher ratios favor Skarve.</p>
+          <p>Full-resolution planar fractions, local files and a warm process. Higher ratios favor Skarve. <a id="version-jump" href="#version-study" hidden>Compare Skarve revisions</a></p>
         </div>
         <div class="switches">
           <div class="segment" role="group" aria-label="Skarve input">
@@ -578,6 +597,30 @@ input::placeholder { opacity:1; color:#61727d }
         <p>Only unresolved four-CPU pairs in three specified workloads with an initial ratio from 0.8 to 1.25 qualify for the second-stage decision. It uses 31 new pairs. There is no pooling or reversal of established findings. The measurements and paired views retain the other rerun rows for inspection.</p>
         <p>SKV times omit compilation. Use Build costs to include it. Terra with a geographic CRS uses a different area convention in the registered study. See the separate planar measurements for current terra. An inconclusive comparison gives insufficient evidence to distinguish the alternatives.</p>
       </details>
+      <section id="version-study" class="diagnostic" aria-labelledby="version-title" tabindex="-1" hidden>
+        <div class="heading">
+          <div><h2 id="version-title">How did direct GeoTIFF performance change?</h2>
+            <p>Two builds of Skarve on one machine. Each uses its own warm Python process and reopens the same files on every call. This comparison always uses direct access.</p></div>
+          <div class="switches">
+            <label>CPU budget for both builds<select id="version-cpu"><option value="4">4 CPUs</option><option value="1">1 CPU</option></select></label>
+            <button type="button" class="action" id="version-export">Export revision CSV</button>
+          </div>
+        </div>
+        <p id="version-host" class="hint"></p>
+        <p id="version-fact" class="control-fact" role="status" aria-atomic="true"></p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Direct reader timings by revision">
+          <table id="version-table" aria-label="Median times and within-round comparisons"></table>
+        </div>
+        <p class="hint">A dot to the right of 1× favors the new build. Each dot is the median of 13 original / new time ratios. The horizontal lines give pointwise 95% intervals on a log scale. Saved time is the median of paired differences. These results have no effect on the competitive verdicts.</p>
+        <p class="hint">The last column counts pairs with identical answer digests. Different digests can still pass the numerical tolerance. One failed or invalid call, including warm-up, excludes the row. The CSV includes all statuses, order checks and resource counters.</p>
+        <details>
+          <summary>Check call order, CPU time, memory and reads</summary>
+          <p class="hint">Ratios use original / new in both orders. Counters show original then new. Times and reads are medians. Memory is the highest recorded resident set. Logical reads can include data served from cache.</p>
+          <div class="scroll" tabindex="0" role="region" aria-label="Revision controls">
+            <table id="version-control" aria-label="Order checks and process counters"></table>
+          </div>
+        </details>
+      </section>
     </section>
     <section id="data-view" aria-labelledby="view-title" hidden>
       <div class="heading">
@@ -1453,6 +1496,77 @@ function setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,do
     return row;
   }
 
+  if (data.controls.versions) {
+    const versions=unpack(data.controls.versions);
+    const {original_sha:old,replacement_sha:next,processor,run,reps}=versions[0];
+    const commit=(sha,label)=>setLink(el("a",label+" "+sha.slice(0,7)),base+"commit/"+sha);
+    q("version-host").append(commit(old,"Original")," · ",commit(next,"New")," · ",processor," · ",
+      setLink(el("a","Public run"),base+"actions/runs/"+run));
+    q("version-jump").hidden=false;
+    q("version-study").hidden=false;
+
+    // Hold the log scale fixed across CPU settings. The centre is exactly 1×.
+    const span=Math.max(.125,...versions.flatMap(r=>(r.pointwise||[]).map(x=>Math.abs(Math.log2(x))))) * 1.08;
+    const project=x=>(50+50*Math.log2(x)/span)+"%";
+    const axis=el("span",null,"ratio-axis");
+    for (const x of [-span,0,span]) axis.append(el("span",ratio(2**x)));
+    function glyph(r) {
+      const plot=shape("svg",{"aria-hidden":"true",focusable:"false"});
+      plot.append(shape("line",{class:"parity",x1:"50%",x2:"50%",y1:0,y2:26}),
+        shape("line",{class:"range",x1:project(r.pointwise[0]),x2:project(r.pointwise[1]),y1:13,y2:13}),
+        shape("circle",{cx:project(r.ratio),cy:13,r:4.5}));
+      return plot;
+    }
+    const selected=()=>versions.filter(r=>r.cpus===Number(q("version-cpu").value));
+    function compareBuilds() {
+      const rows=selected();
+      const body=table("version-table",["Workload","Original","New","Original / new",
+        "Paired ratio","95% interval","Saved","New faster","Same digest"]);
+      const chart=q("version-table").tHead.rows[0].cells[3];
+      chart.setAttribute("aria-label","Original time divided by new time");
+      chart.replaceChildren(axis);
+      const counters=table("version-control",["Workload","Original first","New first","Client ms",
+        "CPU ms","Peak MiB","Logical MiB","Physical MiB"]);
+      const n=rows.filter(r=>r.n===reps).length;
+      q("version-fact").textContent=n+" of "+rows.length+" workloads passed all checks at "+
+        q("version-cpu").selectedOptions[0].textContent+". Each complete row compares "+reps+" pairs.";
+      for (const r of rows) {
+        const name=data.short[r.case];
+        if (!r.n) {
+          const status=k=>Object.entries(r.status[k]).map(([s,count])=>count+" "+s).join(", ");
+          for (const t of [body,counters]) {
+            const tr=line(t,name,["Excluded · Original "+status("original")+" · New "+status("replacement")]);
+            tr.cells[1].colSpan=t.parentElement.tHead.rows[0].cells.length-1;
+            tr.classList.add("missing");
+          }
+          continue;
+        }
+        const tr=line(body,name,[ms(r.original_ms),ms(r.replacement_ms),null,ratio(r.ratio),
+          bounds(r.pointwise),ms(r.paired_saving_ms),r.lower_time_pairs+"/"+r.n,r.identical+"/"+r.n]);
+        const mobileAxis=axis.cloneNode(true);
+        mobileAxis.setAttribute("aria-hidden","true");
+        tr.cells[3].append(mobileAxis,glyph(r));
+        const values=(key,scale=1)=>["original","replacement"].map(k=>{
+          const v=r[k+"_"+key];
+          return v==null?"—":number(v/scale);
+        }).join(" / ");
+        const control=line(counters,name,[ratio(r.original_first_ratio)+" ("+r.original_first+")",
+          ratio(r.replacement_first_ratio)+" ("+(r.n-r.original_first)+")",values("client_ms"),
+          values("cpu_ms"),values("rss_mib"),values("logical_read",2**20),values("physical_read",2**20)]);
+        for (const row of [tr,control]) {
+          const labels=row.closest("table").tHead.rows[0].cells;
+          for (const cell of row.querySelectorAll("td")) {
+            const label=labels[cell.cellIndex];
+            cell.dataset.field=label.getAttribute("aria-label")||label.textContent;
+          }
+        }
+      }
+    }
+    q("version-export").addEventListener("click",()=>download("versions",selected()));
+    q("version-cpu").addEventListener("change",compareBuilds);
+    compareBuilds();
+  }
+
   if (data.controls.band_cells) {
     const [trials,ratios,builds]=["band_cells","band_pairs","band_builds"].map(k=>unpack(data.controls[k]));
     const names={
@@ -1816,7 +1930,7 @@ function setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,do
   setLink(q("rank-test"),root+"AUDIT.md#a-balanced-diamond-changes-the-median-and-majority");
   if (data.recheck && !data.pending.length) {
     q("notice").hidden=false;
-    q("notice").replaceChildren("This view covers only the replacement runs. ",
+    q("notice").replaceChildren("Competitive verdicts use the replacement runs. ",
       setLink(el("a","Read the correctness checks and verdict"),root+"RECHECK.md"),
       " · ",setLink(el("a","See the original study"),root+"COMPETITIVE_RESULTS.md"));
   } else if (data.pending.length) {

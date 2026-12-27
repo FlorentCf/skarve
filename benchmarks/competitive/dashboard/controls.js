@@ -28,6 +28,77 @@ function setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,do
     return row;
   }
 
+  if (data.controls.versions) {
+    const versions=unpack(data.controls.versions);
+    const {original_sha:old,replacement_sha:next,processor,run,reps}=versions[0];
+    const commit=(sha,label)=>setLink(el("a",label+" "+sha.slice(0,7)),base+"commit/"+sha);
+    q("version-host").append(commit(old,"Original")," · ",commit(next,"New")," · ",processor," · ",
+      setLink(el("a","Public run"),base+"actions/runs/"+run));
+    q("version-jump").hidden=false;
+    q("version-study").hidden=false;
+
+    // Hold the log scale fixed across CPU settings. The centre is exactly 1×.
+    const span=Math.max(.125,...versions.flatMap(r=>(r.pointwise||[]).map(x=>Math.abs(Math.log2(x))))) * 1.08;
+    const project=x=>(50+50*Math.log2(x)/span)+"%";
+    const axis=el("span",null,"ratio-axis");
+    for (const x of [-span,0,span]) axis.append(el("span",ratio(2**x)));
+    function glyph(r) {
+      const plot=shape("svg",{"aria-hidden":"true",focusable:"false"});
+      plot.append(shape("line",{class:"parity",x1:"50%",x2:"50%",y1:0,y2:26}),
+        shape("line",{class:"range",x1:project(r.pointwise[0]),x2:project(r.pointwise[1]),y1:13,y2:13}),
+        shape("circle",{cx:project(r.ratio),cy:13,r:4.5}));
+      return plot;
+    }
+    const selected=()=>versions.filter(r=>r.cpus===Number(q("version-cpu").value));
+    function compareBuilds() {
+      const rows=selected();
+      const body=table("version-table",["Workload","Original","New","Original / new",
+        "Paired ratio","95% interval","Saved","New faster","Same digest"]);
+      const chart=q("version-table").tHead.rows[0].cells[3];
+      chart.setAttribute("aria-label","Original time divided by new time");
+      chart.replaceChildren(axis);
+      const counters=table("version-control",["Workload","Original first","New first","Client ms",
+        "CPU ms","Peak MiB","Logical MiB","Physical MiB"]);
+      const n=rows.filter(r=>r.n===reps).length;
+      q("version-fact").textContent=n+" of "+rows.length+" workloads passed all checks at "+
+        q("version-cpu").selectedOptions[0].textContent+". Each complete row compares "+reps+" pairs.";
+      for (const r of rows) {
+        const name=data.short[r.case];
+        if (!r.n) {
+          const status=k=>Object.entries(r.status[k]).map(([s,count])=>count+" "+s).join(", ");
+          for (const t of [body,counters]) {
+            const tr=line(t,name,["Excluded · Original "+status("original")+" · New "+status("replacement")]);
+            tr.cells[1].colSpan=t.parentElement.tHead.rows[0].cells.length-1;
+            tr.classList.add("missing");
+          }
+          continue;
+        }
+        const tr=line(body,name,[ms(r.original_ms),ms(r.replacement_ms),null,ratio(r.ratio),
+          bounds(r.pointwise),ms(r.paired_saving_ms),r.lower_time_pairs+"/"+r.n,r.identical+"/"+r.n]);
+        const mobileAxis=axis.cloneNode(true);
+        mobileAxis.setAttribute("aria-hidden","true");
+        tr.cells[3].append(mobileAxis,glyph(r));
+        const values=(key,scale=1)=>["original","replacement"].map(k=>{
+          const v=r[k+"_"+key];
+          return v==null?"—":number(v/scale);
+        }).join(" / ");
+        const control=line(counters,name,[ratio(r.original_first_ratio)+" ("+r.original_first+")",
+          ratio(r.replacement_first_ratio)+" ("+(r.n-r.original_first)+")",values("client_ms"),
+          values("cpu_ms"),values("rss_mib"),values("logical_read",2**20),values("physical_read",2**20)]);
+        for (const row of [tr,control]) {
+          const labels=row.closest("table").tHead.rows[0].cells;
+          for (const cell of row.querySelectorAll("td")) {
+            const label=labels[cell.cellIndex];
+            cell.dataset.field=label.getAttribute("aria-label")||label.textContent;
+          }
+        }
+      }
+    }
+    q("version-export").addEventListener("click",()=>download("versions",selected()));
+    q("version-cpu").addEventListener("change",compareBuilds);
+    compareBuilds();
+  }
+
   if (data.controls.band_cells) {
     const [trials,ratios,builds]=["band_cells","band_pairs","band_builds"].map(k=>unpack(data.controls[k]));
     const names={
