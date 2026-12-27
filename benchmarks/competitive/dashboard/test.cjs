@@ -334,6 +334,55 @@ async function test(page) {
     await page.click("#session-ratios");
     await audit();
   }
+  const scaling = await page.evaluate(() => {
+    const table=JSON.parse(document.getElementById("observations").textContent).scaling;
+    return table.rows.map(r=>Object.fromEntries(table.columns.map((k,i)=>[k,r[i]])));
+  });
+  assert.equal(await button("scaling").isVisible(),Boolean(scaling.length));
+  if(scaling.length) {
+    await page.setViewportSize({width:1280,height:840});
+    await button("scaling").click();
+    assert.equal(scaling.length,765);
+    assert.equal(await page.locator("#scale-reader option").count(),15);
+    assert.match(await page.getAttribute("#scale-method","href"), /#vary-cpu-budget/);
+    assert.equal(await page.locator("#scale-table tbody tr").count(),9);
+    for (const engine of new Set(scaling.map(r=>r.engine))) {
+      await page.selectOption("#scale-reader",engine);
+      const expected = scaling.filter(r=>r.engine===engine);
+      assert.equal(await page.locator("#scale-chart circle").count(),27);
+      const records=await csv("#scale-export");
+      assert.equal(records.length,51);
+      records.forEach((r,i)=>{
+        assert.equal(r.engine,engine);
+        assert.equal(r.comparison,expected[i].comparison);
+        for(const k of ["zones_from","zones_to","cpus_from","cpus_to","initial_ms","final_ms",
+                        "initial_zones_s","final_zones_s","throughput_ratio","faster_rounds"])
+          assert.equal(+r[k],expected[i][k]);
+        assert.deepEqual(JSON.parse(r.pointwise),expected[i].pointwise);
+      });
+    }
+    for(const [key,n] of [["Home",1],["ArrowRight",2],["End",256]]) {
+      await page.locator("#scale-size").press(key);
+      assert.equal(await page.textContent("#scale-count"),String(n));
+      assert.equal(await page.textContent("#scale-table tr.current th"),String(n));
+      assert.match(await page.textContent("#scale-point"),new RegExp("^"+n+" store"));
+    }
+    await audit();
+    for(const width of [320,375,520,521,568,768,980,981,1024,1280]) {
+      await page.setViewportSize({width,height:840});
+      for (const mode of ["ms","rate"]) {
+        await page.click("#scale-"+mode);
+        assert.equal(await page.getAttribute("#scale-"+mode,"aria-pressed"),"true");
+        assert.ok((await page.textContent("#scale-table tbody td")).endsWith(mode==="ms"?" ms":" / s"));
+        assert.equal(await page.evaluate(() => {
+          const nav=document.querySelector("nav"), tab=document.getElementById("scaling");
+          return document.documentElement.scrollWidth>innerWidth || nav.scrollWidth>nav.clientWidth ||
+            tab.scrollWidth>tab.clientWidth || /\b(undefined|NaN|null)\b/.test(tab.textContent);
+        }),false,"Scaling layout at "+width);
+      }
+    }
+    await audit();
+  }
   const mixes = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).mixes);
   assert.equal(await button("mix").isVisible(),Boolean(mixes.length));
   if (mixes.length) {

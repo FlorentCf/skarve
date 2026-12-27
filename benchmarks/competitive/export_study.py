@@ -126,7 +126,14 @@ def display_data(data):
             content["cells"].append(dict(c,**info,**thread_columns(report["study"],c)))
         for name in VIEWS[1:]:
             content[name].extend(report[name])
+    nested = [s for s in data["series"] if s["study"]=="nested"]
+    by_size = []
+    if nested:
+        from nested import contrasts
+        report, = nested
+        by_size = list(contrasts(report,ROOT/report["source"]))
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
+                scaling=pack(by_size),
                 methods=lookup(),host_answers=pack(host_checks(data)),release=data["candidate"]==CANDIDATE,
                 strongest=pack(strongest(data["decisions"])),
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
@@ -172,12 +179,8 @@ def write_exports(data,out):
         from page_cache import changes
         cold,warm = [ROOT/s["source"] for s in cache]
         (out/"input_cache.csv").write_bytes(csv_bytes(pack(list(changes(cold,warm)))))
-    nested = [s for s in data["series"] if s["study"]=="nested"]
-    if nested:
-        from nested import contrasts
-        report, = nested
-        changes_by_size = list(contrasts(report,ROOT/report["source"]))
-        (out/"scaling.csv").write_bytes(csv_bytes(pack(changes_by_size)))
+    if tables["scaling"]["rows"]:
+        (out/"scaling.csv").write_bytes(csv_bytes(tables["scaling"]))
     from public_calls import export_rows
     recovered=list(export_rows(data))
     if recovered:
@@ -252,6 +255,7 @@ def html(data):
     observations["mixes"] = list(workloads(data))
     observations["mix_limit"] = LIMIT
     parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
+                 scaling=(folder/"scaling.js").read_text(),
                  session=(folder/"sessions.js").read_text(), mix=(folder/"mix.js").read_text(),
                  data=compact(observations).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))
     for name,value in parts.items():

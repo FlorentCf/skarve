@@ -802,10 +802,13 @@
     setLink,source,root});
   const showMix = setupMixView({data,q,el,engineName,number,ms,mib,download,
     setLink,source,root,cleanCPU,series});
+  const showScaling = setupScalingView({rows:unpack(data.scaling),cells,q,el,shape,engineName,number,ms,
+    bounds,download,setLink,source,root,series});
   function selectView(view,settings) {
     const verdicts=view==="verdicts";
     const sessions=view==="sessions";
     const mix=view==="mix";
+    const scaling=view==="scaling";
     const previous=state.view;
     state.view=view;
     document.querySelectorAll("nav button").forEach(b=>{
@@ -813,12 +816,15 @@
       else b.removeAttribute("aria-current");
     });
     q("primary").hidden=!verdicts;
-    q("data-view").hidden=verdicts||sessions||mix;
+    q("data-view").hidden=verdicts||sessions||mix||scaling;
     q("sessions").hidden=!sessions;
     q("mix").hidden=!mix;
+    q("scaling").hidden=!scaling;
     q("scenario").hidden=view!=="costs";
     q("sort-label").hidden=view!=="cells";
-    if(mix) {
+    if(scaling) {
+      showScaling();
+    } else if(mix) {
       showMix();
     } else if(sessions) {
       showSession();

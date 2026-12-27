@@ -33,6 +33,7 @@
       <button data-view="costs"><span>Build costs</span><span class="short">Costs</span></button>
       <button data-view="sessions" id="session-tab" hidden>Sessions</button>
       <button data-view="mix" id="mix-tab" hidden><span>Workload mix</span><span class="short">Mix</span></button>
+      <button data-view="scaling" id="scale-tab" hidden>Scaling</button>
     </nav>
   </div>
   <main class="wrap" id="main" tabindex="-1">
@@ -207,11 +208,51 @@
       </details>
       <p class="hint"><a id="mix-source">Underlying measurements</a> · <a id="mix-formula">Calculation method</a></p>
     </section>
+    <section id="scaling" aria-labelledby="scale-title" hidden>
+      <div class="heading">
+        <div><h2 id="scale-title">How much do extra CPUs help?</h2>
+          <p>One population sum per store in Djibouti. Each batch doubles the number of stores, keeping all the previous catchments. Each CPU budget reads the same files.</p></div>
+        <button id="scale-export" class="action">Export scaling CSV</button>
+      </div>
+      <div id="scale-options">
+        <label>Reader and file<select id="scale-reader"></select></label>
+        <p id="scale-note"></p>
+      </div>
+      <div class="session-layout">
+        <div class="session-plot">
+          <div class="session-bar">
+            <h3 id="scale-heading">Stores per second</h3>
+            <div class="segment" role="group" aria-label="Scaling chart type">
+              <button id="scale-rate" aria-pressed="true">Throughput</button>
+              <button id="scale-ms" aria-pressed="false">Time</button>
+            </div>
+          </div>
+          <div id="scale-key" aria-hidden="true"><span>1 CPU</span><span>2 CPUs</span><span>4 CPUs</span></div>
+          <div id="scale-chart"></div>
+          <label class="session-slider">Stores per batch
+            <input id="scale-size" type="range" min="0" max="8" value="8" step="1">
+            <output id="scale-count" for="scale-size">256</output>
+          </label>
+        </div>
+        <div class="session-read" role="status" aria-atomic="true">
+          <h3 id="scale-point"></h3>
+          <div id="scale-summary"></div>
+          <div id="scale-budgets"></div>
+        </div>
+      </div>
+      <p class="hint">The plot uses separate median times. The ratios below pair CPU budgets within each of 13 randomized rounds. A ratio above 1× favors more CPUs. The 95% intervals are pointwise. Only measurements that passed the gate appear on the plot.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="All store batch sizes by CPU budget">
+        <table id="scale-table" aria-label="Median times and paired speed ratios"></table>
+      </div>
+      <p class="hint">Each call starts with file paths in a warm process and ends with the returned table. Batches use the first stores in a fixed sample. These readings omit preprocessing and do not simulate concurrent requests.</p>
+      <p class="hint"><a id="scale-source">Underlying measurements</a> · <a id="scale-method">Pairing method</a></p>
+    </section>
   </main>
   <footer class="wrap"><span id="scope"></span><a id="inventory">Competitive landscape</a></footer>
   <script type="application/json" id="observations">[[data]]</script>
   <script>[[session]]</script>
   <script>[[mix]]</script>
+  <script>[[scaling]]</script>
   <script>[[app]]</script>
 </body>
 </html>
