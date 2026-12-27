@@ -1,0 +1,1651 @@
+{
+  "checks": [
+    {
+      "sharded": false,
+      "store": {
+        "bytes": 331356,
+        "files": 235,
+        "sha256": "988bbe2a7ff9c353e95a49d00a7e4f4de9cfbb98d4bfe1fa7e3f3a38e4f096e2"
+      },
+      "tests": [
+        {
+          "calls": [
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 242
+              },
+              "total_requests": 242
+            },
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 138
+              },
+              "total_requests": 138
+            },
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 242
+              },
+              "total_requests": 242
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 138
+              },
+              "total_requests": 138
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 236
+              },
+              "total_requests": 236
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 328698,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 226,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 228
+              },
+              "total_requests": 228
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 242
+              },
+              "total_requests": 242
+            },
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 138
+              },
+              "total_requests": 138
+            },
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 138
+              },
+              "total_requests": 138
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "bounded",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 242
+              },
+              "total_requests": 242
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 138
+              },
+              "total_requests": 138
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "bounded",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 330577,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 234,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 236
+              },
+              "total_requests": 236
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 328698,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 226,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 228
+              },
+              "total_requests": 228
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 779,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "bounded",
+          "selection": "edges"
+        }
+      ]
+    },
+    {
+      "sharded": true,
+      "store": {
+        "bytes": 338116,
+        "files": 25,
+        "sha256": "1add71c2b23fcda0b51a2c745aa5c5e67d11cb328d21659c4ce5f780c8fd2ffa"
+      },
+      "tests": [
+        {
+          "calls": [
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8,
+                "206": 258
+              },
+              "total_requests": 266
+            },
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 194547,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 154,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6,
+                "206": 154
+              },
+              "total_requests": 160
+            },
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8,
+                "206": 258
+              },
+              "total_requests": 266
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 194547,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 154,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6,
+                "206": 154
+              },
+              "total_requests": 160
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2,
+                "206": 258
+              },
+              "total_requests": 260
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "ordinary",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 334418,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 248,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2,
+                "206": 248
+              },
+              "total_requests": 250
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "ordinary",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8,
+                "206": 258
+              },
+              "total_requests": 266
+            },
+            {
+              "answer": [
+                "2ce00bea1ee98245b9043bf82a880bb3c112306f118bab79736a2a80ba9eb877",
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 194547,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 154,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6,
+                "206": 154
+              },
+              "total_requests": 160
+            },
+            {
+              "answer": [
+                "1d42b34e00b1fc6ac47df47201e06410e0959221347a18caf5bf19a1d3201fe0",
+                "5212efb543a5eca28704f3423693f81e492579675d6433b74a53a02ebd068cf2",
+                "842958d2d34b1341f6a96177cd8a7067a4889bd1720874b75b049401915ab117"
+              ],
+              "body_bytes": 188827,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 132,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6,
+                "206": 132
+              },
+              "total_requests": 138
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "window",
+          "policy": "bounded",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8,
+                "206": 258
+              },
+              "total_requests": 266
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 8,
+              "status_counts": {
+                "200": 8
+              },
+              "total_requests": 8
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 194547,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 154,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6,
+                "206": 154
+              },
+              "total_requests": 160
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "total_requests": 6
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "weighted",
+          "policy": "bounded",
+          "selection": "edges"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 336817,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 258,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2,
+                "206": 258
+              },
+              "total_requests": 260
+            },
+            {
+              "answer": [
+                [
+                  55029419.0,
+                  356725364.0
+                ],
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "bounded",
+          "selection": "complete"
+        },
+        {
+          "calls": [
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 334418,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 248,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2,
+                "206": 248
+              },
+              "total_requests": 250
+            },
+            {
+              "answer": [
+                [
+                  8611301.6875,
+                  55528836.1875
+                ],
+                [
+                  9322058.75,
+                  60377967.875
+                ],
+                [
+                  6245.6875,
+                  29376.375
+                ]
+              ],
+              "body_bytes": 0,
+              "emulated_rtt_ms": 0.0,
+              "get_requests": 0,
+              "head_requests": 2,
+              "status_counts": {
+                "200": 2
+              },
+              "total_requests": 2
+            }
+          ],
+          "opening": {
+            "body_bytes": 1299,
+            "emulated_rtt_ms": 0.0,
+            "get_requests": 2,
+            "head_requests": 0,
+            "status_counts": {
+              "200": 1,
+              "404": 1
+            },
+            "total_requests": 2
+          },
+          "operation": "batch",
+          "policy": "bounded",
+          "selection": "edges"
+        }
+      ]
+    }
+  ],
+  "expected": [
+    [
+      55029419.0,
+      356725364.0
+    ],
+    [
+      8611301.6875,
+      55528836.1875
+    ],
+    [
+      9322058.75,
+      60377967.875
+    ],
+    [
+      6245.6875,
+      29376.375
+    ]
+  ],
+  "extents": [
+    [
+      0,
+      0,
+      387,
+      259
+    ],
+    [
+      31.25,
+      28.5,
+      162.75,
+      147.25
+    ],
+    [
+      255.5,
+      126.25,
+      385.25,
+      257.75
+    ],
+    [
+      382.25,
+      255.5,
+      386.5,
+      258.75
+    ]
+  ],
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "policies": {
+    "bounded": {
+      "cache_bytes": 65536,
+      "coalesce_gap_bytes": 1024,
+      "max_concurrency": 4,
+      "max_range_bytes": 32768
+    },
+    "ordinary": {
+      "max_concurrency": 4
+    }
+  },
+  "selections": {
+    "complete": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "edges": [
+      1,
+      2,
+      3
+    ]
+  },
+  "shape": [
+    2,
+    259,
+    387
+  ],
+  "values_sha256": "d2b991b02a174eeae848bf5bc41e3e20134c8e0efe147980c4b84856ef14089e",
+  "windows": [
+    [
+      0,
+      0,
+      387,
+      259
+    ],
+    [
+      31,
+      28,
+      139,
+      112
+    ],
+    [
+      247,
+      126,
+      140,
+      133
+    ],
+    [
+      382,
+      255,
+      5,
+      4
+    ]
+  ],
+  "zarr": "3.5.0"
+}
