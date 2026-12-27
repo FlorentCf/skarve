@@ -1,0 +1,55 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52057686946",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "2c0ab3fd1f8469aba2647eb5aa59de6963b6adba",
+  "created_at": "2026-12-27T04:36:47Z",
+  "updated_at": "2026-12-27T04:39:01Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 52057686946,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "holdout-replica-2",
+      "digest": "sha256:96a1340be88f56341f4bba3ec9ae7a45a8c60619f77cc6597685e43643a51619",
+      "size_in_bytes": 5666,
+      "expires_at": "2027-01-26T04:38:58Z",
+      "id": 17955610702
+    },
+    {
+      "name": "holdout-replica-1",
+      "digest": "sha256:6354da20f3ae1242f170f29840d16dd85b5d36684e6870ff334d3f8b6be1bfdd",
+      "size_in_bytes": 5666,
+      "expires_at": "2027-01-26T04:38:40Z",
+      "id": 17954827293
+    }
+  ],
+  "jobs": [
+    {
+      "id": 160963197535,
+      "name": "holdout-replication (2)",
+      "conclusion": "success",
+      "started_at": "2026-12-27T04:36:51Z",
+      "completed_at": "2026-12-27T04:39:01Z",
+      "notices": [
+        {
+          "title": "WorldPop transfer inputs and references",
+          "message": "{\"rasters\":{\"cri_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,5451],\"bounds\":[-87.095416303,5.498750179,-82.552916321,11.217083489],\"bytes\":25488159,\"cols\":5451,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333300311861,0.0008333333299329642],\"rows\":6862,\"sha256\":\"88983cfdf0c8f1779d92c8a2c337a7badedf74a757f00dadf3cfb44b3a7e0233\"},\"lka_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,2676],\"bounds\":[79.647916363,5.918750178,81.877916354,9.835416829],\"bytes\":33350919,\"cols\":2676,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333299701098,0.00083333333],\"rows\":4700,\"sha256\":\"3bde1828ca738ff5974b979c900388d2bfde3c89e499451070a6c09fe4a84d71\"},\"mwi_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,3892],\"bounds\":[32.671249884,-17.127082784,35.914583204,-9.363749482],\"bytes\":47375919,\"cols\":3892,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333299075039,0.0008333333299699442],\"rows\":9316,\"sha256\":\"98e9c55a6fc499f24b7b1f919cef119e79dea666e56dc5a78b0604d22badbe57\"}},\"references\":{\"cri_stores\":\"787699e0630aec0e5834ed98d8b08b1d79a8766b8770296ec96509074a4f3c11\",\"cri_thirty\":\"3afe7f5ff7134f65d7c24b076ebec3fdb4d9dcf1d0da48c0019b8f7dacf154f1\",\"cri_three\":\"e8a5d2c9ee1f30907e292b757c845de102fff2b915e833293cce3e5ebc7fcc01\",\"lka_stores\":\"255e5037ca42f48de42dac36fb07e725bec14b949d99b403f1771ebd905efe51\",\"lka_thirty\":\"fe24a2624168d208e99a678929cf869dc5200a00527c5aa16d3900277cf0ffc1\",\"lka_three\":\"bf025071ec9aa5c18c65aeb2a6063bc808c1a73459b74c9c956c23dc387dc544\",\"mwi_stores\":\"7f3cf871ec1dcea3fde22b77fd3f61d91a1ac66393a03b1bb68fe19b699db6bc\",\"mwi_thirty\":\"a3e9430fcb501f0fb858bb5b2345c434f7b98980b83cbbbc2aab6c9145c052c3\",\"mwi_three\":\"4f3e16b391e7e5f6e1fcb4f129184c5842c5f7bc430d46d60a4b6be01677d411\"},\"spec\":\"42e10ffc88e9157b5454b4a53e02e1db36c6271f063ad3294aba9e8a25ddd82e\"}"
+        }
+      ]
+    },
+    {
+      "id": 160963197753,
+      "name": "holdout-replication (1)",
+      "conclusion": "success",
+      "started_at": "2026-12-27T04:36:51Z",
+      "completed_at": "2026-12-27T04:38:43Z",
+      "notices": [
+        {
+          "title": "WorldPop transfer inputs and references",
+          "message": "{\"rasters\":{\"cri_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,5451],\"bounds\":[-87.095416303,5.498750179,-82.552916321,11.217083489],\"bytes\":25488159,\"cols\":5451,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333300311861,0.0008333333299329642],\"rows\":6862,\"sha256\":\"88983cfdf0c8f1779d92c8a2c337a7badedf74a757f00dadf3cfb44b3a7e0233\"},\"lka_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,2676],\"bounds\":[79.647916363,5.918750178,81.877916354,9.835416829],\"bytes\":33350919,\"cols\":2676,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333299701098,0.00083333333],\"rows\":4700,\"sha256\":\"3bde1828ca738ff5974b979c900388d2bfde3c89e499451070a6c09fe4a84d71\"},\"mwi_ppp_2020_UNadj.tif\":{\"bands\":1,\"blocks\":[512,3892],\"bounds\":[32.671249884,-17.127082784,35.914583204,-9.363749482],\"bytes\":47375919,\"cols\":3892,\"compression\":\"LZW\",\"crs\":\"EPSG:4326\",\"dtype\":\"float32\",\"nodata\":-99999.0,\"resolution\":[0.0008333333299075039,0.0008333333299699442],\"rows\":9316,\"sha256\":\"98e9c55a6fc499f24b7b1f919cef119e79dea666e56dc5a78b0604d22badbe57\"}},\"references\":{\"cri_stores\":\"787699e0630aec0e5834ed98d8b08b1d79a8766b8770296ec96509074a4f3c11\",\"cri_thirty\":\"3afe7f5ff7134f65d7c24b076ebec3fdb4d9dcf1d0da48c0019b8f7dacf154f1\",\"cri_three\":\"e8a5d2c9ee1f30907e292b757c845de102fff2b915e833293cce3e5ebc7fcc01\",\"lka_stores\":\"255e5037ca42f48de42dac36fb07e725bec14b949d99b403f1771ebd905efe51\",\"lka_thirty\":\"fe24a2624168d208e99a678929cf869dc5200a00527c5aa16d3900277cf0ffc1\",\"lka_three\":\"bf025071ec9aa5c18c65aeb2a6063bc808c1a73459b74c9c956c23dc387dc544\",\"mwi_stores\":\"7f3cf871ec1dcea3fde22b77fd3f61d91a1ac66393a03b1bb68fe19b699db6bc\",\"mwi_thirty\":\"a3e9430fcb501f0fb858bb5b2345c434f7b98980b83cbbbc2aab6c9145c052c3\",\"mwi_three\":\"4f3e16b391e7e5f6e1fcb4f129184c5842c5f7bc430d46d60a4b6be01677d411\"},\"spec\":\"42e10ffc88e9157b5454b4a53e02e1db36c6271f063ad3294aba9e8a25ddd82e\"}"
+        }
+      ]
+    }
+  ]
+}
