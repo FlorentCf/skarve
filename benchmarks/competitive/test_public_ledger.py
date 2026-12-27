@@ -38,6 +38,13 @@ def fetch(root,**changes):
 
 
 class StudyLedger(unittest.TestCase):
+    def test_statistics_sidecar_has_no_added_metadata(self):
+        from session_inputs import SIDE, PAM, ET
+        self.assertEqual(sha(SIDE),PAM)
+        doc=ET.parse(SIDE)
+        self.assertEqual({tag.tag for tag in doc.iter()},{"PAMDataset","PAMRasterBand","Metadata","MDI"})
+        self.assertTrue(all(k.attrib["key"].startswith("STATISTICS_") for k in doc.iter("MDI")))
+
     def test_published_rosters_are_registered_commands(self):
         from study import PUBLIC_STUDIES, RUNNERS
         from reproduce import SERIES

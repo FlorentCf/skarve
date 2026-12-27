@@ -63,6 +63,10 @@ def validate(folder,candidate):
          {"skarve","libraster_engine.so"}<=doc["binaries"].keys() and
          all(re.fullmatch("[a-f0-9]{64}",h) for h in doc["binaries"].values()),
          "Changed public records or allocation")
+    if doc["study"]=="formats":
+        from session_inputs import PAM, TILES, COG_SHA, MANIFEST
+        must(doc["session_inputs"]==dict(sidecar=PAM,encoded=TILES,owned=COG_SHA,
+             clean=MANIFEST["rasters"]["pop-cog.tif"]["sha256"]),"Unexpected conversion profile")
     return doc
 
 

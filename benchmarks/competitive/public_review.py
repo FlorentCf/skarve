@@ -23,6 +23,9 @@ from reproduce import SERIES, check_revision, raw_path
 HEADER = "Locked study record"
 LABEL = "Study JSON (xz+base64url) "
 PART, PER_STEP, STEPS = 3700, 9, 9
+# GitHub stores 50 notices per job, including our header and any runner notices.
+PER_JOB = 48
+SPLITS = (1,2,3,4,5,6,8,12)
 LIMIT = 64 << 20
 
 
@@ -105,7 +108,7 @@ def encode(tables,source,candidate,parts):
     must(len(plain)<=LIMIT,"Oversized trial set")
     payload = base64.urlsafe_b64encode(lzma.compress(plain,preset=5)).decode()
     pages = [payload[j:j+PART] for j in range(0,len(payload),PART)]
-    must(len(pages)<=parts*PER_STEP*STEPS,"Choose more review parts")
+    must(len(pages)<=parts*PER_JOB,"Choose more review parts")
     summary = dict(source=source,candidate=candidate,driver=meta["driver"],study=meta["study"],
                    sha256=digest(plain),receipt=digest(tables["receipt.json"].encode()),
                    pages=len(pages),parts=parts,records=sum(r["records"] for r in meta["files"].values()))
@@ -113,7 +116,7 @@ def encode(tables,source,candidate,parts):
 
 
 def announce(folder,source,candidate,part,parts):
-    must(0 <= part < parts <= 6, "Unexpected portion")
+    must(0 <= part < parts and parts in SPLITS, "Unexpected portion")
     tables = read_artifact(folder,source,candidate)
     info,pages = encode(tables,source,candidate,parts)
     print(f"::notice title={HEADER}::{json.dumps(dict(info,part=part),sort_keys=True)}")
@@ -136,7 +139,7 @@ def recover(source,review,candidate):
         must(job["conclusion"]=="success","Incomplete part")
         head, = [json.loads(n["message"]) for n in job["notices"] if n["title"]==HEADER]
         p = head.pop("part")
-        must(0<=p<head["parts"]<=6 and p not in parts and (not manifest or manifest==head),
+        must(0<=p<head["parts"] and head["parts"] in SPLITS and p not in parts and (not manifest or manifest==head),
              "Conflicting trial review headers")
         manifest = head
         parts.add(p)
@@ -147,7 +150,7 @@ def recover(source,review,candidate):
                      0<len(n["message"])<=PART,"Unexpected page")
                 chunks[i] = n["message"]
     must(manifest and manifest["parts"]==len(parts) and
-         0<manifest["pages"]==len(chunks)<=PER_STEP*STEPS*len(parts) and
+         0<manifest["pages"]==len(chunks)<=PER_JOB*len(parts) and
          manifest["source"]==source["id"] and manifest["candidate"]==candidate and
          manifest["driver"]==source["head_sha"],"Unmatched source or missing pages")
     encoded = "".join(chunks[i] for i in range(len(chunks)))

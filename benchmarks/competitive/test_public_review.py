@@ -42,6 +42,17 @@ def example(tables,parts=2):
 
 
 class RecordCopy(unittest.TestCase):
+    def test_limit_covers_header_and_every_page(self):
+        from unittest.mock import patch
+        with patch.object(review,"PER_JOB",1):
+            self.assertRaises(ValueError,review.encode,fixture(),1,CANDIDATE,1)
+        self.assertLess(review.PER_JOB+1,50)
+        self.assertLessEqual(review.PER_JOB,review.STEPS*review.PER_STEP)
+        for count in (8,12):
+            tables=fixture()
+            a,b=example(tables,count)
+            self.assertEqual(tables,review.recover(a,b,CANDIDATE))
+
     def test_roundtrip(self):
         tables=fixture()
         a,b=example(tables)

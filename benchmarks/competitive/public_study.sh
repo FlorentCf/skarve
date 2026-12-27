@@ -153,7 +153,10 @@ case "$1" in
             "$py" "$root/verify_inputs.py" --work "$work" --grid
         elif [[ $STUDY == formats ]]; then
             # This input is already owned in repeat-owned. repeat-tiles pays for its own conversion(s).
+            phase="restore the statistics present during the original conversion"
+            "$py" "$root/session_inputs.py" "$work/frozen"
             "$py" "$root/retile.py" --work "$work/frozen" --cog "$work/tiles" --output "$work/input-tiles" --cpus 4 --rasters pop.tif
+            "$py" "$root/session_inputs.py" "$work/frozen" --verify "$work/tiles/4/pop.tif"
         fi
         ;;
     measure)

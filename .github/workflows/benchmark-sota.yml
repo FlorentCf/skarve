@@ -18,7 +18,7 @@ on:
           - discrete-sql
           - discrete-julia
       source_run:
-        description: Completed rigorous run ID, or holdout run ID with filter replication or rounds (review-pairs only)
+        description: Completed source run ID for read-only review of existing results
         type: string
         default: ''
       engine_sha:
@@ -26,7 +26,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, scale, population, terrain, fixed, live, layouts, transfer-lock, transfer, strips or rust.
+        description: Optional bench_id substring, replication or study name, or number of parts for review-study. See benchmarks/competitive/REPRODUCE.md.
         type: string
         default: ''
 
@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.filter == '6' && '[0,1,2,3,4,5]' || inputs.filter == '5' && '[0,1,2,3,4]' || inputs.filter == '4' && '[0,1,2,3]' || inputs.filter == '3' && '[0,1,2]' || inputs.filter == '2' && '[0,1]' || '[0]') }}
+        part: ${{ fromJSON(inputs.filter == '12' && '[0,1,2,3,4,5,6,7,8,9,10,11]' || inputs.filter == '8' && '[0,1,2,3,4,5,6,7]' || inputs.filter == '6' && '[0,1,2,3,4,5]' || inputs.filter == '5' && '[0,1,2,3,4]' || inputs.filter == '4' && '[0,1,2,3]' || inputs.filter == '3' && '[0,1,2]' || inputs.filter == '2' && '[0,1]' || '[0]') }}
     env:
       ENGINE_SHA: ${{ inputs.engine_sha }}
       SOURCE_RUN: ${{ inputs.source_run }}
@@ -87,7 +87,7 @@ jobs:
     steps:
       - name: Require an immutable object and a bounded review
         run: |
-          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_RUN" =~ ^[0-9]+$ && "$TOTAL" =~ ^[1-6]$ ]]
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_RUN" =~ ^[0-9]+$ && "$TOTAL" =~ ^([1-6]|8|12)$ ]]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false

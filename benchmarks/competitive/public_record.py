@@ -51,6 +51,9 @@ def record(work,out,series):
         out.mkdir(parents=True,exist_ok=True)
         meta["probes"]=sha256(content).hexdigest()
         (out/"probes.json").write_bytes(content)
+    if meta["study"]=="formats":
+        from session_inputs import verify
+        meta["session_inputs"]=verify(work/"frozen",work/"tiles/4/pop.tif")
     if meta["study"]=="commands":
         meta["io"]={}
         out.mkdir(parents=True,exist_ok=True)
@@ -79,6 +82,16 @@ def record(work,out,series):
     check_public(text)
     (out/"receipt.json").write_text(text)
     print("::notice title=Verified study::"+meta["study"]+" "+candidate+" "+sha256(text.encode()).hexdigest())
+    from public_review import read_artifact, encode, SPLITS, PER_JOB
+    tables=read_artifact(out,meta["run"],candidate)
+    try:
+        _,pages=encode(tables,meta["run"],candidate,max(SPLITS))
+    except ValueError:
+        # A transport limit cannot invalidate a measurement or prevent its upload.
+        print("::warning title=Study size::Use a larger review capacity")
+    else:
+        parts=next(k for k in SPLITS if len(pages)<=PER_JOB*k)
+        print(f"::notice title=Review parts::{parts} for {len(pages)} pages")
 
 
 if __name__=="__main__":
