@@ -1,0 +1,85 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "category": "grid",
+  "files": {
+    "count": {
+      "bytes": 3985401,
+      "sha256": "74de77aedce8c8c6f12fa70d4a89fd946407a7d53fb7428c469b9dd248ec8a0e",
+      "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_count_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+    },
+    "perimeter": {
+      "bytes": 5463705,
+      "sha256": "4d03e0885939ce4f02cbe173d51dc3657f266ca681c863d439227afa8db69e3c",
+      "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_perimeter_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+    },
+    "surface": {
+      "bytes": 5242403,
+      "sha256": "a6ea59ed9c36e07db3a6b4d0ce271fca17e39caa0af9f67ab23547981a05f3d4",
+      "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_surface_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+    },
+    "volume": {
+      "bytes": 5296207,
+      "sha256": "e47fbf12dbb069f81d1df90d256483ce37d2d26a88a43d7eb143cc713dced16b",
+      "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_volume_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+    }
+  },
+  "operators": {
+    "geohalo": "b86565f830f729ca3719c1679f62d8cfd4982b6bf1fa7b8cba59a9e379b3ce27",
+    "extractrs": "890fda5b48509b08f804a9fb16aea08747d3715bed590835417a817861b264e1",
+    "controlledburn": "d3d6701fc8120b5dc258b18971f374f007c4f17170d9a195da66879ded483275",
+    "pixtract": "a6a8de2aad5545354cb147b7aa014bf9fce683743d761a25c27ece7283683270"
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "changing.py": "5e0a8738945dd74582e26975521e28b9669151be7ba9e920cafe2f2db177442d",
+    "grid_api.py": "dfe57a6ea84515b2c1a883e330c4db63e325617eb0068c982236f886c6ede994",
+    "grid_reference.py": "7f048f24d0b9b16263f67151d2f5bdff531d672b56a70723366f8221a03aab58",
+    "operators.py": "41ac95169f96b10d805acd0ddcc99a4011cb7bb26812af25e89282c08bb88a09",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "worker.R": "e31bfa03295dcd803b4d6010f0a223f8f628aec432754616fd6f14c8dedb8f76",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "data/definitions/grid.json": "04e1cc5581a45db1a2b13576ade77935376f91d0ec27bd708b2aba2c0c1b566e",
+    "data/definitions/building_sources.json": "27a4d099aac68230ff2f6178bf64e9424c5896ae8bf6ef646188cf6ffbe80b91"
+  },
+  "reference": {
+    "grid_admin": "229a712b5435021a8b4e8670167621e92ed36af7a6a1c56d01a7db1830ce5319",
+    "grid_boxes": "18003c051c5329986e2c19310a42d92956811df56de5eb18c3ab5559b4832335"
+  },
+  "python": "3.12.14",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_ids": [
+    4
+  ],
+  "engine_order": "paired",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "started": "2026-12-27T01:27:46.845455+00:00",
+  "stage": "diagnostic",
+  "boundary": "bundle",
+  "cases": [
+    "grid_admin",
+    "grid_boxes"
+  ],
+  "engines": [
+    "skarve",
+    "terrio",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terrio-reducer",
+    "geohalo",
+    "extractrs"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128
+}

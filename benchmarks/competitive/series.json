@@ -373,21 +373,21 @@
     ]
   },
   "higher": {
-    "driver": "dbed5f66b84cadda48a3e2186eb24d411d0a27ea",
+    "driver": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
     "label": "Moments, class composition and weighted statistics",
     "steps": [
       "higher.py --work $work/frozen --reference $work/ref --output $work/raw/higher --logs $work/errors/higher --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --higher $work/higher"
     ]
   },
   "bundle": {
-    "driver": "30dd54501c9729d521d1c6ff534d282587c36f13",
+    "driver": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
     "label": "Four co-registered rasters together",
     "steps": [
       "changing.py --work $work/frozen --reference $work/ref --output $work/raw/bundle --logs $work/errors/bundle --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary bundle --grid $work/changing --operators $work/weights/libs"
     ]
   },
   "arrivals": {
-    "driver": "30dd54501c9729d521d1c6ff534d282587c36f13",
+    "driver": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
     "label": "New rasters arriving on the same grid",
     "steps": [
       "changing.py --work $work/frozen --reference $work/ref --output $work/raw/arrivals --logs $work/errors/arrivals --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary arrivals --grid $work/changing --operators $work/weights/libs"
@@ -421,6 +421,13 @@
     "steps": [
       "build_index.py --work $work/frozen --cog $work/tiles --skv $work/skv-owned-$rev --report $work/raw/build-owned-$rev --sha $sha --cpus 1 4 --rasters pop.tif rwanda_pop.tif night.tif",
       "run.py --work $work/frozen --reference $work/ref --output $work/raw/owned --logs $work/errors/owned --skv $work/skv-owned-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 1 --cases three thirty drive retail hex admin boxes --cog $work/tiles --owned-cog --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla"
+    ]
+  },
+  "percentiles": {
+    "driver": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
+    "label": "Four lower weighted percentiles",
+    "steps": [
+      "percentiles.py --work $work/frozen --reference $work/ref --skv $work/skv-$rev --ranks $work/ranks --bench $gdal --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --geos-grid $work/geos_percentiles.so --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --output $work/raw/percentiles --logs $work/errors/percentiles"
     ]
   }
 }

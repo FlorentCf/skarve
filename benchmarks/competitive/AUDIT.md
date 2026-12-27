@@ -52,3 +52,19 @@ All four had 40 workloads and zero repeated trial keys. In each, five measured G
 * Three, five and seven pairs from earlier reports are too few to settle most alternatives under the registered rule. The Belgian 13-pair experiment is descriptive. Its historical bootstrap is separate from the independent sign-interval replay. The nine-workload holdout reserves family error for both the 21-pair primary and 31-pair triggered confirmation. Treat no unresolved pair as a tie.
 
 The audit is scoped to the tested builds and input definitions. It is independent of the project engineering verdict and does not authorize a release.
+
+## A direct test of the requested percentile definition
+
+An [independent four-rank reference](rank_oracle.py) adds the binary64 GEOS overlap weights as exact integer masses, grouping equal values. This protects the *selection* from floating-point accumulation error. It does not make the underlying geometric intersections exact. Repartitioning the same intersections into 47² blocks instead of 32² gave exactly the same 27,344 requested values or nulls, across 6,836 rows. The [smallest gap](data/definitions/percentiles.json) between a threshold and a neighboring cumulative weight was 6.15 × 10⁻⁸ of total coverage. The rank gate requires the actual selected sample, even when two adjacent values are inside the usual relative tolerance.
+
+The [five tiny cases](rank_probe.py) separate three choices that real rasters can hide.
+
+| Native-grid sample | Lower weighted p50 | Cogzilla p50 | Reason |
+|---|---:|---:|---|
+| Two neighboring pixels in one row, 0 and 10 | 0 | 5 | Midpoint at exact half-mass |
+| Four equal pixels, 0, 10, 20 and 30 | 10 | 15 | Same convention at the middle pair |
+| One full pixel at 79–80° N with value 0 and 99% of the pixel below it with value 10 | 0 | 10 | The lower pixel has greater ground area |
+
+[Every recorded answer](data/definitions/rank_probe.json) includes a fractional three-pixel request and an empty region. Cogzilla selects [ground-area weights](https://github.com/moradology/cogzilla/blob/cb9955497ca4d1e70656db05845aee361d5ea7ef/crates/cogzilla-zonal/src/band_stats.rs#L74-L82) through its [Python adapter](https://github.com/moradology/cogzilla/blob/cb9955497ca4d1e70656db05845aee361d5ea7ef/crates/cogzilla-py/src/zonal.rs#L522-L558). Its [exactcover 0.3.4 reducer](https://github.com/moradology/exactcover/blob/933830ab8d88288363e89501ec29e8b6dbf7f38a/src/reducers.rs#L925-L945) returns a midpoint on a mass boundary. Raw mismatches against the lower planar rank remain visible. Even a coincidentally matching median is classified separately. This does not affect the planar coverage sums.
+
+The other 13 settings matched all five examples, including exactextract and GDAL with both pixel arrays and distinct-value frequencies, and the [R](rank_api.R) and [GEOS](geos_percentiles.cpp) reductions. These are alternative ways to implement the same contract. They do not change the behavior of any library's native median. All extra reductions are charged inside the clock. [Scripts for reproducing the probes](REPRODUCE.md) use the local library and C++ digests for provenance. A rebuild should compare the `answers` object independently of those binary digests.

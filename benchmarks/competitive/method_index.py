@@ -81,7 +81,7 @@ def recipes():
     add("Terrio","terrio-reducer","Construct a reusable ZonalReducer for the four aligned grids.")
     add("Terrio","terrio-cli","Stand-alone musl command emitting features with geometry.")
     add("Terrio","terrio-cog","Fractional extraction on the converted COG.")
-    add("Cogzilla","cogzilla","Exact intersections at full resolution, compute planar mean from sum and count.")
+    add("Cogzilla","cogzilla","Exact intersections at full resolution. Planar mean from sum and count. Separate area-weighted ranks.")
     add("Cogzilla","cogzilla-cog","Full-resolution extraction on the converted COG using a private context.")
     add("Sabre","sabre","Local running service with serial loopback requests, one per geometry.")
     add("GeoTrellis","geotrellis","Scala rasterization using the named discrete membership rule.")

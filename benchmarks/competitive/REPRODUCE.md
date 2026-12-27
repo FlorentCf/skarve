@@ -121,6 +121,7 @@ The table gives additional components beyond the registered install. Install eac
 | `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
 | `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
 | `higher` | Extra metric answer keys and shared building weight file below |
+| `percentiles` | Use `planar` and the current terra installation. Generate the rank reference below. |
 | `bundle`, `arrivals` | `operators`, four building layers and answer keys below. Every call starts without a coverage plan. [Observed file-by-file costs](data/export/arrivals.csv) include operator creation. |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
@@ -161,6 +162,13 @@ The input generators below never time a candidate. The scale command will create
 cmp data/definitions/higher.json "$work/higher/receipt.json"
 "$py" verify_inputs.py --work "$work" --higher
 "$py" reproduce.py higher --work "$work"
+"$py" rank_oracle.py --work "$work/frozen" --output "$work/ranks/ref" --manifest "$work/ranks/receipt.json"
+cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
+"$py" verify_inputs.py --work "$work" --percentiles
+"$py" rank_probe.py --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
+    --geos-grid "$work/geos_percentiles.so" --library "$work/engine/target/release/libraster_engine.so" \
+    --bindings "$work/engine/bindings/python" --output "$work/ranks/probe.json"
+"$py" reproduce.py percentiles --work "$work"
 "$py" grid_reference.py --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
 cmp data/definitions/grid.json "$work/changing/grid.json"
 "$py" reproduce.py bundle --work "$work"

@@ -1,0 +1,79 @@
+{
+  "category": "percentiles",
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "percentiles.py": "af12c73e097b752282278eca0ce728a2cf69058259cb5cfb25ed27ece6cfd400",
+    "rank_api.py": "371a25d73fb84c27b17be4c18e6fa11e84104f0d9e630faada016939fe93b4e4",
+    "rank_api.R": "ebda43e64de4099b2437367d561c350f9dfde115c1837543023ccf9a5bf37fff",
+    "geos_percentiles.cpp": "6e1c91ee47479e888349bce80272b92de5520e2c6c20a95104de41a02f269808",
+    "rank_oracle.py": "9e7d9195c468b712d1727331a1c82b2fad0159470d352bf664f7b6471ba3c9c8",
+    "run.py": "0c5aacf21642f90ab13d3cd59ff6c2e2d644cce28425500e4426f7abe865601a",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "worker.R": "e31bfa03295dcd803b4d6010f0a223f8f628aec432754616fd6f14c8dedb8f76",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "data/definitions/percentiles.json": "9be2dab5ddc6617ec1e7c3b5fb443cda714ec303b697b3418f7a2de30247784c"
+  },
+  "indexes": {
+    "1/pop.tif.skv": "ab860dc59bcf719a40750801748ec71708a0cb33f768c374434dfd0fc06184c4",
+    "1/rwanda_pop.tif.skv": "9e13fc50e767ea40d8d6e58a809c5d9e9d2751b0ff8db24e1977328e4bc40cbc",
+    "1/night.tif.skv": "b80bb60967c224d47fb21bf00be10af8e897b1fa8ba915968b05e9b3098af205",
+    "1/dem.tif.skv": "326214a2aada6c8f78beb6274afe453f281458c1aa1e98bc315ab303ea2156ea"
+  },
+  "cpu_ids": [
+    4
+  ],
+  "reference": {
+    "ranks_three": "c6b369c719e8474ba9345d5af527efde19e1e0f80aa17530683682e2a310360b",
+    "ranks_thirty": "84e4dd98959cdeaab46552ec56f9e44ff026207ab6b5e7adb5f5c4a3c213ce28",
+    "ranks_drive": "910fa4d43a43f40f38315e2467b19afb7a3bb514b0cb01d8e746dee9fcd66f0c",
+    "ranks_retail": "9c9aeb662be076c2bce150226511c24a962c3d2186b533ac0ed30a09b3edaa2a",
+    "ranks_hex": "85edf9f82e27cf5e7333c665b2de75d7d5cd960fa5b9769b73fde3e7c1f6bde0",
+    "ranks_admin": "d4c3fc9d6ef2e390499e39a04cda6dfb11bf52cef7554ab792c492619cfdb731",
+    "ranks_boxes": "a6c5a3e1ae945489f30de77791a10c7776fb1aa4cdd8ce64871bbfbfbdc56d9a",
+    "ranks_coast": "4c6089323dd2431359371042824727fbda33e8be96eb320fc5db0a421b2b31c6"
+  },
+  "rank_grid_sha256": "2d58dcce8a31a39ac0511a70a9ef907d2cd609223b4e7556f7cba486a7f59c68",
+  "terra_current_sha256": "1d3d133ab8d16b0f5de9a18d2355d1456a36be00046010ca4dd4a8baca684d79",
+  "started": "2026-12-27T01:22:49.963890+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "ranks_three",
+    "ranks_thirty",
+    "ranks_drive",
+    "ranks_retail",
+    "ranks_hex",
+    "ranks_admin",
+    "ranks_boxes",
+    "ranks_coast"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "cogzilla",
+    "exact-feature-pixels",
+    "exact-feature-shares",
+    "exact-raster-pixels",
+    "exact-raster-shares",
+    "gdal-feature-pixels",
+    "gdal-feature-shares",
+    "gdal-raster-pixels",
+    "gdal-raster-shares",
+    "exactextractr-cdf",
+    "terra-latest-grid-cdf",
+    "geos-cdf"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128
+}
