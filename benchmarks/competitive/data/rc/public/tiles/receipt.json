@@ -1,0 +1,74 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "a299dcc9d04b01b2c7455d6a222e6a8957b4c7ab25c7afbc61503d134d05ad07"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "bb465dbc8820f6bb6697d78cf40510d7f2a11ff3",
+  "files": {
+    "build/build-63efb72": {
+      "host": "93d4320af658cd9d4d0f8352b72d9c66d1d2fce7e62239d7819da4714d479f9d",
+      "records": 78,
+      "sha256": "077469d03b7c86dadea077a6fdb565b846c04078a5cbafed1f6b76df1f37b2c0",
+      "tag": "compile"
+    },
+    "build/build-owned-63efb72": {
+      "host": "beb571166b27504411496cd5ef15eb5185d3d4e28fe7c793822002d5e4f20798",
+      "records": 18,
+      "sha256": "6be33f461161997a80cbbba13602f8b20bbfc40d732d547e6e2be54d64463f87",
+      "tag": "owned"
+    },
+    "build/build-tiles": {
+      "host": "85eca4168bd7ae0d27cf3832dba0d132d706553740c9f483e70e6235fd369ec8",
+      "records": 18,
+      "sha256": "87265f3cd5ced993cacfed7bdaeda71321247ecb80e80bd507c0855ebd926c9b",
+      "tag": "tiles"
+    },
+    "measured/nested-63efb72": {
+      "host": "fbb8b1923e07d705c14c1bc798e07d8793a071ff9a5d6c050063c82ca01e6dd7",
+      "records": 5670,
+      "sha256": "0be7517f375b718b7fdd39113537cc6bb0d9d4e305c8ae850f3c75b235ad05a7",
+      "tag": "nested"
+    },
+    "measured/owned": {
+      "host": "1613556dd3e1bff0953a780a9244c165b385a3aafc86d26679d1a51d06abdbc2",
+      "records": 1568,
+      "sha256": "2bfd0c4bd8e34a8ca3bb05f8631d801aa45c77e60efef25f36c23ac8c7234f41",
+      "tag": "owned"
+    },
+    "measured/tiles": {
+      "host": "5a87c3d4fa793bf67e68b1f0df4ca5f666881203622448c781924cae5eff0032",
+      "records": 2940,
+      "sha256": "fee444aa688ebc9c9763eb77d25e600938e5a808741df4362e92027c6a80283e",
+      "tag": "tiles"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "nested": "536ef3025087788bc4cb08a4aedeed428cb3d255",
+    "owned": "63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc",
+    "tiles": "63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52089020135,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "tiles",
+    "owned",
+    "nested"
+  ],
+  "study": "tiles"
+}

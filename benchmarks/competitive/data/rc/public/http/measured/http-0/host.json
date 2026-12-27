@@ -1,0 +1,58 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "../sota/range_proxy.py": "3371c193abebec722b2a95301d60cee12f649204246eb6117e5ede8d6cd70039"
+  },
+  "rtt_ms": 0,
+  "memory_mib": null,
+  "reference": {
+    "http": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32"
+  },
+  "indexes": {
+    "4/pop-cog.tif.skv": "3c6d062fad2b6a7db6d63be5121ce816d6c13318b5d062345c2b12c9636d1454"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-27T09:52:38.717035+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "stage": "secondary",
+  "boundary": "http",
+  "cases": [
+    "http"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terra-latest-grid",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "terra_current_sha256": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723"
+}

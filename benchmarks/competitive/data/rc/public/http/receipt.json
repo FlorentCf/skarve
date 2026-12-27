@@ -1,0 +1,72 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "driver": "15cb17aab379aa7a985e1244a3aa57eade3e1be6",
+  "files": {
+    "build/build-63efb72": {
+      "host": "31bce4405f76e13f9f3f6e972d028f10ab7ab28e80b2f11f505102a19f1cce32",
+      "records": 78,
+      "sha256": "7caba56c98e372c70fd8dd54f616288e58bf209eb202044af070f5d5c018d640",
+      "tag": "compile"
+    },
+    "measured/http-0": {
+      "host": "f125c86d7a37b70b9507bd9173be10c4d9a7ab1cac83571a0b13f955d581517f",
+      "records": 140,
+      "sha256": "6092d65bb58c27dcdb8a8577ef4c2fcb045109e5eda145a7e46a73203a28fe7d",
+      "tag": "http-0"
+    },
+    "measured/http-20": {
+      "host": "660a1bc1737364dbf90cda23007aa48d6fa8c9e9f596dbf7b85671b66e6815e9",
+      "records": 140,
+      "sha256": "73e27772e4fa673a4220c5820a2eb90c6e886ba23219ccb1edc0411d62491d52",
+      "tag": "http-20"
+    },
+    "measured/http-tuned-0": {
+      "host": "26d0686f91430c76b5906e62f26ae2f1349cbc00c30220b90d14fad937ea8443",
+      "records": 140,
+      "sha256": "9c482c0c64c6e1ade06229ea0dc8f353b88faeae3a0348fd11d63f0d11ff5280",
+      "tag": "http-tuned-0"
+    },
+    "measured/http-tuned-20": {
+      "host": "f63620a0605b0f65c47670b99a5f986534f79f3b3d31ac1f43198bfd97ac2386",
+      "records": 140,
+      "sha256": "866cd455e316338933c36aecb1493c65d1a8dcdabdd1b04331e919966284488e",
+      "tag": "http-tuned-20"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "http-0": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-20": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-tuned-0": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-tuned-20": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52088119569,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "http-0",
+    "http-tuned-0",
+    "http-20",
+    "http-tuned-20"
+  ],
+  "study": "http"
+}
