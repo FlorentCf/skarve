@@ -1,0 +1,27 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "driver": "0c5d70d5e11d4af2d30e487f57dfc09c1a1c3b25",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "e66d287d359f570834691c25080199598be87e6d1bdbbd9a9bf453e3277fe5b8",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52098613948,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "footprint"
+}
