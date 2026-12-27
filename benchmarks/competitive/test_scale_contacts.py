@@ -12,6 +12,12 @@ from scale_replay import confirm, verify
 
 
 class ScaleContacts(unittest.TestCase):
+    def test_exact_errors_in_all_original_command_outputs(self):
+        replay = read_json(ROOT/"data/definitions/scale_replay.json")
+        verify(replay,ROOT/"data/rc/measured/million-63efb72")
+        self.assertEqual(replay["runs"]["gdal-raster"],replay["runs"]["gdal-feature"])
+        self.assertEqual(sum(r["matches"] for r in replay["runs"].values()),28)
+
     def test_exact_snapping_region_in_two_directions(self):
         for d in (F(0),F(1,2**17),F(1,2**16)):
             for points in [[(0,0),(1+d,0),(1+d,1),(0,1)],[(0,0),(1,0),(1,1+d),(0,1+d)]]:

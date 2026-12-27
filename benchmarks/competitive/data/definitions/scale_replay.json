@@ -1,0 +1,85 @@
+{
+  "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+  "meter": "f6436c3cb388aec13b096adeaff6f76f1bb666b6e9b35d5106bcbd3dbdce4cf6",
+  "screen": "061b7417e1fd68d7b0fd7acebc8bc1788a0c05be7a01bdf5d5b07645416e7b54",
+  "runs": {
+    "gdal-feature": {
+      "matches": 14,
+      "answer": "d45fc50826e5b3e975bd7be612bcedff546a74fa79c1c5a982f8b72a48788b01",
+      "max_scaled": {
+        "mean": 4.413631832879768e-10,
+        "min": 0.004626000587494099,
+        "max": 3.126248321249897e-15
+      },
+      "mismatches": [
+        {
+          "id": 84016,
+          "field": "min",
+          "reported": 545.213439941406,
+          "reference": 543.9673461914062,
+          "cropped": 545.2134399414062
+        },
+        {
+          "id": 216685,
+          "field": "min",
+          "reported": 728.3291015625,
+          "reference": 727.6221923828125,
+          "cropped": 728.3291015625
+        },
+        {
+          "id": 425010,
+          "field": "min",
+          "reported": 748.376403808594,
+          "reference": 748.2095947265625,
+          "cropped": 748.3764038085938
+        },
+        {
+          "id": 820518,
+          "field": "min",
+          "reported": 429.487579345703,
+          "reference": 427.5099182128906,
+          "cropped": 429.4875793457031
+        }
+      ]
+    },
+    "gdal-raster": {
+      "matches": 14,
+      "answer": "d45fc50826e5b3e975bd7be612bcedff546a74fa79c1c5a982f8b72a48788b01",
+      "max_scaled": {
+        "mean": 4.413631832879768e-10,
+        "min": 0.004626000587494099,
+        "max": 3.126248321249897e-15
+      },
+      "mismatches": [
+        {
+          "id": 84016,
+          "field": "min",
+          "reported": 545.213439941406,
+          "reference": 543.9673461914062,
+          "cropped": 545.2134399414062
+        },
+        {
+          "id": 216685,
+          "field": "min",
+          "reported": 728.3291015625,
+          "reference": 727.6221923828125,
+          "cropped": 728.3291015625
+        },
+        {
+          "id": 425010,
+          "field": "min",
+          "reported": 748.376403808594,
+          "reference": 748.2095947265625,
+          "cropped": 748.3764038085938
+        },
+        {
+          "id": 820518,
+          "field": "min",
+          "reported": 429.487579345703,
+          "reference": 427.5099182128906,
+          "cropped": 429.4875793457031
+        }
+      ]
+    }
+  }
+}

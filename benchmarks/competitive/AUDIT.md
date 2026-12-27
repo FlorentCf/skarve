@@ -155,6 +155,21 @@ The [direct API test](envelope_probe.py) uses a one-row Int16 grid containing 7,
 
 GDAL 3.13.4 applies an [inward tolerance of 10⁻⁵ pixels](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/gcore/gdal_misc.cpp#L5913-L5948) before rounding the input envelope out to whole cells. Both [feature](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/alg/zonal.cpp#L1707-L1719) and [raster](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/alg/zonal.cpp#L1540-L1565) paths use this conversion. Geometry clipping cannot recover cells outside the provided window. This is separate from the mixed NaN and sentinel policy.
 
+### Four lost minima among a million zones
+
+The envelope rule also predicts the failures of both GDAL 3.13.4 commands in the [large native experiment](data/rc/measured/million-63efb72). These are previously published synthetic workloads, separate from the registered holdout. The [screen](scale_contacts.py) reads every original vertex, checks the grid and polygon hashes, and calculates the pixel envelope with and without the inward tolerance. Two ways of inverting the affine identify the same candidates. One of the 10,000 smaller-batch envelopes and 35 of the million-zone envelopes shrink.
+
+For these 36 cases we [recomputed positive overlap](data/definitions/scale_contacts.json) from the exact rational values of the stored binary64 coordinates. Independent GEOS intersections agree with the original reference extrema and means within the stated check. Cropping the envelope then changes exactly four extrema. Each lost cell has positive support.
+
+| Zone ID | Side removed | Omitted fraction of a cell | Correct minimum | Reported minimum |
+|---:|---|---:|---:|---:|
+| 84,016 | West | 3.265 × 10⁻¹⁴ | 543.96735 | 545.21344 |
+| 216,685 | East | 1.168 × 10⁻¹² | 727.62219 | 728.32910 |
+| 425,010 | South | 1.651 × 10⁻¹¹ | 748.20959 | 748.37640 |
+| 820,518 | South | 2.254 × 10⁻¹⁰ | 427.50992 | 429.48758 |
+
+After timing, a [full output replay](scale_replay.py) of each GDAL traversal matched the ordered answer digest and numerical checks from **all 28 original local calls**, including warm-ups. [The returned rows](data/definitions/scale_replay.json) differ from the reference at precisely the four listed minima under the gate. Rounding the cropped predictions and the reported minima back to the source Float32 gives identical values. Missingness agrees throughout. The maximum scaled error in the means is 4.42 × 10⁻¹⁰ or less, versus 0.004626 for a minimum. This supports an input-window explanation. It would be inappropriate to reject an unrelated GDAL sum or to declare a competing command faster on a failed three-field comparison.
+
 ## Could small contacts have changed the holdout verdict?
 
 This follow-up was designed after the controlled stress tests and is outside the timing experiment. It consists of a counterfactual and a measurement.
