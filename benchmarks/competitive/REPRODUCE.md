@@ -156,7 +156,7 @@ The table gives additional components beyond the registered install. Install eac
 | `response` | Run `planar` and `compile` first and retain their row prefixes and SKV. Install `cli cogzilla` and the base readers. [Responses](data/export/responses.csv) include opening at every horizon. Disk build costs remain separate. |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
 | `repeat-tiles`, `repeat-owned` | Same as `sessions`. Run `tiles` first to retain the input for `repeat-owned`. `repeat-tiles` converts the original from scratch inside each applicable session. |
-| `temporal` | Original primary installation. Run last for the same-host repetition. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |
+| `temporal` | Original primary configuration with 13 rounds. The release repeat uses a fresh public VM. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |
 | `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
 | `sampling` | `cli r-current sampling` |
 | `dev` | `dev` |
@@ -292,6 +292,32 @@ Use `evidence.py --help` for separate inputs to the cost model. A measured CPU b
 For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). [sessions.csv](data/export/sessions.csv) gives every prefix under each fixed setting and two retrospective rival controls. The `best-per-round` column value means the fastest cumulative total from a single external direct setting at that prefix within that round. `best-paid-per-round` also permits external alternatives with their observed preparation charge, excluding the target. No rival can switch readers within the prefix. All the intermediate answers must pass. Failed sessions appear in the configuration and status files and have no eligible curve. Whole-session medians include construction once. Multiplying such a time by another call count would double charge the build.
 
 ## 4. Check the public replications
+
+### Read or repeat a full study on a fresh public runner
+
+For [these studies](data/rc/public), open the study directory and read `source.json`, `review.json` and `receipt.json` together. The original measurements live under `measured/` and `build/`. Diagnostic jobs instead contain `probes.json`. [The verifier](public_ledger.py) reads the files without network access. The first public rebuild [repeated the eight diagnostics twice](data/rc/public/probes) including every recorded HTTP range. Only the executable hashes differed from the earlier observations.
+
+```bash
+python -BS -c 'from public_ledger import baseline; print(sorted(baseline()))'
+python -BS probe_review.py --out "$work/probe-review.json"
+```
+
+To remeasure, run the manual workflow on a public branch containing the [driver](public_study.sh) and the desired engine commit. Use a standard free `ubuntu-24.04` runner. The program accepts a study name and a full engine SHA. This example uses the diagnostic study and keeps new files outside the permanent record.
+
+```bash
+sha=63efb72361b9f4abd6b102a4292ac45da09c148b
+gh workflow run benchmark-sota.yml --ref codex/competitive-evaluation \
+  -f intensity=study -f filter=probes -f engine_sha="$sha"
+# After successful completion, put the run number in source_id.
+gh workflow run benchmark-sota.yml --ref codex/competitive-evaluation \
+  -f intensity=review-study -f filter=1 -f source_run="$source_id" -f engine_sha="$sha"
+# After review, put the second run number in review_id.
+python -BS public_ledger.py "$source_id" "$review_id" "$sha" "$work/review"
+```
+
+The source job creates the artifact. The read-only review verifies the digest, decompresses only the allowlisted JSON ledgers and validates them against the receipt. It exports the same records in numbered XZ and URL-safe base64 pages for clients that can read public job annotations but cannot download expiring storage links. Choose one to six parts in the review filter to accommodate the data volume. If the pages do not fit, repeat only the review with more parts. [Recovery](public_review.py) checks page numbering, identifiers and hashes before restoring the original UTF-8 bytes. The local archive retains the verified tables and review headers without a second copy of the encoded transport.
+
+### Paired runs and special workloads
 
 The [Belgian direct comparisons](data/export/belgium.csv) pair each workload, CPU budget and clock with two selection policies. The baseline uses the standard HTTP settings. The second picks the lowest observed eligible direct Skarve time, including tuning. A row without an eligible external rival has empty comparisons. For a strict reading check the lowest individual pointwise lower endpoint across eligible rivals, bearing in mind that these intervals are descriptive. All 50 workload and CPU combinations appear under both policies and clocks.
 

@@ -280,7 +280,7 @@ def stability(data):
                       for k in PLAN["workloads"])
         yield "## Did the same method return the same table across machines?"
         yield (f"The [full panel](../data/export/host_answers.csv) covers {len(panel)} case and method "
-               "combinations. It checks all timed calls on one and four CPUs in the initial and later local "
+               "combinations. It checks all timed calls on one and four CPUs in the initial and later "
                "samples and both complete public replicas. Each combination must be eligible in all eight "
                "settings. The selected confirmation block and warm-ups have no part in this comparison. "
                f"Of {len(active)} eligible combinations, {sum(r['identical'] for r in active)} returned a "
@@ -295,15 +295,17 @@ def stability(data):
         yield table(["Setting","Eligible cases","Excluded cases","Eligible answers","Identical cases"],values)
     yield "## Which directions held on repetition?"
     yield ("[One row per original slot and applicable job](../data/export/replications.csv) records the "
-           "later sample on the same host and the separate public jobs for each roster. Count only previously "
+           "later sample and the separate public jobs for each roster. Count only previously "
            "supported directions here. A missing setting or excluded replication cannot support the result. "
            "The last column counts entire pointwise sign intervals beyond the same 5% margin. "
            "These are descriptive checks. Repeated settings and hosts are not independent experiments "
            "in a single larger significance test.")
     checks=list(replication_checks(data))
     cases=[]
+    later="Later public" if any(r["study"]=="temporal" and "worker_receipt" in r
+                                for r in data["series"]) else "Later local"
     for label,tags in [("Seven settings",("replica","remaining")),("Full public",("full",)),
-                       ("Later local",("temporal",))]:
+                       (later,("temporal",))]:
         for verdict in ("win","loss"):
             tests=[r for r in checks if r["study"] in tags and r["verdict"]==verdict]
             if not tests:
@@ -488,6 +490,9 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    if "worker_receipt" in s:
+        yield (f"[Workflow {s['run']}](https://github.com/FlorentCf/skarve/actions/runs/{s['run']}) · "
+               f"[Measured build and worker](../{s['worker_receipt']})")
     if s["study"]=="response":
         yield ("The 25 sequential requests use prepared individual vector objects. First and Later start "
                "after opening. Through 1st includes opening, any in-memory setup and the first result. "

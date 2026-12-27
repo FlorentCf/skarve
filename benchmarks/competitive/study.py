@@ -276,6 +276,8 @@ def local(tag, folder, builds, *, candidate=CANDIDATE, public=None):
              "Publication not tied to the same worker as its builds")
         report.update(location="GitHub",machine=public["cpu_model"],run=public["run"],
                       workflow=public["driver"],worker_receipt=str((root/"receipt.json").relative_to(ROOT)))
+        if tag=="temporal":
+            report["title"]="Later replication on a fresh public runner"
     if tag=="page-cache":
         state = meta["input_cache"]
         report["title"] += f" · {state} file cache"

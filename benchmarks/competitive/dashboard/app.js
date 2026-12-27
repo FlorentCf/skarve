@@ -193,7 +193,7 @@
       const s=series[p.series], a=getCell(p), b=otherCell(p);
       const tr=el("tr"), th=el("th");
       th.scope="row";
-      const where=s.study==="temporal"?"Same host":"GitHub "+(++remote);
+      const where=s.study==="temporal"?(s.worker_receipt?"Fresh runner":"Same host"):"GitHub "+(++remote);
       th.append(setLink(el("a",where),source(s)),el("span",cleanCPU(s),"caption"));
       tr.append(th,el("td",String(p.n)));
       if (p.n) {
