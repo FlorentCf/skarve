@@ -17,7 +17,7 @@ import time
 from agreement import CASES, MANIFEST, REG, ROOT
 
 DRIVERS = ("skarve", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster", "terrio", "cogzilla", "eider")
-REPACKED = tuple(engine + "-cog" for engine in DRIVERS)
+REPACKED = tuple(engine + "-cog" for engine in DRIVERS) + ("prefix-direct-cog",)
 GRIDS = ("pop.tif", "rwanda_pop.tif", "night.tif")
 SETTINGS = dict(driver="COG", blocksize=256, overviews="NONE", compress="DEFLATE",
                 predictor="NO", bigtiff="NO")
@@ -110,10 +110,13 @@ def main():
     parser.add_argument("--cog", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cpus", nargs="+", type=int, required=True)
-    parser.add_argument("--one", choices=GRIDS)
+    parser.add_argument("--one", choices=MANIFEST["rasters"])
+    parser.add_argument("--rasters", nargs="+", choices=MANIFEST["rasters"])
     parser.add_argument("--rep", type=int)
     parser.add_argument("--pixels-only", action="store_true", help="Plain TIFF for discrete JVM controls")
     args = parser.parse_args()
+    if args.rasters and (args.one or args.pixels_only or len(args.rasters) != len(set(args.rasters))):
+        parser.error("Provide distinct single-band rasters for a complete COG conversion")
     cpus = sorted(os.sched_getaffinity(0))
     if len(set(args.cpus))!=len(args.cpus) or not all(1<=n<=len(cpus) for n in args.cpus):
         parser.error("Unavailable or repeated CPU budget")
@@ -133,7 +136,7 @@ def main():
                 rasterio=rasterio.__version__, gdal=rasterio.__gdal_version__)
     (args.output/"host.json").write_text(json.dumps(meta,indent=2)+"\n")
     with (args.output/"builds.jsonl").open("x") as stream:
-        for grid in (("pop.tif","night.tif") if args.pixels_only else GRIDS):
+        for grid in (("pop.tif","night.tif") if args.pixels_only else args.rasters or GRIDS):
             for n in args.cpus:
                 for i in range(1, REG["secondary"]["compile_reps"]+1):
                     command = [sys.executable, __file__, "--work", str(args.work), "--cog", str(args.cog),

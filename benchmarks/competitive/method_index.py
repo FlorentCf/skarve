@@ -114,6 +114,7 @@ def recipes():
     add("Eider","eider","Original TIFF with the DuckDB extension and a spatial join.")
     add("Eider","eider-cog","Same extension with losslessly retiled COGs.")
     add("Boundary integral","prefix-direct","Sum-only boundary integration, form row prefixes during the call.")
+    add("Boundary integral","prefix-direct-cog","Read the converted COG and form row prefixes inside each request.")
     add("Boundary integral","prefix-map","Sum-only boundary integration on a mapped row-prefix file.")
     add("Boundary integral","prefix-ram","Build fresh row prefixes in memory and reuse for 25 individual sums.")
     add("Summed-area table","numpy-direct","Axis-aligned rectangles, form the integral image on demand.")

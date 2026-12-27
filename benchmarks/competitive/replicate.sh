@@ -22,7 +22,7 @@ case "${REPLICATION_SET:-}" in
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
   terrain) cases=(cover_03 cover_10 cover_48 cover_h3 dem_02 dem_12 dem_35 dem_tiny)
            rasters=(worldcover_10m_cog.tif copernicus_dem_30m_utm.tif) ;;
-  transfer|transfer-lock)
+  transfer|transfer-lock|strips)
            cases=(cri_three cri_thirty cri_stores lka_three lka_thirty lka_stores mwi_three mwi_thirty mwi_stores)
            rasters=(cri_ppp_2020_UNadj.tif lka_ppp_2020_UNadj.tif mwi_ppp_2020_UNadj.tif) ;;
   full) cases=(three thirty drive admin coast boxes retail hex landsat)
@@ -80,7 +80,7 @@ case "$1" in
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
         'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
     fi
-    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == live ]]; then
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == strips || "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/env/vendor.py" "$base" cogzilla
       py="$(command -v python)"
       (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
@@ -141,7 +141,7 @@ case "$1" in
       python "$driver/live.py" prepare --work "$base" --report "$report"
       exit 0
     fi
-    if [[ "${REPLICATION_SET:-}" == transfer ]]; then
+    if [[ "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == strips ]]; then
       python "$driver/transfer.py" prepare --base "$base" --report "$report"
       driver="$base/driver"
     elif [[ "${REPLICATION_SET:-}" == terrain ]]; then
@@ -174,8 +174,17 @@ PY
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
       python benchmarks/competitive/terrain.py emit --base "$base" --report "$report"
     fi
-    if [[ "${REPLICATION_SET:-}" == transfer ]]; then
+    if [[ "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == strips ]]; then
       python benchmarks/competitive/transfer.py emit --base "$base" --report "$report"
+      if [[ "$REPLICATION_SET" == strips ]]; then
+        python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
+          --row-prefix --cpus 4 --rasters "${rasters[@]}"
+        python "$driver/build_index.py" --work "$base/frozen" --skv "$base/skv" --report "$report/indexes" \
+          --sha "$ENGINE_SHA" --cpus 4 --rasters "${rasters[@]}"
+        python "$driver/retile.py" --work "$base/frozen" --cog "$base/cog" --output "$report/tiles" \
+          --cpus 4 --rasters "${rasters[@]}"
+        exit 0
+      fi
       python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
         --row-prefix --cpus 1 4 --rasters "${rasters[@]}"
     fi
@@ -202,6 +211,10 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == strips ]]; then
+      python "$base/driver/strip_trials.py" measure --base "$base" --report "$report"
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == transfer-lock ]]; then
       echo "Input-only acquisition cannot time engines"; exit 2
     fi

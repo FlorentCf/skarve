@@ -60,6 +60,7 @@
     "cpp-feature":"C++ exactextract · feature", "cpp-raster":"C++ exactextract · raster",
     "cpp-parallel":"C++ exactextract · parallel", "cpp-parallel-small":"C++ exactextract · parallel, 1M",
     "prefix-map":"Row prefixes · mapped", "prefix-direct":"Row prefixes · direct",
+    "prefix-direct-cog":"Row prefixes · from COG",
     "prefix-ram":"Row prefixes · fresh RAM", "terrio-lazy":"Terrio · lazy",
     "skarve-memory":"Skarve · decode to RAM",
     "geos-grid":"GEOS grid", "terra-latest-grid":"terra · current planar",
