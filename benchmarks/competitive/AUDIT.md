@@ -272,7 +272,7 @@ Each of the 13 combinations of API and settings returned the same sums on each i
 
 This second release blocker needs only integer coordinates and ordinary partial cells. It is independent of the [small-contact reversal](#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve). The [analytic test](rank_symmetry.py) uses a projected 16 × 16 raster with unit cells from (0, 0) to (16, 16). Fill the SW, SE, NE and NW quadrants with values 1, 9, 500 and 8,192. Draw a diamond through (6, 8), (8, 3), (10, 8), (8, 13) and back to the start. In each quadrant it covers a right triangle of area 2 × 5 / 2 = 5. The sum is 43,510 and all four classes occupy exactly one quarter of the polygon.
 
-| Output | Exact geometry and lower CDF | Direct TIFF and SKV on `63efb72` |
+| Output | Exact geometry and lower CDF | `carve` on TIFF and SKV, `63efb72` |
 |---|---:|---:|
 | Total coverage | 20 | 20 |
 | Sum | 43,510 | 43,510 |
@@ -283,7 +283,9 @@ This second release blocker needs only integer coordinates and ordinary partial 
 | p95 | 8,192 | 8,192 |
 | Majority under `smallest_numeric_value` tie rule | 1 | 9 |
 
-Both paths return `exact_rank: true` and `method: inverted_cdf`. Asking for the median, the four ranks and the majority in separate calls gives the same choices as the combined call. The GeoPackage table and a single polygon supplied to `carve` agree. Reversing the ring or cycling its vertices preserves the result.
+Both paths return `exact_rank: true` and `method: inverted_cdf`. Asking for the median, the four ranks and the majority in separate calls gives the same choices as the combined call. Reversing the ring or cycling its vertices preserves the result.
+
+**API scope.** The agreement between `zonal_stats` and `carve` is on the **ranks**. For this particular diamond the table API returns the correct majority of 1, while `carve` returns 9. Of 49 distinct balanced diamonds, majority differs between the APIs in 13. The [table check](rank_table.py) finds 8 majority and 6 minority errors against the [lowest-value tie rule](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/docs/zonal-stats.md#L193). For example, a diamond with vertices (7,8), (8,5), (9,8), (8,11) has four equal areas of 1.5. The table gives majority 9 and minority 500 instead of 1 for both. [All 294 table rows](data/definitions/rank_table.json) reproduced in two executions. TIFF and SKV agreed, as did explicit unit weights and ordinary calls, including a separate request for just majority and minority.
 
 **Where the error enters.** Give every cell its own label, recover its covered area through the categories API and sum those binary64 values as exact fractions. The [pixel ledger](data/definitions/rank_classes.json) shows that the SW quadrant is short by **2⁻⁵³ of a cell**, while each other quadrant totals exactly five. The displayed SW mass still rounds to five. Exact rank selection on these recovered weights explains every observed choice in the test. Some identical geometric fractions are represented differently on opposite sides of the boundary. For example, cells 102 and 150 in zero-based row-major order both have area 2/5, but come back as 0.4 and 0.3999999999999999. The [independent calculation](rank_classes.py) also rounds each *analytic* cell area once to nearest binary64. For these cases that preserves the correct rank and tie decisions. The distinction is between exact selection given computed masses and a guarantee about the original geometry.
 

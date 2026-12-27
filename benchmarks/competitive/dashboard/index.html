@@ -39,7 +39,7 @@
     <details id="accuracy" hidden>
       <summary>Two correctness issues affect direct Skarve and SKV</summary>
       <p>On a translated grid, <a id="edge-test">widening a polygon by nanometres</a> dropped its maximum from 8,192 to 7. Related cases changed a median or removed all valid samples.</p>
-      <p>On a grid with integer coordinates, <a id="rank-test">four equal class areas</a> gave a median of 500 instead of 9 and the wrong majority. These results limit what the timing evidence can establish.</p>
+      <p>On a grid with integer coordinates, <a id="rank-test">four equal class areas</a> gave a median of 500 instead of 9. The two Skarve APIs also disagreed on which class won the tie.</p>
     </details>
     <section id="primary" aria-labelledby="outcomes">
       <div class="heading">

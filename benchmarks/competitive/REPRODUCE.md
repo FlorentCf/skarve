@@ -192,6 +192,8 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
     --bindings "$work/engine/bindings/python" --output "$work/ranks/symmetry.json"
 PYTHONPATH="$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
     "$py" rank_classes.py --output "$work/ranks/classes.json"
+PYTHONPATH="$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+    "$py" rank_table.py --output "$work/ranks/table.json"
 "$py" reproduce.py percentiles --work "$work"
 "$py" edge_probe.py --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \

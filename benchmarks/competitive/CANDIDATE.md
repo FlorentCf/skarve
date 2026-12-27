@@ -4,7 +4,7 @@
 
 **Correctness finding on this revision.** In [the translated-grid test](AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve), enlarging a polygon by a few billionths of a pixel can remove a previously included cell. This affects both direct and SKV. It changes maxima, can reverse a median and can make a defined mean disappear. Treat this as a release blocker. The benchmark gates establish accuracy on specified inputs only.
 
-**A second blocker also affects ordinary coordinates.** A [balanced four-class diamond](AUDIT.md#a-balanced-diamond-changes-the-median-and-majority) has four identical areas of five cells. Both paths display those exact areas and return median 500 where the lower weighted median is 9. They also return majority 9 where the smallest tied value is 1. Include the analytic class and rank tests when revalidating shared coverage or reduction code.
+**A second blocker also affects ordinary coordinates.** A [balanced four-class diamond](AUDIT.md#a-balanced-diamond-changes-the-median-and-majority) has four identical areas of five cells. Both paths display those exact areas and return median 500 where the lower weighted median is 9. For this example `carve` returns majority 9 and `zonal_stats` returns the correct tied value of 1. Other diamonds break both. Include the analytic class and rank tests when revalidating shared coverage or reduction code.
 
 [The replication plan](RELEASE_PLAN.md) records the source review and the split between the preliminary study and the release experiment. The release tree is two commits ahead of PR 20. The benchmark branch deliberately contains no merge of that code. Every release build uses an independent archive or checkout pinned to the full object ID.
 

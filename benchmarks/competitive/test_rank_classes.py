@@ -11,6 +11,28 @@ HERE = Path(__file__).resolve().parent/"data/definitions"
 
 
 class ClassTies(unittest.TestCase):
+    def test_table_api_and_uniform_weights(self):
+        from rank_table import verify
+        ledger = json.loads((HERE/"rank_table.json").read_bytes())
+        calls = json.loads((HERE/"rank_classes.json").read_bytes())
+        ranks = json.loads((HERE/"rank_symmetry.json").read_bytes())
+        self.assertEqual(ledger["library"],calls["library"])
+        self.assertEqual(ledger["mismatches"],verify(ledger))
+        combined = ledger["tables"]["tif_combined"]
+        for key,rows in ledger["tables"].items():
+            self.assertEqual(rows,combined if key.endswith("combined") else [r[5:7] for r in combined])
+        self.assertEqual([r[:4] for r in combined],ranks["answers"]["skarve"])
+        self.assertEqual([r[1] for r in combined],[r[4] for r in combined])
+        differences = [k for k,row in zip(ledger["keys"],combined,strict=True) if k.startswith("diamond_")
+                       and row[5] != calls["answers"]["tif"][k]["observed"][-1]]
+        self.assertEqual(len(differences),13)
+        self.assertEqual(ledger["mismatches"]["tif_combined"]["diamond"][-2:],[8,6])
+        self.assertEqual(combined[ledger["keys"].index("diamond_2_5")][4:7],[500,1,1])
+        self.assertEqual(combined[ledger["keys"].index("diamond_1_3")][4:7],[9,9,500])
+        ledger["tables"]["skv_classes"].pop()
+        with self.assertRaises(ValueError):
+            verify(ledger)
+
     def test_right_triangles(self):
         for spec in cases().values():
             weights = list(exact_cells(*spec))
