@@ -406,5 +406,21 @@
     "steps": [
       "run.py --work $work/frozen --reference $work/ref --output $work/raw/default-satellite --logs $work/errors/default-satellite --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary default --cpus 4 --cases landsat --engines skarve skarve-skv exact-feature gdal-feature exactextractr terra-latest terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
     ]
+  },
+  "tiles": {
+    "label": "Converting the original TIFF",
+    "driver": "63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc",
+    "steps": [
+      "retile.py --work $work/frozen --output $work/raw/build-tiles --cog $work/tiles --cpus 1 4",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/tiles --logs $work/errors/tiles --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 1 --cases three thirty drive retail hex admin boxes --cog $work/tiles --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla skarve-cog exact-feature-cog exact-raster-cog gdal-feature-cog gdal-raster-cog terrio-cog cogzilla-cog"
+    ]
+  },
+  "owned": {
+    "label": "Starting from an existing COG",
+    "driver": "63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc",
+    "steps": [
+      "build_index.py --work $work/frozen --cog $work/tiles --skv $work/skv-owned-$rev --report $work/raw/build-owned-$rev --sha $sha --cpus 1 4 --rasters pop.tif rwanda_pop.tif night.tif",
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/owned --logs $work/errors/owned --skv $work/skv-owned-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 1 --cases three thirty drive retail hex admin boxes --cog $work/tiles --owned-cog --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio cogzilla"
+    ]
   }
 }
