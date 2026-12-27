@@ -104,10 +104,20 @@
       </div>
       <div class="guide">
         <span id="count" aria-live="polite"></span>
+        <label id="sort-label" hidden>Order within groups
+          <select id="sort-cells" aria-describedby="order-note">
+            <option value="">Original order</option>
+            <option value="ms">Median time</option>
+            <option value="p95_ms">P95 time</option>
+            <option value="cpu_ms">CPU time</option>
+            <option value="rss_mib">Peak RSS</option>
+          </select>
+        </label>
         <div class="pages" aria-label="Result pages">
           <button type="button" id="prev">Previous</button><span id="page"></span><button type="button" id="next">Next</button>
         </div>
       </div>
+      <p class="caption" id="order-note" hidden>Lowest first within the same runner, workload, rule, clock, CPU budget and preparation type. Exclusions and missing values stay at the end of each group. This order describes observations only. See Paired ratios for uncertainty.</p>
       <div id="empty" hidden><h3>No matching results</h3><p>Try a broader engine name, remove a filter or select another view.</p><button id="empty-reset">Show all results in this view</button></div>
       <div class="scroll" id="results-box" tabindex="0" role="region" aria-label="Observed results">
         <table id="results"></table>

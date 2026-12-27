@@ -102,7 +102,29 @@ async function test(page) {
   await page.locator("#matrix td button").first().click();
   await page.getByText("See this group", {exact:true}).click();
   assert.equal(await page.locator("#results tr.row").count(), 10);
+  assert.ok(await page.isVisible("#sort-label"));
+  const unsorted=await csv("#download");
+  assert.equal(unsorted.length,10);
+  for (const metric of ["ms","p95_ms","cpu_ms","rss_mib"]) {
+    await page.selectOption("#sort-cells",metric);
+    const sorted=await csv("#download");
+    const groups=new Map();
+    for (const row of unsorted) {
+      const key=[row.series,row.case,row.semantics,row.cpus,row.index].join("/");
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(row);
+    }
+    const value=r=>r.eligible==="true" && r[metric]!=="" ? Number(r[metric]) : Infinity;
+    const wanted=Array.from(groups.values()).flatMap(g=>g.sort((a,b)=>value(a)-value(b)));
+    assert.deepEqual(sorted,wanted);
+    assert.equal(await page.locator("#results .group").count(),groups.size);
+    assert.ok(await page.isVisible("#order-note"));
+    assert.match(await page.innerText("#results .group th >> nth=0"),/Direct|Preprocessed/);
+  }
+  await audit();
   await page.click("#reset");
+  assert.equal(await page.inputValue("#sort-cells"),"");
+  assert.ok(!(await page.isVisible("#order-note")));
   assert.ok(await page.locator("#prev").isDisabled());
   await page.click("#next");
   assert.match(await page.innerText("#count"), /^41–80/);
@@ -219,6 +241,7 @@ async function test(page) {
   await audit();
   for (const view of ["verdicts","cells","pairs","costs"]) {
     await button(view).click();
+    assert.equal(await page.isVisible("#sort-label"),view==="cells");
     for (const width of [320,375,390,568,768,1280]) {
       await page.setViewportSize({width,height:840});
       const problem = await page.evaluate(() => {

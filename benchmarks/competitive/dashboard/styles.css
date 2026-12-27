@@ -58,6 +58,9 @@ nav button:hover:not(:disabled),button.link:hover:not(:disabled) { background:tr
 .segment button[aria-pressed=true],.action { background:var(--accent); color:white; border-color:var(--accent) }
 .segment button[aria-pressed=true]:hover:not(:disabled),.action:hover:not(:disabled) { background:#054e4d }
 .guide { margin:14px 0 10px; font-size:.875rem }
+#sort-label { display:flex; gap:9px; align-items:center; flex-wrap:wrap; font-weight:550; color:var(--ink) }
+#sort-cells { min-height:34px; padding:6px 10px; font-size:.875rem; font-weight:400 }
+#order-note { margin:0 0 12px }
 #legend { display:flex; gap:8px 20px; flex-wrap:wrap }
 #legend span { display:inline-flex; gap:6px; align-items:center }
 .swatch { width:13px; height:13px; outline:1px solid currentColor; outline-offset:-1px; border-radius:2px }
@@ -247,6 +250,8 @@ input::placeholder { opacity:1; color:#61727d }
 }
 @media (max-width:420px) {
   .guide .pages { width:100% }
+  #sort-label { width:100%; justify-content:space-between; margin-block:2px }
+  #sort-cells { min-height:40px }
   .segment button { padding-inline:9px }
   .provenance { font-size:.8125rem; gap:10px }
   .switches { gap:8px }

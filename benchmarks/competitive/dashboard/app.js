@@ -425,13 +425,33 @@
     }
     return true;
   }
+  function groupKey(c, splitPreparation) {
+    return JSON.stringify([c.series,c.case,c.profile,c.semantics,c.cpus,c.boundary,
+      c.cache,c.rtt_ms,c.raster,splitPreparation ? !!c.index : null]);
+  }
+  function orderMeasurements(rows,metric) {
+    const groups=new Map();
+    for (const c of rows) {
+      const key=groupKey(c,true);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(c);
+    }
+    // Keep ties stable, including all failed or unmeasured configurations.
+    const value=c=>c.eligible && Number.isFinite(c[metric]) ? c[metric] : Infinity;
+    return Array.from(groups.values()).flatMap(group=>group.sort((a,b)=>{
+      const x=value(a),y=value(b);
+      return x===y ? 0 : x<y ? -1 : 1;
+    }));
+  }
   function filter() {
     for(const input of controls) {
       selection[input.name]=input.value;
       input.parentElement.classList.toggle("changed",Boolean(input.value));
     }
-    state.filtered=views[state.view].filter(matches);
-    // Keep distinct estimates in explicit cohorts. There is no global rank.
+    const found=views[state.view].filter(matches);
+    state.sort=state.view==="cells" ? q("sort-cells").value : "";
+    state.filtered=state.sort ? orderMeasurements(found,state.sort) : found;
+    q("order-note").hidden=!state.sort;
     state.page=0;
     draw();
   }
@@ -759,11 +779,12 @@
     let last=null;
     for(let i=from;i<to;i++) {
       const row=list[i],c=getCell(row),s=series[row.series];
-      const key=[row.series,c.case,c.semantics,c.cpus,c.boundary].join("/");
+      const key=groupKey(c,!!state.sort);
       if(key!==last) {
         const tr=el("tr",null,"group"),th=el("th"),d=el("div");
         th.colSpan=headings[state.view].length;
         d.append(c.label+" · "+data.datasets[c.raster]+" · "+data.metrics[c.profile]+" · "+c.semantics);
+        if (state.sort) d.append(c.index ? " · Preprocessed" : " · Direct");
         d.append(el("br"),el("span",scope(s,c)+" · "+cleanCPU(s)+" · "+s.location+" · "+row.series));
         th.append(d);tr.append(th);body.append(tr);
         last=key;
@@ -796,6 +817,7 @@
     q("sessions").hidden=!sessions;
     q("mix").hidden=!mix;
     q("scenario").hidden=view!=="costs";
+    q("sort-label").hidden=view!=="cells";
     if(mix) {
       showMix();
     } else if(sessions) {
@@ -826,7 +848,8 @@
   }
   form.addEventListener("submit",event=>event.preventDefault());
   form.addEventListener("input",filter);
-  q("reset").addEventListener("click",()=>setupFilters());
+  q("sort-cells").addEventListener("change",filter);
+  q("reset").addEventListener("click",()=>{q("sort-cells").value="";setupFilters()});
   q("empty-reset").addEventListener("click",()=>{setupFilters();form.elements.engine.focus()});
   q("prev").addEventListener("click",()=>{state.page--;draw()});
   q("next").addEventListener("click",()=>{state.page++;draw()});
