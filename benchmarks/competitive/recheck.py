@@ -210,9 +210,11 @@ def render(data):
     from export_study import html
     import reporting
     from paired_clocks import compare
+    from session_review import recorded_prefixes
     from tradeoffs import external
     must(data.get("recheck") and not data["pending"],"Incomplete replacement tables")
     tables={"PRIMARY":reporting.registered(data),
+            "SESSIONS":reporting.session_table([r for r in recorded_prefixes(data) if r["calls"]==r["horizon"]]),
             "CLOCKS":reporting.clock_table(compare(data)[1])}
     assigned={"primary","confirm"}
     for k,(title,tags) in reporting.SECTIONS.items():
@@ -226,6 +228,9 @@ def render(data):
     for name,value in result.items():
         body=value.replace("COMPETITIVE_RESULTS.md","RECHECK.md").replace(
             "data/export/","data/recheck/export/").replace("(tables/CLOCKS.md)","(tables/RECHECK_CLOCKS.md)")
+        body=body.replace("](SESSIONS.md)","](RECHECK_SESSIONS.md)")
+        if name=="tables/RECHECK_SESSIONS.md":
+            body=body.replace("](ACCESS.md)","](RECHECK_ACCESS.md)")
         title,sep,rest=body.partition("\n")
         result[name]=title+" · `"+data["candidate"][:7]+"`"+sep+rest
     result["recheck.html"]=html(data).replace("files are in data/export.","files are in data/recheck/export.")

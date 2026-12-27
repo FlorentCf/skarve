@@ -217,7 +217,7 @@ def registered(data):
                      span(both),span(both,"_with_builds")])
     yield table(["ID","CPUs","vs direct","vs external","vs either, estimate",
                  "vs either, fixed build","vs either, varying build"],rows)
-    measured="Original RC sessions" if data.get("recheck") else "Measured sessions including fresh builds"
+    measured="Measured sessions including fresh builds"
     yield ("[All endpoints and possible fastest readers](../data/export/payback.csv) · "
            f"[{measured}](SESSIONS.md). These calculations use "
            "differences of marginal medians. The pointwise paired saving in the dashboard "
