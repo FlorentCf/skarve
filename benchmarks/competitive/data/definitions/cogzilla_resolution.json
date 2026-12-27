@@ -1,0 +1,94 @@
+{
+  "cases": [
+    {
+      "capped": [
+        4096,
+        64
+      ],
+      "expected": 262144.0,
+      "grid": [
+        4096,
+        64
+      ],
+      "name": "rectangle-4096",
+      "observed": {
+        "partitioned": 262144.0,
+        "single": 262144.0
+      },
+      "parts": 2,
+      "prediction": 262144.0,
+      "window": [
+        4096,
+        64
+      ]
+    },
+    {
+      "capped": [
+        4096,
+        64
+      ],
+      "expected": 262208.0,
+      "grid": [
+        4097,
+        64
+      ],
+      "name": "rectangle-4097",
+      "observed": {
+        "partitioned": 262208.0,
+        "single": 262144.0
+      },
+      "parts": 2,
+      "prediction": 262144.0,
+      "window": [
+        4097,
+        64
+      ]
+    },
+    {
+      "capped": [
+        4096,
+        32
+      ],
+      "expected": 524800.0,
+      "grid": [
+        8200,
+        64
+      ],
+      "name": "rectangle-8200",
+      "observed": {
+        "partitioned": 524800.0,
+        "single": 131072.0
+      },
+      "parts": 3,
+      "prediction": 131072.0,
+      "window": [
+        8200,
+        64
+      ]
+    },
+    {
+      "capped": [
+        4096,
+        2557
+      ],
+      "expected": 134930609.02415594,
+      "grid": [
+        36000,
+        36000
+      ],
+      "name": "cover_48-on-constant-field",
+      "observed": {
+        "partitioned": 134930609.02415612,
+        "single": 8223525.227916342
+      },
+      "parts": 15,
+      "prediction": 8223525.227916337,
+      "window": [
+        16594,
+        10356
+      ]
+    }
+  ],
+  "cogzilla": "0.18.0",
+  "edge": 3584
+}
