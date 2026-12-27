@@ -1,11 +1,20 @@
 """Definitions for the untimed native-grid diagnostics, independent of GIS packages."""
 from copy import deepcopy
 from fractions import Fraction
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from edge_probe import exact, OFFSETS, OPS, summarize, ZONES
+from edge_probe import exact, ENGINES, OFFSETS, OPS, summarize, ZONES
+from edge_values import normalize
+from envelope_probe import collection
+
+RECORDS = Path(__file__).parent/"data"/"definitions"
+
+
+def load(filename):
+    return json.loads((RECORDS/filename).read_text())
 
 
 class EdgeTest(unittest.TestCase):
@@ -45,6 +54,59 @@ class EdgeTest(unittest.TestCase):
                 result = summarize(root,changed)["check"]
                 self.assertEqual(result["mismatches"],1)
                 self.assertEqual(result["first"][2],field)
+
+    def test_only_undefined_measurements(self):
+        table = dict(ids=["missing","valid"],columns=[[0,1],[0,1],["NaN","NaN"],
+                                                       ["NaN","Infinity"],[None,1]])
+        after,notes = normalize(table)
+        self.assertEqual(len(notes),4)
+        self.assertEqual(after["columns"][2:4],[[None,"NaN"],[None,"Infinity"]])
+        table["columns"][0] = ["NaN",1]
+        self.assertEqual(normalize(table)[0]["columns"][0][0],"NaN")
+
+    def test_frozen_answers(self):
+        strict, recovered = load("edges.json"),load("edge_values.json")
+        self.assertEqual(strict["library"],recovered["library"])
+        self.assertEqual(strict["expected"],{z:exact(r) for z,r in ZONES.items()})
+        with TemporaryDirectory() as tmp:
+            for shift in map(str,OFFSETS):
+                group = strict["offsets"][shift]
+                extra = recovered["offsets"][shift]
+                self.assertEqual(set(group),set(ENGINES))
+                self.assertEqual(set(extra),{name for name,r in group.items() if "reason" in r})
+                for name,r in {**group,**extra}.items():
+                    answers = r["answers"]
+                    table = dict(ids=list(answers),columns=[list(a) for a in zip(*answers.values(),strict=True)])
+                    result = summarize(Path(tmp),table)
+                    for key,v in result["check"].items():
+                        self.assertEqual(v,r["check"][key],(shift,name,key))
+
+    def test_frozen_directions(self):
+        # Audit these published observations. This is not a requirement on a later engine.
+        sweep = load("edge_sweep.json")
+        self.assertEqual(sweep["library"],load("edges.json")["library"])
+        for offset in map(str,OFFSETS):
+            batch = sweep["offsets"][offset]
+            self.assertEqual(batch["direct"],batch["skv"])
+            self.assertEqual(batch["direct-carve"],batch["skv-carve"])
+            for direction in ("east","north"):
+                for i in range(41):
+                    name = f"{direction}_{i}"
+                    touched = i>0 if offset=="0" else i>5 and (direction=="north" or i<8 or i>22)
+                    expected = 8192 if touched else 7
+                    value = 7+8192*i*sweep["delta"] if touched else 7
+                    self.assertEqual(batch["direct"][name][0::4],[value,expected])
+                    self.assertEqual(batch["direct-carve"][name],[value,1+int(touched),expected])
+
+    def test_envelope_controls(self):
+        data = load("envelope.json")
+        _,expected = collection()
+        self.assertEqual(data["expected"],expected)
+        self.assertEqual(data["feature"],data["raster"])
+        for key,row in expected.items():
+            variant,k = key.split("_")
+            self.assertEqual(data["feature"][key],
+                             expected["edge_0"] if variant=="edge" and int(k)>=17 else row)
 
 
 if __name__ == "__main__":
