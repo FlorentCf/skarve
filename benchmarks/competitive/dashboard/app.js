@@ -28,6 +28,7 @@
   const series = data.series;
   const cells = unpack(data.cells), pairs = unpack(data.pairs), costs = unpack(data.costs);
   const decisions = unpack(data.decisions), scenarios = unpack(data.all_in);
+  const replications = pairs.filter(p => ["temporal","full"].includes(series[p.series].study));
   const cellKey = (row,engine) => [row.series,row.case,row.cpus,engine].join("/");
   const cellsById = new Map(cells.map(c => [cellKey(c,c.engine), c]));
   const indexed = new Map(scenarios.map(c => [cellKey(c,c.target),c]));
@@ -36,6 +37,8 @@
     "exact-feature":"exactextract · feature", "exact-raster":"exactextract · raster",
     "gdal-feature":"GDAL · feature", "gdal-raster":"GDAL · raster", "terrio":"Terrio",
     "cogzilla":"Cogzilla", "exactextractr":"exactextractr", "terra":"terra",
+    "cogzilla-parts":"Cogzilla · partitioned", "cbr":"cbr · R",
+    "controlledburn-rs":"controlledburn · Rust 0.3.2", "controlledburn-033":"controlledburn · Rust 0.3.3",
     "skarve":"Skarve direct", "skarve-skv":"Skarve SKV", "skarve-rsi":"Skarve RSI",
     "skarve-skv-128":"SKV · 128 px", "skarve-skv-64":"SKV · 64 px",
     "skarve-skv-128d":"SKV · 128 px, delta", "skarve-skv-256d":"SKV · 256 px, delta",
@@ -154,6 +157,49 @@
   function selectedDecisions() {
     return decisions.filter(p=>p.target===state.target && p.cpus===state.cpus);
   }
+  function showReplications(root, row, open) {
+    const matches=replications.filter(p=>p.target===row.target && p.rival===row.rival &&
+      p.cpus===row.cpus && p.case===row.case);
+    if(!matches.length) return;
+    const box=el("details",null,"notes repeats");
+    box.open=open;
+    const head=el("tr"), body=el("tbody"), table=el("table"), headers=el("thead");
+    const title="Repeat measurements · "+matches.length+" run"+(matches.length===1?"":"s");
+    box.append(el("summary",title));
+    const columns=["Runner","Pairs",engineName(row.target),engineName(row.rival),"Paired ratio","95% pointwise interval"];
+    for (const name of columns) {
+      const th=el("th",name);
+      th.scope="col";
+      head.append(th);
+    }
+    let remote=0;
+    for (const p of matches) {
+      const s=series[p.series], a=getCell(p), b=otherCell(p);
+      const tr=el("tr"), th=el("th");
+      th.scope="row";
+      const where=s.study==="temporal"?"Same host":"GitHub "+(++remote);
+      th.append(setLink(el("a",where),source(s)),el("span",cleanCPU(s),"caption"));
+      tr.append(th,el("td",String(p.n)));
+      if (p.n) {
+        tr.append(el("td",ms(a.ms)),el("td",ms(b.ms)),el("td",ratio(p.ratio)),el("td",bounds(p.pointwise)));
+      } else {
+        const why=el("td",b.reason || a.reason || p.reason || "Excluded","caption");
+        why.colSpan=4;
+        tr.append(why);
+      }
+      for (const td of tr.querySelectorAll("td:not([colspan])")) td.dataset.column=columns[td.cellIndex];
+      body.append(tr);
+    }
+    headers.append(head);
+    table.append(headers,body);
+    const region=el("div",null,"scroll");
+    region.setAttribute("role","region");
+    region.setAttribute("aria-label","Repeat measurements by runner");
+    region.tabIndex=0;
+    region.append(table);
+    box.append(region,el("p","Each row compares median times on one runner. The intervals refer to individual comparisons. Repeats stay separate from the registered verdict.","caption"));
+    root.append(box);
+  }
   function showDecision(row, buttons) {
     const group=series[row.series], a=getCell(row), b=otherCell(row);
     state.case=row.case; state.rival=row.rival;
@@ -187,7 +233,9 @@
     lines.append(makeButton("See this group",()=>selectView("cells",{series:a.series,workload:a.case,cpus:String(a.cpus)}),"link"));
     if(a.index) lines.append(makeButton("Include build cost",()=>selectView("costs",{series:a.series,workload:a.case,cpus:String(a.cpus)}),"link"));
     lines.append(makeButton("Back to matrix",()=>buttons.get(row).focus(),"link return"));
+    const open=!!root.querySelector(".repeats[open]");
     root.replaceChildren(summary,lines);
+    showReplications(root,row,open);
   }
 
   function renderMatrix() {

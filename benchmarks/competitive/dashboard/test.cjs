@@ -41,6 +41,12 @@ async function test(page) {
     return Object.fromEntries(["cells","pairs","costs","decisions"].map(k=>[k,data[k].rows.length]));
   });
   assert.equal(lengths.decisions, 306);
+  const replicas = await page.evaluate(() => {
+    const data = JSON.parse(document.getElementById("observations").textContent);
+    return Object.values(data.series).filter(s=>["temporal","full"].includes(s.study)).length;
+  });
+  assert.ok(replicas>0);
+  await page.click(".repeats summary");
   await audit();
   let total = 0;
   for (const target of ["skarve", "skarve-skv"]) {
@@ -49,7 +55,7 @@ async function test(page) {
       await page.click('[data-cpus="' + cpus + '"]');
       const decisions = await csv("#decision-export");
       assert.ok(decisions.every(d => d.cpus === String(cpus) && d.target === target));
-      const tally = await page.evaluate(() => {
+      const tally = await page.evaluate(expected => {
         const counts = {};
         for (const b of document.querySelectorAll("#matrix td button")) {
           b.click();
@@ -57,10 +63,18 @@ async function test(page) {
           const pane = document.getElementById("explain");
           if (/\b(undefined|NaN|null)\b/.test(pane.textContent)) throw Error(pane.textContent);
           if (!!pane.querySelector("svg") === b.classList.contains("excluded")) throw Error(b.title);
+          const matches = pane.querySelectorAll(".repeats[open] tbody tr");
+          if (matches.length!==expected) throw Error("Missing replication for "+b.title);
+          for (const tr of matches) {
+            if (!tr.querySelector("a[href]") || !(tr.cells[1].textContent==="0" ?
+              tr.cells.length===3 && tr.cells[2].colSpan===4 :
+              tr.cells[1].textContent==="13" && tr.cells.length===6 && tr.cells[4].textContent.endsWith("×")
+              && tr.cells[5].textContent.includes(" – "))) throw Error("Invalid repeat "+tr.textContent);
+          }
           counts[b.className] = (counts[b.className] || 0) + 1;
         }
         return counts;
-      });
+      }, replicas);
       assert.deepEqual(tally,decisions.reduce((m,p) => {
         m[p.verdict]=(m[p.verdict]||0)+1;
         return m;
@@ -81,10 +95,13 @@ async function test(page) {
   await select("execution",":disk");
   assert.ok((await csv("#download")).every(r=>r.cache==="cold"));
   await select("execution",":cold");
-  assert.ok((await csv("#download")).every(r=>[
-    "cli","cli-geojson","cold","belgium-process","belgium-compute","http","http-tuned"
-  ].includes(r.boundary)));
+  const fresh=["cli","cli-geojson","cold","belgium-process","belgium-compute","http","http-tuned","live-s3"];
+  const coldRows=await csv("#download");
+  assert.ok(coldRows.length && coldRows.every(r=>fresh.includes(r.boundary)));
   await select("execution",":warm");
+  const warmRows=await csv("#download");
+  assert.ok(warmRows.length && warmRows.every(r=>!fresh.includes(r.boundary)));
+  assert.equal(warmRows.length+coldRows.length,lengths.cells);
   await select("study","primary");
   await select("metrics","Sum, count, mean, min, max");
   const five = await csv("#download");
@@ -139,6 +156,8 @@ async function test(page) {
         if (document.documentElement.scrollWidth > innerWidth) return "Page overflow";
         const nav = document.querySelector("nav");
         if (nav.scrollWidth > nav.clientWidth) return "Navigation overflow";
+        const checks = document.querySelector(".repeats[open] .scroll");
+        if (checks && checks.scrollWidth > checks.clientWidth) return "Replication overflow";
         for (const t of document.querySelectorAll("#results .row td")) {
           if (t.clientWidth && t.clientWidth < 61) return t.clientWidth+" px for "+t.textContent;
         }
