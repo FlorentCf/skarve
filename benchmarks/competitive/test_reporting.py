@@ -129,6 +129,18 @@ class Reporting(unittest.TestCase):
         self.assertTrue(all(r["status"]!="not in roster" for r in full))
         self.assertIn(len(controls)-len(public)-len(full),(0,306))
 
+    def test_equivalent_replication_is_distinct_from_an_unresolved_original(self):
+        pair = dict(case="three",cpus=1,target="skarve",rival="exact-feature")
+        original = dict(pair,verdict="equivalent",ratio=1.01,series="first",stage="primary")
+        for value, interval, status, contained in (
+                (1, [.97, 1.04], "inside margins", True),
+                (1, [.89, 1.08], "inside margins", False),
+                (1.2, [1.1, 1.4], "outside margins", False)):
+            repeated = dict(pair,n=13,ratio=value,pointwise=interval)
+            sample = dict(name="repeat",study="full",cells=[pair],pairs=[repeated])
+            row, = replication_checks(dict(decisions=[original],series=[sample]))
+            self.assertEqual((row["status"],row["interval_kept_margin"]), (status,contained))
+
     def test_no_ratio_for_excluded_results(self):
         self.assertEqual(compare_time({"n":0}),"—")
         self.assertEqual(compare_time(None),"—")

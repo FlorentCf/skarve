@@ -88,6 +88,10 @@ def replication_checks(data):
                 result = "excluded replication"
             elif verdict=="excluded":
                 result = "excluded original"
+            elif verdict=="equivalent":
+                lo,hi = check["pointwise"]
+                pointwise = lo>=LOW and hi<=HIGH
+                result = "inside margins" if LOW <= ratio <= HIGH else "outside margins"
             elif verdict in ("win","loss"):
                 lo,hi = check["pointwise"]
                 pointwise = lo>HIGH if verdict=="win" else hi<LOW

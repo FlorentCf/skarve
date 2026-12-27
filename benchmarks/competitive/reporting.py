@@ -207,7 +207,7 @@ def stability(data):
     checks=observed["pairs"]
     firm=[r for r in checks if r["verdict"] in ("win","loss")]
     counts=Counter(r["kept_margin_in_all_splits"] for r in firm)
-    minimum=min(min(r["target_first_n"],r["rival_first_n"]) for r in firm)
+    minimum=min((min(r["target_first_n"],r["rival_first_n"]) for r in firm), default=0)
     yield "## Post-hoc checks of ordering and output stability"
     yield (f"Of {len(firm)} supported directions, {counts[True]} kept a median beyond the same material "
            f"margin in each of four subsets. {counts[False]} did not and {counts[None]} were unavailable. "
