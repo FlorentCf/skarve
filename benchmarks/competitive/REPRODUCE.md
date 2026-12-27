@@ -130,6 +130,7 @@ The table gives additional components beyond the registered install. Install eac
 | `higher` | Extra metric answer keys and shared building weight file below |
 | `percentiles` | Use `planar` and the current terra installation. Generate the rank reference below. |
 | `bundle`, `arrivals` | `operators`, four building layers and answer keys below. Every call starts without a coverage plan. [Observed file-by-file costs](data/export/arrivals.csv) include operator creation. |
+| `zonal-bundle`, `zonal-arrivals` | Same inputs, plus the optional R zonal setup below. A separate set of four readers. |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
@@ -216,6 +217,10 @@ cmp data/definitions/grid.json "$work/changing/grid.json"
 "$py" verify_inputs.py --work "$work" --grid
 "$py" reproduce.py bundle --work "$work"
 "$py" reproduce.py arrivals --work "$work"
+micromamba create -y -p "$work/zonal-env" --file env/zonal-linux-64.lock
+bash env/zonal.sh "$work"
+"$py" reproduce.py zonal-bundle --work "$work"
+"$py" reproduce.py zonal-arrivals --work "$work"
 "$py" reproduce.py labels --work "$work"
 for name in small million; do
   "$py" million_oracle.py --work "$work/many" --name "$name" --out "$work/scale-ref"

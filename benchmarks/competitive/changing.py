@@ -24,17 +24,52 @@ DESIGN = {
 SCRIPTS = ("changing.py","grid_api.py","grid_reference.py","operators.py","sparse_trials.py",
            "run.py","worker.py","worker.R","oracle.py","access.py","agreement.py",
            "data/definitions/grid.json","data/definitions/building_sources.json")
+ZONAL = ["skarve","exactextractr","geohalo","zonal-r"]
+ZONAL_FILES = ("zonal_grid.R","env/zonal-linux-64.lock","env/zonal.sh")
+ZONAL_SOURCE = "d64db5548a9130d59c4dd53a13744c3ee7f9b78d000b066e0cb7c92c0124a7d0"
+
+
+def zonal_launcher(args,cfg):
+    """Keep the other three readers on their original interpreter and libraries."""
+    from run import runtime
+    if cfg["engine"]!="zonal-r":
+        return runtime(args,cfg)
+    _,env = runtime(args,dict(cfg,engine="exactextractr"))
+    prefix = args.zonal_root/"zonal-env"
+    env.update(R_LIBS_USER=str(args.zonal_root/"zonal-lib"),PROJ_DATA=str(prefix/"share/proj"),
+               GDAL_DATA=str(prefix/"share/gdal"),LD_LIBRARY_PATH=f"{prefix}/lib/R/lib:{prefix}/lib",
+               PATH=f"{prefix}/bin:{os.environ['PATH']}")
+    return [str(prefix/"bin/Rscript"),"--vanilla",str(ROOT/"zonal_grid.R"),
+            json.dumps(cfg,separators=(",",":"))],env
+
+
+def weight_receipt(row):
+    """A missing sum can only be an empty sum. The usual gate checks each ID."""
+    spec = json.loads((ROOT/"data/definitions/grid.json").read_bytes())["answers"]
+    key = row["workload"]
+    count, missing = row.get("coverage_rows"), row.get("missing_sums")
+    return (key in DESIGN and type(count) is int and count>=DESIGN[key]["count"]
+            and isinstance(missing,list) and len(missing)==len(FIELDS)
+            and all(type(n) is int and 0<=n<=m for n,m in zip(missing,spec[key]["empty"],strict=True)))
 
 
 def verify(meta):
     info = json.loads((ROOT/"data/definitions/grid.json").read_bytes())
-    if (meta["category"]!="grid" or meta["cases"]!=list(DESIGN) or meta["engines"]!=ENGINES
+    scripts, engines = SCRIPTS, ENGINES
+    if "zonal" in meta:
+        from run import sha
+        z = meta["zonal"]
+        if (z.get("source")!=ZONAL_SOURCE or not re.fullmatch(r"[a-f0-9]{64}",z.get("installed",""))
+                or any(meta["scripts"].get(k)!=sha(ROOT/k) for k in ZONAL_FILES)):
+            raise ValueError("Unexpected zonal source, adapter or environment")
+        scripts, engines = SCRIPTS + ZONAL_FILES, ZONAL
+    if (meta["category"]!="grid" or meta["cases"]!=list(DESIGN) or meta["engines"]!=engines
             or meta["cpus"]!=[1,4] or meta["stage"]!="secondary" or meta["boundary"] not in ("bundle","arrivals")
             or meta["cache_mib"]!=128 or info["files"]!=list(FIELDS) or meta["files"]!=FILES
             or meta["reference"]!={k:v["sha256"] for k,v in info["answers"].items()}
             or any(not re.fullmatch(r"[a-f0-9]{64}",meta["operators"].get(k,""))
                    for k in ("geohalo","extractrs"))
-            or set(meta["scripts"])!=set(SCRIPTS)):
+            or set(meta["scripts"])!=set(scripts)):
         raise ValueError("Unexpected grid plan, source, answer or operator")
 
 
@@ -63,9 +98,9 @@ def prefix_results(folder):
         for cpu in (1,4):
             ledger = {engine:[d[i] for i in sorted(d)] for (case,n,engine),d in samples.items()
                       if (case,n)==(name,cpu)}
-            best = min((k for k in ledger if k not in OPERATORS and k!="skarve"),
+            best = min((k for k in ledger if k not in OPERATORS and k not in ("skarve","zonal-r")),
                        key=lambda k:median(a[-1] for a in ledger[k]),default=None)
-            for target in (*OPERATORS,"skarve"):
+            for target in (*OPERATORS,"zonal-r","skarve"):
                 if target not in ledger:
                     continue
                 for other in ledger:
@@ -101,6 +136,11 @@ def main(args):
                 started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 stage=args.stage, boundary=args.boundary, cases=list(DESIGN), engines=args.engines,
                 cpus=args.cpus,pairs=pairs,cache_mib=args.cache_mib)
+    if args.zonal_root:
+        args.launcher = zonal_launcher
+        meta["zonal"] = dict(source=sha(args.zonal_root/"zonal.tar.gz"),
+                             installed=sha(args.zonal_root/"zonal-lib/zonal/R/zonal.rdb"))
+        meta["scripts"].update({k:sha(ROOT/k) for k in ZONAL_FILES})
     if pairs:
         verify(meta)
     with (args.output/"host.json").open("x") as f:
@@ -126,6 +166,7 @@ if __name__=="__main__":
     p.add_argument("--sha",required=True)
     p.add_argument("--boundary",required=True,choices=["bundle","arrivals"])
     p.add_argument("--stage",choices=["secondary","diagnostic"],default="secondary")
-    p.add_argument("--engines",nargs="+",choices=ENGINES,default=ENGINES)
+    p.add_argument("--zonal-root",type=Path)
+    p.add_argument("--engines",nargs="+",choices=[*ENGINES,"zonal-r"],default=ENGINES)
     p.add_argument("--cpus",nargs="+",type=int,default=[1,4])
     main(p.parse_args())

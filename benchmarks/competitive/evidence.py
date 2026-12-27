@@ -108,6 +108,10 @@ def access_issue(meta, row):
         issue = inspect(row)
         if issue:
             return issue
+    if row.get("engine")=="zonal-r":
+        from changing import weight_receipt
+        if not weight_receipt(row):
+            return "Missing coverage table or invalid empty-sum observations"
     if row.get("engine")=="cogzilla-blocks":
         from satellite import CALLS
         if (meta.get("category")!="satellite" or row["workload"] not in CALLS

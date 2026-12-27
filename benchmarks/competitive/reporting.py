@@ -349,6 +349,7 @@ SECTIONS = {
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","terrain","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","percentiles","bundle","arrivals",
+              "zonal-bundle","zonal-arrivals",
               "dev","more-r","more-r-five","satellite")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
                     ("rectangles","sparse","operators","planar","cog","tiles","owned","saga-radius","saga-batches",
@@ -452,7 +453,7 @@ def report_rows(s):
     if s.get("owned_cog"):
         yield ("All methods start with the same existing COG. The only preparation charged here is "
                "compiling a new SKV from that COG. Compare the conversion rows separately.")
-    if s["study"] in ("bundle","arrivals"):
+    if s["study"] in ("bundle","arrivals","zonal-bundle","zonal-arrivals"):
         yield ("All inputs start closed. Each repetition includes preparing any coverage operator. "
                "The four source files contain count, perimeter, surface and volume. Each uses its own valid mask. "
                "Bundle permits a single multi-source call. Arrivals requires an answer before opening the "

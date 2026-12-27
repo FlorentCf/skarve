@@ -157,9 +157,10 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(all(k+"_sha256" in meta for k in ("rank_grid","terra_current")),
              "Missing GEOS or terra binary")
         return
-    if tag in ("bundle","arrivals"):
+    if tag in ("bundle","arrivals","zonal-bundle","zonal-arrivals"):
         from changing import verify as verify_grid
         verify_grid(meta)
+        must(("zonal" in meta)==tag.startswith("zonal-"),"Mismatched geometry plan comparison")
         original = read_json(DATA/"measured/operators/host.json")["operators"]
         must(all(meta["operators"][k]==original[k] for k in ("geohalo","extractrs")),
              "Grid trial changed installed operators")

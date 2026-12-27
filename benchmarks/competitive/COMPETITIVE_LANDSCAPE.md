@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 45 supplemental studies or components and 63 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 46 supplemental studies or components and 62 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -563,7 +563,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** R stars and sf, recent GEOS and GDAL
 * **Comparison** Development 0.7-5. Use exact aggregation with sum on the decoded 3 km, 30 km and road-zone inputs. The dense pixel-by-zone coverage matrix precludes a full H3 run on this host.
 
-### [zonal for R](https://github.com/mikejohnson51/zonal) · A D · Related
+### [zonal for R](https://github.com/mikejohnson51/zonal) · A D · Study
 
 [Source](https://github.com/mikejohnson51/zonal/blob/8d932f3d419489f90e7ab6c6afa085791324dc46/DESCRIPTION) · [development 8d932f3d4](https://github.com/mikejohnson51/zonal/tree/8d932f3d419489f90e7ab6c6afa085791324dc46) · 2024-12-06 · No 2026 commit seen
 
@@ -576,7 +576,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** Gridded time series, polygons and R readers · **Remote** Backing reader dependent
 * **Install** R source and geospatial dependencies
-* **Comparison** Shares extraction backend. Fixed-grid reuse matters for time series. No transfer of Python cache timings.
+* **Comparison** Exercised weight_grid and zone_by_weights on the same four original files, with exactextractr, GeoHalo and Skarve controls. Requires a fixed grid. Missing sums are acceptable only on independently empty support.
 
 ### [xvec](https://github.com/xarray-contrib/xvec) · A C · Study
 

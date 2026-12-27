@@ -843,14 +843,14 @@
       "formats": "Gridded time series, polygons and R readers",
       "remote": "Backing reader dependent",
       "install": "R source and geospatial dependencies",
-      "assessment": "Shares extraction backend. Fixed-grid reuse matters for time series. No transfer of Python cache timings.",
+      "assessment": "Exercised weight_grid and zone_by_weights on the same four original files, with exactextractr, GeoHalo and Skarve controls. Requires a fixed grid. Missing sums are acceptable only on independently empty support.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/mikejohnson51/zonal",
       "development": "8d932f3d419489f90e7ab6c6afa085791324dc46",
       "date": "2024-12-06",
       "maintenance": "No 2026 commit seen",
       "source_url": "https://github.com/mikejohnson51/zonal/blob/8d932f3d419489f90e7ab6c6afa085791324dc46/DESCRIPTION",
-      "status": "Related"
+      "status": "Study"
     },
     {
       "name": "xvec",

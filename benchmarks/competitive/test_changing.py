@@ -65,6 +65,36 @@ class ChangingInputs(unittest.TestCase):
         empty = measure(grids,a,sh.box(-5,-5,-3,-3))
         self.assertEqual(empty,2*[{"sum":0.,"count":0.}])
 
+    def test_supplement_cannot_replace_the_original_grid_plan(self):
+        from changing import ZONAL, ZONAL_FILES, ZONAL_SOURCE
+        from run import sha
+        answers = json.loads((ROOT/"data/definitions/grid.json").read_bytes())["answers"]
+        meta = dict(category="grid",cases=list(DESIGN),engines=ZONAL,boundary="bundle",stage="secondary",
+                    cpus=[1,4],cache_mib=128,files=FILES,operators=dict(geohalo="a"*64,extractrs="b"*64),
+                    scripts={k:sha(ROOT/k) for k in (*SCRIPTS,*ZONAL_FILES)},
+                    reference={k:v["sha256"] for k,v in answers.items()},
+                    zonal=dict(source=ZONAL_SOURCE,installed="c"*64))
+        verify(meta)
+        verify(dict(meta,boundary="arrivals"))
+        for field,bad in (("engines",ENGINES),("cpus",[4]),("scripts",dict.fromkeys(SCRIPTS)),
+                          ("zonal",{}),("zonal",dict(meta["zonal"],source="a"*64))):
+            self.assertRaises(ValueError,verify,dict(meta,**{field:bad}))
+        del meta["zonal"]
+        self.assertRaises(ValueError,verify,meta)
+
+    def test_missing_sum_limits_are_layer_specific(self):
+        from changing import weight_receipt
+        from evidence import access_issue
+        row = dict(engine="zonal-r",workload="grid_boxes",coverage_rows=3177696,
+                   missing_sums=[1970,1942,1943,1943],cpus=1,assigned_cpus=[0],observed_cpus=[0])
+        meta = dict(boundary="arrivals",category="grid",cpu_ids=[0])
+        self.assertTrue(weight_receipt(row))
+        for bad in ([1970]*4,[0]*3,[0,0,0,True],[-1]*4):
+            self.assertFalse(weight_receipt(dict(row,missing_sums=bad)))
+        self.assertIn("coverage",access_issue(meta,dict(row,coverage_rows=None)))
+        self.assertFalse(weight_receipt(dict(row,workload="grid_admin")))
+        self.assertTrue(weight_receipt(dict(row,workload="grid_admin",missing_sums=[0]*4)))
+
 
 if __name__=="__main__":
     unittest.main()

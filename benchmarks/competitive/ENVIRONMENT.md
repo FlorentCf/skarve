@@ -48,6 +48,10 @@ The `geo-jvm` and `spark` components require Java and Maven on PATH. [Sedona 1.9
 
 The optional CLI installer needs access to a GitHub release asset. Building from vendor sources executes upstream build code. Use a disposable user environment with no unrelated credentials.
 
+## R weighting grids
+
+[zonal](https://github.com/mikejohnson51/zonal/tree/8d932f3d419489f90e7ab6c6afa085791324dc46) 0.1.1 uses a [separate environment](env/zonal-linux-64.lock) and [pinned source archive](env/zonal.sh). R 4.6.2, sf 1.1-3, terra 1.9-50, exactextractr 0.10.1 and data.table 1.18.6.1 use the same package builds as the reference R stack. Additional dependencies include collapse 2.1.9 and santoku 1.2.0. The installed R database hash identifies this installation. Compare the source archive, dependency hashes and package version across installations, since R can embed local build information.
+
 ## Climate area models
 
 The [explicit Linux environment](env/weather-linux-64.lock) fixes the builds of 197 packages for the climate subprocess. These include xagg 0.3.3.1, xESMF 0.9.2, ESMPy 8.9.1 with the serial ESMF library, xarray 2026.12.0 and Dask for the Numba route. The parent process evaluates the candidate and GeoHalo 2.2.0 separately. [Outputs and independent references](data/definitions/weather.json) come from an untimed check, with no MPI or Dask cluster.

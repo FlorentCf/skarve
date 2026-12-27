@@ -186,11 +186,11 @@ def write_exports(data,out):
     for r in cases:
         r.update(speed_signal=faster(r),any_signal=advantage(r))
     (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
-    for s in data["series"]:
-        if s.get("study")!="arrivals":
-            continue
+    arrivals = [s for s in data["series"] if s.get("study") in ("arrivals","zonal-arrivals")]
+    if arrivals:
         from changing import prefix_results
-        (out/"arrivals.csv").write_bytes(csv_bytes(pack(list(prefix_results(ROOT/s["source"])))))
+        results = [r for s in arrivals for r in prefix_results(ROOT/s["source"])]
+        (out/"arrivals.csv").write_bytes(csv_bytes(pack(results)))
     from session_review import recorded_prefixes
     prefixes=list(recorded_prefixes(data))
     if prefixes:
