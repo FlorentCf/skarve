@@ -105,7 +105,7 @@ The table gives additional components beyond the registered install. Install eac
 
 | Series argument to `reproduce.py` | Extra installation or dependency |
 |---|---|
-| `defaults`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
+| `defaults`, `default-geo`, `default-satellite`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
 | `imports-warm`, `imports-cold` | No extra component for warm. Add `cli r-current` for cold |
 | `zarr-v2`, `zarr-v3`, `zarr-shard`, `zarr-http-v2`, `zarr-http-v3`, `zarr-http-shard`, `zarr-default-shard` | `zarr-http`. Run `zarr-v2` first to build all three stores |
 | `resident`, `interactive`, `service` | `cli r-current sabre` |

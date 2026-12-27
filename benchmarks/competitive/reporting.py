@@ -314,7 +314,7 @@ def losses(data,rows):
 
 SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
-              ("defaults","prepared","resident","interactive","cold","imports-cold","imports-warm",
+              ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service","sessions")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",

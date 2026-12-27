@@ -392,5 +392,19 @@
     "steps": [
       "changing.py --work $work/frozen --reference $work/ref --output $work/raw/arrivals --logs $work/errors/arrivals --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary arrivals --grid $work/changing --operators $work/weights/libs"
     ]
+  },
+  "default-geo": {
+    "label": "Package defaults on additional geographic grids",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/default-geo --logs $work/errors/default-geo --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary default --cpus 4 --cases drive admin coast hex boxes --engines skarve skarve-skv exact-feature gdal-feature exactextractr terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
+  },
+  "default-satellite": {
+    "label": "Package defaults on projected satellite imagery",
+    "driver": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "steps": [
+      "run.py --work $work/frozen --reference $work/ref --output $work/raw/default-satellite --logs $work/errors/default-satellite --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --boundary default --cpus 4 --cases landsat --engines skarve skarve-skv exact-feature gdal-feature exactextractr terra-latest terrio cogzilla --r-extra $work/r-current --tbb $work/cpp/tbb --burn $work/r-extra"
+    ]
   }
 }
