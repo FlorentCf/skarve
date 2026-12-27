@@ -1,0 +1,46 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "a299dcc9d04b01b2c7455d6a222e6a8957b4c7ab25c7afbc61503d134d05ad07"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "driver": "3067e82556112034986428b5cc29e6f87449b17d",
+  "files": {
+    "build/build-63efb72": {
+      "host": "7c90a7e011fe743e245720b4f67873652d7444cf2afce2104a533907edd7be07",
+      "records": 78,
+      "sha256": "f2b0e47edb47b305026ea1547cc76f87ff456051a26d91e85b3593684d9ffc78",
+      "tag": "compile"
+    },
+    "measured/geotrellis": {
+      "host": "12eb550f175e0c77e6a5cef1689384dee6766beb8e71198697e232e062143637",
+      "records": 784,
+      "sha256": "153ab25274f12bcc3067ac8999919208a59a8b6a4803e5d39d60a35cab37e9fe",
+      "tag": "geotrellis"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "geotrellis": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52093723152,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "geotrellis"
+  ],
+  "study": "geotrellis"
+}
