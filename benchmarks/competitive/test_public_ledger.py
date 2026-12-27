@@ -3,6 +3,7 @@ from copy import deepcopy
 from io import StringIO
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,21 @@ def fetch(root,**changes):
 
 
 class StudyLedger(unittest.TestCase):
+    def test_published_rosters_are_registered_commands(self):
+        from study import PUBLIC_STUDIES, RUNNERS
+        from reproduce import SERIES
+        text=(ROOT/"public_study.sh").read_text()
+        plans=dict(re.findall(r"^    ([a-z0-9-]+)\)\n(?:        [^\n]*\n)*?        series=\(([^)]*)\)",text,re.M))
+        for key,tags in PUBLIC_STUDIES.items():
+            steps=plans[key].split()
+            self.assertEqual([s for s in steps if s!="compile"],tags.split())
+            self.assertEqual(steps[0]=="compile",key!="formats")
+            for step in tags.split():
+                self.assertEqual(RUNNERS[step],key)
+                self.assertIn(step,SERIES)
+        self.assertEqual(plans["family"].split(),["compile","primary","confirm"])
+        self.assertEqual(plans["probes"],"")
+
     def test_public_rebuild_reproduced_all_eight(self):
         baseline=ledger.baseline()
         self.assertEqual(len(baseline),8)

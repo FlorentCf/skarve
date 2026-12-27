@@ -190,7 +190,10 @@ function component() (
       eider)
         install_wheels eider --target "$work/eider/libs"
         cd "$work/eider"
-        gh api -H 'Accept: application/octet-stream' repos/dnf0/eider/releases/assets/449429383 > eider.duckdb_extension
+        # Public GitHub asset 449429383, reachable on hosted runners without a repository token.
+        curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/dnf0/eider/releases/download/v0.34.0/eider-linux-amd64.duckdb_extension \
+            --output eider.duckdb_extension
         echo '4db965b0fef6c4e192ceec346c613b04caabe7b467d849908e3da14038f2e330  eider.duckdb_extension' | sha256sum --check
         ;;
       geo-jvm)

@@ -27,6 +27,50 @@ case "${STUDY:?}" in
         components+=(r cogzilla cli r-current sabre sampling)
         series=(compile resident interactive service environment stress rss sampling rectangles)
         ;;
+    metrics)
+        components+=(r cogzilla cli r-current planar)
+        series=(compile higher percentiles)
+        ;;
+    decoded)
+        components+=(r cli r-current coverage arrays)
+        series=(compile decoded decoded-five decoded-r)
+        ;;
+    changing)
+        components+=(r)
+        series=(compile bundle arrivals zonal-bundle zonal-arrivals)
+        ;;
+    geometry)
+        components+=(r cogzilla coverage planar)
+        series=(compile planar response carve carve-interactive)
+        ;;
+    coverage)
+        components+=(r cli r-current coverage)
+        series=(compile sparse)
+        ;;
+    operators)
+        components+=(coverage operators)
+        series=(compile operators)
+        ;;
+    dev)
+        components+=(r dev)
+        series=(compile dev)
+        ;;
+    sql)
+        components+=(postgis)
+        series=(compile sql)
+        ;;
+    geotrellis)
+        components+=(geo-jvm)
+        series=(compile geotrellis)
+        ;;
+    cog)
+        components+=(eider)
+        series=(compile cog)
+        ;;
+    temporal)
+        components+=(r cogzilla)
+        series=(compile temporal)
+        ;;
     tiles)
         components+=(cogzilla)
         series=(compile tiles owned nested)
@@ -72,6 +116,13 @@ case "$1" in
             echo "Installing $component"
             bash "$root/env/install.sh" "$work" "$component"
         done
+        if [[ $STUDY == changing ]]; then
+            phase="install geometry reuse readers"
+            "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
+                --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
+            micromamba create -y -p "$work/zonal-env" --file "$root/env/zonal-linux-64.lock"
+            bash "$root/env/zonal.sh" "$work"
+        fi
         df -h "$work"
         ;;
     inputs)
@@ -80,7 +131,19 @@ case "$1" in
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == formats ]]; then
+        if [[ $STUDY == metrics ]]; then
+            phase="higher moments and rank answer keys"
+            "$py" "$root/higher_oracle.py" --work "$work/frozen" --out "$work/higher" --receipt "$work/higher/receipt.json"
+            cmp "$root/data/definitions/higher.json" "$work/higher/receipt.json"
+            "$py" "$root/rank_oracle.py" --work "$work/frozen" --output "$work/ranks/ref" --manifest "$work/ranks/receipt.json"
+            cmp "$root/data/definitions/percentiles.json" "$work/ranks/receipt.json"
+            "$py" "$root/verify_inputs.py" --work "$work" --higher --percentiles
+        elif [[ $STUDY == changing ]]; then
+            phase="four aligned grids and reference answers"
+            "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
+            cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
+            "$py" "$root/verify_inputs.py" --work "$work" --grid
+        elif [[ $STUDY == formats ]]; then
             # This input is already owned in repeat-owned. repeat-tiles pays for its own conversion(s).
             "$py" "$root/retile.py" --work "$work/frozen" --cog "$work/tiles" --output "$work/input-tiles" --cpus 4 --rasters pop.tif
         fi

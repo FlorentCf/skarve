@@ -33,6 +33,17 @@ PUBLIC_STUDIES = {
     "defaults":"defaults default-geo default-satellite prepared cold scale-cpu imports-warm imports-cold pip-readers more-r more-r-five",
     "methods":"resident interactive service environment stress rss sampling rectangles",
     "tiles":"tiles owned nested",
+    "metrics":"higher percentiles",
+    "decoded":"decoded decoded-five decoded-r",
+    "changing":"bundle arrivals zonal-bundle zonal-arrivals",
+    "geometry":"planar response carve carve-interactive",
+    "coverage":"sparse",
+    "operators":"operators",
+    "dev":"dev",
+    "sql":"sql",
+    "geotrellis":"geotrellis",
+    "cog":"cog",
+    "temporal":"temporal",
 }
 RUNNERS = {tag:k for k,v in PUBLIC_STUDIES.items() for tag in v.split()}
 # These cases compare implementations of discrete rules. No Skarve code ran.
