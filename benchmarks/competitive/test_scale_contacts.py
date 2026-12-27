@@ -1,4 +1,5 @@
 from fractions import Fraction as F
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -6,7 +7,8 @@ import unittest
 from agreement import ROOT
 from evidence import read_json
 from scale_contacts import cells
-from scale_replay import confirm
+from run import sha
+from scale_replay import confirm, verify
 
 
 class ScaleContacts(unittest.TestCase):
@@ -55,3 +57,31 @@ class ScaleContacts(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         confirm(path,truth,spec)
+
+    def test_digest_alone_cannot_validate_an_incorrect_explanation(self):
+        screen = ROOT/"data/definitions/scale_contacts.json"
+        control = read_json(screen)["million"]
+        rows = [dict(id=x["id"],field="min",reported=x["restricted"][1],
+                     cropped=x["restricted"][1],reference=x["expected"][1])
+                for x in control["cases"] if x["changed"]]
+        errors = [abs(r["reported"]-r["reference"]) for r in rows]
+        scaled = max(e/abs(r["reference"]) for r,e in zip(rows,errors))
+        answer = "a"*64
+        lead = rows[0]
+        c = dict(answer_sha256=answer,valid=False,max_scaled=scaled,max_abs=max(errors),slots=3_000_000,
+                 null_mismatches=0,mismatches=4,
+                 first=[lead["id"],"min",lead["reported"],lead["reference"]])
+        r = dict(matches=14,answer=answer,max_scaled=dict(min=scaled),mismatches=rows)
+        runs = {"gdal-feature":r,"gdal-raster":r}
+        replay = dict(gdal="b",meter="c",screen=sha(screen),runs=runs)
+        host = dict(gdal_sha256="b",meter_sha256="c",inputs=dict(million=control))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/"host.json").write_text(json.dumps(host))
+            (folder/"trials.jsonl").write_text("".join(
+                json.dumps(dict(workload="million",engine=e,rep=i,status="invalid",check=c))+"\n"
+                for e in runs for i in range(14)))
+            verify(replay,folder)
+            rows[-1]["reported"] += 1
+            with self.assertRaises(ValueError):
+                verify(replay,folder)

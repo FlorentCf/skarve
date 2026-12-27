@@ -248,6 +248,11 @@ for name in small million; do
 done
 "$py" verify_inputs.py --work "$work" --discrete --scale --higher --percentiles --grid
 "$py" reproduce.py million --work "$work"
+"$py" scale_contacts.py --work "$work/many" --reference "$work/scale-ref" \
+  --out "$work/scale_contacts.json"
+cmp "$work/scale_contacts.json" data/definitions/scale_contacts.json
+"$py" scale_replay.py --base "$work" --series "$work/raw/million-63efb72" \
+  --bench "$work/gdal" --out "$work/scale_replay.json"
 ```
 
 ### Check command I/O separately
@@ -287,6 +292,10 @@ The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes
 The [release run ledger](data/rc/runs.json) lists the job sets for `63efb72`. Each ID points to the corresponding JSON in [data/actions](data/actions).
 
 ### Reading individual rounds
+
+The two large native experiments use `replicate` with the `scale` filter. Each public runner regenerates and checks the same 100-million-pixel grid, 10,000 and one million zones, answer keys and metadata, then runs the pinned [large-batch driver](series.json) and publishes four sets of eight [readable tables](public_scale.py). These include the input and toolchain identities, builds, warm-ups and 13 complete randomized rounds. A checksum covers the entire recovered ledger. This format needs no second run to retrieve the trial counters.
+
+[scale_calls.csv.gz](data/export/scale_calls.csv.gz) combines all **separately labeled** large native calls. Blank run and job IDs mark the local series. The [untimed replay](scale_replay.py) repeats the two million-zone GDAL commands and checks every output against the original calls. `matches_replayed_table` compares the ordered binary64 answer digest to this replay, only for the corresponding million-zone traversal. The [independent envelope analysis](scale_contacts.py) needs the retained GeoPackages, raster and reference arrays. A compressed file's container bytes may vary with creation time. The verifier checks the decoded coordinates and grid independently.
 
 The [four established workload shards](data/actions/52048207364.json) have a [separate four-job review](data/actions/52056694846.json) using `review-pairs` with an empty filter. It checks every scheduled call and produces [one row per physical attempt](data/export/belgian_calls.csv.gz) for both clocks together. The original round numbers run from 0 to 12 with −1 for a warm-up when present. In this table, `checked` means the per-call gate passed. That gate checks only the output structure for other inclusion rules. Overall eligibility still requires the separate synthetic and real controls and the requested definition. [The reader](belgian_calls.py) matches 4,123 calls to the original randomized order and the two-clock review tables, including the 262 warm-ups. It checks the number of distinct answer digests, measured CPU medians, peak RSS, request and byte medians and maximum absolute deviations. Each shard's review identifies the SHA-256 of the scheduled calls, warm-ups, plan, gate and build records.
 

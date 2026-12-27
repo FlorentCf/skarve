@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -16,6 +17,42 @@ from agreement import ROOT
 from evidence import must, read_json, rows
 from million import CORES, LIMIT, METRICS, SIZES, check_csv, launch, manifest
 from run import sha
+
+
+def verify(report,folder):
+    """Check the replay linkage and the four witnesses without other software."""
+    meta = read_json(folder/"host.json")
+    trials = list(rows(folder/"trials.jsonl"))
+    audit = ROOT/"data/definitions/scale_contacts.json"
+    screen = read_json(audit)["million"]
+    must(report["gdal"]==meta["gdal_sha256"] and report["meter"]==meta["meter_sha256"]
+         and report["screen"]==sha(audit) and screen["reference"]==meta["inputs"]["million"]["reference"]
+         and set(report["runs"])=={"gdal-feature","gdal-raster"},"Wrong replay or input")
+    expected = [x for x in screen["cases"] if x["changed"]]
+    must(len(expected)==4 and all(x["changed"]==["min"] for x in expected),
+         "Different envelope predictions")
+    for engine,result in report["runs"].items():
+        group = [r for r in trials if r["engine"]==engine and r["workload"]=="million"]
+        must(result["matches"]==len(group)==14 and [r["rep"] for r in group]==list(range(14)),
+             "Missing GDAL scale calls")
+        observed = result["mismatches"]
+        for r,x in zip(observed,expected,strict=True):
+            reported, = struct.unpack("<f",struct.pack("<f",r["reported"]))
+            must((r["id"],r["field"],r["reference"])==(x["id"],"min",x["expected"][1]) and
+                 reported==r["cropped"]==x["restricted"][1] and r["cropped"]>r["reference"],
+                 "Unexplained changed minimum")
+        errors = [abs(r["reported"]-r["reference"]) for r in observed]
+        scaled = [e/max(abs(r["reference"]),1.) for e,r in zip(errors,observed)]
+        must(max(scaled)==result["max_scaled"]["min"]==max(result["max_scaled"].values()),
+             "Different maximum scaled error")
+        first = observed[0]
+        for r in group:
+            c = r["check"]
+            must(r["status"]=="invalid" and not c["valid"] and c["null_mismatches"]==0 and
+                 c["slots"]==3_000_000 and c["answer_sha256"]==result["answer"]
+                 and c["max_scaled"]==max(scaled) and c["max_abs"]==max(errors)
+                 and c["first"]==[first["id"],"min",first["reported"],first["reference"]]
+                 and c["mismatches"]==len(observed),"Replay does not explain an original call")
 
 
 def confirm(path,expected,screen):
@@ -87,6 +124,7 @@ def replay(args):
             result = confirm(path,expected,screen)
             report["runs"][engine] = dict(matches=len(group),answer=check["answer_sha256"],**result)
             print(engine,len(group),result["mismatches"],flush=True)
+    verify(report,args.series)
     return report
 
 

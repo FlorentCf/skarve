@@ -157,12 +157,28 @@ def load(path,candidate):
 
 
 def export_rows(data):
+    from scale_replay import verify
+    audit = read_json(ROOT/"data/definitions/scale_replay.json")
+    def flatten(name,run,job,r):
+        trial = dict(series=name,run=run,job=job,**{k:v for k,v in r.items() if k!="check"},
+                     **r.get("check",{}))
+        if r["workload"]=="million" and r["engine"] in audit["runs"]:
+            same = trial.get("answer_sha256")==audit["runs"][r["engine"]]["answer"]
+            trial["matches_replayed_table"] = same
+            if same:
+                must(trial["status"]=="invalid" and trial["mismatches"]==4,
+                     "Different verdict on identical values")
+        return trial
+    local, = (s for s in data["series"] if s["study"]=="million")
+    folder = ROOT/local["source"]
+    verify(audit,folder)
+    for r in rows(folder/"trials.jsonl"):
+        yield flatten(local["name"],None,None,r)
     runs = {s["run"]:s["commit"] for s in data["series"] if s["study"]=="scale"}
     for run,candidate in runs.items():
         for name,job,meta,records,header in decode(read_json(ROOT/f"data/actions/{run}.json"),candidate):
             for r in records:
-                yield dict(series=name,run=run,job=job,**{k:v for k,v in r.items() if k!="check"},
-                           **r.get("check",{}))
+                yield flatten(name,run,job,r)
 
 
 def publish(folder,part):
