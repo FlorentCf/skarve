@@ -12,6 +12,16 @@ from worker import once
 
 
 class Database(unittest.TestCase):
+    def test_only_a_derived_table_name_can_enter_the_build_receipt(self):
+        from collect import check_fields
+        key = MANIFEST["rasters"]["pop.tif"]["sha256"]
+        row = dict(raster="pop.tif",tile=64,rep=3,sha256=key,table=f"bs_{key[:12]}_t64_r3")
+        check_fields(row,"build")
+        self.assertRaises(ValueError,check_fields,row,"measured")
+        for change in (dict(table={"values":[4]}),dict(table="unrelated"),dict(rep=1),
+                       dict(tile=128),dict(sha256="0"*64),dict(geometry=[1,2]),dict(rows=[])):
+            self.assertRaises(ValueError,check_fields,{**row,**change},"build")
+
     def test_strict_names(self):
         for table in ('bs_0123456789ab_t64_r1;--', 'other', 'bs_0123456789ab_t64_r4'):
             self.assertRaises(ValueError,sql_for,table)

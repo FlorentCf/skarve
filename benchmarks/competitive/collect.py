@@ -28,6 +28,21 @@ def export_conda(prefix, output):
     output.write_text("@EXPLICIT\n"+"\n".join(sorted(entries))+"\n")
 
 
+def check_fields(row, category):
+    """Keep PostGIS build identifiers. Reject result tables and raw source fields."""
+    if "table" in row:
+        from agreement import MANIFEST
+        raster = MANIFEST["rasters"].get(row.get("raster"),{})
+        tile,rep = row.get("tile"),row.get("rep")
+        key = raster.get("sha256","")
+        if (category!="build" or not key or row.get("sha256")!=key
+                or tile not in (32,64,128,256) or rep not in (1,2,3)
+                or row["table"]!=f"bs_{key[:12]}_t{tile}_r{rep}"):
+            raise ValueError("Unexpected table or identifier")
+    if {"values","rows","geometry"} & row.keys():
+        raise ValueError("Source data must not be published")
+
+
 def publish(folder, out, category, build=None):
     info = read_json(folder/"host.json")
     file = "trials.jsonl"
@@ -49,8 +64,7 @@ def publish(folder, out, category, build=None):
     for line in streams[file].splitlines():
         # Reject corrupt lines, nonfinite numbers and accidental data dumps.
         row = json.loads(line)
-        if {"table","values","rows","geometry"} & row.keys():
-            raise ValueError("Source data must not be published")
+        check_fields(row,category)
         json.dumps(row, allow_nan=False)
     dest = out / category / folder.name
     dest.mkdir(exist_ok=False, parents=True)
