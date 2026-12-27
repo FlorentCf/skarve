@@ -96,7 +96,8 @@ td,th { padding:10px 12px; vertical-align:middle }
 .notes { padding:12px 0 }
 .notes summary { font-weight:600; color:var(--accent); width:fit-content }
 .notes p { margin-top:12px }
-.repeats { padding:12px 0 0; margin-top:12px; border-top:1px solid var(--line); font-size:.875rem }
+.repeats,.strongest { padding:12px 0 0; margin-top:12px; border-top:1px solid var(--line); font-size:.875rem }
+.strongest p { margin:8px 0 0; overflow-wrap:anywhere }
 .repeats .scroll { margin-top:12px }
 .repeats table { min-width:770px }
 .repeats :is(td,th):not(:first-child,[colspan]) { text-align:right }

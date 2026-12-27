@@ -15,6 +15,7 @@ from method_index import counted, lookup
 from costs import format_choices
 from tradeoffs import advantage, external, faster
 from stability import diagnostics, host_checks, replication_checks
+from strongest import strongest
 
 RASTERS = {
     "pop.tif":"WorldPop · Djibouti",
@@ -126,6 +127,7 @@ def display_data(data):
             content[name].extend(report[name])
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
                 methods=lookup(),host_answers=pack(host_checks(data)),release=data["candidate"]==CANDIDATE,
+                strongest=pack(strongest(data["decisions"])),
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
                 **{name:pack(rows) for name,rows in content.items()})
 
@@ -158,7 +160,7 @@ def write_exports(data,out):
     out.mkdir(exist_ok=True,parents=True)
     (out/"study.json.gz").write_bytes(gzip_bytes((compact(data)+"\n").encode()))
     tables = display_data(data)
-    for k in (*VIEWS,"decisions"):
+    for k in (*VIEWS,"decisions","strongest"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
     from public_calls import export_rows

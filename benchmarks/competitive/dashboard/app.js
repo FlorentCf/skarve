@@ -29,6 +29,7 @@
   const cells = unpack(data.cells), pairs = unpack(data.pairs), costs = unpack(data.costs);
   const decisions = unpack(data.decisions), scenarios = unpack(data.all_in);
   const answers = unpack(data.host_answers);
+  const strongest = unpack(data.strongest);
   const replications = pairs.filter(p => ["temporal","full"].includes(series[p.series].study));
   const cellKey = (row,engine) => [row.series,row.case,row.cpus,engine].join("/");
   const cellsById = new Map(cells.map(c => [cellKey(c,c.engine), c]));
@@ -228,6 +229,23 @@
     }
     container.append(box);
   }
+  function showStrongest(container,row,opened) {
+    const group=strongest.find(g=>g.case===row.case && g.cpus===row.cpus && g.target===row.target);
+    if(!group || !group.eligible)return;
+    const box=el("details",null,"strongest");
+    box.open=opened;
+    box.append(el("summary","Strongest of "+group.eligible+" eligible external settings · "+
+      ratio(group.ratio)+" against "+engineName(row.target)));
+    const list=keys=>keys.map(k=>engineName(k)).join(", ");
+    const caption=el("p","Minimum paired ratio at "+list(group.minimum_at)+
+      ". Simultaneous bounds "+bounds(group.simultaneous)+".");
+    box.append(caption,el("p","Possible leaders within those bounds · "+list(group.possible)));
+    const note=el("p","Each fixed reader contributes its median paired ratio from the registered stage. "+
+      "The smallest lower and upper endpoints bound the minimum. The reader with the lowest median time can differ. ","caption");
+    note.append(setLink(el("a","How to read these bounds"),root+"tables/PRIMARY.md#the-strongest-eligible-external-setting"));
+    box.append(note);
+    container.append(box);
+  }
   function showDecision(row, buttons) {
     const group=series[row.series], a=getCell(row), b=otherCell(row);
     state.case=row.case; state.rival=row.rival;
@@ -262,7 +280,9 @@
     if(a.index) lines.append(makeButton("Include build cost",()=>selectView("costs",{series:a.series,workload:a.case,cpus:String(a.cpus)}),"link"));
     lines.append(makeButton("Back to matrix",()=>buttons.get(row).focus(),"link return"));
     const open=!!root.querySelector(".repeats[open]");
+    const leadersOpen=!!root.querySelector(".strongest[open]");
     root.replaceChildren(summary,lines);
+    showStrongest(root,row,leadersOpen);
     showReplications(root,row,open);
   }
 

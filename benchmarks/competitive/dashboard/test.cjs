@@ -57,6 +57,8 @@ async function test(page) {
     return Object.values(data.series).filter(s=>["temporal","full"].includes(s.study)).length;
   });
   assert.ok(replicas>0);
+  await page.click(".strongest summary");
+  assert.match(await page.getAttribute(".strongest a","href"), /PRIMARY\.md#the-strongest-eligible/);
   await page.click(".repeats summary");
   await audit();
   let total = 0;
@@ -75,6 +77,8 @@ async function test(page) {
           if (/\b(undefined|NaN|null)\b/.test(pane.textContent)) throw Error(pane.textContent);
           if (!!pane.querySelector("svg") === b.classList.contains("excluded")) throw Error(b.title);
           const matches = pane.querySelectorAll(".repeats[open] tbody tr");
+          if (!pane.querySelector(".strongest[open]") || !pane.querySelector(".strongest p").textContent.includes("Simultaneous bounds"))
+            throw Error("Missing external comparison "+b.title);
           if (expected===3 && !pane.querySelector(".consistency a[href]")) throw Error("Missing answer comparison");
           if (matches.length!==expected) throw Error("Missing replication for "+b.title);
           for (const tr of matches) {

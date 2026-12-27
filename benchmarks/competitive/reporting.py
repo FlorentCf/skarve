@@ -14,6 +14,7 @@ from inference import PLAN
 from method_index import counted
 from study import gather
 from stability import diagnostics, host_checks, replication_checks
+from strongest import strongest
 from tradeoffs import external, faster, skarve
 
 DASH = "—"
@@ -123,6 +124,22 @@ def registered(data):
            "The decision columns use **all** eligible rivals and the registered confirmation rule. "
            "A supported loss can be to a different engine from the one with the lowest median.")
     yield table(["Workload","CPUs","Direct","SKV","Rival","ms","Eligible","Direct decision","SKV decision"],rows)
+    yield "## The strongest eligible external setting"
+    yield ("For each rival take the median of its time divided by the target time within each round. "
+           "Use the registered stage for that pair. Now take the minimum over eligible external settings. "
+           "This measures the toughest comparison against **one fixed reader**. Selecting a different "
+           "reader on every round, comparing marginal medians or including preprocessing changes the question.")
+    yield ("The minimum paired ratio is an estimate selected from several measurements. "
+           "If all the simultaneous intervals cover, the true minimum lies between the smallest lower "
+           "endpoint and the smallest upper endpoint. Different readers can supply the estimate and "
+           "either bound. The last column retains every reader whose lower endpoint is at most that "
+           "smallest upper endpoint. This is a derived summary of the original intervals. It supplies "
+           "no additional verdicts or proof of equivalence among those readers. "
+           "[Full precision, endpoints, exclusions and confirmation stages](../data/export/strongest.csv)")
+    yield table(["ID","CPUs","Target","Eligible","Minimum at","Ratio","Simultaneous bounds","Possible minimizers"],
+                [[r["case"],r["cpus"],target_name(r["target"]),r["eligible"],", ".join(r["minimum_at"]),
+                  number(r["ratio"],3),interval(r["simultaneous"]),", ".join(r["possible"])]
+                 for r in strongest(decisions)])
     yield "## Individual rival times"
     engines = PLAN["comparators"]
     yield ("The two exact columns are exactextract Python. A separate command experiment evaluates C++ and TBB. "
