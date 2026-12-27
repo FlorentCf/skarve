@@ -217,7 +217,8 @@ jobs:
   holdout-replication:
     if: inputs.intensity == 'replicate' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The full roster also keeps the slower alternate-area measurements.
+    timeout-minutes: ${{ inputs.filter == 'full' && 300 || 90 }}
     strategy:
       fail-fast: false
       matrix:
