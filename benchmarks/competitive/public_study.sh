@@ -93,6 +93,10 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    prefixes)
+        components=(py engine)
+        series=()
+        ;;
     effects)
         components+=(r cogzilla)
         reference=(three thirty retail hex drive http)
@@ -210,7 +214,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == challenge || $STUDY == partitions ]]; then
+        if [[ $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -261,6 +265,9 @@ case "$1" in
         elif [[ $STUDY == partitions ]]; then
             phase="single-file partitions and merge order"
             "$py" -B "$root/partition_probe.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == prefixes ]]; then
+            phase="unaligned native prefixes and changing row depths"
+            "$py" -B "$root/strip_windows.py" "$work" "$work/probes.json"
         elif [[ $STUDY == effects ]]; then
             phase="metadata and client lifecycle controls"
             "$py" -B "$root/effects.py" "$work" "$work/probes.json"
