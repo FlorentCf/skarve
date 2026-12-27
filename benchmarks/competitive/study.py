@@ -24,6 +24,17 @@ from reproduce import CANDIDATE, PRELIMINARY, SERIES, raw_path
 DATA = ROOT/"data"
 ACTIONS = DATA/"actions"
 RELEASE = DATA/"rc"
+# Same archived reader scripts and trial schedules. Later stages have their own
+# fresh public machines. Each price must use only that worker's builds.
+PUBLIC_STUDIES = {
+    "http":"http-0 http-tuned-0 http-20 http-tuned-20",
+    "formats":"repeat-tiles repeat-owned",
+    "commands":"native-cli features-cli page-cache",
+    "defaults":"defaults default-geo default-satellite prepared cold scale-cpu imports-warm imports-cold pip-readers more-r more-r-five",
+    "methods":"resident interactive service environment stress rss sampling rectangles",
+    "tiles":"tiles owned nested",
+}
+RUNNERS = {tag:k for k,v in PUBLIC_STUDIES.items() for tag in v.split()}
 # These cases compare implementations of discrete rules. No Skarve code ran.
 INDEPENDENT = {"center","touch","hybrid","spark-center","spark-touch","labels"}
 HOST = "INTEL(R) XEON(R) PLATINUM 8573C"
@@ -106,18 +117,21 @@ def flag(step, name):
     return args[pos:end]
 
 
-def validate_launch(tag, meta, candidate=CANDIDATE):
+def validate_launch(tag, meta, candidate=CANDIDATE, *, public=None):
     step = SERIES[tag]["steps"][-1]
-    artifacts = PRODUCTS[candidate]["local_artifacts"]
+    artifacts = public["binaries"] if public else PRODUCTS[candidate]["local_artifacts"]
+    if public:
+        must(public["candidate"]==candidate and tag in public["series"] and
+             public["programs"][tag]==SERIES[tag]["driver"],"Wrong public measurement or driver")
     if tag not in INDEPENDENT:
         must(meta["commit"]==candidate, f"Candidate changed for {tag}")
         must(meta["library_sha256"]==artifacts["libraster_engine.so"], f"Different candidate build for {tag}")
     else:
         must(meta.get("commit") is None and meta.get("library_sha256") is None,
              "Unexpected engine in the independent pixel rules")
-    must(meta["cpu_ids"]==[0,1,2,3,4], f"Host CPU allocation changed for {tag}")
+    must(meta["cpu_ids"]==(public["cpu_ids"] if public else [0,1,2,3,4]), f"Host CPU allocation changed for {tag}")
     if meta.get("cpu_model"):
-        must(meta["cpu_model"]==HOST,f"Host CPU changed for {tag}")
+        must(meta["cpu_model"]==(public["cpu_model"] if public else HOST),f"Host CPU changed for {tag}")
     binaries = {"binary":"skarve","library":"libraster_engine.so","exact":"exactextract","gdal":"gdal",
                 "meter":"cli_meter600" if tag=="million" else "cli_meter","grid":"geos_grid.so",
                 "coverage":"coverage_trials.so","sabre":"sabre-server","saga":"saga_cmd",
@@ -203,9 +217,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(meta["reference"][case]==expected, f"Different answer key on {tag} / {case}")
 
 
-def local(tag, folder, builds, *, candidate=CANDIDATE):
+def local(tag, folder, builds, *, candidate=CANDIDATE, public=None):
     meta = read_json(folder/"host.json")
-    validate_launch(tag,meta,candidate)
+    validate_launch(tag,meta,candidate,public=public)
     if meta.get("category")=="discrete":
         cost_input = {"center":"build-labels", "spark-center":"build-flat"}.get(tag)
         report = analyze_discrete(folder,meta,builds/cost_input if cost_input else None)
@@ -242,9 +256,15 @@ def local(tag, folder, builds, *, candidate=CANDIDATE):
         for c in report["cells"]:
             c.update(raster="pop-"+meta["layout"]+".zarr",conversion_ms=setup["ms"],
                      source_bytes=setup["bytes"],source_files=setup["files"])
-    root = data_root(tag,candidate)
+    root = builds.parent if public else data_root(tag,candidate)
     report.update(study=tag, title=SERIES[tag]["label"], driver=SERIES[tag]["driver"], machine=HOST,
                   source=str(root.relative_to(ROOT)/"measured"/folder.name), location="Local")
+    if public:
+        must(folder==root/"measured"/folder.name and
+             public["files"]["measured/"+folder.name]["tag"]==tag,
+             "Publication not tied to the same worker as its builds")
+        report.update(location="GitHub",machine=public["cpu_model"],run=public["run"],
+                      workflow=public["driver"],worker_receipt=str((root/"receipt.json").relative_to(ROOT)))
     if tag=="page-cache":
         state = meta["input_cache"]
         report["title"] += f" · {state} file cache"
@@ -257,15 +277,31 @@ def local(tag, folder, builds, *, candidate=CANDIDATE):
 
 def data_root(tag,candidate):
     must(candidate in PRODUCTS and tag in SERIES, "Unknown evaluation object or series")
+    if candidate==CANDIDATE and tag in RUNNERS:
+        return RELEASE/"public"/RUNNERS[tag]
     return DATA if candidate==PRELIMINARY or tag in INDEPENDENT else RELEASE
 
 
 def local_series(partial,candidate):
+    from public_ledger import validate as validate_public
+    workers = {}
     expected = {(data_root(tag,candidate),*raw_path(step,candidate[:7]))
                 for tag,spec in SERIES.items() for step in spec["steps"]}
     present = {(root,area,p.name) for root in {src for src,_,_ in expected}
                for area in ("build","measured") for p in (root/area).glob("*")
                if p.is_dir() and (root!=DATA or candidate==PRELIMINARY or (root,area,p.name) in expected)}
+    if candidate==CANDIDATE:
+        for key in set(RUNNERS.values()):
+            folder=RELEASE/"public"/key
+            if not folder.exists():
+                continue
+            receipt=validate_public(folder,candidate)
+            members={tag for tag in RUNNERS if RUNNERS[tag]==key}
+            must(receipt["study"]==key and set(receipt["series"])-{"compile"}==members,
+                 "Changed public roster")
+            workers[folder]=receipt
+            if "compile" in receipt["series"]:
+                expected.add((folder,"build","build-"+candidate[:7]))
     must(present <= expected, f"Unclaimed raw series {present-expected}")
     available,missing = [],[]
     for tag,spec in SERIES.items():
@@ -279,9 +315,9 @@ def local_series(partial,candidate):
             cold,warm = root/area/start,root/area/name
             list(paired_trials(cold,warm))
             for path in (cold,warm):
-                available.append(local(tag,path,root/"build",candidate=candidate))
+                available.append(local(tag,path,root/"build",candidate=candidate,public=workers.get(root)))
         elif area=="measured":
-            available.append(local(tag,root/area/name,root/"build",candidate=candidate))
+            available.append(local(tag,root/area/name,root/"build",candidate=candidate,public=workers.get(root)))
     if "confirm" in missing and any(q["study"]=="primary" and not q["confirmation"] for q in available):
         expected.remove((data_root("confirm",candidate),*raw_path(SERIES["confirm"]["steps"][-1],candidate[:7])))
         missing.remove("confirm")
@@ -299,6 +335,8 @@ def driver_path(key):
 
 def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
+    from public_ledger import baseline
+    baseline()
     for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
         for key,digest in files.items():
             raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)

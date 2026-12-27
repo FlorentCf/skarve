@@ -1,0 +1,75 @@
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from agreement import ROOT
+from evidence import read_json
+import public_ledger as ledger
+from reproduce import CANDIDATE
+from run import sha
+from test_public_review import example, fixture
+
+
+def runs(**changes):
+    tables=fixture()
+    meta=json.loads(tables["receipt.json"])
+    meta.update(cpu_model="Model",cpu_ids=list(range(4)),rust="rustc 1.98.1 (fixture)",
+                python="3.12.16",holdout=sha(ROOT/"holdout.json"),registration=sha(ROOT/"registration.json"))
+    meta["binaries"]["skarve"]="d"*64
+    meta.update(changes)
+    tables["receipt.json"]=json.dumps(meta)
+    a,b=example(tables)
+    for obj in (a,b):
+        obj.update(path=".github/workflows/benchmark-sota.yml",head_branch="codex/competitive-evaluation",
+                   html_url=f"https://github.com/FlorentCf/skarve/actions/runs/{obj['id']}")
+    a.update(artifacts=[dict(name="locked-study",digest="sha256:"+"d"*64,size_in_bytes=1)])
+    return a,b
+
+
+def fetch(root,**changes):
+    with patch("public_ledger.action_data.capture",side_effect=runs(**changes)),redirect_stdout(StringIO()):
+        ledger.fetch(1,2,CANDIDATE,root)
+
+
+class StudyLedger(unittest.TestCase):
+    def test_public_rebuild_reproduced_all_eight(self):
+        baseline=ledger.baseline()
+        self.assertEqual(len(baseline),8)
+        self.assertEqual(len(baseline["check_candidate"]["data"]["failures"]),34)
+
+    def test_self_contained_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"example"
+            fetch(path.parent)
+            self.assertEqual(ledger.validate(path,CANDIDATE)["study"],"example")
+            self.assertEqual([len(x["notices"]) for x in read_json(path/"review.json")["jobs"]],[1,1])
+            self.assertRaises(FileExistsError,fetch,path.parent)
+            self.assertRaises(ValueError,ledger.validate,path,"f"*40)
+            with (path/"measured/zarr-http-v2/host.json").open("a") as out:
+                out.write("\n")
+            self.assertRaises(ValueError,ledger.validate,path,CANDIDATE)
+
+    def test_job_identity(self):
+        a,b=runs()
+        for source in (dict(a,head_branch="main"),dict(a,artifacts=[]),
+                       dict(a,updated_at="2026-03-03"),dict(a,html_url=b["html_url"])):
+            self.assertRaises(ValueError,ledger.job_info,source,b,CANDIDATE)
+        for review in (dict(b,jobs=b["jobs"][:1]),dict(b,id=1),dict(b,conclusion="failure")):
+            self.assertRaises(ValueError,ledger.job_info,a,review,CANDIDATE)
+        changed=deepcopy(b)
+        row=changed["jobs"][0]["notices"][-1]
+        row["message"]=json.dumps(dict(json.loads(row["message"]),records=0))
+        self.assertRaises(ValueError,ledger.job_info,a,changed,CANDIDATE)
+
+    def test_refuse_wrong_protocol_or_machine(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for change in (dict(registration="f"*64),dict(holdout="a"*64),dict(python="3.14.2"),
+                           dict(rust="rustc 1.97.1"),dict(cpu_ids=[0,1,1,3]),dict(cpu_ids=[1,2,3])):
+                self.assertRaises(ValueError,fetch,root,**change)
+                self.assertEqual(list(root.iterdir()),[])

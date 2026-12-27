@@ -87,7 +87,7 @@
   const words = {win:"Win",loss:"Loss",inconclusive:"Inconclusive",equivalent:"Equivalent",excluded:"Excluded",descriptive:"Descriptive",ok:"Passed",timeout:"Timeout",failed:"Failed",invalid:"Invalid",unsupported:"Unsupported","different definition":"Other rule"};
   const text = s => words[s] || s;
   const cleanCPU = a => a.machine.split(" • ").find(x => /intel|amd|xeon|epyc/i.test(x))?.replace(/^Host /,"").replace(/\(R\)|\s+\d+-Core Processor/gi,"").replace("PLATINUM","Platinum").replace("INTEL","Intel").replace("XEON","Xeon") || a.machine;
-  const source = a => a.location==="Local" ? directory+a.source : a.source;
+  const source = a => a.source.startsWith("data/") || a.location==="Local" ? directory+a.source : a.source;
   const getCell = row => cellsById.get(cellKey(row,row.target || row.engine));
   const otherCell = row => cellsById.get(cellKey(row,row.rival || row.alternative));
   const label = c => c.boundary==="reuse" ? c.label : data.short[c.case] || c.label;

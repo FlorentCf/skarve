@@ -112,7 +112,7 @@ def compare(data):
         if report["study"]=="live":
             trials = list(live_calls(report))
             calls.extend(trials)
-        elif report["study"]=="cold" or (report["location"]=="Local" and
+        elif report["study"]=="cold" or ((report["location"]=="Local" or "worker_receipt" in report) and
              any(c.get("boundary") in ("http","http-tuned") for c in report["cells"])):
             trials = rows(ROOT/report["source"]/"trials.jsonl")
         else:
