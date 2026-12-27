@@ -40,6 +40,10 @@ def verify(tables,source,candidate):
     if meta["study"]=="probes":
         require.add("probes.json")
         must(digest(tables["probes.json"].encode())==meta["probes"], "Changed probe outputs")
+    if meta["study"]=="commands":
+        for name in ("io_native-cli.json","io_features-cli.json"):
+            require.add(name)
+            must(digest(tables[name].encode())==meta["io"][name],"Changed I/O counters")
     names = {"/".join(raw_path(step,candidate[:7])):tag for tag in meta["series"]
              for step in SERIES[tag]["steps"]}
     missing = {names[name] for name in set(names)-meta["files"].keys()}
@@ -76,6 +80,11 @@ def read_artifact(folder,source,candidate):
         probes=folder/"probes.json"
         must(not probes.is_symlink() and probes.stat().st_size<=LIMIT,"Invalid probe table")
         payload["probes.json"]=probes.read_text(encoding="utf-8")
+    if info["study"]=="commands":
+        for name in ("io_native-cli.json","io_features-cli.json"):
+            path=folder/name
+            must(not path.is_symlink() and path.stat().st_size<=LIMIT,"Invalid I/O record")
+            payload[name]=path.read_text(encoding="utf-8")
     for name in info["files"]:
         must(re.fullmatch("(build|measured)/[a-z0-9-]+",name) is not None,"Unexpected subfolder")
         for suffix in ("host.json","builds.jsonl.gz" if name.startswith("build/") else "trials.jsonl.gz"):
@@ -158,7 +167,7 @@ def recover(source,review,candidate):
 def save(tables,target):
     target.mkdir(parents=True,exist_ok=False)
     for name, body in sorted(tables.items()):
-        must(name in {"receipt.json","probes.json"} or
+        must(name in {"receipt.json","probes.json","io_native-cli.json","io_features-cli.json"} or
              re.fullmatch(r"(build|measured)/[a-z0-9-]+/(host\.json|builds\.jsonl|trials\.jsonl)",name),
              "Unexpected output path")
         path = target/name

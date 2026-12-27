@@ -32,6 +32,14 @@ def record(work,out,series):
     for key,path in {"libraster_engine.so":"engine/target/release/libraster_engine.so",
                      "skarve":"engine/target/release/skarve","gdal":"gdal/bin/gdal",
                      "geos_grid.so":"geos_grid.so","exactextract":"cpp/build/exactextract",
+                     "cli_meter":"meter","cli_io":"cli_io","page_meter":"page-meter",
+                     "geos_percentiles.so":"geos_percentiles.so",
+                     "coverage_trials.so":"rust-extensions/coverage_trials.so",
+                     "sabre-server":"sabre-target/release/sabre-server",
+                     "r-extra/controlledburn/libs/controlledburn.so":"r-extra/controlledburn/libs/controlledburn.so",
+                     "r-grid/gridburn/libs/gridburn.so":"r-grid/gridburn/libs/gridburn.so",
+                     "r-grid/libgeos/libs/libgeos.so":"r-grid/libgeos/libs/libgeos.so",
+                     "r-exact-dev/exactextractr/libs/exactextractr.so":"r-exact-dev/exactextractr/libs/exactextractr.so",
                      "r-current/terra/libs/terra.so":"r-current/terra/libs/terra.so"}.items():
         if (work/path).is_file():
             meta["binaries"][key]=sha(work/path)
@@ -43,6 +51,15 @@ def record(work,out,series):
         out.mkdir(parents=True,exist_ok=True)
         meta["probes"]=sha256(content).hexdigest()
         (out/"probes.json").write_bytes(content)
+    if meta["study"]=="commands":
+        meta["io"]={}
+        out.mkdir(parents=True,exist_ok=True)
+        for key in ("native-cli","features-cli"):
+            path = work/f"io_{key}.json"
+            content=path.read_bytes()
+            check_public(content.decode())
+            meta["io"][path.name]=sha256(content).hexdigest()
+            (out/path.name).write_bytes(content)
     for tag in series:
         for step in SERIES[tag]["steps"]:
             area,name=raw_path(step,candidate[:7])

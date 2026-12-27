@@ -14,6 +14,23 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    commands)
+        components+=(cli terrio-cli)
+        reference=(three thirty retail hex drive admin boxes)
+        series=(compile native-cli features-cli page-cache)
+        ;;
+    defaults)
+        components+=(r cogzilla cli r-current fiona)
+        series=(compile defaults default-geo default-satellite prepared cold scale-cpu imports-warm imports-cold pip-readers more-r more-r-five)
+        ;;
+    methods)
+        components+=(r cogzilla cli r-current sabre sampling)
+        series=(compile resident interactive service environment stress rss sampling rectangles)
+        ;;
+    tiles)
+        components+=(cogzilla)
+        series=(compile tiles owned nested)
+        ;;
     probes)
         components=(py engine zarr-http)
         reference=(three thirty landsat fragments stack)
@@ -77,6 +94,14 @@ case "$1" in
             phase="measure $tag"
             "$py" -B "$root/reproduce.py" "$tag" --work "$work" --sha "$CANDIDATE"
         done
+        if [[ $STUDY == commands ]]; then
+            phase="verify command I/O"
+            for tag in native-cli features-cli; do
+                "$py" "$root/cli_io.py" "$tag" --base "$work" --bench "$work/gdal" \
+                    --binary "$work/engine/target/release/skarve" --meter "$work/cli_io" \
+                    --out "$work/io_$tag.json"
+            done
+        fi
         phase="verify records"
         "$py" -B "$root/public_record.py" "$work" "$PWD/scratch/locked" "${series[@]}"
         ;;
