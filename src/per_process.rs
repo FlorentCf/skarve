@@ -31,6 +31,39 @@ pub(crate) fn generation() -> u32 {
     generation
 }
 
+/// Keep this shared library mapped until process exit on Windows once process-wide worker threads
+/// or FFI handles are active, so FFI loaders such as Koffi (`FreeLibrary` in N-API env cleanup)
+/// never unmap `.text` out from under parked `PerProcess` worker threads (`STATUS_ACCESS_VIOLATION`).
+#[cfg(windows)]
+pub(crate) fn pin_library() {
+    use std::sync::Once;
+    static PIN: Once = Once::new();
+    PIN.call_once(|| {
+        const GET_MODULE_HANDLE_EX_FLAG_PIN: u32 = 0x0000_0001;
+        const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+        unsafe extern "system" {
+            fn GetModuleHandleExW(
+                dw_flags: u32,
+                lp_module_name: *const u16,
+                ph_module: *mut *mut core::ffi::c_void,
+            ) -> i32;
+        }
+        let mut module: *mut core::ffi::c_void = null_mut();
+        let addr = std::ptr::from_ref(&PIN).cast::<u16>();
+        let _ = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                addr,
+                &mut module,
+            )
+        };
+    });
+}
+
+#[cfg(not(windows))]
+#[inline]
+pub(crate) fn pin_library() {}
+
 /// A value that every process makes when it first needs it, and then keeps.
 pub(crate) struct PerProcess<T: 'static> {
     /// With the number of the process that made it. It is never freed.
@@ -52,6 +85,7 @@ impl<T: Default + Send + Sync> PerProcess<T> {
         {
             return value;
         }
+        pin_library();
         let new = Box::into_raw(Box::new((process, T::default())));
         let (yes, no) = (Ordering::AcqRel, Ordering::Acquire);
         let made = match self.made.compare_exchange(known, new, yes, no) {

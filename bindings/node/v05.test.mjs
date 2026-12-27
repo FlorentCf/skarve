@@ -112,3 +112,33 @@ test('v0.5.0 infuseBuffer, rotated affine pullback, distributed partials, and 50
     await sk.close();
   }
 });
+
+test('Node process exits cleanly after multi-threaded worker pool execution', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const indexUrl = new URL('./index.mjs', import.meta.url).href;
+  const script = `
+    import { Skarve } from ${JSON.stringify(indexUrl)};
+    const sk = new Skarve();
+    const src = await sk.infuseBuffer({
+      width: 64, height: 64, transform: [0, 1, 0, 64, 0, -1], crs: 'EPSG:3857',
+      bands: [{ values: new Float32Array(64 * 64).fill(2.0) }],
+    });
+    const box = (x, y) => ({ type: 'Polygon', coordinates: [[[x, y], [x+2, y], [x+2, y+2], [x, y+2], [x, y]]] });
+    const zones = Array.from({ length: 512 }, (_, i) => ({ id: 'z' + i, version: '1', geometry: box(i % 60, (i >> 6) * 4) }));
+    const res = await sk.cleaveColumns({ zones, slices: [{ id: 's0', source: src.id }], crs: 'EPSG:3857', bands: [0], metrics: ['sum'] });
+    if (res.rows !== 512) process.exit(2);
+    await src.close();
+    await sk.close();
+  `;
+  const cwd = fileURLToPath(new URL('.', import.meta.url));
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd,
+      env: { ...process.env, SKARVE_THREADS: '4' },
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, `attempt ${attempt} exited with status=${run.status} signal=${run.signal} stderr=${run.stderr}`);
+  }
+});
+

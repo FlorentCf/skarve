@@ -108,6 +108,7 @@ pub struct Handle {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn re_new() -> *mut Handle {
+    per_process::pin_library();
     Box::into_raw(Box::new(Handle {
         session: Mutex::new(session::Session::default()),
         cancel: AtomicBool::new(false),
