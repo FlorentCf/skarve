@@ -7,12 +7,14 @@
   projections, except heights, geocentric systems and
   [a few more](coordinate-systems.md). Without the grids of PROJ, a change of
   datum is right to a few meters.
-- **Grid & geometry contract**: Supported grids are axis-aligned, north-up, and
-  queried without resampling. Polygons accept GeoJSON, Shapely/GeoPandas objects
-  (Python), or WKB/EWKB and default to strict native-grid CRS matching; pass
-  explicit `reproject=true` (with an explicit input CRS) to have them moved
-  into the CRS of the raster. Zones whose area is not clear are refused, not
-  repaired. See [Polygons](polygons.md).
+- **Grid & geometry contract**: Grids are queried without resampling. North-up,
+  axis-aligned grids are supported everywhere (including SKV snapshots); rotated,
+  sheared, and south-up affine grids are supported on native sources when
+  `allow_rotated=true` (and by default in `zonal_stats`). Polygons accept GeoJSON,
+  Shapely/GeoPandas objects (Python), or WKB/EWKB and default to strict native-grid
+  CRS matching; pass explicit `reproject=true` (with an explicit input CRS) to have
+  them moved into the CRS of the raster. Zones whose area is not clear are refused,
+  not repaired. See [Polygons](polygons.md).
 - **Reader envelope**: [TIFF files](sources-and-caching.md#tiff-files) on disk or
   over HTTP, Zarr stores, SKV v0 snapshots, and the selected CF scientific-grid
   envelope are explicit reader contracts, not every format GDAL can open. See the

@@ -130,7 +130,7 @@ async function readZones(engine, zones, include, signal) {
     }
     columns[name] = features.map(feature => feature.properties?.[name] ?? null);
   }
-  const outlines = features.map(feature => feature.geometry);
+  const outlines = features.map(feature => feature.geometry ?? null);
   return { outlines, outlineAt: i => outlines[i], columns, ...await findCrs(engine, features, ofAll, signal) };
 }
 
@@ -222,8 +222,9 @@ function arrowTypes() {
 
 /** Bytes of a zone as WKB, or NaN if it is something else than polygons in the form of GeoJSON or WKB. */
 function sizeOf(zone) {
-  if (zone === null) return 0;
+  if (zone == null) return 0;
   if (zone instanceof Uint8Array) return zone.byteLength;
+  if (!isObject(zone)) return NaN;
   const isMulti = zone.type === 'MultiPolygon';
   if (!isMulti && zone.type !== 'Polygon' || !Array.isArray(zone.coordinates)) return NaN;
   let size = isMulti ? 9 : 0;

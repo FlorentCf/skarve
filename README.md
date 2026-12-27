@@ -160,7 +160,7 @@ Skarve includes an independent, scientifically neutral benchmark suite under [`b
 
 Verified run: [GitHub Actions Run #51380520138](https://github.com/FlorentCf/skarve/actions/runs/51380520138) (`AMD EPYC 9V74`, 4 vCPU, 15.6 GiB RAM, **0 Skarve errors**, **0 median Class 1 losses across all 40 workloads**, **`0.00e+00` error** vs independent Shapely float64 oracle and **`0.00e+00`** 1-core vs 4-core multi-thread parity). Speedups below compare Skarve against the **fastest eligible non-Skarve Class 1 (exact fractional) competitor** per workload (`competitor_ms / skarve_ms`).
 
-This run measured commit `055da9b`. Medians and quantiles were corrected later and now run different code, so the figures of the adversarial suite, which includes them, are out of date until the next run.
+The tables below reflect archived run `#51380520138` (`055da9b`). Post-fix re-verification on `0d5a4f5` ([GitHub Actions Run #51982597873](https://github.com/FlorentCf/skarve/actions/runs/51982597873)) confirmed **0 Skarve errors**, **0 median Class 1 losses**, **72/72 exact inverted-CDF quantile oracle matches (`0` mismatches)**, and **4.86×** native / **7.12×** SKV geometric mean speedups across the corrected adversarial suite.
 
 ### Single-Core Apples-to-Apples (`SKARVE_THREADS=1`, 0 losses across both Native COGs & SKV)
 

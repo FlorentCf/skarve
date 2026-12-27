@@ -290,6 +290,57 @@ def test_carve_fits_downloads_to_the_cache_and_skips_decoded_tiles(tmp_path, lay
                 src.carve(zone, **query)
 
 
+def test_carve_groups_indexed_zarr_shard_requests(folder, tmp_path):
+    full = box(500_000, 5_989_760, 510_240, 6_000_000).__geo_interface__
+    expected_sum = zonal_stats([box(500_000, 5_989_760, 510_240, 6_000_000)], str(folder / "dem.tif"), "sum")["sum"][0]
+    with Server(folder) as server, Skarve() as engine:
+        # Four shards containing 64 inner chunks: shard indexes + coalesced shard ranges + version HEADs fit in <=14 requests.
+        with engine.infuse(spec(server, "shards.zarr", max_requests=14, max_concurrency=4)) as src:
+            mark = len(server.requests)
+            first = src.carve(full, metrics=["sum"])
+            assert first["bands"][0]["fractional_sum"] == expected_sum
+            gets = [path for method, path, _ in server.requests[mark:] if method == "GET"]
+            assert len(gets) <= 8, gets
+            mark = len(server.requests)
+            second = src.carve(full, metrics=["sum"])
+            assert second["bands"] == first["bands"]
+            assert [method for method, _, _ in server.requests[mark:]] == ["HEAD", "HEAD"]
+
+    # Weighted 3D sharded Zarr with bounded cache_bytes, max_range_bytes, coalesce_gap_bytes, and shard/root mutation checks.
+    n = 256
+    values = np.arange(n * n, dtype="f4").reshape(n, n)
+    data = np.stack([values, np.full_like(values, 2.0)], axis=0)
+    weighted_store = tmp_path / "weighted_shards.zarr"
+    arr = zarr.create_array(weighted_store, shape=data.shape, chunks=(1, 32, 32), shards=(1, 128, 128), dtype="f4")
+    arr[:] = data
+    arr.attrs.update(transform=[10, 0, 500_000, 0, -10, 6_000_000], crs=CRS)
+    zone = box(500_000, 6_000_000 - 10 * n, 500_000 + 10 * n, 6_000_000).__geo_interface__
+    query = dict(bands=[0], weight_band=1, metrics=["sum", "weighted_sum"])
+    with Server(tmp_path) as server, Skarve() as engine:
+        source = spec(
+            server,
+            "weighted_shards.zarr",
+            cache_bytes=1 << 16,
+            max_range_bytes=1 << 15,
+            coalesce_gap_bytes=1024,
+            max_requests=40,
+            max_concurrency=4,
+        )
+        with engine.infuse(source) as src:
+            first = src.carve(zone, **query)
+            assert first["bands"][0]["weighted_sum"] == 2 * values.sum(dtype="f8")
+            mark = len(server.requests)
+            second = src.carve(zone, **query)
+            assert second["bands"] == first["bands"]
+            assert [method for method, _, _ in server.requests[mark:]] == ["HEAD", "HEAD"]
+            zarr_json = weighted_store / "zarr.json"
+            stamp = zarr_json.stat().st_mtime + 2
+            os.utime(zarr_json, (stamp, stamp))
+            with pytest.raises(EngineError, match="the remote source changed"):
+                src.carve(zone, **query)
+
+
+
 @pytest.mark.parametrize("name", RASTERS)
 def test_a_part_that_is_refused_ends_a_query(name, folder):
     with Server(folder, lambda request: "forbidden" if asks_for_pixels(request) else None) as server:

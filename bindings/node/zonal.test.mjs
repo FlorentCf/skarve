@@ -740,3 +740,22 @@ withFixture('zones and rasters can be in buckets', async (fx, t) => {
     assert.match(headers.authorization, /Credential=SOMEBODY\/\d{8}\/some-region-1\/s3\/aws4_request, SignedHeaders=host;/);
   }
 });
+
+withFixture('features with undefined or null geometry count as empty zones', async (fx) => {
+  const zones = [
+    fx.zonesFc.features[0],
+    { type: 'Feature', properties: { name: 'undef' }, geometry: undefined },
+    { type: 'Feature', properties: { name: 'nil' }, geometry: null },
+    null,
+    undefined,
+  ];
+  const rows = await zonalStats(zones, fx.valTif, ['count'], { crs: CRS, include: ['name'] });
+  assert.deepEqual(rows, [
+    { name: 'box_a', count: 15 },
+    { name: 'undef', count: 0 },
+    { name: 'nil', count: 0 },
+    { name: null, count: 0 },
+    { name: null, count: 0 },
+  ]);
+});
+

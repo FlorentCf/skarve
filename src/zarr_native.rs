@@ -3651,6 +3651,285 @@ impl ZarrSource {
         Ok((held, requests.into_inner()))
     }
 
+    /// Download the remote chunks for as many of `0..job_count` as fit in the download cache
+    /// and `max_bytes`, batching shard-index reads and coalescing shard byte ranges.
+    fn prepare_remote_chunk_jobs(
+        &self,
+        job_count: usize,
+        decoded_cache_limit: usize,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        mut job_chunks: impl FnMut(usize, &mut Vec<ChunkKey>),
+    ) -> Result<(usize, Held, usize)> {
+        let Some(store) = self.store_for_downloads() else {
+            return Ok((job_count, Held::new(), 0));
+        };
+        if job_count == 0 || (store.cache_capacity == 0 && !self.shared_chunks.is_queried()) {
+            return Ok((job_count, Held::new(), 0));
+        }
+        let wave_cap = if store.cache_capacity > 0 {
+            store.cache_capacity.min(max_bytes)
+        } else {
+            max_bytes
+        }
+        .max(1);
+        let effective_decoded = decoded_cache_limit.min(self.chunk_cache_cap);
+        let decoded_bytes = self.decoded_chunk_bytes();
+        let decoded_charge = decoded_bytes.saturating_add(ChunkLruCache::OVERHEAD);
+        let mut held = Held::new();
+        let mut io_calls = 0usize;
+
+        let mut keys_buf = Vec::new();
+        let mut scanned_jobs = 0usize;
+        let mut shard_indexes: HashMap<ChunkKey, Arc<Option<ShardIndex>>> = HashMap::new();
+        let mut missing_shards: BTreeSet<ChunkKey> = BTreeSet::new();
+        if let Some(sharding) = &self.sharding {
+            let max_new_shards = store.max_concurrency.clamp(4, 32);
+            let mut known_bytes = 0usize;
+            let mut seen_keys: BTreeSet<ChunkKey> = BTreeSet::new();
+            while scanned_jobs < job_count {
+                check_cancel(cancel)?;
+                keys_buf.clear();
+                job_chunks(scanned_jobs, &mut keys_buf);
+                let mut job_needs_more_new_shards = false;
+                for &key in &keys_buf {
+                    if self.shared_chunks.has(key.into()) {
+                        continue;
+                    }
+                    if effective_decoded > 0 && self.chunk_cache.lock().unwrap().has(key) {
+                        continue;
+                    }
+                    if store.chunks.find(&key).is_some() {
+                        continue;
+                    }
+                    let (shard, place) = self.shard_of(sharding, key);
+                    if !shard_indexes.contains_key(&shard) && !missing_shards.contains(&shard) {
+                        if let Some(idx) = self.shard_index_cache.lock().unwrap().get(shard) {
+                            shard_indexes.insert(shard, idx);
+                        } else if scanned_jobs > 0 && missing_shards.len() >= max_new_shards {
+                            job_needs_more_new_shards = true;
+                            break;
+                        } else {
+                            missing_shards.insert(shard);
+                        }
+                    }
+                    if seen_keys.insert(key)
+                        && let Some(idx) = shard_indexes.get(&shard)
+                        && let Some(index) = idx.as_ref().as_ref()
+                        && let Some((_, len)) = index.place(place)?
+                    {
+                        known_bytes =
+                            known_bytes.saturating_add((len as usize).saturating_add(128));
+                    }
+                }
+                if job_needs_more_new_shards {
+                    break;
+                }
+                scanned_jobs += 1;
+                if missing_shards.is_empty() && known_bytes >= wave_cap {
+                    break;
+                }
+            }
+            if !missing_shards.is_empty() {
+                let (fetched, sent) =
+                    self.remote_shard_indexes(store, sharding, missing_shards, cancel)?;
+                io_calls += sent;
+                shard_indexes.extend(fetched);
+            }
+        } else {
+            scanned_jobs = job_count;
+        }
+
+        let mut admitted = 0usize;
+        let mut wave_bytes = 0usize;
+        let mut kept_decoded: BTreeSet<ChunkKey> = BTreeSet::new();
+        let mut kept_decoded_bytes = 0usize;
+        let mut new_decoded_bytes = 0usize;
+        let mut wave_keys: BTreeSet<ChunkKey> = BTreeSet::new();
+        let mut pin_keys: BTreeSet<ChunkKey> = BTreeSet::new();
+        let unsharded_est = decoded_bytes.max(256);
+
+        while admitted < scanned_jobs {
+            check_cancel(cancel)?;
+            keys_buf.clear();
+            job_chunks(admitted, &mut keys_buf);
+
+            let mut add_wave_bytes = 0usize;
+            let mut add_kept_decoded = 0usize;
+            let mut add_new_decoded = 0usize;
+            let mut job_hits: Vec<ChunkKey> = Vec::new();
+            let mut job_pins: Vec<ChunkKey> = Vec::new();
+            let mut job_downloads: Vec<ChunkKey> = Vec::new();
+
+            for &key in &keys_buf {
+                if wave_keys.contains(&key)
+                    || pin_keys.contains(&key)
+                    || kept_decoded.contains(&key)
+                    || job_downloads.contains(&key)
+                    || job_pins.contains(&key)
+                    || job_hits.contains(&key)
+                    || self.shared_chunks.has(key.into())
+                {
+                    continue;
+                }
+                if effective_decoded > 0
+                    && let Some(hit) = self.chunk_cache.lock().unwrap().get(key)
+                {
+                    held.push(hit);
+                    add_kept_decoded = add_kept_decoded.saturating_add(decoded_charge);
+                    job_hits.push(key);
+                    continue;
+                }
+                add_new_decoded = add_new_decoded.saturating_add(decoded_charge);
+                if store.chunks.find(&key).is_some() {
+                    job_pins.push(key);
+                    continue;
+                }
+                let enc_bytes = if let Some(sharding) = &self.sharding {
+                    let (shard, place) = self.shard_of(sharding, key);
+                    let idx = shard_indexes.get(&shard).context("an index got lost")?;
+                    match idx.as_ref().as_ref() {
+                        Some(index) => match index.place(place)? {
+                            Some((_, len)) => (len as usize).saturating_add(128),
+                            None => 0,
+                        },
+                        None => 0,
+                    }
+                } else {
+                    unsharded_est
+                };
+                add_wave_bytes = add_wave_bytes.saturating_add(enc_bytes);
+                job_downloads.push(key);
+            }
+
+            let next_wave_bytes = wave_bytes.saturating_add(add_wave_bytes);
+            let next_kept_decoded = kept_decoded_bytes.saturating_add(add_kept_decoded);
+            let next_new_decoded = new_decoded_bytes.saturating_add(add_new_decoded);
+            if admitted > 0
+                && (next_wave_bytes > wave_cap
+                    || (next_kept_decoded > 0
+                        && next_kept_decoded.saturating_add(next_new_decoded) > effective_decoded))
+            {
+                break;
+            }
+            wave_bytes = next_wave_bytes;
+            kept_decoded_bytes = next_kept_decoded;
+            new_decoded_bytes = next_new_decoded;
+            kept_decoded.extend(job_hits);
+            pin_keys.extend(job_pins);
+            wave_keys.extend(job_downloads);
+            admitted += 1;
+        }
+
+        pin_keys.extend(wave_keys);
+        if !pin_keys.is_empty() {
+            let (dl_held, sent) =
+                self.download_chunks(store, pin_keys.into_iter().collect(), cancel)?;
+            held.extend(dl_held);
+            io_calls += sent;
+        }
+        Ok((admitted.max(1), held, io_calls))
+    }
+
+    fn shard_group_key(
+        &self,
+        bchunk: usize,
+        tile_y: usize,
+        tile_x: usize,
+    ) -> (usize, usize, usize) {
+        let Some(sharding) = &self.sharding else {
+            return (bchunk, tile_y, tile_x);
+        };
+        let (sb, sr, sc) = match sharding.chunks_per_shard[..] {
+            [bands, rows, columns] => (bands, rows, columns),
+            [rows, columns] => (1, rows, columns),
+            _ => (1, 1, 1),
+        };
+        (bchunk / sb.max(1), tile_y / sr.max(1), tile_x / sc.max(1))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_remote_ordered_waves<T: Send>(
+        &self,
+        waves: &crate::streaming::TileWaves,
+        jobs_per_tile: usize,
+        workers: usize,
+        cache_limit: usize,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+        sort_remote: bool,
+        sort_key: impl Fn(usize) -> (usize, usize, usize),
+        job_chunks: impl Fn(usize, &mut Vec<ChunkKey>),
+        reduce: impl Fn(usize) -> Result<T> + Sync,
+        mut merge: impl FnMut(T) -> Result<()>,
+    ) -> Result<usize> {
+        let mut prep_io = 0usize;
+        for jobs in waves.ranges(jobs_per_tile) {
+            check_cancel(cancel)?;
+            if !sort_remote {
+                let mut pos = jobs.start;
+                while pos < jobs.end {
+                    let (admitted, _held, sent) = self.prepare_remote_chunk_jobs(
+                        jobs.end - pos,
+                        cache_limit,
+                        max_bytes,
+                        cancel,
+                        |i, out| job_chunks(pos + i, out),
+                    )?;
+                    prep_io += sent;
+                    let sub = pos..pos + admitted;
+                    pos = sub.end;
+                    if workers <= 1 {
+                        for job in sub {
+                            check_cancel(cancel)?;
+                            merge(reduce(job)?)?;
+                        }
+                    } else {
+                        for res in parallel::map_indexed(workers, sub.len(), cancel, |i| {
+                            reduce(sub.start + i)
+                        })? {
+                            merge(res)?;
+                        }
+                    }
+                }
+                continue;
+            }
+            let mut order: Vec<usize> = jobs.clone().collect();
+            order.sort_by_key(|&job| sort_key(job));
+            let mut slots: Vec<Option<T>> = (0..jobs.len()).map(|_| None).collect();
+            let mut pos = 0usize;
+            while pos < order.len() {
+                let (admitted, _held, sent) = self.prepare_remote_chunk_jobs(
+                    order.len() - pos,
+                    cache_limit,
+                    max_bytes,
+                    cancel,
+                    |i, out| job_chunks(order[pos + i], out),
+                )?;
+                prep_io += sent;
+                let sub = &order[pos..pos + admitted];
+                pos += admitted;
+                if workers <= 1 {
+                    for &job in sub {
+                        check_cancel(cancel)?;
+                        slots[job - jobs.start] = Some(reduce(job)?);
+                    }
+                } else {
+                    for (job, res) in parallel::map_indexed(workers, sub.len(), cancel, |i| {
+                        let job = sub[i];
+                        Ok((job, reduce(job)?))
+                    })? {
+                        slots[job - jobs.start] = Some(res);
+                    }
+                }
+            }
+            for item in slots {
+                merge(item.expect("every wave job completed"))?;
+            }
+        }
+        Ok(prep_io)
+    }
+
     /// What to ask the server for to get some chunks.
     fn orders(
         &self,
@@ -4667,6 +4946,7 @@ impl WindowSource for ZarrSource {
         let mut io_calls = 0usize;
         let mut reused = 0usize;
 
+        let mut items = Vec::with_capacity(indices.len() * (ty1 - ty0 + 1) * (tx1 - tx0 + 1));
         for (out_i, &bi) in indices.iter().enumerate() {
             let phys_band = self.mapping[bi];
             let band_chunk_idx = if self.is_3d {
@@ -4679,34 +4959,54 @@ impl WindowSource for ZarrSource {
             } else {
                 0
             };
-            let plane_off = band_in_chunk * plane_bytes;
-            let dst = &mut out_bands[out_i].samples_le;
-
             for ty in ty0..=ty1 {
                 for tx in tx0..=tx1 {
-                    check_cancel(cancel)?;
-                    let (chunk, hit, calls) =
-                        self.read_or_cache_leaf_chunk(band_chunk_idx, ty, tx, cache_limit, cancel)?;
-                    io_calls += calls;
-                    if hit {
-                        reused += 1;
-                    }
-                    let plane = &chunk[plane_off..plane_off + plane_bytes];
-                    let tile_x0 = tx * self.tile_w;
-                    let tile_y0 = ty * self.tile_h;
-                    let rx0 = x.max(tile_x0);
-                    let ry0 = y.max(tile_y0);
-                    let rx1 = (x + width).min(tile_x0 + self.tile_w);
-                    let ry1 = (y + height).min(tile_y0 + self.tile_h);
-                    let cols = rx1 - rx0;
-                    for row in ry0..ry1 {
-                        let src_off = ((row - tile_y0) * self.tile_w + (rx0 - tile_x0)) * bw;
-                        let dst_off = ((row - y) * width + (rx0 - x)) * bw;
-                        dst[dst_off..dst_off + cols * bw]
-                            .copy_from_slice(&plane[src_off..src_off + cols * bw]);
-                    }
+                    items.push((out_i, band_chunk_idx, band_in_chunk * plane_bytes, ty, tx));
                 }
             }
+        }
+        if self.sharding.is_some() {
+            items.sort_by_key(|&(_, bc, _, ty, tx)| self.shard_group_key(bc, ty, tx));
+        }
+
+        let mut pos = 0usize;
+        while pos < items.len() {
+            let (admitted, _held, prep_io) = self.prepare_remote_chunk_jobs(
+                items.len() - pos,
+                cache_limit,
+                max_bytes,
+                cancel,
+                |i, out| {
+                    let (_, bchunk, _, ty, tx) = items[pos + i];
+                    out.push((bchunk, ty, tx));
+                },
+            )?;
+            io_calls += prep_io;
+            for &(out_i, band_chunk_idx, plane_off, ty, tx) in &items[pos..pos + admitted] {
+                check_cancel(cancel)?;
+                let (chunk, hit, calls) =
+                    self.read_or_cache_leaf_chunk(band_chunk_idx, ty, tx, cache_limit, cancel)?;
+                io_calls += calls;
+                if hit {
+                    reused += 1;
+                }
+                let dst = &mut out_bands[out_i].samples_le;
+                let plane = &chunk[plane_off..plane_off + plane_bytes];
+                let tile_x0 = tx * self.tile_w;
+                let tile_y0 = ty * self.tile_h;
+                let rx0 = x.max(tile_x0);
+                let ry0 = y.max(tile_y0);
+                let rx1 = (x + width).min(tile_x0 + self.tile_w);
+                let ry1 = (y + height).min(tile_y0 + self.tile_h);
+                let cols = rx1 - rx0;
+                for row in ry0..ry1 {
+                    let src_off = ((row - tile_y0) * self.tile_w + (rx0 - tile_x0)) * bw;
+                    let dst_off = ((row - y) * width + (rx0 - x)) * bw;
+                    dst[dst_off..dst_off + cols * bw]
+                        .copy_from_slice(&plane[src_off..src_off + cols * bw]);
+                }
+            }
+            pos += admitted;
         }
 
         if let Some(nd) = self.nodata {
@@ -4889,7 +5189,12 @@ impl WindowSource for ZarrSource {
         let worker_scratch = per_chunk_bytes.saturating_mul(2).max(1);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let mut effective_workers = threads.min(max_workers).max(1);
-        if let ZarrBackend::Remote(r) = &self.backend {
+        let remote_prepared = self
+            .store_for_downloads()
+            .is_some_and(|store| store.cache_capacity > 0 || self.shared_chunks.is_queried());
+        if let ZarrBackend::Remote(r) = &self.backend
+            && !remote_prepared
+        {
             effective_workers = effective_workers.min(r.max_concurrency).max(1);
         }
 
@@ -4935,11 +5240,28 @@ impl WindowSource for ZarrSource {
             let mut read_decode_ms = 0.0f64;
             let mut aggregation_ms = 0.0f64;
             let mut max_res = 0usize;
+            let sort_remote = remote_prepared && self.sharding.is_some();
 
-            waves.run(
+            io_calls += self.run_remote_ordered_waves(
+                &waves,
                 bands.len(),
                 effective_workers,
+                cache_limit,
+                max_bytes,
                 cancel,
+                sort_remote,
+                |job| {
+                    let task = &tasks[job / bands.len()];
+                    let phys_band = self.mapping[bands[job % bands.len()]];
+                    let bchunk = if self.is_3d { phys_band } else { 0 };
+                    self.shard_group_key(bchunk, task.tile_y, task.tile_x)
+                },
+                |job, out| {
+                    let task = &tasks[job / bands.len()];
+                    let phys_band = self.mapping[bands[job % bands.len()]];
+                    let bchunk = if self.is_3d { phys_band } else { 0 };
+                    out.push((bchunk, task.tile_y, task.tile_x));
+                },
                 reduce,
                 |(band_pos, acc, rms, ams, hit, calls, dlen)| {
                     accumulators[band_pos].merge_acc(acc)?;
@@ -5077,11 +5399,39 @@ impl WindowSource for ZarrSource {
         let mut read_decode_ms = 0.0f64;
         let mut aggregation_ms = 0.0f64;
         let mut max_res = 0usize;
+        let sort_remote = remote_prepared && self.sharding.is_some();
 
-        waves.run(
+        io_calls += self.run_remote_ordered_waves(
+            &waves,
             1,
             effective_workers,
+            cache_limit,
+            max_bytes,
             cancel,
+            sort_remote,
+            |task_idx| {
+                let task = &tasks[task_idx];
+                self.shard_group_key(0, task.tile_y, task.tile_x)
+            },
+            |task_idx, out| {
+                let task = &tasks[task_idx];
+                if let Some(wb) = weight_band {
+                    let bchunk = if self.is_3d {
+                        self.mapping[wb] / self.chunk_b
+                    } else {
+                        0
+                    };
+                    out.push((bchunk, task.tile_y, task.tile_x));
+                }
+                for &bi in bands {
+                    let bchunk = if self.is_3d {
+                        self.mapping[bi] / self.chunk_b
+                    } else {
+                        0
+                    };
+                    out.push((bchunk, task.tile_y, task.tile_x));
+                }
+            },
             reduce,
             |(band_accs, rms, ams, h, m, calls, db, mr)| {
                 for (dst, src) in accumulators.iter_mut().zip(band_accs) {
@@ -5149,7 +5499,12 @@ impl WindowSource for ZarrSource {
         let worker_scratch = per_chunk_bytes.saturating_mul(2).max(1);
         let max_workers = (max_bytes / worker_scratch).clamp(1, parallel::MAX_THREADS);
         let mut effective_workers = threads.min(max_workers).max(1);
-        if let ZarrBackend::Remote(r) = &self.backend {
+        let remote_prepared = self
+            .store_for_downloads()
+            .is_some_and(|store| store.cache_capacity > 0 || self.shared_chunks.is_queried());
+        if let ZarrBackend::Remote(r) = &self.backend
+            && !remote_prepared
+        {
             effective_workers = effective_workers.min(r.max_concurrency).max(1);
         }
         let cache_limit = MAX_DECODED_CACHE_BYTES.min(max_bytes);
@@ -5158,9 +5513,111 @@ impl WindowSource for ZarrSource {
         let mut total_read_ms = 0.0f64;
         let mut total_red_ms = 0.0f64;
 
+        let prepare_batch = |start: usize| {
+            self.prepare_remote_chunk_jobs(
+                groups.len() - start,
+                cache_limit,
+                max_bytes,
+                cancel,
+                |i, out| {
+                    let ((pty, ptx), _) = groups[start + i];
+                    for &bi in bands {
+                        let bchunk = if self.is_3d {
+                            self.mapping[bi] / self.chunk_b
+                        } else {
+                            0
+                        };
+                        out.push((bchunk, pty, ptx));
+                    }
+                },
+            )
+        };
+
         if effective_workers <= 1 || groups.len() * bands.len() < 2 {
-            for &((pty, ptx), ref win_indices) in &groups {
+            let mut pos = 0usize;
+            while pos < groups.len() {
+                let (admitted, _held, prep_io) = prepare_batch(pos)?;
+                total_io_calls += prep_io;
+                for &((pty, ptx), ref win_indices) in &groups[pos..pos + admitted] {
+                    let mut last_chunk: Option<(usize, Arc<Vec<u8>>)> = None;
+                    for (bp, &bi) in bands.iter().enumerate() {
+                        check_cancel(cancel)?;
+                        let phys_band = self.mapping[bi];
+                        let bchunk = if self.is_3d {
+                            phys_band / self.chunk_b
+                        } else {
+                            0
+                        };
+                        let arc = if let Some((l_idx, ref l_arc)) = last_chunk
+                            && l_idx == bchunk
+                        {
+                            Arc::clone(l_arc)
+                        } else {
+                            let t0 = Instant::now();
+                            let (a, _hit, calls) = self.read_or_cache_leaf_chunk(
+                                bchunk,
+                                pty,
+                                ptx,
+                                cache_limit,
+                                cancel,
+                            )?;
+                            total_read_ms += t0.elapsed().as_secs_f64() * 1000.0;
+                            total_io_calls += calls;
+                            last_chunk = Some((bchunk, Arc::clone(&a)));
+                            a
+                        };
+                        let t1 = Instant::now();
+                        let view = self.make_view(&arc, phys_band);
+                        for &wi in win_indices {
+                            let w = &tiles[wi];
+                            for sel in &w.selections {
+                                reduce_typed_tile_into_offset(
+                                    &mut accumulators[sel.zone][band_offset + bp],
+                                    &view,
+                                    sel.spans,
+                                    sel.cells,
+                                    w.local_y,
+                                    w.local_x,
+                                    None,
+                                    cancel,
+                                )?;
+                            }
+                        }
+                        total_red_ms += t1.elapsed().as_secs_f64() * 1000.0;
+                    }
+                }
+                pos += admitted;
+            }
+            return Ok(Some(NativeBatchReduction {
+                raster_io_calls: total_io_calls,
+                read_decode_ms: total_read_ms,
+                reduction_ms: total_red_ms,
+                raw_band_cell_visits: visits_per_band * (bands.len() as u64),
+            }));
+        }
+
+        // Parallel multi-core batch execution with canonical group-order merge (`0.00e+00` parity).
+        let recipe = Recipe::new(options);
+        let mut pos = 0usize;
+        while pos < groups.len() {
+            let (admitted, _held, prep_io) = prepare_batch(pos)?;
+            total_io_calls += prep_io;
+            let partial = parallel::map_indexed(effective_workers, admitted, cancel, |wi| {
+                let &((pty, ptx), ref win_indices) = &groups[pos + wi];
+                let mut zone_accs: BTreeMap<usize, Vec<Acc>> = BTreeMap::new();
+                for &win_i in win_indices {
+                    for sel in &tiles[win_i].selections {
+                        zone_accs.entry(sel.zone).or_insert_with(|| {
+                            (0..bands.len()).map(|_| Acc::new(&recipe)).collect()
+                        });
+                    }
+                }
+
+                let mut rms = 0.0f64;
+                let mut ams = 0.0f64;
+                let mut calls_sum = 0usize;
                 let mut last_chunk: Option<(usize, Arc<Vec<u8>>)> = None;
+
                 for (bp, &bi) in bands.iter().enumerate() {
                     check_cancel(cancel)?;
                     let phys_band = self.mapping[bi];
@@ -5177,18 +5634,20 @@ impl WindowSource for ZarrSource {
                         let t0 = Instant::now();
                         let (a, _hit, calls) =
                             self.read_or_cache_leaf_chunk(bchunk, pty, ptx, cache_limit, cancel)?;
-                        total_read_ms += t0.elapsed().as_secs_f64() * 1000.0;
-                        total_io_calls += calls;
+                        rms += t0.elapsed().as_secs_f64() * 1000.0;
+                        calls_sum += calls;
                         last_chunk = Some((bchunk, Arc::clone(&a)));
                         a
                     };
+
                     let t1 = Instant::now();
                     let view = self.make_view(&arc, phys_band);
-                    for &wi in win_indices {
-                        let w = &tiles[wi];
+                    for &win_i in win_indices {
+                        let w = &tiles[win_i];
                         for sel in &w.selections {
+                            let dst_band_accs = zone_accs.get_mut(&sel.zone).unwrap();
                             reduce_typed_tile_into_offset(
-                                &mut accumulators[sel.zone][band_offset + bp],
+                                &mut dst_band_accs[bp],
                                 &view,
                                 sel.spans,
                                 sel.cells,
@@ -5199,89 +5658,22 @@ impl WindowSource for ZarrSource {
                             )?;
                         }
                     }
-                    total_red_ms += t1.elapsed().as_secs_f64() * 1000.0;
+                    ams += t1.elapsed().as_secs_f64() * 1000.0;
                 }
-            }
-            return Ok(Some(NativeBatchReduction {
-                raster_io_calls: total_io_calls,
-                read_decode_ms: total_read_ms,
-                reduction_ms: total_red_ms,
-                raw_band_cell_visits: visits_per_band * (bands.len() as u64),
-            }));
-        }
+                Ok((zone_accs, rms, ams, calls_sum))
+            })?;
 
-        // Parallel multi-core batch execution with canonical group-order merge (`0.00e+00` parity).
-        let recipe = Recipe::new(options);
-        let partial = parallel::map_indexed(effective_workers, groups.len(), cancel, |gi| {
-            let &((pty, ptx), ref win_indices) = &groups[gi];
-            let mut zone_accs: BTreeMap<usize, Vec<Acc>> = BTreeMap::new();
-            for &wi in win_indices {
-                for sel in &tiles[wi].selections {
-                    zone_accs
-                        .entry(sel.zone)
-                        .or_insert_with(|| (0..bands.len()).map(|_| Acc::new(&recipe)).collect());
-                }
-            }
-
-            let mut rms = 0.0f64;
-            let mut ams = 0.0f64;
-            let mut calls_sum = 0usize;
-            let mut last_chunk: Option<(usize, Arc<Vec<u8>>)> = None;
-
-            for (bp, &bi) in bands.iter().enumerate() {
-                check_cancel(cancel)?;
-                let phys_band = self.mapping[bi];
-                let bchunk = if self.is_3d {
-                    phys_band / self.chunk_b
-                } else {
-                    0
-                };
-                let arc = if let Some((l_idx, ref l_arc)) = last_chunk
-                    && l_idx == bchunk
-                {
-                    Arc::clone(l_arc)
-                } else {
-                    let t0 = Instant::now();
-                    let (a, _hit, calls) =
-                        self.read_or_cache_leaf_chunk(bchunk, pty, ptx, cache_limit, cancel)?;
-                    rms += t0.elapsed().as_secs_f64() * 1000.0;
-                    calls_sum += calls;
-                    last_chunk = Some((bchunk, Arc::clone(&a)));
-                    a
-                };
-
-                let t1 = Instant::now();
-                let view = self.make_view(&arc, phys_band);
-                for &wi in win_indices {
-                    let w = &tiles[wi];
-                    for sel in &w.selections {
-                        let dst_band_accs = zone_accs.get_mut(&sel.zone).unwrap();
-                        reduce_typed_tile_into_offset(
-                            &mut dst_band_accs[bp],
-                            &view,
-                            sel.spans,
-                            sel.cells,
-                            w.local_y,
-                            w.local_x,
-                            None,
-                            cancel,
-                        )?;
+            for (zone_accs, rms, ams, calls) in partial {
+                total_read_ms += rms;
+                total_red_ms += ams;
+                total_io_calls += calls;
+                for (zone, band_partials) in zone_accs {
+                    for (bp, part_acc) in band_partials.into_iter().enumerate() {
+                        accumulators[zone][band_offset + bp].merge_acc(part_acc)?;
                     }
                 }
-                ams += t1.elapsed().as_secs_f64() * 1000.0;
             }
-            Ok((zone_accs, rms, ams, calls_sum))
-        })?;
-
-        for (zone_accs, rms, ams, calls) in partial {
-            total_read_ms += rms;
-            total_red_ms += ams;
-            total_io_calls += calls;
-            for (zone, band_partials) in zone_accs {
-                for (bp, part_acc) in band_partials.into_iter().enumerate() {
-                    accumulators[zone][band_offset + bp].merge_acc(part_acc)?;
-                }
-            }
+            pos += admitted;
         }
 
         Ok(Some(NativeBatchReduction {
