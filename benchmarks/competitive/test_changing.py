@@ -29,6 +29,18 @@ class ChangingInputs(unittest.TestCase):
         self.assertRaises(ValueError,run_series,lambda:lambda i:([str(i)],[i]),[1,2])
         self.assertRaises(ValueError,run_series,lambda:lambda i:(["a","b"],[i]),[1,2])
 
+    def test_verifier_checks_each_input_and_answer_without_a_download(self):
+        from unittest.mock import patch
+        from verify_inputs import check_grid
+        folder=ROOT/"changing"
+        with patch("verify_inputs.check") as validate:
+            check_grid(folder)
+            self.assertEqual([x.args[0].name for x in validate.call_args_list],
+                             ["count.tif","perimeter.tif","surface.tif","volume.tif",
+                              "grid_admin.json","grid_boxes.json"])
+        with patch("grid_reference.VALID",[]):
+            self.assertRaises(ValueError,check_grid,folder)
+
     def test_plan_and_sources(self):
         receipt = json.loads((ROOT/"data/definitions/grid.json").read_bytes())
         meta = dict(category="grid",cases=list(DESIGN),engines=ENGINES,boundary="bundle",stage="secondary",

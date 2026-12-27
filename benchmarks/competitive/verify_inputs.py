@@ -22,7 +22,21 @@ def check(path, expected):
         raise ValueError(f"{path} differs from receipt, expected {expected}, got {actual}")
 
 
-def verify(work, discrete=False, scale=False, higher=False, percentiles=False):
+def check_grid(folder):
+    """Validate existing sources without invoking the downloader."""
+    from grid_reference import FILES, FIELDS, SHAPES, VALID
+    expected=json.loads((DEFINITIONS/"grid.json").read_bytes())
+    answers=expected["answers"]
+    if (expected["files"]!=list(FIELDS) or list(FILES)!=list(FIELDS) or expected["valid"]!=VALID
+            or set(answers)!=set(SHAPES) or FILES["count"]["sha256"]!=MANIFEST["rasters"]["buildings.tif"]["sha256"]):
+        raise ValueError("Unexpected changing raster schedule")
+    for name in FIELDS:
+        check(folder/(name+".tif"),FILES[name]["sha256"])
+    for name in SHAPES:
+        check(folder/(name+".json"),answers[name]["sha256"])
+
+
+def verify(work, discrete=False, scale=False, higher=False, percentiles=False, grid=False):
     from pyproj import CRS
     import pyogrio
     import shapely as sh
@@ -66,6 +80,9 @@ def verify(work, discrete=False, scale=False, higher=False, percentiles=False):
         for case, info in receipt["cases"].items():
             check(work/"ranks"/"ref"/(case+".json"),info["sha256"])
         print("Verified",len(DESIGN),"lower percentile references")
+    if grid:
+        check_grid(work/"changing")
+        print("Verified four aligned building rasters and two changing-support references")
     if discrete:
         rules = json.loads((DEFINITIONS/"discrete.json").read_text())
         for rule, cases in rules.items():
@@ -91,5 +108,6 @@ if __name__ == "__main__":
     p.add_argument("--scale", action="store_true")
     p.add_argument("--higher", action="store_true")
     p.add_argument("--percentiles", action="store_true")
+    p.add_argument("--grid", action="store_true")
     args = p.parse_args()
-    verify(args.work, args.discrete, args.scale, args.higher, args.percentiles)
+    verify(args.work, args.discrete, args.scale, args.higher, args.percentiles, args.grid)

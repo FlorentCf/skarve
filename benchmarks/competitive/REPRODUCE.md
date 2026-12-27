@@ -175,13 +175,14 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
 "$py" reproduce.py percentiles --work "$work"
 "$py" grid_reference.py --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
 cmp data/definitions/grid.json "$work/changing/grid.json"
+"$py" verify_inputs.py --work "$work" --grid
 "$py" reproduce.py bundle --work "$work"
 "$py" reproduce.py arrivals --work "$work"
 "$py" reproduce.py labels --work "$work"
 for name in small million; do
   "$py" million_oracle.py --work "$work/many" --name "$name" --out "$work/scale-ref"
 done
-"$py" verify_inputs.py --work "$work" --discrete --scale
+"$py" verify_inputs.py --work "$work" --discrete --scale --higher --percentiles --grid
 "$py" reproduce.py million --work "$work"
 ```
 
