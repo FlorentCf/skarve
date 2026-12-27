@@ -22,6 +22,21 @@ RECIPES_ENGINES = ENGINES + ("controlledburn-rs", "burnscars", "exactcover", "ge
                              "duck-spatial", "prefix-direct", "prefix-map")
 BUDGETS = (4,1)
 NATIVE = tuple(CASES_SUM)
+FULL = ("three","thirty","drive","admin","coast","boxes","retail","hex","landsat")
+FULL_ENGINES = tuple(REG["primary"]["targets"]+REG["primary"]["comparators"])
+FULL_HEADER = "Full-roster program and package receipts"
+
+
+def verify_full(obj):
+    original = read_json(ROOT/"data/measured/closed-0d5a4f5/host.json")
+    keys = ("scripts","reference","engines","cases","cpus","boundary","cache_mib","registration")
+    must(all(obj.get(k)==original[k] for k in keys)
+         and obj.get("stage")=="secondary" and obj.get("pairs")==REG["secondary"]["repetitions"]
+         and obj.get("cogzilla")=="0.18.0" and re.fullmatch(r"[a-f0-9]{64}",obj.get("module",""))
+         and obj.get("source")==read_json(ROOT/"env/sources.json")["cogzilla"]["sha256"]
+         and obj.get("r_lock")==sha(ROOT/"env/r-linux-64.lock")
+         and obj.get("gdal_lock")==sha(ROOT/"env/gdal-linux-64.lock")
+         and obj.get("python","").startswith("3.12."),"Unexpected full-roster driver, inputs or package locks")
 
 
 def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST):
@@ -75,10 +90,15 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
                     bands=manifest["rasters"][spec["raster"]]["bands"],profile=spec["stats"],mode=spec["mode"])
     if engines==GEOMETRY_ROSTER:
         info["boundary"]="cli-geojson"
+    if engine=="terra":
+        must(ms=="excluded","Different area convention cannot be eligible")
+        info["semantics"]="Ellipsoidal cell fraction"
     if ms=="excluded":
         done, planned = map(int,rest[0].split("/"))
         must(planned==n and 0<=done<=n,"Invalid replication count")
-        return dict(**info,eligible=False,status="excluded",reason=" ".join(rest[1:]),completed=done,
+        reason = " ".join(rest[1:])
+        status = "different definition" if engine=="terra" and reason.startswith(info["semantics"]) else "excluded"
+        return dict(**info,eligible=False,status=status,reason=reason,completed=done,
                     failed=planned-done), {}
     if engines==GEOMETRY_ROSTER:
         size = float(rest.pop(3))
@@ -96,7 +116,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
         must(workloads==NATIVE,"Unexpected native workloads")
@@ -108,6 +128,10 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
+    if workloads==FULL:
+        engines = FULL_ENGINES
+        expected.add(FULL_HEADER)
+        verify_full(json.loads(tables.get(FULL_HEADER,"{}")))
     if workloads==POPULATION:
         title="Belgian source files and answer keys"
         expected.add(title)
@@ -177,7 +201,7 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if (workloads==RECIPES or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads in (FULL,RECIPES) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
         reports.append(review(job,data["id"],commit,workloads,geojson=geojson))

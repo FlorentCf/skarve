@@ -222,14 +222,15 @@ def stability(data):
                 [[c["case"],c["answers"],c["unique"]] for c in observed["answers"]])
     yield "## Which directions held on repetition?"
     yield ("[One row per original slot and applicable job](../data/export/replications.csv) records the "
-           "later sample on the same host and two additional public jobs per case. Count only previously "
+           "later sample on the same host and the separate public jobs for each roster. Count only previously "
            "supported directions here. A missing setting or excluded replication cannot support the result. "
            "The last column counts entire pointwise sign intervals beyond the same 5% margin. "
            "These are descriptive checks. Repeated settings and hosts are not independent experiments "
            "in a single larger significance test.")
     checks=list(replication_checks(data))
     cases=[]
-    for label,tags in [("Public jobs",("replica","remaining")),("Later local",("temporal",))]:
+    for label,tags in [("Seven settings",("replica","remaining")),("Full public",("full",)),
+                       ("Later local",("temporal",))]:
         for verdict in ("win","loss"):
             tests=[r for r in checks if r["study"] in tags and r["verdict"]==verdict]
             if not tests:
@@ -319,7 +320,7 @@ SECTIONS = {
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                   "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard")),
     "REPLICAS":("Later replication and additional public hosts",
-                ("temporal","replica","remaining","recipes","native","features")),
+                ("temporal","replica","remaining","full","recipes","native","features")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","dev","more-r","more-r-five")),

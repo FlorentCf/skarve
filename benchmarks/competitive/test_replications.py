@@ -10,6 +10,24 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_full_replication_definition_and_drivers(self):
+        from agreement import REG
+        from replications import FULL, FULL_ENGINES, cell, verify_full, sha
+        original = json.loads((ROOT/"data/measured/closed-0d5a4f5/host.json").read_bytes())
+        self.assertEqual(list(FULL),original["cases"])
+        self.assertEqual(list(FULL_ENGINES),original["engines"])
+        info = dict(original,stage="secondary",pairs=REG["secondary"]["repetitions"],module="a"*64,
+                    cogzilla="0.18.0",source=json.loads((ROOT/"env/sources.json").read_bytes())["cogzilla"]["sha256"],
+                    r_lock=sha(ROOT/"env/r-linux-64.lock"),gdal_lock=sha(ROOT/"env/gdal-linux-64.lock"))
+        verify_full(info)
+        for key in ("scripts","reference","engines","module","registration","r_lock","gdal_lock","source"):
+            self.assertRaises(ValueError,verify_full,dict(info,**{key:""}))
+        line = "1 | terra | excluded | 13/13 | Ellipsoidal cell fraction"
+        result,times = cell("full","three",line,FULL_ENGINES)
+        self.assertFalse(result["eligible"] or times)
+        self.assertEqual(result["status"],"different definition")
+        self.assertRaises(ValueError,cell,"full","three","1 | terra | 20 | 1 | 1 | 0 | "+"20 "*13,FULL_ENGINES)
+
     def test_population_receipts(self):
         from replications import POPULATION
         path = FILE.with_name("52024124830.json")

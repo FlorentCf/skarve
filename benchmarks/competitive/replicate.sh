@@ -19,6 +19,10 @@ case "${REPLICATION_SET:-}" in
       rasters=(pop.tif rwanda_pop.tif) ;;
   remaining) cases=(hex boxes coast landsat)
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
+  full) cases=(three thirty drive admin coast boxes retail hex landsat)
+        rasters=(pop.tif rwanda_pop.tif dem.tif night.tif landsat.tif)
+        frozen="$PWD/original-driver/benchmarks/competitive"
+        test "$(git -C "$frozen" rev-parse HEAD)" = 08608369ad04b1e4c4cd68514303367d83e7591e ;;
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   native|features) cases=(three thirty retail hex drive admin boxes)
@@ -45,6 +49,18 @@ case "$1" in
     "$base/bin/micromamba" create -y -p "$base/gdal" --file "$driver/env/gdal-linux-64.lock"
     "$base/gdal/bin/python" -m pip install --only-binary=:all: --no-deps exactextract==0.3.0
     "$base/gdal/bin/python" -c 'from osgeo import gdal; import exactextract; print(gdal.__version__,exactextract.__version__)'
+    if [[ "${REPLICATION_SET:-}" == full ]]; then
+      "$base/bin/micromamba" create -y -p "$base/r" --file "$driver/env/r-linux-64.lock"
+      "$base/bin/micromamba" list --explicit -p "$base/r" > "$report/r.txt"
+      LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
+        'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
+      python "$driver/env/vendor.py" "$base" cogzilla
+      py="$(command -v python)"
+      (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
+        CARGO_TARGET_DIR="$base/cog-target" maturin build --locked --release --jobs 3 -i "$py" --out "$base/cog-dist")
+      python -m pip install --no-deps "$base/cog-dist"/cogzilla-*.whl
+      python -c 'import cogzilla, importlib.metadata as m; assert m.version("cogzilla")=="0.18.0"'
+    fi
     if [[ "${REPLICATION_SET:-}" == features ]]; then
       bash "$driver/env/terrio.sh" "$base/terrio-release"
     fi
@@ -91,6 +107,9 @@ PY
     fi
     cmp "$driver/holdout.json" "$base/frozen/holdout.json"
     cp "$base/frozen/holdout.json" "$report"
+    if [[ "${REPLICATION_SET:-}" == full ]]; then
+      driver="$frozen"
+    fi
     python "$driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
     if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       python benchmarks/competitive/population.py emit --base "$base" --report "$report"
@@ -107,6 +126,14 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == full ]]; then
+      python "$frozen/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
+        --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
+        --r "$base/r" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
+        --cases "${cases[@]}"
+      python "$driver/runner_review.py" "$report" --budget 4
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == layouts ]]; then
       python "$base/driver/layouts.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
         --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \

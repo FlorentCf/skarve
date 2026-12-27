@@ -69,7 +69,7 @@ def replication_checks(data):
     from study import key
     original = {key(p):p for p in data["decisions"]}
     for report in data["series"]:
-        if report["study"] not in ("temporal","remaining","replica"):
+        if report["study"] not in ("temporal","remaining","replica","full"):
             continue
         measured = {key(p):p for p in report["pairs"]}
         must(set(measured) <= set(original) and len(measured)==len(report["pairs"]), "Unmatched replica")

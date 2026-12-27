@@ -21,6 +21,19 @@ def value(x):
     return "—" if x is None else f"{x:.8g}"
 
 
+def full_receipt(meta):
+    """Keep enough identity information to check the original program without the archive."""
+    import cogzilla
+    from importlib.metadata import version
+    root = Path(__file__).resolve().parent
+    lib, = Path(cogzilla.__file__).parent.glob("_cogzilla*.so")
+    keys = ("scripts","reference","engines","cases","cpus","pairs","stage","boundary","cache_mib",
+            "registration","python")
+    return dict(**{k:meta[k] for k in keys},cogzilla=version("cogzilla"),module=sha(lib),
+                source=read_json(root/"env/sources.json")["cogzilla"]["sha256"],
+                r_lock=sha(root/"env/r-linux-64.lock"),gdal_lock=sha(root/"env/gdal-linux-64.lock"))
+
+
 def install_spatial(folder):
     """Keep normal signature verification and fail on an unexpected version."""
     import duckdb
@@ -60,6 +73,12 @@ def replication(folder, budget=None, expected=None, source=None):
                      f"{row.get('bytes')} {row['status']}")
     if budget != 1:
         notice("Replication host and build costs", "\n".join(lines))
+    if "cogzilla" in meta["engines"] and budget==1:
+        # Nine case tables plus one header per job step.
+        info = json.dumps(full_receipt(meta),separators=(",",":"))
+        if len(info.encode())>4060:
+            raise ValueError("Replication identity too large")
+        notice("Full-roster program and package receipts",info)
     if meta["boundary"] in ("cli","cli-geojson") and budget != 1:
         receipt = {key:meta[key] for key in ("boundary","binary_sha256","exact_sha256","gdal_sha256",
                                               "meter_sha256","program","cache_mib")}
