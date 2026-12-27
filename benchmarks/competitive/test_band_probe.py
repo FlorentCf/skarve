@@ -70,3 +70,107 @@ class BandSelection(unittest.TestCase):
         self.assertEqual(w.column_keys([4],["mean"]),["mean"])
         self.assertEqual(w.column_keys([4,1],["min","max"]),
                          ["band_4_min","band_4_max","band_1_min","band_1_max"])
+
+class Review(unittest.TestCase):
+    def test_exact_projection_covers_every_field_without_changing_the_gate(self):
+        from band_review import consistency
+        tables={}
+        def capture(numbers):
+            raw=json.dumps(dict(ids=["A"],columns=[[x] for x in numbers]),separators=(",",":"))
+            digest=hashlib.sha256(raw.encode()).hexdigest()
+            tables[digest]=raw
+            return digest
+        whole=capture(range(20))
+        ordered=capture([*range(15,20),*range(5)])
+        different=capture([*range(15,20),0,1,2,3,4.0])
+        common=dict(case="landsat",method="direct",cpus=1,eligible=True)
+        rows=[dict(**common,selection="all",answers=[whole]),
+              dict(**common,selection="spread",answers=[ordered],bands=[4,1])]
+        consistency(rows,tables)
+        self.assertTrue(rows[1]["identical_projection"])
+        rows[1]["answers"]=[different]
+        consistency(rows,tables)
+        self.assertFalse(rows[1]["identical_projection"])
+        self.assertTrue(rows[1]["eligible"])
+        self.assertEqual(rows[1]["from_full"],[ordered])
+        missing=[dict(**common,selection="last",bands=[4],answers=[])]
+        consistency(missing,tables)
+        self.assertNotIn("identical_projection",missing[0])
+
+    def test_summary_retains_all_cells_and_includes_exact_parity(self):
+        import band_review as review
+        pairs=[]
+        for n in b.CASES:
+            for c in b.CPUS:
+                for s in b.SHAPES:
+                    for other in ("default",b.REFERENCE,"direct"):
+                        for k in ["direct",*b.settings(20)]:
+                            if k!=other:
+                                pairs.append(dict(case=n,cpus=c,selection=s,other=other,target=k,
+                                                  n=b.REPS,ratio=1.1,pointwise=[1,1.3]))
+        for v,r in enumerate(q for q in pairs if q["target"]=="direct" and q["other"]=="default"):
+            if v==0:
+                r.update(n=0)
+            if v in (1,2):
+                r.update(ratio=.8,pointwise=[.7,.9])
+            if v==3:
+                r.update(ratio=1.2,pointwise=[1.1,1.3])
+        report=list(review.coverage(pairs))
+        self.assertEqual(len(report),24)
+        row=report[0]
+        self.assertEqual([row[k] for k in ("above","below","eligible","excluded")],[1,2,47,1])
+        self.assertEqual((row["least"]["ratio"],row["most"]["ratio"]),(.8,1.2))
+        self.assertRaises(ValueError,list,review.coverage(pairs[:-1]))
+        self.assertRaises(ValueError,list,review.coverage(pairs+pairs[:1]))
+        self.assertRaises(ValueError,list,review.coverage([*pairs[:-1],dict(pairs[-1],n=3)]))
+
+    def test_builds_must_be_complete_and_in_order(self):
+        import band_review as review
+        records=[]
+        plans={f:b.settings(b.MANIFEST["rasters"][f]["bands"]) for f in b.GRIDS}
+        for raster,plan in plans.items():
+            n=b.MANIFEST["rasters"][raster]["bands"]
+            for cpu in b.CPUS:
+                for rep in range(1,4):
+                    for i,key in enumerate(b.schedule(raster,cpu,rep)):
+                        records.append(dict(raster=raster,cpus=cpu,rep=rep,order=i,key=key,
+                           status="ok",sha256="b"*64,fields={"bands":n,"byte_length":111},
+                           ms=rep,cpu_ms=2,logical_read=4,logical_write=2,physical_read=0,
+                           bytes=111,rss_mib=2,actual=plan[key] or plan["band256"]))
+        groups=review.build_groups(records,plans)
+        self.assertEqual(len(groups),64)
+        self.assertTrue(all(v["times"]==[1,2,3] for v in groups.values()))
+        records[0]["status"]="failed"
+        self.assertEqual(sum(v["valid"] for v in review.build_groups(records,plans).values()),63)
+        self.assertRaises(ValueError,review.build_groups,records+records[:1],plans)
+        self.assertRaises(ValueError,review.build_groups,records[1:],plans)
+        records[1]["order"]=5
+        self.assertRaises(ValueError,review.build_groups,records,plans)
+
+    def test_no_pruning_slow_builds_or_bad_rounds(self):
+        import band_review as review
+        self.assertEqual(len(list(review.planned())),6048)
+        builds={}
+        batches={}
+        stem=("stress.tif","stack","last",4)
+        for key,ms in (("direct",4),("band256",2),("default",5)):
+            if key!="direct":
+                builds[stem[0],4,key]=dict(valid=True,ms=10,times=[9,10,11],bytes=300)
+            batches[stem+(key,)]=[dict(rep=i,ms=ms if i else 150,status="ok",cpu_ms=15,client_ms=16,
+                                        check={"answer_sha256":"a"*64,"max_scaled":0},rss_mib=20,
+                                        logical_read=12,physical_read=0) for i in range(14)]
+        cells,pairs=review.summarize(builds,batches)
+        self.assertEqual([r["ms"] for r in cells],[4,2,5])
+        def direct(pairs,key):
+            return next(p for p in pairs if p["target"]==key and p["other"]=="direct")
+        p=direct(pairs,"band256")
+        self.assertEqual((p["ratio"],p["first_cheaper"],p["observed"]),(2,6,6))
+        self.assertIsNone(direct(pairs,"default")["first_cheaper"])
+        batches[stem+("band256",)][3]["status"]="invalid"
+        rows,pairs=review.summarize(builds,batches)
+        self.assertEqual([r["eligible"] for r in rows],[True,False,True])
+        self.assertEqual(direct(pairs,"band256")["n"],0)
+        builds[stem[0],4,"default"]["valid"]=False
+        self.assertFalse(review.summarize(builds,batches)[0][-1]["eligible"])
+        batches[stem+("direct",)].pop()
+        self.assertRaises(ValueError,review.summarize,builds,batches)

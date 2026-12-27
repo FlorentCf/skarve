@@ -28,6 +28,86 @@ function setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,do
     return row;
   }
 
+  if (data.controls.band_cells) {
+    const [trials,ratios,builds]=["band_cells","band_pairs","band_builds"].map(k=>unpack(data.controls[k]));
+    const names={
+      brussels_20_three:"Brussels · 3 km",brussels_20_thirty:"Brussels · 30 km",
+      brussels_20_stores:"Brussels · 256 stores",landsat:"Landsat · 4 bands",
+      weather:"Weather · 15 zones",stack:"Synthetic · 4096²"
+    };
+    const labels={direct:"Direct TIFF",default:"Default SKV",band256:"256 px",band128:"128 px",band64:"64 px",
+      delta256:"256 px · delta",delta128:"128 px · delta",row128:"128 px · delta · grouped",row64:"64 px · delta · grouped"};
+    const file=q("band-case"), selection=q("band-selection"), cpu=q("band-cpu"), uses=q("band-uses");
+    setLink(q("band-source"),base+"actions/runs/"+trials[0].run);
+    q("band-jump").hidden=false;
+    q("band-study").hidden=false;
+    for (const id of new Set(trials.map(r=>r.case))) file.add(new Option(names[id],id));
+    let downloadRows=[];
+    function showBands() {
+      const count=uses.valueAsNumber, valid=uses.validity.valid && Number.isSafeInteger(count);
+      q("band-export").disabled=!valid;
+      q("band-wrap").hidden=!valid;
+      uses.setAttribute("aria-invalid",String(!valid));
+      if (!valid) {
+        q("band-fact").textContent="Enter a whole number from 1 to 1,000,000.";
+        return;
+      }
+      const match=r=>r.case===file.value && r.selection===selection.value && r.cpus===Number(cpu.value);
+      const compare=ratios.filter(r=>match(r) && r.other==="direct");
+      downloadRows=trials.filter(match).map(r=>{
+        const p=compare.find(x=>x.target===r.method);
+        const b=builds.find(x=>x.raster===r.raster && x.cpus===r.cpus && x.method===r.method);
+        const total=r.eligible?(r.build_ms??0)+count*r.ms:null;
+        return {...r,calls:count,total_ms:total,first_cheaper:p?.first_cheaper??null,direct_over_query:p?.ratio??null,
+          pointwise:p?.pointwise??null,n:p?.n??null,chunk_edge:b?.chunk_edge,predictor:b?.predictor,
+          layout:b?.payload_layout,stored_band_group:b?.band_group,build_status:b?.statuses};
+      }).sort((a,b)=>(a.total_ms??Infinity)-(b.total_ms??Infinity));
+      const good=downloadRows.filter(r=>r.eligible), max=Math.max(0,...good.map(r=>r.total_ms));
+      const best=good.filter(r=>r.total_ms===good[0].total_ms).map(r=>labels[r.method]);
+      const def=downloadRows.find(r=>r.method==="default");
+      const profile=def.chunk_edge ? " Default layout · "+def.chunk_edge+" px, "+
+         (def.predictor==="none"?"no predictor":"byte delta")+", "+
+         (def.layout==="band"?"independent bands":"grouped rows")+"." : "";
+      const summary=best.length?"Lowest estimate at "+number(count)+(count===1?" call":" calls")+
+        " · "+best.join(", ")+" at "+ms(good[0].total_ms)+". ":"";
+      q("band-fact").textContent=summary+good.length+" of "+downloadRows.length+" settings passed."+profile;
+      const columns=["Reader","Total","Build","Disk","Query","Direct / reader","95% interval","Payback"];
+      const body=table("band-table",columns);
+      for (const r of downloadRows) {
+        const direct=r.method==="direct";
+        const values=r.eligible?[ms(r.total_ms),direct?"—":ms(r.build_ms),direct?"—":mib(r.bytes),ms(r.ms),
+           direct?"Reference":ratio(r.direct_over_query),bounds(r.pointwise),
+           direct || !r.n?"—":r.first_cheaper==null?"Never":number(r.first_cheaper)]:
+           ["Excluded","—","—","—","—","—","—"];
+        const tr=line(body,labels[r.method],values);
+        for(let i=1;i<tr.cells.length;i++) tr.cells[i].dataset.field=columns[i];
+        if(direct) tr.className="reference";
+        if(r.eligible && max>0) {
+          const bar=el("span",null,"latency-bar");
+          bar.style.width=100*r.total_ms/max+"%";
+          tr.cells[1].append(bar);
+        }
+      }
+    }
+    function choices() {
+      const prior=selection.value||"all", here=trials.filter(r=>r.case===file.value);
+      selection.replaceChildren();
+      for (const id of ["all","last","first","spread"]) {
+        const sample=here.find(r=>r.selection===id);
+        const title=sample.bands?sample.bands.join(", "):"All "+(sample.case==="landsat"?4:20);
+        selection.add(new Option(title,id));
+      }
+      selection.value=prior;
+      showBands();
+    }
+    file.addEventListener("change",choices);
+    selection.addEventListener("change",showBands);
+    cpu.addEventListener("change",showBands);
+    uses.addEventListener("input",showBands);
+    q("band-export").addEventListener("click",()=>download("layouts",downloadRows));
+    choices();
+  }
+
   let remoteRows;
   function showHTTP() {
     const delay=Number(q("open-delay").value), policy=q("open-policy").value;

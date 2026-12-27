@@ -28,6 +28,7 @@ WORKERS={
     "commands":"compile "+study.PUBLIC_STUDIES["commands"],
     "sessions":"sessions",
     "formats":study.PUBLIC_STUDIES["formats"],
+    **{k:"compile "+study.PUBLIC_STUDIES[k] for k in ("metrics","geometry","defaults","methods")},
 }
 PANELS={
     "layouts":("Fixed twenty-band SKV recipes",None),
@@ -35,6 +36,9 @@ PANELS={
     "live":("Live S3 with extra readers",None),
     "population":("Brussels population replications",replications.POPULATION),
     "native":("Native command replicas",replications.NATIVE),
+    "transfer":("Three additional national WorldPop grids",replications.TRANSFER),
+    "strips":("WorldPop strips and paid tile conversion",replications.TRANSFER),
+    "scale":("Large native batches on public runners",None),
 }
 
 
@@ -96,18 +100,30 @@ def panel(tag,source,review,candidate):
     elif tag=="live":
         from live_review import load
         reports=load(path(source),candidate)
+    elif tag=="scale":
+        from public_scale import load
+        reports=load(path(source),candidate)
+    elif tag in ("transfer","strips"):
+        import transfer
+        lock_id=read_json(study.RELEASE/"runs.json")["transfer_lock"]
+        lock=path(lock_id)
+        prior=read_json(lock)
+        must(prior["id"]==lock_id and prior["updated_at"]<record["created_at"] and
+             transfer.LOCK.read_bytes()==transfer.encode(transfer.freeze(lock)),
+             "Original national population inputs required")
+        reports=replications.load(path(source),candidate,cases,strips=tag=="strips")
     else:
         reports=replications.load(path(source),candidate,cases)
     must(len(reports)==2 and len({r["name"] for r in reports})==2 and
          all(r["commit"]==candidate for r in reports),"Expected both independent jobs")
-    if tag!="live":
+    if tag not in ("live","scale"):
         audit=run(review)
         must(audit["created_at"]>=record["updated_at"],"Misordered readback")
         public_calls.enrich(record,audit,reports)
         must(all("environment" in r and ("r" in r["environment"]["packages"])==(tag=="full")
                  for r in reports),"Missing public environment")
     else:
-        must(review is None,"Live records use the original job")
+        must(review is None,"Live and scale records use the original jobs")
     for report in reports:
         report.update(study=tag,title=title,location="GitHub",driver=record["head_sha"],run=source)
     return reports
@@ -138,6 +154,8 @@ def diagnostics(group,folder,candidate):
         import import_review as reader
     elif group=="affine":
         import affine_review as reader
+    elif group=="bands":
+        import band_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:
@@ -210,13 +228,16 @@ def contrast(data):
 def render(data):
     """Same tables and pairing logic. Keep links and file names specific to this revision."""
     from export_study import html
+    import band_review
     import public_index
     import reporting
+    import verification
     from paired_clocks import compare
     from session_review import recorded_prefixes
     from tradeoffs import external
     must(data.get("recheck") and not data["pending"],"Incomplete replacement tables")
     tables={"PRIMARY":reporting.registered(data),
+            "BANDS":band_review.section(data),
             "WORKERS":public_index.section(public_index.workers(data)),
             "SESSIONS":reporting.session_table([r for r in recorded_prefixes(data) if r["calls"]==r["horizon"]]),
             "CLOCKS":reporting.clock_table(compare(data)[1])}
@@ -237,6 +258,8 @@ def render(data):
             body=body.replace("](ACCESS.md)","](RECHECK_ACCESS.md)")
         title,sep,rest=body.partition("\n")
         result[name]=title+" · `"+data["candidate"][:7]+"`"+sep+rest
+    result["tables/RECHECK_VALIDATION.md"]=verification.output(
+        verification.load(data),verification.load({"candidate":CANDIDATE}))
     result["recheck.html"]=html(data).replace("files are in data/export.","files are in data/recheck/export.")
     return result
 

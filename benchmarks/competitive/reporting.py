@@ -804,6 +804,11 @@ def render(data):
     workers=public_index.workers(data)
     if workers:
         result["tables/WORKERS.md"]=page(public_index.section(workers))
+        if not data["pending"]:
+            import verification
+            import band_review
+            result["tables/VALIDATION.md"]=verification.output(verification.load(data))
+            result["tables/BANDS.md"]=page(band_review.section(data))
     result["METHODS.md"] = page(methods(data))
     result["tables/FORMATS.md"] = page(formats(data))
     from paired_clocks import compare

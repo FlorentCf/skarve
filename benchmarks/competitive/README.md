@@ -17,6 +17,7 @@ An independent comparison of raster zonal statistics on [the frozen v0.5.0 candi
 | Did the investment actually pay back during a session? | **Sessions** shows cumulative timings including construction and any reversals. Below the chart, compare all three opens of the same HTTP object and the process total. |
 | Should I add CPUs or batch more stores? | **Scaling** compares 1, 2 and 4 CPUs on the same nine batch sizes. Switch between latency and throughput. The second chart compares logical reads, CPU and wall time over repeated circles and growing store batches. |
 | What if different requests share the same raster? | **Workload mix** models one build, your call counts and the cost until the next refresh. |
+| Does the best layout change if I only select some bands? | **Workload mix → Compare selected bands** compares the source and eight SKV builds at your expected number of queries. |
 
 The HTML is also available [in this directory](dashboard.html). GitHub’s source viewer can display raw HTML instead of opening the dashboard. For text and data alone, use the links below.
 
@@ -25,10 +26,10 @@ The HTML is also available [in this directory](dashboard.html). GitHub’s sourc
 | Read | For |
 |---|---|
 | [Detailed results](COMPETITIVE_RESULTS.md) · [every measured disadvantage](LOSSES.md) | Workload-level conclusions and counterexamples |
-| [Population planning](HORIZON.md) | Radii, age and sex layers, drive-time enrichment, retail, H3, interactive use and administrative batches |
+| [Population planning](HORIZON.md) · [selected bands](tables/BANDS.md) | Radii, age and sex layers, drive-time enrichment, retail, H3, interactive use and administrative batches |
 | [Specialists](SPECIALISTS.md) · [pixel rules](PIXEL_RULES.md) | Reuse, databases, compiled kernels, grid labels, center, touch and approximate coverage |
 | [Competitive landscape](COMPETITIVE_LANDSCAPE.md) · [implementations tested](METHODS.md) | Projects, releases, licenses, supported operations and gaps |
-| [Correctness audit](AUDIT.md) · [decisions](DECISIONS.md) | Oracles, definitions, exclusions, failed attempts, repairs and follow-ups |
+| [Correctness audit](AUDIT.md) · [numerical and HTTP checks](tables/VALIDATION.md) · [decisions](DECISIONS.md) | Oracles, definitions, exclusions, failed attempts, repairs and follow-ups |
 | [Protocol](BENCHMARK_METHODOLOGY.md) · [registration](registration.json) · [release plan](RELEASE_PLAN.md) | Holdout, pairing, inference and what the second stage can change |
 | [Architecture](ARCHITECTURE.md) · [improvement backlog](BACKLOG.md) · [claims](CLAIMS.md) | What to preserve, what to investigate and proposed public wording |
 

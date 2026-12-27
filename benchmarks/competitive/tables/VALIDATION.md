@@ -1,0 +1,189 @@
+# Numerical and transport checks · `63efb72`
+
+[Tested commit](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b) · [Diagnostics](https://github.com/FlorentCf/skarve/actions/runs/52088764867) · [TIFF and vector controls](https://github.com/FlorentCf/skarve/actions/runs/52091447525) · [Affine controls](https://github.com/FlorentCf/skarve/actions/runs/52104399981) · [Full accounting](../data/export/verification.json)
+
+Counts refer to designed inputs. They do not measure exposure in user data. Differences from strictly positive overlap and reversals during expansion answer separate questions. A monotone edge tolerance could remove reversals while still missing positive intersections. A change to the number or placement of requests need not be an error.
+
+| Observation | Pass 1 | Pass 2 |
+| --- | --- | --- |
+| Failed checks in the standalone CLI reproducer | 34 | 34 |
+| Sweep transitions that lose the higher maximum | 4 | 4 |
+| Sweep maxima different from strict positive area | 100 | 100 |
+| Sweep transitions with decreasing sum | 4 | 4 |
+| Sweep transitions with decreasing coverage | 4 | 4 |
+| Losses of max support in the six-field bundle | 2 | 2 |
+| Losses of mean support in the six-field bundle | 2 | 2 |
+| Losses of median support in the six-field bundle | 2 | 2 |
+| TIF carve · incorrect rank vectors in 49 diamonds | 23 | 23 |
+| TIF carve · incorrect majorities in 49 diamonds | 21 | 21 |
+| TIF table · incorrect medians in 49 diamonds | 6 | 6 |
+| TIF table · incorrect majorities in 49 diamonds | 8 | 8 |
+| TIF table · incorrect minorities in 49 diamonds | 6 | 6 |
+| SKV carve · incorrect rank vectors in 49 diamonds | 23 | 23 |
+| SKV carve · incorrect majorities in 49 diamonds | 21 | 21 |
+| SKV table · incorrect medians in 49 diamonds | 6 | 6 |
+| SKV table · incorrect majorities in 49 diamonds | 8 | 8 |
+| SKV table · incorrect minorities in 49 diamonds | 6 | 6 |
+| Explicit HTTP pairs with different GET counts, out of 25 | 15 | 15 |
+| Explicit HTTP pairs with different byte unions, out of 25 | 1 | 1 |
+| HTTP gap profiles reading a byte more than once, out of 20 | 2 | 2 |
+| Sharded operation answers verified | 48 | 48 |
+
+The two diagnostic records were identical. Sections with changed counts or traces included in the replay summary · none. The detailed tables use the first pass unless a change requires both. [Raw inputs and answers](../data/rc/public/probes/probes.json) · [Reader](../probe_review.py).
+
+## Diagnostic pass 1
+
+### Widening rectangles
+
+A one-metre grid, two origins, two directions and steps 0–40 of 2⁻³¹ metres. The maximum is 7 at contact and 8,192 after any positive expansion under the mathematical rule. A reversal requires a decrease from one step to the next. [Sweep driver](../edge_sweep.py) · [CLI checks](../check_candidate.py).
+
+| Origin | Path | Axis | Wrong maxima | Lost maximum | Sum falls | Count falls |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | direct | east | 0 | 0 | 0 | 0 |
+| 0 | direct | north | 0 | 0 | 0 | 0 |
+| 0 | direct-carve | east | 0 | 0 | 0 | 0 |
+| 0 | direct-carve | north | 0 | 0 | 0 | 0 |
+| 0 | skv | east | 0 | 0 | 0 | 0 |
+| 0 | skv | north | 0 | 0 | 0 | 0 |
+| 0 | skv-carve | east | 0 | 0 | 0 | 0 |
+| 0 | skv-carve | north | 0 | 0 | 0 | 0 |
+| 4000000 | direct | east | 20 | 1 | 1 | 1 |
+| 4000000 | direct | north | 5 | 0 | 0 | 0 |
+| 4000000 | direct-carve | east | 20 | 1 | 1 | 1 |
+| 4000000 | direct-carve | north | 5 | 0 | 0 | 0 |
+| 4000000 | skv | east | 20 | 1 | 1 | 1 |
+| 4000000 | skv | north | 5 | 0 | 0 | 0 |
+| 4000000 | skv-carve | east | 20 | 1 | 1 | 1 |
+| 4000000 | skv-carve | north | 5 | 0 | 0 | 0 |
+
+The [half-height controls](../contact_probe.py) measure the first step with maximum 8,192, a defined mean or a lower median of 8,192. The exact first step is 1. A dash means no detected contact. Count incorrect outputs over all sampled steps. Both metre cases end at 40 and both 10 m UTM cases end at 300. This table uses the six-field request. All field combinations are in the full accounting.
+
+| Grid | Path | Test | Steps incl. zero | First | Reversals | Wrong field |
+| --- | --- | --- | --- | --- | --- | --- |
+| zero | tif-6 | max | 41 | 1 | 0 | 0 |
+| zero | tif-6 | mean | 41 | 1 | 0 | 0 |
+| zero | tif-6 | median | 41 | 1 | 0 | 0 |
+| zero | skv-6 | max | 41 | 1 | 0 | 0 |
+| zero | skv-6 | mean | 41 | 1 | 0 | 0 |
+| zero | skv-6 | median | 41 | 1 | 0 | 0 |
+| shift | tif-6 | max | 41 | 5 | 1 | 19 |
+| shift | tif-6 | mean | 41 | 5 | 1 | 19 |
+| shift | tif-6 | median | 41 | 5 | 1 | 19 |
+| shift | skv-6 | max | 41 | 5 | 1 | 19 |
+| shift | skv-6 | mean | 41 | 5 | 1 | 19 |
+| shift | skv-6 | median | 41 | 5 | 1 | 19 |
+| equator | tif-6 | max | 301 | 23 | 0 | 22 |
+| equator | tif-6 | mean | 301 | 23 | 0 | 22 |
+| equator | tif-6 | median | 301 | 23 | 0 | 22 |
+| equator | skv-6 | max | 301 | 23 | 0 | 22 |
+| equator | skv-6 | mean | 301 | 23 | 0 | 22 |
+| equator | skv-6 | median | 301 | 23 | 0 | 22 |
+| north | tif-6 | max | 301 | 257 | 0 | 256 |
+| north | tif-6 | mean | 301 | 257 | 0 | 256 |
+| north | tif-6 | median | 301 | 257 | 0 | 256 |
+| north | skv-6 | max | 301 | 257 | 0 | 256 |
+| north | skv-6 | mean | 301 | 257 | 0 | 256 |
+| north | skv-6 | median | 301 | 257 | 0 | 256 |
+
+### Discrete decisions
+
+Wrong answers per 49 geometries in the bundled table request. Each type also ran in SKV with and without a constant weight. Short and tall change the upper point by 1/4096 of a pixel. Changing a ring’s starting vertex or direction preserves its areas. [Rank inputs](../rank_symmetry.py) · [Separate and combined requests](../rank_table.py).
+
+| Table | Shape | p25 | p50 | p75 | p95 | median | majority | minority |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| tif_combined | box | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| tif_combined | diamond | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_combined | reverse | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_combined | rotate | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_combined | short | 0 | 0 | 0 | 0 | 0 | 5 | 11 |
+| tif_combined | tall | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
+| tif_weighted_combined | box | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| tif_weighted_combined | diamond | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_weighted_combined | reverse | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_weighted_combined | rotate | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| tif_weighted_combined | short | 0 | 0 | 0 | 0 | 0 | 5 | 11 |
+| tif_weighted_combined | tall | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
+| skv_combined | box | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| skv_combined | diamond | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_combined | reverse | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_combined | rotate | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_combined | short | 0 | 0 | 0 | 0 | 0 | 5 | 11 |
+| skv_combined | tall | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
+| skv_weighted_combined | box | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| skv_weighted_combined | diamond | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_weighted_combined | reverse | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_weighted_combined | rotate | 16 | 6 | 13 | 0 | 6 | 8 | 6 |
+| skv_weighted_combined | short | 0 | 0 | 0 | 0 | 0 | 5 | 11 |
+| skv_weighted_combined | tall | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
+
+### HTTP transactions
+
+Paired values list carve first and zonal_stats second at identical explicit settings. The same union means the two readers requested the same set of distinct byte positions. The same ranges also requires the same intervals and conditional GET flags, ignoring order. Extra bytes count every transmission beyond the first. At least twice counts distinct positions. Read-ahead can overlap metadata even when groups do not overlap. [Settings](../open_policy.py) · [Full trace](../data/rc/public/probes/probes.json).
+
+| Case | Profile | GETs | Body B | Extra B | At least twice B | At least thrice B | Same union | Same ranges |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| three | source | 2 / 2 | 2,765,782 / 2,765,782 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| three | table | 2 / 2 | 2,830,294 / 2,830,294 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| three | tuned | 2 / 2 | 2,797,526 / 2,797,526 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| three | gap32 | 2 / 2 | 2,830,294 / 2,830,294 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| three | gap256 | 2 / 2 | 2,830,294 / 2,830,294 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| thirty | source | 4 / 4 | 8,843,535 / 8,843,535 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| thirty | table | 3 / 3 | 8,908,047 / 8,908,047 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| thirty | tuned | 3 / 3 | 8,875,279 / 8,875,279 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| thirty | gap32 | 3 / 3 | 8,908,047 / 8,908,047 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| thirty | gap256 | 3 / 3 | 8,908,047 / 8,908,047 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | Yes |
+| landsat | source | 19 / 14 | 8,721,509 / 8,721,509 | 774 / 774 | 774 / 774 | 0 / 0 | Yes | No |
+| landsat | table | 10 / 5 | 8,773,476 / 8,773,476 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| landsat | tuned | 10 / 5 | 8,740,708 / 8,740,708 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| landsat | gap32 | 10 / 5 | 8,773,476 / 8,773,476 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| landsat | gap256 | 10 / 5 | 8,773,476 / 8,773,476 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| fragments | source | 154 / 225 | 3,727,653 / 3,727,653 | 774 / 774 | 774 / 774 | 0 / 0 | Yes | No |
+| fragments | table | 145 / 217 | 3,753,099 / 3,753,099 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| fragments | tuned | 146 / 218 | 3,753,099 / 3,753,099 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| fragments | gap32 | 54 / 170 | 6,438,450 / 5,042,068 | 0 / 22,628 | 0 / 22,628 | 0 / 0 | No | No |
+| fragments | gap256 | 21 / 13 | 8,166,255 / 12,095,797 | 0 / 3,929,542 | 0 / 3,781,150 | 0 / 148,392 | Yes | No |
+| stack | source | 141 / 528 | 60,935,771 / 60,935,771 | 742 / 742 | 742 / 742 | 0 / 0 | Yes | No |
+| stack | table | 124 / 521 | 60,959,111 / 60,959,111 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| stack | tuned | 125 / 522 | 60,959,111 / 60,959,111 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| stack | gap32 | 124 / 521 | 60,959,111 / 60,959,111 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+| stack | gap256 | 124 / 521 | 60,959,111 / 60,959,111 | 0 / 0 | 0 / 0 | 0 / 0 | Yes | No |
+
+### Sharded Zarr
+
+Request counts include HEAD and GET. Each pair is the first call and the repeat on the same open source. The capped trial permits at most 14 requests. [Access](../shard_access.py) · [Additional operations](../shard_operations.py).
+
+| Reader | Cap | Answers | Requests | GETs | Body B |
+| --- | --- | --- | --- | --- | --- |
+| carve | — | 2 | 10 / 2 | 8 / 0 | 1,801,839 / 0 |
+| carve | 14 | 2 | 10 / 2 | 8 / 0 | 1,801,839 / 0 |
+| zonal_stats | — | 2 | 11 / 2 | 9 / 0 | 1,801,839 / 0 |
+| zonal_stats | 14 | 2 | 11 / 2 | 9 / 0 | 1,801,839 / 0 |
+| zarr-python | — | 2 | 4 / 4 | 4 / 4 | 1,801,839 / 1,801,839 |
+
+## Additional regression controls
+
+Each codec pass plans 32 TIFFs and 320 windows, including partial strips and masked samples. The mixed GeoPackage contains 416 records. Each of three vector trials also tries a separate invalid file. The two near-threshold controls have 102 cases each, on two formats and two CPU budgets. Missing results are shown as dashes. Check exceptions before interpreting a zero. [Raw ledger](../data/rc/public/challenge/probes.json) · [Verification](../challenge_review.py).
+
+| Pass | Exceptions | Images | Windows | Window differences | Table differences | In order | Vector differences | Invalid rejected | Geometry errors | Weight errors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 32 | 320 | 0 | 0 | 3 | 0 | 3 | 0 | 0 |
+| 2 | 0 | 32 | 320 | 0 | 0 | 3 | 0 | 3 | 0 | 0 |
+
+### Affine geometry and masks
+
+Of 168 planned tables, 168 returned rows, 112 passed and 0 failed to return a table. Among 18,144 returned rows, 696 had a mismatch. That covers 10 distinct combinations of footprint and value pattern, or 42 when distinguishing grids. Differences between equivalent ring representations affected 0 discrete fields. Repeated table changes · 0. [All settings](../data/export/affine_checks.csv) · [Rational reference](../affine_oracle.py).
+
+| Field | Disagreements |
+| --- | --- |
+| median | 624 |
+| minority | 48 |
+| p25 | 228 |
+| p50 | 624 |
+| p75 | 192 |
+
+| Decision | Disagreements |
+| --- | --- |
+| equal class masses | 48 |
+| next value at exact CDF crossing | 1668 |
+
+[Every disagreement with exact class masses](../data/export/affine_disagreements.csv). Counts include both median fields and repeated configurations.

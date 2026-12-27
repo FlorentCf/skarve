@@ -89,6 +89,10 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    partitions)
+        components=(py engine)
+        series=()
+        ;;
     effects)
         components+=(r cogzilla)
         reference=(three thirty retail hex drive http)
@@ -125,7 +129,7 @@ case "${STUDY:?}" in
         ;;
     zarr)
         components+=(zarr-http)
-        reference=(three thirty drive)
+        reference=(three thirty drive retail)
         series=(zarr-v2 zarr-v3 zarr-shard zarr-http-v2 zarr-http-v3 zarr-http-shard zarr-default-shard)
         ;;
     http)
@@ -206,7 +210,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == challenge ]]; then
+        if [[ $STUDY == challenge || $STUDY == partitions ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -254,6 +258,9 @@ case "$1" in
         elif [[ $STUDY == challenge ]]; then
             phase="codec and geometry controls"
             "$py" -B "$root/challenge.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == partitions ]]; then
+            phase="single-file partitions and merge order"
+            "$py" -B "$root/partition_probe.py" "$work" "$work/probes.json"
         elif [[ $STUDY == effects ]]; then
             phase="metadata and client lifecycle controls"
             "$py" -B "$root/effects.py" "$work" "$work/probes.json"

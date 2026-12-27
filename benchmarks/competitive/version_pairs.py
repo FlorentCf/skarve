@@ -39,6 +39,7 @@ def settings(work,root):
     return argparse.Namespace(work=work/"frozen",reference=work/"ref",bench=work/"gdal",r=work/"r",
                               library=root/"engine/target/release/libraster_engine.so",
                               bindings=root/"engine/bindings/python",logs=root/"version-logs",
+                              output=root/"version-results",skv=work/"skv",
                               cache_mib=128,memory_mib=None,reuse_index=None)
 
 
@@ -69,6 +70,8 @@ def measure(name,cpu,args):
             keys=("ok","status","ms","cpu_ms","rss_mib","logical_read","physical_read",
                   "client_ms","open_inputs_after","check")
             row.update({field:result.get(field) for field in keys})
+            if result.get("error"):
+                row["error"]=result["error"]
             yield row
         assert_input(paths)
     finally:
@@ -112,6 +115,8 @@ def recount(trials,cpus):
                      and (row["rep"],row["order"],row["version"])==info,"Different paired schedule")
                 i,position,k=info
                 by_version[k][i]=row
+                must(row["status"] in ("ok","invalid","failed","unavailable","timeout","unsupported"),
+                     "Undeclared comparison status")
                 if position==0 and i:
                     order[i]=k
                 if row["status"]=="ok":

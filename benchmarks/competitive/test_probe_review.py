@@ -52,6 +52,19 @@ class PublicProbes(unittest.TestCase):
         trials=deepcopy(self.raw)
         trials["open_policy"]["data"]["measurements"]["stack"][0]["body_bytes"]+=1
         self.assertRaises(ValueError,probe_review.review,trials)
+
+    def test_overlap_distinguishes_extra_from_repeated_bytes(self):
+        ranges=[(2,5,True),(1,4,True),(3,7,True),(7,8,False),(10,11,True)]
+        self.assertEqual(probe_review.overlap(ranges),{1:5,2:2,3:1})
+        self.assertEqual(probe_review.overlap([(1,2,True)]*5),{5:1})
+        self.assertRaises(ValueError,probe_review.overlap,[(2,2,True)])
+        self.assertRaises(ValueError,probe_review.overlap,[])
+        sample,=[r for r in self.report["transfers"] if
+                 (r["case"],r["api"],r["policy"])==("fragments","zonal_stats","gap256")]
+        self.assertEqual(sample["peak"],3)
+        self.assertEqual(sample["duplicate"],sample["twice"]+sample["thrice"])
+
+    def test_require_the_whole_shard_operation_trace(self):
         bad=deepcopy(self.raw)
         bad["shard_access"]["data"]["trials"][1]["queries"]=[]
         self.assertRaises(ValueError,probe_review.review,bad)

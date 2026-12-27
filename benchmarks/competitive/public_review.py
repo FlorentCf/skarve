@@ -27,8 +27,8 @@ PART, PER_STEP, STEPS = 3700, 9, 9
 PER_JOB = 48
 SPLITS = (1,2,3,4,5,6,8,12)
 LIMIT = 64 << 20
-DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine")
-EXPERIMENTS=(*DIAGNOSTICS,"bands")
+DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands")
+EXPERIMENTS=(*DIAGNOSTICS,"partitions")
 
 
 def digest(b):

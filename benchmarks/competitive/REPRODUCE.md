@@ -323,11 +323,14 @@ python -BS -c 'from public_ledger import baseline; print(sorted(baseline()))'
 python -BS probe_review.py --out "$work/probe-review.json"
 python -BS challenge_review.py --out "$work/challenge-review.json"
 python -BS affine_review.py --out "$work/affine-review.json"
+python -BS band_review.py --out "$work/band-review.json"
 # Rebuild the rational masses and independently compare all clipped cells with GEOS.
 "$py" -B affine_oracle.py --geos
 # To also rebuild every codec answer from the seeded arrays, use the NumPy environment.
 "$py" -B challenge_review.py --arrays
 ```
+
+The [validation tables](tables/VALIDATION.md) come from [both scored passes](data/export/verification.json). The [replay](verification.py) reads the numerical and transfer ledgers separately from the benchmark clocks. [Band selection builds](data/export/band_builds.csv), [query settings](data/export/band_cells.csv) and [paired estimates](data/export/band_pairs.csv) come from the separate `bands` public study. The reader recomputes each projected answer key from the archived all-band reference and verifies its digest before comparing the selected statistics.
 
 To remeasure, run the manual workflow on a public branch containing the [driver](public_study.sh) and the desired engine commit. Use a standard free `ubuntu-24.04` runner. The program accepts a study name and a full engine SHA. This example uses the diagnostic study and keeps new files outside the permanent record.
 
@@ -343,6 +346,46 @@ python -BS public_ledger.py "$source_id" "$review_id" "$sha" "$work/review"
 ```
 
 The source job creates the artifact. The read-only review verifies the digest, decompresses only the allowlisted JSON ledgers and validates them against the receipt. It exports the same records in numbered XZ and URL-safe base64 pages for clients that can read public job annotations but cannot download expiring storage links. Choose 1 through 6, 8 or 12 parts in the review filter. Recent source runs give a **Review parts** notice for the 48-page limit per job. If the pages do not fit, repeat only the review with more parts. [Recovery](public_review.py) checks page numbering, identifiers and hashes before restoring the original UTF-8 bytes. The local archive retains the verified tables and review headers without a second copy of the encoded transport.
+
+### Preserve a replacement candidate separately
+
+The [handoff](freeze.py) requires a full immutable commit in a comment on PR #20, the same object on the release branch when captured, and the matching completed CI and wheel workflows. Capture it only once. The engine is selected independently of the workflow ref. Use the IDs for those exact jobs. An intermediate branch tip alone is insufficient.
+
+```bash
+git fetch origin refs/heads/rc/v0.5.0:refs/remotes/origin/rc/v0.5.0
+python -BS freeze.py "$sha" "$comment_id" "$ci_run" "$wheel_run" --out data/recheck/freeze.json
+python -BS recheck.py --partial --check-git
+```
+
+Commit that handoff record to the benchmark branch before starting the new public runs. The [offline verifier](verify_study.py) recognizes a standalone handoff. Once a result is included, it requires the complete second report. Work in progress can be audited with the partial check above. The original measurements, exports, decisions and [dashboard](dashboard.html) stay under the original paths.
+
+Use the frozen SHA with the same manual workflow commands as above. The complete [plan](recheck.py) consists of the following filters. Each study has its own measurement and review. For a replication filter, wait for the previous replication to complete before dispatching the next one. Use the same rule for its paired review. The workflow cancels overlapping runs in those groups.
+
+| Workflow mode | Filters | Evidence |
+|---|---|---|
+| `study` | `family temporal http zarr tiles commands sessions formats metrics geometry defaults methods` | Measured series, including construction on that VM where required |
+| `study` | `probes challenge effects versions reopens footprint imports affine bands` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
+| `replicate` | `layouts full population native transfer strips` | Both hosts plus `review-pairs` with `filter=rounds` for the same source run |
+| `replicate` | `live scale` | Original records for both hosts, no paired review |
+
+For `study`, use the number printed under **Review parts** as the `review-study` filter. Check the original artifact, SHA and review together. Preserve unsuccessful runs separately. For the country tests retain the [existing input lock](data/definitions/transfer_inputs.json). Keep the 256-pixel compile in the primary program even if a package default changes. The separate `bands` program measures compilation without options.
+
+```bash
+# Once per study, including each diagnostic
+python -BS public_ledger.py "$source_id" "$review_id" "$sha" data/recheck/public
+# For each replicate filter, record its source and any paired review
+python -BS action_data.py --notes --out data/actions "$source_id"
+# For layouts, full, population, native, transfer and strips
+python -BS action_data.py --notes --out data/actions "$review_id"
+python -BS recheck.py --panel "$filter" --source "$source_id" --review "$review_id"
+# For live and scale only
+python -BS recheck.py --panel "$filter" --source "$source_id"
+# Once all inputs have been checked
+python -BS recheck.py --write
+python -BS audit_decisions.py --replacement
+```
+
+The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
 
 ### Paired runs and special workloads
 

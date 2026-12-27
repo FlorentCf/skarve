@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from verify_study import check_links, compare, fingerprint
+from verify_study import check_links, compare, fingerprint, replacement_stage
 
 
 class InventoryTests(unittest.TestCase):
@@ -25,6 +25,19 @@ class InventoryTests(unittest.TestCase):
         self.doc.write_text("[untracked](local.md)")
         with self.assertRaisesRegex(ValueError, "local.md"):
             check_links(self.root, self.paths)
+
+    def test_candidate_handoff_is_distinct_from_a_partial_or_complete_study(self):
+        freeze=Path("data/recheck/freeze.json")
+        cohort={Path(s) for s in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md",
+                                  "data/recheck/intervals.csv","data/recheck/export/decisions.csv")}
+        self.assertIsNone(replacement_stage(self.paths))
+        self.assertEqual(replacement_stage(self.paths|{freeze}),"handoff")
+        self.assertEqual(replacement_stage(self.paths|{freeze}|cohort),"evaluation")
+        for item in cohort|{Path("tables/RECHECK_VALIDATION.md"),Path("data/recheck/public/http/receipt.json")}:
+            self.assertRaises(ValueError,replacement_stage,self.paths|{item})
+            self.assertRaises(ValueError,replacement_stage,self.paths|{freeze,item})
+        for item in cohort:
+            self.assertRaises(ValueError,replacement_stage,(cohort-{item})|{freeze})
 
     def test_duplicate_and_escaped_headings(self):
         self.doc.write_text("# Overview\n## Zürich, 3 km?\n## Zürich, 3 km?\n"

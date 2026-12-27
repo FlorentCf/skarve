@@ -194,7 +194,7 @@
     <section id="mix" aria-labelledby="mix-title" hidden>
       <div class="heading">
         <div><h2 id="mix-title">What will your request mix cost?</h2>
-          <p>Choose one population raster and estimate time until its next update. Each reader pays its setup cost once.</p></div>
+          <p>Choose one population raster and estimate time until its next update. Each reader pays its setup cost once. <a id="band-jump" href="#band-study" hidden>Compare selected bands</a></p></div>
         <button id="mix-export" class="action">Export estimate CSV</button>
       </div>
       <div id="mix-scope">
@@ -228,6 +228,26 @@
         <ul id="mix-excluded"></ul>
       </details>
       <p class="hint"><a id="mix-source">Underlying measurements</a> · <a id="mix-formula">Calculation method</a></p>
+      <section id="band-study" class="diagnostic" aria-labelledby="band-title" tabindex="-1" hidden>
+        <div class="heading">
+          <div><h2 id="band-title">Do you need every band?</h2>
+            <p>Compare a direct TIFF with eight ways to build an SKV. Choose the bands your application reads and how many identical calls it makes before the raster changes.</p></div>
+          <button type="button" class="action" id="band-export">Export layout CSV</button>
+        </div>
+        <div class="control-options">
+          <label>File and workload<select id="band-case"></select></label>
+          <label>Requested bands<select id="band-selection"></select></label>
+          <label>CPUs<select id="band-cpu"><option>4</option><option>1</option></select></label>
+          <label>Calls before refresh<input id="band-uses" type="number" min="1" max="1000000" step="1" value="100" required></label>
+        </div>
+        <p id="band-fact" class="control-fact" role="status" aria-atomic="true"></p>
+        <div class="scroll" id="band-wrap" tabindex="0" role="region" aria-label="Layout costs including one build">
+          <table id="band-table" aria-label="Total time estimates and measured query intervals"></table>
+        </div>
+        <p class="hint">Bars show estimated total time on a linear scale. Each estimate adds one median build to the number of calls times the median query. Payback is the first call strictly cheaper than direct TIFF. Never means the measured query medians imply no finite crossing.</p>
+        <p class="hint">Direct / reader divides query times within each round. Above 1× favors the reader. These are pointwise 95% intervals over 13 pairs on one worker. The projections have no confidence bounds. Disk shows the extra space for the retained SKV. CPU time and logical reads are in the CSV.</p>
+        <p class="hint">Labels show chunk width in pixels. Delta means byte prediction. Grouped rows store all bands together. All other explicit builds use independent bands. Default uses no compile options. <a id="band-source">Public run</a></p>
+      </section>
     </section>
     <section id="scaling" aria-labelledby="scale-title" hidden>
       <div class="heading">

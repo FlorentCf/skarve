@@ -169,12 +169,17 @@ def export_rows(data):
                 must(trial["status"]=="invalid" and trial["mismatches"]==4,
                      "Different verdict on identical values")
         return trial
-    local, = (s for s in data["series"] if s["study"]=="million")
-    folder = ROOT/local["source"]
-    verify(audit,folder)
-    for r in rows(folder/"trials.jsonl"):
-        yield flatten(local["name"],None,None,r)
+    originals=[s for s in data["series"] if s["study"]=="million"]
+    if data.get("recheck"):
+        must(not originals,"Local scale runs are confined to the initial study")
+    else:
+        local,=originals
+        folder = ROOT/local["source"]
+        verify(audit,folder)
+        for r in rows(folder/"trials.jsonl"):
+            yield flatten(local["name"],None,None,r)
     runs = {s["run"]:s["commit"] for s in data["series"] if s["study"]=="scale"}
+    must(len(runs)==1 and set(runs.values())=={data["candidate"]},"Mismatched public scale replicas")
     for run,candidate in runs.items():
         for name,job,meta,records,header in decode(read_json(ROOT/f"data/actions/{run}.json"),candidate):
             for r in records:

@@ -77,6 +77,9 @@ class StudyLedger(unittest.TestCase):
                 self.assertIn(step,SERIES)
         self.assertEqual(plans["family"].split(),["compile","primary","confirm"])
         self.assertEqual(plans["probes"],"")
+        from public_review import EXPERIMENTS
+        self.assertIn("partitions",EXPERIMENTS)
+        self.assertEqual(plans["partitions"],"")
         from recheck import WORKERS
         for key,steps in WORKERS.items():
             self.assertEqual(plans[key].split(),steps.split())
@@ -85,6 +88,24 @@ class StudyLedger(unittest.TestCase):
         baseline=ledger.baseline()
         self.assertEqual(len(baseline),8)
         self.assertEqual(len(baseline["check_candidate"]["data"]["failures"]),34)
+
+    def test_public_inputs_cover_every_locked_case(self):
+        from agreement import CASES
+        from reproduce import SERIES
+        text=(ROOT/"public_study.sh").read_text()
+        pattern=r"^    ([a-z0-9-]+)\)\n((?:        [^\n]*\n)*?)        series=\(([^)]*)\)"
+        checked={}
+        for key,options,tags in re.findall(pattern,text,re.M):
+            declared=re.search(r"reference=\(([^)]*)\)",options)
+            # With no --cases values the oracle builds every answer.
+            refs=set(declared.group(1).split()) if declared else set(CASES)
+            self.assertFalse(refs-CASES.keys(),key)
+            required={case for tag in tags.split() for step in SERIES[tag]["steps"]
+                      for group in re.findall(r" --cases (.*?)(?: --|$)",step) for case in group.split()}
+            self.assertFalse(required-refs,key)
+            checked[key]=required
+        self.assertIn("retail",checked["zarr"])
+        self.assertEqual(len(checked["family"]),9)
 
     def test_self_contained_copy(self):
         with tempfile.TemporaryDirectory() as temp:

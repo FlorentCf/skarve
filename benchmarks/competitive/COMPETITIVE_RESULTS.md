@@ -8,6 +8,7 @@ This report evaluates [`63efb72361b9f4abd6b102a4292ac45da09c148b`](CANDIDATE.md)
 
 | Question | Where to check |
 |---|---|
+| Which correctness issues are reproducible? | [Numerical and HTTP checks](tables/VALIDATION.md), [rational controls](data/export/affine_checks.csv), [oracle audit](AUDIT.md) |
 | Which results support a formal decision? | [Registered tables](tables/PRIMARY.md), [306 decisions](data/export/decisions.csv), [losses](LOSSES.md), [printed interval sources](data/intervals.csv) |
 | What if my data, program or query sequence differs? | [Population planning](HORIZON.md), [access patterns](tables/ACCESS.md), [observed sessions](tables/SESSIONS.md), [format choices](tables/FORMATS.md) |
 | How do other architectures fare? | [Specialized methods](SPECIALISTS.md), [alternative pixel rules](PIXEL_RULES.md), [design trade-offs](ARCHITECTURE.md) |

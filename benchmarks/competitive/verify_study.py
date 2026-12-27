@@ -100,13 +100,37 @@ def check_links(root, files):
     return total
 
 
+def replacement_stage(files):
+    """Only a standalone CI handoff may be sealed before all replacement results exist."""
+    freeze=Path("data/recheck/freeze.json")
+    docs={Path(a) for a in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md")}
+    published={p for p in files if p.is_relative_to("data/recheck") or p in docs or
+               p.as_posix().startswith("tables/RECHECK_")}
+    if not published:
+        return None
+    must(freeze in published,"Replacement evidence without a handoff")
+    if published=={freeze}:
+        return "handoff"
+    required=docs|{Path("data/recheck/intervals.csv"),Path("data/recheck/export/decisions.csv")}
+    must(required<=published,"Incomplete replacement publication")
+    return "evaluation"
+
+
 def check_exports(data, root, files):
     expected = render(data)
     expected.update({"dashboard.html": html(data), "COMPETITIVE_LANDSCAPE.md": catalog.render()})
     extra=0
-    if Path("data/recheck/freeze.json") in files:
+    stage=replacement_stage(files)
+    state={}
+    if stage=="handoff":
+        from freeze import frozen
+        state=dict(stage=stage,candidate=frozen(compare_git=True))
+    elif stage=="evaluation":
         import recheck
         updated=recheck.gather(compare_git=True)
+        state=dict(stage=stage,candidate=updated["candidate"],series=len(updated["series"]),
+                   configurations=sum(len(s["cells"]) for s in updated["series"]),
+                   registered=len(updated["decisions"]))
         expected.update(recheck.render(updated))
         directory=Path("data/recheck/export")
         extra=verify_exports(updated,root,files,directory)
@@ -119,7 +143,7 @@ def check_exports(data, root, files):
     count=verify_exports(data,root,files,exports)
     audit_decisions.verify(audit_decisions.recalculate(), root / exports / "decisions.csv")
     audit_decisions.verify(audit_decisions.recalculate(audit_decisions.EARLY), root / exports / "preliminary.csv")
-    return len(expected) + count + extra
+    return len(expected) + count + extra,state
 
 
 def verify_exports(data,root,files,exports):
@@ -147,14 +171,16 @@ def verify(record=False):
         compare(previous["files"], identity)
     check_drivers()
     data = gather()
-    n = check_exports(data, ROOT, files)
+    n,replacement = check_exports(data, ROOT, files)
     citations=verify_quotes.verify()
-    if Path("data/recheck/freeze.json") in files:
+    if replacement.get("stage")=="evaluation":
         citations+=verify_quotes.verify(replacement=True)
     links = check_links(ROOT, files)
     summary = dict(series=len(data["series"]), configurations=sum(len(s["cells"]) for s in data["series"]),
                    registered=len(data["decisions"]), regenerated=n, relative_links=links,
                    printed_intervals=citations)
+    if replacement:
+        summary["replacement"]=replacement
     if record:
         manifest = dict(schema=1, candidate=CANDIDATE, counts=summary, files=identity)
         with path.open("x", encoding="utf-8") as handle:

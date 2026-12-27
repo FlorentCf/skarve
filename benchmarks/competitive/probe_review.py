@@ -118,6 +118,24 @@ def ranks(per_cell,tables):
     return dict(carve=results,table=verified)
 
 
+def overlap(segments):
+    """Partition an object by exact range multiplicity. Intervals are half open."""
+    events=Counter()
+    for start,stop,_ in segments:
+        must(type(start) is int and type(stop) is int and 0<=start<stop,"Invalid range")
+        events[start]+=1
+        events[stop]-=1
+    counts=Counter()
+    last=active=0
+    for offset,change in sorted(events.items()):
+        if active:
+            counts[active]+=offset-last
+        active+=change
+        last=offset
+    must(counts and active==0,"Missing or unclosed ranges")
+    return counts
+
+
 def transfers(result,ranges):
     used=set()
     must(result["policies"]==remote.POLICIES and set(result["measurements"])==set(remote.NAMES),
@@ -134,13 +152,20 @@ def transfers(result,ranges):
             union=remote.intervals(gets)
             unique=sum(b-a for a,b in union)
             actual=sum(b-a for a,b,_ in gets)
+            levels=overlap(gets)
+            must(sum(levels.values())==unique and sum(k*n for k,n in levels.items())==actual,
+                 "HTTP coverage integral disagrees")
             must(len(gets)==r["gets"] and sum(c for a,b,c in gets)==r["conditional_gets"] and
                  remote.digest(union)==r["union_sha256"] and len(union)==r["segments"] and
                  actual==r["body_bytes"] and unique==r["unique_bytes"] and
                  actual-unique==r["duplicated"] and 0<=r["max_scaled"]<=1e-5,
                  "HTTP bytes or answer inconsistent")
             yield dict(case=case,api=r["api"],policy=r["policy"],gets=len(gets),heads=r["heads"],
-                       body=actual,duplicate=actual-unique,size=size,distinct=unique)
+                       body=actual,duplicate=actual-unique,size=size,distinct=unique,
+                       twice=sum(v for k,v in levels.items() if k>=2),
+                       thrice=sum(v for k,v in levels.items() if k>=3),peak=max(levels),
+                       united=r["union_sha256"],ranges=key,answer=r["answer_sha256"],
+                       conditional=r["conditional_gets"],max_scaled=r["max_scaled"])
     must(used==set(ranges),"Unused HTTP traces")
 
 
@@ -160,6 +185,8 @@ def shards(data,operations):
                  "Different Zarr answer")
             must(not limit or q["total_requests"]<=limit,"Request ceiling breached")
         rows.append(dict(reader=reader,limit=limit,gets=[q["get_requests"] for q in trial["queries"]],
+                         requests=[q["total_requests"] for q in trial["queries"]],
+                         body=[q["body_bytes"] for q in trial["queries"]],
                          completed=sum(q.get("sum")==data["expected"] for q in trial["queries"])))
     before=base["shard_operations"]["data"]
     must(all(operations[k]==before[k] for k in before if k not in ("checks","library_sha256")),

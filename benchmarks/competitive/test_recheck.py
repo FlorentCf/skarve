@@ -33,6 +33,36 @@ class Verification(unittest.TestCase):
         self.assertEqual(sum(sum(c["recorded"] for c in s["cells"]) for s in sessions),2170)
         self.assertRaises(ValueError,check.inputs,RELEASE/"public/formats","sessions",CANDIDATE)
 
+    def test_scale_and_lzw_grid_replicas_keep_every_public_job(self):
+        from public_scale import export_rows
+        sources=read_json(RELEASE/"runs.json")
+        controls=read_json(RELEASE/"counters.json")
+        for key in ("transfer","strips","scale"):
+            reports=check.panel(key,sources[key],controls.get(key),CANDIDATE)
+            self.assertEqual(len(reports),2)
+            self.assertEqual({q["study"] for q in reports},{key})
+            self.assertEqual({q["commit"] for q in reports},{CANDIDATE})
+        data=dict(recheck=True,candidate=CANDIDATE,series=reports)
+        rows=list(export_rows(data))
+        self.assertEqual(len(rows),2*2*8*14)
+        self.assertEqual({r["run"] for r in rows},{sources["scale"]})
+        self.assertEqual(len({r["job"] for r in rows}),2)
+        self.assertRaises(ValueError,list,export_rows(dict(data,candidate="a"*40)))
+        self.assertRaises(ValueError,list,export_rows(dict(data,series=[*reports,dict(study="million")])))
+        self.assertRaises(ValueError,check.panel,"scale",sources["scale"],controls["full"],CANDIDATE)
+
+    def test_transfer_requires_a_frozen_object_and_matching_job(self):
+        guard=check.replications.check_transfer_commit
+        guard(CANDIDATE)
+        with tempfile.TemporaryDirectory() as d,patch("freeze.RECHECK",Path(d)), \
+                patch("freeze.frozen",return_value="d"*40):
+            self.assertRaises(ValueError,guard,"d"*40)
+            (Path(d)/"freeze.json").touch()
+            guard("d"*40)
+            self.assertRaises(ValueError,guard,"f"*40)
+            self.assertRaises(ValueError,check.panel,"transfer",read_json(RELEASE/"runs.json")["transfer"],
+                              read_json(RELEASE/"counters.json")["transfer"],"d"*40)
+
     def test_no_fallback_to_old_ledger(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

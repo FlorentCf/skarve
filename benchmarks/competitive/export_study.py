@@ -180,6 +180,9 @@ def process_controls(data,*,dashboard=False):
             ("reopen_pairs",reopens,None,reopens["pairs"]),
             ("footprint",batch,None,batch["cells"]),
             ("footprint_pairs",batch,None,batch["pairs"])]
+    import band_review
+    bands=result("bands",band_review)
+    panels.extend(("band_"+k,bands,None,bands[k]) for k in ("cells","pairs","builds"))
     if not dashboard:
         import effects_review
         import import_review
@@ -214,7 +217,9 @@ def write_exports(data,out):
             data.get("recheck") and any(s["study"]=="native-cli" for s in data["series"])):
         from cli_io import export_rows as io_rows
         import public_index
+        import verification
         public_index.write(public_index.workers(data),out)
+        verification.save(verification.load(data),out)
         import affine_review
         affine=data["diagnostics"]["affine"] if data.get("recheck") else affine_review.analyze()
         must(affine["candidate"]==data["candidate"],"Unrelated affine verification")

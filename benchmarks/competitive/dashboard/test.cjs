@@ -503,6 +503,56 @@ async function test(page) {
       }
     }
     await page.click("#mix-rows summary");
+    if (controls.band_cells) {
+      await page.click("#band-jump");
+      const groups=controls.band_cells.filter(r=>r.method==="direct");
+      assert.equal(groups.length,48);
+      assert.equal(controls.band_builds.length,64);
+      assert.equal(controls.band_pairs.length,48*24);
+      for (const [i,g] of groups.entries()) {
+        const match=r=>r.case===g.case && r.selection===g.selection && r.cpus===g.cpus;
+        const calls=[1,5,120,1000000][Math.floor(i/2)%4];
+        await page.selectOption("#band-case",g.case);
+        await page.selectOption("#band-selection",g.selection);
+        await page.selectOption("#band-cpu",String(g.cpus));
+        await page.fill("#band-uses",String(calls));
+        const values=await csv("#band-export");
+        const expected=controls.band_cells.filter(match);
+        assert.equal(values.length,9);
+        assert.equal(await page.locator("#band-table tbody tr").count(),9);
+        assert.equal(await page.locator("#band-table .latency-bar").count(),expected.filter(r=>r.eligible).length);
+        let last=0;
+        for(const row of values) {
+          const r=expected.find(v=>v.method===row.method);
+          const direct=controls.band_pairs.find(v=>match(v) && v.other==="direct" && v.target===r.method);
+          assert.equal(+row.calls,calls);
+          assert.equal(row.case,g.case);
+          assert.equal(row.selection,g.selection);
+          assert.equal(+row.cpus,g.cpus);
+          assert.equal(row.eligible,String(r.eligible));
+          assert.equal(row.bands,r.bands==null?"":JSON.stringify(r.bands));
+          assert.equal(row.direct_over_query,String(direct?.ratio??""));
+          assert.equal(row.first_cheaper,String(direct?.first_cheaper??""));
+          if(!r.eligible) {
+            assert.equal(row.total_ms,"");
+            last=Infinity;
+            continue;
+          }
+          const total=calls*r.ms+(r.build_ms||0);
+          assert.equal(+row.total_ms,total);
+          assert.ok(total>=last);
+          last=total;
+        }
+      }
+      for (const invalid of ["","-2","0","2.1","1000001"]) {
+        await page.fill("#band-uses",invalid);
+        assert.ok(await page.isDisabled("#band-export"));
+        assert.ok(await page.isHidden("#band-wrap"));
+      }
+      await page.fill("#band-uses","50");
+      assert.ok(await page.isEnabled("#band-export"));
+      assert.ok(await page.isVisible("#band-wrap"));
+    }
     await audit();
     for (const width of [320,375,390,568,768,870,880,1280]) {
       await page.setViewportSize({width,height:840});

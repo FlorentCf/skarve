@@ -19,7 +19,7 @@ FIELDS={"pointwise":"ratio","simultaneous":"ratio","saving_pointwise":"paired_sa
         "process_pointwise":"process_ratio","query_pointwise":"query_ratio"}
 CONTEXT=("series","run","case","cpus","target","rival","engine","other","clock","boundary","delay",
          "state","policy","call","calls","pattern","count","raster","comparison","denominator_count",
-         "zones_from","zones_to","cpus_from","cpus_to")
+         "zones_from","zones_to","cpus_from","cpus_to","selection")
 
 
 def quotes(root,documents):

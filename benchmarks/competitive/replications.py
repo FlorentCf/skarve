@@ -224,6 +224,13 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
         dict(enumerate(times,1))
 
 
+def check_transfer_commit(commit):
+    if commit!=CANDIDATE:
+        from freeze import frozen, RECHECK
+        must((RECHECK/"freeze.json").is_file() and commit==frozen(),
+             "WorldPop transfer requires a frozen release candidate")
+
+
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=False):
     must(not strips or workloads==TRANSFER,"Unexpected strip comparison")
     budgets = (strip_trials.CPU,) if strips else BUDGETS
@@ -255,7 +262,7 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=Fa
         manifest=verify_terrain(json.loads(tables[TERRAIN_INPUTS]),json.loads(tables[TERRAIN_HEADER]),
                                 split=commit==CANDIDATE)
     if workloads==TRANSFER:
-        must(commit==CANDIDATE,"WorldPop transfer requires the release candidate")
+        check_transfer_commit(commit)
         engines=tuple(strip_trials.ENGINES) if strips else TRANSFER_ENGINES
         expected.update((transfer.HEADER,transfer.PROGRAM))
         if strips:

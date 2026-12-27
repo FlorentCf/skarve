@@ -220,13 +220,13 @@ A narrower block with RSI illustrates why omissions matter. It measured 25 diffe
 
 ## Age and sex breakdown across 20 observed bands
 
-**For these 20 bands, start from the tiled TIFF.** Direct Skarve had the lowest median among all seven readers in each of the 12 combinations of request, CPU budget and host in the [matched experiment](https://github.com/FlorentCf/skarve/actions/runs/52065660922). This includes default SKV and the faster of two traversals each for GDAL and exactextract. The small single-band case points the other way.
+**For these 20 bands, start from the tiled TIFF.** Direct Skarve had the lowest median among all seven readers in each of the 12 combinations of request, CPU budget and host in the [matched experiment](https://github.com/FlorentCf/skarve/actions/runs/52065660922). This includes 256-pixel SKV and the faster of two traversals each for GDAL and exactextract. The small single-band case points the other way.
 
 These [Belgian WorldPop 2020 files](population.py) use the [existing selection rule](../sota/acquire_data.py#L395-L436). The first ten filenames in lexical order for each sex cover age labels 0, 10, 15, 1, 20, 25, 30, 35, 40 and 45. Older groups are absent. Adding those results cannot reconstruct the single-band total. All files were bilinearly warped to the established 100 m projected grid. That can change population totals. Use this experiment for performance estimates only. The shifted Landsat stress grid and weather series provide no demographic evidence.
 
 The circles are centered at 4.35° E, 50.85° N. The store scenario uses 16 by 16 circles at 2 km spacing, each with a 3 km radius. Read paired entries as **AMD EPYC 9V45 / Intel Xeon 6975P-C**, in milliseconds except the last column. Each machine ran 13 randomized rounds after a warm-up. These rows use four CPUs. Terrio was the fastest external reader by median in every row. Each pointwise interval compares Terrio to direct on the same host. [All 168 settings](tables/REPLICAS.md) · [2,352 calls including warm-ups](data/actions/52066925539.json)
 
-| Request | Bands | Direct | Default SKV | Terrio | Terrio / direct, pointwise intervals |
+| Request | Bands | Direct | 256 px SKV | Terrio | Terrio / direct, pointwise intervals |
 |---|---:|---:|---:|---:|---|
 | 3 km | 1 | 3.84 / 3.75 | 3.82 / 3.84 | 2.75 / 2.64 | 0.704 [0.647, 0.788] / 0.701 [0.657, 0.793] |
 | 3 km | 20 | 14.45 / 16.23 | 21.94 / 24.31 | 20.49 / 22.79 | 1.433 [1.364, 1.534] / 1.388 [1.358, 1.421] |
@@ -237,25 +237,61 @@ The circles are centered at 4.35° E, 50.85° N. The store scenario uses 16 by 1
 
 On **one CPU** the closest alternative for the 20-band 3 km request was GDAL feature at 40.39 / 48.60 ms against 39.10 / 44.70 direct. The paired ratios were 1.046 [1.019, 1.054] and 1.086 [1.076, 1.121]. A large advantage on tiny multiband requests would be too strong a claim.
 
-At four CPUs, compiling the 20-band input into default SKV took 3.32 / 2.85 seconds. Storage increased from 195.32 to 222.98 MB. Each SKV query median was also higher than direct, so there is no modeled payback against direct in those rows. The single-band 30 km query would take an estimated 339 / 1,108 calls to amortize against direct. Neither machine recovered that investment within 13 rounds. The next comparison tests layout sensitivity separately.
+At four CPUs, compiling the 20-band input into 256-pixel SKV took 3.32 / 2.85 seconds. Storage increased from 195.32 to 222.98 MB. Each SKV query median was also higher than direct, so there is no modeled payback against direct in those rows. The single-band 30 km query would take an estimated 339 / 1,108 calls to amortize against direct. Neither machine recovered that investment within 13 rounds. The next comparison tests layout sensitivity separately.
 
 ### When smaller chunks pay for themselves
 
 Changing only the layout question changes the practical advice. For recurring **20-band** queries on this particular grid, test 64-pixel chunks for localized requests and 128-pixel chunks with the byte-delta predictor for larger circles. Keep the existing tiled TIFF for a short job. The preparation clock and file size both matter.
 
-The [separate comparison](https://github.com/FlorentCf/skarve/actions/runs/52069524111) paired all nine [SKV settings](layouts.py) with direct Skarve, Terrio, exactextract feature and GDAL feature. Both the single- and four-CPU budgets ran 13 measured rounds and a warm-up. All [2,184 calls](data/actions/52071313497.json) passed. This is exploratory tuning on a known input. The original population experiment remains the comparison with both GDAL and exactextract strategies.
+The [separate comparison](https://github.com/FlorentCf/skarve/actions/runs/52069524111) paired all nine [SKV settings](layouts.py) with direct Skarve, Terrio, exactextract feature and GDAL feature. The baseline explicitly selects 256-pixel chunks, Deflate 3, independent bands, no prediction, summaries and build groups of four. The [selected-band test](tables/BANDS.md) below also invokes the compiler with no options. Both the single- and four-CPU budgets ran 13 measured rounds and a warm-up. All [2,184 calls](data/actions/52071313497.json) passed. This is exploratory tuning on a known input. The original population experiment remains the comparison with both GDAL and exactextract strategies.
 
 Values below use **AMD EPYC 9V45 / Intel Xeon 6975P-C**, four CPUs. D denotes direct Skarve. The ratios are medians of D time divided by tuned SKV time for the listed profile. Columns give the same setting on both machines even where a different variant was marginally faster. The last column prices the complete build at its median cost against D.
 
-| Request | D ms | Default SKV ms | Tested profile | Profile ms | D / profile [95% pointwise] | Payback vs D in calls |
+| Request | D ms | 256 px SKV ms | Tested profile | Profile ms | D / profile [95% pointwise] | Payback vs D in calls |
 |---|---:|---:|---|---:|---|---:|
 | 3 km | 14.96 / 15.49 | 23.45 / 24.18 | 64, band | 3.67 / 3.51 | 3.974 [3.819, 4.891] / 4.415 [4.253, 4.656] | 289 / 207 |
 | 30 km | 34.44 / 40.89 | 53.41 / 66.45 | 128, band, delta | 21.18 / 27.37 | 1.616 [1.566, 1.654] / 1.483 [1.458, 1.536] | 216 / 174 |
 | 256 stores | 38.76 / 45.47 | 65.11 / 74.15 | 64, band | 33.21 / 38.98 | 1.163 [1.135, 1.174] / 1.165 [1.151, 1.186] | 587 / 381 |
 
-For the small circle the direct, default SKV and 64-pixel SKV readers used about 16.73, 19.09 and **1.37 MB** of logical reads on each machine. The paired default-to-64 speed ratios were 6.18 and 6.86. The 64-pixel build took 3.26 / 2.47 seconds and required 228.0 MB. The 128-pixel delta profile took 2.86 / 2.35 seconds and occupied 192.1 MB. Even with fewer logical reads, 64-pixel SKV was slower on the 30 km circle than the 128-pixel delta profile. A count of bytes cannot price geometry, decompression or per-chunk work.
+For the small circle the direct, 256-pixel SKV and 64-pixel SKV readers used about 16.73, 19.09 and **1.37 MB** of logical reads on each machine. The paired 256-to-64 speed ratios were 6.18 and 6.86. The 64-pixel build took 3.26 / 2.47 seconds and required 228.0 MB. The 128-pixel delta profile took 2.86 / 2.35 seconds and occupied 192.1 MB. Even with fewer logical reads, 64-pixel SKV was slower on the 30 km circle than the 128-pixel delta profile. A count of bytes cannot price geometry, decompression or per-chunk work.
 
 The **30 km** lowest medians came from different 128-pixel delta variants at 20.82 / 26.67 ms with build group settings 20 / 1. Both use [individually encoded bands](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/src/skv.rs#L4305-L4319). Neither means storing all twenty bands in one shared packet. The 128-pixel shared row-group variant took 65.88 / 82.09 ms. The nominally fastest variant first had the [lowest modeled total](data/export/all_in.csv) at 603 / 170 calls. At **one CPU**, the fastest median for the 256-store batch came from 64-pixel row groups. The lead over direct was small enough to require 1,276 / 4,788 batches for modeled payback. Do not select a single global default from these three queries.
+
+### When only some bands are needed
+
+**Keep the chunk-width choice explicit.** For these data I would start by trying `byte_delta_v1` on independently stored bands. Keeping 256 pixels per chunk and changing just the predictor was the most consistent single change. For Brussels I would also test 128 with that predictor, particularly when reading all twenty bands. The best median on every 3 km request was plain 64. One small change to a request could turn a useful layout into a poor one.
+
+The [public follow-up](https://github.com/FlorentCf/skarve/actions/runs/52107013353) uses the Belgian stack, a four-band Landsat file, the small 20-slice weather file and a synthetic 20-band UInt16 stack. It pairs the direct reader with eight builds on each CPU budget. One [build](data/export/band_builds.csv) has no options. The other seven use the explicit recipes in the [predeclared design](DECISIONS.md#27-december--can-the-multiband-advice-transfer-to-a-subset). The 13 rounds, independent answer checks and opening boundaries match the other file trials. The other engines retain their original all-band comparisons. These exploratory cases cannot add registered wins.
+
+All **192 builds** and **6,048 calls** passed on one AMD EPYC 9V74 worker. Across the 2,452,212 values checked, the largest error scaled by max(1, absolute reference) was 1.55 × 10⁻¹⁵. Every one of the 324 subset settings returned exactly the corresponding columns from the full-band query, including row order. Each request had one distinct answer across readers and CPU counts. The real no-options build used width 256, no prediction, Deflate, summaries, independent bands and a group of four. It agreed with explicit `band256` in inspected settings, logical digest and byte length. Different builds have distinct file digests.
+
+The next table compares the no-options time divided by the specified query time. Ratios above one favor the reader. Each row covers the same 48 settings. The counts summarize the designs on this machine. The 95% intervals are pointwise and share data, so they cannot establish a population win rate. Equal endpoints at parity count in the middle column.
+
+| Reader | Paired median above 1 | Interval entirely above 1 | Includes 1 | Entirely below 1 |
+|---|---:|---:|---:|---:|
+| Plain 64 | 32 | 24 | 9 | 15 |
+| 256 with byte delta | 43 | 39 | 9 | 0 |
+| 128 with byte delta | 42 | 38 | 10 | 0 |
+| Grouped rows 64 with byte delta | 9 | 8 | 1 | 39 |
+| Grouped rows 128 with byte delta | 3 | 2 | 2 | 44 |
+
+Here are four-CPU medians in ms on the **same Brussels file**. Spread selects bands 20, 1, 14 and 7, in that order. The last two columns give the paired direct TIFF / 128 delta query ratio and first modeled call with lower total cost than TIFF, including the 3,412 ms 128 delta build.
+
+| Query | TIFF | No options | Plain 64 | 256 delta | 128 delta | TIFF / 128 delta [95%] | Calls |
+|---|---:|---:|---:|---:|---:|---|---:|
+| 3 km, all | 17.00 | 29.01 | 4.00 | 15.80 | 5.42 | 3.209 [3.036, 3.302] | 295 |
+| 30 km, all | 43.06 | 71.07 | 41.41 | 54.58 | 27.18 | 1.582 [1.561, 1.618] | 215 |
+| 30 km, spread | 9.97 | 11.74 | 18.04 | 7.91 | 9.67 | 1.018 [0.914, 1.119] | 11,119 |
+| Stores, all | 48.71 | 81.89 | 41.85 | 68.39 | 44.41 | 1.097 [1.088, 1.106] | 794 |
+| Stores, band 20 | 9.47 | 10.47 | 11.39 | 9.85 | 10.44 | 0.916 [0.878, 0.957] | never |
+
+**One counterexample to switching to 64 by default.** The 30 km spread request took less time on the original file than with plain 64. TIFF / 64 was 0.589 [0.537, 0.642]. Even the no-options build was faster than plain 64 at 0.694 [0.626, 0.709]. The 256 delta reader gave TIFF / 256 delta of 1.254 [1.195, 1.409] here. Its estimated payback was 1,768 calls. The marginal medians for 128 delta imply a crossing too, but its interval spans parity. The resulting 11,119 is too unstable for capacity planning.
+
+**A single band in a shared packet.** For band 20 on the synthetic grid with one CPU, grouped rows at 128 took 141.63 ms and read 45.92 MB logically. Independent bands at 128 with the same predictor took 8.73 ms and read 2.59 MB. The grouped version processed nearly as many logical bytes as for all bands. On one CPU in Brussels, 64-pixel grouped rows still had the lowest all-band store median at 93.08 ms. Against the 96.94 ms direct query the full build took a modeled 2,065 batches to recover.
+
+**Limits of the default recommendation.** The 256 delta build was 14.5% smaller in Belgium, 12.9% smaller on Landsat and 13.6% smaller on the synthetic stack. The tiny weather file grew from 75,289 to 77,088 bytes. Its eight intervals against the no-options reader all included parity, with a lower bound as low as 0.895. Setup on that tiny file was noisy too. The no-options four-CPU builds took 113, 498 and 5 ms while using about 6 ms CPU each. Even two builds with matching parameters can differ. The two delta recipes each showed an observed first saving within 13 calls in only five settings, all on Landsat. This evidence supports testing the predictor. It leaves safety across other grids, distributions and reuse patterns open.
+
+Use [every query and setup cost](tables/BANDS.md), the [paired ratios](data/export/band_pairs.csv) or **Workload mix → Compare selected bands** in the [dashboard](dashboard.html). The same disk and build costs apply to every selection from the same file. Each call processes every specified zone, including 256 stores for a batch. Estimates beyond the observed sequence assume the same query times at each repeat.
 
 ## Three more countries, original population files
 
@@ -285,7 +321,7 @@ On the Costa Rica 3 km circle, direct Skarve and exactextract feature each recor
 
 ### Let all readers use a tiled GeoTIFF
 
-**The recommendation changes when everyone can convert.** In a separate [four-CPU replication](https://github.com/FlorentCf/skarve/actions/runs/52077568265), the default SKV was never strictly cheapest at any positive number of identical calls across the 18 combinations of country, workload and host. This statement concerns the estimated **total** cost among 18 tested settings. It uses medians, assumes one request type between refreshes and gives no statistical guarantee at any individual crossing.
+**The recommendation changes when everyone can convert.** In a separate [four-CPU replication](https://github.com/FlorentCf/skarve/actions/runs/52077568265), the 256-pixel SKV was never strictly cheapest at any positive number of identical calls across the 18 combinations of country, workload and host. This statement concerns the estimated **total** cost among 18 tested settings. It uses medians, assumes one request type between refreshes and gives no statistical guarantee at any individual crossing.
 
 We added eight readers of a [standard COG](retile.py) built from each original strip file. Every COG reader pays for conversion once. Each COG uses 256-pixel Deflate tiles without overviews. Each grid and every sample is checked. SKV and the [mapped row table](SPECIALISTS.md) pay their own construction costs. The original direct paths start at zero. All [4,536 calls including warm-ups](data/actions/52079607680.json) passed. The two hosts were [A, Xeon 6973P-C](https://github.com/FlorentCf/skarve/actions/runs/52077568265/job/161026393707) and [B, Xeon 6975P-C](https://github.com/FlorentCf/skarve/actions/runs/52077568265/job/161026393997). Measurements from the preceding study stay separate.
 

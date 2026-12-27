@@ -347,6 +347,8 @@ The registered query clock starts after worker setup. Libraries can defer loadin
 
 The Python `-S` control used no site packages. Native-grid answers matched for the three checked inputs. This says nothing about transforming other coordinate systems or the effect of removing a specific module in isolation. Keep all [first-process ratios](data/export/import_pairs.csv), including the result that preloading pandas made process startup markedly more expensive. No competing times are substituted from other workers.
 
+The [verification tables](tables/VALIDATION.md) reproduce both numerical and transport passes across these studies. They distinguish strict area disagreements from monotonicity errors, and different partitions of the same requested bytes from overfetch. [Machine-readable checks](data/export/verification.json)
+
 ## Which grid changes preserve the answer?
 
 A [separate run](https://github.com/FlorentCf/skarve/actions/runs/52104399981) used 36 footprints from 12 designs including clipped, concave, multipart and holed geometries. Each had three ring representations and three raster value patterns. The five 24 × 24 grids were north-up, translated and scaled, rotated, sheared and south-up. TIFF ran on all five, SKV on the first two. Each trial used one or four CPUs, with two repetitions, once for the ten basic fields and once for the full 21 fields. The [driver](affine_probe.py) verified every affine coefficient, raster sample, mask, CRS and polygon vertex on readback.
