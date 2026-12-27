@@ -1,0 +1,127 @@
+{
+  "category": "higher",
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "higher.py": "adcd4ae787b6c84f9caa6747a3789b79af7b9188adf4fdff3d3537a6598c130b",
+    "higher_api.py": "748f84f05c3fe7627a97912fcf73ef8eac117650f08b18451357919739f42959",
+    "higher_oracle.py": "62a360b50f16f5ba1e3af8f6fe54df60d256a92b7429763f34d770e12d73f5a8",
+    "run.py": "fffb9c21f994fb564fbeb783f40cb379e85966d3914cebd3f13530c3643434b3",
+    "worker.py": "f974860315da99c5951094d14d6b313108688b2734008de8b425e79c9f14692b",
+    "worker.R": "7dd7961443a279ac763bb0c858af51e5aabdd3449e6bc6c6ea45bce9f5329ddc",
+    "agreement.py": "807c5f97371f4d85a339eda4209692311dd912dedf1d0c41a70d116a2cb96dfb",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "data/definitions/higher.json": "39d46639df553db8659f0003c21997f1a47005bf676e03b6c64021aecf5533cc"
+  },
+  "weights": [
+    {
+      "rep": 1,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 567.7968149999999,
+      "cpu_ms": 567.829782
+    },
+    {
+      "rep": 2,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 371.364306,
+      "cpu_ms": 371.329499
+    },
+    {
+      "rep": 3,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 481.507296,
+      "cpu_ms": 479.21313999999995
+    }
+  ],
+  "cpu_ids": [
+    4
+  ],
+  "indexes": {
+    "1/pop.tif.skv": "ab860dc59bcf719a40750801748ec71708a0cb33f768c374434dfd0fc06184c4",
+    "1/rwanda_pop.tif.skv": "9e13fc50e767ea40d8d6e58a809c5d9e9d2751b0ff8db24e1977328e4bc40cbc",
+    "1/dem.tif.skv": "326214a2aada6c8f78beb6274afe453f281458c1aa1e98bc315ab303ea2156ea",
+    "1/landsat.tif.skv": "3331dc0f7763887b1a24225ed384451c095fc9c5d7574191804d6a30dea5f1e7",
+    "1/azores.tif.skv": "3275b23746ca90af7400c754d2250d41255e6d610cb7df49c704cf7194ceb3d7",
+    "1/night.tif.skv": "b80bb60967c224d47fb21bf00be10af8e897b1fa8ba915968b05e9b3098af205"
+  },
+  "reference": {
+    "moments_three": "40bf1ab2069ac73ebcceaf3d0846b5985b6bace19c7c90d8d3ccabc2e8a21781",
+    "moments_thirty": "6b68a6c640dc4e18bc6a5aaaa12e76ebe48227e3d4f7f7324310e387548e25bf",
+    "moments_retail": "c59ed1af320d3f9219b885ef3e272d2728049a7713647700e334ad991eda3b59",
+    "moments_drive": "7338a17f9c8cd8c911dd19533479543ea475a853e59514f382eb68ef58dd1b0f",
+    "moments_admin": "d965fe574ce2ac9b0afdb02e2e60a0963188f87a15e4e6122fd38a9415fb39d8",
+    "moments_coast": "306527a6cea6c3ddf823eb2bf1d88e80a5e257f2d454a98d9feabed51c141cd9",
+    "moments_landsat": "2bdbfb02c5d390121302b4b2570d4e60263631cbd9af9f4e7bc7bbdb3ef9b414",
+    "classes_cover": "bd73967e295a8d43ebcaba75c420fe81ade66878dc6076ac0f09ba43dd338ec5",
+    "shares_cover": "099b5ba4cc23b7c71d4f68f177cf22e1562db261d1defeb542ef897e88419068",
+    "weighted_admin": "e29c586275b4b9780035ae0885af942e7ff3ed96609b3967d05e8a798c7aebf5",
+    "weighted_boxes": "de7210cb01baac1825101b2f17554533006db24b421bfb7452dd823be1504596"
+  },
+  "started": "2026-12-27T00:10:02.187026+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "weighted_boxes",
+    "shares_cover",
+    "moments_landsat",
+    "classes_cover",
+    "weighted_admin",
+    "moments_three",
+    "moments_thirty",
+    "moments_retail",
+    "moments_drive",
+    "moments_admin",
+    "moments_coast"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terrio"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128
+}

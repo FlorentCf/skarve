@@ -322,7 +322,7 @@ SECTIONS = {
                 ("temporal","replica","remaining","recipes","native","features")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","belgium")),
     "FILES":("Environmental data, source versions and large batches",
-             ("native-cli","features-cli","million","environment","stress","dev","more-r","more-r-five")),
+             ("native-cli","features-cli","million","environment","stress","higher","dev","more-r","more-r-five")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
                     ("rectangles","sparse","operators","planar","cog","saga-radius","saga-batches",
                      "geotrellis","sql")),
@@ -411,6 +411,11 @@ def report_rows(s):
                "The verification column is a separate measurement after the last call. "
                "Through 1st includes construction when applicable. Visit cycles the same 25 stores three "
                "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
+    if "weight_preparation" in s:
+        info = s["weight_preparation"]
+        yield (f"Both weighted workloads use the same aligned weight file ({number(info['bytes']/2**20)} MiB). "
+               f"Charge its {number(info['ms'])} ms preparation once to each method, including direct access. "
+               "The shared cost cancels when comparing the break-even points. An SKV replaces only the value TIFF.")
     if "common_conversion" in s:
         info=s["common_conversion"]
         yield (f"All methods read the same Zarr store of {info['files']} files "

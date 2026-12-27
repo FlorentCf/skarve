@@ -1,0 +1,105 @@
+{
+  "terrio": "0.15.0",
+  "value": "d0916202545a9ada10376629bc511f09e8578db87fa82d459a158e5cd13b9efc",
+  "weight": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+  "trials": [
+    {
+      "value_access": "path",
+      "same_path": true,
+      "error": "weighting and value rasters must have identical grids and CRS; align them before analysis"
+    },
+    {
+      "value_access": "lazy",
+      "same_path": true,
+      "rows": 4096
+    },
+    {
+      "value_access": "eager",
+      "same_path": true,
+      "rows": 4096
+    },
+    {
+      "value_access": "path",
+      "same_path": false,
+      "error": "weighting and value rasters must have identical grids and CRS; align them before analysis"
+    },
+    {
+      "value_access": "lazy",
+      "same_path": false,
+      "rows": 4096,
+      "check": {
+        "valid": true,
+        "mismatches": 0,
+        "null_mismatches": 0,
+        "tighter": 0,
+        "slots": 8192,
+        "max_abs": 9.307404980063438e-08,
+        "max_scaled": 1.47904667380101e-11,
+        "first": null,
+        "worst": [
+          "z001268",
+          0,
+          "weighted_sum",
+          4.3719938655515245,
+          4.371993865486861
+        ],
+        "answer_sha256": "98bb6a8e6b7f5d18df8388e1ef87ffa64ac2fe1ea7ffcadce7b81f62a993f810"
+      }
+    },
+    {
+      "value_access": "eager",
+      "same_path": false,
+      "rows": 4096,
+      "check": {
+        "valid": true,
+        "mismatches": 0,
+        "null_mismatches": 0,
+        "tighter": 0,
+        "slots": 8192,
+        "max_abs": 9.307404980063438e-08,
+        "max_scaled": 1.47904667380101e-11,
+        "first": null,
+        "worst": [
+          "z001268",
+          0,
+          "weighted_sum",
+          4.3719938655515245,
+          4.371993865486861
+        ],
+        "answer_sha256": "98bb6a8e6b7f5d18df8388e1ef87ffa64ac2fe1ea7ffcadce7b81f62a993f810"
+      }
+    }
+  ],
+  "lazy": {
+    "crs": "EPSG:4326",
+    "shape": [
+      1,
+      2150,
+      2444
+    ],
+    "transform": [
+      28.861665831219995,
+      0.00083333333,
+      0.0,
+      -1.0483329931400078,
+      0.0,
+      -0.00083333333
+    ]
+  },
+  "eager": {
+    "crs": "EPSG:4326",
+    "shape": [
+      1,
+      2150,
+      2444
+    ],
+    "transform": [
+      28.861665831219995,
+      0.00083333333,
+      0.0,
+      -1.0483329931400076,
+      0.0,
+      -0.00083333333
+    ]
+  }
+}

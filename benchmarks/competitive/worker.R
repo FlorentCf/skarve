@@ -57,7 +57,14 @@ compute <- function(image, v) {
     if (cfg$engine == "exactextractr") {
         # Use the built-in C++ summaries. Returning individual pixels to an
         # R closure is unnecessary and can be very expensive.
-        answer <- exact_extract(image, v, fields, append_cols = "zone_id", force_df = TRUE, progress = FALSE)
+        if (identical(cfg$metrics_profile, "weighted")) {
+            answer <- exact_extract(image, v, fields, weights = rast(cfg$weight), append_cols = "zone_id",
+                                    force_df = TRUE, progress = FALSE)
+            answer$weighted_mean[is.nan(answer$weighted_mean)] <- NA_real_
+        } else {
+            ops <- if (identical(cfg$metrics_profile, "shares")) "frac" else fields
+            answer <- exact_extract(image, v, ops, append_cols = "zone_id", force_df = TRUE, progress = FALSE)
+        }
         ids <- as.character(answer$zone_id)
         keys <- if (nb == 1) fields else unlist(lapply(seq_len(nb), function(i) paste0(fields, ".band_", i)))
         if (!all(keys %in% names(answer))) stop(paste("Unexpected fields", toString(names(answer))))
@@ -147,7 +154,7 @@ once <- function() {
     }
     open <- if (dir.exists("/proc/self/fd")) {
         targets <- Sys.readlink(list.files("/proc/self/fd", full.names=TRUE))
-        sum(targets %in% c(cfg$zones, cfg$geojson, cfg$raster))
+        sum(targets %in% c(cfg$zones, cfg$geojson, cfg$raster, cfg$weight))
     } else NA_integer_
     list(ok=TRUE, open_inputs_after=open, table=list(ids=tab$ids, columns=tab$columns), query_ms=tab$query_ms,
          ms=elapsed, cpu_ms=1000 * sum(used[c("user.self","sys.self")]), rss_mib=rss,

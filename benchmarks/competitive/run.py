@@ -326,8 +326,9 @@ def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
         rounds(args, name, cpus, boundary, configs, pairs, stream, stage)
 
 
-def rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server=None):
-    gate = check_case(args, name)
+def rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server=None, *, gate=None):
+    if gate is None:
+        gate = check_case(args, name)
     workers = {key: Process(args, value) for key,value in configs.items()}
     seed = f"{REG['seed']}/{name}/{boundary}/{cpus}/{stage}"
     print(f"{name} {boundary} {cpus} CPUs, {pairs} measured rounds", flush=True)

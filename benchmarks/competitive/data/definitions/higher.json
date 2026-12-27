@@ -1,0 +1,181 @@
+{
+  "design": {
+    "moments_three": {
+      "count": 1,
+      "raster": "pop.tif",
+      "profile": "moments",
+      "source": "three",
+      "width": 3,
+      "bands": 1,
+      "mode": "single",
+      "label": "Djibouti population within 3 km"
+    },
+    "moments_thirty": {
+      "count": 1,
+      "raster": "pop.tif",
+      "profile": "moments",
+      "source": "thirty",
+      "width": 3,
+      "bands": 1,
+      "mode": "single",
+      "label": "Djibouti population within 30 km"
+    },
+    "moments_retail": {
+      "count": 256,
+      "raster": "pop.tif",
+      "profile": "moments",
+      "source": "retail",
+      "width": 3,
+      "bands": 1,
+      "mode": "batch",
+      "label": "256 overlapping proxy store catchments"
+    },
+    "moments_drive": {
+      "count": 12,
+      "raster": "pop.tif",
+      "profile": "moments",
+      "source": "drive",
+      "width": 3,
+      "bands": 1,
+      "mode": "batch",
+      "label": "12 modeled road catchments of 12 minutes"
+    },
+    "moments_admin": {
+      "count": 416,
+      "raster": "rwanda_pop.tif",
+      "profile": "moments",
+      "source": "admin",
+      "width": 3,
+      "bands": 1,
+      "mode": "batch",
+      "label": "416 Rwanda reporting areas, population"
+    },
+    "moments_coast": {
+      "count": 6,
+      "raster": "dem.tif",
+      "profile": "moments",
+      "source": "coast",
+      "width": 3,
+      "bands": 1,
+      "mode": "batch",
+      "label": "São Miguel coastal districts, elevation"
+    },
+    "moments_landsat": {
+      "count": 1,
+      "raster": "landsat.tif",
+      "profile": "moments",
+      "source": "landsat",
+      "width": 12,
+      "bands": 4,
+      "mode": "single",
+      "label": "Four Landsat bands, original strips"
+    },
+    "classes_cover": {
+      "count": 6,
+      "raster": "azores.tif",
+      "profile": "classes",
+      "source": "cover",
+      "width": 3,
+      "bands": 1,
+      "mode": "batch",
+      "label": "São Miguel coastal districts, Corine land cover"
+    },
+    "shares_cover": {
+      "count": 6,
+      "raster": "azores.tif",
+      "profile": "shares",
+      "source": "cover",
+      "width": 23,
+      "bands": 1,
+      "mode": "batch",
+      "label": "São Miguel coastal districts, Corine land cover"
+    },
+    "weighted_admin": {
+      "count": 416,
+      "raster": "night.tif",
+      "profile": "weighted",
+      "source": "admin",
+      "width": 2,
+      "bands": 1,
+      "mode": "batch",
+      "label": "Rwanda night lights, building weights, 416 reporting areas"
+    },
+    "weighted_boxes": {
+      "count": 4096,
+      "raster": "night.tif",
+      "profile": "weighted",
+      "source": "boxes",
+      "width": 2,
+      "bands": 1,
+      "mode": "batch",
+      "label": "Rwanda night lights, building weights, 4,096 rectangles"
+    }
+  },
+  "weight": {
+    "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+    "bytes": 3150738,
+    "origin_delta_px": [
+      0.0,
+      1.7053025726454506e-11
+    ],
+    "masked": 4413971,
+    "positive": 840629
+  },
+  "cases": {
+    "moments_three": {
+      "sha256": "40bf1ab2069ac73ebcceaf3d0846b5985b6bace19c7c90d8d3ccabc2e8a21781",
+      "empty": 0,
+      "slots": 3
+    },
+    "moments_thirty": {
+      "sha256": "6b68a6c640dc4e18bc6a5aaaa12e76ebe48227e3d4f7f7324310e387548e25bf",
+      "empty": 0,
+      "slots": 3
+    },
+    "moments_retail": {
+      "sha256": "c59ed1af320d3f9219b885ef3e272d2728049a7713647700e334ad991eda3b59",
+      "empty": 0,
+      "slots": 768
+    },
+    "moments_drive": {
+      "sha256": "7338a17f9c8cd8c911dd19533479543ea475a853e59514f382eb68ef58dd1b0f",
+      "empty": 0,
+      "slots": 36
+    },
+    "moments_admin": {
+      "sha256": "d965fe574ce2ac9b0afdb02e2e60a0963188f87a15e4e6122fd38a9415fb39d8",
+      "empty": 0,
+      "slots": 1248
+    },
+    "moments_coast": {
+      "sha256": "306527a6cea6c3ddf823eb2bf1d88e80a5e257f2d454a98d9feabed51c141cd9",
+      "empty": 0,
+      "slots": 18
+    },
+    "moments_landsat": {
+      "sha256": "2bdbfb02c5d390121302b4b2570d4e60263631cbd9af9f4e7bc7bbdb3ef9b414",
+      "empty": 0,
+      "slots": 12
+    },
+    "classes_cover": {
+      "sha256": "bd73967e295a8d43ebcaba75c420fe81ade66878dc6076ac0f09ba43dd338ec5",
+      "empty": 0,
+      "slots": 18
+    },
+    "shares_cover": {
+      "sha256": "099b5ba4cc23b7c71d4f68f177cf22e1562db261d1defeb542ef897e88419068",
+      "empty": 0,
+      "slots": 138
+    },
+    "weighted_admin": {
+      "sha256": "e29c586275b4b9780035ae0885af942e7ff3ed96609b3967d05e8a798c7aebf5",
+      "empty": 0,
+      "slots": 832
+    },
+    "weighted_boxes": {
+      "sha256": "de7210cb01baac1825101b2f17554533006db24b421bfb7452dd823be1504596",
+      "empty": 1970,
+      "slots": 8192
+    }
+  }
+}

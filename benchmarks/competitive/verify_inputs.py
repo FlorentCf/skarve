@@ -22,7 +22,7 @@ def check(path, expected):
         raise ValueError(f"{path} differs from receipt, expected {expected}, got {actual}")
 
 
-def verify(work, discrete=False, scale=False):
+def verify(work, discrete=False, scale=False, higher=False):
     from pyproj import CRS
     import pyogrio
     import shapely as sh
@@ -48,6 +48,15 @@ def verify(work, discrete=False, scale=False):
                 or not sh.equals_exact(sh.from_wkb(wkb), expected, 0).all()):
             raise ValueError(f"Geometry or ID drift in {name}")
     print("Verified", len(MANIFEST["rasters"]), "rasters and", len(refs), "geometry and answer sets")
+    if higher:
+        from higher import DESIGN, RECEIPT
+        receipt = json.loads(RECEIPT.read_bytes())
+        if receipt["design"] != DESIGN or set(receipt["cases"]) != set(DESIGN):
+            raise ValueError("Unexpected additional metric plan")
+        for case, info in receipt["cases"].items():
+            check(work/"higher"/"ref"/(case+".json"),info["sha256"])
+        check(work/"higher"/"weights.tif",receipt["weight"]["sha256"])
+        print("Verified",len(DESIGN),"additional metric references and their common weight raster")
     if discrete:
         rules = json.loads((DEFINITIONS/"discrete.json").read_text())
         for rule, cases in rules.items():
@@ -71,5 +80,6 @@ if __name__ == "__main__":
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--discrete", action="store_true")
     p.add_argument("--scale", action="store_true")
+    p.add_argument("--higher", action="store_true")
     args = p.parse_args()
-    verify(args.work, args.discrete, args.scale)
+    verify(args.work, args.discrete, args.scale, args.higher)

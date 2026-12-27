@@ -52,7 +52,11 @@ def validate(metadata):
     for key in ("engines","cpus","cases"):
         values = metadata[key]
         must(values and len(set(values)) == len(values), f"Invalid {key} plan")
-    must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
+    if metadata.get("category") == "higher":
+        from higher import verify
+        verify(metadata)
+    else:
+        must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
     stage = metadata["stage"]
     if stage in STAGES:
         must(metadata["engines"] == ALL, "Different primary roster or randomization input")
@@ -134,7 +138,7 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
     """A missing warm-up, last round or whole worker must never disappear."""
     n = meta["pairs"]
     spec = batch if batch is not None else CASES[name]
-    width = 3 if batch is not None else len(fields(name))
+    width = spec.get("width",3) if batch is not None else len(fields(name))
     identity = dict(series=series, case=name, cpus=cpus, engine=engine,
                     semantics="Planar fractional" if batch is not None else definition(name,engine),
                     stage=meta["stage"], boundary=meta["boundary"], planned=n,
@@ -420,6 +424,10 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
         from session_review import analyze_sessions
         return analyze_sessions(folder,meta)
     validate(meta)
+    extra = {}
+    if meta.get("category")=="higher":
+        from higher import DESIGN
+        extra = DESIGN
     integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}
     if "skarve-carve-skv" in meta["engines"]:
@@ -446,7 +454,13 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
         for cpu in meta["cpus"]:
             if complete_only and any(len(by_engine[name,cpu,k]) < meta["pairs"]+1 for k in meta["engines"]):
                 continue
-            group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k]) for k in meta["engines"]}
+            group = {k:summarize(folder.name, meta, name, cpu, k, by_engine[name,cpu,k],
+                                 batch=extra.get(name)) for k in meta["engines"]}
+            if name in extra:
+                spec = extra[name]
+                for cell,_ in group.values():
+                    cell.update(label=spec["label"],profile=spec["profile"],mode=spec["mode"],
+                                zones=spec["count"],bands=spec["bands"])
             summaries.extend(r for r,_ in group.values())
             array_targets = [k for k in ARRAYS if k.startswith("skarve-")]
             targets = [k for k in (*PLAN["targets"],*CARVE,*PRELOAD,*array_targets,"skarve-cog") if k in group]
@@ -464,7 +478,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                     contrasts.append(item)
                     if triggered(item):
                         triggers.add(name)
-            costs.extend(crossovers(group, competitors, builds, folder, name, cpu, meta))
+            costs.extend(crossovers(group, competitors, builds, folder, name, cpu, meta,
+                                    raster=extra[name]["raster"] if name in extra else None))
     return dict(name=folder.name, commit=meta["commit"], cells=summaries, pairs=contrasts, costs=costs,
                 confirmation=sorted(triggers))
 

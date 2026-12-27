@@ -111,6 +111,7 @@ The table gives additional components beyond the registered install. Install eac
 | `resident`, `interactive`, `service` | `cli r-current sabre` |
 | `http-0`, `http-tuned-0`, `http-20`, `http-tuned-20` | `cli r-current` and local loopback |
 | `environment`, `stress`, `rss`, `rectangles` | `cli r-current` |
+| `higher` | Extra metric answer keys and shared building weight file below |
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
 | `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
@@ -145,6 +146,10 @@ The input generators below never time a candidate. The scale command will create
 
 ```bash
 "$py" discrete_reference.py --work "$work/frozen" --out "$work/discrete" --fractional "$work/ref"
+"$py" higher_oracle.py --work "$work/frozen" --out "$work/higher" --receipt "$work/higher/receipt.json"
+cmp data/definitions/higher.json "$work/higher/receipt.json"
+"$py" verify_inputs.py --work "$work" --higher
+"$py" reproduce.py higher --work "$work"
 "$py" reproduce.py labels --work "$work"
 for name in small million; do
   "$py" million_oracle.py --work "$work/many" --name "$name" --out "$work/scale-ref"

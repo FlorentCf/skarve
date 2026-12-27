@@ -33,7 +33,7 @@ def kept_open(config):
     directory = Path("/proc/self/fd")
     if not directory.exists():
         return None
-    expected = {str(Path(config[key]).resolve()) for key in ("raster", "zones", "geojson","labels","operator","rsi")
+    expected = {str(Path(config[key]).resolve()) for key in ("raster","zones","geojson","labels","operator","rsi","weight")
                 if key in config and "://" not in config[key]}
     if "operator" in config:
         operator = Path(config["operator"]).resolve()
@@ -144,6 +144,8 @@ def exact_api(config):
     fields, n = config["fields"], config["bands"]
     keys = [f"band_{i+1}_{s}" if n > 1 else s for i in range(n) for s in fields]
     kwargs = {"include_cols": ["zone_id"]}
+    if "weight" in config:
+        kwargs["weights"] = config["weight"]
     if config["boundary"] != "default":
         kwargs["strategy"] = config["engine"].split("-")[1] + "-sequential"
     if config["boundary"] in ("prepared", "resident"):
@@ -174,7 +176,7 @@ def exact_api(config):
 
 def gdal_api(config):
     from osgeo import gdal
-    by_row = config["engine"].endswith("-rows")
+    by_row = config["engine"].endswith("-rows") or config.get("metrics_profile")=="shares"
     if not by_row:
         import numpy as np
     gdal.UseExceptions()
@@ -183,6 +185,8 @@ def gdal_api(config):
     if "median" in fields:
         raise NotImplementedError("No equivalent fractional quantile")
     kwargs = dict(output="", output_format="MEM", stat=fields, include_field=["zone_id"])
+    if "weight" in config:
+        kwargs["weights"] = config["weight"]
     if "rule" in config:
         kwargs["pixels"] = "all-touched" if config["rule"]=="touch" else "default"
     elif config["boundary"] != "default" or config["engine"] != "gdal-center":
@@ -329,6 +333,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if "metrics_profile" in config:
+        from higher_api import api
+        return api(config)
     if "layout" in config:
         from zarr_store import ARRAYS, array_api
         if engine in ARRAYS:

@@ -128,6 +128,10 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(meta[field]==value,f"Recorded {field} do not match {tag} command")
     if meta.get("category")=="many-zones":
         return
+    if tag=="higher":
+        from higher import verify as verify_stats
+        verify_stats(meta)
+        return
     if tag=="native-cli":
         from native_commands import CASES_SUM, ROSTER
         must(meta["engines"]==ROSTER and meta["cases"]==CASES_SUM and meta["cpus"]==[1,4]
@@ -156,6 +160,13 @@ def local(tag, folder, builds):
         if "skarve-skv" in meta["engines"] and tag not in ("scale-cpu","million"):
             costs["build"] = builds/("build-"+CANDIDATE[:7])
         report = analyze(folder,**costs)
+    if tag=="higher":
+        from higher import verify as verify_stats
+        prep = dict(ms=verify_stats(meta),bytes=meta["weights"][0]["file"]["bytes"])
+        report["weight_preparation"] = prep
+        for c in report["cells"]:
+            if c["profile"]=="weighted":
+                c.update(conversion_ms=prep["ms"],weight_bytes=prep["bytes"])
     if "layout" in meta:
         from zarr_store import preparation
         setup = preparation(builds/"build-zarr",meta)

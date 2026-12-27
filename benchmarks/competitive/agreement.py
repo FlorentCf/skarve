@@ -77,7 +77,7 @@ class Check:
             ai = index[zone]
             for j, (field, col) in enumerate(zip(self.fields, data)):
                 actual, target = col[ai], self.expects[ri][j]
-                if actual is None and self.empty[ri][j] and field == "sum":
+                if actual is None and self.empty[ri][j] and field in {"sum","weighted_sum"}:
                     # For a zone with no support both conventions mean an empty sum.
                     actual = 0.0
                 if actual is None and target is None:
@@ -92,7 +92,8 @@ class Check:
                     if ratio > scaled:
                         scaled = ratio
                         worst = [zone, j, field, actual, target]
-                    bad = ratio > 1e-5 or (field in {"min", "max", "median"} and actual != target)
+                    exact = field in {"min","max","median","majority","minority","variety"}
+                    bad = ratio > 1e-5 or (exact and actual != target)
                     if field == "count" and ((actual <= 0) != (target <= 0) or actual < 0):
                         bad = True
                     tighter += int(ratio > 1e-9)

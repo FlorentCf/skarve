@@ -63,6 +63,8 @@ SHORT = {
     "boxes":"4,096 rectangles","landsat":"4 satellite bands","small":"10,000 zones","million":"1,000,000 zones",
 }
 FIELDS = {"sum":"Sum","sum_only":"Sum","median":"Median","quantile":"Weighted ranks",
+          "moments":"Mean, population variance and std. dev.","classes":"Majority, minority and variety",
+          "shares":"Area share per land-cover code","weighted":"Weighted sum and mean",
           "range":"Count, min, max","standard5":"Sum, count, mean, min, max","many":"Mean, min, max"}
 VIEWS = ("cells","pairs","costs","all_in")
 FIRST = ("series","case","raster","cpus","boundary","engine","target","rival","alternative","semantics",
