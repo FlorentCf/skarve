@@ -37,6 +37,12 @@ def record(work,out,series):
             meta["binaries"][key]=sha(work/path)
     must("libraster_engine.so" in meta["binaries"] and "skarve" in meta["binaries"],
          "Missing engine binaries")
+    if meta["study"]=="probes":
+        content = (work/"probes.json").read_bytes()
+        check_public(content.decode())
+        out.mkdir(parents=True,exist_ok=True)
+        meta["probes"]=sha256(content).hexdigest()
+        (out/"probes.json").write_bytes(content)
     for tag in series:
         for step in SERIES[tag]["steps"]:
             area,name=raw_path(step,candidate[:7])
@@ -62,6 +68,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("work",type=Path)
     p.add_argument("output",type=Path)
-    p.add_argument("series",nargs="+",choices=list(SERIES))
+    p.add_argument("series",nargs="*")
     args=p.parse_args()
+    must(args.series or os.environ["STUDY"]=="probes","Missing test series")
     record(args.work,args.output,args.series)

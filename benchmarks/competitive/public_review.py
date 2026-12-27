@@ -37,6 +37,9 @@ def verify(tables,source,candidate):
          meta["programs"]=={s:SERIES[s]["driver"] for s in meta["series"]},
          "Different candidate, run or program")
     require = {"receipt.json"}
+    if meta["study"]=="probes":
+        require.add("probes.json")
+        must(digest(tables["probes.json"].encode())==meta["probes"], "Changed probe outputs")
     names = {"/".join(raw_path(step,candidate[:7])):tag for tag in meta["series"]
              for step in SERIES[tag]["steps"]}
     missing = {names[name] for name in set(names)-meta["files"].keys()}
@@ -69,6 +72,10 @@ def read_artifact(folder,source,candidate):
     must(not target.is_symlink() and target.stat().st_size<1<<20,"Invalid measurement receipt")
     payload = {"receipt.json":target.read_text(encoding="utf-8")}
     info = json.loads(payload["receipt.json"])
+    if info["study"]=="probes":
+        probes=folder/"probes.json"
+        must(not probes.is_symlink() and probes.stat().st_size<=LIMIT,"Invalid probe table")
+        payload["probes.json"]=probes.read_text(encoding="utf-8")
     for name in info["files"]:
         must(re.fullmatch("(build|measured)/[a-z0-9-]+",name) is not None,"Unexpected subfolder")
         for suffix in ("host.json","builds.jsonl.gz" if name.startswith("build/") else "trials.jsonl.gz"):
@@ -151,8 +158,8 @@ def recover(source,review,candidate):
 def save(tables,target):
     target.mkdir(parents=True,exist_ok=False)
     for name, body in sorted(tables.items()):
-        must(name=="receipt.json" or
-             re.fullmatch("(build|measured)/[a-z0-9-]+/(host.json|builds.jsonl|trials.jsonl)",name),
+        must(name in {"receipt.json","probes.json"} or
+             re.fullmatch(r"(build|measured)/[a-z0-9-]+/(host\.json|builds\.jsonl|trials\.jsonl)",name),
              "Unexpected output path")
         path = target/name
         path.parent.mkdir(parents=True,exist_ok=True)

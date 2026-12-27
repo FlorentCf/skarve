@@ -14,6 +14,21 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    probes)
+        components=(py engine zarr-http)
+        reference=(three thirty landsat fragments stack)
+        series=()
+        ;;
+    family)
+        components+=(r cogzilla)
+        reference=(three thirty drive admin coast boxes retail hex landsat)
+        series=(compile primary confirm)
+        ;;
+    zarr)
+        components+=(zarr-http)
+        reference=(three thirty drive)
+        series=(zarr-v2 zarr-v3 zarr-shard zarr-http-v2 zarr-http-v3 zarr-http-shard zarr-default-shard)
+        ;;
     http)
         components+=(r cogzilla cli r-current)
         reference=(http)
@@ -54,6 +69,10 @@ case "$1" in
         fi
         ;;
     measure)
+        if [[ $STUDY == probes ]]; then
+            phase="independent diagnostic probes"
+            "$py" -B "$root/probe_suite.py" "$work" "$work/probes.json"
+        fi
         for tag in "${series[@]}"; do
             phase="measure $tag"
             "$py" -B "$root/reproduce.py" "$tag" --work "$work" --sha "$CANDIDATE"
