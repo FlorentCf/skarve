@@ -15,6 +15,8 @@
 * The [initial identity check](data/definitions/candidate.json) and the release check each cover 655 tracked files under the engine, native dependencies, headers, bindings and build inputs selected in [candidate.py](candidate.py) in the archive used to build the library and command. Each check compares the measured SHA-256 digests against its own manifest. The [earlier manifest](env/local.json) is retained. The check covers tracked bytes in that inventory. External libraries, build directories, compiler state and extra files are outside it.
 * The library and CLI use the normal release profile with `--locked --no-default-features --features fast-codecs`. A package build linked to GDAL, a locally optimized binary or a different Rust compiler can give different results. Do not expect a rebuild at another path to have identical binary digests.
 
+The [affine controls](AUDIT.md#which-grid-changes-preserve-the-answer) extend the second example to other shapes and embeddings. On [a polygon with a hole](AUDIT.md#a-median-crossing-with-unequal-classes) two classes sum to precisely half of the covered area even though they have different masses. Median 500 instead of 9 occurred on all five grids.
+
 ## Check both numerical failures in one command
 
 With the [standalone script](check_candidate.py), a local Skarve executable and Python 3.10 or later, from this directory run

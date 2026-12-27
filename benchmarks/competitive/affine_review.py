@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from fractions import Fraction
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -37,6 +38,23 @@ def mismatch(field,value,expected):
     return value!=expected
 
 
+def boundary(field,expected,actual,mass):
+    """Describe the exact decision that failed. Do not forgive or round any mistake."""
+    m={int(k):Fraction(v) for k,v in mass.items()}
+    if field in ("majority","minority"):
+        if actual in m and expected in m and actual!=expected and m[actual]==m[expected]:
+            return "equal class masses"
+        return "other class decision"
+    if field=="median" or field in {f"p{q}" for q in ref.RANKS}:
+        p=50 if field=="median" else int(field[1:])
+        lower=sum(n for v,n in m.items() if v<=expected)
+        larger=sorted(v for v in m if v>expected)
+        if larger and actual==larger[0] and 100*lower==p*sum(m.values()):
+            return "next value at exact CDF crossing"
+        return "other rank decision"
+    return "outside distribution"
+
+
 @lru_cache(maxsize=5)
 def labels(grid):
     return [k for k,_ in plan.shapes(grid)]
@@ -65,8 +83,9 @@ def score(tag,table,reference):
             if mismatch(field,value,expected[field]):
                 errors[field]+=1
                 failures.add(key)
-                examples.append(dict(zone=key,field=field,expected=expected[field],actual=value,
-                                     masses=mass))
+                examples.append(dict(zone=key,footprint=name,order=turn,field=field,
+                                     expected=expected[field],actual=value,masses=mass,
+                                     decision=boundary(field,expected[field],value,mass)))
     return dict(rows=len(keys),fields=len(fields),mismatches=dict(errors),wrong_rows=len(failures),
                 max_scaled=maximum,representation_changes=dict(orientation)),examples
 

@@ -67,3 +67,15 @@ class Reference(unittest.TestCase):
         self.assertEqual(summary["wrong_rows"],2)
         self.assertEqual(summary["representation_changes"],{"majority":1,"min_center_y":1,"pixels":1})
         self.assertRaises(ValueError,score,tag,table[1:],truth)
+
+    def test_exact_crossing_is_distinct_from_equal_classes(self):
+        from affine_review import boundary
+        # All masses are positive. The lower two need only equal half their total.
+        masses={"1":"43","9":"2757/64","500":"2757/64","8192":"43"}
+        self.assertEqual(boundary("p50",9,500,masses),"next value at exact CDF crossing")
+        self.assertEqual(boundary("p50",9,8192,masses),"other rank decision")
+        self.assertEqual(boundary("minority",1,8192,masses),"equal class masses")
+        self.assertEqual(boundary("majority",9,1,masses),"other class decision")
+        masses["1"]=Q(43)+Q(1,2**60)
+        self.assertEqual(boundary("median",9,500,masses),"other rank decision")
+        self.assertEqual(boundary("pixels",12,13,masses),"outside distribution")

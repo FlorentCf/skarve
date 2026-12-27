@@ -322,6 +322,9 @@ For [these studies](data/rc/public), open the study directory and read `source.j
 python -BS -c 'from public_ledger import baseline; print(sorted(baseline()))'
 python -BS probe_review.py --out "$work/probe-review.json"
 python -BS challenge_review.py --out "$work/challenge-review.json"
+python -BS affine_review.py --out "$work/affine-review.json"
+# Rebuild the rational masses and independently compare all clipped cells with GEOS.
+"$py" -B affine_oracle.py --geos
 # To also rebuild every codec answer from the seeded arrays, use the NumPy environment.
 "$py" -B challenge_review.py --arrays
 ```
