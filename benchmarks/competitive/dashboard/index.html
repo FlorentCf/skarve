@@ -34,6 +34,10 @@
     </nav>
   </div>
   <main class="wrap" id="main" tabindex="-1">
+    <details id="accuracy" hidden>
+      <summary>Known issue · A tiny change in overlap can reverse a Skarve result</summary>
+      <p>On a translated grid, widening a test polygon by nanometres dropped its maximum from 8,192 to 7. Related cases changed a median or removed all valid samples. Both direct and SKV showed this behavior. The timings below apply to the tested inputs. <a id="edge-test">See the correctness audit and reproducer</a></p>
+    </details>
     <section id="primary" aria-labelledby="outcomes">
       <div class="heading">
         <div>

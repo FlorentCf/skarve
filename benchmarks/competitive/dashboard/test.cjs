@@ -41,6 +41,15 @@ async function test(page) {
     return Object.fromEntries(["cells","pairs","costs","decisions"].map(k=>[k,data[k].rows.length]));
   });
   assert.equal(lengths.decisions, 306);
+  const release = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).release);
+  assert.equal(await page.isVisible("#accuracy"), release);
+  if (release) {
+    await page.click("#accuracy summary");
+    assert.ok(await page.isVisible("#edge-test"));
+    assert.match(await page.getAttribute("#edge-test","href"), /AUDIT\.md#a-larger-polygon/);
+    await audit();
+    await page.click("#accuracy summary");
+  }
   const replicas = await page.evaluate(() => {
     const data = JSON.parse(document.getElementById("observations").textContent);
     return Object.values(data.series).filter(s=>["temporal","full"].includes(s.study)).length;
@@ -64,6 +73,7 @@ async function test(page) {
           if (/\b(undefined|NaN|null)\b/.test(pane.textContent)) throw Error(pane.textContent);
           if (!!pane.querySelector("svg") === b.classList.contains("excluded")) throw Error(b.title);
           const matches = pane.querySelectorAll(".repeats[open] tbody tr");
+          if (expected===3 && !pane.querySelector(".consistency a[href]")) throw Error("Missing answer comparison");
           if (matches.length!==expected) throw Error("Missing replication for "+b.title);
           for (const tr of matches) {
             if (!tr.querySelector("a[href]") || !(tr.cells[1].textContent==="0" ?

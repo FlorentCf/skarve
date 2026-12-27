@@ -28,6 +28,7 @@
   const series = data.series;
   const cells = unpack(data.cells), pairs = unpack(data.pairs), costs = unpack(data.costs);
   const decisions = unpack(data.decisions), scenarios = unpack(data.all_in);
+  const answers = unpack(data.host_answers);
   const replications = pairs.filter(p => ["temporal","full"].includes(series[p.series].study));
   const cellKey = (row,engine) => [row.series,row.case,row.cpus,engine].join("/");
   const cellsById = new Map(cells.map(c => [cellKey(c,c.engine), c]));
@@ -90,6 +91,8 @@
   setLink(q("method"),root+"BENCHMARK_METHODOLOGY.md");
   setLink(q("sources"),directory+"data/rc");
   setLink(q("inventory"),root+"COMPETITIVE_LANDSCAPE.md");
+  q("accuracy").hidden=!data.release;
+  setLink(q("edge-test"),root+"AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve");
   if (data.pending.length) {
     q("notice").hidden=false;
     q("notice").textContent="Development view · "+data.pending.length+" study steps have yet to be collected.";
@@ -157,7 +160,7 @@
   function selectedDecisions() {
     return decisions.filter(p=>p.target===state.target && p.cpus===state.cpus);
   }
-  function showReplications(root, row, open) {
+  function showReplications(container, row, open) {
     const matches=replications.filter(p=>p.target===row.target && p.rival===row.rival &&
       p.cpus===row.cpus && p.case===row.case);
     if(!matches.length) return;
@@ -198,7 +201,21 @@
     region.tabIndex=0;
     region.append(table);
     box.append(region,el("p","Each row compares median times on one runner. The intervals refer to individual comparisons. Repeats stay separate from the registered verdict.","caption"));
-    root.append(box);
+    if (answers.length) {
+      const describe = engine => {
+        const result = answers.find(r=>r.case===row.case && r.engine===engine);
+        const message = !result.eligible ? "excluded in at least one setting" :
+          result.identical ? result.successful+" identical tables" :
+          result.distinct+" distinct tables in "+result.successful+" answers";
+        return engineName(engine)+" · "+message;
+      };
+      const note=el("p","Across both CPU budgets in the four complete samples, including the initial study, each setting was checked against its own outputs. ","caption");
+      note.append(setLink(el("a","Compare output digests"),root+"data/export/host_answers.csv"));
+      for (const e of [row.target,row.rival]) note.append(el("br"),describe(e));
+      note.classList.add("consistency");
+      box.append(note);
+    }
+    container.append(box);
   }
   function showDecision(row, buttons) {
     const group=series[row.series], a=getCell(row), b=otherCell(row);

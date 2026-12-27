@@ -2,6 +2,8 @@
 
 **The release candidate is [`63efb72361b9f4abd6b102a4292ac45da09c148b`](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b).** Carbon [fixed it on 27 December 2026](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8109886535). Both [correctness and installed consumers](https://github.com/FlorentCf/skarve/actions/runs/52038947395) and [distribution checks](https://github.com/FlorentCf/skarve/actions/runs/52038949954) passed on this object. Release approval is separate.
 
+**Correctness finding on this revision.** In [the translated-grid test](AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve), enlarging a polygon by a few billionths of a pixel can remove a previously included cell. This affects both direct and SKV. It changes maxima, can reverse a median and can make a defined mean disappear. Treat this as a release blocker. The benchmark gates establish accuracy on specified inputs only.
+
 [The replication plan](RELEASE_PLAN.md) records the source review and the split between the preliminary study and the release experiment. The release tree is two commits ahead of PR 20. The benchmark branch deliberately contains no merge of that code. Every release build uses an independent archive or checkout pinned to the full object ID.
 
 * The release [identity record](data/definitions/release.json) and [binary manifest](env/rc.json) accompany the [release measurements](data/rc). The decision table, dashboard and quantitative release claims use those measurements and the [public jobs named in this ledger](data/rc/runs.json). Standalone studies that do not execute Skarve retain their own identities.

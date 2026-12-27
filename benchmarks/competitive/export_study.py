@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
-from study import gather
+from study import CANDIDATE, gather
 from method_index import counted, lookup
 from costs import format_choices
 from tradeoffs import advantage, external, faster
@@ -125,7 +125,7 @@ def display_data(data):
         for name in VIEWS[1:]:
             content[name].extend(report[name])
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
-                methods=lookup(),
+                methods=lookup(),host_answers=pack(host_checks(data)),release=data["candidate"]==CANDIDATE,
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
                 **{name:pack(rows) for name,rows in content.items()})
 
@@ -202,9 +202,8 @@ def write_exports(data,out):
         (out/"revisions.csv").write_bytes(csv_bytes(pack(list(compare(earlier,data["decisions"])))))
         checks=diagnostics(data)
         (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))
-        panel = host_checks(data)
-        if panel:
-            (out/"host_answers.csv").write_bytes(csv_bytes(pack(panel)))
+        if tables["host_answers"]["rows"]:
+            (out/"host_answers.csv").write_bytes(csv_bytes(tables["host_answers"]))
         for name,group in (("sensitivity","pairs"),("answers","answers")):
             (out/(name+".csv")).write_bytes(csv_bytes(pack(checks[group])))
 
