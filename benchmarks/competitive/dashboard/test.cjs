@@ -47,6 +47,8 @@ async function test(page) {
     await page.click("#accuracy summary");
     assert.ok(await page.isVisible("#edge-test"));
     assert.match(await page.getAttribute("#edge-test","href"), /AUDIT\.md#a-larger-polygon/);
+    assert.ok(await page.isVisible("#rank-test"));
+    assert.match(await page.getAttribute("#rank-test","href"), /AUDIT\.md#a-balanced-diamond/);
     await audit();
     await page.click("#accuracy summary");
   }

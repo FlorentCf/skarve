@@ -102,6 +102,7 @@
   setLink(q("inventory"),root+"COMPETITIVE_LANDSCAPE.md");
   q("accuracy").hidden=!data.release;
   setLink(q("edge-test"),root+"AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve");
+  setLink(q("rank-test"),root+"AUDIT.md#a-balanced-diamond-changes-the-median-and-majority");
   if (data.pending.length) {
     q("notice").hidden=false;
     q("notice").textContent="Development view · "+data.pending.length+
