@@ -122,7 +122,10 @@ def recipes():
     add("pixtract","pixtract","Python wrapper with controlledburn coverage.")
     add("controlledburn","controlledburn","R sparse fractional coverage and reduction.")
     add("gridburn","gridburn","R sparse grid weighting and reduction.")
-    for name in ("controlledburn-rs","burnscars","exactcover"):
+    add("cbr","cbr","R bindings using the 0.3.1 Rust core, wk input and the common R sum reducer.")
+    add("controlledburn-rs","controlledburn-rs","0.3.2 Rust coverage library with a common Python window and reduction.")
+    add("controlledburn-rs","controlledburn-033","0.3.3 Rust coverage library in the same adapter with only the dependency version changed.")
+    for name in ("burnscars","exactcover"):
         add(name,name,"Rust coverage library in a common Python extension with identical window inputs.")
     for factor in (4,10):
         add("Rasterio masks",f"sample-center-{factor}",f"Approximate fraction via {factor} × {factor} subpixel centers.")

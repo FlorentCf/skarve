@@ -26,13 +26,13 @@ from zarr_store import ARRAYS, LAYOUTS, READERS
 PRIMARY = REG["primary"]
 ALL = PRIMARY["targets"] + PRIMARY["comparators"]
 R_ENGINES = ("terra", "exactextractr", "terra-grid", "terra-latest", "terra-latest-grid",
-             "controlledburn", "gridburn", "exactextractr-dev", TERRA)
+             "controlledburn", "gridburn", "cbr", "exactextractr-dev", TERRA)
 EXACT_DEV = ("exact-feature-dev", "exact-raster-dev")
 EXACT_LOCAL = ("exact-feature-local", "exact-raster-local")
 RECTANGLES = ("numpy-direct", "numpy-integral")
 DATABASE = ("postgis-32","postgis-64","postgis-128","postgis-256")
 SAGA = ("saga-grid","saga-original")
-COVERAGE = ("controlledburn-rs", "burnscars", "exactcover")
+COVERAGE = ("controlledburn-rs", "controlledburn-033", "burnscars", "exactcover")
 CARVE = ("skarve-carve","skarve-carve-skv","skarve-rsi")
 PRELOAD = ("skarve-preload","skarve-preload-skv")
 OGR_ROWS = ("gdal-feature-rows","gdal-raster-rows")
@@ -119,8 +119,11 @@ def runtime(args, cfg):
     if cfg["boundary"] == "http-tuned":
         env.update(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_MULTIRANGE="YES",
                    CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.skv", CPL_VSIL_CURL_CHUNK_SIZE="32768")
-    payload = json.dumps(cfg, separators=(",", ":"))
     engine = cfg["engine"]
+    # Exactly the same adapter calls the same Rust entry point. Only the
+    # dependency version in this isolated worker's module differs.
+    command_cfg = dict(cfg,engine="controlledburn-rs") if engine=="controlledburn-033" else cfg
+    payload = json.dumps(command_cfg, separators=(",", ":"))
     if engine in ("geotrellis", "geotrellis-fractional"):
         root = None
         jars = (args.geotrellis/"classpath").read_text().strip()
@@ -157,8 +160,10 @@ def runtime(args, cfg):
         env["R_LIBS_USER"] = str(args.burn)
     if engine=="gridburn":
         env["R_LIBS_USER"] = str(args.gridburn)
+    if engine=="cbr":
+        env["R_LIBS_USER"]=str(args.cbr)
     if engine in COVERAGE:
-        env["PYTHONPATH"] = str(args.coverage_trials)
+        env["PYTHONPATH"] = str(args.coverage_current if engine=="controlledburn-033" else args.coverage_trials)
     if engine in OPERATORS and engine not in BURN:
         env["PYTHONPATH"] = str(args.operators)
     if engine=="duck-spatial" and "duck_file" not in cfg:
@@ -403,6 +408,8 @@ def main():
     parser.add_argument("--burn", type=lambda p:Path(p).resolve(), help="Library containing controlledburn")
     parser.add_argument("--gridburn", type=lambda p:Path(p).resolve(), help="Library containing gridburn and libgeos")
     parser.add_argument("--coverage-trials", type=lambda p:Path(p).resolve(), help="Directory of coverage_trials.so")
+    parser.add_argument("--coverage-current", type=lambda p:Path(p).resolve(), help="Rebuilt extension using controlledburn 0.3.3")
+    parser.add_argument("--cbr", type=lambda p:Path(p).resolve(), help="Separate R library containing cbr")
     parser.add_argument("--integral", type=lambda p:Path(p).resolve(), help="Prefix from rectangles.py")
     parser.add_argument("--sabre", type=lambda p:Path(p).resolve(), help="Local sabre-server binary")
     for key in ("db-build","db-socket","db-client","saga","meter","operators","operator-data",
@@ -486,6 +493,11 @@ def main():
         if (not args.coverage_trials or args.boundary != "warm-files" or
                 any(fields(name) != ["sum"] for name in args.cases)):
             parser.error("Coverage trials require --coverage-trials and single-band warm-files sums")
+    if "controlledburn-033" in args.engines and (not args.coverage_current or "controlledburn-rs" not in args.engines):
+        parser.error("Keep the original control alongside --coverage-current")
+    if "cbr" in args.engines and (not args.cbr or args.boundary!="warm-files" or
+                                  any(fields(name)!=["sum"] for name in args.cases)):
+        parser.error("Supply --cbr for single-band warm-files sums")
     if set(args.engines).intersection(SAGA):
         if not (args.saga and args.meter and args.boundary=="cold"):
             parser.error("SAGA requires --saga, --meter and a full cold-process comparison")
@@ -621,6 +633,15 @@ def main():
                     "coverage_trials/src/lib.rs"):
             meta["scripts"][key] = sha(ROOT/key)
         meta["coverage_sha256"] = sha(args.coverage_trials/"coverage_trials.so")
+        if "controlledburn-033" in args.engines:
+            for key in ("coverage_current/Cargo.toml","coverage_current/Cargo.lock"):
+                meta["scripts"][key]=sha(ROOT/key)
+            meta["current_sha256"]=sha(args.coverage_current/"coverage_trials.so")
+            if meta["current_sha256"]==meta["coverage_sha256"]:
+                parser.error("Using the same library for both Rust versions")
+    if "cbr" in args.engines:
+        meta["cbr_sha256"]=sha(args.cbr/"cbr/libs/cbr.so")
+        meta["scripts"]["burn.R"]=sha(ROOT/"burn.R")
     if set(args.engines).intersection(RECTANGLES):
         meta["scripts"]["rectangles.py"] = sha(ROOT/"rectangles.py")
     if set(args.engines).intersection(PREFIX):

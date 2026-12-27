@@ -1,7 +1,11 @@
-# Both libraries yield sparse coverages. Add a single raster window read and
+# Each library yields sparse coverage. Add a single raster window read and
 # aggregate with differences of prefix sums for runs plus explicit edge terms.
-burn_sums <- function(v, image, engine="controlledburn") {
-    if (engine=="gridburn") {
+burn_sums <- function(v, image, engine="controlledburn", threads=1L) {
+    if (engine=="cbr") {
+        t <- cbr::cb_burn(sf::st_geometry(v), extent=as.vector(terra::ext(image)),
+                          dimension=c(ncol(image), nrow(image)), coverage=TRUE, threads=threads)
+        if (nrow(t$notes)) stop("Unexpected geometry processing notes")
+    } else if (engine=="gridburn") {
         t <- gridburn::burn_sparse(sf::st_geometry(v), extent=as.vector(terra::ext(image)),
                                    dimension=c(ncol(image),nrow(image)))
         t$edges$fraction <- t$edges$weight
@@ -13,7 +17,7 @@ burn_sums <- function(v, image, engine="controlledburn") {
     r <- t$runs
     e <- t$edges
     if (!nrow(r) && !nrow(e)) return(out)
-    # Both tables use one-based (row, column), row 1 is the north side.
+    # The tables use one-based (row, column), row 1 is the north side.
     top <- min(r$row, e$row)
     bottom <- max(r$row, e$row)
     left <- min(r$col_start, e$col)

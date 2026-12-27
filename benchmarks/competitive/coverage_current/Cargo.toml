@@ -1,0 +1,23 @@
+[package]
+name = "coverage-trials"
+version = "0.1.0"
+publish = false
+edition = "2024"
+rust-version = "1.98"
+
+[workspace]
+
+[lib]
+name = "coverage_trials"
+path = "../coverage_trials/src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+burnscars = "=0.2.2"
+controlledburn = "=0.3.3"
+exactcover = { version = "=0.3.4", default-features = false }
+geo-traits = { version = "0.3", features = ["geo-types"] }
+geo-types = "0.7"
+numpy = "=0.30.0"
+pyo3 = { version = "=0.30.1" }
+rayon = "1.12"
