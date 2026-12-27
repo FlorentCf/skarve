@@ -1,0 +1,78 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "category": "pip-readers",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "pip_readers.py": "3db6dbb1623f35f46a363326acce5ba43f02cdd919239ce462a2d13370510e5c",
+    "run.py": "862cdb73270c1efcd432f589570208281a97b5ed8d6e0a1d2d9f179dd347cdee",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "env/wheels/py.lock": "beae07e606ad6254b79d05aabcccf863d96103449995230264cb883d8ea48852",
+    "env/wheels/fiona.lock": "96034f44d0ae0fbd5b42fbe29f88cabb1bb897a55e5c5ecfb008cd82a1fc093f"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "coast": "e34c6e81a9540b1cb3a5528624f8a8ab54124f7edc66515bd1caf280ba1cdc47",
+    "landsat": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/dem.tif.skv": "b3f5d9577a58e07575746f4cad38899d8f5fc22f37e359fa8ac582fcbd74e340",
+    "4/landsat.tif.skv": "e816942cd8e1327940c6bf1ce86872578965b6a0e7f4db5ebf75d53585fc1bd2",
+    "4/night.tif.skv": "c2027b9f96580ca4e07ed864eb783b3bbd9b1f83a97e3948bd3db159e7c4bd21",
+    "4/pop.tif.skv": "e64acf0f9faa21c21c1cb601251fe2f1a30d4684ecedb1ffb9d5c656e8311d7c",
+    "4/rwanda_pop.tif.skv": "cff9c43035f188fd28420f6e008d8ae43186e8430c24e877972418b88096db40"
+  },
+  "started": "2026-12-27T10:51:28.394705+00:00",
+  "limits": {},
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "retail",
+    "hex",
+    "drive",
+    "admin",
+    "coast",
+    "landsat",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "rio-fiona-feature",
+    "rio-fiona-raster",
+    "rio-pyogrio-feature",
+    "rio-pyogrio-raster",
+    "rio-arrow-feature",
+    "rio-arrow-raster"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "memory_mib": null,
+  "reuse_index": null
+}

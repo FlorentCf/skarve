@@ -1,0 +1,134 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "r-extra/controlledburn/libs/controlledburn.so": "b5ef36f3c6fe6801ccf9e0276a961012a01047a4a0ff030f5b103a85aa97ca20",
+    "r-grid/gridburn/libs/gridburn.so": "31919e344e1e5f62eab0eef811646334f0e91053a72cd2a1d258617723aef231",
+    "r-grid/libgeos/libs/libgeos.so": "94cbd8e75e4606ff4d846ad26f0e5ee388b11947c38160dd3c0fd0833fae0df2",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "driver": "bb465dbc8820f6bb6697d78cf40510d7f2a11ff3",
+  "files": {
+    "build/build-63efb72": {
+      "host": "ca6daded6bf6be6a6bdabd7e56c3eb0bceb0fc505b0f6fab7b0c415dbc0f46df",
+      "records": 78,
+      "sha256": "552b289af5eaf1bcc9ea00cdf80e6b0d24bcc39d5d34b1649281d75cca87e3dc",
+      "tag": "compile"
+    },
+    "measured/cold": {
+      "host": "44fa485f457f8b45dfb7423a883d4d4bbb9a04538c15ac74b5d20e9a9894c343",
+      "records": 420,
+      "sha256": "a3d2bad73edeb0ee4a73c456d0488dd00471adc645433c5f3926b159739c40d3",
+      "tag": "cold"
+    },
+    "measured/default-geo": {
+      "host": "a0c56850fb222ae60dc7b01d7891079323c8c48de56076dbf55c006885b9a9a1",
+      "records": 490,
+      "sha256": "137d9ce0dccd3d4e14cbdfddd7f5dd3363d785b2212a1f170000c3e79bc99c2b",
+      "tag": "default-geo"
+    },
+    "measured/default-satellite": {
+      "host": "2f48192ff4b7fd599706dc493d7310f702b782eb665f6ddd5e3f5d4a9a5b6c88",
+      "records": 112,
+      "sha256": "0f6c9eac2ecef0ea191849b9d6909a66f3164ae4eb23ce893ff0a27aeb017e84",
+      "tag": "default-satellite"
+    },
+    "measured/defaults": {
+      "host": "13070866d2c76c90d86d0cfd8836ac3132d62149c4ffe617ad17bf8964b2ea16",
+      "records": 378,
+      "sha256": "c8ff337e50a22c566b56b678625c5f34a0e260fc0069eb169fa9c9664cead273",
+      "tag": "defaults"
+    },
+    "measured/imports-cold": {
+      "host": "d52382a481a29f512c7245a9ec1c11e3176c60cc9754df9678632cf5df385cc4",
+      "records": 588,
+      "sha256": "46b9dcd3c36a8fe00e4dda4b907a2045007551fbd4b7d46c23666d38d5014b5d",
+      "tag": "imports-cold"
+    },
+    "measured/imports-warm": {
+      "host": "eff29af02a627045a3c8eb8f663a0fb5a4eb01d06e221ac3f8012e6044f34505",
+      "records": 3024,
+      "sha256": "c62c323ae3dbc31f8cac822775f1ba395761ae1922853a6b31df1a4f8da8b90d",
+      "tag": "imports-warm"
+    },
+    "measured/more-r": {
+      "host": "25403b930be695465d75d4728c8028b10a0fd19325ff8b0cd916ac5690378f5f",
+      "records": 1078,
+      "sha256": "050f2138bdf8332f47e6329d60394d968d31830366ac3860c0387643b487ca59",
+      "tag": "more-r"
+    },
+    "measured/more-r-five": {
+      "host": "7e1fd329103db43de7c3061c8331b2a7282813b74f75b72085618c0c567ddaaa",
+      "records": 280,
+      "sha256": "c93eaf5939133eae286cb850aa0ab4ce29479f495aef40c2935709130536549a",
+      "tag": "more-r-five"
+    },
+    "measured/pip-readers-63efb72": {
+      "host": "0ef405c794792a116c3256b2ef0ebd87581fb378280428ba8bdd4813f60d4485",
+      "records": 1260,
+      "sha256": "75fc5208c4a511c664dbc1ff3b791051c4b585eb7e933bb781361b37d690a17f",
+      "tag": "pip-readers"
+    },
+    "measured/prepared": {
+      "host": "2fe22293b4eac181c0ae3ff655b590091cbcb30806afb59474b7f606a696ff51",
+      "records": 420,
+      "sha256": "cb3b7f17e8e4bcd28451ad664700b2a5ec370986e6d51139f28cb6e64411bbfc",
+      "tag": "prepared"
+    },
+    "measured/scale-cpu": {
+      "host": "f5d6c279899c8ea24eb1a47295b1751e276fcefcc31fb99c15c926b0bd19f46e",
+      "records": 560,
+      "sha256": "66a380abfd86be7df12c9d83feefc1f5182479a697d5fef978945ee936457c3a",
+      "tag": "scale-cpu"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "cold": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "default-geo": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "default-satellite": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "defaults": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "imports-cold": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "imports-warm": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "more-r": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "more-r-five": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "pip-readers": "f1647ed09eda5b6e658667531d55a560cd6e6049",
+    "prepared": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "scale-cpu": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52089783174,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "defaults",
+    "default-geo",
+    "default-satellite",
+    "prepared",
+    "cold",
+    "scale-cpu",
+    "imports-warm",
+    "imports-cold",
+    "pip-readers",
+    "more-r",
+    "more-r-five"
+  ],
+  "study": "defaults"
+}
