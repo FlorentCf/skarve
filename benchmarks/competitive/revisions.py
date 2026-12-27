@@ -27,13 +27,18 @@ def indexed(rows,revision):
 
 
 def compare(original,release):
-    early = indexed(original,PRELIMINARY)
-    final = indexed(release,CANDIDATE)
+    yield from contrast(original,release,PRELIMINARY,CANDIDATE,"preliminary","release")
+
+
+def contrast(original,release,source,destination,before,after):
+    must(source!=destination and before!=after,"Same release on both sides")
+    early = indexed(original,source)
+    final = indexed(release,destination)
     must(early.keys()==final.keys(), "Different comparison slots")
     for k in sorted(final):
         old,new = early[k],final[k]
         row = dict(zip(("case","cpus","target","rival"),k,strict=True))
-        for word,data in [("preliminary",old),("release",new)]:
+        for word,data in [(before,old),(after,new)]:
             for name in ("series","stage","triggered","n","verdict","conflict"):
                 row[word+"_"+name] = data[name]
             for name in ("ratio","simultaneous"):

@@ -232,7 +232,7 @@ case "$1" in
         if [[ $STUDY == commands ]]; then
             phase="verify command I/O"
             for tag in native-cli features-cli; do
-                "$py" "$root/cli_io.py" "$tag" --base "$work" --bench "$work/gdal" \
+                "$py" "$root/cli_io.py" "$tag" --sha "$CANDIDATE" --base "$work" --bench "$work/gdal" \
                     --binary "$work/engine/target/release/skarve" --meter "$work/cli_io" \
                     --out "$work/io_$tag.json"
             done

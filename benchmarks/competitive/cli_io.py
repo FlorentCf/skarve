@@ -17,7 +17,7 @@ from agreement import ROOT
 from evidence import expected_order, must, read_json, rows
 import million
 import native_commands as native
-from reproduce import CANDIDATE
+from reproduce import CANDIDATE, check_revision
 from run import check_case, sha
 
 
@@ -56,12 +56,12 @@ def matches(group,check,size,field):
     return sum(r["check"]==check and r[field]==size for r in group)
 
 
-def verify(receipt,folder):
+def verify(receipt,folder,*,candidate=CANDIDATE):
     """Check a replay against a published raw series without launching tools."""
     meta = read_json(folder/"host.json")
     tag = receipt["study"]
     field = "geojson_bytes" if tag=="features-cli" else "csv_bytes"
-    must(tag in TAGS and receipt["candidate"]==meta["commit"]==CANDIDATE and
+    must(tag in TAGS and receipt["candidate"]==meta["commit"]==check_revision(candidate) and
          receipt["series"]==folder.name and receipt["host"]==sha(folder/"host.json") and
          receipt["source"]==sha(ROOT/"cli_io.c") and
          receipt["control"]==dict(zip(FIELDS,CONTROL)),"Unexpected replay provenance")
@@ -80,20 +80,28 @@ def verify(receipt,folder):
     must(set(groups)==seen,"Omitted command from replay")
 
 
-def export_rows():
-    for tag in TAGS:
+def export_rows(*,candidate=CANDIDATE):
+    root=ROOT/"data/rc"
+    tags=TAGS
+    if candidate!=CANDIDATE:
+        from freeze import RECHECK, frozen
+        must(candidate==frozen(),"Unverified replacement I/O")
+        # The million-feature comparison belongs to the first RC.
+        root=RECHECK
+        tags=("native-cli","features-cli")
+    for tag in tags:
         if tag=="million":
             folder = ROOT/"data/rc"
             binary = read_json(ROOT/"env/rc.json")["local_artifacts"]["cli_io"]
             where = ROOT/"data/definitions"
         else:
-            folder = where = ROOT/"data/rc/public/commands"
+            folder = where = root/"public/commands"
             binary = read_json(folder/"receipt.json")["binaries"]["cli_io"]
         receipt = read_json(where/f"io_{tag}.json")
         series = f"million-{CANDIDATE[:7]}" if tag=="million" else tag
         must(receipt["study"]==tag and receipt["series"]==series and receipt["meter"]==binary,
              "Different CLI experiment or meter")
-        verify(receipt,folder/"measured"/series)
+        verify(receipt,folder/"measured"/series,candidate=candidate)
         for r in receipt["calls"]:
             yield dict(study=tag,series=series,source="untimed replay",case=r["workload"],
                        cpus=r["cpus"],engine=r["engine"],replay=r["replay"],
@@ -103,15 +111,15 @@ def export_rows():
                        **{k:r[k] for k in FIELDS})
 
 
-def settings(base,tag,bench,binary,meter,meta):
+def settings(base,tag,bench,binary,meter,meta,*,candidate=CANDIDATE):
     scale = tag=="million"
     geo = tag=="features-cli"
     args = argparse.Namespace(work=base/("many" if scale else "frozen"),
                               reference=base/("scale-ref" if scale else "ref"),
-                              skv=base/(f"million-{CANDIDATE[:7]}.skv" if scale else f"skv-{CANDIDATE[:7]}"),
+                              skv=base/(f"million-{candidate[:7]}.skv" if scale else f"skv-{candidate[:7]}"),
                               exact=base/"cpp/build/exactextract",tbb=base/"cpp/tbb",
                               terrio=base/"terrio-release/terrio",bench=bench,meter=meter,binary=binary)
-    must(meta["commit"]==CANDIDATE and meta["pairs"]==13 and
+    must(meta["commit"]==check_revision(candidate) and meta["pairs"]==13 and
          meta["engines"]==(native.GEOMETRY_ROSTER if geo else native.ROSTER) and
          meta["cases"]==(list(million.SIZES) if scale else native.CASES_SUM) and
          meta["cpus"]==([4] if scale else [1,4]) and
@@ -132,12 +140,15 @@ def settings(base,tag,bench,binary,meter,meta):
     return args
 
 
-def replay(base,tag,bench,binary,meter):
+def replay(base,tag,bench,binary,meter,*,candidate=CANDIDATE):
+    if candidate!=CANDIDATE:
+        from freeze import frozen
+        must(candidate==frozen() and tag!="million","Unexpected I/O replay object")
     scale = tag=="million"
     geo = tag=="features-cli"
     folder = base/"raw"/(f"million-{CANDIDATE[:7]}" if scale else tag)
     meta = read_json(folder/"host.json")
-    args = settings(base,tag,bench,binary,meter,meta)
+    args = settings(base,tag,bench,binary,meter,meta,candidate=candidate)
     available = sorted(os.sched_getaffinity(0))
     must(len(available)>=4,"Four logical CPUs required")
     control = counters(subprocess.check_output([meter,"--control"],text=True))
@@ -179,16 +190,17 @@ def replay(base,tag,bench,binary,meter):
                 print(name,cpu,rep,engine,n,values["logical_read"],flush=True)
     finally:
         os.sched_setaffinity(0,available)
-    verify(log,folder)
+    verify(log,folder,candidate=candidate)
     return log
 
 
 if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("study",choices=TAGS)
+    p.add_argument("--sha",type=check_revision,default=CANDIDATE)
     for k in ("base","bench","binary","meter","out"):
         p.add_argument("--"+k,type=lambda x:Path(x).resolve(),required=True)
     args = p.parse_args()
-    record = replay(args.base,args.study,args.bench,args.binary,args.meter)
+    record = replay(args.base,args.study,args.bench,args.binary,args.meter,candidate=args.sha)
     with args.out.open("x") as stream:
         print(json.dumps(record,allow_nan=False,indent=2),file=stream)
