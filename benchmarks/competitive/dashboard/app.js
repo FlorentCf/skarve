@@ -95,6 +95,7 @@
     c.rtt_ms==null ? null : c.rtt_ms+" ms delay"].filter(Boolean).join(" · ");
   const scope = (a,c) => a.title+" · "+clock(c)+" · "+c.cpus+" CPU"+(c.cpus===1?"":"s");
   q("candidate").append("Engine ",el("code",data.candidate.slice(0,7)));
+  q("edition").textContent="Independent comparison · "+(data.release?"v0.5.0 release candidate":"preliminary build");
   setLink(q("candidate"),base+"commit/"+data.candidate);
   setLink(q("method"),root+"BENCHMARK_METHODOLOGY.md");
   setLink(q("sources"),directory+"data/rc");
@@ -103,7 +104,8 @@
   setLink(q("edge-test"),root+"AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve");
   if (data.pending.length) {
     q("notice").hidden=false;
-    q("notice").textContent="Development view · "+data.pending.length+" study steps have yet to be collected.";
+    q("notice").textContent="Development view · "+data.pending.length+
+      (data.pending.length===1?" study step remains.":" study steps remain.");
   }
   q("scope").textContent="Compare times within one experiment. Confidence intervals are pointwise outside the registered comparison.";
 
@@ -747,9 +749,12 @@
 
   const showSession = setupSessionView({data,q,el,shape,labels,engineName,number,ms,ratio,bounds,download,
     setLink,source,root});
+  const showMix = setupMixView({data,q,el,engineName,number,ms,mib,download,
+    setLink,source,root,cleanCPU,series});
   function selectView(view,settings) {
     const verdicts=view==="verdicts";
     const sessions=view==="sessions";
+    const mix=view==="mix";
     const previous=state.view;
     state.view=view;
     document.querySelectorAll("nav button").forEach(b=>{
@@ -757,10 +762,13 @@
       else b.removeAttribute("aria-current");
     });
     q("primary").hidden=!verdicts;
-    q("data-view").hidden=verdicts||sessions;
+    q("data-view").hidden=verdicts||sessions||mix;
     q("sessions").hidden=!sessions;
+    q("mix").hidden=!mix;
     q("scenario").hidden=view!=="costs";
-    if(sessions) {
+    if(mix) {
+      showMix();
+    } else if(sessions) {
       showSession();
     } else if(verdicts) {
       renderMatrix();
@@ -768,7 +776,7 @@
       q("view-title").textContent=subtitles[view][0];
       q("subtitle").textContent=subtitles[view][1];
       q("filters").elements.status.parentElement.hidden=view==="costs";
-      const preserve=previous!=="verdicts" && previous!=="sessions" ? {...selection,status:""} : {};
+      const preserve=Object.hasOwn(views,previous) ? {...selection,status:""} : {};
       if(view==="costs")preserve.index="";
       setupFilters(settings||preserve);
     }

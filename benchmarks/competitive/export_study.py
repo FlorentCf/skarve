@@ -180,6 +180,10 @@ def write_exports(data,out):
     formats = list(format_choices(data))
     if formats:
         (out/"formats.csv").write_bytes(csv_bytes(pack(formats)))
+    from workload_mix import examples
+    examples_by_reader = list(examples(data))
+    if examples_by_reader:
+        (out/"mixes.csv").write_bytes(csv_bytes(pack(examples_by_reader)))
     # Keep a complete denominator. Resource counters, total-cost windows,
     # availability and wall-clock direction are distinct kinds of evidence.
     cases = list(external(data))
@@ -216,12 +220,15 @@ def write_exports(data,out):
 
 def html(data):
     from session_review import chart_groups, recorded_prefixes
+    from workload_mix import workloads, LIMIT
     folder = ROOT/"dashboard"
     template = (folder/"index.html").read_text()
     observations = display_data(data)
     observations["sessions"] = chart_groups(recorded_prefixes(data))
+    observations["mixes"] = list(workloads(data))
+    observations["mix_limit"] = LIMIT
     parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
-                 session=(folder/"sessions.js").read_text(),
+                 session=(folder/"sessions.js").read_text(), mix=(folder/"mix.js").read_text(),
                  data=compact(observations).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))
     for name,value in parts.items():
         marker = "[["+name+"]]"

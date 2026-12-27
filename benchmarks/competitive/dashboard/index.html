@@ -14,7 +14,7 @@
     <div class="wrap mast">
       <div class="identity">
         <h1>Skarve <span>Zonal statistics benchmark</span></h1>
-        <p>Independent comparison · v0.5.0 release candidate</p>
+        <p id="edition">Independent comparison</p>
       </div>
       <div class="provenance">
         <a id="candidate"></a>
@@ -32,6 +32,7 @@
       <button data-view="pairs"><span>Paired ratios</span><span class="short">Ratios</span></button>
       <button data-view="costs"><span>Build costs</span><span class="short">Costs</span></button>
       <button data-view="sessions" id="session-tab" hidden>Sessions</button>
+      <button data-view="mix" id="mix-tab" hidden><span>Workload mix</span><span class="short">Mix</span></button>
     </nav>
   </div>
   <main class="wrap" id="main" tabindex="-1">
@@ -155,10 +156,49 @@
       </details>
       <p class="hint"><a id="session-source">Recorded sessions</a> · <a id="session-methods">How the crossover is measured</a></p>
     </section>
+    <section id="mix" aria-labelledby="mix-title" hidden>
+      <div class="heading">
+        <div><h2 id="mix-title">What will your request mix cost?</h2>
+          <p>Choose one population raster and estimate time until its next update. Each reader pays its setup cost once.</p></div>
+        <button id="mix-export" class="action">Export estimate CSV</button>
+      </div>
+      <div id="mix-scope">
+        <label>Population grid<select id="mix-file"></select></label>
+        <label>Experiment and host<select id="mix-run"></select></label>
+        <label>CPUs<select id="mix-cpu"></select></label>
+      </div>
+      <p class="hint" id="mix-context"></p>
+      <div class="mix-work">
+        <div class="mix-custom">
+          <h3 id="mix-input-title">Calls before refresh</h3>
+          <p class="hint" id="mix-help">One call returns a complete table. Set unused requests to zero.</p>
+          <div id="mix-inputs" role="group" aria-labelledby="mix-input-title"></div>
+          <button type="button" class="link" id="mix-reset">Use one of each</button>
+        </div>
+        <div id="mix-readout">
+          <div id="mix-summary" role="status" aria-atomic="true"></div>
+          <div id="mix-prices"></div>
+        </div>
+      </div>
+      <p class="hint" id="mix-disclaimer">Estimates use one reader for all selected calls. They add the median build time to the sum of the query medians times your counts. These projections have no confidence bounds. Opening a file on every call differs from keeping it open. Cache effects, concurrency, storage prices and network time can change the outcome.</p>
+      <details id="mix-rows">
+        <summary>Compare costs, storage and payback</summary>
+        <p class="hint">The last column counts whole repetitions of your mix before one refresh. A range shows when that reader is strictly cheapest among the available options. A plus sign means every count from that point onward.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Estimated costs by reader">
+          <table id="mix-table"></table>
+        </div>
+      </details>
+      <details id="mix-gaps" hidden>
+        <summary id="mix-excluded-title"></summary>
+        <ul id="mix-excluded"></ul>
+      </details>
+      <p class="hint"><a id="mix-source">Underlying measurements</a> · <a id="mix-formula">Calculation method</a></p>
+    </section>
   </main>
   <footer class="wrap"><span id="scope"></span><a id="inventory">Competitive landscape</a></footer>
   <script type="application/json" id="observations">[[data]]</script>
   <script>[[session]]</script>
+  <script>[[mix]]</script>
   <script>[[app]]</script>
 </body>
 </html>

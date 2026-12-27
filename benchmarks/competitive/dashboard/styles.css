@@ -345,3 +345,45 @@ input::placeholder { opacity:1; color:#61727d }
 @media print {
   .session-slider,.session-bar button { display:none }
 }
+
+/* Scenario estimates stay separate from the observed session curves. */
+#mix-scope { display:grid; grid-template-columns:minmax(210px,1fr) minmax(270px,2fr) 100px; gap:16px }
+#mix-scope select:disabled { opacity:1; color:var(--muted); background:#f7fafb; cursor:default }
+.mix-work { margin:20px 0 16px; border-block:1px solid var(--line); display:grid; grid-template-columns:minmax(240px,27%) minmax(0,1fr) }
+.mix-custom { padding:20px 22px 18px 0; border-right:1px solid var(--line) }
+.mix-custom h3 { margin:0 }
+#mix-help { margin-top:4px }
+#mix-inputs label { display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:10px; align-items:center; margin:9px 0 }
+#mix-inputs input { margin:0; text-align:right; font-variant-numeric:tabular-nums }
+#mix-readout { padding:18px 0 14px 28px }
+#mix-summary h3 { color:var(--accent); margin:4px 0; font-size:1.32rem; line-height:1.25; letter-spacing:-.02em; overflow-wrap:anywhere }
+#mix-summary p { margin:4px 0; font-size:.875rem; max-width:76ch }
+#mix-prices .cost-plot { border-bottom:0; margin-bottom:0; padding-bottom:0 }
+#mix-prices .price-line { grid-template-columns:minmax(140px,30%) minmax(0,1fr) 92px; gap:12px; margin:10px 0 }
+#mix-prices .price-bar { height:14px; background:#edf2f4 }
+#mix details { margin:12px 0; font-size:.875rem }
+#mix details summary { color:var(--accent); font-weight:600; padding-block:8px }
+#mix-table td { font-variant-numeric:tabular-nums }
+#mix-table tbody th { font-weight:500; text-align:left }
+#mix-table tbody tr:first-child { background:#e9f6f2 }
+#mix-excluded { overflow-wrap:anywhere }
+#mix-excluded > li { margin-bottom:8px }
+@media (max-width:870px) {
+  nav { gap:0; justify-content:space-between }
+  nav button span:first-child { display:none }
+  nav button .short { display:inline }
+  #mix-scope { grid-template-columns:minmax(0,1fr) 100px; gap:12px }
+  #mix-scope label:nth-child(2) { grid-row:2; grid-column:1/-1 }
+  #mix-readout { padding-left:20px }
+  #mix-prices .price-line { grid-template-columns:minmax(0,1fr) auto; gap:3px 8px }
+  #mix-prices .price-bar { grid-column:1/-1; grid-row:2; height:9px }
+}
+@media (max-width:700px) {
+  .mix-work { grid-template-columns:minmax(0,1fr); margin-top:14px }
+  .mix-custom { border-right:0; padding:16px 0 8px; border-bottom:1px solid var(--line) }
+  #mix-inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:10px }
+  #mix-inputs label { display:flex; flex-direction:column; justify-content:space-between; align-items:stretch; gap:5px; margin:0 }
+  #mix-inputs input { text-align:left }
+  #mix-readout { padding-left:0 }
+  #mix-scope { grid-template-columns:minmax(0,1fr) 75px }
+}

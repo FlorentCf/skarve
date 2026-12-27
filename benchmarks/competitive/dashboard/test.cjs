@@ -293,6 +293,69 @@ async function test(page) {
     await page.click("#session-ratios");
     await audit();
   }
+  const mixes = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).mixes);
+  assert.equal(await button("mix").isVisible(),Boolean(mixes.length));
+  if (mixes.length) {
+    const py = [
+      "import json,sys",
+      "from workload_mix import evaluate",
+      "def prices(g):",
+      "    n=len(g['cases'])",
+      "    for counts in [[1]*n, [0]+[k*49 for k in range(1,n)], [1000000]*n]:",
+      "        yield {r['engine']:{k:str(r[k]) if r[k] is not None else ''",
+      "              for k in ('build_ns','queries_ns','total_ns','first_mix','last_mix','bytes')}",
+      "              for r in evaluate(g,counts)}",
+      "print(json.dumps([list(prices(g)) for g in json.load(sys.stdin)]))"
+    ].join("\n");
+    const expected = JSON.parse(execFileSync("python",["-BS","-c",py],{cwd:path.join(__dirname,".."),
+      input:JSON.stringify(mixes),encoding:"utf8",maxBuffer:16*1024*1024}));
+    await button("mix").click();
+    await page.setViewportSize({width:1280,height:840});
+    for (const [i,g] of mixes.entries()) {
+      for (const [field,id] of [["file",g.raster],["run",g.series],["cpu",String(g.cpus)]]) {
+        if (await page.inputValue("#mix-"+field)!==id) await page.selectOption("#mix-"+field,id);
+      }
+      const inputs = page.locator("#mix-inputs input");
+      assert.equal(await inputs.count(),g.cases.length);
+      for (const scenario of i===0 ? [0,1,2] : [0]) {
+        if (scenario===0) await page.click("#mix-reset");
+        else for (let k=0;k<g.cases.length;k++) await inputs.nth(k).fill(String(scenario===1?k*49:1000000));
+        const values = await csv("#mix-export");
+        assert.equal(values.length,g.readers.length);
+        assert.equal(new Set(values.map(r=>r.engine)).size,values.length);
+        for (const record of values) {
+          assert.equal(record.series,g.series);
+          assert.equal(record.raster,g.raster);
+          assert.equal(+record.cpus,g.cpus);
+          const match=expected[i][scenario][record.engine];
+          for (const [k,v] of Object.entries(match)) assert.equal(record[k],v,g.series+" "+record.engine+" "+k);
+        }
+        assert.equal(await page.locator("#mix-table tbody tr").count(),values.filter(r=>r.available==="true").length);
+      }
+    }
+    await page.click("#mix-rows summary");
+    await audit();
+    for (const width of [320,375,390,568,768,870,880,1280]) {
+      await page.setViewportSize({width,height:840});
+      const problem=await page.evaluate(()=>{
+        const nav=document.querySelector("nav"), tab=document.getElementById("mix");
+        if (nav.scrollWidth>nav.clientWidth) return "Navigation overflow";
+        if (document.documentElement.scrollWidth>innerWidth || tab.scrollWidth>tab.clientWidth) return "Mix overflow";
+        return null;
+      });
+      assert.equal(problem,null,"mix "+width+" "+problem);
+    }
+    for (const input of await page.locator("#mix-inputs input").all()) await input.fill("0");
+    assert.ok(await page.isDisabled("#mix-export"));
+    for (const invalid of ["","-2","1.2","1000001"]) {
+      await page.locator("#mix-inputs input").first().fill(invalid);
+      assert.ok(await page.isDisabled("#mix-export"));
+    }
+    await page.click("#mix-reset");
+    assert.ok(await page.isEnabled("#mix-export"));
+    await button("costs").click();
+    assert.equal(await page.inputValue("#filters [name=workload]"),"");
+  }
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
   console.log("Offline dashboard passed",lengths);
