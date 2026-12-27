@@ -205,3 +205,20 @@ Each number below counts discrepancies out of 35 fields. **Pass** means all fiel
 **Other readers.** In the westward case both tested terra variants and exactextractr returned 636 for cell (4, 9), the value at column 59, instead of 581. Both R paths open through terra. The exactextract Python binding explicitly rejects rotation. In the rotated one-cell example Terrio returned a sum within 2 × 10⁻⁸ of 581 but a minimum of 517, the value one row away. The other five Terrio errors were also extrema. Cogzilla's largest scaled error was below 2 × 10⁻¹⁶.
 
 These are compatibility checks on specific files. Rewriting the coordinates and running on a north-up pixel grid is a possible control for planar fractions, as the first column illustrates. Rectifying a raster by interpolation can change its samples. Neither approach was substituted in the timings. All registered grids are north-up.
+
+## A geographic cell can have several defensible weights
+
+For a **total per cell**, the sum allocates the cell value according to the fraction of that cell inside the polygon. For a **density per square metre**, a total instead needs the physical area in square metres inside the polygon. A mean of an intensive quantity over a surface needs both the weighted sum and the valid area. Applying an area multiplier to a count that already represents a whole cell can give the wrong units.
+
+To isolate the area model, place a rectangle inside one cell on a longitude and latitude grid. Cover 60% of the width, and start 10% of the way north from the lower edge and finish at 60%. [The control](area_rules.py) compares coordinates on a plane, straight longitude and latitude edges on a sphere, geodesic edges on WGS84 and GeoHalo's ratio of the two area coefficients. [Measurements](data/definitions/area_rules.json) · [Analytic checks](test_area_rules.py)
+
+| Cell latitude and side | Planar | Sphere, straight lon/lat | WGS84, geodesic | GeoHalo coefficient ratio |
+|---|---:|---:|---:|---:|
+| 60° N, 10° | 0.3 | 0.31703994 | 0.31773320 | 0.30000001 |
+| 70° N, 2.5° | 0.3 | 0.30579600 | 0.30583335 | 0.30000001 |
+| Equator, 2.5° | 0.3 | 0.30005427 | 0.30002222 | 0.30000001 |
+| 60° N, 1/1200° | 0.3 | 0.30000113 | 0.30000113 | 0.30000001 |
+
+A spherical rectangle's area is proportional to the longitude span times the difference of the sines of its limiting latitudes. [Skarve's separate spherical operation](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/src/spherical.rs#L307-L343) gives the third column. Its area policy is limited to one normalized EPSG:4326 band, a source extent within ±85° latitude and finite, unmasked, nonnegative observations. The WGS84 column uses pyproj Geod on the four corners, matching the first [geographic terra probe](data/definitions/weights.json). The change of edge paths matters as well as the change of Earth model. [GeoHalo](https://github.com/campiohe/geohalo/blob/3eb04482ea9798ac4c341ef4f06a8b98b7b65c22/src/geohalo/stencil.py#L149-L184) multiplies the planar fraction by the **whole** cell's spherical area. Dividing by that same cell's area here shows the within-cell fraction. The timed population controls explicitly disable the extra multiplier.
+
+**Practical effect on this holdout.** For the two Djibouti radii and 12 road catchments, changing from the planar model to the spherical model moved each estimated population by less than 0.001 person. At 3 km the totals were 147,565.40675 and 147,565.40586. The extra digits illustrate the difference in calculations. They carry no demographic precision. Spherical mass with and without a source-bound RSI matched on all 14 zones. The 30 km calculation used 1,242 summary records. An independent check of each partial pixel intersected its polygon with GEOS and integrated the cosine of latitude numerically over signed triangles with five-point quadrature in each coordinate. Every mass agreed within 10⁻⁸ in absolute terms. This is a check of these geographic cases. It cannot certify equality of the models on coarse climate grids or at other latitudes.

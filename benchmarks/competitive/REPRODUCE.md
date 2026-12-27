@@ -184,6 +184,10 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/orientations.json"
 "$py" orientation_cli.py --bench "$work/gdal" --output "$work/orientation_cli.json"
+# After installing the operators component, check geographic coverage models.
+"$py" area_rules.py --work "$work/frozen" --operators "$work/weights/libs" \
+    --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
+    --output "$work/area_rules.json"
 "$py" edge_values.py --bench "$work/gdal" --r "$work/r" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/edge_values.json"
