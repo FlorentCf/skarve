@@ -114,6 +114,11 @@ case "${STUDY:?}" in
         reference=(http)
         series=(compile http-0 http-tuned-0 http-20 http-tuned-20)
         ;;
+    reopens)
+        components+=(r cogzilla cli r-current)
+        reference=(http)
+        series=(compile)
+        ;;
     formats)
         components+=(cogzilla planar)
         reference=(three thirty drive retail visit)
@@ -229,7 +234,10 @@ case "$1" in
             phase="measure $tag"
             "$py" -B "$root/reproduce.py" "$tag" --work "$work" --sha "$CANDIDATE"
         done
-        if [[ $STUDY == commands ]]; then
+        if [[ $STUDY == reopens ]]; then
+            phase="first request and identical-URL sessions"
+            "$py" -B "$root/reopens.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == commands ]]; then
             phase="verify command I/O"
             for tag in native-cli features-cli; do
                 "$py" "$root/cli_io.py" "$tag" --sha "$CANDIDATE" --base "$work" --bench "$work/gdal" \

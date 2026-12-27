@@ -63,7 +63,7 @@ def record(work,out,series):
             meta["toolchains"][variant]=subprocess.check_output([compiler,"-dumpfullversion"],text=True).strip()
     if meta["study"]=="versions":
         meta["binaries"]["previous.so"]=sha(work/"previous/engine/target/release/libraster_engine.so")
-    if meta["study"] in ("probes","challenge","effects","versions"):
+    if meta["study"] in ("probes","challenge","effects","versions","reopens"):
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())
         out.mkdir(parents=True,exist_ok=True)
@@ -123,5 +123,5 @@ if __name__=="__main__":
     p.add_argument("output",type=Path)
     p.add_argument("series",nargs="*")
     args=p.parse_args()
-    must(args.series or os.environ["STUDY"] in ("probes","challenge","effects","versions"),"Missing test series")
+    must(args.series or os.environ["STUDY"] in ("probes","challenge","effects","versions","reopens"),"Missing test series")
     record(args.work,args.output,args.series)
