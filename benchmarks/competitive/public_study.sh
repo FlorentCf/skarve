@@ -99,6 +99,11 @@ case "${STUDY:?}" in
         reference=(three thirty drive hex admin retail)
         series=()
         ;;
+    footprint)
+        components=(py engine)
+        reference=(retail)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -229,6 +234,9 @@ case "$1" in
         elif [[ $STUDY == versions ]]; then
             phase="paired direct-reader control on one VM"
             "$py" -B "$root/version_pairs.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == footprint ]]; then
+            phase="repeat a fixed footprint over increasing batch sizes"
+            "$py" -B "$root/batch_probe.py" "$work" "$work/probes.json"
         fi
         for tag in "${series[@]}"; do
             phase="measure $tag"

@@ -1,0 +1,578 @@
+[
+  {
+    "pattern": "prefix",
+    "count": 16,
+    "assignment": "4939a292c2f5164ddcf27a07ddc7ef96928baa3e8967453a7294a9ecebf0a5c3",
+    "reference": "910deef99daf26894c0d7a43a5cfc6de5e9391f6ad18778e5373de678866e8e2"
+  },
+  {
+    "pattern": "prefix",
+    "count": 32,
+    "assignment": "23b22df6bf551a4e788327db3b3d3d96e1eca49078d2c6bd0049da2d390eca8b",
+    "reference": "a5090037ade9f2522248f4f656f5aca01342b8451d28498da1b9334a38d52648"
+  },
+  {
+    "pattern": "prefix",
+    "count": 48,
+    "assignment": "2de3df23a95183649c4c2ea34146e9f65276aaf45a855761f7dde11d70f7d0ec",
+    "reference": "fb0cad32130c2d46990ccabe6e927012e1d3801e299947f2866090edd7ecd5c5"
+  },
+  {
+    "pattern": "prefix",
+    "count": 60,
+    "assignment": "3f3ffcf42accae1591be118baf57efb9b8d7c78028dc566674c809f210ad796a",
+    "reference": "5a41e30fba2f680e939517888341a2b5938a86e107d17b4080ef616ee9305ae0"
+  },
+  {
+    "pattern": "prefix",
+    "count": 62,
+    "assignment": "d83491a6f49f2b9870dd8d4eb141d0a83e8fa097ff9295edffd84554b9f2d6ec",
+    "reference": "a2cf1d406aba18c4c230a6a414a371235f17a08db6994b4a38a8a222ba89cc57"
+  },
+  {
+    "pattern": "prefix",
+    "count": 63,
+    "assignment": "84ba46a061e335a4a35f0818dd5ebc7fc3f4ad540f55cf96f03fb1e991540421",
+    "reference": "e01b47b7ab0e8d73596205c57b814eae9cfde5348d1d7a87eedc7511eb832f18"
+  },
+  {
+    "pattern": "prefix",
+    "count": 64,
+    "assignment": "a49d88051b2d2e5d1255d4f806a7569cda9b33a650a908566197031349ad8db4",
+    "reference": "5aa8beabc21cafbb6062edf703bc4412f2cdce62cb747020da8cee0553079afe"
+  },
+  {
+    "pattern": "prefix",
+    "count": 65,
+    "assignment": "b6a586b4161de2c97a91a026c10d0e435cddf4d17c85376be251bc400c40f7f3",
+    "reference": "3ce4fa101f5ce4ce777a457b7b6c9d3ba1818fcb08c5e5028cc7571e772a557a"
+  },
+  {
+    "pattern": "prefix",
+    "count": 66,
+    "assignment": "bc105fc0c4f0a38f264d19489eda10aea2b93ec07feabe615769ab6b162d62fc",
+    "reference": "f422c047be43547d820d2af03406a1c04af2eba546ff2e52be517a6660b8acff"
+  },
+  {
+    "pattern": "prefix",
+    "count": 70,
+    "assignment": "60f61357c1349b3d559ac6ea41f6f367e06b8d1584901a0738631e40291cabf8",
+    "reference": "7f4ef9e57c3e2151960c20b28560ea4e6196cbe4eb47416b99f9a04636d807da"
+  },
+  {
+    "pattern": "prefix",
+    "count": 72,
+    "assignment": "433c9d32aa32c600721fb5c3d352ec5bd8068dd562550968157eba2e0f48f51f",
+    "reference": "cb5c9d59ccba2f355fd119b8d0761f4fff495d133370ed59aabd89f96ef89afa"
+  },
+  {
+    "pattern": "prefix",
+    "count": 80,
+    "assignment": "79fa3b3356020254021629e96d31e3f0d5a3a18f7c09b007ca16a9d342694d86",
+    "reference": "4df939a8dde610d60525bc8c9358a7fa00bdc87dcf3bcfc1009c47f1307bc391"
+  },
+  {
+    "pattern": "prefix",
+    "count": 96,
+    "assignment": "5c3f5bbebfbab569e9ff9411b5f8db00a9e4b08a381029e0c476e7beef44d03e",
+    "reference": "571a4b56fb52e3e539eef9bb52b12e5c584fe999bac0333231445ee9f27ea151"
+  },
+  {
+    "pattern": "prefix",
+    "count": 112,
+    "assignment": "44e2485b63ff5e713772a0f44e7914a1ac4811a18b10bc35387d4a4cd6e8c41f",
+    "reference": "d8becb36585fd136f0bc91d6e485419cfd229bbe5cf34c2fbb69084cd4cae679"
+  },
+  {
+    "pattern": "prefix",
+    "count": 124,
+    "assignment": "c373a0c545e3126ea534923de57dd674dc0285abf4b84aa71ed7fb0609363d09",
+    "reference": "4fcd495ca8a89fd80ac601129e7b8d71b50a65d34a2c6dd4346dca43bcd451e7"
+  },
+  {
+    "pattern": "prefix",
+    "count": 125,
+    "assignment": "412d8c9efa78943b471bf0a5b89a5ee9a0d88709908462406472e96e73693ceb",
+    "reference": "686fc987a27f194de3aab73fca46d1ee6a743cd95f73868aaf28f724ce0975a3"
+  },
+  {
+    "pattern": "prefix",
+    "count": 126,
+    "assignment": "8886ec53aaf4c441fde6d6b7ac88749c93a363e7911091c69ee5621f503abeda",
+    "reference": "81adbdc6204d0d2739a208d98df10974e0f142bf33877105dbcee8e04d440ff2"
+  },
+  {
+    "pattern": "prefix",
+    "count": 127,
+    "assignment": "e3c01139bbdc3d3d3714e495b2a687e6f2fa613ddf7fe07857a5ed8b9d6a9d3e",
+    "reference": "612e405fad75ede12a5e6c504a5a6f4990905cf344f2d538ae03df79b323d7c7"
+  },
+  {
+    "pattern": "prefix",
+    "count": 128,
+    "assignment": "4497d32c822ad4ae57132a3462f6a0630d5d4a7863915c4ee08634841c4fee9f",
+    "reference": "d94597f7c91a603d84445f433560f57b41134e20911fcd31ba68b1705e5bc04a"
+  },
+  {
+    "pattern": "prefix",
+    "count": 129,
+    "assignment": "5f729b9d6fcf7a4e876ae9cff3ae10fa66ee4a0e291ffb684bcd1a1919c2848d",
+    "reference": "33847056caad0aab249630afd32836e25f371074cb4e4bdc585e51d8a1d93b80"
+  },
+  {
+    "pattern": "prefix",
+    "count": 160,
+    "assignment": "0862e4ebd19576a267e8963ad7e03c6e23a2dd49c028979e0e0a909824c8b8cb",
+    "reference": "2aaa72ffd476af940a6084a2a32825f16d07b4c493c5d7629da0fbc7b4a63732"
+  },
+  {
+    "pattern": "prefix",
+    "count": 188,
+    "assignment": "94e729ff0d2164e4faa3f9d47cb33e82dbef741032c143b077f529ca364a06dd",
+    "reference": "07f9cbc32ce019d89317039ee0a13f917ed13efc8341b92415f30d9972e9e4a7"
+  },
+  {
+    "pattern": "prefix",
+    "count": 189,
+    "assignment": "4384678b6911a744642333b7914ee65c4af9d9e0b429e7c4b7ff52edeefff415",
+    "reference": "ddd7a4d7453a0e31ceba6aaea7435f75da5ba25a085598cdcf87ccabf5534152"
+  },
+  {
+    "pattern": "prefix",
+    "count": 190,
+    "assignment": "38b49da973f5f77853076ee057aa5556489ed6ffdf2f53b716628d72e0ab5225",
+    "reference": "7df187d804e12bfbfcc602a61334cf2c8275aa77cf2ad0af47d19a551d800960"
+  },
+  {
+    "pattern": "prefix",
+    "count": 191,
+    "assignment": "0976d3731e9e5c76044257226996e7ccba18295422591b6c316bd3923dc7fb7c",
+    "reference": "04bbcb6df48b32bd77e8072ddf4bab491c30d8c42364d96cc3ae61ca398015b0"
+  },
+  {
+    "pattern": "prefix",
+    "count": 224,
+    "assignment": "ac47966dcf200bc85bcd0f5ba2ee168f76ef447e75b5cbb98295d3a2d04f474e",
+    "reference": "b5f86a006ad2aff88e7a86329c3449ace20a88789026591a2e20499a84208308"
+  },
+  {
+    "pattern": "prefix",
+    "count": 251,
+    "assignment": "784d9beee51112e09f0097f10a4eacb2cc229215f8c3917952d714f0b4cdf460",
+    "reference": "8e04deb062fc03949bae3686abcd8b92a6e90da28e990c8b34c5b472664fdd13"
+  },
+  {
+    "pattern": "prefix",
+    "count": 252,
+    "assignment": "08be8f2e3417fb699bd1ff31eb32067c83dd5d5f4188d64a7e56595454aa6f76",
+    "reference": "93f1dfbfff7f1a6526600b54d9e31b6c33005f0fc19f93ca0214e3ead0f66ace"
+  },
+  {
+    "pattern": "prefix",
+    "count": 253,
+    "assignment": "cc3b3a3ef9c1fd1dd8d723e6df15158344c78096f64886678913b9bfecd8fb45",
+    "reference": "b4002f3d198fcd149b1821ca50cb15ff67a9c1629c247ada8430af7a4398bf47"
+  },
+  {
+    "pattern": "prefix",
+    "count": 254,
+    "assignment": "a48ffa10cc49c744f9fc20d6af6566eeb485c07b8b07d392dace0e64fad5eb38",
+    "reference": "3f074cbb03d1437878863e907d53479f3117eb62f70fad08b13858de6e447feb"
+  },
+  {
+    "pattern": "prefix",
+    "count": 255,
+    "assignment": "29e188442d82e759c14fe8079cd09c6aaecfc74a71d675d6b871c64bed5a4c2b",
+    "reference": "c5d0fe3e2095e515ba47d49dce5438ef99cc9ff81891b6c3f4646310e2edf19c"
+  },
+  {
+    "pattern": "prefix",
+    "count": 256,
+    "assignment": "be66c2867e103fa00c88539675e5cd95f52ec5e38d9038e6d3710539f6c0aec1",
+    "reference": "1333f7a30eb6d798baa24104ff4b4062a8a236863330a2cafa61bcdd36571073"
+  },
+  {
+    "pattern": "single",
+    "count": 16,
+    "assignment": "a32873aef211111c5d5ae73fc4bb7db14385bcb5fc632cfb5473b5a1a2fe7367",
+    "reference": "560b4afb359bdf86969ace2d0227d515595e578bc873f74b0e407a6deabf8407"
+  },
+  {
+    "pattern": "single",
+    "count": 32,
+    "assignment": "54f65952ad8d24e1cc555b1ccd5de84cdb2052aa402e567295838ee33194b565",
+    "reference": "2ffe3bb44ddbc3b070d42da919521d4d580dd3693904139248af9358e1bf8dbb"
+  },
+  {
+    "pattern": "single",
+    "count": 48,
+    "assignment": "7c2f80660e7e9b75f320564208429350c406d3ef128f382a29d5fb0116b7e22d",
+    "reference": "44c51d76bd8159dee41461e6b4636e002be34bc09c986766e8125bf17165fc4b"
+  },
+  {
+    "pattern": "single",
+    "count": 60,
+    "assignment": "cef8cb28a7164ff5ca369420d252cdec8012bf8d87cb378967a3b52f7b00f313",
+    "reference": "4fbee3cb01fce7c5c3cfaf7d582b48c548c4490314bf0a60c517ff7a3bcaf2fa"
+  },
+  {
+    "pattern": "single",
+    "count": 62,
+    "assignment": "5a6fcdeddb2af7f74676e7b3da155b6961232c3ef7cb410389fd57141e62f6a5",
+    "reference": "38d446c0a9c5f6c2da135f83bc0cc06200729ee8b0c7d334599f576d9eca703a"
+  },
+  {
+    "pattern": "single",
+    "count": 63,
+    "assignment": "5aba5e2d87d9adf4b5d8e8a9cf187a1dccf63613672321a6e881259dd3898519",
+    "reference": "b467aaca7b108cd601ce396bf8099e0b09b5552540946d36ccaab2e42c1af889"
+  },
+  {
+    "pattern": "single",
+    "count": 64,
+    "assignment": "ca0101ae4bf3b31bd300f93f576d862c57e98cb85d8ff6db4078eea404b88a9a",
+    "reference": "1176d5a4a523e277206b4df10ec2b7162268d69d7fa8b0ce6ee7d3f604b01c16"
+  },
+  {
+    "pattern": "single",
+    "count": 65,
+    "assignment": "f2ef942aca6da4ba356b241f7d9141f38f03ac9602cff523a9062245da9a3d17",
+    "reference": "4585137cf995b8302a439a00acdbe91af60c610d504bcf57a3044249a7be6bc2"
+  },
+  {
+    "pattern": "single",
+    "count": 66,
+    "assignment": "09086e4dacc7256457eb8fcaaba2af1574bfde24b7f3c42da4b5c941a9812808",
+    "reference": "97f52c47bcef251764a3e34ee30445ec3b2f3e4ae8533ff43a1c5c60e2c3df56"
+  },
+  {
+    "pattern": "single",
+    "count": 70,
+    "assignment": "c0e38abe6fde971880adafa783065d169b34f00dd9b7fd799f09bce7629ea3e2",
+    "reference": "a41496289d732d9f2e9cde0ff2c9fe793693e1778ce1d1c1968c543d51e91340"
+  },
+  {
+    "pattern": "single",
+    "count": 72,
+    "assignment": "a64b5e5d2f72c14bd9ed4643a320b3958026de2d444b79fa3dfb12d6a9bcf7a9",
+    "reference": "6fd4d159687ea1a80f0c4d8ec0bf82b6c1d74ab02f88701bd5b6da3d5e2e5ec7"
+  },
+  {
+    "pattern": "single",
+    "count": 80,
+    "assignment": "c111525ad9d507cb75e418d0fb3259ef3d1526a65763e3b11f163e625e205c58",
+    "reference": "57fe57cad19617c80b7502e31ee0026a11f8ba4021dd4e4f8dbfdaf5b15a27de"
+  },
+  {
+    "pattern": "single",
+    "count": 96,
+    "assignment": "dcfd25a724703eed35e5ee1c765cb17d62fbd80a7754ed01f3616832286087b6",
+    "reference": "c56c055b1445296ef2f828ef6dea99ec6a6e07a9cfabab53c53172e2ef60ce63"
+  },
+  {
+    "pattern": "single",
+    "count": 112,
+    "assignment": "64c19f2662ac257bca17a036d0c4809671b09bf950df1d6c82b42461fabe7e56",
+    "reference": "5282a11dab872123fbff770561c6365f1ddbe0d7cbf6916ff6a28ada49459358"
+  },
+  {
+    "pattern": "single",
+    "count": 124,
+    "assignment": "917047419355f161cb7e7a08042bbca982a52dcab2a6523972a333bdbdd9ccb9",
+    "reference": "e7dc754283b381a48ab441c3aa19301ae474cf96d2f1bc104d9bcae71573ae3f"
+  },
+  {
+    "pattern": "single",
+    "count": 125,
+    "assignment": "bed6b1d4fd3331758a5cfa12a6d502f7fb726cc086fc490f346080e010fdc4bd",
+    "reference": "0d31f6b84d12984062fbd4eef7944f24edf71ac87ec029a67679e12f709b3384"
+  },
+  {
+    "pattern": "single",
+    "count": 126,
+    "assignment": "4200d98266280b4705d08eecd6ed954d1548beee1961e6deefaeb233fe9720e7",
+    "reference": "20d4987a2f3273d3d1ea0fe0549dd182297e36b18e0fb8009fac5cff318f76e1"
+  },
+  {
+    "pattern": "single",
+    "count": 127,
+    "assignment": "1ec70c853953baea7de2117c2af74b818e6ba36031bf4665acdf47b40e1ab9cf",
+    "reference": "e0ae8f41f9ee0b60bf9c0e494dbf1f35426aaf24b3ec37a3d3196b78a37df66e"
+  },
+  {
+    "pattern": "single",
+    "count": 128,
+    "assignment": "1b912946d3fd584649a7924a6d699d2bd0ee0da2ebc320bd53135fa9b1ec21a0",
+    "reference": "c841870a902dc955207af43540164ae44106c32856d1aaf370680db7e024c37d"
+  },
+  {
+    "pattern": "single",
+    "count": 129,
+    "assignment": "4cb3a4ab53216c82ae7c50cd87040a2b7d8169b36885f78529d25f296bb0adf7",
+    "reference": "e35b4fa696edb8c3c8e657f97257c55760c26d16f4dacce1b0ae53948d70d220"
+  },
+  {
+    "pattern": "single",
+    "count": 160,
+    "assignment": "fe326c880702dd89767b4d0e1e7d53302d45c5cccde709b5bf2e6ffec38f8465",
+    "reference": "c2968717d3a4c9ac5a6ac6a976dfa0792b7406fc1b1c027b1c75e1f478805124"
+  },
+  {
+    "pattern": "single",
+    "count": 188,
+    "assignment": "591243bb5ca4d5f00c1f39286773d51b1c0176cc4116f4ede4fcfb3b042abba0",
+    "reference": "d8fe00c2e4b152c8f72502d4af1f782ff860bbb78a4ec1103192e457f197cfa6"
+  },
+  {
+    "pattern": "single",
+    "count": 189,
+    "assignment": "1a455c027fcebae492ee354a3aaec6af53d1002362bbd38976da5d6361f3c3d2",
+    "reference": "239916a0fdf966ea54a0e5be32a1c48f58da90433f3810d83099b8a4ac9d72b0"
+  },
+  {
+    "pattern": "single",
+    "count": 190,
+    "assignment": "a8450459e42420e06c74f65e77586a9b38771c99cead762b6340184ec5b1f1cb",
+    "reference": "5f45fa3846b92dd433cc59c7d526cb33562882f438f1e5f2c2bacf251530e905"
+  },
+  {
+    "pattern": "single",
+    "count": 191,
+    "assignment": "a5692b12dcd5a0e6f42eed797f6a288dc7e71806a743c3980a86cc29ddd0a41e",
+    "reference": "5208413132f0cff70cf990cf2b4a7e1a8c955c8d0ad29ee4d41acf01336a9ff6"
+  },
+  {
+    "pattern": "single",
+    "count": 224,
+    "assignment": "c33a900811af08d9d3ab0b3376ceaeb0a37341e8f27b1d6f662f1012121fe64c",
+    "reference": "a2e01611fce43813c886b3c22ace4c9943f38564d8ceec0a149a9e9b3264165a"
+  },
+  {
+    "pattern": "single",
+    "count": 251,
+    "assignment": "802376f467d9be59dda9bd3b3385a55f6a4c936dd6ac58b9c26ab329ecaa8582",
+    "reference": "9cb761ea3dd3f512d1656649188702347590eb43e6aea7bda7b52e7914f2bb55"
+  },
+  {
+    "pattern": "single",
+    "count": 252,
+    "assignment": "b7e696b056d64683153936b6fc2b970462a7017229408eb0f71f49b76dff3ca1",
+    "reference": "41b4186e820f53966b73ccefaabac2cee7a4ff2c824a5807f150afaec0bfc227"
+  },
+  {
+    "pattern": "single",
+    "count": 253,
+    "assignment": "95f41441862ff867540e13c6da5ec98270bfe181117e87324ad22d57c76f6942",
+    "reference": "6a52a3e15aadf58a9db3893936801351ba578eb6803ed52e7880828e6f0909fc"
+  },
+  {
+    "pattern": "single",
+    "count": 254,
+    "assignment": "880122265f70f7f357c79493ba7373ce5919900cfa081c326374cb0c03636b39",
+    "reference": "f413a6c3fc7374feb0badb4de01e5b6f1059c03db53b5144e51da2cd5fdff011"
+  },
+  {
+    "pattern": "single",
+    "count": 255,
+    "assignment": "7e099a7397da582994871df557ed381509610bad270ccca0462b147e2a950f47",
+    "reference": "73ead701aa6dc04e273c5609a06d02b7f99e908419efef1eb350983ce5fae367"
+  },
+  {
+    "pattern": "single",
+    "count": 256,
+    "assignment": "2d673de942048a8b5ede075bd8fc7c56c7d9cce7335d5be36ef4b87dbb16cb82",
+    "reference": "7a2620a7d7537e6564cb7c0523898c06b44ce448bd53a2cc01f02a73d7cb84b5"
+  },
+  {
+    "pattern": "cycle",
+    "count": 16,
+    "assignment": "f6ddd63e5c7790f33cd73fb58960e1e18df4cfd86b69ae502b755ea8c1d3c58e",
+    "reference": "8e0853dc885a434e2fa082e9fa227fd739a0a6069707ffda8ea87b1a47d800bf"
+  },
+  {
+    "pattern": "cycle",
+    "count": 32,
+    "assignment": "87a2e1b6059513618bed3f1df9d344cd4ce55d05d749d91020413e035503be0b",
+    "reference": "275d63048747479d8dfee5b3e7a6f78cf1160b8dc11589e49f3f5c13da4ae3b3"
+  },
+  {
+    "pattern": "cycle",
+    "count": 48,
+    "assignment": "d7a3f37129ada8ca1ea63a37eb54cbd7a224b83bfcd0530b4e429e5bc498e757",
+    "reference": "7e3a8933a3eb30f549ffba3992e12f626be2bb42b3fe37d57aaf27122320a5d9"
+  },
+  {
+    "pattern": "cycle",
+    "count": 60,
+    "assignment": "3eb6c1b48e53cfde1accf02b191385be6a44e40b8340a1216a3a1efa77f84711",
+    "reference": "0d39700fbd59cdfb2b49a48121f3821dfb904174e4c9411b2416583102cbaf07"
+  },
+  {
+    "pattern": "cycle",
+    "count": 62,
+    "assignment": "aba4d849eed5e7ceec9fd934b4f1258b50b0df5c43da0428d6a44652ae044656",
+    "reference": "242361757e9f01f5ec165b5cc70e2ebf8d3f85c24e25f709c82ae910bff2e04d"
+  },
+  {
+    "pattern": "cycle",
+    "count": 63,
+    "assignment": "e8318e0c985c2129e3dd8574886c52a0ce917463b2c2de5cb3a7bcf3c7d6be6a",
+    "reference": "aa2076c71052df5934296be74c6fe0209f3df5711b2c3b41180b735fa8cd0f3a"
+  },
+  {
+    "pattern": "cycle",
+    "count": 64,
+    "assignment": "53f364a8f5e98270d23a3126718385d4a46bcf14eadebafe387f4eb2dead3914",
+    "reference": "c0bcea77fe9d7367ab9175fbbff3e85dccb628e70fa93dbef5badbf60c03cd38"
+  },
+  {
+    "pattern": "cycle",
+    "count": 65,
+    "assignment": "f034fe71aed281379fa1dc5b6ea05b1b41ff828c10bf843783f859f4779d836d",
+    "reference": "1d1edd4c2f5b71179df39a0cb3dfe9c7555ac5739334cd581b893f54085e359f"
+  },
+  {
+    "pattern": "cycle",
+    "count": 66,
+    "assignment": "7362ea021fe2640c6a6efedfe88de77f6ce0689024a3246c158d393a298e1d45",
+    "reference": "e47cabc15c7be5721388e4155248b45954b9b7a4b07274cab9940c1de06438e7"
+  },
+  {
+    "pattern": "cycle",
+    "count": 70,
+    "assignment": "77d5ec745bb5e30ced114ba7d5aa0e7589879c4356a269957f6a81a33f061365",
+    "reference": "a3bd4c9f48713e236b175fc0497be18a1681f7d05d7d86738f8d290bdfb947fc"
+  },
+  {
+    "pattern": "cycle",
+    "count": 72,
+    "assignment": "9c791ea6d2a91b36e435fe02de2fdba2beb9206e5a7ca0693f435ac3d2045ed0",
+    "reference": "3f4adabb4ef82a89303c3b6b271b1582a18617db1f1500b256ff018e1a547ea1"
+  },
+  {
+    "pattern": "cycle",
+    "count": 80,
+    "assignment": "99d0eb2d02770ee0cb7a374cc2bbb55dc19c782f958311bb9f8dbcd4ef147d5d",
+    "reference": "1b7759238c81be9fbef78fe73459fdb1f033d0922d1e7cf180ef1eaa9e164b26"
+  },
+  {
+    "pattern": "cycle",
+    "count": 96,
+    "assignment": "fda6969ff9dea09939cabb95b1c60e26771db312f619ab430738eab7b4ddbbfb",
+    "reference": "8cea57ba7bca882d9473409515fcc2d5769a75390903507e0adc084cdbb86093"
+  },
+  {
+    "pattern": "cycle",
+    "count": 112,
+    "assignment": "c57b52764d836c7b62709ca12dfaeba39602cce90d8c9e420c3aa26df40d8142",
+    "reference": "f12519da335b54262fc71fc4a4921a5a6957eba2169ba9d566b6c5f4e784c36a"
+  },
+  {
+    "pattern": "cycle",
+    "count": 124,
+    "assignment": "3d1b4101d081bd5ea8f8b76235f2210be8c0d80217bcea3988b064b783e52b05",
+    "reference": "4a8bd47e84368a4e52e958b5fa663a8ded673ce37d3f9e261d87e3da06632fd8"
+  },
+  {
+    "pattern": "cycle",
+    "count": 125,
+    "assignment": "3ba78e7409929ca786ac25f62348eee78d17ee15ff3d69afaf0e629606017d5e",
+    "reference": "24a56025bcafd571e5acf63a03dbb51868122365405557bb0f51a36944e39361"
+  },
+  {
+    "pattern": "cycle",
+    "count": 126,
+    "assignment": "de29281a5c55bb86a922900db55dd49eacfcbecfb4a69d7c9da54ce92ce5ec08",
+    "reference": "7a0141ef39825c8e02bb1ef95245bb5d3a6a02a781893a4a8f5bea48c45bb7a0"
+  },
+  {
+    "pattern": "cycle",
+    "count": 127,
+    "assignment": "51229c9291542e3763b95f657874d90b5100413a02144ec0d9a8a8a5ef5697d5",
+    "reference": "b2139e9bb87c8b77acbf2ad53649aa4d4ec7dbc814d200272b85263d9fa6564f"
+  },
+  {
+    "pattern": "cycle",
+    "count": 128,
+    "assignment": "2f8b3ec37f69004bb99a5154eae795982145d54491fd1f40937b5e4634f12b65",
+    "reference": "14575eff8ba994d1a2d936a0d763e3be3f331f21ceebde2e1daf07e712b35940"
+  },
+  {
+    "pattern": "cycle",
+    "count": 129,
+    "assignment": "42cbb3a28e06f554c7032a419f73aabfc0f57a127302062a14182e79b11df127",
+    "reference": "92c34fd2e239aa34b7a878fc51fd4ddaef2f789a2c5929ae39f7df8eb7d9c375"
+  },
+  {
+    "pattern": "cycle",
+    "count": 160,
+    "assignment": "d0b6bb45409c605aff4e88dc5e0dafb4aeac472b2c9299facd181f0b006b22a4",
+    "reference": "4fb87a8dc4ea8b3433cdc7377cf1c53859625ea9c007f07f93f753482209c0bb"
+  },
+  {
+    "pattern": "cycle",
+    "count": 188,
+    "assignment": "d506a20b7a4e0a7a7779269071f5ba76cf0836df6f3ffb15e9929dd49c35ee33",
+    "reference": "7563aa23f043d92fb398593f1c6318952a2618fd8180f14d3bfa83bce87404a7"
+  },
+  {
+    "pattern": "cycle",
+    "count": 189,
+    "assignment": "f085853f543a1ff019080e49f9d85bbed6471988ad527e100e07ca6636ba07b6",
+    "reference": "925f3dffc95b95daea3c5f642ddedf117f87103ce5c5a7c0e259564f46af0652"
+  },
+  {
+    "pattern": "cycle",
+    "count": 190,
+    "assignment": "b91cbe85b282c2e7a73fc63121bd7af0b740a682bf7b38e5d2c40a6bdb36781e",
+    "reference": "08cafbfc6e5fd0e64360e6977997b080ad666d317812b70ee9bb7573d6606cff"
+  },
+  {
+    "pattern": "cycle",
+    "count": 191,
+    "assignment": "15eb3e2d1f4421f10a45c82b98d3fdfecc28856363b225396fc5b46d2d875b33",
+    "reference": "ea2b580682cb8062e27e486addaaa8640bb12f5ae8e371f77b3ab628fc3a3173"
+  },
+  {
+    "pattern": "cycle",
+    "count": 224,
+    "assignment": "3d718d44d1bbc27fb8f58894230aa813cf959409941caeb9058557f47499f49b",
+    "reference": "9243f330ba822ad2407f23880b6fe9c017ca87e34546d6a76e8cf375ae1cc3c5"
+  },
+  {
+    "pattern": "cycle",
+    "count": 251,
+    "assignment": "3d13e762c9fac6bb9ddc529ace4d92ca882dac52558b49846be349c60b4a067d",
+    "reference": "bbca0dce9c5f531fcbcdb84cb1841e062eb8b87c12aaee7e1c796d6400a3e0b9"
+  },
+  {
+    "pattern": "cycle",
+    "count": 252,
+    "assignment": "4219d1d163ce9df268addf9f00ee9685615da95126799c646cdc5eb95a233a23",
+    "reference": "978602d30d6a131b9c06a31e3b7a2208e8ee7c3a52a98afa4f01a8490a55266f"
+  },
+  {
+    "pattern": "cycle",
+    "count": 253,
+    "assignment": "2730de53034e33536ebc6ba4d9f912218d99591ca4ec29bb2191def039bd6f7c",
+    "reference": "53aa644e18c4f870228a46c0849620e832ed0eb8ca3ec162ddd0f07e3b2da54d"
+  },
+  {
+    "pattern": "cycle",
+    "count": 254,
+    "assignment": "3f7e8f49c2d0560be4ce12fe66512ab3b5962d65c04aada92b0e0c81018f4a89",
+    "reference": "f6e547abb2c8ab227356c2b64e1f0b6f8cb0151ba5e9a97d142363c7b8ef5a75"
+  },
+  {
+    "pattern": "cycle",
+    "count": 255,
+    "assignment": "485f41edc2ed38d325c098e9d43d61b7129e6fe9f463c49127bb866d5435370d",
+    "reference": "c8f2299ba97fefab8af97b905e1fbff6f3ec84ff89ec7090befae5017ab2ca85"
+  },
+  {
+    "pattern": "cycle",
+    "count": 256,
+    "assignment": "23eb73b54c79e3a3478591675d1edacd9c41361b2b05185ba9c56bb3a58df799",
+    "reference": "95aa4b13d62fe567d5132667f105992055c57b17f68fbf9f7765039da7b7fdc3"
+  }
+]
