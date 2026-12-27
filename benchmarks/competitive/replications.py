@@ -5,6 +5,7 @@ from collections import defaultdict
 import json
 import re
 from statistics import median
+import fixed_review
 
 from agreement import CASES, MANIFEST, REG, ROOT, finite_number
 from evidence import contrast, must, percentile, read_json
@@ -33,6 +34,8 @@ TILE_ENGINES = UNPACKED + REPACKED
 TILE_HEADER = "COG sources and readers"
 TILE_COST = "COG conversion costs"
 TERRAIN_HEADER = "Terrain program receipts and verified CPU assignments"
+FIXED = fixed_review.CASES
+FIXED_ENGINES = ENGINES + fixed_review.FRESH + fixed_review.CACHED
 
 
 def verify_terrain(inputs, receipt):
@@ -139,7 +142,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
     spec=manifest["workloads"][name]
     info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",
                 boundary="cli" if engines == ROSTER else "warm-files",
-                planned=n,index=engine in ("skarve-skv","prefix-map",*REPACKED),raster=spec["raster"],
+                planned=n,index=engine in ("skarve-skv","prefix-map",*REPACKED,*fixed_review.CACHED),raster=spec["raster"],
                 semantics="Planar fractional")
     if name in POPULATION or name in TERRAIN:
         info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
@@ -172,7 +175,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN,FIXED),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
         must(workloads==NATIVE,"Unexpected native workloads")
@@ -184,6 +187,10 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
+    if workloads==FIXED:
+        engines = FIXED_ENGINES
+        expected.add(fixed_review.HEADER)
+        expected.update(f"{fixed_review.COSTS} · {n} CPU" for n in BUDGETS)
     if workloads==TERRAIN:
         engines = UNPACKED
         expected.update((TERRAIN_INPUTS,TERRAIN_HEADER))
@@ -218,6 +225,9 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
     machine, builds = parse_host(tables[host],commit,workloads,manifest)
     ledgers = {"skarve-skv": builds}
+    if workloads==FIXED:
+        cached, polygon_sizes = fixed_review.verify(tables,engines,BUDGETS)
+        ledgers.update(cached)
     if workloads==TILES:
         repacked = verify_tiles(tables[TILE_HEADER],tables[TILE_COST])
         ledgers.update({k:repacked for k in REPACKED})
@@ -246,7 +256,8 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
             eligible = [k for k in engines[2:] if group[n,k][1] and not group[n,k][0]["index"]]
             best = min(eligible,key=lambda k:group[n,k][0]["ms"]) if eligible else None
             for target, ledger in ledgers.items():
-                b = ledger[n,raster]
+                fixed = target in fixed_review.CACHED
+                b = ledger[n,name if fixed else raster]
                 indexed = group[n,target][1]
                 if not indexed:
                     continue
@@ -255,11 +266,17 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                     alternatives.append(target.removesuffix("-cog"))
                 scope = ("lossless COG conversion from original TIFF, excludes post-build verification"
                          if target in REPACKED else "local build, replicated")
+                original = manifest["rasters"][raster]["bytes"]
+                if fixed:
+                    alternatives.append(target.split("-")[0])
+                    storage = "RAM, no disk file" if target.endswith("-ram") else "NPZ on disk"
+                    scope = f"fixed zones and grid in {storage}, original bytes refer to polygons"
+                    original = polygon_sizes[name]
                 for other in dict.fromkeys(alternatives):
                     if other and group[n,other][1]:
                         costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",
                                           boundary=group[n,target][0]["boundary"],
-                                          alternative=other,bytes=b["3"][1],original=manifest["rasters"][raster]["bytes"],
+                                          alternative=other,bytes=b["3"][1],original=original,
                                           cost_scope=scope,
                                           **crossover([b[k][0] for k in ("1","2","3")],indexed,group[n,other][1])))
     return dict(name=series,commit=commit,machine=machine,cells=cells,pairs=pairs,costs=costs,
@@ -279,7 +296,7 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if (workloads in (FULL,RECIPES,TILES,TERRAIN) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads in (FULL,RECIPES,TILES,TERRAIN,FIXED) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
         reports.append(review(job,data["id"],commit,workloads,geojson=geojson))

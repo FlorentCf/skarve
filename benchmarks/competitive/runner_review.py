@@ -64,7 +64,8 @@ def replication(folder, budget=None, expected=None, source=None):
                    driver=(folder/"driver.txt").read_text().strip(), sha256=sha(run/"trials.jsonl"))))
     prefixes = folder/"rows" if "prefix-map" in meta["engines"] else None
     tiles = folder/"tiles" if "skarve-cog" in meta["engines"] else None
-    report = analyze(run, build, integral=prefixes,cog=tiles)
+    operators = folder/"operators" if "extractrs-ram" in meta["engines"] else None
+    report = analyze(run, build, integral=prefixes,cog=tiles,operators=operators)
     lines = [f"Engine {meta['commit']} • {meta['cpu_model']} • CPUs {meta['cpu_ids']}",
              f"Library SHA-256 {meta['library_sha256']}", f"Holdout SHA-256 {meta['holdout']}",
              f"Trials SHA-256 {sha(run/'trials.jsonl')}",
@@ -88,9 +89,10 @@ def replication(folder, budget=None, expected=None, source=None):
             lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row['ms'])} "
                          f"{row['bytes']} {row['status']}")
         notice("COG conversion costs","\n".join(lines))
-    if (folder/"terrain.json").is_file() and budget==1:
-        info = full_receipt(meta)
-        info.pop("r_lock")
+    if operators:
+        import fixed_review
+        fixed_review.emit(meta,operators,budget,notice)
+    if ((folder/"terrain.json").is_file() or operators) and budget==1:
         for r in rows(run/"trials.jsonl"):
             if not r.get("ok"):
                 continue
@@ -98,6 +100,9 @@ def replication(folder, budget=None, expected=None, source=None):
             if (r.get("assigned_cpus") != expected_mask or not r.get("observed_cpus")
                     or not set(r["observed_cpus"]) <= set(expected_mask)):
                 raise ValueError("Missing or unexpected CPU assignment")
+    if (folder/"terrain.json").is_file() and budget==1:
+        info = full_receipt(meta)
+        info.pop("r_lock")
         raw = json.dumps(info,separators=(",",":"))
         if len(raw.encode())>4060:
             raise ValueError("Terrain metadata too large")

@@ -28,6 +28,8 @@ case "${REPLICATION_SET:-}" in
         test "$(git -C "$frozen" rev-parse HEAD)" = 08608369ad04b1e4c4cd68514303367d83e7591e ;;
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  fixed) cases=(admin drive retail hex three thirty boxes)
+         rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   tiles) cases=(three thirty drive retail hex admin boxes)
          rasters=(pop.tif rwanda_pop.tif night.tif)
          frozen="$PWD/original-driver/benchmarks/competitive"
@@ -50,6 +52,11 @@ case "$1" in
     (cd "$engine" && cargo build --locked --release --no-default-features --features fast-codecs "${products[@]}" -j 3)
     test -s "$SKARVE_LIBRARY"
     python -m pip install --only-binary=:all: --no-cache-dir -r "$driver/requirements.lock"
+    if [[ "${REPLICATION_SET:-}" == fixed ]]; then
+      python -m pip install --only-binary=:all: --no-deps --require-hashes --target "$base/weights" \
+        -r "$driver/env/wheels/operators.lock"
+      PYTHONPATH="$base/weights" python -c 'import geohalo, extractrs'
+    fi
     curl -fsSL --retry 3 'https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2' -o "$base/mamba.tar.bz2"
     echo "ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad  $base/mamba.tar.bz2" | sha256sum --check
     tar -xjf "$base/mamba.tar.bz2" -C "$base" bin/micromamba
@@ -139,6 +146,11 @@ PY
     if [[ "${REPLICATION_SET:-}" == tiles ]]; then
       python "$driver/retile.py" --work "$base/frozen" --cog "$base/cog" --output "$report/tiles" --cpus 1 4
     fi
+    if [[ "${REPLICATION_SET:-}" == fixed ]]; then
+      python "$driver/operator_builds.py" --work "$base/frozen" --reference "$base/ref" \
+        --operators "$base/weights" --operator-data "$base/plans" --output "$report/operators" \
+        --cases "${cases[@]}" --cpus 4 1
+    fi
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
         --row-prefix --cpus 1 4
@@ -180,6 +192,9 @@ PY
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
       extra=(cogzilla)
     fi
+    if [[ "${REPLICATION_SET:-}" == fixed ]]; then
+      extra=(geohalo extractrs geohalo-ram extractrs-ram geohalo-npz --operators "$base/weights" --operator-data "$base/plans")
+    fi
     if [[ "${REPLICATION_SET:-}" == tiles ]]; then
       extra=(cogzilla skarve-cog exact-feature-cog exact-raster-cog gdal-feature-cog gdal-raster-cog terrio-cog
         cogzilla-cog --cog "$base/cog")
@@ -193,7 +208,7 @@ PY
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain ]]; then
+    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == fixed ]]; then
       python "$driver/runner_review.py" "$report" --budget 4
     else
       python "$driver/runner_review.py" "$report"

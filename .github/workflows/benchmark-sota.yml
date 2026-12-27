@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain or layouts.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed or layouts.
         type: string
         default: ''
 
@@ -255,7 +255,7 @@ jobs:
       - name: Run paired replications at both CPU budgets
         run: bash benchmarks/competitive/replicate.sh measure
       - name: Display single-CPU measurements on the extended roster
-        if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles'
+        if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed'
         run: python benchmarks/competitive/runner_review.py scratch/replication --budget 1
       - name: Check single-CPU measurements against the terrain manifest
         if: inputs.filter == 'terrain'
