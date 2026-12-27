@@ -1,0 +1,45 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52075279176",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "e761f3b4550aac485fc95779a1ae33c9a036b921",
+  "created_at": "2026-12-27T07:29:45Z",
+  "updated_at": "2026-12-27T07:41:24Z",
+  "run_attempt": 1,
+  "conclusion": "failure",
+  "id": 52075279176,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [
+    {
+      "name": "holdout-replica-1",
+      "digest": "sha256:13c3ab58951b964302992d1c4369f2db152a9ff40a302f847531dd95965d7999",
+      "size_in_bytes": 5134,
+      "expires_at": "2027-01-26T07:41:20Z",
+      "id": 17962473680
+    },
+    {
+      "name": "holdout-replica-2",
+      "digest": "sha256:35ab2f60a4886ba5624f33e97fdc28c6f84f3d3f9909028125f876a297ebece5",
+      "size_in_bytes": 5135,
+      "expires_at": "2027-01-26T07:41:09Z",
+      "id": 17961684386
+    }
+  ],
+  "jobs": [
+    {
+      "id": 161019168091,
+      "name": "holdout-replication (2)",
+      "conclusion": "failure",
+      "started_at": "2026-12-27T07:29:50Z",
+      "completed_at": "2026-12-27T07:41:14Z",
+      "notices": []
+    },
+    {
+      "id": 161019168326,
+      "name": "holdout-replication (1)",
+      "conclusion": "failure",
+      "started_at": "2026-12-27T07:29:49Z",
+      "completed_at": "2026-12-27T07:41:23Z",
+      "notices": []
+    }
+  ]
+}

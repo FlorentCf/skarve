@@ -58,7 +58,13 @@ class Export(unittest.TestCase):
             write_exports(data,out)
             first = (out/"study.json.gz").read_bytes()
             self.assertEqual(json.loads(gzip.decompress(first)),data)
-            self.assertEqual(len(list(out.glob("*.csv"))),7)
+            self.assertEqual({p.name for p in out.glob("*.csv")}, {
+                "cells.csv","pairs.csv","costs.csv","all_in.csv","decisions.csv",
+                "strongest.csv","status.csv","tradeoffs.csv"})
+            with (out/"cells.csv").open(newline="") as stream:
+                cell, = csv.DictReader(stream)
+                self.assertIn("configured_threads",cell)
+                self.assertTrue(cell["thread_note"])
             with (out/"status.csv").open(newline="") as stream:
                 status, = csv.DictReader(stream)
                 self.assertEqual(status["project"],"Terrio")
