@@ -322,6 +322,9 @@ def losses(data,rows):
            "RSS and read counters are omitted from the smaller-counter flags for separate servers and "
            "child executables. Compare the individual processes in the detailed records. "
            "Alternative definitions never count as a faster exact calculation.")
+    yield ("[Process and query clocks](tables/CLOCKS.md) also lists the paired comparisons on fresh "
+           "Python and R file or network workers under both clocks. It flags cases where the "
+           "direction changes and preserves the second clock even when it disadvantages Skarve.")
     yield "## Every workload with a lower observed time"
     yield ("These are leads for investigation. The **lowest rival time** is the smallest eligible rival median "
            "among the rows listed for that target. The last column also retains every rival with a paired "
@@ -722,10 +725,46 @@ def session_table(outcomes):
                      "Cheaper at end"],rows)
 
 
+def clock_table(records):
+    yield "# Does including startup change which reader was faster?"
+    yield ("Each line reuses 13 measured calls per side. The query opens both inputs and returns "
+           "the numeric result. The process clock starts before the worker launches and ends after "
+           "it exits. It includes imports, conversion for transport and communication with the parent. "
+           "The ordinary fresh-process study uses the process clock. The HTTP and S3 studies use "
+           "the query clock. Building indexes, building Zarr stores and uploading files are separate.")
+    yield ("Times are median milliseconds for target / rival. Ratios divide rival by target within "
+           "each round. Above 1 favors the target. Brackets give pointwise 95% intervals. "
+           "A change means that the two median ratios fall on opposite sides of one. It need not "
+           "be statistically clear. These are exploratory readings of existing trials. "
+           "The [machine-readable table](../data/export/clocks.csv) includes per-setting status, "
+           "paired savings and time outside the query. The [live S3 calls](../data/export/live_calls.csv.gz) "
+           "include the actual five returned values and the warm-ups.")
+    grouped = defaultdict(list)
+    for r in records:
+        grouped[r["series"]].append(r)
+    for name,group in grouped.items():
+        yield f"## {name}"
+        details = []
+        for r in group:
+            row = [r["case"],r["cpus"],r["target"],r["rival"]]
+            for clock in ("query","process"):
+                if r["eligible"]:
+                    row.extend([number(r[clock+"_target_ms"])+" / "+number(r[clock+"_rival_ms"]),
+                                number(r[clock+"_ratio"],3)+" "+interval(r[clock+"_pointwise"])])
+                else:
+                    row.extend([r["target_status"]+" / "+r["rival_status"],DASH])
+            details.append(row+["Yes" if r.get("opposite_directions") else "No" if r["eligible"] else DASH])
+        yield table(["Case","CPUs","Target","Rival","Query ms","Ratio","Process ms","Ratio","Changed?"],details)
+
+
 def render(data):
     result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
     result["METHODS.md"] = page(methods(data))
     result["tables/FORMATS.md"] = page(formats(data))
+    from paired_clocks import compare
+    _, comparisons = compare(data)
+    if comparisons:
+        result["tables/CLOCKS.md"] = page(clock_table(comparisons))
     from session_review import recorded_prefixes
     outcomes=[r for r in recorded_prefixes(data) if r["calls"]==r["horizon"]]
     if outcomes:

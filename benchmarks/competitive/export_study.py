@@ -181,6 +181,12 @@ def write_exports(data,out):
         (out/"input_cache.csv").write_bytes(csv_bytes(pack(list(changes(cold,warm)))))
     if tables["scaling"]["rows"]:
         (out/"scaling.csv").write_bytes(csv_bytes(tables["scaling"]))
+    from paired_clocks import compare as compare_clocks
+    live, comparisons = compare_clocks(data)
+    if live:
+        (out/"live_calls.csv.gz").write_bytes(gzip_bytes(csv_bytes(pack(live))))
+    if comparisons:
+        (out/"clocks.csv").write_bytes(csv_bytes(pack(comparisons)))
     from public_calls import export_rows
     recovered=list(export_rows(data))
     if recovered:
