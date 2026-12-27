@@ -1,0 +1,63 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_meter": "f424fba72c9a2d4b3ba81459e5e017bcbba5696e9ddcb769ceb2b403a245b46a",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "bc2f2f65c39285d92b6279feef8cae024015e1a6bf6799ccdf1701d6daabc33b",
+    "libshapes_grid.so": "112cc0ce78445b678da2281acbaaebc3874f79ab37a6d2eba4d8e791d38ce367",
+    "saga_cmd": "42f52bba8c1f5d4bfa1e27ae4158e0b9fe2ea5d74f02239274e597d433371025",
+    "skarve": "bd57af05dd47a93bce7c688c1c5284ba72e6fc5c58b6d3bb2ebc4fa0697545b5"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "driver": "09a6e7948385a26a4c424d8e71deee6d349c0d7c",
+  "files": {
+    "build/build-63efb72": {
+      "host": "542310a1655b2be0423aecab5df2e560ec6db787972e930cefb42300d09e16f3",
+      "records": 78,
+      "sha256": "e8f9f5d65d3c7c7a7c3bffde2a48353a504887fbe80bd8d3a73852b318c01462",
+      "tag": "compile"
+    },
+    "measured/saga-batches": {
+      "host": "0b0335a012d682909b3511199b35bc00af33276a4f88dfb03b2f2bbc3b7478a1",
+      "records": 560,
+      "sha256": "2bb17dee93ac5c1c4994925cd1d6011df1917cca8e2de5802b1c9a9db8199875",
+      "tag": "saga-batches"
+    },
+    "measured/saga-radius": {
+      "host": "a5aeebc86bdb132890427e382445536125e17325091eb466f01d200946489469",
+      "records": 252,
+      "sha256": "255ef91610280e6a08bb4cdf5ad5778d0c9ed8a8e5f300da50f256c89fcae013",
+      "tag": "saga-radius"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "saga-batches": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "saga-radius": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52094263390,
+  "runtime": {
+    "libgdal36": "3.10.3+dfsg-1",
+    "libproj25": "9.6.0-1",
+    "libwxbase3.2-1t64": "3.2.8+dfsg-2",
+    "libwxgtk3.2-1t64": "3.2.8+dfsg-2"
+  },
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "saga-radius",
+    "saga-batches"
+  ],
+  "study": "saga"
+}
