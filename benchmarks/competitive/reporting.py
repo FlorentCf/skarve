@@ -15,6 +15,7 @@ from method_index import counted
 from study import gather
 from stability import diagnostics, host_checks, replication_checks
 from strongest import strongest
+from payback import payback
 from tradeoffs import external, faster, skarve
 
 DASH = "—"
@@ -188,6 +189,37 @@ def registered(data):
     yield ("[Crossover records](../data/export/costs.csv) also show sensitivity to the three individual builds "
            "and average total cost at 1, 10 and 100 requests. The [full scenarios](../data/export/all_in.csv) "
            "compare against all priced alternatives, including other indexes in the supplemental studies.")
+    yield "## How uncertain is payback?"
+    yield ("Against direct Skarve, the least expensive external reader, or the cheaper of those two, "
+           "how long might a new SKV need? Take the lowest eligible marginal median query time. "
+           "The fastest reader can change across plausible times. Each range gives the first strict "
+           "saving in complete calls. An open end includes the possibility that the build never pays back.")
+    yield ("This [separate sensitivity analysis](../payback.py) takes the third and nineteenth of 21 "
+           "times for each of the 180 stage-one slots. Two-sided sign bounds with a 5% family budget "
+           "give at least 95% simultaneous coverage under the stated sampling assumptions. "
+           "Subtract the upper SKV endpoint from the lowest rival lower endpoint to bound savings below. "
+           "Use the lowest rival upper endpoint and lower SKV endpoint to bound them above. "
+           "The final column also varies construction time over its observed minimum and maximum. "
+           "Three builds give no useful 95% interval for construction time. Eligibility is held fixed.")
+    def span(r,extra=""):
+        if r["crossing"]=="unavailable":
+            return DASH
+        start,end=r["earliest"+extra],r["latest"+extra]
+        if not start:
+            return "never"
+        return f"{start}–{end}" if end else f"{start} to never"
+    prices={(r["case"],r["cpus"],r["against"]):r for r in payback(data)}
+    rows=[]
+    for key in ordered():
+        direct,external,both=[prices[(*key,g)] for g in ("direct","external","all")]
+        rows.append([*key,span(direct),span(external),both.get("first") or "never",
+                     span(both),span(both,"_with_builds")])
+    yield table(["ID","CPUs","vs direct","vs external","vs either, estimate",
+                 "vs either, fixed build","vs either, varying build"],rows)
+    yield ("[All endpoints and possible fastest readers](../data/export/payback.csv) · "
+           "[Measured sessions including fresh builds](SESSIONS.md). These calculations use "
+           "differences of marginal medians. The pointwise paired saving in the dashboard "
+           "instead takes the median difference within rounds.")
     yield "## Precision sensitivity"
     yield ("Per eligible setting across both budgets, show the largest absolute and scaled errors and "
            "how many workload × budget cells had at least one error above 1e-9 × max(1, |reference|). "

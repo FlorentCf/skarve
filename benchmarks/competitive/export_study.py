@@ -16,6 +16,7 @@ from costs import format_choices
 from tradeoffs import advantage, external, faster
 from stability import diagnostics, host_checks, replication_checks
 from strongest import strongest
+from payback import payback
 from thread_settings import columns as thread_columns
 
 RASTERS = {
@@ -136,6 +137,7 @@ def display_data(data):
                 scaling=pack(by_size),
                 methods=lookup(),host_answers=pack(host_checks(data)),release=data["candidate"]==CANDIDATE,
                 strongest=pack(strongest(data["decisions"])),
+                payback=pack(payback(data)),
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
                 **{name:pack(rows) for name,rows in content.items()})
 
@@ -181,6 +183,8 @@ def write_exports(data,out):
         (out/"input_cache.csv").write_bytes(csv_bytes(pack(list(changes(cold,warm)))))
     if tables["scaling"]["rows"]:
         (out/"scaling.csv").write_bytes(csv_bytes(tables["scaling"]))
+    if tables["payback"]["rows"]:
+        (out/"payback.csv").write_bytes(csv_bytes(tables["payback"]))
     from paired_clocks import compare as compare_clocks
     live, comparisons = compare_clocks(data)
     if live:

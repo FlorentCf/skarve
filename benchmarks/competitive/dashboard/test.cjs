@@ -197,6 +197,8 @@ async function test(page) {
   }
   await page.locator("#results tr.row button").first().click();
   const graph=page.locator(".cost-plot");
+  assert.match(await page.locator(".payback-note").innerText(),/fastest eligible direct reader/);
+  assert.match(await page.locator(".payback-note a").getAttribute("href"),/PRIMARY\.md#how-uncertain-is-payback/);
   assert.match(await graph.innerText(),/21 queries per build/);
   assert.ok(await graph.locator(".price-line").count()>=2);
   await audit();

@@ -30,6 +30,7 @@
   const decisions = unpack(data.decisions), scenarios = unpack(data.all_in);
   const answers = unpack(data.host_answers);
   const strongest = unpack(data.strongest);
+  const paybacks = unpack(data.payback);
   const replications = pairs.filter(p => ["temporal","full"].includes(series[p.series].study));
   const cellKey = (row,engine) => [row.series,row.case,row.cpus,engine].join("/");
   const cellsById = new Map(cells.map(c => [cellKey(c,c.engine), c]));
@@ -662,6 +663,18 @@
         wrap.append(el("p","First cheaper uses the two time medians. The sensitivity check uses the paired saving and its pointwise interval, holding the build price fixed."));
       }
       const current=stats(row,state.queries);
+      const sensitivity=paybacks.find(r=>r.series===row.series && r.case===row.case &&
+        r.cpus===row.cpus && r.target===row.target && r.against==="all");
+      if(sensitivity && sensitivity.crossing!=="unavailable") {
+        const range=(a,b)=>a==null?"No crossing":b==null?number(a)+" to no crossing":number(a)+" to "+number(b);
+        add("First cheaper than all direct readers",sensitivity.first==null?"Never":number(sensitivity.first));
+        add("Fixed build, calls",range(sensitivity.earliest,sensitivity.latest));
+        add("Varying build, calls",range(sensitivity.earliest_with_builds,sensitivity.latest_with_builds));
+        const info=el("p",null,"payback-note");
+        info.append("These ranges compare SKV with the fastest eligible direct reader, including Skarve. They use simultaneous bounds on stage-one time medians. Varying the build uses the three observed prices. ",
+          setLink(el("a","How to read payback"),root+"tables/PRIMARY.md#how-uncertain-is-payback"));
+        wrap.append(info);
+      }
       add("With index at "+number(state.queries),ms(current.indexed_total_ms));
       add("Direct at "+number(state.queries),ms(current.direct_total_ms));
       add("By build",row.by_build.map(x=>x==null?"Never":number(x)).join(" / "));
