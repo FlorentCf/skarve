@@ -1,4 +1,11 @@
 {
+  "pip-readers": {
+    "driver": "f1647ed09eda5b6e658667531d55a560cd6e6049",
+    "label": "Exactextract with other Python readers",
+    "steps": [
+      "pip_readers.py --sha $sha --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --library $library --bindings $engine/bindings/python --output $work/raw/pip-readers-$rev --logs $work/errors/pip-readers-$rev --bench $gdal --fiona $work/pip-rasterio"
+    ]
+  },
   "satellite": {
     "driver": "79b1e4f57a5aa22d235261f1d8e3bf5799026e21",
     "label": "Satellite images above the reader block limit",
