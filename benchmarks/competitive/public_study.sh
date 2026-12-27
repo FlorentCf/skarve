@@ -131,18 +131,18 @@ case "$1" in
             if [[ $component == dev ]]; then
                 # Match the source-module toolchain on the original Debian VM.
                 # Both exactextract revisions keep pybind11's release LTO.
-                if ! command -v g++-14 >/dev/null; then
+                if ! command -v g++-14 >/dev/null || ! command -v ninja >/dev/null; then
                     sudo apt-get update
-                    sudo apt-get install -y --no-install-recommends g++-14
+                    sudo apt-get install -y --no-install-recommends g++-14 ninja-build
                 fi
-                export CC=gcc-14 CXX=g++-14
+                export CC=gcc-14 CXX=g++-14 CMAKE_GENERATOR=Ninja JOBS=2
                 "$CXX" --version
             fi
             # Expose only short compiler diagnostics. The runner log itself can require a
             # signed download, whereas the GitHub checks API also works in a restricted VM.
             if ! bash "$root/env/install.sh" "$work" "$component" 2>&1 | tee "$work/compiler.log"; then
-                grep -E ':[0-9]+:[0-9]+: (fatal )?error:|^CMake Error|cc1plus:|/ld:|^make.*Error|^ERROR: compilation failed|^lto|fatal error:|^collect2:|^g\+\+|^c\+\+' \
-                    "$work/compiler.log" | grep -vE '(https?://|@|[[:cntrl:]])' | sed -n '1,7p' | \
+                grep -E ':[0-9]+:[0-9]+: (fatal )?error:|^CMake Error|cc1plus:|/ld:|^make|^ERROR: compilation failed|^lto|fatal error:|^collect2:|^g\+\+|^c\+\+|^ninja:|^FAILED:|[Aa]ssembler messages|: Error:|^/bin/sh:' \
+                    "$work/compiler.log" | grep -vE '(https?://|@|[[:cntrl:]])' | tail -12 | \
                     cut -c1-240 | sed -e 's/%/%25/g' -e "s/^/::error title=Build $component::/" || true
                 echo "::error title=Locked study::Failure during $phase"
                 exit 1
