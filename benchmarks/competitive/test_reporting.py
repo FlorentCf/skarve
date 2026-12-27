@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from audit_decisions import recalculate, verify
+from export_study import csv_bytes, pack
 from reporting import compare_time, oriented_pair, page, render, table, write
 from study import ROOT, gather
 from stability import diagnostics, replication_checks, within_direction
@@ -21,6 +23,25 @@ class Reporting(unittest.TestCase):
         self.assertIn(f"**{supported} supported losses**",self.files["LOSSES.md"])
         self.assertIn("| Direct | External settings |",self.files["tables/PRIMARY.md"])
         self.assertIn("| SKV | Direct Skarve |",self.files["tables/PRIMARY.md"])
+
+    def test_independent_recalculation_on_exported_decisions(self):
+        rows = self.data["decisions"]
+        second = list(recalculate())
+        self.assertEqual(len(second),306)
+        i = next(i for i,r in enumerate(rows) if r["triggered"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"decisions.csv"
+            path.write_bytes(csv_bytes(pack(rows)))
+            verify(second,path)
+            for alteration in ({"ratio":1e20},{"pointwise":[0,1e20]},{"simultaneous":0},
+                               {"triggered":False},{"stage":"primary"},{"n":21}):
+                bad = rows.copy()
+                bad[i] = dict(rows[i],**alteration)
+                path.write_bytes(csv_bytes(pack(bad)))
+                self.assertRaises(ValueError,verify,second,path)
+            for bad in (rows[:-1],rows+[rows[0]]):
+                path.write_bytes(csv_bytes(pack(bad)))
+                self.assertRaises(ValueError,verify,second,path)
 
     def test_every_secondary_has_a_section(self):
         parts=page(self.files[k] for k in self.files if k.startswith("tables/"))

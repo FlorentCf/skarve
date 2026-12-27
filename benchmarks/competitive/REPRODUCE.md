@@ -13,11 +13,14 @@ cd benchmarks/competitive
 python -S candidate.py
 python -S study.py --check-git
 python -S export_study.py
+python -S audit_decisions.py
 python -S reporting.py
 git diff --exit-code -- data/export dashboard.html tables LOSSES.md
 ```
 
-`study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity, not an independent rerun of an engine. Do not copy new measurements into the historical directories.
+`study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity. It cannot certify an independent rerun of an engine. Do not copy new measurements into the historical directories.
+
+For a separate check, [audit_decisions.py](audit_decisions.py) needs only the Python standard library, the registration, the two local trial folders and [decisions.csv](data/export/decisions.csv). It imports no benchmark code. It reads the 4,920 scheduled rows including warm-ups in order, applies the documented definition and capability exclusions, and recomputes the trigger list, paired ratios, both intervals and verdicts using rational arithmetic on the recorded decimal times. It accepts a relative rounding tolerance of 1e-14 for comparisons with floating-point output. This checks analysis and export. Rebuilding the oracle and rerunning engines are separate steps.
 
 * [Local calls](data/measured) include a host receipt and lossless compressed JSON lines. Round 0 is warm-up. [Preprocessing](data/build) contains the separate build records. The large batch has its own compile receipts in its host file.
 * [Signals from Actions](data/actions) include workflow, revision, job identifiers, artifact names, sizes, digests, expiration dates and the reported per-round clocks where available. See the retention limits below.
