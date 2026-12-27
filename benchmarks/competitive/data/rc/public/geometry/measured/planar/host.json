@@ -1,0 +1,119 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "planar.py": "a74bffd7dd33e83129fe1999057a862ecc5fd918c71806c0c01dd54dcf5d12da",
+    "geos_grid.cpp": "26eb08b0be2a69976e89cd0b9ddde5bfe58a3ca67446f1d7911369ef13086484",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "coverage_trials/Cargo.toml": "6d3d71fee8e6ef48899fd13d8e886848bfc019c97e956adc35d198cbed0260b1",
+    "coverage_trials/Cargo.lock": "3f4b93cd0127a4d04185aba4c369778724463505b7fa010d07f9779432e7c6d8",
+    "coverage_trials/src/lib.rs": "8792d76f6a5d50ae6c94bcb6197261238974bb32597c32e36f5d724a1170d758",
+    "boundary_sum.py": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a",
+    "rectangles.py": "69a71edebaf12b42679ff210bfe5ce7e45fa792bef9cecf0421ce06d270a7b62"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "1/pop.tif.skv": "29709f86f3f4938a0905a5430b6c7a353f31d59ff7485a8d1cb83732ef73c75e",
+    "4/pop.tif.skv": "8573095a7aef9bbd4f937124cab9632185e0b17faf8d7928d251e0eb9f0d1417",
+    "1/rwanda_pop.tif.skv": "3118baeafecdb051d161fd28cd52fecd64aec430d0772c11d4da0f72ef2a0803",
+    "4/rwanda_pop.tif.skv": "6926f66c1cb2d9bef44c99b48841af18c3284cc31e47c31d6d84afe54de2d6d8",
+    "1/night.tif.skv": "a0a0e11fac0395596ec00848868bfad92c415afeff02da1ab99a6985823dbfe6",
+    "4/night.tif.skv": "2582955918e9df1e3db0d6369dd59e334a27c5b99a01a5fe136aa4989d673977"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-27T10:03:03.659229+00:00",
+  "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "controlledburn-rs",
+    "burnscars",
+    "exactcover",
+    "geos-grid",
+    "duck-spatial",
+    "prefix-direct",
+    "prefix-map"
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "grid_sha256": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+  "libgeos_c_sha256": "c9efd2577f21054717de19335cfba41776c0651dffb2d4651a33eda51d812ba7",
+  "duck_sha256": {
+    "_duckdb.abi3.so": "e7cda112749d860a36cb1524ff465cefecdb0acc5c4e2ff4510ecc1b6f6c061a",
+    "spatial.duckdb_extension": "8ec99d875355200316c743ede176e2cb50d2b712d2fa192ccbf19cc245a8d0bc"
+  },
+  "coverage_sha256": "d51ea20f3c42a71fa11aaf22e341ef960cea4e5c6d913a4f011d0dc582e40aae",
+  "prefixes": {
+    "1/pop.tif": {
+      "sha256": "321d82ef4742d1084eb013e12d3996401907213c7eb9ae193b772cb0ebb1efa5",
+      "meta_sha256": "05d71f89d3777b405d7a36a9f85e595a3cce36c7cac5eab9e590588ea90b9400"
+    },
+    "1/rwanda_pop.tif": {
+      "sha256": "2ff11896604c298b095b2a50e06b1216f6aca181533596d824533bce9c4ef817",
+      "meta_sha256": "61af62f586646576184a881a4e3b8bfb7831f366ca6b33b8fedf56b139724bc3"
+    },
+    "1/night.tif": {
+      "sha256": "5eee3a28b1fc1c755443fd17ee080d91c5c0cc41d00cb9ce0bb0210c6e2ff997",
+      "meta_sha256": "0c54e4b84befe60a0bfccb1a15af140147ef6691646454a677652f9875026903"
+    },
+    "4/pop.tif": {
+      "sha256": "321d82ef4742d1084eb013e12d3996401907213c7eb9ae193b772cb0ebb1efa5",
+      "meta_sha256": "05d71f89d3777b405d7a36a9f85e595a3cce36c7cac5eab9e590588ea90b9400"
+    },
+    "4/rwanda_pop.tif": {
+      "sha256": "2ff11896604c298b095b2a50e06b1216f6aca181533596d824533bce9c4ef817",
+      "meta_sha256": "61af62f586646576184a881a4e3b8bfb7831f366ca6b33b8fedf56b139724bc3"
+    },
+    "4/night.tif": {
+      "sha256": "5eee3a28b1fc1c755443fd17ee080d91c5c0cc41d00cb9ce0bb0210c6e2ff997",
+      "meta_sha256": "0c54e4b84befe60a0bfccb1a15af140147ef6691646454a677652f9875026903"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-27T10:12:55.884266+00:00",
+  "cpus": [
+    1,
+    4
+  ],
+  "rasters": [
+    "pop.tif"
+  ],
+  "program": "0d6c2c5f358783540e885f56c8c1960680a8510784b7e6284a3d5f8f10470263",
+  "kind": "rsi",
+  "boundary_source": "original",
+  "tile_edge": 16
+}
