@@ -429,5 +429,26 @@
     "steps": [
       "percentiles.py --work $work/frozen --reference $work/ref --skv $work/skv-$rev --ranks $work/ranks --bench $gdal --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --geos-grid $work/geos_percentiles.so --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --output $work/raw/percentiles --logs $work/errors/percentiles"
     ]
+  },
+  "decoded": {
+    "driver": "5d2d697cf69a5444c0b5ed6beba418beb9234ebb",
+    "label": "In-memory population sums",
+    "steps": [
+      "decoded.py --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --sha $sha --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --bench $gdal --arrays $work/arrays/libs --coverage-trials $work/rust-extensions --output $work/raw/decoded --logs $work/errors/decoded --roster decoded --stage secondary --cpus 1 4"
+    ]
+  },
+  "decoded-five": {
+    "driver": "5d2d697cf69a5444c0b5ed6beba418beb9234ebb",
+    "label": "In-memory five-statistic requests",
+    "steps": [
+      "decoded.py --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --sha $sha --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --bench $gdal --arrays $work/arrays/libs --coverage-trials $work/rust-extensions --output $work/raw/decoded-five --logs $work/errors/decoded-five --roster decoded-five --stage secondary --cpus 1 4"
+    ]
+  },
+  "decoded-r": {
+    "driver": "5d2d697cf69a5444c0b5ed6beba418beb9234ebb",
+    "label": "R raster and stars on decoded catchments",
+    "steps": [
+      "decoded.py --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --sha $sha --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --bench $gdal --arrays $work/arrays/libs --coverage-trials $work/rust-extensions --output $work/raw/decoded-r --logs $work/errors/decoded-r --roster decoded-r --stage secondary --cpus 4"
+    ]
   }
 }

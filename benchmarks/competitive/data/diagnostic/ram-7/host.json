@@ -1,0 +1,59 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "roster": "decoded",
+  "category": "decoded",
+  "coverage_sha256": "c75db23ed9dc1c3313d4cff9531207f6ceb87a0a2290fe9b267a1ed2461065b2",
+  "terra_current_sha256": "1d3d133ab8d16b0f5de9a18d2355d1456a36be00046010ca4dd4a8baca684d79",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "decoded.py": "07fe715337c7db4a840b862cd1bf52a449eb4273394e21d8fedb1b4e5355dbc1",
+    "decoded_api.py": "3110897538fb7237acd3ef6939974094e9342e16b2e1c27f75101c75a84b8353",
+    "decoded.R": "7a511a4a54f154a912a3c59cf4a620f34b93b6fd20abeddb55c922e8cee9ed88",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "env/wheels/arrays.lock": "b64336d3cdf2fb4789115705ee198aecbf480d549debf9712840bbd5a56b6078",
+    "coverage_trials/src/lib.rs": "8792d76f6a5d50ae6c94bcb6197261238974bb32597c32e36f5d724a1170d758",
+    "coverage_trials/Cargo.toml": "6d3d71fee8e6ef48899fd13d8e886848bfc019c97e956adc35d198cbed0260b1",
+    "coverage_trials/Cargo.lock": "3f4b93cd0127a4d04185aba4c369778724463505b7fa010d07f9779432e7c6d8"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "reference": {
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436"
+  },
+  "cpu_ids": [
+    4
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "started": "2026-12-27T02:30:04.939402+00:00",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "decoded",
+  "cases": [
+    "hex"
+  ],
+  "engines": [
+    "rasterix-raster",
+    "rasterix-feature",
+    "xvec-feature",
+    "xvec-raster",
+    "exact-raster-array",
+    "skarve-array",
+    "terrio",
+    "exactextractr"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128
+}
