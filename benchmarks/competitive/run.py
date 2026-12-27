@@ -326,7 +326,31 @@ def trial(args, name, cpus, boundary, engines, pairs, stream, stage):
         rounds(args, name, cpus, boundary, configs, pairs, stream, stage)
 
 
+def select_cpus(cpu_ids, count):
+    """Always select from the original allocation, even after a smaller budget."""
+    if not 1 <= count <= len(cpu_ids) or len(set(cpu_ids)) != len(cpu_ids):
+        raise ValueError("Invalid CPU allocation or budget")
+    allowed = set(cpu_ids[:count])
+    os.sched_setaffinity(0, allowed)
+    if os.sched_getaffinity(0) != allowed:
+        raise RuntimeError("The kernel did not grant the requested CPUs")
+
+
+def worker_cpus(pid):
+    """Snapshot the union of surviving thread affinities after a warm query."""
+    observed = set(os.sched_getaffinity(pid))
+    for tid in (Path("/proc")/str(pid)/"task").iterdir():
+        try:
+            observed.update(os.sched_getaffinity(int(tid.name)))
+        except ProcessLookupError:
+            continue  # This thread exited after enumeration.
+    return sorted(observed)
+
+
 def rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server=None, *, gate=None):
+    assigned = sorted(os.sched_getaffinity(0))
+    if len(assigned) != cpus:
+        raise RuntimeError("Parent affinity disagrees with trial budget")
     if gate is None:
         gate = check_case(args, name)
     workers = {key: Process(args, value) for key,value in configs.items()}
@@ -339,6 +363,11 @@ def rounds(args, name, cpus, boundary, configs, pairs, stream, stage, server=Non
             for pos, engine in enumerate(order):
                 worker = workers[engine]
                 reply = evaluate(measured_call(worker, server), gate, boundary)
+                if boundary in ("warm-files","bundle","arrivals") and reply.get("ok"):
+                    observed = worker_cpus(worker.child.pid)
+                    reply.update(assigned_cpus=assigned, observed_cpus=observed)
+                    if not observed or not set(observed) <= set(assigned):
+                        raise RuntimeError("Worker affinity exceeded the trial budget")
                 emit(stream, dict(workload=name, cpus=cpus, boundary=boundary, engine=engine,
                                  stage=stage, planned=pairs, rep=i, order=pos, **reply))
                 if i == 0:
@@ -624,7 +653,7 @@ def main():
             for n in args.cpus:
                 if n < 1 or n > len(cpu_ids):
                     parser.error("Unavailable CPU count")
-                os.sched_setaffinity(0, cpu_ids[:n])
+                select_cpus(cpu_ids,n)
                 trial(args, case, n, args.boundary, args.engines, pairs, results, args.stage)
 
 

@@ -78,7 +78,7 @@ def prefix_results(folder):
 
 def main(args):
     from operators import fingerprint
-    from run import check_case, config, rounds, sha
+    from run import check_case, config, rounds, select_cpus, sha
     if (not re.fullmatch(r"[a-f0-9]{40}",args.sha) or
             sha(args.work/"holdout.json")!=sha(ROOT/"holdout.json")):
         raise ValueError("Unexpected engine identity or input")
@@ -113,6 +113,7 @@ def main(args):
             if gate.keys!=original.keys:
                 raise ValueError("Zone IDs differ")
             for n in args.cpus:
+                select_cpus(meta["cpu_ids"], n)
                 configs = {k:dict(config(args,k,source,n,args.boundary),raster=paths[0],grid_files=paths)
                            for k in args.engines}
                 rounds(args,name,n,args.boundary,configs,pairs,stream,args.stage,gate=gate)

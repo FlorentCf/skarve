@@ -13,6 +13,40 @@ from evidence import access_issue
 from worker import loopback_source, skarve_api
 
 
+class CpuBudgets(unittest.TestCase):
+    def test_select_from_full_allocation(self):
+        from run import select_cpus
+        with patch("run.os.sched_setaffinity") as set_mask, patch("run.os.sched_getaffinity") as read_mask:
+            ids = [2,3,7,9,10]
+            for n in (1,4,1):
+                read_mask.return_value = set(ids[:n])
+                select_cpus(ids,n)
+                set_mask.assert_called_with(0,set(ids[:n]))
+            with self.assertRaises(RuntimeError):
+                select_cpus(ids,4)
+            for n in (0,-1,len(ids)+1):
+                with self.assertRaises(ValueError):
+                    select_cpus(ids,n)
+
+    def test_worker_must_use_only_assigned_cpus(self):
+        for study in ("higher","grid","percentiles"):
+            meta = dict(boundary="warm-files",category=study,cpu_ids=[2,3,7,9,10])
+            row = dict(cpus=4,assigned_cpus=[2,3,7,9],observed_cpus=[7])
+            self.assertIsNone(access_issue(meta,row))
+            for changed in (dict(observed_cpus=[]),dict(observed_cpus=[2,3,7,9,10]),
+                            dict(assigned_cpus=[3,7,9,10]),dict(cpus=1)):
+                self.assertTrue(access_issue(meta,{**row,**changed}))
+
+    @unittest.skipUnless(hasattr(os,"sched_getaffinity"),"Linux affinity")
+    def test_child_mask_after_execution(self):
+        from run import worker_cpus
+        with subprocess.Popen([sys.executable,"-S","-c","input()"],stdin=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(worker_cpus(child.pid),sorted(os.sched_getaffinity(0)))
+            finally:
+                child.communicate(b"\n")
+
+
 class Imports(unittest.TestCase):
     def test_records_without_extra_packages(self):
         config=dict(boundary="cold", bands=1, fields=["sum"], zones="zones",

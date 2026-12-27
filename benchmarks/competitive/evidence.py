@@ -93,6 +93,13 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
+    if meta.get("category") in ("higher", "grid", "percentiles"):
+        expected = meta["cpu_ids"][:row["cpus"]]
+        observed = row.get("observed_cpus")
+        if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
+                or not isinstance(observed,list) or not observed
+                or any(type(c) is not int or c not in expected for c in observed)):
+            return "Missing or out-of-budget CPU affinity evidence"
     if boundary=="cli-geojson":
         from native_commands import TERRIO_DIGEST
         if (meta.get("terrio_sha256")!=TERRIO_DIGEST or type(row.get("geojson_bytes")) is not int

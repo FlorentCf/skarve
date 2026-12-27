@@ -45,7 +45,7 @@ def configure(args, recipe, name, cpus):
 
 
 def main(args):
-    from run import check_case, rounds, sha
+    from run import check_case, rounds, select_cpus, sha
     diagnostic = args.stage == "diagnostic"
     if not re.fullmatch(r"[a-f0-9]{40}",args.sha) or sha(args.work/"holdout.json") != sha(ROOT/"holdout.json"):
         raise ValueError("Unexpected engine identity or inputs")
@@ -82,6 +82,7 @@ def main(args):
             if gate.keys != original.keys:
                 raise ValueError("Rank reference and original IDs differ")
             for n in args.cpus:
+                select_cpus(meta["cpu_ids"], n)
                 configs = {k:configure(args,k,name,n) for k in args.engines}
                 rounds(args,name,n,"warm-files",configs,pairs,stream,args.stage,gate=gate)
 

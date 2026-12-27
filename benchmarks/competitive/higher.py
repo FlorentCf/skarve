@@ -79,7 +79,7 @@ def configure(args, engine, name, cpus):
 
 
 def main(args):
-    from run import check_case, rounds, sha
+    from run import check_case, rounds, select_cpus, sha
     from higher_oracle import make_weight
     diagnostic = args.stage == "diagnostic"
     if not diagnostic and (args.cpus != [1,4] or args.cases != list(DESIGN) or args.engines != ROSTER):
@@ -131,6 +131,7 @@ def main(args):
             if gate.keys != original.keys:
                 raise ValueError("New answer key and original zones differ")
             for n in args.cpus:
+                select_cpus(cpus,n)
                 configs = {k:configure(args,k,name,n) for k in args.engines}
                 rounds(args,name,n,"warm-files",configs,pairs,stream,args.stage,gate=gate)
 
