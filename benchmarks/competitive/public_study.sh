@@ -114,6 +114,10 @@ case "${STUDY:?}" in
         reference=(three)
         series=()
         ;;
+    bands)
+        reference=(landsat weather stack)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -213,7 +217,14 @@ case "$1" in
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == metrics ]]; then
+        if [[ $STUDY == bands ]]; then
+            phase="reproduce Belgium's two original rasters and three all-band references"
+            base="$work/brussels"
+            mkdir -p "$base"
+            PATH="$work/gdal/bin:$PATH" "$py" "$root/population.py" prepare --base "$base" --report "$base"
+            "$py" -B "$base/driver/oracle.py" --work "$base/frozen" --output "$base/ref" \
+                --cases brussels_20_three brussels_20_thirty brussels_20_stores
+        elif [[ $STUDY == metrics ]]; then
             phase="higher moments and rank answer keys"
             "$py" "$root/higher_oracle.py" --work "$work/frozen" --out "$work/higher" --receipt "$work/higher/receipt.json"
             cmp "$root/data/definitions/higher.json" "$work/higher/receipt.json"
@@ -255,6 +266,9 @@ case "$1" in
         elif [[ $STUDY == affine ]]; then
             phase="verify pixel mass and extrema across affine embeddings"
             "$py" -B "$root/affine_probe.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == bands ]]; then
+            phase="paired file queries for disjoint and contiguous band selections"
+            "$py" -B "$root/band_probe.py" "$work" "$work/probes.json"
         elif [[ $STUDY == footprint ]]; then
             phase="repeat a fixed footprint over increasing batch sizes"
             "$py" -B "$root/batch_probe.py" "$work" "$work/probes.json"
