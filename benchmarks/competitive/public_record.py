@@ -52,6 +52,15 @@ def record(work,out,series):
             ["dpkg-query","-W","-f=${Package} ${Version}\\n","libgdal36","libproj25",
              "libwxbase3.2-1t64","libwxgtk3.2-1t64"],text=True).splitlines())
         must({"saga_cmd","libshapes_grid.so","cli_meter"}<=meta["binaries"].keys(),"Missing SAGA components")
+    if meta["study"]=="dev":
+        meta["toolchains"]={}
+        for variant in ("cpp-local","cpp-dev"):
+            lines=(work/variant/"build/CMakeCache.txt").read_text().splitlines()
+            compiler,=[Path(s.split("=",1)[1]) for s in lines if s.startswith("CMAKE_CXX_COMPILER:FILEPATH=")]
+            library,=(work/variant/"python/exactextract").glob("_exactextract*.so")
+            meta["binaries"][variant]=sha(library)
+            must(compiler.name=="g++-14","Unexpected development compiler")
+            meta["toolchains"][variant]=subprocess.check_output([compiler,"-dumpfullversion"],text=True).strip()
     if meta["study"] in ("probes","challenge","effects"):
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())
