@@ -1,0 +1,58 @@
+{
+  "category": "discrete",
+  "cpus": [
+    4
+  ],
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "rule": "touch",
+  "engines": [
+    "rasterio",
+    "sedonadb",
+    "sedona-spark"
+  ],
+  "cases": [
+    "hex",
+    "boxes"
+  ],
+  "stage": "secondary",
+  "boundary": "discrete-touch",
+  "pairs": 13,
+  "cache_mib": 128,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "reference": {
+    "hex": "ea53a44ae7d22a5195f0ecf11bfffac0007985d924d28d2b74004dde851e663e",
+    "boxes": "4d2c825d6ae01cc1470c0b505a60c19fdd8a5086ce05727cfb08d806356fc682"
+  },
+  "python": "3.12.14",
+  "started": "2026-12-27T03:08:43.376591+00:00",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "scripts": {
+    "worker.py": "036615c713af1d7ebeca887a7337ee284adc0980514ed2c36e4bb6523e2d0666",
+    "run.py": "8bda8760e6c0b86cc23e6c4ad3d27312e71896cc9e58fa6ab6d3c9cb9106d6d9",
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "discrete_api.py": "48018d82401bbc98a7d9fb7e3a90c997c83c7e80eab10d8e491db671ebdd7583",
+    "discrete.py": "9e760e3795b2d4dd7600a267e3e48e486ae43422ea6311aaf4857969f4fa95d9",
+    "discrete_reference.py": "990842e3ddbde6bb60de48fcaf31a51c66ac23a792868f027e8d886f40840cef",
+    "labels.py": "b5f62d37716a6eec955c079f7b10b51fece4c34301c6c85a131bb7184776b730",
+    "env/Batch.java": "3d4054ebcc5f41c0e924daf59d08cec1065e2d891819480902d7696fcc58d2e2",
+    "env/sedona/pom.xml": "f9b08c829d8099fd3d997321b2051ff78ee8a09ba6397a17d9ba08a4a27b2ffa",
+    "env/sedona/jars.json": "da39a75e31d27f88af4697467a8b9dc26a8bf2abdd6270f769ae88fb8aea399a",
+    "env/sedona/SedonaBatch.java": "f240adc17adb5af796423eff2d74214a699ac0198529f7bb997b2c372cefb9f3"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "java": "openjdk 21.0.13 2026-10-20",
+  "jvm_classes": {
+    "sedona-spark": {
+      "Batch$Operator.class": "cd3da4f88b29c81cf4a38cd49993d27b9372b40638ab3a5b003d49483b8f86bd",
+      "SedonaBatch.class": "6012b108f7c87d42ceea38683a2aa2455ebfa3de9ca3cd14eefcc8c94598f06e",
+      "Batch.class": "9a544b83f2f7f077555cc0e6c04acdf85cae1e24d6a63bd2f3dd5a07212b27d7"
+    }
+  }
+}
