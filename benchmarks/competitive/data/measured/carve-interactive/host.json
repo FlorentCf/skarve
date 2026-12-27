@@ -1,0 +1,68 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "build_index.py": "0d6c2c5f358783540e885f56c8c1960680a8510784b7e6284a3d5f8f10470263"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "visit": "2e2f1d909688d082c03b8649f08eb8cbae67da03de812e6e626fe28f21a08db2",
+    "return": "08f417c38f9509ec7f3eb2d5b89c23a478c0c59ba19095d0d080f1cb8cfadfae"
+  },
+  "indexes": {
+    "1/pop.tif.skv": "ab860dc59bcf719a40750801748ec71708a0cb33f768c374434dfd0fc06184c4",
+    "4/pop.tif.skv": "1e66060ce3318683a3d25a7e60e1d10771b3e675c79a95900ecafdd1b61664e8"
+  },
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-27T00:25:25.317724+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "persistent",
+  "cases": [
+    "visit",
+    "return"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "skarve-rsi",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "rsi_indexes": {
+    "1/pop.tif.rsi": "701ffeb7fa0ae75880b99ef2d6e3f8f20752e8997ceba3443b7d446fd7c22e23",
+    "4/pop.tif.rsi": "d200ac76027dc1ddccf83a6706f5a8b4d71726b34eb8981ad523c665a0d64985"
+  }
+}
