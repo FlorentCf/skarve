@@ -106,7 +106,7 @@ function setupSessionView({data,q,el,shape,labels,engineName,number,ms,ratio,bou
        ". After at least one reversal, its lead lasted through call "+batch.horizon+".");
     q("session-crossing").replaceChildren(crossing,el("p",explanation));
     setLink(q("session-source"),source(data.series[batch.series]));
-    setLink(q("session-methods"),root+"tables/SESSIONS.md");
+    setLink(q("session-methods"),root+"tables/"+(data.recheck?"RECHECK_":"")+"SESSIONS.md");
     table();
   }
 

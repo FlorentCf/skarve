@@ -440,3 +440,56 @@ input::placeholder { opacity:1; color:#61727d }
   nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
   nav button { padding:11px 1px 8px; width:100% }
 }
+
+/* HTTP and batch diagnostics remain distinct from the main comparison. */
+.diagnostic { border-top:1px solid var(--strong); margin-top:32px; scroll-margin-top:12px }
+.diagnostic .action { font-size:.875rem; flex:none }
+.diagnostic .heading p { max-width:94ch }
+.control-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:16px 18px; border-radius:6px; background:var(--sub) }
+.control-fact { font-size:.9rem; margin:18px 0 12px }
+.diagnostic table { font-size:.85rem }
+.diagnostic td,.diagnostic th { text-align:right; white-space:nowrap; padding:8px 12px }
+.diagnostic th:first-child { position:sticky; left:0; z-index:1; text-align:left; background:var(--sub) }
+.diagnostic .current,.diagnostic .current th { background:var(--winfill) }
+.diagnostic .reference th,.diagnostic .current th { box-shadow:inset 3px 0 var(--accent) }
+.diagnostic .reference th { color:var(--win) }
+.diagnostic tbody tr+tr td,.diagnostic tbody tr+tr th { border-top:1px solid var(--line) }
+#open-table td:nth-child(2) { min-width:154px; width:24% }
+.latency-bar { display:block; min-width:1px; background:#46527e; height:5px; margin-top:4px; border-radius:1px }
+.reference .latency-bar { background:var(--accent) }
+.diagnostic details { margin-top:14px; font-size:.875rem }
+.diagnostic summary { color:var(--accent); font-weight:600 }
+.diagnostic details .scroll { max-height:354px; margin-top:8px }
+#foot-chart svg { cursor:crosshair; max-width:100%; display:block }
+#foot-chart text { font-size:12px; fill:var(--muted) }
+#foot-chart .grid { stroke:var(--line) }
+#foot-chart .cursor,#foot-chart .zero { stroke:#647881; stroke-width:1.25 }
+#foot-chart .band { fill:#b9e3da }
+#foot-chart g line { stroke:currentColor; stroke-width:2 }
+#foot-chart .base { color:var(--accent) }
+#foot-chart .parallel { color:#ac570b }
+#foot-chart .parallel line { stroke-dasharray:6 3 }
+#foot-chart circle { fill:currentColor; stroke:white; stroke-width:1.1 }
+#foot-size { flex:1; width:100%; min-width:30px; padding:0; margin:0 }
+#foot-count { min-width:28px; text-align:right }
+.control-key { display:flex; gap:16px; margin-top:8px; color:var(--muted); font-size:.8125rem }
+.control-key span::before { content:""; display:inline-block; width:21px; margin:0 6px 3px 0; border-top:3px solid var(--accent) }
+.control-key span+span::before,#foot-counter dt:nth-of-type(2)::before { border-top:2px dashed #ac570b }
+.read-value { font-size:1.6rem; font-weight:650; letter-spacing:-.03em; overflow-wrap:anywhere; margin-top:8px }
+@media (max-width:820px) {
+  #open-table,#open-table tbody { display:block }
+  #open-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  #open-table tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:12px 0 }
+  #open-table tr+tr { border-top:1px solid var(--line) }
+  #open-table tbody th { position:static; white-space:normal; padding:0; border:0; background:none }
+  #open-table tbody td { border:0; padding:0; text-align:left }
+  #open-table tbody td:nth-child(2) { min-width:0; width:auto; text-align:right }
+  #open-table tbody td:nth-child(n+3)::before { display:block; content:attr(data-field); color:var(--muted); font-size:.75rem }
+  #open-table .reference th { padding-left:8px }
+}
+@media (max-width:680px) {
+  .control-options { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px }
+  .control-options label:last-child { grid-column:1/-1 }
+  #foot-study .control-options { grid-template-columns:minmax(0,1fr) }
+  .diagnostic td,.diagnostic th { padding:8px }
+}

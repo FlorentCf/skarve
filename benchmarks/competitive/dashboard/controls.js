@@ -1,0 +1,199 @@
+"use strict";
+
+function setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,download,setLink,base,unpack}) {
+  if (!data.controls?.reopens || !data.controls.footprint) return;
+  const [http,comparisons,cells,steps]=["reopens","reopen_pairs","footprint","footprint_pairs"]
+    .map(k=>unpack(data.controls[k]));
+  for (const [prefix,rows] of [["open",http],["foot",cells]]) {
+    q(prefix+"-jump").hidden=false;
+    q(prefix+"-study").hidden=false;
+    setLink(q(prefix+"-source"),base+"actions/runs/"+rows[0].run);
+  }
+
+  function table(id,columns) {
+    const head=el("thead"), row=el("tr"), body=el("tbody");
+    for (const title of columns) {
+      const col=el("th",title);
+      col.scope="col"; row.append(col);
+    }
+    head.append(row);
+    q(id).replaceChildren(head,body);
+    return body;
+  }
+  function line(body,key,values) {
+    const row=el("tr"), first=el("th",key);
+    first.scope="row"; row.append(first);
+    for (const v of values) row.append(el("td",v));
+    body.append(row);
+    return row;
+  }
+
+  let remoteRows;
+  function showHTTP() {
+    const delay=Number(q("open-delay").value), policy=q("open-policy").value;
+    const clock=q("open-clock").value, isOpen=clock.startsWith("open_");
+    const prefix=isOpen?clock.slice(0,-2):"";
+    const matches=r=>r.delay===delay && r.boundary===policy;
+    const rows=http.filter(matches).sort((a,b)=>(a[clock]??Infinity)-(b[clock]??Infinity));
+    const pairs=comparisons.filter(r=>matches(r) && r.target==="skarve" && r.clock===clock);
+    const good=rows.filter(r=>r.eligible);
+    const max=Math.max(0,...good.map(r=>r[clock]));
+    const hits=good.filter(r=>r[prefix+"zero_requests"]===r.reps).map(r=>engineName(r.engine));
+    const transfer=isOpen?(hits.length?"No requests in any measured round for "+hits.join(", ")+"."
+        :"Every eligible method requested data in at least one measured round.")
+        :"Requests and bytes cover all three opens.";
+    q("open-coverage").textContent=good.length+" of "+rows.length+" settings passed · "+
+      rows[0].reps+" paired rounds. "+transfer;
+    const labels=["Reader","Median time","Requests","Body","Time / direct","95% interval"];
+    if(isOpen) labels.push("Zero requests");
+    const body=table("open-table",labels);
+    remoteRows=[];
+    for(const r of rows) {
+      const ref=r.engine==="skarve", p=pairs.find(other=>other.other===r.engine);
+      const values=r.eligible ? [ms(r[clock]),number(r[prefix+"total_requests"]),mib(r[prefix+"body_bytes"]),
+        ref?"Reference":ratio(p?.ratio),bounds(p?.pointwise)] : ["Excluded","—","—","—","—"];
+      if(isOpen) values.push(r.eligible?r[prefix+"zero_requests"]+" / "+r.reps:"—");
+      const tr=line(body,engineName(r.engine),values);
+      for (let i=1;i<tr.cells.length;i++) tr.cells[i].dataset.field=labels[i];
+      if(ref) tr.className="reference";
+      if(r.eligible && max>0) {
+        const bar=el("span",null,"latency-bar");
+        bar.style.width=100*r[clock]/max+"%";
+        tr.cells[1].append(bar);
+      }
+      remoteRows.push({clock,reader_over_direct:p?.ratio??null,pointwise:p?.pointwise??null,
+        paired_n:p?.n??null,...r});
+    }
+  }
+  for(const field of ["delay","policy","clock"]) q("open-"+field).addEventListener("change",showHTTP);
+  q("open-export").addEventListener("click",()=>download("reopens",remoteRows));
+  showHTTP();
+
+  const chart=q("foot-chart"), slider=q("foot-size");
+  const headings={reads:"Additional logical reads",ms:"Elapsed time per batch",cpu_ms:"CPU time per batch"};
+  let points=[],metric;
+  const countText=p=>p.count+" rows";
+  const signed=x=>x==null?"—":(x>0?"+":"")+number(x)+" B";
+  const timeRatio=p=>p.n?ratio(p.ratio)+" ("+bounds(p.pointwise)+")":"—";
+
+  function plot() {
+    const width=chart.clientWidth;
+    if(!width || !points.length) return;
+    const reads=metric==="reads";
+    const sheet=reads?["logical_delta"]:["one_"+metric,"four_"+metric];
+    const range=reads?["logical_min","logical_max"]:sheet;
+    const values=points.flatMap(p=>range.map(k=>p[k])).filter(Number.isFinite);
+    if(!values.length) {
+      chart.replaceChildren(el("p","No eligible values at these settings."));
+      return;
+    }
+    const extent=Math.max(1,...values.map(Math.abs));
+    const factor=reads ? (extent>=2**20?2**20:extent>=1024?1024:1) : 1;
+    const unit=reads ? (factor===1?"B":factor===1024?"KiB":"MiB") : "ms";
+    q("foot-heading").textContent=headings[metric]+" · "+unit;
+    const low=Math.min(0,...values)/factor, high=Math.max(0,...values)/factor;
+    const step0=(high-low||1)/4, magnitude=10**Math.floor(Math.log10(step0));
+    const step=[1,2,2.5,5,10].find(v=>v*magnitude>=step0)*magnitude;
+    const min=Math.floor(low/step), max=high===low?min+1:Math.ceil(high/step);
+    const height=width<420?242:270, top=15, bottom=height-28;
+    const ticks=Array.from({length:max-min+1},(_,i)=>(i+min)*step);
+    const left=12+8*Math.max(...ticks.map(v=>number(v).length)), right=width-17;
+    const x=p=>left+(p.count-points[0].count)*(right-left)/(points.at(-1).count-points[0].count);
+    const y=v=>bottom-(v/factor/step-min)*(bottom-top)/(max-min);
+    const svg=shape("svg",{width,height,viewBox:"0 0 "+width+" "+height,role:"img",
+      "aria-label":q("foot-heading").textContent+" for batches of 16 to 256 rows. Values are in the table."});
+    function text(x,y,label,where) {
+      const node=shape("text",{x,y,"text-anchor":where});
+      node.textContent=label; svg.append(node);
+    }
+    for(const v of ticks) {
+      const py=y(v*factor);
+      svg.append(shape("line",{x1:left,x2:right,y1:py,y2:py,class:v===0?"zero":"grid"}));
+      text(left-8,py+4,number(v),"end");
+    }
+    for (const p of points) if([16,64,128,192,256].includes(p.count) || p.count===190)
+      text(x(p),bottom+19,p.count,"middle");
+    const selected=Number(slider.value), px=x(points[selected]);
+    if(reads) {
+      for(let i=1;i<points.length;i++) {
+        const a=points[i-1],b=points[i];
+        if(!a.n || !b.n) continue;
+        const vertices=[[a,a.logical_min],[b,b.logical_min],[b,b.logical_max],[a,a.logical_max]];
+        svg.append(shape("polygon",{points:vertices.map(([p,v])=>x(p)+","+y(v)).join(" "),class:"band"}));
+      }
+    }
+    svg.append(shape("line",{x1:px,x2:px,y1:top-4,y2:bottom,class:"cursor"}));
+    sheet.forEach((key,j)=>{
+      const group=shape("g",{class:j?"parallel":"base"});
+      let prev=null;
+      for(const [i,p] of points.entries()) {
+        const v=p[key];
+        if(!Number.isFinite(v)) { prev=null; continue; }
+        if(prev) group.append(shape("line",{x1:x(prev),x2:x(p),y1:y(prev[key]),y2:y(v)}));
+        const dot=shape("circle",{cx:x(p),cy:y(v),r:i===selected?5.5:2.7});
+        const title=shape("title",{});
+        title.textContent=countText(p)+" · "+(reads?signed(v):(j?"4 CPUs · ":"1 CPU · ")+ms(v));
+        dot.append(title); group.append(dot); prev=p;
+      }
+      svg.append(group);
+    });
+    svg.addEventListener("click",event=>{
+      const at=event.clientX-svg.getBoundingClientRect().left;
+      const nearest=points.reduce((best,p)=>Math.abs(x(p)-at)<Math.abs(x(best)-at)?p:best);
+      slider.value=String(points.indexOf(nearest));
+      select();
+    });
+    chart.replaceChildren(svg);
+  }
+
+  function select() {
+    const i=Number(slider.value), p=points[i];
+    q("foot-count").textContent=p.count;
+    slider.setAttribute("aria-valuetext",countText(p));
+    const title=el("h3",countText(p)+" · 4 vs 1 CPU");
+    title.id="foot-point";
+    const status=p.n?"Paired differences ranged from "+signed(p.logical_min)+" to "+signed(p.logical_max)+"."
+      :"No complete pair at this size.";
+    q("foot-readout").replaceChildren(title,el("div",signed(p.logical_delta),"read-value"),
+      el("p","Median extra logical bytes. "+status));
+    const dd=el("dl");
+    for(const [label,k] of [["1 CPU","one_"],["4 CPUs","four_"]]) {
+      const v=metric==="reads"?mib(p[k+"logical_read"]):ms(p[k+metric]);
+      dd.append(el("dt",label),el("dd",v));
+    }
+    const reference=p.strip_bytes?" The repeated circle fits in one strip of "+number(p.strip_bytes)+" encoded bytes.":"";
+    q("foot-counter").replaceChildren(dd,el("p","Wall time ratio, 4 / 1 CPUs · "+timeRatio(p)+"."+reference));
+    Array.from(q("foot-table").tBodies[0].rows).forEach((r,j)=>r.classList.toggle("current",i===j));
+    plot();
+  }
+
+  function showBatch() {
+    const matches=r=>r.pattern===q("foot-pattern").value && r.raster===q("foot-file").value;
+    const sample=cells.filter(matches);
+    metric=q("foot-measure").value;
+    q("foot-heading").textContent=headings[metric];
+    q("foot-key").hidden=metric==="reads";
+    const last=points.length?slider.value:null;
+    const body=table("foot-table",["Rows","1 CPU ms","4 CPU ms","CPU ms on 1","CPU ms on 4",
+      "Median extra B","Minimum B","Maximum B","4 / 1 wall (95% interval)"]);
+    points=steps.filter(matches).sort((a,b)=>a.count-b.count).map(raw=>{
+      const p={...raw};
+      for (const row of sample.filter(c=>c.count===p.count)) {
+        const prefix=row.cpus===1?"one_":"four_";
+        for (const k of ["eligible","counts","ms","cpu_ms","logical_read","physical_read","rss_mib"])
+          p[prefix+k]=row[k];
+      }
+      line(body,p.count,[ms(p.one_ms),ms(p.four_ms),ms(p.one_cpu_ms),ms(p.four_cpu_ms),
+        signed(p.logical_delta),signed(p.logical_min),signed(p.logical_max),timeRatio(p)]);
+      return p;
+    });
+    slider.max=String(points.length-1);
+    slider.value=last??String(points.findIndex(p=>p.count===190));
+    select();
+  }
+  for(const key of ["pattern","file","measure"]) q("foot-"+key).addEventListener("change",showBatch);
+  q("foot-export").addEventListener("click",()=>download("footprint",points));
+  slider.addEventListener("input",select);
+  new ResizeObserver(plot).observe(chart);
+  showBatch();
+}

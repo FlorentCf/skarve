@@ -128,7 +128,7 @@
     <section id="sessions" aria-labelledby="session-title" hidden>
       <div class="heading">
         <div><h2 id="session-title">When does preparation pay off?</h2>
-          <p>Each session starts from a file, pays for any build once and reopens the input for every call. The chart stops at the last measured call.</p></div>
+          <p>Each session starts from a file, pays for any build once and reopens the input for every call. The chart stops at the last measured call. <a id="open-jump" href="#open-study" hidden>Compare repeated HTTP reads</a></p></div>
         <button id="session-export" class="action">Export curve CSV</button>
       </div>
       <div id="session-options">
@@ -169,6 +169,27 @@
         </div>
       </details>
       <p class="hint"><a id="session-source">Recorded sessions</a> · <a id="session-methods">How the crossover is measured</a></p>
+      <section id="open-study" class="diagnostic" aria-labelledby="open-title" tabindex="-1" hidden>
+        <div class="heading">
+          <div><h2 id="open-title">What does reopening the same URL cost?</h2>
+            <p>Three 30 km population queries in one process. Each reader gets the same four CPUs, zone file and immutable URL for all three opens. The SKV path uses a prepared object.</p></div>
+          <button type="button" class="action" id="open-export">Export HTTP CSV</button>
+        </div>
+        <div class="control-options">
+          <label>Delay per request<select id="open-delay"><option value="20">20 ms</option><option value="0">0 ms</option></select></label>
+          <label>Reader settings<select id="open-policy"><option value="http-tuned">Tuned</option><option value="http">Baseline</option></select></label>
+          <label>Time to compare<select id="open-clock">
+            <option value="queries_ms">All three queries</option><option value="process_ms">Whole process</option>
+            <option value="open_1_ms">First open</option><option value="open_2_ms">Second open</option><option value="open_3_ms">Third open</option>
+          </select></label>
+        </div>
+        <p id="open-coverage" class="control-fact" role="status" aria-atomic="true"></p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Remote process measurements">
+          <table id="open-table" aria-label="Medians and paired ratios for the selected clock"></table>
+        </div>
+        <p class="hint">Bars show median time on a linear scale. Ratios divide each reader’s time by direct Skarve’s within each round. Below 1× favors the reader. The 95% intervals are pointwise. Process time includes startup, table delivery and shutdown. Query time starts after imports. Totals come from complete sessions.</p>
+        <p class="hint">Zero requests on an open indicates reuse. This loopback experiment measures a fixed object with no bandwidth cap or TLS. It cannot predict how readers handle changed files. <a id="open-source">Public run</a></p>
+      </section>
     </section>
     <section id="mix" aria-labelledby="mix-title" hidden>
       <div class="heading">
@@ -211,7 +232,7 @@
     <section id="scaling" aria-labelledby="scale-title" hidden>
       <div class="heading">
         <div><h2 id="scale-title">How much do extra CPUs help?</h2>
-          <p>One population sum per store in Djibouti. Each batch doubles the number of stores, keeping all the previous catchments. Each CPU budget reads the same files.</p></div>
+          <p>One population sum per store in Djibouti. Each batch doubles the number of stores, keeping all the previous catchments. Each CPU budget reads the same files. <a id="foot-jump" href="#foot-study" hidden>Inspect repeated reads</a></p></div>
         <button id="scale-export" class="action">Export scaling CSV</button>
       </div>
       <div id="scale-options">
@@ -246,6 +267,44 @@
       </div>
       <p class="hint">Each call starts with file paths in a warm process and ends with the returned table. Batches use the first stores in a fixed sample. These readings omit preprocessing and do not simulate concurrent requests.</p>
       <p class="hint"><a id="scale-source">Underlying measurements</a> · <a id="scale-method">Pairing method</a></p>
+      <section id="foot-study" class="diagnostic" aria-labelledby="foot-title" tabindex="-1" hidden>
+        <div class="heading">
+          <div><h2 id="foot-title">How much more does parallel execution read?</h2>
+            <p>One and four CPUs read the same population file with direct Skarve. Repeat one circle or cycle through four circles to keep the requested area fixed as the row count grows.</p></div>
+          <button type="button" class="action" id="foot-export">Export reads CSV</button>
+        </div>
+        <div class="control-options">
+          <label>Geometry sequence<select id="foot-pattern">
+            <option value="single">One repeated circle</option><option value="cycle">Four circles in rotation</option><option value="prefix">First N stores</option>
+          </select></label>
+          <label>Population file<select id="foot-file"><option value="pop.tif">Original strips</option><option value="pop-cog.tif">Tiled COG</option></select></label>
+          <label>Measure<select id="foot-measure"><option value="reads">Additional logical reads</option><option value="ms">Elapsed time</option><option value="cpu_ms">CPU time</option></select></label>
+        </div>
+        <div class="session-layout">
+          <div class="session-plot">
+            <h3 id="foot-heading"></h3>
+            <div id="foot-key" class="control-key" aria-hidden="true"><span>1 CPU</span><span>4 CPUs</span></div>
+            <div id="foot-chart"></div>
+            <div class="session-slider">
+              <label for="foot-size">Rows</label>
+              <input id="foot-size" type="range" min="0" step="1">
+              <output id="foot-count" for="foot-size"></output>
+            </div>
+          </div>
+          <aside class="session-read" aria-labelledby="foot-point">
+            <div id="foot-readout" role="status" aria-atomic="true"></div>
+            <div id="foot-counter"></div>
+          </aside>
+        </div>
+        <p class="hint">Extra bytes are four minus one CPU within the same round. The shaded band shows the full observed range. Logical reads include cached I/O and process overhead. They do not measure disk traffic or count decoder invocations. Time series show separate medians. Lines connect sampled sizes only.</p>
+        <details>
+          <summary>All measured batch sizes</summary>
+          <div class="scroll" tabindex="0" role="region" aria-label="Batch times and read counts">
+            <table id="foot-table" aria-label="One and four CPU timings and paired logical read differences"></table>
+          </div>
+        </details>
+        <p class="hint"><a id="foot-source">Public run</a> · All pairs use 13 measured rounds after one warm-up. Intervals for wall time ratios are pointwise.</p>
+      </section>
     </section>
   </main>
   <footer class="wrap"><span id="scope"></span><a id="inventory">Competitive landscape</a></footer>
@@ -253,6 +312,7 @@
   <script>[[session]]</script>
   <script>[[mix]]</script>
   <script>[[scaling]]</script>
+  <script>[[controls]]</script>
   <script>[[app]]</script>
 </body>
 </html>

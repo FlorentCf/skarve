@@ -42,6 +42,12 @@ async function test(page) {
   });
   assert.equal(lengths.decisions, 306);
   const release = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).release);
+  const replacement=await page.evaluate(()=>JSON.parse(document.getElementById("observations").textContent).recheck);
+  const primaryPage=replacement?"/RECHECK_PRIMARY.md#":"/PRIMARY.md#";
+  if(replacement) {
+    assert.match(await page.getAttribute("#notice a","href"),/RECHECK\.md$/);
+    assert.match(await page.getAttribute("#sources","href"),/data\/recheck$/);
+  }
   assert.equal(await page.isVisible("#accuracy"), release);
   if (release) {
     await page.click("#accuracy summary");
@@ -58,7 +64,7 @@ async function test(page) {
   });
   assert.ok(replicas>0);
   await page.click(".strongest summary");
-  assert.match(await page.getAttribute(".strongest a","href"), /PRIMARY\.md#the-strongest-eligible/);
+  assert.ok((await page.getAttribute(".strongest a","href")).includes(primaryPage+"the-strongest-eligible"));
   await page.click(".repeats summary");
   await audit();
   let total = 0;
@@ -175,9 +181,18 @@ async function test(page) {
   await page.click("#empty-reset");
   assert.equal(await page.locator("#results tr.row").count(),40);
   await button("pairs").click();
-  await select("status","Rerun triggered");
-  const triggered = await csv("#download");
-  assert.ok(triggered.length > 0 && triggered.every(r=>r.stage==="primary" && r.triggered==="true"));
+  const expectedTriggers=await page.evaluate(()=>{
+    const table=JSON.parse(document.getElementById("observations").textContent).decisions;
+    return table.rows.filter(r=>r[table.columns.indexOf("triggered")]).length;
+  });
+  if (expectedTriggers) {
+    await select("status","Rerun triggered");
+    const triggered = await csv("#download");
+    assert.equal(triggered.length,expectedTriggers);
+    assert.ok(triggered.every(r=>r.stage==="primary" && r.triggered==="true"));
+  } else {
+    assert.equal(await page.locator('#filters [name="status"] option[value="Rerun triggered"]').count(),0);
+  }
   await page.click("#reset");
   await audit();
   await button("costs").click();
@@ -198,7 +213,7 @@ async function test(page) {
   await page.locator("#results tr.row button").first().click();
   const graph=page.locator(".cost-plot");
   assert.match(await page.locator(".payback-note").innerText(),/fastest eligible direct reader/);
-  assert.match(await page.locator(".payback-note a").getAttribute("href"),/PRIMARY\.md#how-uncertain-is-payback/);
+  assert.ok((await page.locator(".payback-note a").getAttribute("href")).includes(primaryPage+"how-uncertain-is-payback"));
   assert.match(await graph.innerText(),/21 queries per build/);
   assert.ok(await graph.locator(".price-line").count()>=2);
   await audit();
@@ -280,6 +295,11 @@ async function test(page) {
     assert.equal(count,lengths[view]);
     await page.click("#reset");
   }
+  const controls=await page.evaluate(()=>{
+    const packed=JSON.parse(document.getElementById("observations").textContent).controls;
+    return Object.fromEntries(Object.entries(packed).map(([k,t])=>[k,
+      t.rows.map(row=>Object.fromEntries(t.columns.map((f,i)=>[f,row[i]])))]));
+  });
   const sessions = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).sessions);
   assert.equal(await button("sessions").isVisible(),Boolean(sessions.length));
   if (sessions.length) {
@@ -320,6 +340,32 @@ async function test(page) {
     assert.equal(await page.textContent("#session-point"),"After 2 calls");
     await page.click("#session-times");
     assert.equal(await page.locator("#session-chart polyline").count(),2);
+    assert.ok((await page.getAttribute("#session-methods","href")).endsWith(replacement?
+      "/RECHECK_SESSIONS.md":"/SESSIONS.md"));
+    if (controls.reopens) {
+      await page.click("#open-jump");
+      for (const delay of ["20","0"]) for (const policy of ["http","http-tuned"]) {
+        await page.selectOption("#open-delay",delay);
+        await page.selectOption("#open-policy",policy);
+        for(const clock of ["open_1_ms","open_2_ms","open_3_ms","queries_ms","process_ms"]) {
+          await page.selectOption("#open-clock",clock);
+          const records=await csv("#open-export");
+          const matches=r=>r.delay===Number(delay) && r.boundary===policy;
+          const expected=controls.reopens.filter(matches).sort((a,b)=>(a[clock]??Infinity)-(b[clock]??Infinity));
+          assert.equal(records.length,10);
+          assert.equal(await page.locator("#open-table tbody tr").count(),10);
+          assert.equal(await page.locator("#open-table thead th").count(),clock.startsWith("open_")?7:6);
+          for(const [i,r] of records.entries()) {
+            assert.equal(r.engine,expected[i].engine);
+            assert.equal(r.clock,clock);
+            assert.equal(r[clock],expected[i].eligible?String(expected[i][clock]):"");
+            const pair=controls.reopen_pairs.find(p=>matches(p)&&p.clock===clock&&p.target==="skarve"&&p.other===r.engine);
+            assert.equal(r.reader_over_direct,pair?.ratio==null?"":String(pair.ratio));
+            assert.equal(r.pointwise,pair?.pointwise==null?"":JSON.stringify(pair.pointwise));
+          }
+        }
+      }
+    }
     await page.click("#session-values summary");
     await audit();
     for (const width of [320,375,568,768,1024,1280]) {
@@ -328,7 +374,9 @@ async function test(page) {
         await page.click("#session-"+chart);
         assert.equal(await page.evaluate(() => {
           const nav=document.querySelector("nav"), tab=document.getElementById("sessions");
+          const names=Array.from(document.querySelectorAll("#open-table tbody th"));
           return document.documentElement.scrollWidth>innerWidth || nav.scrollWidth>nav.clientWidth ||
+            names.some(t=>t.clientWidth<100 || t.clientHeight>82) ||
             tab.scrollWidth>tab.clientWidth || /\b(undefined|NaN|null)\b/.test(tab.textContent);
         }),false,"Session layout at "+width);
       }
@@ -368,6 +416,35 @@ async function test(page) {
       assert.equal(await page.textContent("#scale-count"),String(n));
       assert.equal(await page.textContent("#scale-table tr.current th"),String(n));
       assert.match(await page.textContent("#scale-point"),new RegExp("^"+n+" store"));
+    }
+    if(controls.footprint) {
+      await page.click("#foot-jump");
+      assert.equal(await page.textContent("#foot-count"),"190");
+      for(const pattern of ["prefix","single","cycle"]) for(const file of ["pop.tif","pop-cog.tif"]) {
+        await page.selectOption("#foot-pattern",pattern);
+        await page.selectOption("#foot-file",file);
+        const records=await csv("#foot-export");
+        assert.equal(records.length,32);
+        const expected=controls.footprint_pairs.filter(r=>r.pattern===pattern && r.raster===file);
+        for(const [i,r] of records.entries()) {
+          const p=expected[i];
+          assert.equal(+r.count,p.count);
+          for(const k of ["ratio","logical_delta","logical_min","logical_max"])
+            assert.equal(r[k],p.n?String(p[k]):"");
+        }
+        for(const metric of ["ms","cpu_ms","reads"]) {
+          await page.selectOption("#foot-measure",metric);
+          const count=metric==="reads"?expected.filter(r=>r.n).length:
+            controls.footprint.filter(r=>r.pattern===pattern && r.raster===file && r.eligible).length;
+          assert.equal(await page.locator("#foot-chart circle").count(),count);
+        }
+      }
+      await page.click("#foot-study summary");
+      for(const [key,n] of [["Home",16],["ArrowRight",32],["End",256]]) {
+        await page.locator("#foot-size").press(key);
+        assert.equal(await page.textContent("#foot-count"),String(n));
+        assert.equal(await page.textContent("#foot-table .current th"),String(n));
+      }
     }
     await audit();
     for(const width of [320,375,520,521,568,768,980,981,1024,1280]) {

@@ -166,33 +166,32 @@ def gzip_bytes(raw):
     return dest.getvalue()
 
 
-def process_controls(data):
+def process_controls(data,*,dashboard=False):
     """Keep process and cache diagnostics out of the registered decision family."""
-    if data.get("recheck"):
-        effects=data["diagnostics"]["effects"]
-        reopens=data["diagnostics"]["reopens"]
-        batch=data["diagnostics"]["footprint"]
-        imports=data["diagnostics"]["imports"]
-    else:
-        import effects_review
-        import reopens_review
-        import batch_review
-        import import_review
-        effects=effects_review.analyze()
-        reopens=reopens_review.analyze()
-        batch=batch_review.analyze()
-        imports=import_review.analyze()
-    for tag,report,name,rows in (
-            ("metadata",effects,"paired",effects["sidecars"]),
-            ("first_request",effects,None,effects["http"]["calls"]),
-            ("client_pool_pairs",effects,None,effects["http"]["new_over_default"]),
-            ("startup",reopens,None,reopens["controls"]),
-            ("reopens",reopens,None,reopens["cells"]),
+    import reopens_review
+    import batch_review
+    def result(key,reader):
+        if data.get("recheck"):
+            return data["diagnostics"][key]
+        return reader.analyze()
+    reopens=result("reopens",reopens_review)
+    batch=result("footprint",batch_review)
+    panels=[("reopens",reopens,None,reopens["cells"]),
             ("reopen_pairs",reopens,None,reopens["pairs"]),
-            ("imports",imports,None,imports["cells"]),
-            ("import_pairs",imports,None,imports["pairs"]),
             ("footprint",batch,None,batch["cells"]),
-            ("footprint_pairs",batch,None,batch["pairs"])):
+            ("footprint_pairs",batch,None,batch["pairs"])]
+    if not dashboard:
+        import effects_review
+        import import_review
+        effects=result("effects",effects_review)
+        imports=result("imports",import_review)
+        panels.extend([("metadata",effects,"paired",effects["sidecars"]),
+                       ("first_request",effects,None,effects["http"]["calls"]),
+                       ("client_pool_pairs",effects,None,effects["http"]["new_over_default"]),
+                       ("startup",reopens,None,reopens["controls"]),
+                       ("imports",imports,None,imports["cells"]),
+                       ("import_pairs",imports,None,imports["pairs"])])
+    for tag,report,name,rows in panels:
         must(report["candidate"]==data["candidate"],"Unrelated diagnostic export")
         values=[]
         for r in rows:
@@ -311,7 +310,14 @@ def html(data):
     observations["sessions"] = chart_groups(recorded_prefixes(data))
     observations["mixes"] = list(workloads(data))
     observations["mix_limit"] = LIMIT
+    observations["controls"]={}
+    if (observations["release"] or observations["recheck"]) and observations["sessions"] and observations["scaling"]["rows"]:
+        for tag,rows in process_controls(data,dashboard=True):
+            if tag=="footprint_pairs":
+                rows=[r for r in rows if r["comparison"]=="four_over_one"]
+            observations["controls"][tag]=pack(rows)
     parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
+                 controls=(folder/"controls.js").read_text(),
                  scaling=(folder/"scaling.js").read_text(),
                  session=(folder/"sessions.js").read_text(), mix=(folder/"mix.js").read_text(),
                  data=compact(observations).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))

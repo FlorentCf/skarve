@@ -24,6 +24,8 @@
   const data = JSON.parse(q("observations").textContent);
   const base = "https://github.com/FlorentCf/skarve/";
   const root = base + "blob/codex/competitive-evaluation/benchmarks/competitive/";
+  const primaryPage=root+"tables/"+(data.recheck?"RECHECK_":"")+"PRIMARY.md";
+  const exportRoot=root+(data.recheck?"data/recheck/export/":"data/export/");
   const directory = root.replace("/blob/", "/tree/");
   const series = data.series;
   const cells = unpack(data.cells), pairs = unpack(data.pairs), costs = unpack(data.costs);
@@ -83,7 +85,8 @@
     x!==0 && Math.abs(x)<.01 ? x.toExponential(2) : nf.format(x);
   const ms = x => x==null ? "—" : number(x)+" ms";
   const mib = x => x==null ? "—" : number(x/(1024*1024))+" MiB";
-  const ratio = v => v == null ? "—" : (v>=.1 && v<10 ? v.toFixed(2) : number(v))+"×";
+  // Match the endpoints' precision to keep rounded estimates inside their interval.
+  const ratio = v => v == null ? "—" : String(Number(v.toPrecision(4)))+"×";
   const bounds = a => a ? a.map(v => String(Number(v.toPrecision(4)))).join(" – ") : "—";
   const words = {win:"Win",loss:"Loss",inconclusive:"Inconclusive",equivalent:"Equivalent",excluded:"Excluded",descriptive:"Descriptive",ok:"Passed",timeout:"Timeout",failed:"Failed",invalid:"Invalid",unsupported:"Unsupported","different definition":"Other rule"};
   const text = s => words[s] || s;
@@ -229,7 +232,7 @@
         return engineName(engine)+" · "+message;
       };
       const note=el("p","Across both CPU budgets in the four complete samples, including the initial study, each setting was checked against its own outputs. ","caption");
-      note.append(setLink(el("a","Compare output digests"),root+"data/export/host_answers.csv"));
+      note.append(setLink(el("a","Compare output digests"),exportRoot+"host_answers.csv"));
       for (const e of [row.target,row.rival]) note.append(el("br"),describe(e));
       note.classList.add("consistency");
       box.append(note);
@@ -249,7 +252,7 @@
     box.append(caption,el("p","Possible leaders within those bounds · "+list(group.possible)));
     const note=el("p","Each fixed reader contributes its median paired ratio from the registered stage. "+
       "The smallest lower and upper endpoints bound the minimum. The reader with the lowest median time can differ. ","caption");
-    note.append(setLink(el("a","How to read these bounds"),root+"tables/PRIMARY.md#the-strongest-eligible-external-setting"));
+    note.append(setLink(el("a","How to read these bounds"),primaryPage+"#the-strongest-eligible-external-setting"));
     box.append(note);
     container.append(box);
   }
@@ -678,7 +681,7 @@
         add("Varying build, calls",range(sensitivity.earliest_with_builds,sensitivity.latest_with_builds));
         const info=el("p",null,"payback-note");
         info.append("These ranges compare SKV with the fastest eligible direct reader, including Skarve. They use simultaneous bounds on stage-one time medians. Varying the build uses the three observed prices. ",
-          setLink(el("a","How to read payback"),root+"tables/PRIMARY.md#how-uncertain-is-payback"));
+          setLink(el("a","How to read payback"),primaryPage+"#how-uncertain-is-payback"));
         wrap.append(info);
       }
       add("With index at "+number(state.queries),ms(current.indexed_total_ms));
@@ -823,6 +826,7 @@
     setLink,source,root,cleanCPU,series});
   const showScaling = setupScalingView({rows:unpack(data.scaling),cells,q,el,shape,engineName,number,ms,
     bounds,download,setLink,source,root,series});
+  setupControls({data,q,el,shape,engineName,number,ms,mib,ratio,bounds,download,setLink,base,unpack});
   function selectView(view,settings) {
     const verdicts=view==="verdicts";
     const sessions=view==="sessions";
