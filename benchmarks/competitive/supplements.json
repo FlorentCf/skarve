@@ -1,4 +1,12 @@
 {
+  "page-cache": {
+    "driver": "37b32e9cbe48d5bb529e7339e1d413962b4943ac",
+    "label": "New native GeoJSON commands with verified input pages",
+    "steps": [
+      "page_cache.py --work $work/frozen --skv $work/skv-$rev --reference $work/ref --output $work/raw/page-cold-$rev --companion $work/raw/page-warm-$rev --logs $work/errors/page-cache --meter $work/page-meter --bench $gdal --tbb $work/cpp/tbb --binary $binary --exact $work/cpp/build/exactextract --terrio $work/terrio-release/terrio --library $library --sha $sha",
+      "page_cache.py --check --output $work/raw/page-warm-$rev --companion $work/raw/page-cold-$rev"
+    ]
+  },
   "pip-readers": {
     "driver": "f1647ed09eda5b6e658667531d55a560cd6e6049",
     "label": "Exactextract with other Python readers",
