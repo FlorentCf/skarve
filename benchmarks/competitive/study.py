@@ -316,6 +316,7 @@ def remote_series(partial,candidate):
         ("terrain", "WorldCover and elevation with extra readers", 52046260027, replications.TERRAIN),
         ("transfer", "Three additional national WorldPop grids", None, replications.TRANSFER),
         ("fixed", "Fixed zones and grids on other hosts", None, replications.FIXED),
+        ("rust", "Rust coverage versions and R binding", None, replications.RUST),
         ("live", "Live S3 with extra readers", None, None),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
         ("sql-touch", "DuckDB Raster and SedonaDB", 52001941664, None),

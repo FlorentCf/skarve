@@ -1,0 +1,69 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "run.py": "862cdb73270c1efcd432f589570208281a97b5ed8d6e0a1d2d9f179dd347cdee",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "worker.R": "c93d7018c2be9e89212e7e0f1706cc374d6f3b2c59c6a4f724eae75962b7d55c",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "coverage_trials/Cargo.toml": "6d3d71fee8e6ef48899fd13d8e886848bfc019c97e956adc35d198cbed0260b1",
+    "coverage_trials/Cargo.lock": "3f4b93cd0127a4d04185aba4c369778724463505b7fa010d07f9779432e7c6d8",
+    "coverage_trials/src/lib.rs": "8792d76f6a5d50ae6c94bcb6197261238974bb32597c32e36f5d724a1170d758",
+    "coverage_current/Cargo.toml": "426f7f4459525c2314ce4a1a8da62425ed19109a3ae91f6bc4fd97b4103be2c5",
+    "coverage_current/Cargo.lock": "f9777012fa5c453337dc9ff81c28b388785736b4e30ebac74f6d7c73a660ecbf",
+    "burn.R": "bfe9878214a7df80f50c7f27e569d6b1207ba05616aba792260a019bed358152"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa"
+  },
+  "indexes": {},
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    4
+  ],
+  "started": "2026-12-27T03:56:57.096637+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "diagnostic",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "retail",
+    "hex",
+    "drive",
+    "boxes",
+    "admin"
+  ],
+  "engines": [
+    "controlledburn-rs",
+    "controlledburn-033",
+    "cbr"
+  ],
+  "cpus": [
+    1
+  ],
+  "pairs": 0,
+  "cache_mib": 128,
+  "coverage_sha256": "c75db23ed9dc1c3313d4cff9531207f6ceb87a0a2290fe9b267a1ed2461065b2",
+  "current_sha256": "87c5e3150f643661f59b4aad9305216f243551c411006849aa50eac0ea29ccb0",
+  "cbr_sha256": "a92283d94966267a103afc5f4cd7ca55cd9035de33f5ed3959648a88b0d63502"
+}

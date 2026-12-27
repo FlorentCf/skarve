@@ -33,6 +33,8 @@ case "${REPLICATION_SET:-}" in
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   fixed) cases=(admin drive retail hex three thirty boxes)
          rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  rust) cases=(three thirty retail hex drive boxes admin)
+        rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   live) cases=(live_cover live_dem) ;;
   tiles) cases=(three thirty drive retail hex admin boxes)
          rasters=(pop.tif rwanda_pop.tif night.tif)
@@ -72,7 +74,7 @@ case "$1" in
     "$base/bin/micromamba" create -y -p "$base/gdal" --file "$driver/env/gdal-linux-64.lock"
     "$base/gdal/bin/python" -m pip install --only-binary=:all: --no-deps exactextract==0.3.0
     "$base/gdal/bin/python" -c 'from osgeo import gdal; import exactextract; print(gdal.__version__,exactextract.__version__)'
-    if [[ "${REPLICATION_SET:-}" == full ]]; then
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == rust ]]; then
       "$base/bin/micromamba" create -y -p "$base/r" --file "$driver/env/r-linux-64.lock"
       "$base/bin/micromamba" list --explicit -p "$base/r" > "$report/r.txt"
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
@@ -93,6 +95,17 @@ case "$1" in
       bash "$driver/install_cli.sh" "$base/gdal" "$base/cpp" 3
       cc -O2 -Wall -Wextra -Werror -o "$base/meter" "$driver/cli_meter.c"
       test -x "$engine/target/release/skarve"
+    fi
+    if [[ "${REPLICATION_SET:-}" == rust ]]; then
+      bash "$driver/env/cbr.sh" "$base"
+      mkdir "$base/new-burn"
+      for crate in coverage_trials coverage_current; do
+        PYO3_PYTHON="$(command -v python)" PYO3_BUILD_EXTENSION_MODULE=1 CARGO_TARGET_DIR="$base/rust-target" \
+          cargo build --manifest-path "$driver/$crate/Cargo.toml" --locked --release -j 3
+        target="$base"
+        if [[ "$crate" == coverage_current ]]; then target="$base/new-burn"; fi
+        cp "$base/rust-target/release/libcoverage_trials.so" "$target/coverage_trials.so"
+      done
     fi
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       g++ -std=c++17 -O3 -fopenmp -fPIC -shared -I"$base/gdal/include" -L"$base/gdal/lib" \
@@ -228,6 +241,12 @@ PY
       exit 0
     fi
     extra=()
+    r="$base/unused"
+    if [[ "${REPLICATION_SET:-}" == rust ]]; then
+      r="$base/r"
+      extra=(exactextractr controlledburn-rs controlledburn-033 burnscars exactcover cbr
+             --coverage-trials "$base" --coverage-current "$base/new-burn" --cbr "$base/cbr-R")
+    fi
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
       extra=(cogzilla cogzilla-parts)
     fi
@@ -247,10 +266,10 @@ PY
     fi
     python "${frozen:-$driver}/run.py" --work "$base/frozen" --reference "$base/ref" --skv "$base/skv" \
       --library "$SKARVE_LIBRARY" --bindings "$PYTHONPATH" --sha "$ENGINE_SHA" --bench "$base/gdal" \
-      --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
+      --r "$r" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == fixed || "${REPLICATION_SET:-}" == transfer ]]; then
+    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == fixed || "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == rust ]]; then
       python "$driver/runner_review.py" "$report" --budget 4
     else
       python "$driver/runner_review.py" "$report"

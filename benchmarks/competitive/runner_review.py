@@ -70,6 +70,7 @@ def replication(folder, budget=None, expected=None, source=None):
             raise ValueError("Unexpected WorldPop transfer driver")
     tiles = folder/"tiles" if "skarve-cog" in meta["engines"] else None
     operators = folder/"operators" if "extractrs-ram" in meta["engines"] else None
+    versions = "controlledburn-033" in meta["engines"]
     report = analyze(run, build, integral=prefixes,cog=tiles,operators=operators)
     lines = [f"Engine {meta['commit']} • {meta['cpu_model']} • CPUs {meta['cpu_ids']}",
              f"Library SHA-256 {meta['library_sha256']}", f"Holdout SHA-256 {meta['holdout']}",
@@ -105,7 +106,7 @@ def replication(folder, budget=None, expected=None, source=None):
     if operators:
         import fixed_review
         fixed_review.emit(meta,operators,budget,notice)
-    if ((folder/"terrain.json").is_file() or transfer_inputs or operators) and budget==1:
+    if ((folder/"terrain.json").is_file() or transfer_inputs or operators or versions) and budget==1:
         for r in rows(run/"trials.jsonl"):
             if not r.get("ok"):
                 continue
@@ -113,6 +114,9 @@ def replication(folder, budget=None, expected=None, source=None):
             if (r.get("assigned_cpus") != expected_mask or not r.get("observed_cpus")
                     or not set(r["observed_cpus"]) <= set(expected_mask)):
                 raise ValueError("Missing or unexpected CPU assignment")
+    if versions and budget==1:
+        import rust_review
+        notice(rust_review.HEADER,rust_review.receipt(meta))
     if ((folder/"terrain.json").is_file() or transfer_inputs) and budget==1:
         info = full_receipt(meta)
         info.pop("r_lock")

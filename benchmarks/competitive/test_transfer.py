@@ -86,7 +86,8 @@ class TransferInputs(unittest.TestCase):
         grids=fixture()
         data=checked_manifest(grids,locked=False)
         drivers=json.loads((ROOT/"data/definitions/public_drivers.json").read_bytes())[SUPPLEMENT]
-        program=dict(reference=grids["references"],scripts={k:v for k,v in drivers.items() if k!="cogzilla_parts.py"},
+        program=dict(reference=grids["references"],scripts={k:v for k,v in drivers.items()
+                     if k!="cogzilla_parts.py" and k!="burn.R" and not k.startswith("coverage_")},
                      cases=list(CASES),engines=list(TRANSFER_ENGINES),cpus=list(BUDGETS),
                      boundary="warm-files",cache_mib=128,stage="secondary",pairs=REG["secondary"]["repetitions"],
                      module="e"*64,python="3.12.16",cogzilla="0.18.0",registration=sha(ROOT/"registration.json"),

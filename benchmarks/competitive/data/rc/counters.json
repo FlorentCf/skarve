@@ -8,5 +8,6 @@
   "layouts": null,
   "terrain": null,
   "transfer": null,
-  "fixed": null
+  "fixed": null,
+  "rust": null
 }

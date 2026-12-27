@@ -11,7 +11,7 @@ import re
 
 from agreement import REG, ROOT
 from evidence import must, read_json
-from run import COVERAGE, config, rounds, runtime, select_cpus, sha
+from run import config, rounds, runtime, select_cpus, sha
 
 FIVE = ["coast","landsat"]
 SINGLE = ["three","thirty","drive","retail","hex","admin","boxes"]
@@ -22,7 +22,8 @@ BASE = [*SKARVE,"terrio","exact-feature","exact-raster","exact-feature-array","e
 R_LEGACY = ("stars-exact","raster-exact")
 R_LANG = ("exactextractr","terra-latest-grid",*R_LEGACY)
 ROSTERS = {
-    "decoded":(SINGLE,[*BASE,*COVERAGE,"rasterix-feature","rasterix-raster"]),
+    # This series predates the separate matched Rust version comparison.
+    "decoded":(SINGLE,[*BASE,"controlledburn-rs","burnscars","exactcover","rasterix-feature","rasterix-raster"]),
     "decoded-five":(FIVE,BASE),
     "decoded-r":(SINGLE[:3],["skarve-array","terrio","exact-feature","exact-raster",
                             "gdal-feature","gdal-raster","exactextractr","terra-latest-grid",*R_LEGACY]),

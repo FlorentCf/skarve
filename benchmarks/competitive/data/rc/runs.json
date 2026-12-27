@@ -13,5 +13,6 @@
   "fixed": null,
   "live": null,
   "transfer_lock": null,
-  "transfer": null
+  "transfer": null,
+  "rust": null
 }

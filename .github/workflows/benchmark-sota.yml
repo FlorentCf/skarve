@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live, layouts, transfer-lock or transfer.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live, layouts, transfer-lock, transfer or rust.
         type: string
         default: ''
 
@@ -278,7 +278,7 @@ jobs:
         if: inputs.filter != 'transfer-lock'
         run: bash benchmarks/competitive/replicate.sh measure
       - name: Display single-CPU measurements on the extended roster
-        if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed'
+        if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed' || inputs.filter == 'rust'
         run: python benchmarks/competitive/runner_review.py scratch/replication --budget 1
       - name: Check single-CPU measurements against the supplemental manifest
         if: inputs.filter == 'terrain' || inputs.filter == 'transfer'

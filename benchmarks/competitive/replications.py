@@ -6,6 +6,7 @@ import json
 import re
 from statistics import median
 import fixed_review
+import rust_review
 import transfer
 
 from agreement import CASES, MANIFEST, REG, ROOT, finite_number
@@ -39,7 +40,9 @@ TERRAIN_HEADER = "Terrain program receipts and verified CPU assignments"
 TERRAIN_ENGINES = UNPACKED + ("cogzilla-parts",)
 TRANSFER = transfer.CASES
 TRANSFER_ENGINES = UNPACKED + ("prefix-direct","prefix-map")
-SUPPLEMENT = "6cf8826f80083a2c725c1e79d26fc1cfc7ea42e9"
+SUPPLEMENT = rust_review.DRIVER
+RUST = rust_review.CASES
+RUST_ENGINES = ENGINES + rust_review.EXTRA
 OLD_TERRAIN = "60cf4afec05579c2dedfa08b7816a4db5afb8881"
 FIXED = fixed_review.CASES
 FIXED_ENGINES = ENGINES + fixed_review.FRESH + fixed_review.CACHED
@@ -196,7 +199,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN,FIXED,TRANSFER),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN,FIXED,TRANSFER,RUST),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
         must(workloads==NATIVE,"Unexpected native workloads")
@@ -208,6 +211,11 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
+    if workloads==RUST:
+        must(commit==CANDIDATE,"Rust version study requires the release candidate")
+        engines=RUST_ENGINES
+        expected.add(rust_review.HEADER)
+        rust_review.verify(json.loads(tables[rust_review.HEADER]),engines,BUDGETS)
     if workloads==FIXED:
         engines = FIXED_ENGINES
         expected.add(fixed_review.HEADER)
@@ -327,7 +335,7 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if (workloads in (FULL,RECIPES,TILES,TERRAIN,FIXED,TRANSFER) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads in (FULL,RECIPES,TILES,TERRAIN,FIXED,TRANSFER,RUST) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
         reports.append(review(job,data["id"],commit,workloads,geojson=geojson))

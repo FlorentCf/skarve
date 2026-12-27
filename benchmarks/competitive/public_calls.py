@@ -27,7 +27,7 @@ STATES = ("ok","invalid","failed","unavailable","unsupported","timeout","over-bu
 BLOCK = 10
 LIMIT = 3900
 MAX_PAGES = 50
-STUDIES = {"full","retiled","recipes","native","features","population","layouts","terrain","transfer","fixed"}
+STUDIES = {"full","retiled","recipes","native","features","population","layouts","terrain","transfer","fixed","rust"}
 
 
 def number(v, multiplier=1):
