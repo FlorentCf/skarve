@@ -371,5 +371,12 @@
     "steps": [
       "run.py --work $work/frozen --reference $work/ref --output $work/raw/temporal --logs $work/errors/temporal --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 4 1 --cases three thirty drive admin coast boxes retail hex landsat"
     ]
+  },
+  "higher": {
+    "driver": "dbed5f66b84cadda48a3e2186eb24d411d0a27ea",
+    "label": "Moments, class composition and weighted statistics",
+    "steps": [
+      "higher.py --work $work/frozen --reference $work/ref --output $work/raw/higher --logs $work/errors/higher --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --higher $work/higher"
+    ]
   }
 }
