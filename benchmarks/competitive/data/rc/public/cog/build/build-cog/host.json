@@ -1,0 +1,21 @@
+{
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "program": "f78ca8e84fa1ad071db43f40b9ee29eb835124f5c77630e6d246b8bb84a59889",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "settings": {
+    "driver": "COG",
+    "blocksize": 256,
+    "overviews": "NONE",
+    "compress": "DEFLATE",
+    "predictor": "NO",
+    "bigtiff": "NO"
+  },
+  "started": "2026-12-27T10:26:39.608675+00:00",
+  "rasterio": "1.5.2",
+  "gdal": "3.12.2"
+}
