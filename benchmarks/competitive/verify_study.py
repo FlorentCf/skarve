@@ -1,0 +1,124 @@
+"""Verify the offline research package without writing to tracked results."""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
+
+import audit_decisions
+import catalog
+from agreement import ROOT
+from evidence import must
+from export_study import html, write_exports
+from reporting import render
+from reproduce import CANDIDATE
+from study import check_drivers, gather
+
+MANIFEST = Path("data/manifest.json")
+
+
+def tracked():
+    names = subprocess.check_output(["git", "ls-files", "-z", "--", "."], cwd=ROOT)
+    files = {Path(p.decode()) for p in names.rstrip(b"\0").split(b"\0") if p}
+    must(files and not any(p.is_absolute() or ".." in p.parts for p in files), "Invalid inventory")
+    return files - {MANIFEST}
+
+
+def fingerprint(root, files):
+    result = {}
+    for rel in sorted(files):
+        path = root / rel
+        must(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root.resolve()),
+             f"Missing or redirected file {rel}")
+        raw = path.read_bytes()
+        result[rel.as_posix()] = dict(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    return result
+
+
+def compare(expected, actual):
+    changed = [key for key in sorted(expected.keys() | actual.keys())
+               if key not in actual or key not in expected or actual[key] != expected[key]]
+    must(not changed, f"Inventory mismatch in {len(changed)} files: {', '.join(changed[:10])}")
+
+
+def check_links(root, files):
+    """Check relative paths in Markdown prose, including directory and repository links."""
+    total = 0
+    known = {(root / rel).resolve() for rel in files | {MANIFEST}}
+    known.update(parent for rel in list(known) for parent in rel.parents)
+    for rel in sorted(files):
+        if rel.suffix != ".md":
+            continue
+        path = root / rel
+        prose = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
+        for link in re.findall(r"\]\(([^ )\n]+)\)", prose):
+            parsed = urlsplit(link)
+            if parsed.scheme or parsed.netloc or not parsed.path:
+                continue
+            target = (path.parent / unquote(parsed.path)).resolve()
+            if target.is_relative_to(root):
+                ok = target in known
+            else:
+                ok = target.is_relative_to(root.parent.parent) and target.exists()
+            must(ok, f"Untracked or broken link in {rel}: {link}")
+            total += 1
+    return total
+
+
+def check_exports(data, root, files):
+    expected = render(data)
+    expected.update({"dashboard.html": html(data), "COMPETITIVE_LANDSCAPE.md": catalog.render()})
+    for name, body in expected.items():
+        must(Path(name) in files and (root / name).read_bytes() == body.encode(), f"Stale {name}")
+    table_set = {p.as_posix() for p in files if p.parts[0] == "tables"}
+    must(table_set == {p for p in expected if p.startswith("tables/")}, "Unexpected table")
+    exports = Path("data/export")
+    with TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        write_exports(data, work)
+        names = {path.name for path in work.iterdir()}
+        must(names == {p.name for p in files if p.parent == exports}, "Missing or unexpected export")
+        for name in sorted(names):
+            old = (root / exports / name).read_bytes()
+            new = (work / name).read_bytes()
+            if name.endswith(".gz"):
+                old, new = gzip.decompress(old), gzip.decompress(new)
+            must(old == new, f"Stale export {name}")
+    audit_decisions.verify(audit_decisions.recalculate(), root / exports / "decisions.csv")
+    return len(expected) + len(names)
+
+
+def verify(record=False):
+    path = ROOT / MANIFEST
+    files = tracked()
+    identity = fingerprint(ROOT, files)
+    if not record:
+        previous = json.loads(path.read_bytes())
+        must(previous["candidate"] == CANDIDATE and previous["schema"] == 1, "Wrong release or schema")
+        compare(previous["files"], identity)
+    check_drivers()
+    data = gather()
+    n = check_exports(data, ROOT, files)
+    links = check_links(ROOT, files)
+    summary = dict(series=len(data["series"]), configurations=sum(len(s["cells"]) for s in data["series"]),
+                   registered=len(data["decisions"]), regenerated=n, relative_links=links)
+    if record:
+        manifest = dict(schema=1, candidate=CANDIDATE, counts=summary, files=identity)
+        with path.open("x", encoding="utf-8") as handle:
+            json.dump(manifest, handle, indent=2)
+            handle.write("\n")
+    else:
+        must(previous["counts"] == summary, "Counts disagree with manifest")
+    return dict(candidate=CANDIDATE, files=len(identity), **summary)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record", action="store_true", help="Author only. Create the initial manifest once.")
+    print(json.dumps(verify(parser.parse_args().record), indent=2))

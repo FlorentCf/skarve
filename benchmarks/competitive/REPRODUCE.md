@@ -6,7 +6,9 @@ The evaluation object is [`0d5a4f5fad666730b296c27f612582a77b472988`](https://gi
 
 ## 1. Audit without running the engines
 
-Use a full clone of `codex/competitive-evaluation`. The pinned benchmark commits must be in the local object database. Run these commands from the repository root with CPython 3.12.
+Use a full clone of `codex/competitive-evaluation` with LF line endings. The pinned benchmark commits must be in the local object database. From the repository root with CPython 3.12, run `python -BS benchmarks/competitive/verify_study.py` for a read-only audit. It checks all tracked files in the study directory against [the inventory](data/manifest.json), which excludes itself. It also verifies the archived drivers, regenerates derived data in memory or a temporary directory, compares the results including the dashboard, checks local Markdown paths and recalculates registered decisions. The inventory covers compressed bytes as stored. The regeneration test compares decompressed content to allow for differences between zlib implementations. This detects drift in the package. Authenticate the Git revision separately.
+
+For individual checks and in-place regeneration use the commands below.
 
 ```bash
 cd benchmarks/competitive
