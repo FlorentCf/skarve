@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Manual public runner. Reuse the exact registered drivers at their own revisions.
+set -euo pipefail
+root="$PWD/benchmarks/competitive"
+work="${RUNNER_TEMP:?}/zonal"
+py="$work/py/bin/python"
+export PYTHON=python3.12 JOBS=3 RUSTUP_TOOLCHAIN=1.98.1 CANDIDATE="${ENGINE_SHA:?}"
+export PROJ_NETWORK=OFF OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 OMP_NUM_THREADS=1
+export PATH="$work/bin:$PATH" MAMBA_ROOT_PREFIX="$work/mamba"
+phase=setup
+trap 'echo "::error title=Locked study::Failure during $phase at public_study.sh line $LINENO"' ERR
+[[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
+test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
+reference=()
+components=(py engine gdal)
+case "${STUDY:?}" in
+    http)
+        components+=(r cogzilla cli r-current)
+        reference=(http)
+        series=(compile http-0 http-tuned-0 http-20 http-tuned-20)
+        ;;
+    formats)
+        components+=(cogzilla planar)
+        reference=(three thirty drive retail visit)
+        series=(repeat-tiles repeat-owned)
+        ;;
+    *) echo "Unexpected study" >&2; exit 2 ;;
+esac
+
+case "$1" in
+    install)
+        python -c 'import os; assert len(os.sched_getaffinity(0)) >= 4'
+        mkdir -p "$work"
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+        curl -fsSL --retry 3 'https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2' -o "$work/mamba.tar.bz2"
+        echo "ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad  $work/mamba.tar.bz2" | sha256sum --check
+        tar -xjf "$work/mamba.tar.bz2" -C "$work" bin/micromamba
+        for component in "${components[@]}"; do
+            phase="install $component"
+            echo "Installing $component"
+            bash "$root/env/install.sh" "$work" "$component"
+        done
+        df -h "$work"
+        ;;
+    inputs)
+        phase="holdout generation"
+        "$py" "$root/prepare.py" --work "$work/frozen"
+        cmp "$root/holdout.json" "$work/frozen/holdout.json"
+        phase="reference answers"
+        "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
+        if [[ $STUDY == formats ]]; then
+            # This input is already owned in repeat-owned. repeat-tiles pays for its own conversion(s).
+            "$py" "$root/retile.py" --work "$work/frozen" --cog "$work/tiles" --output "$work/input-tiles" --cpus 4 --rasters pop.tif
+        fi
+        ;;
+    measure)
+        for tag in "${series[@]}"; do
+            phase="measure $tag"
+            "$py" -B "$root/reproduce.py" "$tag" --work "$work" --sha "$CANDIDATE"
+        done
+        phase="verify records"
+        "$py" -B "$root/public_record.py" "$work" "$PWD/scratch/locked" "${series[@]}"
+        ;;
+    *) exit 2 ;;
+esac

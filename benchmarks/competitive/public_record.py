@@ -1,0 +1,67 @@
+"""Preserve only validated benchmark records from one manually dispatched public VM."""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+
+from action_data import check_public
+from collect import publish
+from evidence import must, read_json
+from reproduce import SERIES, ROOT, check_revision, raw_path
+from run import sha
+
+
+def record(work,out,series):
+    cpu = next(l.split(":",1)[1].strip() for l in Path("/proc/cpuinfo").read_text().splitlines()
+               if l.startswith("model name"))
+    candidate = check_revision(os.environ["ENGINE_SHA"])
+    driver = check_revision(os.environ["GITHUB_SHA"])
+    must(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==driver and
+         (work/"engine.sha").read_text().strip()==candidate,"Wrong revision")
+    meta = dict(cpu_model=cpu,cpu_ids=sorted(os.sched_getaffinity(0)),kernel=platform.release(),
+                python=platform.python_version(),rust=subprocess.check_output(["rustc","-V"],text=True).strip(),
+                candidate=candidate,driver=driver,series=series,study=os.environ["STUDY"],
+                run=int(os.environ["GITHUB_RUN_ID"]),attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                holdout=sha(ROOT/"holdout.json"),registration=sha(ROOT/"registration.json"),
+                programs={s:SERIES[s]["driver"] for s in series},files={},binaries={})
+    for key,path in {"libraster_engine.so":"engine/target/release/libraster_engine.so",
+                     "skarve":"engine/target/release/skarve","gdal":"gdal/bin/gdal",
+                     "geos_grid.so":"geos_grid.so","exactextract":"cpp/build/exactextract",
+                     "r-current/terra/libs/terra.so":"r-current/terra/libs/terra.so"}.items():
+        if (work/path).is_file():
+            meta["binaries"][key]=sha(work/path)
+    must("libraster_engine.so" in meta["binaries"] and "skarve" in meta["binaries"],
+         "Missing engine binaries")
+    for tag in series:
+        for step in SERIES[tag]["steps"]:
+            area,name=raw_path(step,candidate[:7])
+            folder=work/"raw"/name
+            if tag=="confirm" and not folder.exists():
+                continue
+            host=read_json(folder/"host.json")
+            if host.get("commit"):
+                must(host["commit"]==candidate, "Mixed candidate revisions")
+            if host.get("library_sha256"):
+                must(host["library_sha256"]==meta["binaries"]["libraster_engine.so"], "Mixed libraries")
+            digest=publish(folder,out,area)
+            digest.update(host=sha(folder/"host.json"),tag=tag)
+            meta["files"][f"{area}/{name}"]=digest
+            print(name,digest)
+    text=json.dumps(meta,sort_keys=True,indent=2,allow_nan=False)+"\n"
+    check_public(text)
+    (out/"receipt.json").write_text(text)
+    print("::notice title=Verified study::"+meta["study"]+" "+candidate+" "+sha256(text.encode()).hexdigest())
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("work",type=Path)
+    p.add_argument("output",type=Path)
+    p.add_argument("series",nargs="+",choices=list(SERIES))
+    args=p.parse_args()
+    record(args.work,args.output,args.series)

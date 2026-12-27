@@ -11,6 +11,7 @@ on:
           - quick
           - rigorous
           - replicate
+          - study
           - review
           - review-pairs
           - discrete-sql
@@ -32,10 +33,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: bench-sota-${{ github.ref }}${{ (inputs.intensity == 'replicate' || startsWith(inputs.intensity, 'discrete-') || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
+  group: bench-sota-${{ github.ref }}${{ inputs.intensity == 'study' && github.run_id || (inputs.intensity == 'replicate' || startsWith(inputs.intensity, 'discrete-') || startsWith(inputs.intensity, 'review')) && inputs.intensity || '' }}
   cancel-in-progress: true
 
 jobs:
+  locked-study:
+    if: inputs.intensity == 'study' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      ENGINE_SHA: ${{ inputs.engine_sha }}
+      STUDY: ${{ inputs.filter }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Build the selected engine and pinned readers
+        run: bash benchmarks/competitive/public_study.sh install
+      - name: Verify the original inputs and compute independent references
+        run: bash benchmarks/competitive/public_study.sh inputs
+      - name: Run the frozen series and preserve every attempt
+        run: bash benchmarks/competitive/public_study.sh measure
+      - name: Retain the checked trial ledgers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: locked-study
+          path: scratch/locked/
+          if-no-files-found: warn
+          retention-days: 30
+
   discrete-julia:
     if: inputs.intensity == 'discrete-julia' && github.event.repository.private == false
     runs-on: ubuntu-24.04
@@ -323,7 +354,7 @@ jobs:
           retention-days: 30
 
   sota-ubuntu-x64:
-    if: inputs.intensity != 'replicate' && !startsWith(inputs.intensity, 'discrete-') && !startsWith(inputs.intensity, 'review')
+    if: inputs.intensity != 'study' && inputs.intensity != 'replicate' && !startsWith(inputs.intensity, 'discrete-') && !startsWith(inputs.intensity, 'review')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
