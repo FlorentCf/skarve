@@ -134,6 +134,7 @@ The table gives additional components beyond the registered install. Install eac
 | `operators` | `coverage operators` |
 | `planar` | `coverage planar` |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
+| `repeat-tiles`, `repeat-owned` | Same as `sessions`. Run `tiles` first to retain the input for `repeat-owned`. `repeat-tiles` converts the original from scratch inside each applicable session. |
 | `temporal` | Original primary installation. Run last for the same-host repetition. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |
 | `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
 | `sampling` | `cli r-current sampling` |
@@ -185,6 +186,8 @@ done
 ```
 
 Use `evidence.py --help` for separate inputs to the cost model. A measured CPU budget without a matching build gets no same-budget crossover. The two-CPU series reuses a four-CPU index. [study.py](study.py) also joins verified rasterized labels to the center-only comparison and computes total-cost windows from [costs.py](costs.py). Calculations use medians and a strict inequality. Where applicable the export gives both the individual builds and the first actual cumulative crossing in measured round order. Rebuilding the input resets reuse.
+
+For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). [sessions.csv](data/export/sessions.csv) gives every prefix under each fixed setting and two retrospective rival controls. The `best-per-round` column value means the fastest cumulative total from a single external direct setting at that prefix within that round. `best-paid-per-round` also permits external alternatives with their observed preparation charge, excluding the target. No rival can switch readers within the prefix. All the intermediate answers must pass. Failed sessions appear in the configuration and status files and have no eligible curve. Whole-session medians include construction once. Multiplying such a time by another call count would double charge the build.
 
 ## 4. Check the public replications
 

@@ -19,22 +19,37 @@ import sys
 import tempfile
 import time
 
-from agreement import CASES, REG, ROOT
+from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import expected_order, must
-from run import Process, check_case, config, emit, runtime, sha
+from run import Process, check_case, config, emit, runtime, select_cpus, sha, worker_cpus
+from retile import SETTINGS, check_copy
 from worker import counters, kept_open, once, peak_mib, setup
 
 HORIZON = dict(three=64, thirty=18, drive=16, retail=12, visit=75)
 ENGINES = ["skarve", "skarve-skv", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster",
            "gdal-feature-rows", "terrio", "cogzilla", "geos-grid", "prefix-direct", "prefix-map"]
-PREPARED = {"skarve-skv", "prefix-map"}
+TO_COG = ["skarve-cog","exact-feature-cog","exact-raster-cog","gdal-feature-cog","gdal-raster-cog",
+          "terrio-cog","cogzilla-cog"]
+PREPARED = {"skarve-skv", "prefix-map", *TO_COG}
+# Both the prefix and SKV must also be rebuilt when the starting point is a COG.
+FORMAT_HORIZON = dict(three=32, thirty=128, drive=16, retail=12, visit=50)
+DESIGNS = {
+    "sessions": (HORIZON, ENGINES, [1,4]),
+    "repeat-tiles": (FORMAT_HORIZON, [*ENGINES,*TO_COG], [4]),
+    "repeat-owned": (FORMAT_HORIZON, ENGINES, [4]),
+}
+POP = "pop.tif"
+COG_SHA = "508eb8ceb253a387622a5f1197aa00b2466ad15fb474b515dd5e9c98519842d1"
 SCRIPTS = ("sessions.py", "run.py", "worker.py", "agreement.py", "access.py", "evidence.py",
-           "sparse_trials.py", "boundary_sum.py", "rectangles.py", "planar.py", "geos_grid.cpp")
+           "sparse_trials.py", "boundary_sum.py", "rectangles.py", "planar.py", "geos_grid.cpp","retile.py")
 
 
-def build(src, dst):
+def build(src, dst, cpus):
     """Match the normal index builders up to close. No post-write verification yet."""
-    if dst.suffix == ".skv":
+    if dst.suffix == ".tif":
+        import rasterio.shutil
+        rasterio.shutil.copy(src,dst,num_threads=cpus,**SETTINGS)
+    elif dst.suffix == ".skv":
         import skarve
         with skarve.Skarve() as engine, engine.infuse(src) as layer:
             layer.compile(str(dst), chunk_edge=256, summaries=True)
@@ -50,7 +65,9 @@ def build(src, dst):
 
 
 def verify(src, dst):
-    if dst.suffix == ".skv":
+    if dst.suffix == ".tif":
+        check_copy(src,dst)
+    elif dst.suffix == ".skv":
         import skarve
         with skarve.Skarve() as engine:
             engine.verify_skv(dst)
@@ -88,12 +105,12 @@ def session(cfg):
     with tempfile.TemporaryDirectory() as work:
         index = engine in PREPARED
         if index:
-            suffix = ".skv" if engine == "skarve-skv" else ".npy"
+            suffix = ".tif" if engine in TO_COG else ".skv" if engine == "skarve-skv" else ".npy"
             dst = Path(work)/("grid"+suffix)
-            cfg = dict(cfg, raster=str(dst))
+            cfg = dict(cfg, raster=str(dst),engine=engine.removesuffix("-cog"))
         plans = [dict(cfg, zones=z) for z in cfg["files"]]
         functions = [setup(p) for p in plans]  # No input handles in the file-to-table adapters.
-        init = timed(build, source, dst) if index else None
+        init = timed(build, source, dst, cfg["cpus"]) if index else None
         if init:
             init["bytes"] = sum(f.stat().st_size for f in Path(work).iterdir())
             must(kept_open(cfg) == kept_open(dict(cfg, raster=str(source))) == 0, "Build leaked a handle")
@@ -108,6 +125,8 @@ def session(cfg):
         if init:
             init["verification_ms"] = timed(verify, source, dst)["ms"]
             init["sha256"] = sha(dst)
+            if engine in TO_COG:
+                must(init["sha256"]==COG_SHA,"Unexpected converted COG bytes")
             if engine == "prefix-map":
                 init["metadata_sha256"] = sha(dst.with_suffix(".json"))
 
@@ -197,6 +216,8 @@ def trials(args, meta, name, cpu, stream):
     gate = check_case(args, name)
     with tempfile.TemporaryDirectory() as work:
         source = config(args, "skarve", name, cpu, "warm-files")
+        if args.design=="repeat-owned":
+            source["raster"]=str(args.cog)
         files = split_visits(args, Path(work)) if name == "visit" else [source["zones"]]
         length = meta["horizon"][name]
         workers = {}
@@ -211,6 +232,11 @@ def trials(args, meta, name, cpu, stream):
                 for pos, engine in enumerate(expected_order(meta, name, cpu, i)):
                     worker = workers[engine]
                     reply = assess(worker.call(), name, length, gate)
+                    if reply.get("ok"):
+                        assigned = meta["cpu_ids"][:cpu]
+                        observed = worker_cpus(worker.child.pid)
+                        must(observed and set(observed)<=set(assigned),"Worker exceeded CPU allocation")
+                        reply.update(assigned_cpus=assigned, observed_cpus=observed)
                     emit(stream, dict(workload=name, cpus=cpu, boundary=meta["boundary"], engine=engine,
                                       stage=meta["stage"], planned=meta["pairs"], rep=i, order=pos, **reply))
                     if i == 0 or reply["status"] != "ok":
@@ -227,6 +253,8 @@ def main():
     for key in ("work","reference","bench","library","bindings","geos-grid","output","logs"):
         parser.add_argument("--"+key, type=Path, required=True)
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--design", choices=DESIGNS, default="sessions")
+    parser.add_argument("--cog", type=lambda p:Path(p).resolve(), help="Existing COG for repeat-owned only")
     parser.add_argument("--diagnostic", action="store_true", help="Shortened unmeasured adapter check on one CPU")
     parser.add_argument("--cases", choices=list(HORIZON), nargs="+", default=list(HORIZON))
     args = parser.parse_args()
@@ -234,8 +262,17 @@ def main():
     args.skv = args.r = args.output
     if not re.fullmatch("[a-f0-9]{40}", args.sha):
         parser.error("Supply full engine commit")
-    if not args.diagnostic and args.cases != list(HORIZON):
+    horizon,engines,cpus=DESIGNS[args.design]
+    if not args.diagnostic and args.cases != list(horizon):
         parser.error("The full session design is required")
+    if bool(args.cog)!=(args.design=="repeat-owned"):
+        parser.error("Supply --cog only when starting with an existing COG")
+    original=args.work/MANIFEST["rasters"][POP]["path"]
+    must(sha(original)==MANIFEST["rasters"][POP]["sha256"]
+         and all(CASES[k]["raster"]==POP for k in args.cases),"Unexpected raster")
+    if args.cog:
+        must(sha(args.cog)==COG_SHA,"Wrong source COG")
+        check_copy(original,args.cog)
     cpu_ids = sorted(os.sched_getaffinity(0))
     limits = Path("/sys/fs/cgroup")
     meta = dict(commit=args.sha, holdout=sha(ROOT/"holdout.json"), registration=sha(ROOT/"registration.json"),
@@ -246,8 +283,9 @@ def main():
                 started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 limits={p:(limits/p).read_text().strip() for p in ("cpu.max","memory.max") if (limits/p).exists()},
                 platform=platform.platform(), python=platform.python_version(), category="sessions",
-                stage="secondary", pairs=REG["secondary"]["repetitions"], boundary="reuse", engines=ENGINES,
-                cases=args.cases, horizon=HORIZON, cpus=[1,4], cache_mib=args.cache_mib)
+                stage="secondary", pairs=REG["secondary"]["repetitions"], boundary="reuse", engines=engines,
+                design=args.design, source=sha(args.cog or original), conversion=SETTINGS if args.design=="repeat-tiles" else None,
+                cases=args.cases, horizon=horizon, cpus=cpus, cache_mib=args.cache_mib)
     if args.diagnostic:
         meta.update(stage="diagnostic", pairs=0, cpus=[1],
                     horizon={name:25 if name == "visit" else 2 for name in args.cases})
@@ -258,8 +296,7 @@ def main():
     with (args.output/"trials.jsonl").open("x") as f:
         for name in meta["cases"]:
             for cpu in meta["cpus"]:
-                must(cpu <= len(cpu_ids), "Insufficient CPUs")
-                os.sched_setaffinity(0, cpu_ids[:cpu])
+                select_cpus(cpu_ids, cpu)
                 trials(args, meta, name, cpu, f)
 
 

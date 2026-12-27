@@ -170,11 +170,10 @@ def write_exports(data,out):
     if any(s.get("study")=="arrivals" for s in data["series"]):
         from changing import prefix_results
         (out/"arrivals.csv").write_bytes(csv_bytes(pack(list(prefix_results(ROOT/"data/measured/arrivals")))))
-    if any(s.get("study") == "sessions" for s in data["series"]):
-        from session_review import curves
-        folder = ROOT/"data/measured/sessions"
-        meta = json.loads((folder/"host.json").read_bytes())
-        (out/"sessions.csv").write_bytes(csv_bytes(pack(list(curves(folder, meta)))))
+    from session_review import recorded_prefixes
+    prefixes=list(recorded_prefixes(data))
+    if prefixes:
+        (out/"sessions.csv").write_bytes(csv_bytes(pack(prefixes)))
     if data["decisions"]:
         checks=diagnostics(data)
         (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))

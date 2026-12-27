@@ -96,7 +96,7 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
-    if meta.get("category") in ("higher", "grid", "percentiles", "decoded"):
+    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected

@@ -6,17 +6,17 @@ import math
 import re
 from statistics import median
 
-from agreement import CASES, finite_number
-from evidence import contrast, must, rows, summarize, validate
+from agreement import CASES, MANIFEST, ROOT, finite_number
+from evidence import contrast, must, read_json, rows, summarize, validate
 from inference import bounds
-from sessions import ENGINES, HORIZON, PREPARED
+from sessions import COG_SHA, DESIGNS, HORIZON, POP, PREPARED, SETTINGS, TO_COG
 
 
-def check_cost(r):
+def check_cost(r,horizon=HORIZON):
     if r.get("status") != "ok":
         return
     name = r["workload"]
-    n = HORIZON[name]
+    n = horizon[name]
     seq = r["query_ms"]
     must(len(seq) == n and all(finite_number(value) and value > 0 for value in seq), "Invalid call clock")
     must(r["open_inputs_after"] == 0, "Session retained a file")
@@ -30,6 +30,8 @@ def check_cost(r):
              and re.fullmatch("[0-9a-f]{64}", prep["sha256"]), "Missing build receipt")
         if r["engine"] == "prefix-map":
             must(re.fullmatch("[0-9a-f]{64}", prep["metadata_sha256"]), "Missing metadata digest")
+        if r["engine"] in TO_COG:
+            must(prep["sha256"]==COG_SHA,"Different COG contents")
     else:
         must(prep is None, "Unexpected build cost on direct query")
     total = math.fsum([prep["ms"] if prep else 0, *seq])
@@ -42,25 +44,38 @@ def trajectory(record):
     return [math.fsum([b["ms"] if b else 0, *queries[:i+1]]) for i in range(len(queries))]
 
 
+def design(meta):
+    tag=meta["design"]
+    must(tag in DESIGNS,"Unknown session design")
+    horizon,engines,cpus=DESIGNS[tag]
+    source=COG_SHA if tag=="repeat-owned" else MANIFEST["rasters"][POP]["sha256"]
+    must(meta["category"] == "sessions" and meta["boundary"] == "reuse" and meta["stage"] == "secondary"
+         and meta["engines"] == engines and meta["horizon"] == horizon and meta["cases"] == list(horizon)
+         and meta["cpus"] == cpus and meta["cache_mib"] == 128 and meta["source"]==source
+         and meta["conversion"]==(SETTINGS if tag=="repeat-tiles" else None),"Unexpected session protocol")
+    return horizon,engines
+
+
 def eligible_sessions(folder, meta):
     validate(meta)
-    must(meta["category"] == "sessions" and meta["boundary"] == "reuse" and meta["stage"] == "secondary"
-         and meta["engines"] == ENGINES and meta["horizon"] == HORIZON and meta["cases"] == list(HORIZON)
-         and meta["cpus"] == [1,4] and meta["cache_mib"] == 128, "Unexpected session protocol")
+    horizon,engines=design(meta)
     batches = defaultdict(list)
     for r in rows(folder/"trials.jsonl"):
         key = r["workload"],r["cpus"],r["engine"]
-        must(key[0] in HORIZON and key[1] in meta["cpus"] and key[2] in ENGINES, "Unexpected session")
-        check_cost(r)
+        must(key[0] in horizon and key[1] in meta["cpus"] and key[2] in engines, "Unexpected session")
+        check_cost(r,horizon)
         batches[key].append(r)
 
-    for name, length in HORIZON.items():
+    for name, length in horizon.items():
         for cpu in meta["cpus"]:
             results, ledger = {}, {}
-            for engine in ENGINES:
+            for engine in engines:
                 data = batches[name,cpu,engine]
                 cell, ts = summarize(folder.name, meta, name, cpu, engine, data)
                 cell["calls"] = length
+                if meta["design"]=="repeat-owned":
+                    cell["raster"]="pop-cog.tif"
+                must(cell["index"]==(engine in PREPARED),"Incorrect session preparation label")
                 cell["zones"] = length if name == "visit" else length*CASES[name]["count"]
                 if cell.get("ms"):
                     cell.update(throughput=cell["zones"]*1000/cell["ms"], slots=cell["zones"])
@@ -81,8 +96,9 @@ def analyze_sessions(folder, meta):
     cells, pairs = [], []
     for _, _, group, _ in eligible_sessions(folder, meta):
         cells.extend(c for c, _ in group.values())
-        for target in ENGINES[:2]:
-            alternatives = ENGINES[2:] + (["skarve"] if target != "skarve" else [])
+        targets = [name for name in group if name.startswith("skarve")]
+        for i,target in enumerate(targets):
+            alternatives = [name for name in group if name not in targets]+targets[:i]
             for rival in alternatives:
                 pairs.append(contrast(group[target], group[rival], meta["stage"]))
     return dict(name=folder.name, commit=meta["commit"], cells=cells, pairs=pairs, costs=[], confirmation=[])
@@ -114,7 +130,7 @@ def curves(folder, meta):
     for name, cpu, _, ledger in eligible_sessions(folder, meta):
         direct = {e:v for e,v in ledger.items() if e != "skarve" and e not in PREPARED}
         best = min(direct, key=lambda e:median(a[-1] for a in direct[e]), default=None)
-        for target in ("skarve-skv","prefix-map"):
+        for target in ("skarve-skv","prefix-map",*TO_COG):
             if target not in ledger:
                 continue
             choices = {k:v for k,v in ledger.items() if k != target}
@@ -122,7 +138,21 @@ def curves(folder, meta):
                 # Best single rival over the full prefix, with retrospective
                 # selection in each round. No switching within the prefix.
                 choices["best-per-round"] = [[min(vals) for vals in zip(*seq)] for seq in zip(*direct.values())]
+            external={k:v for k,v in ledger.items() if not k.startswith("skarve") and k!=target}
+            if external:
+                # Include alternatives with their actual conversion or build.
+                choices["best-paid-per-round"] = [[min(vals) for vals in zip(*seq)] for seq in zip(*external.values())]
             for rival, other in choices.items():
                 for rec in compare(ledger[target], other):
                     yield dict(series=folder.name, case=name, cpus=cpu, target=target, rival=rival,
-                               horizon=HORIZON[name], best_direct=best, **rec)
+                               horizon=meta["horizon"][name], best_direct=best, **rec)
+
+
+def recorded_prefixes(data):
+    for report in data["series"]:
+        tag=report["study"]
+        if tag in DESIGNS:
+            folder=ROOT/"data/measured"/tag
+            meta=read_json(folder/"host.json")
+            must(report["name"]==meta["design"]==tag,"Mismatched session records")
+            yield from curves(folder,meta)

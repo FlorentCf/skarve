@@ -318,7 +318,7 @@ SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service","sessions",
-               "decoded","decoded-five","decoded-r")),
+               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
@@ -411,10 +411,13 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
-    if s["study"]=="sessions":
+    if s["study"] in ("sessions","repeat-owned","repeat-tiles"):
+        start = "existing COG" if s["study"]=="repeat-owned" else "original TIFF"
+        loops = "three" if s["study"]=="sessions" else "two"
         yield ("**Whole-session clock.** The median includes a new build on each prepared path. "
                "The verification column is a separate measurement after the last call. "
-               "Through 1st includes construction when applicable. Visit cycles the same 25 stores three "
+               f"All readers start with the {start}. Through 1st includes construction when applicable. "
+               f"Visit cycles the same 25 stores {loops} "
                "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
     if s["study"] in ("cog","tiles","retiled"):
         yield ("The original TIFF is the common starting file. The -cog suffix denotes the costed "
@@ -452,7 +455,7 @@ def report_rows(s):
             notes.append(f"{example['rtt_ms']:g} ms delay")
         yield " · ".join(map(word,notes))
         targets = [k for k in (DIRECT,"skarve-native","skarve-native-mt",INDEX,"skarve-skv-mt",
-                               "skarve-array","skarve-https-default","skarve-https-tuned") if k in cells]
+                               "skarve-array","skarve-https-default","skarve-https-tuned","skarve-cog") if k in cells]
         if not targets and "rasterio" in cells:
             targets.append("rasterio")
         headers = ["Setting","ms",*("vs "+target_name(t) for t in targets),"CPU ms","Peak MiB",
@@ -632,10 +635,49 @@ def methods(data):
                  for code,group in sorted(by_id.items(),key=lambda x:(x[1][0]["project"].casefold(),x[0]))))
 
 
+def session_table(outcomes):
+    yield "# When did the build pay for itself?"
+    yield ("[Session totals](ACCESS.md) · [Every call count and comparison](../data/export/sessions.csv) · "
+           "[Design](../DECISIONS.md)")
+    yield ("Each session starts with the original TIFF, except repeat-owned which starts with an existing "
+           "COG. For each prepared option the clock includes creating a fresh file before the first call. "
+           "Each query includes opening the files, computing coverage, producing a table and closing inputs. "
+           "Visits cycle through 25 locations. Each of the other cases repeats the whole named request.")
+    yield ("First is the first call count with median paired cumulative rival time / target time above one. "
+           "Sustained is the earliest such count without a later reversal through the observed horizon. "
+           "A dash indicates no observed crossing of that kind. A later unobserved reversal is possible. "
+           "Last gives the final paired ratio, pointwise 95% interval and number of cheaper target "
+           "sessions among 13. A crossing alone does not establish a statistically supported win.")
+    yield ("Each fixed direct rival is the eligible external setting with the lowest median full-session "
+           "time among plans requiring no build. The two per-round controls take the lowest cumulative "
+           "external time at each prefix within the round, without switching plans inside that prefix. "
+           "The second permits priced preparation, excluding the target. These are optimistic retrospective "
+           "comparisons. The CSV also gives each fixed alternative, including other prepared plans.")
+    for tag in dict.fromkeys(r["series"] for r in outcomes):
+        yield "## "+tag
+        rows=[]
+        for r in outcomes:
+            if r["series"]!=tag:
+                continue
+            rival=r["rival"]
+            if rival not in ("skarve",r["best_direct"],"best-per-round","best-paid-per-round",
+                             "skarve-cog","skarve-skv"):
+                continue
+            rows.append([r["case"],r["cpus"],r["target"],rival,r["horizon"],r["first"] or DASH,
+                         r["sustained"] or DASH,number(r["ratio"],3),interval(r["pointwise"]),
+                         f"{r['cheaper']}/{r['n']}"])
+        yield table(["Case","CPUs","Target","Rival","Calls","First","Sustained","Last","Interval",
+                     "Cheaper at end"],rows)
+
+
 def render(data):
     result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
     result["METHODS.md"] = page(methods(data))
     result["tables/FORMATS.md"] = page(formats(data))
+    from session_review import recorded_prefixes
+    outcomes=[r for r in recorded_prefixes(data) if r["calls"]==r["horizon"]]
+    if outcomes:
+        result["tables/SESSIONS.md"] = page(session_table(outcomes))
     studies = {s["study"] for s in data["series"]}-{"primary","confirm"}
     assigned = [k for _,tags in SECTIONS.values() for k in tags]
     must(len(set(assigned))==len(assigned) and studies<=set(assigned),

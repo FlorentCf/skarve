@@ -1,0 +1,83 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "sessions.py": "d26c47c2858d80883ec226e67323aa4e16eac6ef44a474791cd50ccdcb873972",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "evidence.py": "ff3733504e4e8c3df0560b2d03199bdb6b21f2175faa6df583a77593a4321b18",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "boundary_sum.py": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a",
+    "rectangles.py": "69a71edebaf12b42679ff210bfe5ce7e45fa792bef9cecf0421ce06d270a7b62",
+    "planar.py": "a74bffd7dd33e83129fe1999057a862ecc5fd918c71806c0c01dd54dcf5d12da",
+    "geos_grid.cpp": "26eb08b0be2a69976e89cd0b9ddde5bfe58a3ca67446f1d7911369ef13086484",
+    "retile.py": "8ce8ad13b8a509e641fa3e18e6c51417383c5253a02224a086ce8d596201c35b"
+  },
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "grid_sha256": "32aa313a6ceb001a6fff369186cd4ba06ad8b9ef31bac23a1872624678702059",
+  "reference": {
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "visit": "2e2f1d909688d082c03b8649f08eb8cbae67da03de812e6e626fe28f21a08db2"
+  },
+  "cpu_ids": [
+    4
+  ],
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "started": "2026-12-27T02:35:10.186633+00:00",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "category": "sessions",
+  "stage": "diagnostic",
+  "pairs": 0,
+  "boundary": "reuse",
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "gdal-feature-rows",
+    "terrio",
+    "cogzilla",
+    "geos-grid",
+    "prefix-direct",
+    "prefix-map",
+    "skarve-cog",
+    "exact-feature-cog",
+    "exact-raster-cog",
+    "gdal-feature-cog",
+    "gdal-raster-cog",
+    "terrio-cog",
+    "cogzilla-cog"
+  ],
+  "design": "repeat-tiles",
+  "source": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff",
+  "conversion": {
+    "driver": "COG",
+    "blocksize": 256,
+    "overviews": "NONE",
+    "compress": "DEFLATE",
+    "predictor": "NO",
+    "bigtiff": "NO"
+  },
+  "cases": [
+    "thirty",
+    "visit"
+  ],
+  "horizon": {
+    "thirty": 2,
+    "visit": 25
+  },
+  "cpus": [
+    1
+  ],
+  "cache_mib": 128
+}

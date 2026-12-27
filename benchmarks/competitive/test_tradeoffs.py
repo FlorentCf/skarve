@@ -16,6 +16,17 @@ class Tradeoffs(unittest.TestCase):
     def row(self):
         return inspect_pair(self.pair,self.a,self.b,self.prices,set())
 
+    def test_session_totals_never_multiply_an_included_build(self):
+        self.pair.update(boundary="reuse")
+        self.a.update(boundary="reuse",build_ms=6,built_bytes=18)
+        self.b.update(boundary="reuse")
+        r=self.row()
+        self.assertEqual(r["target_build_ms"],6)
+        self.assertEqual(r["target_extra_bytes"],18)
+        self.assertFalse(r["priced"])
+        self.assertIsNone(r["rival_cheaper_at_one"])
+        self.assertIsNone(r["rival_cheaper_from"])
+
     def test_strict_window_and_exact_equality(self):
         r = self.row()
         self.assertFalse(faster(r))

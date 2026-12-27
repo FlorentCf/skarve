@@ -31,6 +31,11 @@ def ledger(report):
 
 
 def measured_cost(cell, prices):
+    if cell.get("boundary")=="reuse":
+        # A session already includes one build and many queries. Repeating
+        # that total cannot recover the price of an individual future call.
+        return (cell.get("build_ms",0 if not cell["index"] else None),cell.get("built_bytes"),
+                "included in session")
     if not cell["index"]:
         return (0,0,"direct")
     return prices.get((cell["case"],cell["cpus"],cell["engine"]),(None,None,None))
@@ -63,7 +68,7 @@ def inspect_pair(pair, a, b, prices, resolved):
         build, size, scope = measured_cost(c,prices)
         out.update({f"{tag}_{k}":c.get(k) for k in ("ms","index","status","reason",*RESOURCES)})
         out.update({tag+"_build_ms":build,tag+"_extra_bytes":size,tag+"_cost_scope":scope})
-        if paired and build is not None:
+        if paired and build is not None and c["boundary"]!="reuse":
             lines.append((build,c["ms"]))
     window = strict_window(lines[1],[lines[0]]) if len(lines)==2 else None
     out.update(priced=len(lines)==2,

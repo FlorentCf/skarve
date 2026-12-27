@@ -130,6 +130,8 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(meta[field]==value,f"Recorded {field} do not match {tag} command")
     if meta.get("category")=="many-zones":
         return
+    if meta.get("category")=="sessions":
+        must(meta["design"]==tag and "grid_sha256" in meta,"Mismatched session study")
     if tag in ("decoded","decoded-r","decoded-five"):
         from decoded import verify as verify_arrays
         verify_arrays(meta)
