@@ -185,6 +185,12 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
     --bindings "$work/engine/bindings/python" --output "$work/edge_sweep.json"
 LD_LIBRARY_PATH="$work/gdal/lib" PROJ_DATA="$work/gdal/share/proj" GDAL_DATA="$work/gdal/share/gdal" \
     "$work/gdal/bin/python" envelope_probe.py --output "$work/envelope.json"
+"$py" slivers.py --work "$work/frozen" --reference "$work/ref" --output "$work/slivers.json"
+cmp data/definitions/slivers.json "$work/slivers.json"
+"$py" extrema_probe.py --work "$work/frozen" --reference "$work/ref" --skv "$work/skv-63efb72" \
+    --bench "$work/gdal" --r "$work/r" --r-extra "$work/r-current" --tbb "$work/cpp/tbb" \
+    --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
+    --output "$work/extrema.json"
 "$py" grid_reference.py --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
 cmp data/definitions/grid.json "$work/changing/grid.json"
 "$py" verify_inputs.py --work "$work" --grid

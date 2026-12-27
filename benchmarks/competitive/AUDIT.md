@@ -131,3 +131,28 @@ An adapter detail matters. Both GDAL traversals, both exactextract Python traver
 The [direct API test](envelope_probe.py) uses a one-row Int16 grid containing 7, 8,192 and two NoData cells. Start with the first pixel and extend by d into the second. At d = 2⁻¹⁶ both traversals include the neighbor. At d = 2⁻¹⁷, both return a sum and maximum of 7. Adding a disconnected piece **entirely over NoData** expands the read window and restores the correct sum of 7.0625 and maximum of 8,192. This intervention leaves all valid sample intersections unchanged. All 11 expanded-envelope cases through d = 2⁻³⁰, including exact contact at zero, have the [expected answer](data/definitions/envelope.json).
 
 GDAL 3.13.4 applies an [inward tolerance of 10⁻⁵ pixels](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/gcore/gdal_misc.cpp#L5913-L5948) before rounding the input envelope out to whole cells. Both [feature](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/alg/zonal.cpp#L1707-L1719) and [raster](https://github.com/OSGeo/gdal/blob/8dc7720ed59676579af5726ebf2be28a2626c2ea/alg/zonal.cpp#L1540-L1565) paths use this conversion. Geometry clipping cannot recover cells outside the provided window. This is separate from the mixed NaN and sentinel policy.
+
+## Could small contacts have changed the holdout verdict?
+
+This follow-up was designed after the controlled stress tests and is outside the timing experiment. It consists of a counterfactual and a measurement.
+
+1. [Recreate every reference polygon](slivers.py) in the nine primary workloads and the other four holdout workloads that request extrema. First require the full per-band summaries to reproduce the frozen oracle exactly. Then remove all valid overlaps at or below a fixed area cutoff. Score both the extrema and the fields actually requested in each experiment. This is a sensitivity test. A library may round coordinates, apply a different threshold to each statistic or recover some small cells.
+2. [Ask ten configurations](extrema_probe.py) for all five fields on the seven primary sum-only cases. These use the actual API adapters, original rasters and verified SKVs. Use the current co-registered planar build of terra. Record NaNs separately and apply the missing-value rule above. Keep this expanded request outside the original performance comparisons.
+
+Across the nine primary workloads there were 5,914,161 valid band-cell contributions, counting overlap between zones. The following [counterfactuals](data/definitions/slivers.json) include 6,840 zone-band rows. A change to a field not requested in a timing trial cannot invalidate that trial.
+
+| Remove positive weights ≤ | Contributions removed | Rows affected | Changed minima | Changed maxima | Rows failing on requested fields |
+|---:|---:|---:|---:|---:|---:|
+| 10⁻¹² | 1 | 1 | 0 | 0 | 0 |
+| 10⁻¹⁰ | 3 | 3 | 0 | 0 | 0 |
+| 10⁻⁸ | 17 | 17 | 0 | 0 | 0 |
+| 10⁻⁶ | 208 | 190 | 2 | 6 | 0 |
+| 10⁻⁵ | 696 | 547 | 6 | 11 | 0 |
+
+No row lost all support. At the largest cutoff the maximum scaled sum change was 9.54 × 10⁻⁸. None of the four additional requests for extrema changed a minimum or maximum under these cutoffs. GEOS overlap weights are floating-point estimates. The smallest ones in particular can include intersection roundoff.
+
+The [actual extended requests](data/definitions/extrema.json) covered 6,830 zones per setting. **Direct Skarve and SKV passed all five fields on all seven cases.** So did Terrio, exactextractr, both GDAL and both exactextract Python traversals, and planar terra 1.9-67. The recovery path handled 1,666 undefined means per GDAL or exactextract setting on the empty night-light zones. Every requested sum passed.
+
+Cogzilla's converted table differed in eight extrema. One store and one H3 cell had a different minimum, and six H3 cells had a different maximum. The IDs and replacement values exactly match the 10⁻⁶ cutoff model. For example, the minimum for store `z000244` moved from 2.7028923 to 2.7196712. These are differences on real cells. They leave the registered sum comparisons intact.
+
+The release-candidate reversal above therefore warrants a regression case and narrower numerical wording. There is no evidence here of a timing verdict changing because of that specific failure. This check covers the selected geometries and masks. It does not bound worst-case errors on other inputs.

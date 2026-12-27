@@ -1,0 +1,1297 @@
+{
+  "three": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 1,
+    "empty": 0,
+    "assignments": 1975,
+    "least_coverage": 1.1439153896306897e-05,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "thirty": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 1,
+    "empty": 0,
+    "assignments": 113841,
+    "least_coverage": 6.713664819886126e-06,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 2,
+        "rows": 1,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 1.2429780326783657e-05,
+        "max_scaled_sum": 2.2146645222130676e-11,
+        "max_scaled_count": 1.2332833750509447e-10,
+        "max_scaled_mean": 1.0118161641533384e-10,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "retail": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 256,
+    "empty": 0,
+    "assignments": 792465,
+    "least_coverage": 3.509617296855387e-10,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 3,
+        "rows": 3,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 8.610368240624666e-08,
+        "max_scaled_sum": 9.807964772250135e-13,
+        "max_scaled_count": 7.571565942053419e-13,
+        "max_scaled_mean": 6.197866187390304e-13,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 49,
+        "rows": 36,
+        "emptied": 0,
+        "changed_min": 1,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 6.218407361302525e-05,
+        "max_scaled_sum": 4.813502034246302e-10,
+        "max_scaled_count": 3.463727868653581e-10,
+        "max_scaled_mean": 2.9290219266347073e-10,
+        "largest_extremum_change": {
+          "zone": "z000244",
+          "band": 1,
+          "field": "min",
+          "absolute": 0.016778945922851562,
+          "before": 2.702892303466797,
+          "after": 2.7196712493896484
+        },
+        "changes": [
+          [
+            "z000244",
+            1,
+            "min",
+            2.702892303466797,
+            2.7196712493896484
+          ]
+        ]
+      },
+      "1e-05": {
+        "observations": 181,
+        "rows": 109,
+        "emptied": 0,
+        "changed_min": 3,
+        "changed_max": 2,
+        "incompatible": 0,
+        "max_abs_sum": 0.0010603218688629568,
+        "max_scaled_sum": 2.1934812593772108e-08,
+        "max_scaled_count": 1.3306934126224868e-08,
+        "max_scaled_mean": 1.68444810066292e-08,
+        "largest_extremum_change": {
+          "zone": "z000157",
+          "band": 1,
+          "field": "min",
+          "absolute": 0.050878167152404785,
+          "before": 1.3919326066970825,
+          "after": 1.4428107738494873
+        },
+        "changes": [
+          [
+            "z000084",
+            1,
+            "max",
+            3.281273603439331,
+            3.279204845428467
+          ],
+          [
+            "z000085",
+            1,
+            "min",
+            1.0504707098007202,
+            1.0925918817520142
+          ],
+          [
+            "z000157",
+            1,
+            "min",
+            1.3919326066970825,
+            1.4428107738494873
+          ],
+          [
+            "z000206",
+            1,
+            "max",
+            0.13695289194583893,
+            0.13603518903255463
+          ],
+          [
+            "z000244",
+            1,
+            "min",
+            2.702892303466797,
+            2.7196712493896484
+          ]
+        ]
+      }
+    }
+  },
+  "hex": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 2048,
+    "empty": 0,
+    "assignments": 1207376,
+    "least_coverage": 5.051385289779608e-13,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 1,
+        "rows": 1,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 1.4210854715202004e-14,
+        "max_scaled_sum": 9.999768669481004e-16,
+        "max_scaled_count": 8.23320618978056e-16,
+        "max_scaled_mean": 6.938893903907228e-18,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 3,
+        "rows": 3,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 2.7782220968219917e-12,
+        "max_scaled_sum": 1.2011045085737686e-13,
+        "max_scaled_count": 1.3205946829770236e-13,
+        "max_scaled_mean": 4.926614671774132e-16,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 14,
+        "rows": 14,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 1.8256116618431406e-09,
+        "max_scaled_sum": 1.6640346715031513e-11,
+        "max_scaled_count": 1.4355431956444694e-11,
+        "max_scaled_mean": 1.91402449445377e-12,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 154,
+        "rows": 149,
+        "emptied": 0,
+        "changed_min": 1,
+        "changed_max": 6,
+        "incompatible": 0,
+        "max_abs_sum": 1.7555005342728691e-06,
+        "max_scaled_sum": 9.142764787245458e-09,
+        "max_scaled_count": 1.0238233689735156e-08,
+        "max_scaled_mean": 2.1497137707486564e-09,
+        "largest_extremum_change": {
+          "zone": "8752d4c1cffffff",
+          "band": 1,
+          "field": "max",
+          "absolute": 0.22575688362121582,
+          "before": 3.351024866104126,
+          "after": 3.12526798248291
+        },
+        "changes": [
+          [
+            "87528921dffffff",
+            1,
+            "max",
+            0.2214982509613037,
+            0.22095388174057007
+          ],
+          [
+            "875289a30ffffff",
+            1,
+            "max",
+            0.10904163122177124,
+            0.10893906652927399
+          ],
+          [
+            "8752d4776ffffff",
+            1,
+            "max",
+            0.10723312199115753,
+            0.1060529574751854
+          ],
+          [
+            "8752d4c1cffffff",
+            1,
+            "max",
+            3.351024866104126,
+            3.12526798248291
+          ],
+          [
+            "8752d6c4effffff",
+            1,
+            "min",
+            0.07665377110242844,
+            0.07711756974458694
+          ],
+          [
+            "8752d6d58ffffff",
+            1,
+            "max",
+            0.12905703485012054,
+            0.12860551476478577
+          ],
+          [
+            "8752d6d60ffffff",
+            1,
+            "max",
+            0.06471822410821915,
+            0.06441166996955872
+          ]
+        ]
+      },
+      "1e-05": {
+        "observations": 469,
+        "rows": 422,
+        "emptied": 0,
+        "changed_min": 3,
+        "changed_max": 9,
+        "incompatible": 0,
+        "max_abs_sum": 7.537099099863553e-05,
+        "max_scaled_sum": 9.536580565677829e-08,
+        "max_scaled_count": 8.039678516936722e-08,
+        "max_scaled_mean": 1.474208780136029e-08,
+        "largest_extremum_change": {
+          "zone": "8752d4c1cffffff",
+          "band": 1,
+          "field": "max",
+          "absolute": 0.22575688362121582,
+          "before": 3.351024866104126,
+          "after": 3.12526798248291
+        },
+        "changes": [
+          [
+            "87528921dffffff",
+            1,
+            "max",
+            0.2214982509613037,
+            0.22095388174057007
+          ],
+          [
+            "875289a30ffffff",
+            1,
+            "max",
+            0.10904163122177124,
+            0.10893906652927399
+          ],
+          [
+            "8752d454dffffff",
+            1,
+            "max",
+            0.5708124041557312,
+            0.5680246353149414
+          ],
+          [
+            "8752d4615ffffff",
+            1,
+            "min",
+            0.13752390444278717,
+            0.13772334158420563
+          ],
+          [
+            "8752d4776ffffff",
+            1,
+            "max",
+            0.10723312199115753,
+            0.1060529574751854
+          ],
+          [
+            "8752d4c1cffffff",
+            1,
+            "max",
+            3.351024866104126,
+            3.12526798248291
+          ],
+          [
+            "8752d6861ffffff",
+            1,
+            "min",
+            0.035944659262895584,
+            0.03657592460513115
+          ],
+          [
+            "8752d6876ffffff",
+            1,
+            "max",
+            0.06893712282180786,
+            0.06877241283655167
+          ],
+          [
+            "8752d6c4effffff",
+            1,
+            "min",
+            0.07665377110242844,
+            0.07711756974458694
+          ],
+          [
+            "8752d6d58ffffff",
+            1,
+            "max",
+            0.12905703485012054,
+            0.12860551476478577
+          ],
+          [
+            "8752d6d60ffffff",
+            1,
+            "max",
+            0.06471822410821915,
+            0.06441166996955872
+          ],
+          [
+            "8752f232cffffff",
+            1,
+            "max",
+            0.12743180990219116,
+            0.12699544429779053
+          ]
+        ]
+      }
+    }
+  },
+  "drive": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 12,
+    "empty": 0,
+    "assignments": 48108,
+    "least_coverage": 9.9925588406462e-08,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 5,
+        "rows": 5,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 5.362887168303132e-05,
+        "max_scaled_sum": 1.3943856795283244e-10,
+        "max_scaled_count": 3.7248848526517683e-10,
+        "max_scaled_mean": 2.586832890472067e-10,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 24,
+        "rows": 11,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0.0004493116866797209,
+        "max_scaled_sum": 1.0042910494656945e-08,
+        "max_scaled_count": 1.670916151250455e-08,
+        "max_scaled_mean": 6.666251057031192e-09,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "admin": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 416,
+    "empty": 0,
+    "assignments": 38475,
+    "least_coverage": 0.0024949108923012645,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "coast": {
+    "primary": true,
+    "fields": [
+      "sum",
+      "count",
+      "mean",
+      "min",
+      "max"
+    ],
+    "band_rows": 6,
+    "empty": 0,
+    "assignments": 18140,
+    "least_coverage": 1.3105061628056854e-05,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "landsat": {
+    "primary": true,
+    "fields": [
+      "sum",
+      "count",
+      "mean",
+      "min",
+      "max"
+    ],
+    "band_rows": 4,
+    "empty": 0,
+    "assignments": 1902376,
+    "least_coverage": 1.3625948255790472e-06,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 20,
+        "rows": 4,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0.3575763702392578,
+        "max_scaled_sum": 4.7284099503957634e-11,
+        "max_scaled_count": 4.702318275198865e-11,
+        "max_scaled_mean": 2.4701131162350214e-12,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "boxes": {
+    "primary": true,
+    "fields": [
+      "sum"
+    ],
+    "band_rows": 4096,
+    "empty": 1666,
+    "assignments": 1791405,
+    "least_coverage": 0.0007629394530828115,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "cover": {
+    "primary": false,
+    "fields": [
+      "count",
+      "min",
+      "max"
+    ],
+    "band_rows": 6,
+    "empty": 0,
+    "assignments": 1767579,
+    "least_coverage": 1.0353662822928918e-09,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 1,
+        "rows": 1,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 4.563480615615845e-08,
+        "max_scaled_sum": 5.7603127009281195e-15,
+        "max_scaled_count": 2.466846684415323e-15,
+        "max_scaled_mean": 3.237945041640462e-15,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 11,
+        "rows": 6,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 5.861744284629822e-05,
+        "max_scaled_sum": 8.63344718154996e-12,
+        "max_scaled_count": 6.94244190035777e-12,
+        "max_scaled_mean": 1.8488818684747324e-12,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 43,
+        "rows": 6,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0.0011662011966109276,
+        "max_scaled_sum": 1.580530125127139e-10,
+        "max_scaled_count": 1.38683379657069e-10,
+        "max_scaled_mean": 3.274993687614142e-11,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "fragments": {
+    "primary": false,
+    "fields": [
+      "sum",
+      "count",
+      "mean",
+      "min",
+      "max"
+    ],
+    "band_rows": 4,
+    "empty": 0,
+    "assignments": 1902376,
+    "least_coverage": 1.3625948255790472e-06,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 20,
+        "rows": 4,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0.3575763702392578,
+        "max_scaled_sum": 4.7284099503957634e-11,
+        "max_scaled_count": 4.702318275198865e-11,
+        "max_scaled_mean": 2.4701131162350214e-12,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "islands": {
+    "primary": false,
+    "fields": [
+      "sum",
+      "count",
+      "mean",
+      "min",
+      "max"
+    ],
+    "band_rows": 3,
+    "empty": 0,
+    "assignments": 204681,
+    "least_coverage": 0.0016406249999961276,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  },
+  "weather": {
+    "primary": false,
+    "fields": [
+      "sum",
+      "count",
+      "mean",
+      "min",
+      "max"
+    ],
+    "band_rows": 300,
+    "empty": 0,
+    "assignments": 10180,
+    "least_coverage": 0.0005112140788228845,
+    "omit_at_most": {
+      "1e-12": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-10": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-08": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-06": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      },
+      "1e-05": {
+        "observations": 0,
+        "rows": 0,
+        "emptied": 0,
+        "changed_min": 0,
+        "changed_max": 0,
+        "incompatible": 0,
+        "max_abs_sum": 0,
+        "max_scaled_sum": 0,
+        "max_scaled_count": 0,
+        "max_scaled_mean": 0,
+        "largest_extremum_change": null,
+        "changes": []
+      }
+    }
+  }
+}
