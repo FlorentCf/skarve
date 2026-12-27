@@ -1,0 +1,22 @@
+{
+  "count": {
+    "bytes": 3985401,
+    "sha256": "74de77aedce8c8c6f12fa70d4a89fd946407a7d53fb7428c469b9dd248ec8a0e",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_count_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+  },
+  "perimeter": {
+    "bytes": 5463705,
+    "sha256": "4d03e0885939ce4f02cbe173d51dc3657f266ca681c863d439227afa8db69e3c",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_perimeter_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+  },
+  "surface": {
+    "bytes": 5242403,
+    "sha256": "a6ea59ed9c36e07db3a6b4d0ce271fca17e39caa0af9f67ab23547981a05f3d4",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_surface_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+  },
+  "volume": {
+    "bytes": 5296207,
+    "sha256": "e47fbf12dbb069f81d1df90d256483ce37d2d26a88a43d7eb143cc713dced16b",
+    "url": "https://raw.githubusercontent.com/wpgp/QGIS-pypopRF/4340f760a4ff496ddfb0429f61b63574242bc1c8/case_study/RWA/rwa_buildings_volume_2023_glv2_5_t0_5_S_C_100m_v1.tif"
+  }
+}
