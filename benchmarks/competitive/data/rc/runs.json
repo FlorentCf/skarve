@@ -3,7 +3,7 @@
   "belgium": 52048207364,
   "review": 52056694846,
   "full": 52049175449,
-  "retiled": null,
+  "retiled": 52079575036,
   "recipes": 52071282322,
   "native": null,
   "features": null,
@@ -15,5 +15,5 @@
   "transfer_lock": 52057686946,
   "transfer": 52066906803,
   "rust": 52073626015,
-  "strips": 52075279176
+  "strips": 52077568265
 }
