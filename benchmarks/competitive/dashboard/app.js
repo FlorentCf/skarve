@@ -438,6 +438,8 @@
       add("Output bytes",c.output_bytes==null?null:number(c.output_bytes));
       add("P95 wall time",ms(c.p95_ms));
       add("Peak RSS",c.rss_mib==null ? null : number(c.rss_mib)+" MiB");
+      if(c.pool_start_ms!=null) add("Pool setup",ms(c.pool_start_ms));
+      if(c.pool_upper_mib!=null) add("Sum of process peaks",number(c.pool_upper_mib)+" MiB");
       if(c.setup_rss_mib!=null) add("Peak at setup",number(c.setup_rss_mib)+" MiB");
       if(c.pandas_loaded!=null) add("pandas loaded",c.pandas_loaded?"Yes":"No");
       if(c.numpy_loaded!=null) add("NumPy loaded",c.numpy_loaded?"Yes":"No");

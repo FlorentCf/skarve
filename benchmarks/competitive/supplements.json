@@ -5,5 +5,12 @@
     "steps": [
       "satellite.py --sha $sha --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --library $library --bindings $engine/bindings/python --output $work/raw/satellite-$rev --logs $work/errors/satellite-$rev --bench $gdal --r $r"
     ]
+  },
+  "batch-readers": {
+    "driver": "cda7cb6e4a5ade48dff5a2925cc38388aa398895",
+    "label": "Four-way GDAL and exactextract Python reader pools",
+    "steps": [
+      "batch_readers.py --sha $sha --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --library $library --bindings $engine/bindings/python --output $work/raw/batch-readers-$rev --logs $work/errors/batch-readers-$rev --bench $gdal --r $r"
+    ]
   }
 }

@@ -79,7 +79,7 @@ def inspect_pair(pair, a, b, prices, resolved):
             (window[1] is None or n<=window[1])) if len(lines)==2 else None)
     # A wrapper's RSS alone is not the peak of a service, database, or child command.
     separate = any(c.get("server_rss_mib") is not None or c.get("command_rss_mib") is not None
-                   or c["engine"].startswith("postgis-") for c in (a,b))
+                   or c.get("pool_upper_mib") is not None or c["engine"].startswith("postgis-") for c in (a,b))
     resources = []
     for k in RESOURCES:
         if paired and lower(a.get(k),b.get(k)):

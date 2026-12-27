@@ -58,6 +58,9 @@ def recipes():
     add("GEOS GridIntersection","geos-cdf","C++ lower percentiles using GDAL and GEOS grid intersections.")
     for order in ("feature","raster"):
         for lib, project in (("exact",python),("gdal",gdal)):
+            for kind in ("threads","processes"):
+                add(project, f"{lib}-{order}-{kind}",
+                    f"Four persistent {kind}, {order} traversal. Pay for FID ranges, file reads and complete table assembly.")
             for recipe, output in (("pixels","sample and coverage"),("shares","value and frequency")):
                 add(project, f"{lib}-{order}-{recipe}",
                     f"{order.capitalize()} traversal, {output} arrays. Lower percentiles computed in NumPy.")

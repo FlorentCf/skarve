@@ -4,7 +4,7 @@ import unittest
 
 from agreement import CASES, ROOT
 from batch_readers import BATCHES, COUNT, ENGINES, POOLED, inspect, verify
-from evidence import read_json, rows
+from evidence import expected_order, read_json, rows, summarize
 from pool_reader import bounds, join
 
 FOLDER = ROOT / "data/diagnostic/diag-pools"
@@ -61,3 +61,25 @@ class PoolTest(unittest.TestCase):
         verify(full)
         for override in (dict(engines=POOLED), dict(cpus=[1, 4]), dict(indexes={}), dict(cache_mib=512)):
             self.assertRaises(ValueError, verify, dict(full, **override))
+
+    def test_summary_never_treats_the_coordinator_as_the_whole_pool(self):
+        # Exercise only the summary transformation on copies of the diagnostic.
+        meta = dict(read_json(FOLDER / "host.json"), stage="secondary", pairs=13)
+        for kind in ("threads", "processes"):
+            engine = "exact-feature-" + kind
+            item = next(r for r in rows(FOLDER / "trials.jsonl") if r["engine"] == engine)
+            case = item["workload"]
+            trials = [dict(item, stage="secondary", rep=i, planned=13,
+                           order=expected_order(meta, case, 1, i).index(engine)) for i in range(14)]
+            cell, _ = summarize("unit", meta, case, 1, engine, trials)
+            self.assertTrue(cell["eligible"])
+            self.assertEqual(cell["pool_start_ms"], item["pool_start_ms"])
+            if kind == "processes":
+                self.assertIsNone(cell["rss_mib"])
+                self.assertEqual(cell["coordinator_rss_mib"], item["rss_mib"])
+                self.assertGreater(cell["pool_upper_mib"], item["rss_mib"])
+                trials[3]["child_affinity"] = [999]
+                changed, _ = summarize("unit", meta, case, 1, engine, trials)
+                self.assertFalse(changed["eligible"])
+            else:
+                self.assertEqual(cell["rss_mib"], item["rss_mib"])

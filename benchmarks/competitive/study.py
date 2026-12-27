@@ -164,6 +164,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(all(meta["operators"][k]==original[k] for k in ("geohalo","extractrs")),
              "Grid trial changed installed operators")
         return
+    if tag=="batch-readers":
+        from batch_readers import verify as verify_pool
+        verify_pool(meta)
     if tag=="satellite":
         from satellite import verify as verify_satellite
         verify_satellite(meta)

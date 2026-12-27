@@ -96,13 +96,18 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
-    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite"):
+    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite", "batch-readers"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
                 or not isinstance(observed,list) or not observed
                 or any(type(c) is not int or c not in expected for c in observed)):
             return "Missing or out-of-budget CPU affinity evidence"
+    if meta.get("category")=="batch-readers":
+        from batch_readers import inspect
+        issue = inspect(row)
+        if issue:
+            return issue
     if row.get("engine")=="cogzilla-blocks":
         from satellite import CALLS
         if (meta.get("category")!="satellite" or row["workload"] not in CALLS
@@ -276,6 +281,14 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
                    tighter=max(c["tighter"] for c in answers), slots=answers[0]["slots"],
                    answer_count=len({c["answer_sha256"] for c in answers}),
                    throughput=spec["count"]*1000/median(times.values()))
+    if meta.get("category")=="batch-readers" and engine.endswith(("-threads", "-processes")):
+        summary.update(pool_start_ms=metric("pool_start_ms"))
+        if engine.endswith("-processes"):
+            # A coordinator peak is not a group measurement. Keep group
+            # bounds separate from comparable single-process high water.
+            summary.update(coordinator_rss_mib=summary["rss_mib"], pool_upper_mib=metric("pool_upper_mib",max),
+                           child_cpu_ms=metric("child_cpu_ms"), rss_mib=None, median_rss_mib=None,
+                           setup_rss_mib=None)
     if meta["boundary"] == "persistent":
         seq = [r.get("query_ms") for r in valid.values()]
         if any(not isinstance(a,list) or len(a) != CASES[name]["count"] or

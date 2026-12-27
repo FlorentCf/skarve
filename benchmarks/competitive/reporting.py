@@ -318,7 +318,7 @@ SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service","sessions",
-               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned")),
+               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned","batch-readers")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
@@ -353,6 +353,7 @@ def small_headers(s):
         ("output_bytes","Output KiB",1024),
         ("query_p95_ms","p95 in session",1),("service_requests","Service calls",1),
         ("setup_rss_mib","Setup MiB",1),("server_rss_mib","Server MiB",1),("command_rss_mib","Child MiB",1),
+        ("pool_start_ms","Pool setup ms",1),("pool_upper_mib","Pool bound MiB",1),
         ("requests","Requests",1),("transferred","Body KiB",1024)]:
         if key=="client_ms" and not any(c["boundary"].startswith("http") for c in cells):
             continue
@@ -411,6 +412,10 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    if s["study"]=="batch-readers":
+        yield ("Each pool opens files afresh on four workers. Startup is separate. CPU includes all workers. "
+               "For multiple processes the memory bound sums the coordinator and worker high-water marks. "
+               "Peaks may occur at different times and include shared pages. Leave single-process RSS blank.")
     if s["study"] in ("sessions","repeat-owned","repeat-tiles"):
         start = "existing COG" if s["study"]=="repeat-owned" else "original TIFF"
         loops = "three" if s["study"]=="sessions" else "two"
