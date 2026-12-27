@@ -363,6 +363,7 @@ def check_drivers():
     from reopens_review import analyze as validate_reopens, BASE as reopen_dir
     from batch_review import analyze as validate_batch, BASE as footprint_dir
     from import_review import analyze as validate_imports, BASE as import_dir
+    from affine_review import analyze as validate_affine, BASE as affine_dir
     from public_ledger import baseline
     validate_handoff(read_json(RELEASE/"freeze.json"),CANDIDATE,compare_git=True)
     baseline()
@@ -374,6 +375,8 @@ def check_drivers():
         validate_batch()
     if import_dir.exists():
         validate_imports()
+    if affine_dir.exists():
+        validate_affine()
     for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
         for key,digest in files.items():
             raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)

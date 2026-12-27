@@ -215,6 +215,13 @@ def write_exports(data,out):
         from cli_io import export_rows as io_rows
         import public_index
         public_index.write(public_index.workers(data),out)
+        import affine_review
+        affine=data["diagnostics"]["affine"] if data.get("recheck") else affine_review.analyze()
+        must(affine["candidate"]==data["candidate"],"Unrelated affine verification")
+        for field in ("checks","disagreements"):
+            attempts=[dict(run=affine["run"],candidate=affine["candidate"],**r) for r in affine[field]]
+            if attempts:
+                (out/("affine_"+field+".csv")).write_bytes(csv_bytes(pack(attempts)))
         (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows(candidate=data["candidate"])))))
         for tag,rows in process_controls(data):
             (out/(tag+".csv")).write_bytes(csv_bytes(pack(rows)))

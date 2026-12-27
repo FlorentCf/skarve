@@ -47,3 +47,23 @@ class Reference(unittest.TestCase):
         self.assertEqual(len(set(jobs())),168)
         for grid in ref.GRIDS:
             self.assertEqual(len(dict(shapes(grid))),108)
+
+    def test_strict_decisions_and_orientation(self):
+        from affine_review import score,labels
+        grid="rotated"
+        palette="quarters"
+        truth={(grid,palette,k):ref.expected(grid,palette,ref.fractions(parts))
+               for k,parts in ref.footprints()}
+        table=[[truth[grid,palette,label.rsplit("_",1)[0]][0][f] for f in ref.FULL]
+               for label in labels(grid)]
+        tag=(grid,palette,"tif","all",1,1)
+        self.assertEqual(score(tag,table,truth)[1],[])
+        table[1][ref.FULL.index("count")]+=1e-10
+        table[2][ref.FULL.index("majority")]+=1e-10
+        table[2][ref.FULL.index("min_center_y")]+=1
+        table[4][ref.FULL.index("pixels")]=None
+        summary,examples=score(tag,table,truth)
+        self.assertEqual(len(examples),3)
+        self.assertEqual(summary["wrong_rows"],2)
+        self.assertEqual(summary["representation_changes"],{"majority":1,"min_center_y":1,"pixels":1})
+        self.assertRaises(ValueError,score,tag,table[1:],truth)
