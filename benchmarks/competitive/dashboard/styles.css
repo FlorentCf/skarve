@@ -94,14 +94,13 @@ td,th { padding:10px 12px; vertical-align:middle }
 .notes p { margin-top:12px }
 footer.wrap { border-top:1px solid var(--line); font-size:.8125rem; color:var(--muted); margin:28px auto 0; padding:18px 0 32px }
 
-#filters { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px 16px; padding:16px 18px 6px; border-radius:6px; background:var(--sub) }
+#filters { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px 16px; padding:16px 18px; border-radius:6px; background:var(--sub) }
 label { display:block; font-size:.8125rem; color:#344e5b; font-weight:600; min-width:0 }
 label :is(select,input) { display:block; width:100%; margin-top:5px; font-size:.875rem; font-weight:450; color:var(--ink); text-overflow:ellipsis }
 :is(select,input):hover { border-color:var(--accent) }
 label.changed select,label.changed input { border-color:var(--accent); background:#f6fffc; color:var(--win) }
 input::placeholder { opacity:1; color:#61727d }
-.filters-end { justify-content:flex-end; grid-column:1/-1; margin-top:-7px }
-.filters-end::before { content:"Filter within the current view"; color:var(--muted); font-size:.8125rem; margin-right:auto }
+.filters-end { justify-content:flex-end; align-self:end }
 #scenario { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:14px }
 #scenario input[type=number] { width:128px }
 #scenario input[type=range] { flex:1 1 200px; max-width:360px; padding:0 }
@@ -169,7 +168,7 @@ input::placeholder { opacity:1; color:#61727d }
   .guide { gap:6px; margin-top:10px }
   #explain { padding:14px 12px }
   .readout { gap:12px }
-  #filters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px 10px 4px }
+  #filters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px 10px }
   label :is(select,input) { font-size:1rem; padding:7px; min-height:42px }
   #cost-hint { line-height:1.4 }
   #results { font-size:.875rem }
@@ -209,7 +208,6 @@ input::placeholder { opacity:1; color:#61727d }
 @media (max-width:420px) {
   .guide .pages { width:100% }
   .segment button { padding-inline:9px }
-  #filters .filters-end::before { content:none }
   .provenance { font-size:.8125rem; gap:10px }
   .switches { gap:8px }
 }

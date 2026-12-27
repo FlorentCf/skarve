@@ -267,6 +267,7 @@
       case "study": return a.study;
       case "workload": return c.case;
       case "dataset": return c.raster;
+      case "metrics": return data.metrics[c.profile];
       case "semantics": return c.semantics;
       case "cpus": return String(c.cpus);
       case "execution": return c.boundary;
@@ -353,6 +354,9 @@
     if (c.boundary === "reuse") {
       wrap.append(el("p","This clock includes a fresh build for each prepared path and all calls. Verification follows the last query and is timed separately."));
     }
+    if (c.boundary === "bundle" || c.boundary === "arrivals") {
+      wrap.append(el("p","Count, perimeter, surface and volume are four separate source files. Every measurement includes file opening and any shared coverage preparation."));
+    }
     if (row.reason)wrap.append(el("p",row.reason));
     if(state.view==="cells") {
       add("Configuration",row.engine);
@@ -378,10 +382,21 @@
       if(c.pandas_loaded!=null) add("pandas loaded",c.pandas_loaded?"Yes":"No");
       if(c.numpy_loaded!=null) add("NumPy loaded",c.numpy_loaded?"Yes":"No");
       if(c.conversion_ms!=null) {
-        add("Common source conversion",ms(c.conversion_ms));
-        add("Source files",number(c.source_files));
-        add("Source size",mib(c.source_bytes));
+        if (c.weight_bytes!=null) {
+          add("Common weight preparation",ms(c.conversion_ms));
+          add("Weight file",mib(c.weight_bytes));
+        } else {
+          add("Common source conversion",ms(c.conversion_ms));
+          add("Source files",number(c.source_files));
+          add("Source size",mib(c.source_bytes));
+        }
       }
+      if (c.cumulative_ms) {
+        ["Through count","Through perimeter","Through surface","Through volume"].forEach((label,i)=>{
+          add(label,ms(c.cumulative_ms[i]));
+        });
+      }
+      add("Open inputs after call",number(c.open_inputs));
       add("Server RSS",c.server_rss_mib==null?null:number(c.server_rss_mib)+" MiB");
       add("Server CPU",ms(c.server_cpu_ms));
       add("Command time",ms(c.command_ms));
@@ -540,7 +555,7 @@
       if(key!==last) {
         const tr=el("tr",null,"group"),th=el("th"),d=el("div");
         th.colSpan=headings[state.view].length;
-        d.append(c.label+" · "+data.datasets[c.raster]+" · "+c.semantics);
+        d.append(c.label+" · "+data.datasets[c.raster]+" · "+data.metrics[c.profile]+" · "+c.semantics);
         d.append(el("br"),el("span",scope(s,c)+" · "+cleanCPU(s)+" · "+s.location+" · "+row.series));
         th.append(d);tr.append(th);body.append(tr);
         last=key;

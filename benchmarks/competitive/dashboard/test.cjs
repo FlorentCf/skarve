@@ -86,6 +86,10 @@ async function test(page) {
   ].includes(r.boundary)));
   await select("execution",":warm");
   await select("study","primary");
+  await select("metrics","Sum, count, mean, min, max");
+  const five = await csv("#download");
+  assert.ok(five.length===40 && five.every(r=>r.profile==="standard5"));
+  await select("metrics","Sum");
   await select("workload","three");
   await select("dataset","pop.tif");
   await select("semantics","Planar fractional");

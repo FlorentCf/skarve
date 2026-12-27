@@ -42,7 +42,7 @@ class Reporting(unittest.TestCase):
 
     def test_denominators_of_replications(self):
         controls=list(replication_checks(self.data))
-        public=[r for r in controls if r["study"]!="temporal"]
+        public=[r for r in controls if r["study"] in ("replica","remaining")]
         self.assertEqual(len(public),612)
         firm=[r for r in public if r["verdict"] in ("win","loss")]
         self.assertEqual(len(firm),410)
@@ -50,7 +50,10 @@ class Reporting(unittest.TestCase):
         self.assertTrue(all(r["n"]==13 and r["status"]=="same margin" and r["interval_kept_margin"]
                             for r in firm if r["n"]))
         self.assertEqual(sum(r["verdict"]=="loss" and r["n"]>0 for r in firm),32)
-        self.assertIn(len(controls)-len(public),(0,306))
+        full = [r for r in controls if r["study"]=="full"]
+        self.assertIn(len(full),(0,612))
+        self.assertTrue(all(r["status"]!="not in roster" for r in full))
+        self.assertIn(len(controls)-len(public)-len(full),(0,306))
 
     def test_no_ratio_for_excluded_results(self):
         self.assertEqual(compare_time({"n":0}),"—")
