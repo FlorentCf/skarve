@@ -319,3 +319,20 @@ The [public control run](https://github.com/FlorentCf/skarve/actions/runs/520914
 * **Nearby unequal masses.** [These controls](rank_offsets.py) move a representable coordinate or nonnegative weight to either side of the 25th, 50th or 75th percentile boundary. Each family includes an exact-cut case and both value orders. TIFF and SKV at one and four threads returned the expected p25, p50, p75, median, majority and minority in all 816 rows per pass. These two-cell controls are sensitive to merging unequal masses with a tolerance. Passing them leaves the balanced-diamond counterexample open.
 
 These are deliberately chosen correctness cases. They carry no performance ranking and no estimated population failure rate.
+
+## Did the GDAL statistics file change the comparison?
+
+**The session conversion depended on a file that the original input manifest missed.** A GDAL [statistics sidecar](data/definitions/pop_statistics.xml) of 439 bytes accompanied the original Djibouti TIFF during the first release study. The earlier preliminary study started before its timestamp. The origin of the sidecar is unknown. The TIFF itself always matched the [holdout](holdout.json). The auxiliary file contains summary metadata only.
+
+The [first public reproduction of the COG sessions](data/actions/52088123054.json) stopped during the owned-file study. An independent clean conversion reproduced the registered COG byte for byte, which exposed two different valid COGs. With the metadata, the first tile starts 440 bytes later. The [input verifier](session_inputs.py) checks the source, both whole-file digests, the exact statistics tags, the decoded pixels and the digest from the first tile to EOF. It also checks the latter digest is identical in both objects.
+
+| Starting file | COG bytes | SHA-256 |
+|---|---:|---|
+| Clean TIFF | 8,868,602 | `a5746b5b44285f014b67a0bbd972da34077d135c808aa277a30a6c4895cb72db` |
+| TIFF plus statistics | 8,869,042 | `508eb8ceb253a387622a5f1197aa00b2466ad15fb474b515dd5e9c98519842d1` |
+
+The registered HTTP and fresh public controls use the clean COG. The two finite COG session series use the second object, as specified by their original driver. For a replacement, the full primary block restores the same sidecar as the original release block. Independent clean public runs still serve as sensitivity checks. The [decision log](DECISIONS.md) preserves the discovery and exact scope. The conversion study includes the metadata difference. It cannot isolate compression alone.
+
+**Direct reading control.** The [same-inode experiment](https://github.com/FlorentCf/skarve/actions/runs/52094294801) randomized path and engine order on one public Xeon 6975P-C. Each path referred to the very same TIFF, one with the metadata file and one without. Eight direct methods × five Djibouti workloads × two budgets × two paths × 14 rounds gave 2,240 calls, including a warm-up per setting. Every one of the 1,040 measured pairs produced the same answer digest on both paths. The median of the ten condition-specific median changes in logical bytes was +439 for direct Skarve and both traversals of GDAL and exactextract, +878 for Terrio and exactextractr, and zero for Cogzilla. All eight corresponding median changes in physical reads were zero.
+
+Across the 80 comparisons, median paired time ratios with / without statistics ranged from 0.960 to 1.062. Five pointwise intervals excluded 1, three above and two below. None lay wholly beyond a 5% change in either direction. A single block and 80 unadjusted intervals cannot demonstrate equivalence or assign a particular timing difference to the sidecar. No correction has been applied to any recorded elapsed time. [Pairs](data/export/metadata.csv) · [Raw control](data/rc/public/effects) · [Calculation](effects_review.py).
