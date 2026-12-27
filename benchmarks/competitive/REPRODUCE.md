@@ -314,6 +314,8 @@ For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). 
 
 ### Read or repeat a full study on a fresh public runner
 
+The [worker index](tables/WORKERS.md) maps each filter to its measurement, review, host and archived files. The [JSON version](data/export/public_workers.json) also lists the run times, binary digests, compiler, kernel, CPU IDs, workflow revisions and artifact checksum. One job can contain multiple series. The [attempt log](DECISIONS.md#infrastructure-failures-and-recovery) includes the jobs that did not supply usable observations. Keep those separate from failed reader settings inside successful jobs.
+
 For [these studies](data/rc/public), open the study directory and read `source.json`, `review.json` and `receipt.json` together. The original measurements live under `measured/` and `build/`. Diagnostic jobs instead contain `probes.json`. [The verifier](public_ledger.py) reads the files without network access. The first public rebuild [repeated the eight diagnostics twice](data/rc/public/probes) including every recorded HTTP range. Only the executable hashes differed from the earlier observations.
 
 ```bash

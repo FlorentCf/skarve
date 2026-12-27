@@ -1,0 +1,42 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52092044273",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "97a63beb31b05283f6c30a4d2f376e36d337e17c",
+  "created_at": "2026-12-27T10:03:05Z",
+  "updated_at": "2026-12-27T10:03:20Z",
+  "run_attempt": 1,
+  "conclusion": "success",
+  "id": 52092044273,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [],
+  "jobs": [
+    {
+      "id": 161072861318,
+      "name": "study-review (1)",
+      "conclusion": "success",
+      "started_at": "2026-12-27T10:03:10Z",
+      "completed_at": "2026-12-27T10:03:19Z",
+      "notices": [
+        {
+          "title": "Locked study record",
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"bb465dbc8820f6bb6697d78cf40510d7f2a11ff3\", \"pages\": 153, \"part\": 1, \"parts\": 2, \"receipt\": \"e6ed83dacd0ad2a3d17d052edd150e2a422d03845fd2459535d5a693e5d8f104\", \"records\": 10292, \"sha256\": \"b5a38e6c1e5cdb7d4cb7c0e43641f49bf42244038940d20c9605b574b9e93b66\", \"source\": 52089020135, \"study\": \"tiles\"}"
+        }
+      ],
+      "received_notices": 50
+    },
+    {
+      "id": 161072861614,
+      "name": "study-review (0)",
+      "conclusion": "success",
+      "started_at": "2026-12-27T10:03:09Z",
+      "completed_at": "2026-12-27T10:03:18Z",
+      "notices": [
+        {
+          "title": "Locked study record",
+          "message": "{\"candidate\": \"63efb72361b9f4abd6b102a4292ac45da09c148b\", \"driver\": \"bb465dbc8820f6bb6697d78cf40510d7f2a11ff3\", \"pages\": 153, \"part\": 0, \"parts\": 2, \"receipt\": \"e6ed83dacd0ad2a3d17d052edd150e2a422d03845fd2459535d5a693e5d8f104\", \"records\": 10292, \"sha256\": \"b5a38e6c1e5cdb7d4cb7c0e43641f49bf42244038940d20c9605b574b9e93b66\", \"source\": 52089020135, \"study\": \"tiles\"}"
+        }
+      ],
+      "received_notices": 50
+    }
+  ]
+}

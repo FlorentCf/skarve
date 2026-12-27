@@ -799,7 +799,11 @@ def clock_table(records):
 
 
 def render(data):
+    import public_index
     result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
+    workers=public_index.workers(data)
+    if workers:
+        result["tables/WORKERS.md"]=page(public_index.section(workers))
     result["METHODS.md"] = page(methods(data))
     result["tables/FORMATS.md"] = page(formats(data))
     from paired_clocks import compare

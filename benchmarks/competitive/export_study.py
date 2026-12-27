@@ -213,6 +213,8 @@ def write_exports(data,out):
     if (data["candidate"]==CANDIDATE and any(s["study"]=="million" for s in data["series"])) or (
             data.get("recheck") and any(s["study"]=="native-cli" for s in data["series"])):
         from cli_io import export_rows as io_rows
+        import public_index
+        public_index.write(public_index.workers(data),out)
         (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows(candidate=data["candidate"])))))
         for tag,rows in process_controls(data):
             (out/(tag+".csv")).write_bytes(csv_bytes(pack(rows)))

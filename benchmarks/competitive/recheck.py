@@ -208,12 +208,14 @@ def contrast(data):
 def render(data):
     """Same tables and pairing logic. Keep links and file names specific to this revision."""
     from export_study import html
+    import public_index
     import reporting
     from paired_clocks import compare
     from session_review import recorded_prefixes
     from tradeoffs import external
     must(data.get("recheck") and not data["pending"],"Incomplete replacement tables")
     tables={"PRIMARY":reporting.registered(data),
+            "WORKERS":public_index.section(public_index.workers(data)),
             "SESSIONS":reporting.session_table([r for r in recorded_prefixes(data) if r["calls"]==r["horizon"]]),
             "CLOCKS":reporting.clock_table(compare(data)[1])}
     assigned={"primary","confirm"}

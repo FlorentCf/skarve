@@ -18,6 +18,8 @@ An SKV digest identifies one compiled snapshot. The [build ID](https://github.co
 
 ## Public workers
 
+Use the [worker index](tables/WORKERS.md) for all single-worker study jobs and the [system and binary records](data/export/public_workers.json) to compare environments. These are standard free GitHub-hosted Linux runners on the public repository. All interpreter, kernel and library versions refer to the measurement job. A review job only verifies the archived data.
+
 The [secondary studies on fresh hosts](data/rc/public) use a separate measurement format. Each folder contains one `receipt.json` with the CPU model, affinity, kernel, interpreter, compiler, host-specific binaries, protocol and observation digests. The driver column records the original [frozen program](series.json) for each measurement. The workflow revision records the installation and collection code on the runner. [The validator](public_ledger.py) checks the source run, artifact, review run and file contents. These workers use the same [locked environment recipes](env/install.sh) as the initial study. They do not inherit files or timings from the earlier VM.
 
 The initial study, Zarr trials, satellite and pool blocks, million-zone run and original-file build sessions started on the local VM. A later constraint restricted new measurements to free public GitHub Actions runners. For this reason the 13-round repetition identified by `temporal` is a fresh-host replication. It cannot isolate change over time on a fixed machine. No time ratio or build estimate pairs a local observation with a public one.
