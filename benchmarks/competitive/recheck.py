@@ -136,6 +136,8 @@ def diagnostics(group,folder,candidate):
         import batch_review as reader
     elif group=="imports":
         import import_review as reader
+    elif group=="affine":
+        import affine_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:

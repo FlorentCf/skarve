@@ -109,6 +109,11 @@ case "${STUDY:?}" in
         reference=(http three admin)
         series=()
         ;;
+    affine)
+        components=(py engine)
+        reference=(three)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -247,6 +252,9 @@ case "$1" in
         elif [[ $STUDY == imports ]]; then
             phase="first-query optional imports and minimal interpreter"
             "$py" -B "$root/import_probe.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == affine ]]; then
+            phase="verify pixel mass and extrema across affine embeddings"
+            "$py" -B "$root/affine_probe.py" "$work" "$work/probes.json"
         elif [[ $STUDY == footprint ]]; then
             phase="repeat a fixed footprint over increasing batch sizes"
             "$py" -B "$root/batch_probe.py" "$work" "$work/probes.json"
