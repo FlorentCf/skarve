@@ -124,6 +124,11 @@ case "${STUDY:?}" in
         reference=(http)
         series=(compile)
         ;;
+    sessions)
+        components+=(cogzilla planar)
+        reference=(three thirty drive retail visit)
+        series=(sessions)
+        ;;
     formats)
         components+=(cogzilla planar)
         reference=(three thirty drive retail visit)
@@ -210,7 +215,7 @@ case "$1" in
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
-        elif [[ $STUDY == family ]]; then
+        elif [[ $STUDY == family || $STUDY == sessions ]]; then
             phase="reproduce original RC input state"
             "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then

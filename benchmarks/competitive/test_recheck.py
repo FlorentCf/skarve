@@ -27,6 +27,12 @@ class Verification(unittest.TestCase):
         self.assertRaises(ValueError,check.panel,"layouts",source,review,"f"*40)
         self.assertRaises(ValueError,check.panel,"layouts",source,None,CANDIDATE)
 
+    def test_paid_conversions_use_their_own_worker(self):
+        sessions=check.inputs(RELEASE/"public/formats","formats",CANDIDATE)
+        self.assertEqual([s["study"] for s in sessions],["repeat-tiles","repeat-owned"])
+        self.assertEqual(sum(sum(c["recorded"] for c in s["cells"]) for s in sessions),2170)
+        self.assertRaises(ValueError,check.inputs,RELEASE/"public/formats","sessions",CANDIDATE)
+
     def test_no_fallback_to_old_ledger(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

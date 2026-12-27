@@ -63,7 +63,7 @@ def validate(folder,candidate):
          {"skarve","libraster_engine.so"}<=doc["binaries"].keys() and
          all(re.fullmatch("[a-f0-9]{64}",h) for h in doc["binaries"].values()),
          "Changed public records or allocation")
-    if doc["study"]=="family":
+    if doc["study"] in ("family","sessions"):
         from session_inputs import PAM
         must(doc["auxiliary"]==PAM,"Unverified auxiliary metadata")
     if doc["study"]=="formats":

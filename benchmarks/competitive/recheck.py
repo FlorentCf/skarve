@@ -25,6 +25,8 @@ WORKERS={
     "zarr":"zarr-v2 zarr-v3 zarr-shard zarr-http-v2 zarr-http-v3 zarr-http-shard zarr-default-shard",
     "tiles":"compile "+study.PUBLIC_STUDIES["tiles"],
     "commands":"compile "+study.PUBLIC_STUDIES["commands"],
+    "sessions":"sessions",
+    "formats":study.PUBLIC_STUDIES["formats"],
 }
 PANELS={
     "layouts":("Fixed twenty-band SKV recipes",None),

@@ -77,6 +77,9 @@ class StudyLedger(unittest.TestCase):
                 self.assertIn(step,SERIES)
         self.assertEqual(plans["family"].split(),["compile","primary","confirm"])
         self.assertEqual(plans["probes"],"")
+        from recheck import WORKERS
+        for key,steps in WORKERS.items():
+            self.assertEqual(plans[key].split(),steps.split())
 
     def test_public_rebuild_reproduced_all_eight(self):
         baseline=ledger.baseline()

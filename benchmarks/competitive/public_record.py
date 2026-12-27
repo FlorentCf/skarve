@@ -73,7 +73,7 @@ def record(work,out,series):
     if meta["study"]=="formats":
         from session_inputs import verify
         meta["session_inputs"]=verify(work/"frozen",work/"tiles/4/pop.tif")
-    if meta["study"]=="family":
+    if meta["study"] in ("family","sessions"):
         from session_inputs import MANIFEST, POP, PAM
         src=work/"frozen"/MANIFEST["rasters"][POP]["path"]
         meta["auxiliary"]=sha(Path(str(src)+".aux.xml"))
