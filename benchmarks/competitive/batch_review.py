@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from hashlib import sha256
 from itertools import product
 import json
 from pathlib import Path
 import re
 from statistics import median
+import struct
 
 from agreement import MANIFEST, ROOT, finite_number
-from batch_probe import (BUDGETS, COUNTS, LAYOUTS, PATTERNS, REFERENCE, REPS, assignment,
+from batch_probe import (BUDGETS, COUNTS, CYCLE, LAYOUTS, PATTERNS, REFERENCE, REPS, assignment,
                          programs, schedule)
 from evidence import must, read_json
 from inference import bounds, paired
@@ -20,6 +22,26 @@ from reproduce import CANDIDATE
 BASE=ROOT/"data/rc/public/footprint"
 NUMERIC=("ms","cpu_ms","logical_read","physical_read","rss_mib","error")
 PLAN=read_json(ROOT/"data/definitions/footprint.json")
+STRIPS=(1496671,3021161,2764758,3056592,172876)
+
+
+def verify_strips(path):
+    """Verify StripByteCounts without relying on an engine or its TIFF reader."""
+    data=path.read_bytes()
+    must(sha256(data).hexdigest()==MANIFEST["rasters"][LAYOUTS[0]]["sha256"],
+         "Different WorldPop file")
+    # This one frozen little-endian BigTIFF has five LONG8 counts and offsets.
+    endian,version,width,reserved,first=struct.unpack_from("<2sHHHQ",data)
+    must((endian,version,width,reserved)==(b"II",43,8,0),"Unexpected BigTIFF header")
+    size,=struct.unpack_from("<Q",data,first)
+    entries=struct.iter_unpack("<HHQQ",data[first+8:first+8+size*20])
+    arrays={tag:struct.unpack_from("<5Q",data,position)
+            for tag,kind,count,position in entries if tag in (273,279) and (kind,count)==(16,5)}
+    must(arrays.get(279)==STRIPS and 273 in arrays and
+         all(start+length==end for start,length,end in
+             zip(arrays[273],STRIPS,arrays[273][1:]+(len(data),),strict=True)),
+         "Changed strip byte counts or positions")
+    return arrays[279]
 
 
 def inputs(records):
@@ -65,6 +87,14 @@ def curve(rows,cpus):
         def contrast(label,start,first,budget):
             prices=samples[p,start,first,budget]
             result=paired(prices,values,"secondary",REPS)
+            if label=="four_over_one" and result["n"]:
+                earlier=groups[p,start,first,budget][1:]
+                deltas=[a["logical_read"]-b["logical_read"] for a,b in
+                        zip(measured,earlier,strict=True)]
+                result.update(logical_delta=median(deltas),logical_min=min(deltas),
+                              logical_max=max(deltas),logical_pointwise=bounds(deltas))
+                if p=="single" and file==LAYOUTS[0]:
+                    result["strip_bytes"]=STRIPS[CYCLE.index(0)]
             pairs.append(dict(pattern=p,count=n,raster=file,cpus=c,comparison=label,
                               denominator_count=start,denominator_raster=first,denominator_cpus=budget,
                               **result))
@@ -96,7 +126,10 @@ if __name__=="__main__":
     p.add_argument("--folder",type=Path,default=BASE)
     p.add_argument("--sha",default=CANDIDATE)
     p.add_argument("--out",type=Path)
+    p.add_argument("--raster",type=Path,help="Check original WorldPop BigTIFF strip offsets and lengths")
     args=p.parse_args()
+    if args.raster:
+        print("Strip lengths in bytes",verify_strips(args.raster))
     result=analyze(args.folder,args.sha)
     if args.out:
         with args.out.open("x") as stream:

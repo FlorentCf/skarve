@@ -42,6 +42,20 @@ class Review(unittest.TestCase):
         self.assertEqual(len(pairs),756)
         for r in pairs:
             self.assertEqual(r["ratio"],.25 if r["comparison"]=="four_over_one" else 1.)
+            if r["comparison"]=="four_over_one":
+                self.assertEqual((r["logical_delta"],r["logical_pointwise"]),(0,[0,0]))
+                if r["pattern"]=="single" and r["raster"]==probe.LAYOUTS[0]:
+                    self.assertEqual(r["strip_bytes"],2764758)
+                else:
+                    self.assertNotIn("strip_bytes",r)
+        # Use signed, within-round differences. The medians can be identical.
+        for r in rows:
+            i=r["rep"]
+            r["logical_read"]=i%3 if r["cpus"]==1 else (i-1)%3
+        _,steps=batch_review.curve(rows,[0,1,2,3])
+        for r in steps:
+            if r["comparison"]=="four_over_one":
+                self.assertEqual((r["logical_min"],r["logical_delta"],r["logical_max"]),(-1,-1,2))
         rows[0]["status"]="invalid"
         cells,pairs=batch_review.curve(rows,[0,1,2,3])
         self.assertEqual(sum(not c["eligible"] for c in cells),1)

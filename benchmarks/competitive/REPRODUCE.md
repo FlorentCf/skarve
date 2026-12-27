@@ -294,6 +294,10 @@ done
 
 [scaling.csv](data/export/scaling.csv) gives every reader's change in throughput across budget pairs and across neighboring batch sizes. The ratio is (zones after / seconds after) divided by (zones before / seconds before) in each of 13 rounds. The central value and pointwise interval refer to those paired ratios. The separate zones per second columns use individual time medians. A ratio above one means higher throughput. A larger batch can still take more time. Worker RSS records the process high-water mark including earlier sizes, so it cannot establish the incremental memory cost of an extra store.
 
+### Separate parallel reads from growth in the raster footprint
+
+`python -BS batch_review.py --raster "$work/inputs/pop.tif"` verifies the original file hash and decodes BigTIFF tags 273 and 279 directly. It then validates the [fixed-footprint trials](data/rc/public/footprint) against the frozen assignment and all 14 rounds. Omit `--raster` for the offline audit without the source image. For each four versus one CPU pair the [contrast table](data/export/footprint_pairs.csv) records the signed within-round change in logical read bytes, including its minimum and maximum. Only the repeated single-circle case on the original file has a single encoded strip as a yardstick. These counts include process overhead and can differ from physical I/O. Use the `footprint` public study to repeat the measurement.
+
 ### Check the effect of file residency
 
 `"$py" reproduce.py page-cache --work "$work"` uses the [same native geometry commands](native_commands.py) with the [input page experiment](page_cache.py). The `cli` installation builds two versions of the [wait-based meter](cli_io.c). The version here adds a clock, stopped before reading any counters. Its calibration is recorded in both host files. The temporary directory must support synchronization, per-file eviction and residency checks on private copies. If any file cannot reach the chosen state the experiment stops. There is no global cache flush.
