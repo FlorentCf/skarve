@@ -1,0 +1,52 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "driver": "3067e82556112034986428b5cc29e6f87449b17d",
+  "files": {
+    "build/build-63efb72": {
+      "host": "c1ef56df3022278cfe87b830f604e2b1f1db2933eeedee1bd1013eeac6107fc2",
+      "records": 78,
+      "sha256": "799078042b34f3d5e3835a4835c9e2cb7b99fd4cc5fe89f857c9045d73165dec",
+      "tag": "compile"
+    },
+    "build/build-sql-63efb72": {
+      "host": "4e0ffdd1bd059219709013fb9488285d3f36e5bacd9fe8d88c15b3c6a8d3d8cd",
+      "records": 18,
+      "sha256": "f699da4717fd140061903f900c9a1bd588427eb6073c82350444ae8981b717e6",
+      "tag": "sql"
+    },
+    "measured/sql-63efb72": {
+      "host": "a242858a5c050d40874065a5d7e4fb2f1fecfb09c1d876be58780d9eb5030695",
+      "records": 882,
+      "sha256": "7faeccad3a8e8c2720d1b2da882f539281c61471852dc52a4be1240d7cbe3cc8",
+      "tag": "sql"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1018-aws",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "sql": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52093718341,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "sql"
+  ],
+  "study": "sql"
+}
