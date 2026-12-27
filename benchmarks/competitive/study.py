@@ -388,6 +388,10 @@ def remote_series(partial,candidate):
                 replay=read_json(path(rid))
                 must(replay["id"]==rid,"Different replay or run ID")
                 public_calls.enrich(receipt,replay,reports)
+                if not partial:
+                    must(all("environment" in r for r in reports), "Missing answer or public package audit")
+                    must(all(("r" in r["environment"]["packages"]) == (tag in ("full","rust"))
+                             for r in reports), "Unexpected R dependency lock")
         for report in reports:
             if tag=="belgium":
                 report["review"]=read_json(path(review))["html_url"]

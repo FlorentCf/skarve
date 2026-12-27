@@ -212,8 +212,9 @@ def check_clocks(results,job):
     must(seen=={k[:3] for k in results},"Missing or extra trial table")
 
 
-def attach(source,audit,reports):
+def attach(source,audit,reports,*,builds=None):
     """Validate a read-only replay and return per-attempt rows for permanent storage."""
+    import public_integrity
     must(source["conclusion"]==audit["conclusion"]=="success" and
          source["updated_at"]<=audit["created_at"] and len(source["jobs"])==len(audit["jobs"])==len(reports)==2
          and len({j["id"] for j in audit["jobs"]})==2,"Invalid round review")
@@ -224,13 +225,22 @@ def attach(source,audit,reports):
         must(review["conclusion"]=="success" and notes,"Incomplete public audit")
         digest,=re.findall(r"^Run \d+ \| Trials SHA-256 ([a-f0-9]{64})$",notes[0]["message"],re.M)
         must(digest not in archived,"Duplicated raw replica")
-        archived[digest]=read(notes,run,digest)
+        provenance=[n for n in notes if n["title"].startswith(public_integrity.PREFIX+" ")]
+        counters=[n for n in notes if n not in provenance]
+        data=read(counters,run,digest)
+        info=public_integrity.read(provenance,source,digest,data) if provenance else None
+        archived[digest]=data,info
     for job in source["jobs"]:
         digest=trial_digest(job)
         must(digest in archived,"Unmatched or reused public source")
-        data=archived.pop(digest)
+        data,info=archived.pop(digest)
         series=f"gha-{run}-{job['id']}"
         report,=[s for s in reports if s["name"]==series]
+        if info:
+            must(info["engine"]==report["commit"] and info["library"]==public_integrity.library(job),
+                 "Different engine or compiled library in the archive")
+            if builds is not None:
+                builds[series]=info
         check_rows(data,report)
         check_order(data,report)
         check_clocks(data,job)
@@ -240,15 +250,23 @@ def attach(source,audit,reports):
 
 def enrich(source,audit,reports):
     seen=defaultdict(list)
-    for r in attach(source,audit,reports):
+    builds={}
+    for r in attach(source,audit,reports,builds=builds):
         if r["rep"]:
             seen[r["series"],r["case"],r["cpus"],r["engine"]].append(r)
+    must(len(builds) in (0,len(reports)),"Missing environment for only part of the replication")
     for report in reports:
         report["counter_run"]=audit["id"]
+        if builds:
+            report["environment"]=builds[report["name"]]
         for cell in report["cells"]:
             if not cell["eligible"]:
                 continue
             group=seen[report["name"],cell["case"],cell["cpus"],cell["engine"]]
+            if builds:
+                signatures=sorted({r["answer_sha256"] for r in group})
+                cell["answer_count"]=len(signatures)
+                cell["answer_sha256"]=signatures[0] if len(signatures)==1 else None
             for name in ("logical_read","physical_read"):
                 if all(r[name] is not None for r in group):
                     cell[name]=median(r[name] for r in group)

@@ -203,6 +203,9 @@ jobs:
       - name: Report numerical trial counters 41 through 50
         if: inputs.filter == 'rounds'
         run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 40
+      - name: Report answer digests and compare installed package identities
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_integrity.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED"
 
   historical-review:
     if: inputs.intensity == 'review' && github.repository == 'FlorentCf/skarve' && github.event.repository.private == false
