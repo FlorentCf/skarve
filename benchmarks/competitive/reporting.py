@@ -323,7 +323,7 @@ SECTIONS = {
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
     "REPLICAS":("Later replication and additional public hosts",
-                ("temporal","replica","remaining","full","recipes","native","features","retiled","fixed")),
+                ("temporal","replica","remaining","full","recipes","native","features","retiled","fixed","transfer")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","terrain","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","percentiles","bundle","arrivals",

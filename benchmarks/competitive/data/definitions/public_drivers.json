@@ -26,5 +26,17 @@
     "operators.py": "41ac95169f96b10d805acd0ddcc99a4011cb7bb26812af25e89282c08bb88a09",
     "operator_builds.py": "31af872d76e58c0b140ecb3be7018b5aa84d54e6b66f3e4b940518faf59d40c4",
     "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58"
+  },
+  "6cf8826f80083a2c725c1e79d26fc1cfc7ea42e9": {
+    "run.py": "19d2f65497f31dca7c64255a769b272fdea730f3aeedda74aee66947b38acc6c",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "worker.R": "e31bfa03295dcd803b4d6010f0a223f8f628aec432754616fd6f14c8dedb8f76",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "cogzilla_parts.py": "4b03a6ce60dddc6cb061d68dbab6bcd11979456caa33be8f9e83a7169db15de1",
+    "boundary_sum.py": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "rectangles.py": "acb92d8ab65a76323b8eb79210498258659b697c6f249a4adddf2112f2689f24"
   }
 }

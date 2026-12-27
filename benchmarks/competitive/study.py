@@ -311,6 +311,7 @@ def remote_series(partial,candidate):
         ("population", "Brussels population replications", 52024124830, replications.POPULATION),
         ("layouts", "Matched Belgian SKV layouts", 52026462211, None),
         ("terrain", "WorldCover and elevation with extra readers", 52046260027, replications.TERRAIN),
+        ("transfer", "Three additional national WorldPop grids", None, replications.TRANSFER),
         ("fixed", "Fixed zones and grids on other hosts", None, replications.FIXED),
         ("live", "Live S3 with extra readers", None, None),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
@@ -345,6 +346,14 @@ def remote_series(partial,candidate):
         elif tag=="live":
             from live_review import load as read_live
             reports = read_live(path(run),candidate)
+        elif tag=="transfer":
+            import transfer
+            lock=path(jobs["transfer_lock"])
+            source=read_json(lock)
+            must(source["id"]==jobs["transfer_lock"] and source["updated_at"]<receipt["created_at"]
+                 and transfer.LOCK.read_bytes()==transfer.encode(transfer.freeze(lock)),
+                 "Unverified population inputs or clocks preceding their acquisition")
+            reports = replications.load(path(run),candidate,cases)
         elif tag=="features":
             reports = replications.load(path(run),candidate,cases,geojson=True)
         elif cases:

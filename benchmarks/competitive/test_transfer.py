@@ -7,6 +7,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from agreement import REG, ROOT
+from replications import BUDGETS, SUPPLEMENT, TRANSFER_ENGINES, pages, review
+from reproduce import CANDIDATE
+from transfer import PREFIX_COSTS, PROGRAM
 from transfer import (CASES, CRS, DEFINITION, HEADER, SITES, SOURCES, checked_manifest, definition,
                       digest, encode, freeze, geometry, manifest, sha, stage)
 
@@ -77,6 +81,47 @@ class TransferInputs(unittest.TestCase):
                     else:
                         changed[key][name]["blocks"]=[512,512]
                     self.assertRaises(ValueError,checked_manifest,changed)
+
+    def test_paired_release_keeps_two_index_bills(self):
+        grids=fixture()
+        data=checked_manifest(grids,locked=False)
+        drivers=json.loads((ROOT/"data/definitions/public_drivers.json").read_bytes())[SUPPLEMENT]
+        program=dict(reference=grids["references"],scripts={k:v for k,v in drivers.items() if k!="cogzilla_parts.py"},
+                     cases=list(CASES),engines=list(TRANSFER_ENGINES),cpus=list(BUDGETS),
+                     boundary="warm-files",cache_mib=128,stage="secondary",pairs=REG["secondary"]["repetitions"],
+                     module="e"*64,python="3.12.16",cogzilla="0.18.0",registration=sha(ROOT/"registration.json"),
+                     gdal_lock=sha(ROOT/"env/gdal-linux-64.lock"),prefix_builds="b"*64,skv_builds="c"*64,
+                     source=json.loads((ROOT/"env/sources.json").read_bytes())["cogzilla"]["sha256"])
+        def bills(size):
+            return "\n".join(f"{r} {n} {name} 42 {size} ok" for r in (1,2,3) for n in BUDGETS for name in SOURCES)
+        host=(f"Engine {CANDIDATE} • processor\nLibrary SHA-256 "+"d"*64+
+              "\nHoldout SHA-256 "+digest(encode(data))+"\nTrials SHA-256 "+"e"*64+
+              "\nIndex build\n"+bills(7000)+"\n"+PREFIX_COSTS+"\n"+bills(14000))
+        notes=[dict(title="Replication host and build costs",message=host),
+               dict(title=HEADER,message=json.dumps(grids)),dict(title=PROGRAM,message=json.dumps(program))]
+        for case in CASES:
+            for n in BUDGETS:
+                body=[f"{n} | {k} | 10 | 50 | 8 | 1e-10 | "+" ".join(["10"]*13) for k in TRANSFER_ENGINES]
+                notes.append(dict(title=f"Holdout replication · {case} · {n} CPU",
+                                  message="CPUs | configuration\n"+"\n".join(body)))
+        self.assertTrue(all(len(item["message"].encode())<3900 for item in notes))
+        def read(entries):
+            job=dict(id=71,conclusion="success",notices=[dict(title=k,message=v)
+                     for k,v in pages(entries,CASES).items()])
+            return review(job,42,CANDIDATE,CASES)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"inputs.json"
+            path.write_bytes(encode(grids))
+            with patch("transfer.LOCK",path):
+                result=read(notes)
+                self.assertEqual(len(result["cells"]),180)
+                self.assertEqual(len(result["pairs"]),306)
+                self.assertEqual(len(result["costs"]),90)
+                self.assertEqual({(b["target"],b["bytes"]) for b in result["costs"]},
+                                 {("skarve-skv",7000),("prefix-map",14000)})
+                self.assertRaises(ValueError,read,notes[:-1])
+                notes[0]["message"]=host.rsplit("\n",1)[0]
+                self.assertRaises(ValueError,read,notes)
 
 
 if __name__=="__main__":

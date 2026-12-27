@@ -6,6 +6,8 @@ import tempfile
 import unittest
 
 from agreement import REG, ROOT
+from reproduce import CANDIDATE
+from replications import SUPPLEMENT, TERRAIN_ENGINES
 from replications import BUDGETS, TERRAIN_HEADER, UNPACKED, pages, review, verify_terrain
 from terrain import (CASES, DEFINITION, DEM, GRIDS, HEADER, TILES, WC, WORLD_DIGEST,
                      checked_manifest, definition, digest, encode, sha, stage, validate_info)
@@ -62,24 +64,36 @@ class TerrainTests(unittest.TestCase):
             self.assertRaises(ValueError,verify_terrain,self.data,{**self.program,**patch})
 
     def test_preserve_complete_schedule(self):
+        self.check_schedule(SHA,UNPACKED,self.program,128,208)
+
+    def test_release_keeps_original_and_repaired_terrain_recipes(self):
+        drivers=json.loads((ROOT/"data/definitions/public_drivers.json").read_bytes())[SUPPLEMENT]
+        scripts={k:drivers[k] for k in (*self.program["scripts"],"cogzilla_parts.py")}
+        program=dict(self.program,scripts=scripts,engines=list(TERRAIN_ENGINES))
+        self.check_schedule(CANDIDATE,TERRAIN_ENGINES,program,144,240)
+        self.assertRaises(ValueError,verify_terrain,self.data,self.program,split=True)
+        self.assertRaises(ValueError,verify_terrain,self.data,program)
+        self.assertRaises(ValueError,verify_terrain,self.data,dict(program,scripts={}),split=True)
+
+    def check_schedule(self,candidate,engines,program,cells,pairs):
         manifest = checked_manifest(self.data)
         files = [f"{i} {n} {grid} 18 250 ok" for i in [3,2,1] for grid in (WC,DEM) for n in BUDGETS]
-        host = (f"Engine {SHA} • Example • CPUs [0,1,2,3]\nLibrary SHA-256 "+"d"*64+
+        host = (f"Engine {candidate} • Example • CPUs [0,1,2,3]\nLibrary SHA-256 "+"d"*64+
                 f"\nHoldout SHA-256 {digest(encode(manifest))}\nTrials SHA-256 "+"e"*64+
                 "\nIndex build\n"+"\n".join(files))
         notes = [dict(title="Replication host and build costs",message=host),
-                 dict(title=HEADER,message=json.dumps(self.data)),dict(title=TERRAIN_HEADER,message=json.dumps(self.program))]
+                 dict(title=HEADER,message=json.dumps(self.data)),dict(title=TERRAIN_HEADER,message=json.dumps(program))]
         for case in CASES:
             for n in BUDGETS:
-                body = [f"{n} | {k} | 10 | 50 | 8 | 1e-10 | "+" ".join(["10"]*13) for k in UNPACKED]
+                body = [f"{n} | {k} | 10 | 50 | 8 | 1e-10 | "+" ".join(["10"]*13) for k in engines]
                 notes.append(dict(title=f"Holdout replication · {case} · {n} CPU",
                                   message="CPUs | configuration\n"+"\n".join(body)))
         self.assertTrue(all(len(item["message"].encode())<4060 for item in notes))
         joined=pages(notes,CASES)
         job=dict(id=71,conclusion="success",notices=[dict(title=k,message=v) for k,v in joined.items()])
-        report=review(job,42,SHA,CASES)
-        self.assertEqual(len(report["cells"]),128)
-        self.assertEqual(len(report["pairs"]),208)
+        report=review(job,42,candidate,CASES)
+        self.assertEqual(len(report["cells"]),cells)
+        self.assertEqual(len(report["pairs"]),pairs)
         self.assertEqual(len(report["costs"]),32)
         self.assertRaises(ValueError,pages,notes[:-1],CASES)
 

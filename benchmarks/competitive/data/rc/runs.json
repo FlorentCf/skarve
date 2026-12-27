@@ -11,5 +11,7 @@
   "layouts": null,
   "terrain": null,
   "fixed": null,
-  "live": null
+  "live": null,
+  "transfer_lock": null,
+  "transfer": null
 }
