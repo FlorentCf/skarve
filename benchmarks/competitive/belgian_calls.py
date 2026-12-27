@@ -174,17 +174,21 @@ def match(job, report, source):
                 yield r
 
 
-def export_rows(data):
-    reports = [s for s in data["series"] if s["study"]=="belgium" and s["name"].endswith("-compute")]
-    if not reports:
-        return
-    from reproduce import CANDIDATE
-    if data["candidate"]!=CANDIDATE:
-        return
-    ledger = read_json(ROOT/"data/rc/runs.json")
-    review = read_json(ROOT/f"data/actions/{ledger['review']}.json")
-    must(review["id"]==ledger["review"] and len(reports)==4,"Incomplete release review")
-    for s in reports:
+def replay(reports,source,review):
+    physical = [s for s in reports if s["name"].endswith("-compute")]
+    must(len(physical)==4 and len(review["jobs"])==4 and review["conclusion"]=="success",
+         "Incomplete release review")
+    for s in physical:
         shard = s["name"].split("-")[-2]
         job, = [j for j in review["jobs"] if j["name"]==f"paired-review ({shard})"]
-        yield from match(job,s,ledger["belgium"])
+        yield from match(job,s,source)
+
+
+def export_rows(data):
+    from reproduce import CANDIDATE
+    reports = [s for s in data["series"] if s["study"]=="belgium"]
+    if reports and data["candidate"]==CANDIDATE:
+        ledger = read_json(ROOT/"data/rc/runs.json")
+        review = read_json(ROOT/f"data/actions/{ledger['review']}.json")
+        must(review["id"]==ledger["review"],"Wrong Belgian release review")
+        yield from replay(reports,ledger["belgium"],review)

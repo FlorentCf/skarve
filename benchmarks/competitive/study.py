@@ -344,6 +344,15 @@ def remote_series(partial,candidate):
         elif tag=="belgium":
             review = 51997843431 if early else jobs["review"]
             reports = belgium.load(path(review),run,candidate)
+            if not early:
+                from belgian_calls import replay as belgian_replay
+                audit = read_json(path(review))
+                must(audit["id"]==review and audit["created_at"]>=receipt["created_at"],
+                     "Unexpected review identity or date")
+                planned = sum(c["warmups"]+13 for s in reports if s["name"].endswith("-compute")
+                              for c in s["cells"])
+                must(sum(1 for _ in belgian_replay(reports,run,audit))==planned,
+                     "Incomplete Belgian per-call counters")
         elif tag=="layouts":
             from layout_review import load as read_layouts
             reports = read_layouts(path(run),candidate)
