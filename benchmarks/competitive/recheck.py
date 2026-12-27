@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -156,11 +157,27 @@ def diagnostics(group,folder,candidate):
         import affine_review as reader
     elif group=="bands":
         import band_review as reader
+    elif group=="partitions":
+        import partition_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:
         raise ValueError(group)
     return reader.analyze(folder,candidate)
+
+
+def earliest_start(record):
+    """A later edit can name an object that was absent from the original message."""
+    handoff=record["handoff"]
+    stamps=[handoff["created_at"],handoff["updated_at"]]
+    for run in record["workflows"]:
+        stamps.append(run["updated_at"])
+        stamps.extend(j["completed_at"] for j in run["jobs"] if j["conclusion"]=="success")
+    from datetime import datetime
+    for stamp in stamps:
+        must(datetime.strptime(stamp,"%Y-%m-%dT%H:%M:%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")==stamp,
+             "Unexpected CI timestamp")
+    return max(stamps)
 
 
 def gather(*,partial=False,compare_git=False):
@@ -170,7 +187,7 @@ def gather(*,partial=False,compare_git=False):
     results={}
     runs=set()
     public=RECHECK/"public"
-    start=read_json(RECHECK/"freeze.json")["handoff"]["created_at"]
+    start=earliest_start(read_json(RECHECK/"freeze.json"))
     known=set(WORKERS)|set(DIAGNOSTICS)
     must({p.name for p in public.glob("*")}<=known and
          {p.stem for p in (RECHECK/"panels").glob("*.json")}<=PANELS.keys(),"Unclaimed study")
@@ -225,6 +242,31 @@ def contrast(data):
                                    "original","replacement"))
 
 
+def scope(data):
+    """Make every earlier study visible, including those outside the replacement scope."""
+    from method_index import counted
+    from reporting import table
+    with (ROOT/"data/export/status.csv").open(newline="") as stream:
+        before=Counter(r["study"] for r in csv.DictReader(stream))
+    after=Counter(r["study"] for r in counted(data))
+    must(before and after and data.get("recheck"),"Missing study roster")
+    yield "## Which comparisons still describe the earlier build?"
+    yield ("This inventory counts scheduled settings in each study, including exclusions and repeats "
+           "on different hosts. A zero in the new column means no new observation in this study. "
+           "The initial observations remain visible in the [original inventory](METHODS.md). "
+           "The list covers timed series. See [separate checks](tables/RECHECK_VALIDATION.md) "
+           "and [selected bands](tables/RECHECK_BANDS.md) for additional diagnostics. "
+           "Equal counts do not guarantee the same host, eligibility, or performance. "
+           "Confirmation counts depend on the trigger for each build. "
+           "No time from one object is paired with a time from the other in the competitive results.")
+    def key(tag):
+        return (bool(after[tag]),tag)
+    yield table(["Study","Initial settings","New settings","Scope"],
+                ([tag,before[tag],after[tag],"Initial only" if not after[tag] else
+                  "New only" if not before[tag] else "Both"]
+                 for tag in sorted(before.keys()|after.keys(),key=key)))
+
+
 def render(data):
     """Same tables and pairing logic. Keep links and file names specific to this revision."""
     from export_study import html
@@ -250,12 +292,12 @@ def render(data):
     must({s["study"] for s in data["series"]}<=assigned,"Missing replacement tables")
     result={"tables/RECHECK_"+key+".md":reporting.page(value) for key,value in tables.items()}
     result["RECHECK_LOSSES.md"]=reporting.page(reporting.losses(data,list(external(data))))
+    result["RECHECK_METHODS.md"]=reporting.page([*reporting.methods(data),*scope(data)])
     for name,value in result.items():
         body=value.replace("COMPETITIVE_RESULTS.md","RECHECK.md").replace(
             "data/export/","data/recheck/export/").replace("(tables/CLOCKS.md)","(tables/RECHECK_CLOCKS.md)")
-        body=body.replace("](SESSIONS.md)","](RECHECK_SESSIONS.md)")
-        if name=="tables/RECHECK_SESSIONS.md":
-            body=body.replace("](ACCESS.md)","](RECHECK_ACCESS.md)")
+        body=body.replace("](SESSIONS.md)","](RECHECK_SESSIONS.md)").replace(
+            "](ACCESS.md)","](RECHECK_ACCESS.md)").replace("](dashboard.html)","](recheck.html)")
         title,sep,rest=body.partition("\n")
         result[name]=title+" · `"+data["candidate"][:7]+"`"+sep+rest
     result["tables/RECHECK_VALIDATION.md"]=verification.output(

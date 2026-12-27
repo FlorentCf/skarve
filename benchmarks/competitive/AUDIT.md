@@ -370,3 +370,22 @@ MULTIPOLYGON (((1 12,12 22,23.015625 12,12 2,1 12),(8 15,16 15,16 9,8 9,8 15)))
 The west half contributes two classes of 43 each. The east half contributes two classes of 2,757/64 each. The sum through 9 is exactly 86.078125 of 172.15625. The inverse CDF reaches one half **at 9**. The [recorded tables](data/rc/public/affine/probes.json) gave 500 for both `p50` and `median` in the bundle on every grid, including both available SKV grids. The north-up table got the 214 participating pixels, total coverage and weighted sum of 374,225.765625 right. Reversing the small horizontal shift retained the failure. A repair specific to four equal classes or to polygons without holes would leave this case untested.
 
 The [independent review](affine_review.py) classifies each wrong answer against the exact masses. The table API does not expose the unrounded intermediate masses here. The diagnostics establish an output failure at those boundaries. They cannot by themselves locate which numerical operation causes it.
+
+## Does merging partials or crossing tiles cause the rank problem?
+
+**The same discrete error occurs in a single call and after every merge order.** On [the original build](https://github.com/FlorentCf/skarve/actions/runs/52111913250), every one of the 2,880 full merges per pass returned the same tested values as the whole-polygon call. Changing the split point, part order or storage layout did not correct the ranks. All 120 omissions reported incomplete and all 120 duplicate-window submissions were rejected per pass. The two sets of [observations](data/rc/public/partitions/probes.json) match. This checks the [one-raster contract](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd6b102a4292ac45da09c148b/docs/batch.md#one-zone-several-workers) on these inputs. It does not cover separate files.
+
+The [fixture](partition_probe.py) divides a 512 × 512 one-metre grid with southwest corner at (0, 0) in EPSG:3857 into four quadrants. Use values 1, 9, 500 and 8,192 in SW, SE, NE and NW order. The larger witness is `POLYGON ((31 256, 256 41, 481 256, 256 471, 31 256))`. Each quadrant contributes 225 × 215 / 2 = 24,187.5 pixels. The coverage 96,750, sum 210,479,625 and the four returned masses were exact. The returned category fractions were all 0.25. The method reported an exact inverse CDF and a smallest-value class tie rule.
+
+| Field | Exact | Ordinary call | Every complete merge |
+|---|---:|---:|---:|
+| p10 | 1 | 1 | 1 |
+| p25 | 1 | 9 | 9 |
+| p50 and median | 9 | 500 | 500 |
+| p75 | 500 | 8,192 | 8,192 |
+| p90 | 8,192 | 8,192 | 8,192 |
+| Majority | 1 | 500 | 500 |
+
+Reproduce with the [predeclared](DECISIONS.md#27-december--do-single-raster-partials-agree-across-storage-boundaries) `partitions` filter or inspect `diamond_225_215` in the [independent replay](partition_review.py). It uses LZW strips 128 rows high, LZW 128-pixel tiles and two verified SKVs with 64- and 256-pixel chunks. Every split covers the raster exactly. Rational clipping checks the covered area in each quadrant and window. Each merge uses all four parts from one source. Changing arrival order reuses the same four results.
+
+Across all 15 polygons, two balanced diamonds gave wrong rank vectors. All three diamonds and three deliberately unbalanced polygons gave wrong majorities. Moving the upper vertex can break a median tie while preserving a tie between the two heaviest classes. Both rectangle families, including exact decimal tenths, passed throughout. This gives six distinct inputs with a wrong decision, 24 whole calls across representations and 1,152 complete merges per pass. The repeated errors measure reproducibility of the [known blocker](#a-balanced-diamond-changes-the-median-and-majority). They provide no estimate of real-world prevalence. [Results by shape and layout](tables/VALIDATION.md#splitting-a-polygon-across-four-windows)

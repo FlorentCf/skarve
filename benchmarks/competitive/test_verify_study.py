@@ -28,7 +28,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_candidate_handoff_is_distinct_from_a_partial_or_complete_study(self):
         freeze=Path("data/recheck/freeze.json")
-        cohort={Path(s) for s in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md",
+        cohort={Path(s) for s in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md","RECHECK_METHODS.md",
                                   "data/recheck/intervals.csv","data/recheck/export/decisions.csv")}
         self.assertIsNone(replacement_stage(self.paths))
         self.assertEqual(replacement_stage(self.paths|{freeze}),"handoff")

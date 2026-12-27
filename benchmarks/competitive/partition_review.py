@@ -183,6 +183,11 @@ def analyze(folder=BASE,candidate=CANDIDATE):
          and report["driver"]==sha(ROOT/"partition_probe.py")
          and report["library"]==meta["binaries"]["libraster_engine.so"]
          and report["cpu"]==min(meta["cpu_ids"]),"Different driver, library or CPU")
+    if candidate!=CANDIDATE:
+        original=read_json(BASE/"probes.json")
+        must(original["candidate"]==CANDIDATE and original["driver"]==report["driver"] and
+             all(original["inputs"][k]==report["inputs"][k] for k in ("strips","tiles")),
+             "Replacement must use the identical TIFF fixtures")
     result=review(report)
     return dict(candidate=candidate,run=meta["run"],**result)
 

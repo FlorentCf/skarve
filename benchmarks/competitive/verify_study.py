@@ -103,7 +103,7 @@ def check_links(root, files):
 def replacement_stage(files):
     """Only a standalone CI handoff may be sealed before all replacement results exist."""
     freeze=Path("data/recheck/freeze.json")
-    docs={Path(a) for a in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md")}
+    docs={Path(a) for a in ("RECHECK.md","recheck.html","RECHECK_LOSSES.md","RECHECK_METHODS.md")}
     published={p for p in files if p.is_relative_to("data/recheck") or p in docs or
                p.as_posix().startswith("tables/RECHECK_")}
     if not published:

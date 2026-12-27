@@ -187,3 +187,52 @@ Of 168 planned tables, 168 returned rows, 112 passed and 0 failed to return a ta
 | next value at exact CDF crossing | 1668 |
 
 [Every disagreement with exact class masses](../data/export/affine_disagreements.csv). Counts include both median fields and repeated configurations.
+
+## Splitting a polygon across four windows
+
+All four windows come from the same raster. The [run](https://github.com/FlorentCf/skarve/actions/runs/52111913250) reads a stripped and a tiled LZW TIFF and two SKVs with 64- or 256-pixel chunks. Every case has a whole request, a ranks-only request and two different splits. All 24 permutations of each set of four parts use the same [geometry and class values](../partition_probe.py). [Raw outputs](../data/rc/public/partitions/probes.json) · [Independent replay](../partition_review.py).
+
+The partials are combined once per order. A whole call and a merge can agree on a wrong answer. Wrong compares against exact areas using strict ranks and classes and the registered numerical bound for additive fields. Different compares a complete vector of returned fields with the whole request, including final digits. A changed order means more than one such vector across the permutations. Missing answers have no score. The two negative controls omit and duplicate the southeastern window. Each part covers a positive area.
+
+Each pass plans 60 whole and 60 rank-only calls, 120 splits and 2,880 full merges. The last two columns count correct handling of 120 tests each.
+
+| Build | Pass | Whole | Wrong | Rank only | Wrong | Merges | Wrong | Compared | Different | Changed orders | Missing completion | Omission flagged | Duplicate rejected |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 63efb72 | 1 | 60 | 24 | 60 | 8 | 2880 | 1152 | 2880 | 0 | 0 | 0 | 120 | 120 |
+| 63efb72 | 2 | 60 | 24 | 60 | 8 | 2880 | 1152 | 2880 | 0 | 0 | 0 | 120 | 120 |
+
+### Partition detail · pass 1
+
+The two passes produced identical records.
+
+Each case row combines four formats and 192 planned full merges. Each format row combines all 15 cases. Bundle changes count differences on common rank fields between the two whole requests. The full accounting includes returned and compared counts per row.
+
+| Group | Wrong whole | Wrong ranks | Bundle changes | Merges | Wrong merges | Different from whole | Changed orders |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| rectangle_2_5 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| tenths_2_5 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| diamond_2_5 | 4 | 4 | 0 | 192 | 192 | 0 | 0 |
+| short_2_5 | 4 | 0 | 0 | 192 | 192 | 0 | 0 |
+| tall_2_5 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| rectangle_67_149 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| tenths_67_149 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| diamond_67_149 | 4 | 0 | 0 | 192 | 192 | 0 | 0 |
+| short_67_149 | 4 | 0 | 0 | 192 | 192 | 0 | 0 |
+| tall_67_149 | 4 | 0 | 0 | 192 | 192 | 0 | 0 |
+| rectangle_225_215 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| tenths_225_215 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| diamond_225_215 | 4 | 4 | 0 | 192 | 192 | 0 | 0 |
+| short_225_215 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| tall_225_215 | 0 | 0 | 0 | 192 | 0 | 0 | 0 |
+| strips | 6 | 2 | 0 | 720 | 288 | 0 | 0 |
+| tiles | 6 | 2 | 0 | 720 | 288 | 0 | 0 |
+| skv64 | 6 | 2 | 0 | 720 | 288 | 0 | 0 |
+| skv256 | 6 | 2 | 0 | 720 | 288 | 0 | 0 |
+
+| Field | Wrong whole | Wrong ranks only | Wrong merges | Different from whole |
+| --- | --- | --- | --- | --- |
+| majority | 24 | 0 | 1152 | 0 |
+| median | 8 | 8 | 384 | 0 |
+| p25 | 8 | 8 | 384 | 0 |
+| p50 | 8 | 8 | 384 | 0 |
+| p75 | 8 | 8 | 384 | 0 |

@@ -324,6 +324,7 @@ python -BS probe_review.py --out "$work/probe-review.json"
 python -BS challenge_review.py --out "$work/challenge-review.json"
 python -BS affine_review.py --out "$work/affine-review.json"
 python -BS band_review.py --out "$work/band-review.json"
+python -BS partition_review.py --out "$work/partitions.json"
 # Rebuild the rational masses and independently compare all clipped cells with GEOS.
 "$py" -B affine_oracle.py --geos
 # To also rebuild every codec answer from the seeded arrays, use the NumPy environment.
@@ -364,7 +365,7 @@ Use the frozen SHA with the same manual workflow commands as above. The complete
 | Workflow mode | Filters | Evidence |
 |---|---|---|
 | `study` | `family temporal http zarr tiles commands sessions formats metrics geometry defaults methods` | Measured series, including construction on that VM where required |
-| `study` | `probes challenge effects versions reopens footprint imports affine bands` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
+| `study` | `probes challenge effects versions reopens footprint imports affine bands partitions` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
 | `replicate` | `layouts full population native transfer strips` | Both hosts plus `review-pairs` with `filter=rounds` for the same source run |
 | `replicate` | `live scale` | Original records for both hosts, no paired review |
 
@@ -385,7 +386,7 @@ python -BS recheck.py --write
 python -BS audit_decisions.py --replacement
 ```
 
-The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
+The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. The new methods inventory shows which series ran on each revision, including older observations that were never repeated. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
 
 ### Paired runs and special workloads
 

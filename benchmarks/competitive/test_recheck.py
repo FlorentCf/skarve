@@ -18,6 +18,14 @@ class Verification(unittest.TestCase):
         self.assertRaises(ValueError,check.inputs,folder,"family",CANDIDATE)
         self.assertRaises(ValueError,check.inputs,folder,"http","f"*40)
 
+    def test_inventory_does_not_transfer_an_untested_study(self):
+        samples=check.inputs(RELEASE/"public/http","http",CANDIDATE)
+        text="\n".join(check.scope(dict(series=samples,recheck=True)))
+        self.assertIn("| primary | 180 | 0 | Initial only |",text)
+        self.assertIn("| http-0 | 10 | 10 | Both |",text)
+        self.assertIn("[original inventory](METHODS.md)",text)
+        self.assertRaises(ValueError,list,check.scope(dict(series=[])))
+
     def test_panel_replay(self):
         source=read_json(RELEASE/"runs.json")["layouts"]
         review=read_json(RELEASE/"counters.json")["layouts"]
@@ -67,7 +75,7 @@ class Verification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             with patch("recheck.RECHECK",root),patch("recheck.frozen",return_value="f"*40):
-                (root/"freeze.json").write_text('{"handoff":{"created_at":"2026-01-01"}}')
+                (root/"freeze.json").write_bytes((RELEASE/"freeze.json").read_bytes())
                 self.assertRaises(ValueError,check.gather)
                 study=check.gather(partial=True)
                 self.assertEqual(study["series"],[])
@@ -75,6 +83,16 @@ class Verification(unittest.TestCase):
                 self.assertRaises(ValueError,check.render,study)
                 self.assertRaises(ValueError,check.publish,study)
         self.assertRaises(ValueError,location,"c"*40)
+
+    def test_require_the_posted_sha_and_ci_before_measurement(self):
+        record=read_json(RELEASE/"freeze.json")
+        self.assertEqual(check.earliest_start(record),"2026-12-27T02:32:36Z")
+        record["handoff"]["updated_at"]="2026-12-27T03:00:00Z"
+        self.assertEqual(check.earliest_start(record),"2026-12-27T03:00:00Z")
+        record["workflows"][0]["updated_at"]="2026-12-27T04:00:00Z"
+        self.assertEqual(check.earliest_start(record),"2026-12-27T04:00:00Z")
+        record["handoff"]["created_at"]="not a timestamp"
+        self.assertRaises(ValueError,check.earliest_start,record)
 
     def test_original_family_intact(self):
         outcomes=check.original()

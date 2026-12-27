@@ -8,6 +8,7 @@ import affine_review
 import challenge_review
 from evidence import must, read_json
 import probe_review
+import partition_review
 from reproduce import CANDIDATE, ROOT
 
 
@@ -46,8 +47,9 @@ def load(data):
     extra=read("challenge",challenge_review)
     affine=read("affine",affine_review)
     return dict(candidate=sha,base=base.relative_to(ROOT).as_posix(),
-                runs={k:read_json(base/k/"receipt.json")["run"] for k in ("probes","challenge","affine")},
+                runs={k:read_json(base/k/"receipt.json")["run"] for k in ("probes","challenge","affine","partitions")},
                 identical_raw=p["identical_raw"],changed=sorted(p["changed"]),passes=reopen(p),
+                partitions=partition_summaries(read("partitions",partition_review)),
                 challenge=extra,affine=summarize(affine))
 
 
@@ -214,9 +216,80 @@ def output(report,prior=None):
         put(table(["Decision","Disagreements"],sorted(a["decisions"].items())))
         put(f"[Every disagreement with exact class masses](../{data}/affine_disagreements.csv). "
             "Counts include both median fields and repeated configurations.")
+    result.extend(partition_section(report,prior))
     return page(result)
 
 
 def save(report,out):
     body=json.dumps(report,indent=2,sort_keys=True,allow_nan=False)+"\n"
     (out/"verification.json").write_text(body,encoding="utf-8")
+
+def partition_summaries(report):
+    known=report["known"]
+    order=list(known)
+    layouts=list(partition_review.p.FORMATS)
+    summary=[]
+    for i,totals in enumerate(report["summary"],1):
+        observations=[r for r in report["records"] if r["rep"]==i]
+        must(len(observations)==len(order)*len(layouts) and
+             {(r["case"],r["layout"]) for r in observations}=={(k,n) for k in order for n in layouts},
+             "Incomplete merge ledger")
+        must(totals==partition_review.counts(observations),"Changed merge summary")
+        cases={k:partition_review.counts([r for r in observations if r["case"]==k]) for k in order}
+        by_format={n:partition_review.counts([r for r in observations if r["layout"]==n]) for n in layouts}
+        summary.append(dict(all=totals,by_case=cases,by_format=by_format))
+    return dict(passes=summary,identical=report["identical"])
+
+
+def partition_section(report,prior=None):
+    from reporting import table
+    current=report["partitions"]
+    header="https://github.com/FlorentCf/skarve/actions/runs/"+str(report["runs"]["partitions"])
+    yield "## Splitting a polygon across four windows"
+    yield ("All four windows come from the same raster. The [run]("+header+") reads a stripped "
+           "and a tiled LZW TIFF and two SKVs with 64- or 256-pixel chunks. Every case has a whole "
+           "request, a ranks-only request and two different splits. All 24 permutations of each set of "
+           "four parts use the same [geometry and class values](../partition_probe.py). "
+           "[Raw outputs](../"+report["base"]+"/partitions/probes.json) · [Independent replay](../partition_review.py).")
+    yield ("The partials are combined once per order. A whole call and a merge can agree on a wrong "
+           "answer. Wrong compares against exact areas using strict ranks and classes and the registered "
+           "numerical bound for additive fields. Different compares a complete vector of returned fields "
+           "with the whole request, including final digits. A changed order means more than one such vector "
+           "across the permutations. Missing answers have no score. The two negative controls omit and "
+           "duplicate the southeastern window. Each part covers a positive area.")
+    items=[(report["candidate"][:7],current)]
+    if prior:
+        items.insert(0,(prior["candidate"][:7],prior["partitions"]))
+    def totals():
+        for label,info in items:
+            for n,stage in enumerate(info["passes"],1):
+                r=stage["all"]
+                yield [label,n,r["whole"]["returned"],r["whole"]["wrong"],r["ranks"]["returned"],
+                       r["ranks"]["wrong"],r["merged"],r["wrong"],r["compared"],r["differs"],r["order_changes"],
+                       r["incomplete"],r["omitted_incomplete"],r["duplicate_rejected"]]
+    yield ("Each pass plans 60 whole and 60 rank-only calls, 120 splits and 2,880 full merges. "
+           "The last two columns count correct handling of 120 tests each.")
+    yield table(["Build","Pass","Whole","Wrong","Rank only","Wrong","Merges","Wrong","Compared",
+                 "Different","Changed orders","Missing completion","Omission flagged","Duplicate rejected"],
+                totals())
+    def subrow(name,r):
+        return [name,r["whole"]["wrong"],r["ranks"]["wrong"],r["bundle_changes"],r["merged"],
+                r["wrong"],r["differs"],r["order_changes"]]
+    for i,stage in enumerate(current["passes"],1):
+        if i==2 and current["identical"]:
+            continue
+        yield "### Partition detail · pass "+str(i)
+        if current["identical"]:
+            yield "The two passes produced identical records."
+        yield ("Each case row combines four formats and 192 planned full merges. Each format row combines "
+               "all 15 cases. Bundle changes count differences on common rank fields between the two whole "
+               "requests. The full accounting includes returned and compared counts per row.")
+        yield table(["Group","Wrong whole","Wrong ranks","Bundle changes","Merges","Wrong merges",
+                     "Different from whole","Changed orders"],
+                    (subrow(k,g) for key in ("by_case","by_format") for k,g in stage[key].items()))
+        s=stage["all"]
+        names=sorted(set(s["fields"])|set(s["whole"]["fields"])|set(s["ranks"]["fields"])|set(s["disagree"]))
+        if names:
+            yield table(["Field","Wrong whole","Wrong ranks only","Wrong merges","Different from whole"],
+                        [[k,s["whole"]["fields"].get(k,0),s["ranks"]["fields"].get(k,0),s["fields"].get(k,0),
+                          s["disagree"].get(k,0)] for k in names])

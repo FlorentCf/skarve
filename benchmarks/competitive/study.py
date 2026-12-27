@@ -380,6 +380,9 @@ def check_drivers():
         validate_affine()
     if (RELEASE/"public/bands").exists():
         validate_bands()
+    if (RELEASE/"public/partitions").exists():
+        from partition_review import analyze as validate_partitions
+        validate_partitions()
     for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
         for key,digest in files.items():
             raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)

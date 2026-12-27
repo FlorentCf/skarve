@@ -238,7 +238,7 @@ def registered(data):
     if "imports-warm" in reports or data.get("recheck"):
         yield from stability(data)
     yield "## Throughput and resource counters"
-    access="original RC startup checks" if data.get("recheck") else "startup and memory checks"
+    access="startup and memory checks"
     yield ("Zones/s counts whole reported zones and divides by median elapsed seconds. CPU is median "
            "process CPU time in ms. Peak is the highest process high-water mark in MiB across timed rounds. "
            f"**Skarve includes an unnecessary pandas import here.** See the [{access}]"
@@ -686,9 +686,12 @@ def methods(data):
            "The inventory describes projects, including options that were only investigated. "
            "The presence of one adapter here does not cover every mode of that project.")
     yield "## Completion by study"
+    clocks=("The initial study's two Belgian clocks count once in the scope comparison below. "
+            if data.get("recheck") else
+            "The established Belgian suite has two clocks for the same executions. "
+            "This ledger counts them once after checking that the records match. ")
     yield ("A setting means one workload, CPU budget, configuration and series. "
-           "The established Belgian suite has two clocks for the same executions. "
-           "This ledger counts them once after checking that the records match. "
+           f"{clocks}"
            "Separate confirmation and replication runs are distinct observations. "
            "The pilot, untimed diagnostics and abandoned setup jobs stay outside this denominator.")
     yield ("**Eligible** means the setting passed its own measurement and numerical gates, including "
@@ -697,7 +700,7 @@ def methods(data):
            "wrong answers, resource limits and unavailable workers. A missing scheduled measurement "
            "counts against completion. A failed warm-up can block an entire schedule. The last column "
            "measures unfilled or unusable slots, not the probability of a crash per execution. "
-           "Local 'unavailable' counts identify skipped slots explicitly. A dash means the counter was "
+           "Recorded 'unavailable' counts identify skipped slots explicitly. A dash means the counter was "
            "not recorded. A valid answer under another definition may fill a slot without ranking.")
 
     def totals(group):

@@ -789,6 +789,38 @@
     "trials": 1764
   },
   {
+    "artifact_sha256": "sha256:d0450631e8206fc7fef23a013b2c97ae22e3d54ae3eaef66d184447194b5f855",
+    "binaries": {
+      "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+      "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+    },
+    "builds": 0,
+    "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu_ids": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "diagnostic_sha256": "6615ea65011f459feb71cf5df452a016170c54d3b7d47ff597cf1a6b11e7b736",
+    "driver": "d9ae42cfbf2a577641f3878b674a284796a2d684",
+    "finished": "2026-12-27T13:02:43Z",
+    "kernel": "7.0.0-1020-azure",
+    "measurement": 52111913250,
+    "parts": 1,
+    "python": "3.12.16",
+    "receipt": "data/rc/public/partitions/receipt.json",
+    "receipt_sha256": "f574551d9a7f5a3c2de78462bc2c6daa4733ad0be8eccb4c3f50f089a95ba9aa",
+    "review": 52112584954,
+    "review_driver": "d9ae42cfbf2a577641f3878b674a284796a2d684",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "series": [],
+    "started": "2026-12-27T12:57:24Z",
+    "study": "partitions",
+    "trials": 0
+  },
+  {
     "artifact_sha256": "sha256:5cf7c90ac7556f7fb559712403086dd14742de490df1406464544bfa0fdad55f",
     "binaries": {
       "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",

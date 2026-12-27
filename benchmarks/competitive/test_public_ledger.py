@@ -77,8 +77,8 @@ class StudyLedger(unittest.TestCase):
                 self.assertIn(step,SERIES)
         self.assertEqual(plans["family"].split(),["compile","primary","confirm"])
         self.assertEqual(plans["probes"],"")
-        from public_review import EXPERIMENTS
-        self.assertIn("partitions",EXPERIMENTS)
+        from public_review import DIAGNOSTICS
+        self.assertIn("partitions",DIAGNOSTICS)
         self.assertEqual(plans["partitions"],"")
         from recheck import WORKERS
         for key,steps in WORKERS.items():

@@ -64,6 +64,20 @@ class PartitionChecks(unittest.TestCase):
         self.assertEqual(Counter(map(len,orders)),{4:48,3:2,5:2})
 
 class ReviewTests(unittest.TestCase):
+    def test_large_diamond_evidence_on_the_initial_build(self):
+        import partition_review as reader
+        raw=reader.read_json(reader.BASE/"probes.json")
+        self.assertEqual(raw["candidate"],reader.CANDIDATE)
+        key="diamond_225_215"
+        ref=reader.exact(("diamond",225,215))
+        self.assertEqual([ref[k] for k in ("sum","count","median","majority")],[210479625,96750,9,1])
+        for batch in raw["passes"]:
+            for trials in batch.values():
+                whole=trials[key]["whole"]["answer"]
+                result=reader.response(raw["answers"][whole],False)
+                self.assertEqual([result[k] for k in reader.ADDITIVE],[210479625,96750]+[24187.5]*4)
+                self.assertEqual([result[k] for k in reader.DISCRETE],[1,9,500,8192,8192,500,500])
+
     def fixture(self):
         import copy
         inputs={k:dict(sha256="0"*64) for k in p.FORMATS}

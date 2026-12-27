@@ -35,6 +35,27 @@ class Results(unittest.TestCase):
                          [12_095_797,3_781_150,148_392,3_929_542,3])
         self.assertEqual(case["carve"]["duplicate"],0)
 
+    def test_partition_order_and_truth_are_independent(self):
+        study=self.base["partitions"]
+        self.assertTrue(study["identical"])
+        self.assertEqual(len(study["passes"]),2)
+        self.assertEqual(study["passes"][0],study["passes"][1])
+        first=study["passes"][0]
+        summary=first["all"]
+        self.assertEqual(summary["merged"],summary["compared"])
+        self.assertEqual((summary["merged"],summary["wrong"],summary["differs"]),(2880,1152,0))
+        self.assertEqual((summary["order_changes"],summary["incomplete"],summary["failed"]),(0,0,0))
+        self.assertEqual((summary["omitted_incomplete"],summary["duplicate_rejected"]),(120,120))
+        self.assertEqual(summary["worst_merged"],0)
+        self.assertEqual([x["wrong"] for x in first["by_format"].values()],[288]*4)
+        large=first["by_case"]["diamond_225_215"]
+        self.assertEqual((large["wrong"],large["ranks"]["wrong"]),(192,4))
+        self.assertEqual(first["by_case"]["tenths_225_215"]["wrong"],0)
+        view="\n".join(v.partition_section(self.base,self.base))
+        self.assertIn("duplicate the southeastern window",view)
+        self.assertIn("diamond_225_215",view)
+        self.assertNotIn("Partition detail · pass 2",view)
+
     def test_empty_second_pass_is_still_a_change(self):
         changes=dict(identical_raw=False,first=self.base["passes"][0],changed={"cli":[]})
         report=dict(self.base,passes=v.reopen(changes),changed=["cli"],identical_raw=False)
