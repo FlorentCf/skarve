@@ -64,6 +64,9 @@ def validate(metadata):
     elif metadata.get("category")=="decoded":
         from decoded import verify
         verify(metadata)
+    elif metadata.get("category")=="response":
+        from response import verify
+        verify(metadata)
     else:
         must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
     stage = metadata["stage"]
@@ -96,13 +99,19 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
-    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite", "batch-readers"):
+    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite",
+                                "batch-readers", "response"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
                 or not isinstance(observed,list) or not observed
                 or any(type(c) is not int or c not in expected for c in observed)):
             return "Missing or out-of-budget CPU affinity evidence"
+    if meta.get("category")=="response":
+        from response import inspect
+        issue = inspect(row)
+        if issue:
+            return issue
     if meta.get("category")=="batch-readers":
         from batch_readers import inspect
         issue = inspect(row)
@@ -302,6 +311,9 @@ def summarize(series, meta, name, cpus, engine, trials, *, batch=None):
             summary.update(first_ms=median(a[0] for a in seq),
                            next_ms=median(median(a[1:]) for a in seq),
                            query_p95_ms=median(percentile(a, .95) for a in seq))
+            if meta.get("category")=="response":
+                summary.update(opened_ms=metric("opened_ms"),
+                               first_total_ms=median(r["delivery_ms"][0] for r in valid.values()))
     if meta["boundary"]=="arrivals":
         from changing import prefix_times
         prefixes = [prefix_times(r) for r in valid.values()]
@@ -368,7 +380,11 @@ def integral_builds(folder, meta):
     info = read_json(folder/"host.json")
     for key in ("holdout", "cpu_ids"):
         must(meta[key] == info[key], f"Different {key} for the integral image")
-    must(meta["scripts"]["rectangles.py"] == info["program"], "Different integral image code")
+    builder = meta["scripts"]["rectangles.py"]
+    if meta.get("category")=="response":
+        from response import PREFIX_BUILDER
+        builder = PREFIX_BUILDER
+    must(builder == info["program"], "Different integral image code")
     rowwise = "prefix-map" in meta.get("engines",[])
     must(info.get("mode","build")==("rows" if rowwise else "build"),"Wrong cumulative sum construction")
     if rowwise:
@@ -545,6 +561,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
             if meta.get("category")=="decoded":
                 from decoded import SKARVE
                 targets = [k for k in SKARVE if k in group]
+            if meta.get("category")=="response":
+                from response import TARGETS
+                targets = list(TARGETS)
             competitors = [k for k in meta["engines"] if k not in targets]
             for target in targets:
                 rivals = list(competitors)
@@ -558,6 +577,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                     rivals.extend(r for r in ("skarve-skv","skarve-preload") if r in group)
                 if target=="skarve-skv" and "skarve-cog" in group:
                     rivals.append("skarve-cog")
+                if target=="skarve-memory":
+                    rivals.append("skarve-skv")
                 for rival in rivals:
                     item = contrast(group[target], group[rival], stage)
                     contrasts.append(item)

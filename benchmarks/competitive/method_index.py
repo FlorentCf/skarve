@@ -24,6 +24,7 @@ def recipes():
     add(s,"skarve-carve-skv","Call carve once per polygon on a compiled SKV.")
     add(s,"skarve-preload","Direct records with pandas explicitly imported as a control.")
     add(s,"skarve-preload-skv","SKV records with pandas explicitly imported as a control.")
+    add(s,"skarve-memory","Read the TIFF with Rasterio and open a Skarve array on the session clock.")
     add(s,"skarve-xarray","Read Zarr through an xarray client.")
     add(s,"skarve-dask","Read Zarr through xarray with Dask chunks.")
     add(s,"skarve-array","Decoded NumPy pixels with an Arrow geometry table.")
@@ -90,6 +91,7 @@ def recipes():
     add("terra","terra-latest-grid","terra 1.9-67 with a planar grid on already aligned input coordinates.")
     add("terra","terra-latest-weights-grid","terra 1.9-67, approximate weights on an aligned planar grid.")
     add("Terrio","terrio","Fractional zones, explicitly request all bands.")
+    add("Terrio","terrio-lazy","Open a lazy Terrio raster once for 25 separate one-zone queries.")
     add("Terrio","terrio-center","Center inclusion on the discrete inputs.")
     add("Terrio","terrio-reducer","Construct a reusable ZonalReducer for the four aligned grids.")
     add("Terrio","terrio-cli","Stand-alone musl command emitting features with geometry.")
@@ -113,6 +115,7 @@ def recipes():
     add("Eider","eider-cog","Same extension with losslessly retiled COGs.")
     add("Boundary integral","prefix-direct","Sum-only boundary integration, form row prefixes during the call.")
     add("Boundary integral","prefix-map","Sum-only boundary integration on a mapped row-prefix file.")
+    add("Boundary integral","prefix-ram","Build fresh row prefixes in memory and reuse for 25 individual sums.")
     add("Summed-area table","numpy-direct","Axis-aligned rectangles, form the integral image on demand.")
     add("Summed-area table","numpy-integral","Axis-aligned rectangles, read a saved integral image.")
 

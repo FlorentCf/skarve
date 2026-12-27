@@ -60,6 +60,8 @@
     "cpp-feature":"C++ exactextract · feature", "cpp-raster":"C++ exactextract · raster",
     "cpp-parallel":"C++ exactextract · parallel", "cpp-parallel-small":"C++ exactextract · parallel, 1M",
     "prefix-map":"Row prefixes · mapped", "prefix-direct":"Row prefixes · direct",
+    "prefix-ram":"Row prefixes · fresh RAM", "terrio-lazy":"Terrio · lazy",
+    "skarve-memory":"Skarve · decode to RAM",
     "geos-grid":"GEOS grid", "terra-latest-grid":"terra · current planar",
     "terra-latest":"terra · current", "sedonadb":"SedonaDB", "rasterio":"Rasterio",
     "raptor":"Beast Raptor", "raptor-flat":"Beast Raptor · repacked", "sedona-spark":"Sedona · local Spark",
@@ -512,6 +514,11 @@
         add("Through first answer",ms(c.first_total_ms));
         add("Verify after use",ms(c.verification_ms));
         add("Built bytes",c.built_bytes==null?null:number(c.built_bytes));
+      }
+      if (c.opened_ms != null) {
+        add("Opening",ms(c.opened_ms));
+        add("Through first answer",ms(c.first_total_ms));
+        wrap.append(el("p","The first delivered answer includes raster opening. Individual query times start once the reader is ready. SKV and mapped prefixes already exist."));
       }
       add("Client clock",ms(c.client_ms));
       add("CPU time",ms(c.cpu_ms));

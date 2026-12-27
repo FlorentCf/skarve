@@ -141,6 +141,7 @@ The table gives additional components beyond the registered install. Install eac
 | `decoded`, `decoded-five`, `decoded-r` | `cli r-current coverage arrays`. The R lock includes raster and stars. The additional Python wheels live under `$work/arrays/libs`. |
 | `operators` | `coverage operators` |
 | `planar` | `coverage planar` |
+| `response` | Run `planar` and `compile` first and retain their row prefixes and SKV. Install `cli cogzilla` and the base readers. [Responses](data/export/responses.csv) include opening at every horizon. Disk build costs remain separate. |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
 | `repeat-tiles`, `repeat-owned` | Same as `sessions`. Run `tiles` first to retain the input for `repeat-owned`. `repeat-tiles` converts the original from scratch inside each applicable session. |
 | `temporal` | Original primary installation. Run last for the same-host repetition. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |

@@ -191,6 +191,12 @@ def write_exports(data,out):
         from changing import prefix_results
         results = [r for s in arrivals for r in prefix_results(ROOT/s["source"])]
         (out/"arrivals.csv").write_bytes(csv_bytes(pack(results)))
+    responses = [s for s in data["series"] if s.get("study")=="response"]
+    if responses:
+        from response import results as deliveries
+        results = [r for s in responses for r in deliveries(ROOT/s["source"])]
+        if results:
+            (out/"responses.csv").write_bytes(csv_bytes(pack(results)))
     from session_review import recorded_prefixes
     prefixes=list(recorded_prefixes(data))
     if prefixes:

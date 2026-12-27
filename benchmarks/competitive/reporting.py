@@ -340,7 +340,7 @@ SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service","sessions",
-               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned","batch-readers")),
+               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned","batch-readers","response")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
@@ -372,6 +372,7 @@ def small_headers(s):
     extras = []
     for key, desc, scale in [
         ("client_ms","Client ms",1),("first_ms","First ms",1),("next_ms","Later ms",1),
+        ("opened_ms","Open ms",1),
         ("build_ms","Build ms",1),("first_total_ms","Through 1st ms",1),("verification_ms","Verify ms",1),
         ("output_bytes","Output KiB",1024),
         ("query_p95_ms","p95 in session",1),("service_requests","Service calls",1),
@@ -435,6 +436,11 @@ def report_rows(s):
     clocks = {c["boundary"] for c in s["cells"]}
     must(len(clocks)==1,"Multiple clocks")
     yield f"{word(s['machine'])} · {BOUNDARIES[clocks.pop()]} · [driver](https://github.com/FlorentCf/skarve/commit/{s['driver']})"
+    if s["study"]=="response":
+        yield ("The 25 sequential requests use prepared individual vector objects. First and Later start "
+               "after opening. Through 1st includes opening, any in-memory setup and the first result. "
+               "The full median includes closing. SKV and mapped prefixes already exist. "
+               "[Every delivery](../data/export/responses.csv) · [Disk build costs](../data/export/costs.csv)")
     if s["study"]=="batch-readers":
         yield ("Each pool opens files afresh on four workers. Startup is separate. CPU includes all workers. "
                "For multiple processes the memory bound sums the coordinator and worker high-water marks. "

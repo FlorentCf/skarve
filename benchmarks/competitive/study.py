@@ -32,6 +32,7 @@ INPUTS = read_json(DATA/"definitions/planar.json")
 DISCRETE = read_json(DATA/"definitions/discrete.json")
 EXTRA_COSTS = {
     "rectangles":("integral","build-sat"), "planar":("integral","build-prefix"),
+    "response":("integral","build-prefix"),
     "carve":("rsi","build-rsi"), "carve-interactive":("rsi","build-rsi"),
     "sql":("database","build-sql-{rev}"), "operators":("operators","build-operators"),
     "cog":("cog","build-cog"),
@@ -165,6 +166,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(all(meta["operators"][k]==original[k] for k in ("geohalo","extractrs")),
              "Grid trial changed installed operators")
         return
+    if tag=="response":
+        from response import verify as verify_response
+        verify_response(meta)
     if tag=="batch-readers":
         from batch_readers import verify as verify_pool
         verify_pool(meta)
