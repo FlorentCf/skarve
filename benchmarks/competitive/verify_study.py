@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import audit_decisions
 import catalog
+import verify_quotes
 from agreement import ROOT
 from evidence import must
 from export_study import html, write_exports
@@ -147,9 +148,13 @@ def verify(record=False):
     check_drivers()
     data = gather()
     n = check_exports(data, ROOT, files)
+    citations=verify_quotes.verify()
+    if Path("data/recheck/freeze.json") in files:
+        citations+=verify_quotes.verify(replacement=True)
     links = check_links(ROOT, files)
     summary = dict(series=len(data["series"]), configurations=sum(len(s["cells"]) for s in data["series"]),
-                   registered=len(data["decisions"]), regenerated=n, relative_links=links)
+                   registered=len(data["decisions"]), regenerated=n, relative_links=links,
+                   printed_intervals=citations)
     if record:
         manifest = dict(schema=1, candidate=CANDIDATE, counts=summary, files=identity)
         with path.open("x", encoding="utf-8") as handle:

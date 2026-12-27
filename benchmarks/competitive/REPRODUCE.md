@@ -434,6 +434,8 @@ The [reader](action_data.py) uses the GitHub API. For example, `"$py" action_dat
 
 ## 5. Regression checks
 
+The [citation index](data/intervals.csv) binds each bracketed numerical interval in the narrative reports and proposed copy to a particular exported CSV, one-based **data record** (header excluded), comparison and field. `python -BS verify_quotes.py` checks the document, line, printed values, comparison identity, endpoint order and rounding. It never searches for a substitute record. `verify_study.py` also regenerates those CSVs from the checked ledgers. Repeated numbers can refer to distinct comparisons. The index covers interval transcriptions, leaving interpretation and unbracketed quantities for separate review.
+
 The sharded request probe uses the pinned Python source, shared library and the extra HTTP client. It separates opening from the first and second full-extent sums. Run it on a single logical CPU with a fresh process. The comparison below assumes that CPU 0 is available.
 
 ```bash

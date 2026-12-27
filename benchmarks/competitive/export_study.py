@@ -227,6 +227,11 @@ def write_exports(data,out):
         (out/"scaling.csv").write_bytes(csv_bytes(tables["scaling"]))
     if tables["payback"]["rows"]:
         (out/"payback.csv").write_bytes(csv_bytes(tables["payback"]))
+    dev=[s for s in data["series"] if s["study"]=="dev" and "worker_receipt" in s]
+    if dev:
+        from package_pairs import contrasts
+        job,=dev
+        (out/"package_pairs.csv").write_bytes(csv_bytes(pack(list(contrasts(job)))))
     from paired_clocks import compare as compare_clocks
     live, comparisons = compare_clocks(data)
     if live:
