@@ -166,6 +166,33 @@ def gzip_bytes(raw):
     return dest.getvalue()
 
 
+def process_controls(data):
+    """Keep process and cache diagnostics out of the registered decision family."""
+    if data.get("recheck"):
+        effects=data["diagnostics"]["effects"]
+        reopens=data["diagnostics"]["reopens"]
+    else:
+        import effects_review
+        import reopens_review
+        effects=effects_review.analyze()
+        reopens=reopens_review.analyze()
+    for tag,report,name,rows in (
+            ("metadata",effects,"paired",effects["sidecars"]),
+            ("first_request",effects,None,effects["http"]["calls"]),
+            ("client_pool_pairs",effects,None,effects["http"]["new_over_default"]),
+            ("startup",reopens,None,reopens["controls"]),
+            ("reopens",reopens,None,reopens["cells"]),
+            ("reopen_pairs",reopens,None,reopens["pairs"])):
+        must(report["candidate"]==data["candidate"],"Unrelated diagnostic export")
+        values=[]
+        for r in rows:
+            row=dict(r,run=report["run"],candidate=report["candidate"],reps=report["reps"])
+            if name:
+                row.update(row.pop(name) or {"verdict":"excluded"})
+            values.append(row)
+        yield tag,values
+
+
 def write_exports(data,out):
     must(not data["pending"],"Incomplete study")
     out.mkdir(exist_ok=True,parents=True)
@@ -178,6 +205,8 @@ def write_exports(data,out):
             data.get("recheck") and any(s["study"]=="native-cli" for s in data["series"])):
         from cli_io import export_rows as io_rows
         (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows(candidate=data["candidate"])))))
+        for tag,rows in process_controls(data):
+            (out/(tag+".csv")).write_bytes(csv_bytes(pack(rows)))
     cache = [s for s in data["series"] if s["study"]=="page-cache"]
     if cache:
         from page_cache import changes

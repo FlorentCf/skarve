@@ -359,10 +359,15 @@ def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
     from freeze import validate as validate_handoff
     from challenge_review import analyze as validate_challenge
+    from effects_review import analyze as validate_effects
+    from reopens_review import analyze as validate_reopens, BASE as reopen_dir
     from public_ledger import baseline
     validate_handoff(read_json(RELEASE/"freeze.json"),CANDIDATE,compare_git=True)
     baseline()
     validate_challenge()
+    validate_effects()
+    if reopen_dir.exists():
+        validate_reopens()
     for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
         for key,digest in files.items():
             raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)
