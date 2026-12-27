@@ -69,6 +69,9 @@ class Reporting(unittest.TestCase):
         choices = list(format_choices(self.data))
         initial = [x for x in choices if x["study"]=="cog"]
         self.assertEqual(len(initial),7)
+        replicated = [x for x in choices if x["study"]=="retiled"]
+        self.assertEqual(len(replicated),28)
+        self.assertTrue(all(r["n"]==13 and len(r["eligible"])==15 and not r["excluded"] for r in replicated))
         for r in initial:
             self.assertTrue(r["skv_build_ms"]>0 and r["cog_build_ms"]>0)
             self.assertIn("eider",r["excluded"])
