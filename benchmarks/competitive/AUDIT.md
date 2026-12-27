@@ -267,3 +267,28 @@ See [source defaults](https://github.com/FlorentCf/skarve/blob/63efb72361b9f4abd
 The table can be better on the original Landsat tile layout and worse on the same samples in small blocks. On the synthetic stack the request difference persisted even with a 256 KiB coalescing gap. A large gap is costly in a different way on fragmented Landsat. The **table** went from 217 GETs to 170 with a 32 KiB allowance, then 13 with 256 KiB. Payload grew from 3,753,099 to 5,042,068 then 12,095,797 bytes. The entire object is 11,032,769 bytes. At 256 KiB, 3,632,758 distinct positions were sent twice and 148,392 three times. The **single-zone** path with that allowance used 21 GETs, 8,166,255 bytes and no repeated positions.
 
 Each of the 13 combinations of API and settings returned the same sums on each input. Two independent executions reproduced the same counters and sorted request lists. A separate [sweep over the range endpoints](test_open_policy.py) verifies total wire and unique body bytes. The estimates exclude headers. They cannot establish latency or explain all of the difference between public machines. [Results](data/definitions/open_policy.json) · [Sorted GET ranges](data/definitions/open_ranges.json.gz), keyed by digest, with inclusive start, exclusive end and the presence of If-Match.
+
+## A balanced diamond changes the median and majority
+
+This second release blocker needs only integer coordinates and ordinary partial cells. It is independent of the [small-contact reversal](#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve). The [analytic test](rank_symmetry.py) uses a projected 16 × 16 raster with unit cells from (0, 0) to (16, 16). Fill the SW, SE, NE and NW quadrants with values 1, 9, 500 and 8,192. Draw a diamond through (6, 8), (8, 3), (10, 8), (8, 13) and back to the start. In each quadrant it covers a right triangle of area 2 × 5 / 2 = 5. The sum is 43,510 and all four classes occupy exactly one quarter of the polygon.
+
+| Output | Exact geometry and lower CDF | Direct TIFF and SKV on `63efb72` |
+|---|---:|---:|
+| Total coverage | 20 | 20 |
+| Sum | 43,510 | 43,510 |
+| Reported class masses | 5, 5, 5, 5 | 5, 5, 5, 5 |
+| p25 | 1 | 9 |
+| Median and p50 | 9 | 500 |
+| p75 | 500 | 8,192 |
+| p95 | 8,192 | 8,192 |
+| Majority under `smallest_numeric_value` tie rule | 1 | 9 |
+
+Both paths return `exact_rank: true` and `method: inverted_cdf`. Asking for the median, the four ranks and the majority in separate calls gives the same choices as the combined call. The GeoPackage table and a single polygon supplied to `carve` agree. Reversing the ring or cycling its vertices preserves the result.
+
+**Where the error enters.** Give every cell its own label, recover its covered area through the categories API and sum those binary64 values as exact fractions. The [pixel ledger](data/definitions/rank_classes.json) shows that the SW quadrant is short by **2⁻⁵³ of a cell**, while each other quadrant totals exactly five. The displayed SW mass still rounds to five. Exact rank selection on these recovered weights explains every observed choice in the test. Some identical geometric fractions are represented differently on opposite sides of the boundary. For example, cells 102 and 150 in zero-based row-major order both have area 2/5, but come back as 0.4 and 0.3999999999999999. The [independent calculation](rank_classes.py) also rounds each *analytic* cell area once to nearest binary64. For these cases that preserves the correct rank and tie decisions. The distinction is between exact selection given computed masses and a guarantee about the original geometry.
+
+**How often in the constructed set?** The [predefined diagnostic](DECISIONS.md) varies both half-diagonals from 1 to 7. Of the 49 distinct balanced diamonds, **23** changed at least one requested rank on each Skarve path, with 16 changed p25s, 6 changed p50s and 13 changed p75s. The additional majority check selected a larger tied class in 21 diamonds. Moving the top vertex up or down by 1/4,096 of a cell breaks the quartile ties. All 98 shifted rank vectors then matched. A left-right tie still exists for the largest class, with 28 majority differences. All 49 aligned rectangular controls matched.
+
+**Other readers.** In the [four-rank experiment](data/definitions/rank_symmetry.json), all eleven custom lower-CDF adapters over exactextract, GDAL, exactextractr, terra and GEOS matched on the 294 requests each, including the repeated ring representations. Cogzilla gave its own midpoint convention on the rectangular controls, with three differences per rectangle, and agreed on the diamonds. Its separate [definition probe](data/definitions/rank_probe.json) still matters. These observations concern the specific paths through each library. A lower-precision area can happen to preserve symmetry by rounding two nearby values together.
+
+Both probes reproduced byte for byte in two independent executions. The [offline checks](test_rank_classes.py) repeat the rational calculations and verify the saved readback, including the witness above. The timing study uses [different inputs](data/definitions/percentiles.json) with measured distance from a rank crossing. A frequency among deliberately symmetric shapes cannot estimate real-world incidence. This result rules out an unqualified exact-geometry rank or majority guarantee on this candidate.
