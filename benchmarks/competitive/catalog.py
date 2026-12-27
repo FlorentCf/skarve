@@ -106,9 +106,11 @@ def replace_part(text, start, end, value):
 
 
 def render():
+    import refresh_sources
     catalog, searches = read(SURVEY/"catalog.json"), read(SURVEY/"searches.json")
     validate(catalog, searches)
     entries = catalog["projects"]
+    refresh_sources.verify(entries,read(SURVEY/"upstream.json"))
     counts = Counter(c for p in entries for c in p["classes"])
     status = Counter(p["status"] for p in entries)
     n = searches

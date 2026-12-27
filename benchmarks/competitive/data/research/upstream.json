@@ -1,0 +1,1728 @@
+[
+  {
+    "channel": "branch",
+    "project": "A6-cloud/nc-zonal-extractor",
+    "accessed": "2026-12-27T03:51:32+00:00",
+    "sha": "6abc386f14ea41eb720f8ec01ddcf82647905301",
+    "date": "2026-07-29T04:52:18Z"
+  },
+  {
+    "channel": "branch",
+    "project": "CNES/georastertools",
+    "accessed": "2026-12-27T03:51:33+00:00",
+    "sha": "40c0677f423e31999d27faf17e0d60be15f47d09",
+    "date": "2026-09-02T08:12:39Z"
+  },
+  {
+    "channel": "branch",
+    "project": "CartoDB/analytics-toolbox-core",
+    "accessed": "2026-12-27T03:51:34+00:00",
+    "sha": "03b2fccf8d118e6d5ce095333e686c14aafc5c21",
+    "date": "2026-11-24T15:44:15Z"
+  },
+  {
+    "channel": "branch",
+    "project": "CartoDB/duckdb-raquet",
+    "accessed": "2026-12-27T03:51:34+00:00",
+    "sha": "94b9dbca2e7d761b85195fdc78435c88060483d7",
+    "date": "2026-10-25T19:11:55Z"
+  },
+  {
+    "channel": "branch",
+    "project": "CartoDB/raster-loader",
+    "accessed": "2026-12-27T03:51:34+00:00",
+    "sha": "7274337f2527be6754ae7cae6fdf59850785f700",
+    "date": "2026-10-22T08:56:23Z"
+  },
+  {
+    "channel": "branch",
+    "project": "DeepGroundwater/extractrs",
+    "accessed": "2026-12-27T03:51:35+00:00",
+    "sha": "e0c3f1284f0e7c444533598987e26954839e0a1d",
+    "date": "2026-07-07T00:46:41Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Esri/arcgis-python-api",
+    "accessed": "2026-12-27T03:51:35+00:00",
+    "sha": "28d62b3e4f3e434b06ad9210b8f96f939ed4a1f9",
+    "date": "2026-12-08T17:25:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "GeoLang/terrano",
+    "accessed": "2026-12-27T03:51:36+00:00",
+    "sha": "cabfc8a3ba898105dc8f49cf3ad20449e3ceb2a4",
+    "date": "2026-12-25T04:01:49Z"
+  },
+  {
+    "channel": "branch",
+    "project": "GeoTIFF/geoblaze",
+    "accessed": "2026-12-27T03:51:36+00:00",
+    "sha": "8a86b95d2ffe7a50d36c81c831ff85a7b4d3c87e",
+    "date": "2024-08-05T22:32:42Z"
+  },
+  {
+    "channel": "branch",
+    "project": "IndawoMaps/sabre",
+    "accessed": "2026-12-27T03:51:37+00:00",
+    "sha": "11eb154765c25c605fbfde86efff89f6acf0dbc2",
+    "date": "2026-10-26T18:16:04Z"
+  },
+  {
+    "channel": "branch",
+    "project": "JakubCha/exactextract_qgis",
+    "accessed": "2026-12-27T03:51:37+00:00",
+    "sha": "4986a47bebdb57983f8282da8f28f5f7e3079ef5",
+    "date": "2024-10-09T13:38:43Z"
+  },
+  {
+    "channel": "branch",
+    "project": "JuliaEarth/GeoStats.jl",
+    "accessed": "2026-12-27T03:51:38+00:00",
+    "sha": "6888f344223ee6ac8eedc3f3a3dcfa17cbf49903",
+    "date": "2026-12-17T15:28:28Z"
+  },
+  {
+    "channel": "branch",
+    "project": "JuliaGeo/GeometryOps.jl",
+    "accessed": "2026-12-27T03:51:38+00:00",
+    "sha": "bc02c2a18870869e28cc99fec2d840ecd021926c",
+    "date": "2026-12-24T13:45:55Z"
+  },
+  {
+    "channel": "branch",
+    "project": "JuliaGeo/LibGEOS.jl",
+    "accessed": "2026-12-27T03:51:39+00:00",
+    "sha": "7f62710fc3ad924d863685977e0a81729c581452",
+    "date": "2026-11-08T16:35:13Z"
+  },
+  {
+    "channel": "branch",
+    "project": "OSGeo/gdal",
+    "accessed": "2026-12-27T03:51:39+00:00",
+    "sha": "4fa84be0af2fa200b497b3084f7c554043bb47d7",
+    "date": "2026-12-26T16:38:16Z"
+  },
+  {
+    "channel": "branch",
+    "project": "OSGeo/grass",
+    "accessed": "2026-12-27T03:51:39+00:00",
+    "sha": "4d41d902dfe02dce7c09c08fb355eaef66e8677f",
+    "date": "2026-12-27T00:08:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Open-EO/openeo-geopyspark-driver",
+    "accessed": "2026-12-27T03:51:40+00:00",
+    "sha": "fcde522ee5f3a6f272d1224590ac17fa43bdf1cf",
+    "date": "2026-12-24T10:06:10Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Open-EO/openeo-processes",
+    "accessed": "2026-12-27T03:51:40+00:00",
+    "sha": "98ae0148287b6a59beaa9b00a506fdd6f725c098",
+    "date": "2026-01-07T15:16:11Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Open-EO/openeo-processes-dask",
+    "accessed": "2026-12-27T03:51:41+00:00",
+    "sha": "5ae4b685b2f958553d36bbddfff970088e717237",
+    "date": "2026-12-21T14:41:52Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Sustainscapes/Fractional-Raster-Vector-Clipping-Operator-for-Multiscale-Spatial-Analysis",
+    "accessed": "2026-12-27T03:51:41+00:00",
+    "sha": "086f066738d78bb2f4b12ac974213b2978b67af6",
+    "date": "2026-06-26T13:56:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "Vizzuality/rasdaman-stats",
+    "accessed": "2026-12-27T03:51:41+00:00",
+    "sha": "bf91ea204837614b5dfb065a81e843d6cac6090d",
+    "date": "2017-07-31T09:57:22Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ahotimski00/cogsieve",
+    "accessed": "2026-12-27T03:51:42+00:00",
+    "sha": "3b9b48286dc202487ed81a3a796d1410390716b1",
+    "date": "2026-12-26T03:24:53Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ahuarte47/duckdb-raster",
+    "accessed": "2026-12-27T03:51:42+00:00",
+    "sha": "1241ec29910d2b8e42e592081dc2a204bdcdd56c",
+    "date": "2026-12-24T01:33:32Z"
+  },
+  {
+    "channel": "branch",
+    "project": "alitrack/duckdb-s2raster",
+    "accessed": "2026-12-27T03:51:43+00:00",
+    "sha": "ccc178fe1f4d925ba222e4358424bc1023d39956",
+    "date": "2026-10-10T00:54:00Z"
+  },
+  {
+    "channel": "branch",
+    "project": "apache/sedona",
+    "accessed": "2026-12-27T03:51:43+00:00",
+    "sha": "aca62a9419861639e2322be4e7388782ed985d75",
+    "date": "2026-12-25T16:50:52Z"
+  },
+  {
+    "channel": "branch",
+    "project": "apache/sedona-db",
+    "accessed": "2026-12-27T03:51:44+00:00",
+    "sha": "309b189a8b82511ae43a48aaa39c2fa3b9343e3f",
+    "date": "2026-12-26T01:41:29Z"
+  },
+  {
+    "channel": "branch",
+    "project": "aws/aws-sdk-js-v3",
+    "accessed": "2026-12-27T03:51:44+00:00",
+    "sha": "3f670697f99eca3cf2760ef6a872b013f48b153b",
+    "date": "2026-12-24T18:21:18Z"
+  },
+  {
+    "channel": "branch",
+    "project": "babaknaimi/duckdb-geotiff",
+    "accessed": "2026-12-27T03:51:45+00:00",
+    "sha": "3fa51dbe85cb890dea8416c07c90f30147b9d6a4",
+    "date": "2025-08-20T05:11:28Z"
+  },
+  {
+    "channel": "branch",
+    "project": "bitknox/Raven",
+    "accessed": "2026-12-27T03:51:45+00:00",
+    "sha": "65921200414c260c33669eb45e2ab6d2e5504dcb",
+    "date": "2024-05-23T11:23:44Z"
+  },
+  {
+    "channel": "branch",
+    "project": "campiohe/geohalo",
+    "accessed": "2026-12-27T03:51:46+00:00",
+    "sha": "3eb04482ea9798ac4c341ef4f06a8b98b7b65c22",
+    "date": "2026-10-19T18:36:10Z"
+  },
+  {
+    "channel": "branch",
+    "project": "cibolabs/pixeldriller",
+    "accessed": "2026-12-27T03:51:46+00:00",
+    "sha": "61be796968ae53a48d66cca463c98023ec93f4b7",
+    "date": "2023-11-03T02:46:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "cogeotiff/rio-tiler",
+    "accessed": "2026-12-27T03:51:47+00:00",
+    "sha": "2660e5e3d9272afd5a975d8be4c47f57832a0616",
+    "date": "2026-12-17T08:24:50Z"
+  },
+  {
+    "channel": "branch",
+    "project": "cran/fasterRaster",
+    "accessed": "2026-12-27T03:51:47+00:00",
+    "sha": "4777e34d78f6f8985440c8f6971135fbd4013820",
+    "date": "2026-11-25T08:30:07Z"
+  },
+  {
+    "channel": "branch",
+    "project": "cran/raster",
+    "accessed": "2026-12-27T03:51:47+00:00",
+    "sha": "3f64977b51a3b7c565f1309a462cb35f66daeafe",
+    "date": "2025-03-28T08:10:02Z"
+  },
+  {
+    "channel": "branch",
+    "project": "dask/dask",
+    "accessed": "2026-12-27T03:51:48+00:00",
+    "sha": "b1e40047e49b0153ed2273a0614e5d418879ed50",
+    "date": "2026-12-12T11:36:56Z"
+  },
+  {
+    "channel": "branch",
+    "project": "databrickslabs/mosaic",
+    "accessed": "2026-12-27T03:51:48+00:00",
+    "sha": "fc4b776b0c2112c15c646aac79981099b31fcb9a",
+    "date": "2026-04-27T13:26:19Z"
+  },
+  {
+    "channel": "branch",
+    "project": "developmentseed/titiler",
+    "accessed": "2026-12-27T03:51:48+00:00",
+    "sha": "381a120b74cb07c7495b4ae2c53b11d1f67e0619",
+    "date": "2026-12-21T11:19:39Z"
+  },
+  {
+    "channel": "branch",
+    "project": "dnf0/eider",
+    "accessed": "2026-12-27T03:51:49+00:00",
+    "sha": "a930f34c3da2566dd1a45a685eb7e3c29739c7d2",
+    "date": "2026-06-17T09:32:21Z"
+  },
+  {
+    "channel": "branch",
+    "project": "duckdb/duckdb",
+    "accessed": "2026-12-27T03:51:49+00:00",
+    "sha": "0a7e8df597f639b8e9d582962b9ae329a76e38e9",
+    "date": "2026-12-24T15:15:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "duckdb/duckdb-spatial",
+    "accessed": "2026-12-27T03:51:50+00:00",
+    "sha": "6a4dac1c154d71e0e6f02f3ac687baf87e808e79",
+    "date": "2026-11-25T09:59:44Z"
+  },
+  {
+    "channel": "branch",
+    "project": "earth-mover/burnscars",
+    "accessed": "2026-12-27T03:51:50+00:00",
+    "sha": "5861c8dfb5e611dbf5a8b5bc50f0e6f2736b48b5",
+    "date": "2026-12-01T12:17:13Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ffilipponi/QGIS_Weighted_Zonal_Statistics",
+    "accessed": "2026-12-27T03:51:51+00:00",
+    "sha": "72cdde4aa5261f1749cdbe349754798d9bf040ae",
+    "date": "2025-02-05T14:07:44Z"
+  },
+  {
+    "channel": "branch",
+    "project": "firelab/gdalraster",
+    "accessed": "2026-12-27T03:51:51+00:00",
+    "sha": "e3836d80057616c4695a320602f498e655208f81",
+    "date": "2026-12-23T16:59:54Z"
+  },
+  {
+    "channel": "branch",
+    "project": "franciscoparrao/surtgis",
+    "accessed": "2026-12-27T03:51:51+00:00",
+    "sha": "6b8c2a15803fca85255de9406aa7988932d20f57",
+    "date": "2026-12-25T22:56:50Z"
+  },
+  {
+    "channel": "branch",
+    "project": "gee-community/geemap",
+    "accessed": "2026-12-27T03:51:52+00:00",
+    "sha": "4538a59e63170b989a9616bebe73008f3fca2313",
+    "date": "2026-12-17T00:10:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "geo-engine/geoengine",
+    "accessed": "2026-12-27T03:51:52+00:00",
+    "sha": "44ad8cb9d155d5c347c5a2a55a2e038032214b69",
+    "date": "2026-12-22T13:30:38Z"
+  },
+  {
+    "channel": "branch",
+    "project": "geotools/geotools",
+    "accessed": "2026-12-27T03:51:53+00:00",
+    "sha": "9035060da7251c647150dd6cddba37a441012412",
+    "date": "2026-12-24T10:47:28Z"
+  },
+  {
+    "channel": "branch",
+    "project": "google/earthengine-api",
+    "accessed": "2026-12-27T03:51:53+00:00",
+    "sha": "97c443ace6c736c2c91d872de45331fb39752d3b",
+    "date": "2026-12-24T05:34:24Z"
+  },
+  {
+    "channel": "branch",
+    "project": "google/earthengine-community",
+    "accessed": "2026-12-27T03:51:53+00:00",
+    "sha": "3269a1c77506758736068a4f54cd94490d34a685",
+    "date": "2026-12-22T00:21:10Z"
+  },
+  {
+    "channel": "branch",
+    "project": "hugopl1991/QGIS_Plugin_ExactExtract",
+    "accessed": "2026-12-27T03:51:54+00:00",
+    "sha": "bf9b598ef8ac4acf5422c480462826a069ffb257",
+    "date": "2026-12-23T21:42:53Z"
+  },
+  {
+    "channel": "branch",
+    "project": "hypertidy/controlledburn",
+    "accessed": "2026-12-27T03:51:54+00:00",
+    "sha": "52cd376647bf2b93b79b9b29c5438f106267af4e",
+    "date": "2026-11-24T04:56:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "hypertidy/controlledburn-rs",
+    "accessed": "2026-12-27T03:51:55+00:00",
+    "sha": "0276d3dd408cf7fdd0e3bf437277e036877f6a9a",
+    "date": "2026-12-19T20:11:35Z"
+  },
+  {
+    "channel": "branch",
+    "project": "hypertidy/fasterize",
+    "accessed": "2026-12-27T03:51:55+00:00",
+    "sha": "9fe716ece68eb989317c70f3f46550ee08e1f872",
+    "date": "2026-12-19T05:07:56Z"
+  },
+  {
+    "channel": "branch",
+    "project": "hypertidy/gdal-burn",
+    "accessed": "2026-12-27T03:51:55+00:00",
+    "sha": "49c2f0b22dfa899ef267535f01eee80ffb29f796",
+    "date": "2026-12-26T11:29:23Z"
+  },
+  {
+    "channel": "branch",
+    "project": "isciences/exactextract",
+    "accessed": "2026-12-27T03:51:56+00:00",
+    "sha": "c41ab0f4741c25c5aa12676c8963242e0079f4c6",
+    "date": "2026-12-19T15:41:56Z"
+  },
+  {
+    "channel": "branch",
+    "project": "isciences/exactextractr",
+    "accessed": "2026-12-27T03:51:56+00:00",
+    "sha": "6e0226c30d6ba99755ceb536e796559b0667abd7",
+    "date": "2026-12-17T19:13:58Z"
+  },
+  {
+    "channel": "branch",
+    "project": "jarmak-personal/vibeSpatial-Raster",
+    "accessed": "2026-12-27T03:51:57+00:00",
+    "sha": "b3b65dd2a73982cc63406d47a160238d1f7c2860",
+    "date": "2026-04-01T01:41:45Z"
+  },
+  {
+    "channel": "branch",
+    "project": "jblindsay/whitebox-tools",
+    "accessed": "2026-12-27T03:51:57+00:00",
+    "sha": "3d7c73cf562b6c58d2649c37f570e3e9a90322f2",
+    "date": "2026-05-26T15:31:03Z"
+  },
+  {
+    "channel": "branch",
+    "project": "jgrss/geowombat",
+    "accessed": "2026-12-27T03:51:57+00:00",
+    "sha": "932d9a3559c3fc4898bb31bb2aaa784b9e6e5983",
+    "date": "2026-12-04T20:47:47Z"
+  },
+  {
+    "channel": "branch",
+    "project": "jgrss/zones",
+    "accessed": "2026-12-27T03:51:58+00:00",
+    "sha": "cb6495ab18e49111f31f7c2951d3b1d4abe2bab4",
+    "date": "2020-11-16T02:12:52Z"
+  },
+  {
+    "channel": "branch",
+    "project": "junheng-tao/raster-zonal-table",
+    "accessed": "2026-12-27T03:51:58+00:00",
+    "sha": "27ce5ce1303b73d51546511125af8cfe03636e1e",
+    "date": "2026-05-11T17:13:54Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ks905383/xagg",
+    "accessed": "2026-12-27T03:51:59+00:00",
+    "sha": "e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20",
+    "date": "2025-04-08T10:19:45Z"
+  },
+  {
+    "channel": "branch",
+    "project": "libgeos/geos",
+    "accessed": "2026-12-27T03:51:59+00:00",
+    "sha": "184d2177a715cb6f601dc8685644749510c4ee08",
+    "date": "2026-12-26T21:01:07Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ljstrnadiii/rayzon",
+    "accessed": "2026-12-27T03:51:59+00:00",
+    "sha": "a47fb2dc5a939336238703a5b5dfcb77aea20507",
+    "date": "2026-04-17T13:10:14Z"
+  },
+  {
+    "channel": "branch",
+    "project": "locationtech/geotrellis",
+    "accessed": "2026-12-27T03:52:00+00:00",
+    "sha": "a5501467ab47072e302fd751e64325ecd230452b",
+    "date": "2026-12-06T17:13:41Z"
+  },
+  {
+    "channel": "branch",
+    "project": "locationtech/rasterframes",
+    "accessed": "2026-12-27T03:52:00+00:00",
+    "sha": "cb9654f8c7a72b80e7a957f4eba9cdca601f5db2",
+    "date": "2025-12-30T03:32:49Z"
+  },
+  {
+    "channel": "branch",
+    "project": "mdsumner/cbr",
+    "accessed": "2026-12-27T03:52:01+00:00",
+    "sha": "daacf121dfd84179838229b9bb172c76f14fc972",
+    "date": "2026-11-12T20:37:29Z"
+  },
+  {
+    "channel": "branch",
+    "project": "mdsumner/gridburn",
+    "accessed": "2026-12-27T03:52:01+00:00",
+    "sha": "8582d2341d2989f2676f412b676be168dfd3fb2c",
+    "date": "2026-02-12T06:04:18Z"
+  },
+  {
+    "channel": "branch",
+    "project": "mdsumner/pixtract",
+    "accessed": "2026-12-27T03:52:02+00:00",
+    "sha": "80c3bc8d92062ba9755877a067ebcf0cb9ebd009",
+    "date": "2026-11-07T11:08:34Z"
+  },
+  {
+    "channel": "branch",
+    "project": "microsoft/PlanetaryComputerExamples",
+    "accessed": "2026-12-27T03:52:02+00:00",
+    "sha": "43fa6ade9b82136891f1346727db511fd8281ae5",
+    "date": "2026-12-18T21:18:11Z"
+  },
+  {
+    "channel": "branch",
+    "project": "mikejohnson51/zonal",
+    "accessed": "2026-12-27T03:52:03+00:00",
+    "sha": "8d932f3d419489f90e7ab6c6afa085791324dc46",
+    "date": "2024-12-06T04:00:02Z"
+  },
+  {
+    "channel": "branch",
+    "project": "moradology/cogzilla",
+    "accessed": "2026-12-27T03:52:03+00:00",
+    "sha": "cb9955497ca4d1e70656db05845aee361d5ea7ef",
+    "date": "2026-12-25T17:31:25Z"
+  },
+  {
+    "channel": "branch",
+    "project": "moradology/exactcover",
+    "accessed": "2026-12-27T03:52:04+00:00",
+    "sha": "933830ab8d88288363e89501ec29e8b6dbf7f38a",
+    "date": "2026-12-21T23:27:56Z"
+  },
+  {
+    "channel": "branch",
+    "project": "natcap/pygeoprocessing",
+    "accessed": "2026-12-27T03:52:04+00:00",
+    "sha": "25e6f1eec415eb0f8cb144b6ea03f84971b1d0b4",
+    "date": "2026-12-15T14:56:46Z"
+  },
+  {
+    "channel": "branch",
+    "project": "numpy/numpy",
+    "accessed": "2026-12-27T03:52:05+00:00",
+    "sha": "fdcb378fee5e3fabda5791a37b7dd5cb9859d9d3",
+    "date": "2026-12-26T04:24:52Z"
+  },
+  {
+    "channel": "branch",
+    "project": "opendatacube/datacube-core",
+    "accessed": "2026-12-27T03:52:05+00:00",
+    "sha": "5a3d40e456bba2c2c6f18fd2c5fb04d5d0049319",
+    "date": "2026-12-26T21:43:20Z"
+  },
+  {
+    "channel": "branch",
+    "project": "opengeos/RustGIS",
+    "accessed": "2026-12-27T03:52:05+00:00",
+    "sha": "e27ed7b9d23686736c455e7a9fb2f19fc3d41780",
+    "date": "2026-12-27T03:11:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "opengeos/geolibre-rust",
+    "accessed": "2026-12-27T03:52:06+00:00",
+    "sha": "947f629febbdf5f03c154c324129f8e614afc98d",
+    "date": "2026-12-26T03:20:12Z"
+  },
+  {
+    "channel": "branch",
+    "project": "opengeos/terrio",
+    "accessed": "2026-12-27T03:52:06+00:00",
+    "sha": "c25f0a14ef48047b2506b7a8d7823d922dc75969",
+    "date": "2026-12-27T02:32:03Z"
+  },
+  {
+    "channel": "branch",
+    "project": "orfeotoolbox/OTB",
+    "accessed": "2026-12-27T03:52:07+00:00",
+    "sha": "33a93c245f498a06c18ee19c56449e3bc336e115",
+    "date": "2026-12-14T08:34:35Z"
+  },
+  {
+    "channel": "branch",
+    "project": "pangeo-data/xESMF",
+    "accessed": "2026-12-27T03:52:07+00:00",
+    "sha": "e79e5ced2d9702fb94540ae10529f2f66be16dc2",
+    "date": "2026-12-21T23:19:41Z"
+  },
+  {
+    "channel": "branch",
+    "project": "pcraster/pcraster",
+    "accessed": "2026-12-27T03:52:07+00:00",
+    "sha": "bc57902c2b487c504ca6489653146d8ee8085911",
+    "date": "2026-12-02T06:53:08Z"
+  },
+  {
+    "channel": "branch",
+    "project": "perrygeo/python-rasterstats",
+    "accessed": "2026-12-27T03:52:08+00:00",
+    "sha": "18c9f7f483ccaa3753c39f276b8cb777580afbcd",
+    "date": "2026-12-09T20:44:45Z"
+  },
+  {
+    "channel": "branch",
+    "project": "polydbms/RaVeN",
+    "accessed": "2026-12-27T03:52:08+00:00",
+    "sha": "996b3e83fcc3845950b64dd8108f354e5b0da48a",
+    "date": "2026-03-21T12:43:20Z"
+  },
+  {
+    "channel": "branch",
+    "project": "postgis/postgis",
+    "accessed": "2026-12-27T03:52:09+00:00",
+    "sha": "3196d1119c55eb67e3b1ade79a5cc9ad256f7ada",
+    "date": "2026-12-26T22:52:31Z"
+  },
+  {
+    "channel": "branch",
+    "project": "purijs/curaster",
+    "accessed": "2026-12-27T03:52:09+00:00",
+    "sha": "892900794ad81c07b40066c5a351cbaac0e448dc",
+    "date": "2026-04-25T17:50:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "pydata/xarray",
+    "accessed": "2026-12-27T03:52:10+00:00",
+    "sha": "b4210c3c05f832360afe696a587a1d72453e70de",
+    "date": "2026-12-24T09:26:54Z"
+  },
+  {
+    "channel": "branch",
+    "project": "qgis/QGIS",
+    "accessed": "2026-12-27T03:52:10+00:00",
+    "sha": "5efa25dd9fc906ddb28d8ea76c55f960f1c8505b",
+    "date": "2026-12-24T07:41:48Z"
+  },
+  {
+    "channel": "branch",
+    "project": "r-spatial/stars",
+    "accessed": "2026-12-27T03:52:10+00:00",
+    "sha": "e53f35696841c3730969c5fbdb18ea46e72f1279",
+    "date": "2026-12-10T15:33:05Z"
+  },
+  {
+    "channel": "branch",
+    "project": "rafaqz/Rasters.jl",
+    "accessed": "2026-12-27T03:52:11+00:00",
+    "sha": "c7d18731e29d1093d8391153b1855cc4ea03a914",
+    "date": "2026-12-06T10:48:35Z"
+  },
+  {
+    "channel": "branch",
+    "project": "rapidsai/cuspatial",
+    "accessed": "2026-12-27T03:52:11+00:00",
+    "sha": "126ef134df17350dd7ac9d700dd35555f575b039",
+    "date": "2025-07-28T21:46:22Z"
+  },
+  {
+    "channel": "branch",
+    "project": "rasterio/rasterio",
+    "accessed": "2026-12-27T03:52:12+00:00",
+    "sha": "77cdb4a893fe3ced6ea2f3400d371c80ec0e18f2",
+    "date": "2026-12-22T21:49:33Z"
+  },
+  {
+    "channel": "branch",
+    "project": "raymukesh/multiband-zonal-stats",
+    "accessed": "2026-12-27T03:52:12+00:00",
+    "sha": "3a1d2a3c6c6e088365f4a9796d06117a42aa5a68",
+    "date": "2026-10-24T23:36:38Z"
+  },
+  {
+    "channel": "branch",
+    "project": "regionmask/regionmask",
+    "accessed": "2026-12-27T03:52:12+00:00",
+    "sha": "eedf05269e60e788b7c6a4b0aa15e826600904a6",
+    "date": "2026-12-14T14:03:30Z"
+  },
+  {
+    "channel": "branch",
+    "project": "rspatial/terra",
+    "accessed": "2026-12-27T03:52:13+00:00",
+    "sha": "845f4c65caa0b1a7caf1fccd0487ff141e29786d",
+    "date": "2026-12-27T01:59:30Z"
+  },
+  {
+    "channel": "branch",
+    "project": "saga-gis/saga-gis",
+    "accessed": "2026-12-27T03:52:13+00:00",
+    "sha": "24b7957d0edf0689ac531b5ce6752a7a2c6acb41",
+    "date": "2025-06-12T13:51:31Z"
+  },
+  {
+    "channel": "branch",
+    "project": "semiautomaticgit/remotior_sensus",
+    "accessed": "2026-12-27T03:52:14+00:00",
+    "sha": "58175e138a0a044676123241377fde54b9bfdbf3",
+    "date": "2026-10-07T18:07:51Z"
+  },
+  {
+    "channel": "branch",
+    "project": "sentinel-hub/sentinelhub-py",
+    "accessed": "2026-12-27T03:52:14+00:00",
+    "sha": "b466167df34d7010ff228686d962820e81bbb13f",
+    "date": "2026-11-06T09:36:40Z"
+  },
+  {
+    "channel": "branch",
+    "project": "shadiaojumao-hyb/raster-uncertainty-engine",
+    "accessed": "2026-12-27T03:52:15+00:00",
+    "sha": "cedeac6e0a759e312acfbae63b7e233c8d41a11a",
+    "date": "2026-12-04T08:33:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "tnmthai/rasteric",
+    "accessed": "2026-12-27T03:52:15+00:00",
+    "sha": "f173ed45ff6923ca1128754cbee20e266d14f970",
+    "date": "2026-06-23T01:29:02Z"
+  },
+  {
+    "channel": "branch",
+    "project": "ttrotto/rusterize",
+    "accessed": "2026-12-27T03:52:16+00:00",
+    "sha": "6463a392602df9dd3d0a091796a287be02e908d9",
+    "date": "2026-12-13T18:43:33Z"
+  },
+  {
+    "channel": "branch",
+    "project": "vylor/rioxarray",
+    "accessed": "2026-12-27T03:52:16+00:00",
+    "sha": "8307754a29f1fcc70916ad68ee17c63d37920c3c",
+    "date": "2026-12-23T14:58:23Z"
+  },
+  {
+    "channel": "branch",
+    "project": "wherobots/geospatial-data-engineering-associate",
+    "accessed": "2026-12-27T03:52:17+00:00",
+    "sha": "443aeeaf4102e2ac53af56b63f654e2c0806c19d",
+    "date": "2026-02-17T16:04:50Z"
+  },
+  {
+    "channel": "branch",
+    "project": "wri/gfw-raster-analysis-lambda",
+    "accessed": "2026-12-27T03:52:17+00:00",
+    "sha": "759433029194091829ce171c228ac6e1b8af88a1",
+    "date": "2026-04-24T17:51:34Z"
+  },
+  {
+    "channel": "branch",
+    "project": "xarray-contrib/flox",
+    "accessed": "2026-12-27T03:52:17+00:00",
+    "sha": "d2857f323a3f5b7c737b34e8cfc09492cc9ef2bf",
+    "date": "2026-07-28T11:39:27Z"
+  },
+  {
+    "channel": "branch",
+    "project": "xarray-contrib/rasterix",
+    "accessed": "2026-12-27T03:52:18+00:00",
+    "sha": "0af186d0d12dfb13b0012a7f228dec5b307c3a04",
+    "date": "2026-10-27T15:54:44Z"
+  },
+  {
+    "channel": "branch",
+    "project": "xarray-contrib/xarray-spatial",
+    "accessed": "2026-12-27T03:52:18+00:00",
+    "sha": "48b4637ea8ee93e2413af533649f063651750d7e",
+    "date": "2026-12-08T15:57:58Z"
+  },
+  {
+    "channel": "branch",
+    "project": "xarray-contrib/xvec",
+    "accessed": "2026-12-27T03:52:19+00:00",
+    "sha": "7bc89b7219e51a496a6695313727e8dbb1162652",
+    "date": "2026-12-03T14:18:26Z"
+  },
+  {
+    "channel": "branch",
+    "project": "yeesian/ArchGDAL.jl",
+    "accessed": "2026-12-27T03:52:19+00:00",
+    "sha": "1780ef9427a7927517985c469735b13c44979a27",
+    "date": "2026-11-06T13:31:45Z"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/controlledburn",
+    "accessed": "2026-12-27T03:52:20+00:00",
+    "version": "0.3.2"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/exactextractr",
+    "accessed": "2026-12-27T03:52:20+00:00",
+    "version": "0.10.1"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/fasterRaster",
+    "accessed": "2026-12-27T03:52:20+00:00",
+    "version": "8.4.1.4"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/fasterize",
+    "accessed": "2026-12-27T03:52:21+00:00",
+    "version": "2.0.0"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/gdalraster",
+    "accessed": "2026-12-27T03:52:21+00:00",
+    "version": "2.7.0"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/raster",
+    "accessed": "2026-12-27T03:52:21+00:00",
+    "version": "3.6-32"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/stars",
+    "accessed": "2026-12-27T03:52:22+00:00",
+    "version": "0.7-4"
+  },
+  {
+    "channel": "cran",
+    "project": "cran/terra",
+    "accessed": "2026-12-27T03:52:22+00:00",
+    "version": "1.9-67"
+  },
+  {
+    "channel": "crates",
+    "project": "burnscars",
+    "accessed": "2026-12-27T04:00:23+00:00",
+    "version": "0.2.2",
+    "checksum": "d1e8b3f82b24231bed8ce76e4b37f352ddea6be0af5d0f1d9566d61ef2e884ce",
+    "published": "2026-11-24T02:46:24Z"
+  },
+  {
+    "channel": "crates",
+    "project": "controlledburn",
+    "accessed": "2026-12-27T04:00:23+00:00",
+    "version": "0.3.3",
+    "checksum": "cbba8a5973a9e57b01c6f77d922cf78170975466832e0bc5fc4695188fb1599c",
+    "published": "2026-11-19T12:05:11Z"
+  },
+  {
+    "channel": "crates",
+    "project": "exactcover",
+    "accessed": "2026-12-27T04:00:23+00:00",
+    "version": "0.3.4",
+    "checksum": "ecb51b7b48877f857091316445fc95ed57948a57ef03dbc1b732cd02e5022efc",
+    "published": "2026-12-21T23:30:41Z"
+  },
+  {
+    "channel": "pypi",
+    "project": "GDAL",
+    "accessed": "2026-12-27T03:52:22+00:00",
+    "version": "3.13.4",
+    "files": 1,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "apache-sedona",
+    "accessed": "2026-12-27T03:52:22+00:00",
+    "version": "1.9.1",
+    "files": 43,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "curaster",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "0.7.0",
+    "files": 10,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "dask",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "2026.11.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "duckdb",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "2.0.1",
+    "files": 15,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "exactextract",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "0.3.0",
+    "files": 43,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "extractrs",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "0.1.3",
+    "files": 20,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "flox",
+    "accessed": "2026-12-27T03:52:23+00:00",
+    "version": "0.11.2",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "geemap",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "0.39.1",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "geohalo",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "2.2.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "georastertools",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "0.8.0",
+    "files": 1,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "geowombat",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "2.5.4",
+    "files": 1,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "numpy",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "2.5.5",
+    "files": 66,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "openeo-processes-dask",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "2026.12.1",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "pygeoprocessing",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "2.4.12",
+    "files": 11,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rasterio",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "1.5.2",
+    "files": 37,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rasterix",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "0.3.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rasterstats",
+    "accessed": "2026-12-27T03:52:24+00:00",
+    "version": "0.23.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rayzon",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.1.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "remotior-sensus",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.8.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rio-tiler",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "9.6.1",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rioxarray",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.25.3",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "rusterize",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.10.0",
+    "files": 11,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "sedonadb",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.5.0",
+    "files": 35,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "terrio",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.15.0",
+    "files": 9,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "vibespatial-raster",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.1.7",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "xagg",
+    "accessed": "2026-12-27T03:52:25+00:00",
+    "version": "0.3.3.1",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "xarray",
+    "accessed": "2026-12-27T03:52:26+00:00",
+    "version": "2026.12.0",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "xarray-spatial",
+    "accessed": "2026-12-27T03:52:26+00:00",
+    "version": "0.10.20",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "xesmf",
+    "accessed": "2026-12-27T03:52:26+00:00",
+    "version": "0.9.2",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "pypi",
+    "project": "xvec",
+    "accessed": "2026-12-27T03:52:26+00:00",
+    "version": "0.5.2",
+    "files": 2,
+    "yanked": false
+  },
+  {
+    "channel": "tags",
+    "project": "CartoDB/raster-loader",
+    "accessed": "2026-12-27T03:52:27+00:00",
+    "tags": [
+      "v0.11.4",
+      "v0.11.3",
+      "v0.11.2",
+      "v0.11.1",
+      "v0.11.0",
+      "v0.10.5",
+      "v0.10.4",
+      "v0.10.3",
+      "v0.10.2",
+      "v0.10.1",
+      "v0.10.0",
+      "v0.9.2"
+    ],
+    "latest_public": "v0.11.4"
+  },
+  {
+    "channel": "tags",
+    "project": "GeoLang/terrano",
+    "accessed": "2026-12-27T03:52:28+00:00",
+    "tags": [
+      "v0.2.0",
+      "v0.1.0"
+    ],
+    "latest_public": "v0.2.0"
+  },
+  {
+    "channel": "tags",
+    "project": "GeoTIFF/geoblaze",
+    "accessed": "2026-12-27T03:52:29+00:00",
+    "tags": [
+      "v2.8.0",
+      "v2.7.0",
+      "v2.6.1",
+      "v2.6.0",
+      "v2.5.0",
+      "v2.4.0",
+      "v2.3.0",
+      "v2.2.0",
+      "v2.1.0",
+      "v2.0.0",
+      "v1.3.0-0",
+      "v1.2.1-0"
+    ],
+    "latest_public": "v2.8.0"
+  },
+  {
+    "channel": "tags",
+    "project": "IndawoMaps/sabre",
+    "accessed": "2026-12-27T03:52:29+00:00",
+    "tags": [
+      "v0.1.1",
+      "v0.1.0",
+      "v0.0.2"
+    ],
+    "latest_public": "v0.1.1"
+  },
+  {
+    "channel": "tags",
+    "project": "JakubCha/exactextract_qgis",
+    "accessed": "2026-12-27T03:52:30+00:00",
+    "tags": [
+      "v0.42",
+      "v0.6",
+      "v0.4",
+      "v0.2"
+    ],
+    "latest_public": "v0.6"
+  },
+  {
+    "channel": "tags",
+    "project": "JuliaEarth/GeoStats.jl",
+    "accessed": "2026-12-27T03:52:31+00:00",
+    "tags": [
+      "v0.91.3",
+      "v0.91.2",
+      "v0.91.1",
+      "v0.91.0",
+      "v0.90.2",
+      "v0.90.1",
+      "v0.90.0",
+      "v0.89.4",
+      "v0.89.3",
+      "v0.89.2",
+      "v0.89.1",
+      "v0.89.0"
+    ],
+    "latest_public": "v0.91.3"
+  },
+  {
+    "channel": "tags",
+    "project": "JuliaGeo/GeometryOps.jl",
+    "accessed": "2026-12-27T03:52:32+00:00",
+    "tags": [
+      "v0.1.47",
+      "v0.1.46",
+      "v0.1.45",
+      "v0.1.44",
+      "v0.1.43",
+      "v0.1.42",
+      "v0.1.41",
+      "v0.1.40",
+      "v0.1.38",
+      "v0.1.37",
+      "v0.1.36",
+      "v0.1.35"
+    ],
+    "latest_public": "v0.1.47"
+  },
+  {
+    "channel": "tags",
+    "project": "JuliaGeo/LibGEOS.jl",
+    "accessed": "2026-12-27T03:52:33+00:00",
+    "tags": [
+      "v0.9.7",
+      "v0.9.6",
+      "v0.9.5",
+      "v0.9.4",
+      "v0.9.3",
+      "v0.9.2",
+      "v0.9.1",
+      "v0.9.0",
+      "v0.8.6",
+      "v0.8.5",
+      "v0.8.4",
+      "v0.8.3"
+    ],
+    "latest_public": "v0.9.7"
+  },
+  {
+    "channel": "tags",
+    "project": "OSGeo/grass",
+    "accessed": "2026-12-27T03:52:34+00:00",
+    "tags": [
+      "grass_7_6_1",
+      "grass_7_6_1RC1",
+      "grass_7_6_0",
+      "grass_7_6_0RC1",
+      "grass_7_4_4",
+      "grass_7_4_3",
+      "grass_7_4_3RC1",
+      "grass_7_4_2",
+      "grass_7_4_2RC2",
+      "grass_7_4_2RC1",
+      "grass_7_4_1",
+      "grass_7_4_1RC3"
+    ],
+    "latest_public": "8.6.0"
+  },
+  {
+    "channel": "tags",
+    "project": "bitknox/Raven",
+    "accessed": "2026-12-27T03:52:35+00:00",
+    "tags": [
+      "v1.6.2",
+      "v1.6.1",
+      "v1.5.0",
+      "v1.4.0",
+      "v1.3.0",
+      "v1.2.0",
+      "v1.1.0",
+      "v1.0.0"
+    ],
+    "latest_public": "v1.6.2"
+  },
+  {
+    "channel": "tags",
+    "project": "cibolabs/pixeldriller",
+    "accessed": "2026-12-27T03:52:36+00:00",
+    "tags": [
+      "v0.2.1",
+      "v0.2.0"
+    ],
+    "latest_public": "v0.2.1"
+  },
+  {
+    "channel": "tags",
+    "project": "databrickslabs/mosaic",
+    "accessed": "2026-12-27T03:52:37+00:00",
+    "tags": [
+      "v_0.4.3",
+      "v_0.4.2",
+      "v_0.4.1",
+      "v_0.4.0",
+      "v0.4.0",
+      "v_0.3.14",
+      "v_0.3.13.2",
+      "v_0.3.13.1",
+      "v_0.3.13",
+      "v_0.3.12",
+      "v_0.3.11",
+      "v_0.3.10"
+    ],
+    "latest_public": "v_0.4.3"
+  },
+  {
+    "channel": "tags",
+    "project": "developmentseed/titiler",
+    "accessed": "2026-12-27T03:52:38+00:00",
+    "tags": [
+      "v0.25.0",
+      "test-arm64",
+      "helm-2.1.2",
+      "helm-2.1.1",
+      "2.5.1",
+      "2.5.0",
+      "2.4.1",
+      "2.4.0",
+      "2.3.0",
+      "2.2.2",
+      "2.2.1",
+      "2.2.0"
+    ],
+    "latest_public": "2.5.1"
+  },
+  {
+    "channel": "tags",
+    "project": "dnf0/eider",
+    "accessed": "2026-12-27T03:52:39+00:00",
+    "tags": [
+      "v0.34.0",
+      "v0.33.3",
+      "v0.33.2",
+      "v0.33.1",
+      "v0.33.0",
+      "v0.32.1",
+      "v0.32.0",
+      "v0.31.0",
+      "v0.30.0",
+      "v0.29.0",
+      "v0.28.0",
+      "v0.27.0"
+    ],
+    "latest_public": "v0.34.0"
+  },
+  {
+    "channel": "tags",
+    "project": "earth-mover/burnscars",
+    "accessed": "2026-12-27T03:52:40+00:00",
+    "tags": [
+      "v0.2.2",
+      "v0.2.1",
+      "v0.2.0",
+      "v0.1.2",
+      "v0.1.1"
+    ],
+    "latest_public": "v0.2.2"
+  },
+  {
+    "channel": "tags",
+    "project": "franciscoparrao/surtgis",
+    "accessed": "2026-12-27T03:52:41+00:00",
+    "tags": [
+      "v1.17.0",
+      "v1.16.0",
+      "v1.15.0",
+      "v1.14.0",
+      "v1.13.0",
+      "v1.12.0",
+      "v1.11.2",
+      "v1.11.1",
+      "v1.11.0",
+      "v1.10.9",
+      "v1.10.8",
+      "v1.10.7"
+    ],
+    "latest_public": "v1.17.0"
+  },
+  {
+    "channel": "tags",
+    "project": "geo-engine/geoengine",
+    "accessed": "2026-12-27T03:52:42+00:00",
+    "tags": [
+      "v0.11.0",
+      "v0.10.0",
+      "v0.9.4",
+      "v0.9.3",
+      "v0.9.2",
+      "v0.9.1",
+      "v0.8.0",
+      "v0.7.1",
+      "v0.7.0",
+      "t_4dnetcdf_example_20220114_2",
+      "t_4dnetcdf_example_20220114",
+      "d_20210910"
+    ],
+    "latest_public": "v0.11.0"
+  },
+  {
+    "channel": "tags",
+    "project": "geotools/geotools",
+    "accessed": "2026-12-27T03:52:43+00:00",
+    "tags": [
+      "C105.27.4.03",
+      "35.3",
+      "35.2",
+      "35.1",
+      "35.0",
+      "35-RC",
+      "34.6",
+      "34.5",
+      "34.4",
+      "34.3",
+      "34.2",
+      "34.1"
+    ],
+    "latest_public": "35.3"
+  },
+  {
+    "channel": "tags",
+    "project": "hugopl1991/QGIS_Plugin_ExactExtract",
+    "accessed": "2026-12-27T03:52:44+00:00",
+    "tags": [
+      "v1.1.1",
+      "v1.0.0"
+    ],
+    "latest_public": "v1.1.1"
+  },
+  {
+    "channel": "tags",
+    "project": "hypertidy/controlledburn-rs",
+    "accessed": "2026-12-27T03:52:45+00:00",
+    "tags": [
+      "v0.3.3",
+      "v0.3.2",
+      "v0.3.1",
+      "v0.3.0",
+      "v0.2.4",
+      "v0.2.3",
+      "v0.2.2"
+    ],
+    "latest_public": "v0.3.2"
+  },
+  {
+    "channel": "tags",
+    "project": "isciences/exactextract",
+    "accessed": "2026-12-27T03:52:46+00:00",
+    "tags": [
+      "v0.3.0",
+      "v0.2.2",
+      "v0.2.1",
+      "v0.2.0",
+      "v0.1.0"
+    ],
+    "latest_public": "v0.3.0"
+  },
+  {
+    "channel": "tags",
+    "project": "jblindsay/whitebox-tools",
+    "accessed": "2026-12-27T03:52:46+00:00",
+    "tags": [
+      "v2.4.0",
+      "v2.3.0",
+      "v2.2.0",
+      "v2.0.0",
+      "v1.3.1",
+      "v1.3.0",
+      "v1.2.0",
+      "v1.1.0",
+      "v1.0.2",
+      "v1.0.1",
+      "v1.0.0",
+      "v0.16.0"
+    ],
+    "latest_public": "v2.4.0"
+  },
+  {
+    "channel": "tags",
+    "project": "jgrss/zones",
+    "accessed": "2026-12-27T03:52:47+00:00",
+    "tags": [
+      "0.2.5"
+    ],
+    "latest_public": "0.2.5"
+  },
+  {
+    "channel": "tags",
+    "project": "locationtech/geotrellis",
+    "accessed": "2026-12-27T03:52:48+00:00",
+    "tags": [
+      "v3.8.1",
+      "v3.8.0",
+      "v3.7.1",
+      "v3.7.0",
+      "v3.6.3",
+      "v3.6.2",
+      "v3.6.1",
+      "v3.6.0",
+      "v3.5.2",
+      "v3.5.1",
+      "v3.5.0",
+      "v3.4.1"
+    ],
+    "latest_public": "v3.8.1"
+  },
+  {
+    "channel": "tags",
+    "project": "locationtech/rasterframes",
+    "accessed": "2026-12-27T03:52:49+00:00",
+    "tags": [
+      "pre-2019.5.0",
+      "databricks-spark2.4-python3",
+      "cause-304",
+      "2019.5.0",
+      "2019.4.0",
+      "0.11.1",
+      "0.11.0",
+      "0.10.1",
+      "0.10.0",
+      "0.10.0-RC1",
+      "0.9.1",
+      "0.9.0"
+    ],
+    "latest_public": "0.11.1"
+  },
+  {
+    "channel": "tags",
+    "project": "moradology/cogzilla",
+    "accessed": "2026-12-27T03:52:50+00:00",
+    "tags": [
+      "v0.18.0",
+      "v0.17.0",
+      "v0.16.1",
+      "v0.16.0",
+      "v0.15.0",
+      "v0.14.0",
+      "v0.13.0",
+      "v0.12.1",
+      "v0.12.0",
+      "v0.11.0",
+      "v0.10.1",
+      "v0.10.0"
+    ],
+    "latest_public": "v0.18.0"
+  },
+  {
+    "channel": "tags",
+    "project": "moradology/exactcover",
+    "accessed": "2026-12-27T03:52:51+00:00",
+    "tags": [
+      "v0.3.4",
+      "v0.3.3",
+      "v0.3.2",
+      "v0.3.1",
+      "v0.3.0",
+      "v0.2.0"
+    ],
+    "latest_public": "v0.3.4"
+  },
+  {
+    "channel": "tags",
+    "project": "opendatacube/datacube-core",
+    "accessed": "2026-12-27T03:52:52+00:00",
+    "tags": [
+      "examples-cleanup",
+      "datacube-1.9.0-rc3",
+      "datacube-1.8.9",
+      "datacube-1.8.3",
+      "datacube-1.8.2",
+      "datacube-1.8.1",
+      "datacube-1.8.0",
+      "datacube-1.8.0rc1",
+      "datacube-1.8.0b6",
+      "datacube-1.8.0b5",
+      "datacube-1.8.0b4",
+      "datacube-1.8.0b3"
+    ],
+    "latest_public": "1.9.23"
+  },
+  {
+    "channel": "tags",
+    "project": "opengeos/RustGIS",
+    "accessed": "2026-12-27T03:52:53+00:00",
+    "tags": [
+      "v0.12.0",
+      "v0.11.0",
+      "v0.10.0",
+      "v0.9.0",
+      "v0.8.0",
+      "v0.7.0",
+      "v0.6.0",
+      "v0.5.0",
+      "v0.4.0",
+      "v0.3.0",
+      "v0.2.0",
+      "v0.1.0"
+    ],
+    "latest_public": "v0.12.0"
+  },
+  {
+    "channel": "tags",
+    "project": "opengeos/geolibre-rust",
+    "accessed": "2026-12-27T03:52:54+00:00",
+    "tags": [
+      "v1.11.0",
+      "v1.10.1",
+      "v1.10.0",
+      "v1.9.0",
+      "v1.8.4",
+      "v1.8.3",
+      "v1.8.2",
+      "v1.8.1",
+      "v1.8.0",
+      "v1.7.1",
+      "v1.7.0",
+      "v1.6.0"
+    ],
+    "latest_public": "v1.11.0"
+  },
+  {
+    "channel": "tags",
+    "project": "qgis/QGIS",
+    "accessed": "2026-12-27T03:52:55+00:00",
+    "tags": [
+      "version1",
+      "version_0_1",
+      "rel-0-3-1",
+      "pre_qt4_port",
+      "ltr-4_4",
+      "ltr-3_44",
+      "ltr-3_40",
+      "ltr-3_34",
+      "ltr-3_28",
+      "ltr-3_22",
+      "ltr-3_16",
+      "ltr-3_10"
+    ],
+    "latest_public": "final-4_4_1"
+  },
+  {
+    "channel": "tags",
+    "project": "rafaqz/Rasters.jl",
+    "accessed": "2026-12-27T03:52:56+00:00",
+    "tags": [
+      "v0.15.0",
+      "v0.14.7",
+      "v0.14.6",
+      "v0.14.5",
+      "v0.14.4",
+      "v0.14.3",
+      "v0.14.2",
+      "v0.14.1",
+      "v0.14.0",
+      "v0.13.1",
+      "v0.13.0",
+      "v0.12.1"
+    ],
+    "latest_public": "v0.15.0"
+  },
+  {
+    "channel": "tags",
+    "project": "rapidsai/cuspatial",
+    "accessed": "2026-12-27T03:52:57+00:00",
+    "tags": [
+      "v25.08.00a",
+      "v25.06.00a",
+      "v25.04.00",
+      "v25.04.00a",
+      "v25.02.00",
+      "v25.02.00a",
+      "v24.12.00",
+      "v24.12.00a",
+      "v24.10.00",
+      "v24.10.00a",
+      "v24.08.00",
+      "v24.08.00a"
+    ],
+    "latest_public": "v25.04.00"
+  },
+  {
+    "channel": "tags",
+    "project": "raymukesh/multiband-zonal-stats",
+    "accessed": "2026-12-27T03:52:57+00:00",
+    "tags": [
+      "v0.5.0"
+    ],
+    "latest_public": "v0.5.0"
+  },
+  {
+    "channel": "tags",
+    "project": "regionmask/regionmask",
+    "accessed": "2026-12-27T03:52:58+00:00",
+    "tags": [
+      "v0.13.0",
+      "v0.12.1",
+      "v0.12.0",
+      "v0.11.0",
+      "v0.10.0",
+      "v0.9.0",
+      "v0.8.0",
+      "v0.7.0",
+      "v0.6.2",
+      "v0.6.1",
+      "v0.6.0",
+      "v0.5.0"
+    ],
+    "latest_public": "v0.13.0"
+  },
+  {
+    "channel": "tags",
+    "project": "shadiaojumao-hyb/raster-uncertainty-engine",
+    "accessed": "2026-12-27T03:52:59+00:00",
+    "tags": [
+      "v0.2.1",
+      "v0.2.0",
+      "v0.1.0"
+    ],
+    "latest_public": "v0.2.1"
+  },
+  {
+    "channel": "tags",
+    "project": "tnmthai/rasteric",
+    "accessed": "2026-12-27T03:53:00+00:00",
+    "tags": [
+      "v2.2.1",
+      "v2.2.0"
+    ],
+    "latest_public": "v2.2.1"
+  },
+  {
+    "channel": "tags",
+    "project": "yeesian/ArchGDAL.jl",
+    "accessed": "2026-12-27T03:53:01+00:00",
+    "tags": [
+      "v0.10.12",
+      "v0.10.11",
+      "v0.10.10",
+      "v0.10.9",
+      "v0.10.8",
+      "v0.10.7",
+      "v0.10.6",
+      "v0.10.5",
+      "v0.10.4",
+      "v0.10.3",
+      "v0.10.2",
+      "v0.10.1"
+    ],
+    "latest_public": "v0.10.12"
+  }
+]

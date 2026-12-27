@@ -1,6 +1,6 @@
 # Competitive landscape for zonal statistics
 
-Survey date **26 December 2026** · [Structured records](data/research/catalog.json) · [Search log](data/research/searches.json) · [Benchmark protocol](BENCHMARK_METHODOLOGY.md) · [Correctness audit](AUDIT.md)
+Survey **26 December 2026**, upstream recheck **27 December** · [Structured records](data/research/catalog.json) · [Search log](data/research/searches.json) · [Benchmark protocol](BENCHMARK_METHODOLOGY.md) · [Correctness audit](AUDIT.md)
 
 ## Where to look first
 
@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 42 supplemental studies or components and 66 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 43 supplemental studies or components and 65 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -27,6 +27,23 @@ Searches cover multiple languages and spellings, programming ecosystems, remote 
 The search is a dated, purposive survey. It includes known projects found outside the returned pages. Pages are capped at 60 results and change over time. Keyword collisions, non-public tools, new releases, repositories without searchable descriptions and unsupported registries can all escape it. Package names alone are weak evidence. For example, the Python project named exactcover is unrelated to the Rust rasterizer, and the Python package named terra is not the R package. Neither the number of records nor the number of queries is a count of engines defeated.
 
 Direct access to several publisher, hosted documentation, research-index and cloud endpoints was unavailable from the study host. Use the linked official source trees, API models, release metadata, source papers and reproducible examples for the scope of each claim. No license, binary availability, support agreement or pricing should be inferred from an SDK's open repository. The ArcGIS help link is a reference for a licensed rerun. No current service behavior was independently verified there. Device absence, authorization requirements and unavailable dependencies are recorded as unknowns. No external service was purchased.
+
+### Release and development recheck
+
+The [second pass](data/research/upstream.json) made 189 observations. It checked the default branch of 109 unique repositories, tag and release lists on 38, the current versions of 31 PyPI packages, eight CRAN mirror descriptions and the published versions and checksums of the three Rust coverage crates. The original source links preserve the code examined during discovery. Additional branch changes appear below. This check covered public distribution records and repository heads. It could not verify the software deployed inside a hosted product.
+
+The three Rust crate checksums match the [newer comparison lock](coverage_current/Cargo.lock). For controlledburn-rs, GitHub's formal releases stopped at 0.3.2 while [0.3.3](https://crates.io/crates/controlledburn/0.3.3) was already published and tagged. Keep both versions and compare the two in the same process environment using identical wrapper code. No PyPI or CRAN version in the recheck differed from the catalog. Tag lists alone can be misleading. For example, an old tag prefixed with a letter may sort ahead of multiple newer releases.
+
+| Default branch movement since discovery | What changed and how to interpret it |
+|---|---|
+| [terra](https://github.com/rspatial/terra/compare/fb7bc86cde848b45387218c946ffadca8786888c...845f4c65caa0b1a7caf1fccd0487ff141e29786d) | Development 1.9-69 includes extraction by geometry-specific layer, rasterization, masking and zonal edits. The current CRAN comparison remains 1.9-67. No result here times 1.9-69. |
+| [Terrio](https://github.com/opengeos/terrio/compare/82e420c4b2a4a0c9c2f8be501002b6f2ab7d8dd8...c25f0a14ef48047b2506b7a8d7823d922dc75969) | Changes include warping near slivers and JavaScript data access. We pin 0.15.0. All measured zonal inputs are on predefined grids. |
+| [PostGIS](https://github.com/postgis/postgis/compare/6698954109b6f4efe7a260087f143bd2841438fd...3196d1119c55eb67e3b1ade79a5cc9ad256f7ada) | Changes in topology snapping. Retain the tested raster package. |
+| [GRASS](https://github.com/OSGeo/grass/compare/fbabd346aa742838b1ff6a642184fdeb325c2bb1...4d41d902dfe02dce7c09c08fb355eaef66e8677f) | Translation changes and a fix involving an empty vector category list. The result refers to the tested build. |
+| [RustGIS](https://github.com/opengeos/RustGIS/compare/bda04cc922ad7fe1ad0a573b4baae38a28531c17...e27ed7b9d23686736c455e7a9fb2f19fc3d41780) | Numerous command, data and engine changes. No comparative timing inferred. |
+| [Open Data Cube](https://github.com/opendatacube/datacube-core/compare/b3e87ce8c1ea770a6c00daa35889b84818b0ea1c...5a3d40e456bba2c2c6f18fd2c5fb04d5d0049319) | Development dependencies and Dockerfile. No deployed service tested. |
+
+For another dated check, run [refresh_sources.py](refresh_sources.py) with Python 3.12 and an authenticated GitHub CLI. Pass `--scratch` a new directory outside the repository and `--output` a new JSON path. Reusing the scratch directory resumes the same collection. The latest published version can differ from a compatible binary for a specific operating system.
 
 ### Reading the entries
 
@@ -178,7 +195,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** COG, Zarr and STAC in the stack, GeoJSON polygons · **Remote** HTTP and object stores
 * **Install** Build pinned PyO3 module with maturin or use matching distribution
-* **Comparison** Use exact mode at native resolution. Cost of geometric conversion stays inside the call. Check unsupported cases separately. Native CPU flags follow the project.
+* **Comparison** Request exact coverage, verify the grid and include geometry conversion. The [4,096-cell cap](AUDIT.md) silently changes one large grid. Test an additional [pixel-aligned split](cogzilla_parts.py). Native CPU flags follow the project.
 
 ### [Sabre](https://github.com/IndawoMaps/sabre) · A · Study
 
@@ -336,7 +353,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 
 [Source](https://github.com/hypertidy/controlledburn-rs/tree/0276d3dd408cf7fdd0e3bf437277e036877f6a9a) · [development 0276d3dd4](https://github.com/hypertidy/controlledburn-rs/tree/0276d3dd408cf7fdd0e3bf437277e036877f6a9a) · 2026-12-19 · Activity in 2026
 
-**Release** [v0.3.2](https://github.com/hypertidy/controlledburn-rs/releases/tag/v0.3.2) · **License** Apache-2.0 · **Implementation** Rust, bindings
+**Release** [0.3.3](https://crates.io/crates/controlledburn/0.3.3) · **License** Apache-2.0 · **Implementation** Rust, bindings
 
 * **Statistics** Sparse runs and weights, caller reduction
 * **Pixels and fractions** Analytical fractional boundaries
@@ -345,7 +362,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** Geometry and grid, caller sample buffers · **Remote** Caller supplies data
 * **Install** Cargo or Python binding
-* **Comparison** Use the parallel Rust API and a common reduction. A Python binding also supplies coverage to pixtract.
+* **Comparison** Both 0.3.2 and 0.3.3 in the same window and sum adapter, plus an R binding using its own 0.3.1 lock. A burn does not itself produce a raster statistic.
 
 ### [burnscars](https://github.com/earth-mover/burnscars) · A C D · Study
 
@@ -392,7 +409,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** R source and compatible libgeos
 * **Comparison** Share a prefix reducer with controlledburn to avoid timing extraction of every pixel through R.
 
-### [cbr](https://github.com/mdsumner/cbr) · A D · Related
+### [cbr](https://github.com/mdsumner/cbr) · A D · Study
 
 [Source](https://github.com/mdsumner/cbr/blob/daacf121dfd84179838229b9bb172c76f14fc972/DESCRIPTION) · [development daacf121d](https://github.com/mdsumner/cbr/tree/daacf121dfd84179838229b9bb172c76f14fc972) · 2026-11-12 · Activity in 2026
 
@@ -401,11 +418,11 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Statistics** Spans, boundary weight and feature IDs
 * **Pixels and fractions** Controlledburn Rust exact fractions
 * **Preparation** Burn and sample separately
-* **Parallelism** Depends on Rust binding
+* **Parallelism** Single thread by default. Tested with the one- or four-CPU budget specified.
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** Geometry, grid metadata · **Remote** Caller supplies data
 * **Install** R, extendr build and Rust
-* **Comparison** The kernel is exercised in Rust. Separate R binding overhead and coverage ID behavior remain unknown.
+* **Comparison** The [R adapter](burn.R) requests exact coverage on a single grid and uses the same reduction as the two other R burn libraries. Seven [standalone gate checks](data/diagnostic/diag-versions) passed. This binding has its own Rust lock.
 
 ### [Summed-area table](https://github.com/numpy/numpy) · A D · Study
 
