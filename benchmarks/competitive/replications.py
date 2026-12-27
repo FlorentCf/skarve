@@ -7,6 +7,7 @@ import re
 from statistics import median
 import fixed_review
 import rust_review
+import strip_trials
 import transfer
 
 from agreement import CASES, MANIFEST, REG, ROOT, finite_number
@@ -40,6 +41,7 @@ TERRAIN_HEADER = "Terrain program receipts and verified CPU assignments"
 TERRAIN_ENGINES = UNPACKED + ("cogzilla-parts",)
 TRANSFER = transfer.CASES
 TRANSFER_ENGINES = UNPACKED + ("prefix-direct","prefix-map")
+STRIP_DRIVER = "24ddf2c4cf358c7e00b7ac60e55d66928a4ecd9e"
 SUPPLEMENT = rust_review.DRIVER
 RUST = rust_review.CASES
 RUST_ENGINES = ENGINES + rust_review.EXTRA
@@ -48,14 +50,14 @@ FIXED = fixed_review.CASES
 FIXED_ENGINES = ENGINES + fixed_review.FRESH + fixed_review.CACHED
 
 
-def verify_supplement(inputs,receipt,cases,engines,revision,extras):
+def verify_supplement(inputs,receipt,cases,engines,revision,extras,budgets=BUDGETS):
     refs = inputs["references"]
     drivers=read_json(ROOT/"data/definitions/public_drivers.json")
     scripts={name:drivers[revision][name] for name in (*drivers[OLD_TERRAIN],*extras)}
     must(set(refs)==set(cases) and all(re.fullmatch("[0-9a-f]{64}",v) for v in refs.values()),
          "Invalid supplemental answer keys")
     must(receipt["reference"]==refs and receipt["engines"]==list(engines)
-         and receipt["cases"]==list(cases) and receipt["cpus"]==list(BUDGETS)
+         and receipt["cases"]==list(cases) and receipt["cpus"]==list(budgets)
          and receipt["boundary"]=="warm-files" and receipt["cache_mib"]==128
          and receipt["stage"]=="secondary" and receipt["pairs"]==REG["secondary"]["repetitions"]
          and receipt["registration"]==sha(ROOT/"registration.json")
@@ -73,12 +75,36 @@ def verify_terrain(inputs,receipt,*,split=False):
     return terrain_manifest(inputs)
 
 
-def verify_transfer(inputs,receipt):
-    verify_supplement(inputs,receipt,TRANSFER,TRANSFER_ENGINES,SUPPLEMENT,
-                      ("boundary_sum.py","sparse_trials.py","rectangles.py"))
+def verify_transfer(inputs,receipt,*,strips=False):
+    scripts = ("boundary_sum.py","sparse_trials.py","rectangles.py")
+    if strips:
+        verify_supplement(inputs,receipt,TRANSFER,strip_trials.ENGINES,STRIP_DRIVER,
+                          (*scripts,"strip_trials.py","retile.py"),(strip_trials.CPU,))
+    else:
+        verify_supplement(inputs,receipt,TRANSFER,TRANSFER_ENGINES,SUPPLEMENT,scripts)
     must(all(re.fullmatch("[0-9a-f]{64}",receipt[k]) for k in ("skv_builds","prefix_builds")),
          "Invalid WorldPop build digests")
     return transfer.checked_manifest(inputs)
+
+
+def verify_strip_prices(receipt, manifest):
+    from retile import SETTINGS
+    drivers = read_json(ROOT/"data/definitions/public_drivers.json")
+    info = receipt["conversion"]
+    cpu = strip_trials.CPU
+    must(info["program"]==drivers[STRIP_DRIVER]["retile.py"] and info["settings"]==SETTINGS
+         and info["cpus"]==[cpu] and info["holdout"]==digest(encode(manifest))
+         and len(set(info["cpu_ids"]))>=cpu and re.fullmatch("[a-f0-9]{64}",receipt["builds"])
+         and set(receipt["files"])=={f"{cpu}/{k}" for k in transfer.SOURCES}
+         and all(re.fullmatch("[a-f0-9]{64}",v) for v in receipt["files"].values()),
+         "Different grid, reader or conversion")
+    lines = []
+    for rep,n,k,ms,size,status,used,rss,logical,disk in receipt["prices"]:
+        must(type(rep) is int and n==cpu and k in transfer.SOURCES and type(size) is int and status=="ok"
+             and all(finite_number(v) and v>=0 for v in (ms,used,rss,logical,disk)) and rss>0,
+             "Incomplete conversion measurement")
+        lines.append(f"{rep} {n} {k} {ms} {size} {status}")
+    return parse_builds(lines,TRANSFER,manifest["workloads"],budgets=(cpu,))
 
 
 def verify_tiles(receipt, costs):
@@ -122,7 +148,7 @@ def verify_full(obj):
          and obj.get("python","").startswith("3.12."),"Unexpected full-roster driver, inputs or package locks")
 
 
-def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST):
+def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST, budgets=BUDGETS):
     first, library, locked, trials, header, *builds = text.splitlines()
     must(first.startswith(f"Engine {commit} • "), "Engine mismatch")
     expected = digest(encode(manifest)) if workloads in (POPULATION,TERRAIN,TRANSFER) else sha(ROOT/"holdout.json")
@@ -130,10 +156,10 @@ def parse_host(text, commit, workloads=WORKLOADS, manifest=MANIFEST):
     must(re.fullmatch("Library SHA-256 [0-9a-f]{64}",library) and
          re.fullmatch("Trials SHA-256 [0-9a-f]{64}",trials), "Missing binary or raw data digest")
     must(header.startswith("Index build"),"Expected index builds")
-    return first, parse_builds(builds, workloads,manifest["workloads"])
+    return first, parse_builds(builds, workloads,manifest["workloads"],budgets)
 
 
-def parse_builds(builds, workloads,cases=CASES):
+def parse_builds(builds, workloads,cases=CASES,budgets=BUDGETS):
     stats = defaultdict(dict)
     for row in builds:
         rep, cpus, name, ms, size, state = row.split()
@@ -141,7 +167,7 @@ def parse_builds(builds, workloads,cases=CASES):
         must(state=="ok" and rep not in record and int(size)>0 and finite_number(float(ms))
              and float(ms)>0, "Invalid build record")
         record[rep] = (float(ms),int(size))
-    expected = {(n,cases[k]["raster"]) for n in BUDGETS for k in workloads}
+    expected = {(n,cases[k]["raster"]) for n in budgets for k in workloads}
     must(set(stats)==expected,"Unexpected or missing builds")
     must(all(set(schedule)=={"1","2","3"} for schedule in stats.values()), "Missing build")
     return stats
@@ -166,7 +192,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
     spec=manifest["workloads"][name]
     info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",
                 boundary="cli" if engines == ROSTER else "warm-files",
-                planned=n,index=engine in ("skarve-skv","prefix-map",*REPACKED,*fixed_review.CACHED),raster=spec["raster"],
+                planned=n,index=engine in ("skarve-skv","prefix-map",*strip_trials.TILED,*fixed_review.CACHED),raster=spec["raster"],
                 semantics="Planar fractional")
     if name in POPULATION or name in TERRAIN or name in TRANSFER:
         info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
@@ -198,7 +224,9 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
         dict(enumerate(times,1))
 
 
-def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
+def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=False):
+    must(not strips or workloads==TRANSFER,"Unexpected strip comparison")
+    budgets = (strip_trials.CPU,) if strips else BUDGETS
     must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES,TERRAIN,FIXED,TRANSFER,RUST),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
@@ -228,9 +256,11 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                                 split=commit==CANDIDATE)
     if workloads==TRANSFER:
         must(commit==CANDIDATE,"WorldPop transfer requires the release candidate")
-        engines=TRANSFER_ENGINES
+        engines=tuple(strip_trials.ENGINES) if strips else TRANSFER_ENGINES
         expected.update((transfer.HEADER,transfer.PROGRAM))
-        manifest=verify_transfer(json.loads(tables[transfer.HEADER]),json.loads(tables[transfer.PROGRAM]))
+        if strips:
+            expected.add(strip_trials.CONVERSION)
+        manifest=verify_transfer(json.loads(tables[transfer.HEADER]),json.loads(tables[transfer.PROGRAM]),strips=strips)
         tables[host],prefixes=tables[host].split("\n"+transfer.PREFIX_COSTS+"\n")
     if workloads==TILES:
         engines = TILE_ENGINES
@@ -260,10 +290,13 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                      ("program","binary_sha256","exact_sha256","gdal_sha256","meter_sha256")),
              "Missing command, library or meter identity")
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
-    machine, builds = parse_host(tables[host],commit,workloads,manifest)
+    machine, builds = parse_host(tables[host],commit,workloads,manifest,budgets)
     ledgers = {"skarve-skv": builds}
     if workloads==TRANSFER:
-        ledgers["prefix-map"]=parse_builds(prefixes.splitlines(),TRANSFER,manifest["workloads"])
+        ledgers["prefix-map"]=parse_builds(prefixes.splitlines(),TRANSFER,manifest["workloads"],budgets)
+        if strips:
+            prices=verify_strip_prices(json.loads(tables[strip_trials.CONVERSION]),manifest)
+            ledgers.update({k:prices for k in strip_trials.TILED})
     if workloads==FIXED:
         cached, polygon_sizes = fixed_review.verify(tables,engines,BUDGETS)
         ledgers.update(cached)
@@ -278,11 +311,11 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
         must(header.startswith("CPUs | configuration"),"Expected trial table")
         results = [cell(series,name,r,engines,manifest) for r in entries]
         group = {(r["cpus"],r["engine"]):(r,t) for r,t in results}
-        must(len(results)==len(group) and set(group)=={(n,k) for n in BUDGETS for k in engines},
+        must(len(results)==len(group) and set(group)=={(n,k) for n in budgets for k in engines},
              "Incomplete replication roster")
         cells.extend(r for r,_ in results)
-        for n in BUDGETS:
-            targets = ("skarve","skarve-skv","skarve-cog") if workloads==TILES else engines[:2]
+        for n in budgets:
+            targets = ("skarve","skarve-skv","skarve-cog") if workloads==TILES or strips else engines[:2]
             for target in targets:
                 others = [k for k in engines if k not in targets]
                 if target!="skarve":
@@ -301,10 +334,10 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                 if not indexed:
                     continue
                 alternatives = ["skarve",best] + (["prefix-direct"] if target=="prefix-map" else [])
-                if target in REPACKED:
+                if target in strip_trials.TILED:
                     alternatives.append(target.removesuffix("-cog"))
                 scope = ("lossless COG conversion from original TIFF, excludes post-build verification"
-                         if target in REPACKED else "local build, replicated")
+                         if target in strip_trials.TILED else "local build, replicated")
                 original = manifest["rasters"][raster]["bytes"]
                 if fixed:
                     alternatives.append(target.split("-")[0])
@@ -322,7 +355,7 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                 confirmation=[],source=f"https://github.com/FlorentCf/skarve/actions/runs/{run_id}/job/{job['id']}")
 
 
-def load(path,commit,workloads=WORKLOADS, *, geojson=False):
+def load(path,commit,workloads=WORKLOADS, *, geojson=False, strips=False):
     data = read_json(path)
     must(data["conclusion"]=="success" and len(data["jobs"])==2 and
          len({j["id"] for j in data["jobs"]})==2,"Expected two runners")
@@ -338,7 +371,7 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
         if (workloads in (FULL,RECIPES,TILES,TERRAIN,FIXED,TRANSFER,RUST) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
-        reports.append(review(job,data["id"],commit,workloads,geojson=geojson))
+        reports.append(review(job,data["id"],commit,workloads,geojson=geojson,strips=strips))
     return reports
 
 def pages(notices, workloads=RECIPES, source=None):

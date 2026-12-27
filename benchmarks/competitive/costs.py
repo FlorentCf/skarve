@@ -104,7 +104,7 @@ def cheaper_counts(build, rival, saving):
 
 def format_choices(data):
     """Price all matched input formats, including competing Skarve options."""
-    names = ("cog","tiles","retiled","owned")
+    names = ("cog","tiles","retiled","strips","owned")
     for report in sorted((s for s in data["series"] if s.get("study") in names),
                          key=lambda r:names.index(r["study"])):
         owned = report["study"]=="owned"

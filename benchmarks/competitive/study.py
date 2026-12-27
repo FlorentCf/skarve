@@ -326,6 +326,7 @@ def remote_series(partial,candidate):
         ("layouts", "Matched Belgian SKV layouts", 52026462211, None),
         ("terrain", "WorldCover and elevation with extra readers", 52046260027, replications.TERRAIN),
         ("transfer", "Three additional national WorldPop grids", None, replications.TRANSFER),
+        ("strips", "WorldPop strips and paid tile conversion", None, replications.TRANSFER),
         ("fixed", "Fixed zones and grids on other hosts", None, replications.FIXED),
         ("rust", "Rust coverage versions and R binding", None, replications.RUST),
         ("live", "Live S3 with extra readers", None, None),
@@ -370,14 +371,14 @@ def remote_series(partial,candidate):
         elif tag=="live":
             from live_review import load as read_live
             reports = read_live(path(run),candidate)
-        elif tag=="transfer":
+        elif tag in ("transfer","strips"):
             import transfer
             lock=path(jobs["transfer_lock"])
             source=read_json(lock)
             must(source["id"]==jobs["transfer_lock"] and source["updated_at"]<receipt["created_at"]
                  and transfer.LOCK.read_bytes()==transfer.encode(transfer.freeze(lock)),
                  "Unverified population inputs or clocks preceding their acquisition")
-            reports = replications.load(path(run),candidate,cases)
+            reports = replications.load(path(run),candidate,cases,strips=tag=="strips")
         elif tag=="features":
             reports = replications.load(path(run),candidate,cases,geojson=True)
         elif cases:

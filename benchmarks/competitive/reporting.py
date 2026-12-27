@@ -345,7 +345,7 @@ SECTIONS = {
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),
     "REPLICAS":("Later replication and additional public hosts",
-                ("temporal","replica","remaining","full","recipes","native","features","retiled","fixed","transfer","rust")),
+                ("temporal","replica","remaining","full","recipes","native","features","retiled","fixed","transfer","strips","rust")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","terrain","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","percentiles","bundle","arrivals",
@@ -453,7 +453,7 @@ def report_rows(s):
                f"All readers start with the {start}. Through 1st includes construction when applicable. "
                f"Visit cycles the same 25 stores {loops} "
                "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
-    if s["study"] in ("cog","tiles","retiled"):
+    if s["study"] in ("cog","tiles","retiled","strips"):
         yield ("The original TIFF is the common starting file. The -cog suffix denotes the costed "
                "conversion to a lossless tiled COG. SKV is also compiled from the original file.")
     if s.get("owned_cog"):

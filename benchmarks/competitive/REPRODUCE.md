@@ -256,6 +256,8 @@ The offline reader matches the replicas by their raw trial digests, regenerates 
 
 For the three-country population check, first run `replicate` with filter `transfer-lock`. This mode installs the data dependencies, fetches the three specified unwarped TIFFs, rebuilds [the nine zone files](transfer.json) and computes reference outputs. It runs no engine or index build. Capture that run with `action_data.py --notes`. In a clean authoring tree without an input receipt, `transfer.py freeze path/to/run.json` requires both runners to agree before writing a new lock. For verification, call `transfer.freeze(path)` and compare the encoded result to the committed file. Commit the lock before running `replicate` with `transfer`. Any change in grid, file hash, zone or answer prevents measurement. The timing job keeps only the last verified index of each kind per CPU budget, retaining all three cost and verification records.
 
+The follow-up uses `replicate` with filter `strips` and the same three-country lock. Each job rebuilds all three alternatives from each original file on four CPUs. [The driver](strip_trials.py) tests the original strip reader, a verified tiled input for each direct method, SKV and the mapped row prefix in one 18-configuration block. Every conversion in [formats.csv](data/export/formats.csv) starts from the original distributed TIFF. Look up all priced choices, including the sum-only method, in [all_in.csv](data/export/all_in.csv).
+
 ### Preliminary and standalone evidence
 
 The runs below concern earlier engines or standalone tools. They are kept for auditing and do not supply timing claims about the release.

@@ -56,5 +56,18 @@
     "coverage_current/Cargo.toml": "426f7f4459525c2314ce4a1a8da62425ed19109a3ae91f6bc4fd97b4103be2c5",
     "coverage_current/Cargo.lock": "f9777012fa5c453337dc9ff81c28b388785736b4e30ebac74f6d7c73a660ecbf",
     "burn.R": "bfe9878214a7df80f50c7f27e569d6b1207ba05616aba792260a019bed358152"
+  },
+  "24ddf2c4cf358c7e00b7ac60e55d66928a4ecd9e": {
+    "run.py": "862cdb73270c1efcd432f589570208281a97b5ed8d6e0a1d2d9f179dd347cdee",
+    "worker.py": "2287a5127d0e49f3b66cb0a486f55f4dc73f43746b81bd27c9adb6fcea51f6b6",
+    "worker.R": "c93d7018c2be9e89212e7e0f1706cc374d6f3b2c59c6a4f724eae75962b7d55c",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "boundary_sum.py": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "rectangles.py": "acb92d8ab65a76323b8eb79210498258659b697c6f249a4adddf2112f2689f24",
+    "retile.py": "38e33b73bf952e37660c981f96a77a98873ce49d5afa2cb91ed40a6e9a7946f2",
+    "strip_trials.py": "48b6544094d793c35fcb68a9fee7745dc586dc0a59e5ed76396755dde11eec93"
   }
 }

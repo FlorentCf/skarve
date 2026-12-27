@@ -14,5 +14,6 @@
   "live": 52063399169,
   "transfer_lock": 52057686946,
   "transfer": 52066906803,
-  "rust": null
+  "rust": null,
+  "strips": null
 }
