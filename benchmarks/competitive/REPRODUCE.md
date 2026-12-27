@@ -53,7 +53,7 @@ Use **Workload mix** for several request types on one population file between up
 
 [sensitivity.csv](data/export/sensitivity.csv) preserves early, late and relative-order subsets of the selected complete pairs. [answers.csv](data/export/answers.csv) checks consistency of serialized results across selected Skarve paths and budgets. [replications.csv](data/export/replications.csv) retains each matching comparison, including the absence of a particular configuration from a rerun. These are exploratory checks for reversals. None feeds back into the registered decisions.
 
-Open **Sessions** to compare actual cumulative costs for different starting files and workloads. Switch between elapsed time and the paired ratio. Click the chart or move the slider with the arrow keys to inspect a call count. The expandable table and curve CSV include all measured call counts for the selected pair. No curve extends beyond the observations. The [original](data/rc/measured/sessions), [paid conversion](data/rc/measured/repeat-tiles) and [existing COG](data/rc/measured/repeat-owned) clocks include each preparation, every call and the separate verification.
+Open **Sessions** to compare actual cumulative costs for different starting files and workloads. Switch between elapsed time and the paired ratio. Click the chart or move the slider with the arrow keys to inspect a call count. The expandable table and curve CSV include all measured call counts for the selected pair. No curve extends beyond the observations. The [original](data/rc/measured/sessions), [paid conversion](data/rc/public/formats/measured/repeat-tiles) and [existing COG](data/rc/public/formats/measured/repeat-owned) clocks include each preparation, every call and the separate verification.
 
 [sessions.csv](data/export/sessions.csv) includes the observed cost through each query in each scenario with a new build. Columns `first` and `sustained` use the median paired ratio and strict savings. The latter requires savings through the last tested call. `best_direct` names the competing direct engine with the smallest median total at the endpoint. The `best-per-round` comparator allows retrospective choice of one competing direct engine for an entire prefix in each block. This is a conservative cost control, unavailable as an a priori deployment choice.
 
@@ -147,7 +147,7 @@ The table gives additional components beyond the registered install. Install eac
 | `native-cli`, `million` | `cli`. See the extra inputs for `million` below |
 | `features-cli` | `cli terrio-cli` for native commands retaining geometry. The standalone Terrio executable is pinned separately from the Python wheel. |
 | `page-cache` | Same as `features-cli`, on Linux with `mincore`, `posix_fadvise` and about 80 MiB of disposable local storage. Both temperature ledgers are generated in one run. |
-| `saga-radius`, `saga-batches` | `cli r-current saga` and the Debian runtime libraries |
+| `saga-radius`, `saga-batches` | `saga` and the Debian runtime libraries. Build the [external command meter](cli_meter.c) as `cc -O2 -Wall -Wextra -Werror cli_meter.c -o "$work/meter"`. This roster uses no R reader. |
 | `sql` | `postgis`. Run as a non-root account |
 | `sparse` | `cli r-current coverage` |
 | `decoded`, `decoded-five`, `decoded-r` | `cli r-current coverage arrays`. The R lock includes raster and stars. The additional Python wheels live under `$work/arrays/libs`. |
@@ -155,7 +155,7 @@ The table gives additional components beyond the registered install. Install eac
 | `planar` | `coverage planar` |
 | `response` | Run `planar` and `compile` first and retain their row prefixes and SKV. Install `cli cogzilla` and the base readers. [Responses](data/export/responses.csv) include opening at every horizon. Disk build costs remain separate. |
 | `sessions` | `coverage planar cogzilla` for complete application sessions including construction |
-| `repeat-tiles`, `repeat-owned` | Same as `sessions`. Run `tiles` first to retain the input for `repeat-owned`. `repeat-tiles` converts the original from scratch inside each applicable session. |
+| `repeat-tiles`, `repeat-owned` | `planar cogzilla` and the exact conversion input described under [COG sessions](#cog-sessions). |
 | `temporal` | Original primary configuration with 13 rounds. The release repeat uses a fresh public VM. [Replication checks](data/export/replications.csv) list all matched, excluded and absent settings. |
 | `carve`, `carve-interactive` | Run `carve` before `carve-interactive` for the separate RSI |
 | `sampling` | `cli r-current sampling` |
@@ -257,6 +257,21 @@ cmp "$work/scale_contacts.json" data/definitions/scale_contacts.json
   --bench "$work/gdal" --out "$work/scale_replay.json"
 ```
 
+### COG sessions
+
+Use a fresh scratch directory with the registered inputs, oracles and installed readers for this pair of studies. The measured sessions used the original statistics metadata. Adding it to a scratch directory used by other comparisons can change the bytes of their inputs. For `tiles`, `owned`, `nested` and the HTTP studies keep the clean input. [The metadata decision](DECISIONS.md) and [the verification code](session_inputs.py) explain the two COG hashes.
+
+```bash
+"$py" session_inputs.py "$work/frozen"
+"$py" retile.py --work "$work/frozen" --cog "$work/tiles" --cpus 4 \
+    --rasters pop.tif --output "$work/input-tiles"
+"$py" session_inputs.py "$work/frozen" --verify "$work/tiles/4/pop.tif"
+"$py" reproduce.py repeat-tiles --work "$work"
+"$py" reproduce.py repeat-owned --work "$work"
+```
+
+Only `repeat-owned` receives the prepared COG. `repeat-tiles` reads the original and pays for conversion in each applicable session. The untimed check before these runs compares the compressed payload, grid, values, masks, statistics and both file identities.
+
 ### Check command I/O separately
 
 Once `million`, `native-cli` and `features-cli` have finished, keep their raw directories, inputs, binaries and indexes. This [independent replay](cli_io.py) reruns each command twice in the order of rounds one and two, using the same CPU sets. It checks the complete output again. It publishes only I/O counts and accuracy information. Linux must account for reaped children in the parent's counters. The [meter](cli_io.c) calibration requires exactly 5,100 logical bytes read and 1,771 written, in two reads and one write.
@@ -300,6 +315,9 @@ For [these studies](data/rc/public), open the study directory and read `source.j
 ```bash
 python -BS -c 'from public_ledger import baseline; print(sorted(baseline()))'
 python -BS probe_review.py --out "$work/probe-review.json"
+python -BS challenge_review.py --out "$work/challenge-review.json"
+# To also rebuild every codec answer from the seeded arrays, use the NumPy environment.
+"$py" -B challenge_review.py --arrays
 ```
 
 To remeasure, run the manual workflow on a public branch containing the [driver](public_study.sh) and the desired engine commit. Use a standard free `ubuntu-24.04` runner. The program accepts a study name and a full engine SHA. This example uses the diagnostic study and keeps new files outside the permanent record.
@@ -315,7 +333,7 @@ gh workflow run benchmark-sota.yml --ref codex/competitive-evaluation \
 python -BS public_ledger.py "$source_id" "$review_id" "$sha" "$work/review"
 ```
 
-The source job creates the artifact. The read-only review verifies the digest, decompresses only the allowlisted JSON ledgers and validates them against the receipt. It exports the same records in numbered XZ and URL-safe base64 pages for clients that can read public job annotations but cannot download expiring storage links. Choose one to six parts in the review filter to accommodate the data volume. If the pages do not fit, repeat only the review with more parts. [Recovery](public_review.py) checks page numbering, identifiers and hashes before restoring the original UTF-8 bytes. The local archive retains the verified tables and review headers without a second copy of the encoded transport.
+The source job creates the artifact. The read-only review verifies the digest, decompresses only the allowlisted JSON ledgers and validates them against the receipt. It exports the same records in numbered XZ and URL-safe base64 pages for clients that can read public job annotations but cannot download expiring storage links. Choose 1 through 6, 8 or 12 parts in the review filter. Recent source runs give a **Review parts** notice for the 48-page limit per job. If the pages do not fit, repeat only the review with more parts. [Recovery](public_review.py) checks page numbering, identifiers and hashes before restoring the original UTF-8 bytes. The local archive retains the verified tables and review headers without a second copy of the encoded transport.
 
 ### Paired runs and special workloads
 
