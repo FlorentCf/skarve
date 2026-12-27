@@ -1,4 +1,11 @@
 {
+  "nested": {
+    "driver": "536ef3025087788bc4cb08a4aedeed428cb3d255",
+    "label": "CPU scaling with 1 to 256 stores",
+    "steps": [
+      "nested.py --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --cog $work/tiles --cog-build $work/raw/build-tiles --library $library --bindings $engine/bindings/python --bench $gdal --output $work/raw/nested-$rev --logs $work/errors/nested --sha $sha"
+    ]
+  },
   "page-cache": {
     "driver": "37b32e9cbe48d5bb529e7339e1d413962b4943ac",
     "label": "New native GeoJSON commands with verified input pages",

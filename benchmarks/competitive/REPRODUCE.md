@@ -161,6 +161,7 @@ The table gives additional components beyond the registered install. Install eac
 | `dev` | `dev` |
 | `cog` | `eider` |
 | `tiles` then `owned` | Base install including Cogzilla. Keep the three COGs per CPU budget from `tiles` available when running `owned`. The latter builds separate SKVs from those exact files. |
+| `nested` | Run `tiles` after the primary setup. Keep the verified four-CPU COG and SKV. This experiment uses 45 persistent workers with one active call at a time. |
 | `geotrellis` | `geo-jvm` |
 | `spark-center`, `spark-touch` | `spark`, GeoArrow and discrete answer keys. The first includes the lossless TIFF conversion |
 | `labels` | Discrete answer keys below |
@@ -270,6 +271,12 @@ done
 ```
 
 [cli_io.csv](data/export/cli_io.csv) keeps these observations separate from the timed trials. `matches` counts the matching answer checks, including the ordered numerical digest, **and** file sizes among the 14 original calls (including warm-up). A matching size does not establish a byte-identical file. Check `valid` separately. A failed gate can reproduce too.
+
+### Vary CPU budget and batch size together
+
+`"$py" reproduce.py nested --work "$work"` runs the [scaling experiment](nested.py) on the first 1 through 256 stores in powers of two. It checks every geometry, a [frozen digest per batch](data/definitions/nested.json) and each answer against the corresponding row of the complete reference. All readers open the same GeoPackage for a given size. Identical raster bytes are used at each CPU setting. Both converted files were prepared with four CPUs. Only the four-CPU rows include their build costs.
+
+[scaling.csv](data/export/scaling.csv) gives every reader's change in throughput across budget pairs and across neighboring batch sizes. The ratio is (zones after / seconds after) divided by (zones before / seconds before) in each of 13 rounds. The central value and pointwise interval refer to those paired ratios. The separate zones per second columns use individual time medians. A ratio above one means higher throughput. A larger batch can still take more time. Worker RSS records the process high-water mark including earlier sizes, so it cannot establish the incremental memory cost of an extra store.
 
 ### Check the effect of file residency
 
