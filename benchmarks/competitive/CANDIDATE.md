@@ -1,20 +1,25 @@
 # Which Skarve build was measured?
 
-**The frozen evaluation target is [`0d5a4f5fad666730b296c27f612582a77b472988`](https://github.com/FlorentCf/skarve/commit/0d5a4f5fad666730b296c27f612582a77b472988).** Treat the measurements as preliminary for release decisions pending confirmation from the maintainer responsible for stabilization. The independent evaluation can fix a Git object and test it. It cannot confer release approval. A branch name, successful CI or a benchmark driver's revision cannot serve as that approval.
+**The release candidate is [`63efb72361b9f4abd6b102a4292ac45da09c148b`](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b).** Carbon [fixed it on 27 December 2026](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8109886535). Both [correctness and installed consumers](https://github.com/FlorentCf/skarve/actions/runs/52038947395) and [distribution checks](https://github.com/FlorentCf/skarve/actions/runs/52038949954) passed on this object. Release approval is separate.
 
-* [PR 20](https://github.com/FlorentCf/skarve/pull/20) pointed to this commit when the study began. [The handoff](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8101014839) requested confirmation of the exact candidate. [Correctness and installed consumers](https://github.com/FlorentCf/skarve/actions/runs/51981378137) and [Wheels](https://github.com/FlorentCf/skarve/actions/runs/51981378104) passed. Their scope is separate from the competitive evidence.
-* [Run 51970071655](https://github.com/FlorentCf/skarve/actions/runs/51970071655) is historical. The [difference from c526752](https://github.com/FlorentCf/skarve/compare/c5267523a764cad7b49e012fcf7677e799290418...0d5a4f5fad666730b296c27f612582a77b472988) touches the CRS, GeoTIFF, Zarr, in-memory, streaming and SKV paths. [51982597873](https://github.com/FlorentCf/skarve/actions/runs/51982597873) ran the old schedule on the evaluation target. [51988753607](https://github.com/FlorentCf/skarve/actions/runs/51988753607) has separate rigorous Belgian jobs.
+[The replication plan](RELEASE_PLAN.md) records the source review and the split between the preliminary study and the release experiment. The release tree is two commits ahead of PR 20. The benchmark branch deliberately contains no merge of that code. Every release build uses an independent archive or checkout pinned to the full object ID.
+
+* The release [identity record](data/definitions/release.json) and [binary manifest](env/rc.json) accompany the [release measurements](data/rc). The decision table, dashboard and quantitative release claims use those measurements and the [public jobs named in this ledger](data/rc/runs.json). Standalone studies that do not execute Skarve retain their own identities.
+* The preliminary engine was [`0d5a4f5fad666730b296c27f612582a77b472988`](https://github.com/FlorentCf/skarve/commit/0d5a4f5fad666730b296c27f612582a77b472988). [PR 20](https://github.com/FlorentCf/skarve/pull/20) pointed to this commit when the study began. [The handoff](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8101014839) requested confirmation of the exact candidate. [Correctness and installed consumers](https://github.com/FlorentCf/skarve/actions/runs/51981378137) and [Wheels](https://github.com/FlorentCf/skarve/actions/runs/51981378104) passed. Their scope is separate from the competitive evidence.
+* [Run 51970071655](https://github.com/FlorentCf/skarve/actions/runs/51970071655) is historical. The [difference from c526752](https://github.com/FlorentCf/skarve/compare/c5267523a764cad7b49e012fcf7677e799290418...0d5a4f5fad666730b296c27f612582a77b472988) touches the CRS, GeoTIFF, Zarr, in-memory, streaming and SKV paths. [51982597873](https://github.com/FlorentCf/skarve/actions/runs/51982597873) ran the old schedule on the preliminary build. [51988753607](https://github.com/FlorentCf/skarve/actions/runs/51988753607) contains the preliminary rigorous Belgian jobs.
 * The [original registration](https://github.com/FlorentCf/skarve/tree/2f106f3738526b51fe4cb2eb767e5907008063b7/benchmarks/competitive) fixes the main workload definitions and protocol. [series.json](series.json) gives the individual driver commits. Public runner receipts record the workflow commit and the engine separately. [Decisions](DECISIONS.md) document subsequent diagnostic designs.
-* The [local identity check](data/definitions/candidate.json) matched all 655 tracked files under the engine, native dependencies, headers, bindings and build inputs selected in [candidate.py](candidate.py) against the archive used to build the library and command. It matched their measured SHA-256 digests in [the local build manifest](env/local.json). The check covers tracked bytes in that inventory. External libraries, build directories, compiler state and extra files are outside it.
+* The [initial identity check](data/definitions/candidate.json) and the release check each cover 655 tracked files under the engine, native dependencies, headers, bindings and build inputs selected in [candidate.py](candidate.py) in the archive used to build the library and command. Each check compares the measured SHA-256 digests against its own manifest. The [earlier manifest](env/local.json) is retained. The check covers tracked bytes in that inventory. External libraries, build directories, compiler state and extra files are outside it.
 * The library and CLI use the normal release profile with `--locked --no-default-features --features fast-codecs`. A package build linked to GDAL, a locally optimized binary or a different Rust compiler can give different results. Do not expect a rebuild at another path to have identical binary digests.
 
 ## Verification
 
-Run the following from the competitive benchmark directory in a Git clone containing the original objects. The last two commands check the then-current head of the candidate branch by full ID. They never check out that branch over the study.
+Run the following from the competitive benchmark directory in a Git clone containing the original objects. The last command checks the then-current head of the candidate branch by full ID. They never check out that branch over the study.
 
 ```bash
-python -S candidate.py
 git fetch origin refs/heads/codex/combined-review
+git fetch origin refs/heads/rc/v0.5.0
+python -S candidate.py --preliminary --against 63efb72361b9f4abd6b102a4292ac45da09c148b
+python -S candidate.py
 python -S candidate.py --against "$(git rev-parse FETCH_HEAD)"
 ```
 
@@ -22,7 +27,7 @@ For an extracted candidate tree use `--source /path/to/engine`. Use `--binary` a
 
 ## What survives a change?
 
-**If the release owner confirms the same SHA and build configuration**, the existing results apply to the identified candidate. Preserve the confirmation with its date and link. Revalidate installed artifacts before extending any statement to a released wheel, platform or package.
+**If the SHA and build configuration remain the same**, the evidence applies to that identified candidate. Revalidate installed artifacts before extending any statement to a released wheel, platform or package.
 
 **If the SHA changes**, keep this archive intact. The survey, independent input checks, comparator-only diagnostics and observations on the original engine remain historical evidence. Old competing times cannot be paired with new Skarve times. Use a new series and fresh paired blocks with the same host, roster and settings on each side. Reusing the inputs is a locked replication. The geometry is no longer unseen. Do not copy the original verdicts to a new engine.
 

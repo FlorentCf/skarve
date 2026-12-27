@@ -171,14 +171,20 @@ def write_exports(data,out):
     for r in cases:
         r.update(speed_signal=faster(r),any_signal=advantage(r))
     (out/"tradeoffs.csv").write_bytes(csv_bytes(pack(cases)))
-    if any(s.get("study")=="arrivals" for s in data["series"]):
+    for s in data["series"]:
+        if s.get("study")!="arrivals":
+            continue
         from changing import prefix_results
-        (out/"arrivals.csv").write_bytes(csv_bytes(pack(list(prefix_results(ROOT/"data/measured/arrivals")))))
+        (out/"arrivals.csv").write_bytes(csv_bytes(pack(list(prefix_results(ROOT/s["source"])))))
     from session_review import recorded_prefixes
     prefixes=list(recorded_prefixes(data))
     if prefixes:
         (out/"sessions.csv").write_bytes(csv_bytes(pack(prefixes)))
     if data["decisions"]:
+        from revisions import baseline, compare
+        earlier = baseline()
+        (out/"preliminary.csv").write_bytes(csv_bytes(pack(earlier)))
+        (out/"revisions.csv").write_bytes(csv_bytes(pack(list(compare(earlier,data["decisions"])))))
         checks=diagnostics(data)
         (out/"replications.csv").write_bytes(csv_bytes(pack(list(replication_checks(data)))))
         for name,group in (("sensitivity","pairs"),("answers","answers")):

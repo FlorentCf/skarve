@@ -85,7 +85,7 @@
   q("candidate").append("Engine ",el("code",data.candidate.slice(0,7)));
   setLink(q("candidate"),base+"commit/"+data.candidate);
   setLink(q("method"),root+"BENCHMARK_METHODOLOGY.md");
-  setLink(q("sources"),directory+"data");
+  setLink(q("sources"),directory+"data/rc");
   setLink(q("inventory"),root+"COMPETITIVE_LANDSCAPE.md");
   if (data.pending.length) {
     q("notice").hidden=false;

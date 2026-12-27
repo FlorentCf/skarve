@@ -2,11 +2,11 @@
 
 Two distinct tasks are possible. **Auditing the committed measurements** takes seconds, works offline and needs no geospatial packages. **Remeasuring** starts with a new scratch directory, builds selected engines and fetches the permitted inputs. A repeat is a new experiment with its own timings, uncertainty and failures.
 
-The evaluation object is [`0d5a4f5fad666730b296c27f612582a77b472988`](https://github.com/FlorentCf/skarve/commit/0d5a4f5fad666730b296c27f612582a77b472988). The benchmark branch contains the drivers. See [the registration](BENCHMARK_METHODOLOGY.md), [deviations and extensions](DECISIONS.md) and [independent audit](AUDIT.md).
+The evaluation object is [`63efb72361b9f4abd6b102a4292ac45da09c148b`](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b). The benchmark branch contains the drivers. See [the registration](BENCHMARK_METHODOLOGY.md), [deviations and extensions](DECISIONS.md) and [independent audit](AUDIT.md).
 
 ## 1. Audit without running the engines
 
-Use a full clone of `codex/competitive-evaluation` with LF line endings. The pinned benchmark commits must be in the local object database. From the repository root with CPython 3.12, run `python -BS benchmarks/competitive/verify_study.py` for a read-only audit. It checks all tracked files in the study directory against [the inventory](data/manifest.json), which excludes itself. It also verifies the archived drivers, regenerates derived data in memory or a temporary directory, compares the results including the dashboard, checks local Markdown paths and recalculates registered decisions. The inventory covers compressed bytes as stored. The regeneration test compares decompressed content to allow for differences between zlib implementations. This detects drift in the package. Authenticate the Git revision separately.
+Use a full clone of `codex/competitive-evaluation` with LF line endings. The pinned benchmark commits and the release object must be in the local object database. Check with `git cat-file -t 63efb72361b9f4abd6b102a4292ac45da09c148b`. If missing, fetch `git fetch origin refs/heads/rc/v0.5.0` and check for the precise object again. [Candidate verification](CANDIDATE.md) uses both source trees. From the repository root with CPython 3.12, run `python -BS benchmarks/competitive/verify_study.py` for a read-only audit. It checks all tracked files in the study directory against [the inventory](data/manifest.json), which excludes itself. It also verifies the archived drivers, regenerates derived data in memory or a temporary directory, compares the results including the dashboard, checks local Markdown paths and recalculates registered decisions. The inventory covers compressed bytes as stored. The regeneration test compares decompressed content to allow for differences between zlib implementations. This detects drift in the package. Authenticate the Git revision separately.
 
 For individual checks and in-place regeneration use the commands below.
 
@@ -22,9 +22,10 @@ git diff --exit-code -- data/export dashboard.html tables LOSSES.md METHODS.md
 
 `study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity. It cannot certify an independent rerun of an engine. Do not copy new measurements into the historical directories.
 
-For a separate check, [audit_decisions.py](audit_decisions.py) needs only the Python standard library, the registration, the two local trial folders and [decisions.csv](data/export/decisions.csv). It imports no benchmark code. It reads the 4,920 scheduled rows including warm-ups in order, applies the documented definition and capability exclusions, and recomputes the trigger list, paired ratios, both intervals and verdicts using rational arithmetic on the recorded decimal times. It accepts a relative rounding tolerance of 1e-14 for comparisons with floating-point output. This checks analysis and export. Rebuilding the oracle and rerunning engines are separate steps.
+For a separate check, [audit_decisions.py](audit_decisions.py) needs only the Python standard library, the registration, the two local trial folders and [decisions.csv](data/export/decisions.csv). It imports no benchmark code. It reads all scheduled rows including warm-ups in order, applies the documented definition and capability exclusions, and recomputes the trigger list, paired ratios, both intervals and verdicts using rational arithmetic on the recorded decimal times. It accepts a relative rounding tolerance of 1e-14 for comparisons with floating-point output. This checks analysis and export. Rebuilding the oracle and rerunning engines are separate steps.
 
-* [Local calls](data/measured) include a host receipt and lossless compressed JSON lines. Round 0 is warm-up. [Preprocessing](data/build) contains the separate build records. The large batch has its own compile receipts in its host file.
+* [Release calls](data/rc/measured) include a host receipt and lossless compressed JSON lines. Round 0 is warm-up. [Release preprocessing](data/rc/build) contains the separate build records. The large batch has its own compile receipts in its host file.
+* The [first local study](data/measured) and [its builds](data/build) retain the earlier Skarve object alongside the Skarve-free discrete comparisons. Reconstruct the former with `python -S study.py --preliminary`. [The preliminary decision family](data/export/preliminary.csv) and [each slot on both revisions](data/export/revisions.csv) keep separate intervals. The release dashboard contains no earlier Skarve clocks.
 * [Signals from Actions](data/actions) include workflow, revision, job identifiers, artifact names, sizes, digests, expiration dates and the reported per-round clocks where available. See the retention limits below.
 * [Reference receipts](data/definitions) contain hashes and rule probes. The separate [scale receipts](data/scale) include decoded identities and GEOS cross-checks. The [pilot](data/pilot) and [adapter checks](data/diagnostic) never enter a ranking. A diagnostic runs only a warm-up. Some precede a correction to an adapter or a change to the requested calculation.
 * [The export](data/export) includes `cells.csv` for configurations, `pairs.csv` for both stages and secondary contrasts, `decisions.csv` for the 306 registered slots, `costs.csv` for direct crossovers, `all_in.csv` for competition against all priced alternatives, and `study.json.gz` for the nested, typed records. Null means missing or inapplicable. For example, a failed operation has no usable latency. CSV list fields are JSON. Leading formula characters in strings are quoted for spreadsheet safety.
@@ -85,7 +86,7 @@ The [input builder](prepare.py) verifies downloads and checks the regenerated ho
 "$py" reproduce.py compile --work "$work"
 "$py" reproduce.py primary --work "$work"
 "$py" reproduce.py confirm --work "$work"
-"$py" evidence.py "$work/raw/closed-0d5a4f5" --build "$work/raw/build-0d5a4f5" --out "$work/primary.json"
+"$py" evidence.py "$work/raw/closed-63efb72" --build "$work/raw/build-63efb72" --out "$work/primary.json"
 ```
 
 [series.json](series.json) lists the exact arguments and full driver commit for each local series. [reproduce.py](reproduce.py) extracts the selected driver under `$work/tmp` and launches the original scripts. `--show` prints the recipe before any automatic restriction to confirmation cases. The confirmation command recomputes the trigger from *your* first stage. It skips untriggered workloads and exits successfully if none qualify. The two samples never pool. To reconstruct the decisions from your own run, use the same resolver.
@@ -98,8 +99,8 @@ from collections import Counter
 from evidence import analyze
 from study import resolve, claims
 raw = Path(sys.argv[1])/"raw"
-first = analyze(raw/"closed-0d5a4f5")
-repeat = analyze(raw/"confirm-0d5a4f5") if first["confirmation"] else None
+first = analyze(raw/"closed-63efb72")
+repeat = analyze(raw/"confirm-63efb72") if first["confirmation"] else None
 decisions = resolve(first,repeat)
 for target in ("skarve", "skarve-skv"):
     print(target,Counter(r["verdict"] for r in decisions if r["target"]==target))
@@ -154,7 +155,7 @@ For example, to check the native executables and the specialized row-prefix alte
 bash env/install.sh "$work" cli coverage planar
 "$py" reproduce.py native-cli --work "$work"
 "$py" reproduce.py planar --work "$work"
-"$py" evidence.py "$work/raw/planar" --build "$work/raw/build-0d5a4f5" \
+"$py" evidence.py "$work/raw/planar" --build "$work/raw/build-63efb72" \
     --integral-build "$work/raw/build-prefix" --out "$work/planar.json"
 ```
 
@@ -196,6 +197,12 @@ For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). 
 The [Belgian direct comparisons](data/export/belgium.csv) pair each workload, CPU budget and clock with two selection policies. The baseline uses the standard HTTP settings. The second picks the lowest observed eligible direct Skarve time, including tuning. A row without an eligible external rival has empty comparisons. For a strict reading check the lowest individual pointwise lower endpoint across eligible rivals, bearing in mind that these intervals are descriptive. All 50 workload and CPU combinations appear under both policies and clocks.
 
 The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes a benchmark ref and a separate `engine_sha`. The historical workflow does not support all these modes. Use the driver revisions in the linked receipts to inspect exactly what ran. Running this workflow on another account or repository can incur charges. It is not required for offline review.
+
+The [release run ledger](data/rc/runs.json) lists the job sets for `63efb72`. Each ID points to the corresponding JSON in [data/actions](data/actions).
+
+### Preliminary and standalone evidence
+
+The runs below concern earlier engines or standalone tools. They are kept for auditing and do not supply timing claims about the release.
 
 | Intensity | Filter or input | Retained evidence |
 |---|---|---|
@@ -241,8 +248,12 @@ The sharded request probe uses the pinned Python source, shared library and the 
 PYTHONPATH="$work/engine/bindings/python:$work/za/libs" \
 SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
   taskset -c 0 "$py" shard_access.py --out "$work/shard_access.json"
-diff -u data/definitions/shard_access.json "$work/shard_access.json"
+diff -u data/definitions/shard_access_release.json "$work/shard_access.json"
+PYTHONPATH="$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+  taskset -c 0 "$py" shard_operations.py --out "$work/shard_operations.json"
 ```
+
+For the [multi-operation diagnostic](data/definitions/shard_operations_release.json), compare the exact window hashes, weighted answers and network counters. A new compilation may change the library hash. The seeded fixture has partial edge shards and separate value and weight bands. The complete and edge-only selections each open a fresh source, with one repeat on that handle. The recorded CPU numbers were 0 for the request cap and 4 for the multi-operation checks. A different available CPU is sufficient for these untimed checks.
 
 The optional coverage, GIS and browser packages are separate. Report skips explicitly.
 

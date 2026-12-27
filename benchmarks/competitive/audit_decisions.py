@@ -17,7 +17,8 @@ from pathlib import Path
 import random
 
 HERE = Path(__file__).resolve().parent
-ENGINE = "0d5a4f5fad666730b296c27f612582a77b472988"
+EARLY = "0d5a4f5fad666730b296c27f612582a77b472988"
+ENGINE = "63efb72361b9f4abd6b102a4292ac45da09c148b"
 REGISTRATION = HERE/"registration.json"
 DESIGN = json.loads(REGISTRATION.read_bytes())
 PLAN = DESIGN["primary"]
@@ -28,11 +29,13 @@ def require(condition, context):
         raise ValueError(f"Inconsistent evidence: {context}")
 
 
-def clocks(directory, stage, names, cpus, n):
-    path = HERE/"data/measured"/(directory+"-"+ENGINE[:7])
+def clocks(directory, stage, names, cpus, n, revision):
+    require(revision in (ENGINE,EARLY), "Unknown evaluation object")
+    root = HERE/("data/rc" if revision==ENGINE else "data")
+    path = root/"measured"/(directory+"-"+revision[:7])
     h = json.loads((path/"host.json").read_bytes())
     engines = PLAN["targets"] + PLAN["comparators"]
-    require(h["commit"] == ENGINE and h["stage"] == stage and h["pairs"] == n and
+    require(h["commit"] == revision and h["stage"] == stage and h["pairs"] == n and
             h["engines"] == engines and set(h["cases"]) == names and set(h["cpus"]) == cpus and
             h["registration"] == hashlib.sha256(REGISTRATION.read_bytes()).hexdigest(), directory)
     result = {}
@@ -90,9 +93,9 @@ def decide(t, case, cpu, target, rival, n):
                 simultaneous=(lo,hi), lower_time_pairs=sum(x>1 for x in ordered))
 
 
-def recalculate():
+def recalculate(revision=ENGINE):
     cases, cpus = set(PLAN["workloads"]), set(PLAN["cpu_budgets"])
-    primary = clocks("closed","primary",cases,cpus,21)
+    primary = clocks("closed","primary",cases,cpus,21,revision)
     first = {}
     for case, cpu, target in product(sorted(cases),sorted(cpus),PLAN["targets"]):
         rivals = PLAN["comparators"] + (["skarve"] if target=="skarve-skv" else [])
@@ -102,7 +105,7 @@ def recalculate():
     require(len(first)==PLAN["family_size"]==306, "Family size")
     triggers = {k for k,r in first.items() if k[0] in ("three","thirty","retail") and k[1]==4
                 and r["verdict"]=="inconclusive" and Fraction(4,5)<=r["ratio"]<=Fraction(5,4)}
-    second = clocks("confirm","confirmation",{k[0] for k in triggers},{4},31)
+    second = clocks("confirm","confirmation",{k[0] for k in triggers},{4},31,revision) if triggers else {}
     for k,row in first.items():
         active = k in triggers
         selected = decide(second,*k,31) if active else row

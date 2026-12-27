@@ -11,8 +11,8 @@ from run import sha
 class Layouts(unittest.TestCase):
     def test_complete_public_roster(self):
         from layout_review import load
-        from reproduce import CANDIDATE
-        a,b = load(ROOT/"data/actions/52026462211.json",CANDIDATE)
+        from reproduce import PRELIMINARY
+        a,b = load(ROOT/"data/actions/52026462211.json",PRELIMINARY)
         self.assertNotEqual(a["name"],b["name"])
         for r in (a,b):
             self.assertEqual(len(r["cells"]),78)

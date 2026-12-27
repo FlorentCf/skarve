@@ -9,13 +9,15 @@ from export_study import csv_bytes, pack
 from method_index import counted
 from reporting import compare_time, oriented_pair, page, render, table, write
 from study import ROOT, gather
+from reproduce import PRELIMINARY
 from stability import diagnostics, replication_checks, within_direction
 
 
 class Reporting(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.data=gather(True)
+        # A fixed regression fixture, including the incomplete public rosters.
+        cls.data=gather(True,candidate=PRELIMINARY)
         cls.files=render(cls.data)
 
     def test_decisions_are_not_double_counted(self):
@@ -28,7 +30,7 @@ class Reporting(unittest.TestCase):
 
     def test_independent_recalculation_on_exported_decisions(self):
         rows = self.data["decisions"]
-        second = list(recalculate())
+        second = list(recalculate(PRELIMINARY))
         self.assertEqual(len(second),306)
         i = next(i for i,r in enumerate(rows) if r["triggered"])
         with tempfile.TemporaryDirectory() as tmp:

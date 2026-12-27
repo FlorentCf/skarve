@@ -1,0 +1,17 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "tree": "545b852986ee9a6e739a83ea6336cddb83d2bc6e",
+  "tracked_files": 655,
+  "git_listing_sha256": "a8636ba602a47ebce3c201778b0683259ef02e828e6e8cd327cdc1cb4d36e6f3",
+  "registration_commit": "2f106f3738526b51fe4cb2eb767e5907008063b7",
+  "verified_locks": [
+    "BENCHMARK_METHODOLOGY.md",
+    "holdout.json",
+    "sources.json",
+    "registration.json",
+    "prepare.py"
+  ],
+  "archive_compared": true,
+  "libraster_engine.so": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "skarve": "908f60f3e3cf52673a676eb1522b4a3c102d26909823697a7ea9be336c390421"
+}

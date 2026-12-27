@@ -1,0 +1,209 @@
+{
+  "expected": 524242039.0,
+  "store": {
+    "bytes": 1803111,
+    "files": 5,
+    "sha256": "732fb5b77c387320725b5f89327ce9b2df6d957b6e6d6e0b71e73e8589ff3168"
+  },
+  "trials": [
+    {
+      "opening": {
+        "body_bytes": 1272,
+        "emulated_rtt_ms": 0.0,
+        "get_requests": 2,
+        "head_requests": 0,
+        "status_counts": {
+          "200": 1,
+          "404": 1
+        },
+        "total_requests": 2
+      },
+      "queries": [
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 8,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2,
+            "206": 8
+          },
+          "sum": 524242039.0,
+          "total_requests": 10
+        },
+        {
+          "body_bytes": 0,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 0,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2
+          },
+          "sum": 524242039.0,
+          "total_requests": 2
+        }
+      ],
+      "reader": "carve",
+      "request_limit": null
+    },
+    {
+      "opening": {
+        "body_bytes": 1272,
+        "emulated_rtt_ms": 0.0,
+        "get_requests": 2,
+        "head_requests": 0,
+        "status_counts": {
+          "200": 1,
+          "404": 1
+        },
+        "total_requests": 2
+      },
+      "queries": [
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 8,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2,
+            "206": 8
+          },
+          "sum": 524242039.0,
+          "total_requests": 10
+        },
+        {
+          "body_bytes": 0,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 0,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2
+          },
+          "sum": 524242039.0,
+          "total_requests": 2
+        }
+      ],
+      "reader": "carve",
+      "request_limit": 14
+    },
+    {
+      "opening": {
+        "body_bytes": 1272,
+        "emulated_rtt_ms": 0.0,
+        "get_requests": 2,
+        "head_requests": 0,
+        "status_counts": {
+          "200": 1,
+          "404": 1
+        },
+        "total_requests": 2
+      },
+      "queries": [
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 9,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2,
+            "206": 9
+          },
+          "sum": 524242039.0,
+          "total_requests": 11
+        },
+        {
+          "body_bytes": 0,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 0,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2
+          },
+          "sum": 524242039.0,
+          "total_requests": 2
+        }
+      ],
+      "reader": "zonal_stats",
+      "request_limit": null
+    },
+    {
+      "opening": {
+        "body_bytes": 1272,
+        "emulated_rtt_ms": 0.0,
+        "get_requests": 2,
+        "head_requests": 0,
+        "status_counts": {
+          "200": 1,
+          "404": 1
+        },
+        "total_requests": 2
+      },
+      "queries": [
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 9,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2,
+            "206": 9
+          },
+          "sum": 524242039.0,
+          "total_requests": 11
+        },
+        {
+          "body_bytes": 0,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 0,
+          "head_requests": 2,
+          "status_counts": {
+            "200": 2
+          },
+          "sum": 524242039.0,
+          "total_requests": 2
+        }
+      ],
+      "reader": "zonal_stats",
+      "request_limit": 14
+    },
+    {
+      "opening": {
+        "body_bytes": 1272,
+        "emulated_rtt_ms": 0.0,
+        "get_requests": 1,
+        "head_requests": 0,
+        "status_counts": {
+          "200": 1
+        },
+        "total_requests": 1
+      },
+      "queries": [
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 4,
+          "head_requests": 0,
+          "status_counts": {
+            "200": 4
+          },
+          "sum": 524242039.0,
+          "total_requests": 4
+        },
+        {
+          "body_bytes": 1801839,
+          "emulated_rtt_ms": 0.0,
+          "get_requests": 4,
+          "head_requests": 0,
+          "status_counts": {
+            "200": 4
+          },
+          "sum": 524242039.0,
+          "total_requests": 4
+        }
+      ],
+      "reader": "zarr-python",
+      "request_limit": null
+    }
+  ],
+  "zarr": "3.5.0"
+}

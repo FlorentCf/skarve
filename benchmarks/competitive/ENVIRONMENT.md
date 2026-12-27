@@ -1,6 +1,6 @@
 # Runtimes, machine limits and build receipts
 
-Use [REPRODUCE.md](REPRODUCE.md) for executable instructions and [DECISIONS.md](DECISIONS.md) for trade-offs. [Local build receipts](env/local.json) record original binary digests. Relocation, toolchain paths, CPU targets and timestamps can change a rebuilt binary. Pin sources, check the selected features, validate the inputs and keep the new digest with the new results.
+Use [REPRODUCE.md](REPRODUCE.md) for executable instructions and [DECISIONS.md](DECISIONS.md) for trade-offs. Separate receipts record the [release](env/rc.json) and [preliminary](env/local.json) binary digests. Relocation, toolchain paths, CPU targets and timestamps can change a rebuilt binary. Pin sources, check the selected features, validate the inputs and keep the new digest with the new results.
 
 ## Local measurement host
 
@@ -10,7 +10,7 @@ One Debian 13 x86-64 cloud VM reported an Intel Xeon Platinum 8573C, Linux 6.18.
 * The four-CPU setting is a **budget**. A serial reducer need not use the other CPUs. Affinity remains in force when package thread defaults are in use. Tuned workers receive explicit Skarve, Rayon, GDAL, OpenMP, Polars and Tokio budgets where supported. OpenBLAS, MKL and NumExpr are limited to one. The primary GDAL block cache limit is 128 MiB. The [pinned recipes](series.json) and drivers define exceptions.
 * CPU is elapsed user plus system CPU time in milliseconds. Kernel high-water RSS includes the language runtime, imports, current and earlier allocations in that worker. It is not incremental algorithm storage. Local I/O counters measure logical reads and physical bytes reported by Linux. Kernel caching, decompression, request coalescing and database sharing can separate these quantities. Missing readings stay null.
 * The limited-memory run uses a monitored worker RSS ceiling of 512 MiB and a 32 MiB GDAL cache. A sampled peak may exceed the limit before termination. This is not a container-wide memory guarantee. Commands, PostgreSQL and the resident service have separately labeled measurements. Never add two separately sampled peak figures as though they occurred at the same instant.
-* HTTP uses a private loopback endpoint. The 0 and 20 ms figures are per-request inserted delays. Fresh workers make real range requests. The query clock omits process startup. Metered payload counts exclude headers. Only actual remote runs in the Belgian workflow exercise public object storage. Those runs do not provide a controlled network experiment.
+* HTTP uses a private loopback endpoint. The 0 and 20 ms figures are per-request inserted delays. Fresh workers make real range requests. The query clock omits process startup. Metered payload counts exclude headers. The Belgian suite and the live S3 study exercise public object storage. Those runs cannot control the network path or the server cache.
 
 ## Tools for rebuilding
 

@@ -27,7 +27,7 @@ unset PYTHONPATH PYTHONHOME CARGO_TARGET_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export TMPDIR="$work/tmp" PROJ_NETWORK=OFF MAMBA_ROOT_PREFIX="$work/mamba"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.98.1}
 jobs=${JOBS:-2}
-candidate=${CANDIDATE:-0d5a4f5fad666730b296c27f612582a77b472988}
+candidate=${CANDIDATE:-63efb72361b9f4abd6b102a4292ac45da09c148b}
 py="$work/py/bin/python"
 gdal="$work/gdal"
 r="$work/r"

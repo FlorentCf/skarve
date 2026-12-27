@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import shlex
@@ -17,18 +18,21 @@ import discrete_results
 from evidence import analyze, must, read_json
 from inference import PLAN, triggered
 import replications
-from reproduce import CANDIDATE, SERIES, raw_path
+from reproduce import CANDIDATE, PRELIMINARY, SERIES, raw_path
 
 DATA = ROOT/"data"
 ACTIONS = DATA/"actions"
+RELEASE = DATA/"rc"
+# These cases compare implementations of discrete rules. No Skarve code ran.
+INDEPENDENT = {"center","touch","hybrid","spark-center","spark-touch","labels"}
 HOST = "INTEL(R) XEON(R) PLATINUM 8573C"
-LOCAL_LIBRARY = "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd"
+LOCAL_LIBRARY = PRODUCTS[CANDIDATE]["local_artifacts"]["libraster_engine.so"]
 INPUTS = read_json(DATA/"definitions/planar.json")
 DISCRETE = read_json(DATA/"definitions/discrete.json")
 EXTRA_COSTS = {
     "rectangles":("integral","build-sat"), "planar":("integral","build-prefix"),
     "carve":("rsi","build-rsi"), "carve-interactive":("rsi","build-rsi"),
-    "sql":("database","build-sql-"+CANDIDATE[:7]), "operators":("operators","build-operators"),
+    "sql":("database","build-sql-{rev}"), "operators":("operators","build-operators"),
     "cog":("cog","build-cog"),
     "tiles":("cog","build-tiles"),
 }
@@ -38,10 +42,10 @@ def key(row):
     return row["case"], row["cpus"], row["target"], row["rival"]
 
 
-def resolve(primary, repeat):
+def resolve(primary, repeat, *, candidate=CANDIDATE):
     """The only function that decides which stage may support a claim."""
     p = {key(r):r for r in primary["pairs"]}
-    must(primary["commit"]==CANDIDATE and len(p)==len(primary["pairs"])==PLAN["family_size"]
+    must(candidate in PRODUCTS and primary["commit"]==candidate and len(p)==len(primary["pairs"])==PLAN["family_size"]
          and all(r["stage"]=="primary" for r in p.values()), "Missing or duplicate primary slots")
     expected = {k for k in p if triggered(p[k])}
     selected = {k[0] for k in expected}
@@ -101,9 +105,13 @@ def flag(step, name):
 
 def validate_launch(tag, meta, candidate=CANDIDATE):
     step = SERIES[tag]["steps"][-1]
-    if tag not in ("center","touch","hybrid","spark-center","spark-touch"):
+    artifacts = PRODUCTS[candidate]["local_artifacts"]
+    if tag not in INDEPENDENT:
         must(meta["commit"]==candidate, f"Candidate changed for {tag}")
-        must(meta["library_sha256"]==LOCAL_LIBRARY, f"Different candidate build for {tag}")
+        must(meta["library_sha256"]==artifacts["libraster_engine.so"], f"Different candidate build for {tag}")
+    else:
+        must(meta.get("commit") is None and meta.get("library_sha256") is None,
+             "Unexpected engine in the independent pixel rules")
     must(meta["cpu_ids"]==[0,1,2,3,4], f"Host CPU allocation changed for {tag}")
     if meta.get("cpu_model"):
         must(meta["cpu_model"]==HOST,f"Host CPU changed for {tag}")
@@ -116,7 +124,7 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
                 "exactextractr_dev":"r-exact-dev/exactextractr/libs/exactextractr.so"}
     for k, product in binaries.items():
         if k+"_sha256" in meta:
-            must(meta[k+"_sha256"]==PRODUCTS["local_artifacts"][product],f"Different {product} for {tag}")
+            must(meta[k+"_sha256"]==artifacts[product],f"Different {product} for {tag}")
     if tag in ("native-cli","features-cli","million"):
         must(all(k+"_sha256" in meta for k in ("binary","library","exact","gdal","meter")),
              f"Missing command binary or meter receipt for {tag}")
@@ -169,9 +177,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
         must(meta["reference"][case]==expected, f"Different answer key on {tag} / {case}")
 
 
-def local(tag, folder, builds):
+def local(tag, folder, builds, *, candidate=CANDIDATE):
     meta = read_json(folder/"host.json")
-    validate_launch(tag,meta)
+    validate_launch(tag,meta,candidate)
     if meta.get("category")=="discrete":
         cost_input = {"center":"build-labels", "spark-center":"build-flat"}.get(tag)
         report = analyze_discrete(folder,meta,builds/cost_input if cost_input else None)
@@ -179,9 +187,9 @@ def local(tag, folder, builds):
         costs = {}
         if tag in EXTRA_COSTS:
             key, name = EXTRA_COSTS[tag]
-            costs[key] = builds/name
+            costs[key] = builds/name.format(rev=candidate[:7])
         if "skarve-skv" in meta["engines"] and tag not in ("scale-cpu","million"):
-            costs["build"] = builds/("build-"+("owned-" if tag=="owned" else "")+CANDIDATE[:7])
+            costs["build"] = builds/("build-"+("owned-" if tag=="owned" else "")+candidate[:7])
         if tag in ("tiles","owned"):
             from evidence import cog_builds
             from retile import SETTINGS
@@ -208,24 +216,37 @@ def local(tag, folder, builds):
         for c in report["cells"]:
             c.update(raster="pop-"+meta["layout"]+".zarr",conversion_ms=setup["ms"],
                      source_bytes=setup["bytes"],source_files=setup["files"])
+    root = data_root(tag,candidate)
     report.update(study=tag, title=SERIES[tag]["label"], driver=SERIES[tag]["driver"], machine=HOST,
-                  source="data/measured/"+folder.name, location="Local")
+                  source=str(root.relative_to(ROOT)/"measured"/folder.name), location="Local")
     return report
 
 
-def local_series(partial):
-    expected = {raw_path(step) for spec in SERIES.values() for step in spec["steps"]}
-    present = {(area,p.name) for area in ("build","measured") for p in (DATA/area).glob("*") if p.is_dir()}
+def data_root(tag,candidate):
+    must(candidate in PRODUCTS and tag in SERIES, "Unknown evaluation object or series")
+    return DATA if candidate==PRELIMINARY or tag in INDEPENDENT else RELEASE
+
+
+def local_series(partial,candidate):
+    expected = {(data_root(tag,candidate),*raw_path(step,candidate[:7]))
+                for tag,spec in SERIES.items() for step in spec["steps"]}
+    present = {(root,area,p.name) for root in {src for src,_,_ in expected}
+               for area in ("build","measured") for p in (root/area).glob("*")
+               if p.is_dir() and (root!=DATA or candidate==PRELIMINARY or (root,area,p.name) in expected)}
     must(present <= expected, f"Unclaimed raw series {present-expected}")
-    if not partial:
-        must(present==expected, f"Missing publications {expected-present}")
     available,missing = [],[]
     for tag,spec in SERIES.items():
-        area,name = raw_path(spec["steps"][-1])
-        if (area,name) not in present:
+        root = data_root(tag,candidate)
+        area,name = raw_path(spec["steps"][-1],candidate[:7])
+        if (root,area,name) not in present:
             missing.append(tag)
         elif area=="measured":
-            available.append(local(tag,DATA/area/name,DATA/"build"))
+            available.append(local(tag,root/area/name,root/"build",candidate=candidate))
+    if "confirm" in missing and any(q["study"]=="primary" and not q["confirmation"] for q in available):
+        expected.remove((data_root("confirm",candidate),*raw_path(SERIES["confirm"]["steps"][-1],candidate[:7])))
+        missing.remove("confirm")
+    if not partial:
+        must(present==expected, f"Missing publications {expected-present}")
     return available,missing
 
 
@@ -238,22 +259,26 @@ def driver_path(key):
 
 def check_drivers():
     """Optional Git-only check for the original driver referenced by each receipt."""
-    import hashlib
     for rev,files in read_json(DATA/"definitions/public_drivers.json").items():
         for key,digest in files.items():
             raw=subprocess.check_output(["git","show",rev+":"+driver_path(key)],cwd=ROOT)
             must(hashlib.sha256(raw).hexdigest()==digest,f"Public program changed at {rev} · {key}")
-    identity = read_json(DATA/"definitions/candidate.json")
-    for key,value in verify().items():
-        if key!="archive_compared":
-            must(identity[key]==value,f"Unexpected candidate identity in {key}")
-    must(identity["archive_compared"] is True and
-         all(identity[key]==PRODUCTS["local_artifacts"][key] for key in ("libraster_engine.so","skarve")),
-         "Original build receipt disagrees with product manifest")
+    for candidate,filename in [(PRELIMINARY,"candidate.json"),(CANDIDATE,"release.json")]:
+        identity = read_json(DATA/"definitions"/filename)
+        for key,value in verify(revision=candidate).items():
+            if key!="archive_compared":
+                must(identity[key]==value,f"Unexpected candidate identity in {key}")
+        must(identity["archive_compared"] is True and
+             all(identity[key]==PRODUCTS[candidate]["local_artifacts"][key] for key in ("libraster_engine.so","skarve")),
+             "Original build receipt disagrees with product manifest")
+        check_local_drivers(candidate)
+
+
+def check_local_drivers(candidate):
     for tag, spec in SERIES.items():
         for step in spec["steps"]:
-            area,name = raw_path(step)
-            path = DATA/area/name/"host.json"
+            area,name = raw_path(step,candidate[:7])
+            path = data_root(tag,candidate)/area/name/"host.json"
             if not path.exists():
                 continue
             meta = read_json(path)
@@ -265,10 +290,16 @@ def check_drivers():
                 raw = subprocess.check_output(["git","show",spec["driver"]+":"+target],cwd=ROOT)
                 must(hashlib.sha256(raw).hexdigest()==digest,f"Unexpected code for {tag}: {key}")
 
-def remote_series(partial):
+def remote_series(partial,candidate):
     def path(run):
         return ACTIONS/f"{run}.json"
 
+    # Preserve the first run IDs and independently select the release jobs.
+    # Do not backfill a missing experiment with the earlier build.
+    early = candidate==PRELIMINARY
+    independent = {"sql-first","sql-touch","julia"}
+    jobs = read_json(RELEASE/"runs.json")
+    must(jobs["candidate"]==CANDIDATE,"Unexpected public release ledger")
     batches = [
         ("replica", "Additional hardware", 51993118822, replications.WORKLOADS),
         ("remaining", "Additional hardware", 52008148022, replications.REMAINING),
@@ -279,6 +310,9 @@ def remote_series(partial):
         ("features", "Native GeoJSON replications", 52029033465, replications.NATIVE),
         ("population", "Brussels population replications", 52024124830, replications.POPULATION),
         ("layouts", "Matched Belgian SKV layouts", 52026462211, None),
+        ("terrain", "WorldCover and elevation with extra readers", 52046260027, replications.TERRAIN),
+        ("fixed", "Fixed zones and grids on other hosts", None, replications.FIXED),
+        ("live", "Live S3 with extra readers", None, None),
         ("sql-first", "DuckDB Raster first attempt", 51999710132, None),
         ("sql-touch", "DuckDB Raster and SedonaDB", 52001941664, None),
         ("julia", "Julia and SedonaDB", 52003425224, None),
@@ -286,36 +320,49 @@ def remote_series(partial):
     ]
     available,missing = [], []
     for tag,title,run,cases in batches:
-        if partial and not path(run).exists():
+        if early and run is None:
+            continue
+        if not early and tag not in independent:
+            if tag in ("replica","remaining"):
+                continue  # Both subsets are covered by the complete ten-setting replications.
+            run = jobs[tag]
+        if partial and (not run or not path(run).exists() or
+                        (tag=="belgium" and not early and
+                         (not jobs["review"] or not path(jobs["review"]).exists()))):
             missing.append(tag)
             continue
+        must(type(run) is int and run>0, f"Missing public release measurement for {tag}")
         receipt = read_json(path(run))
         must(receipt["id"]==run and receipt["conclusion"]=="success",f"Incomplete run {run}")
-        if tag=="recipes":
-            reports = replications.replay(path(run),path(52014716099),CANDIDATE)
+        if tag=="recipes" and early:
+            reports = replications.replay(path(run),path(52014716099),candidate)
         elif tag=="belgium":
-            reports = belgium.load(path(51997843431),run,CANDIDATE)
+            review = 51997843431 if early else jobs["review"]
+            reports = belgium.load(path(review),run,candidate)
         elif tag=="layouts":
             from layout_review import load as read_layouts
-            reports = read_layouts(path(run),CANDIDATE)
+            reports = read_layouts(path(run),candidate)
+        elif tag=="live":
+            from live_review import load as read_live
+            reports = read_live(path(run),candidate)
         elif tag=="features":
-            reports = replications.load(path(run),CANDIDATE,cases,geojson=True)
+            reports = replications.load(path(run),candidate,cases,geojson=True)
         elif cases:
-            reports = replications.load(path(run),CANDIDATE,cases)
+            reports = replications.load(path(run),candidate,cases)
         else:
             reports = discrete_results.load(path(run))
         for report in reports:
             if tag=="belgium":
-                report["review"]=read_json(path(51997843431))["html_url"]
+                report["review"]=read_json(path(review))["html_url"]
             report.update(study=tag,title=title,location="GitHub",driver=receipt["head_sha"],run=run)
             available.append(report)
     return available,missing
 
 
-def check_consistency(reports):
+def check_consistency(reports, *, candidate=CANDIDATE):
     must(len(set(a["name"] for a in reports))==len(reports),"Duplicate series")
     for a in reports:
-        must(a["commit"] in (CANDIDATE,None),"Unexpected candidate")
+        must(a["commit"] in (candidate,None),"Unexpected candidate")
         cells = {(c["case"],c["cpus"],c["engine"]):c for c in a["cells"]}
         must(len(cells)==len(a["cells"]),"Duplicate trial summary")
         for r in a["cells"]+a["pairs"]+a["costs"]:
@@ -336,21 +383,23 @@ def check_consistency(reports):
                      "Ineligible index comparison")
 
 
-def gather(partial=False):
-    local_runs, missing = local_series(partial)
-    remote, other = remote_series(partial)
+def gather(partial=False, *, candidate=CANDIDATE):
+    must(candidate in PRODUCTS and (candidate==CANDIDATE or partial),
+         "Only the immutable release can supply a complete evaluation")
+    local_runs, missing = local_series(partial,candidate)
+    remote, other = remote_series(partial,candidate)
     series = local_runs + remote
-    check_consistency(series)
+    check_consistency(series,candidate=candidate)
     for report in series:
         report["all_in"] = list(envelopes(report))
     lookup = {a["study"]:a for a in local_runs}
     primary = lookup.get("primary")
     decisions = []
     if primary and ("confirm" in lookup or not primary["confirmation"]):
-        decisions = resolve(primary,lookup.get("confirm"))
+        decisions = resolve(primary,lookup.get("confirm"),candidate=candidate)
     elif not partial:
         raise ValueError("No complete primary decision")
-    return dict(candidate=CANDIDATE, series=series, decisions=decisions,
+    return dict(candidate=candidate, series=series, decisions=decisions,
                 claims=list(claims(decisions)) if decisions else [],pending=missing+other)
 
 
@@ -358,11 +407,12 @@ if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--check-git",action="store_true",help="Check archived local source hashes")
     p.add_argument("--partial",action="store_true",help="Development check of available data")
+    p.add_argument("--preliminary",action="store_true",help="Reconstruct only the preserved earlier experiment")
     p.add_argument("--out",type=Path)
     args = p.parse_args()
     if args.check_git:
         check_drivers()
-    data = gather(args.partial)
+    data = gather(args.partial or args.preliminary,candidate=PRELIMINARY if args.preliminary else CANDIDATE)
     print("cells",sum(len(s["cells"]) for s in data["series"]))
     print("decision counts",dict(Counter(r["verdict"] for r in data["decisions"])))
     print("pending",data["pending"])

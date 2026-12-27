@@ -152,7 +152,7 @@ def recorded_prefixes(data):
     for report in data["series"]:
         tag=report["study"]
         if tag in DESIGNS:
-            folder=ROOT/"data/measured"/tag
+            folder=ROOT/report["source"]
             meta=read_json(folder/"host.json")
             must(report["name"]==meta["design"]==tag,"Mismatched session records")
             yield from curves(folder,meta)

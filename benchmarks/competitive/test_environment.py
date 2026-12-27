@@ -18,7 +18,7 @@ ENV = ROOT/"env"
 
 class Environment(unittest.TestCase):
     def test_receipts(self):
-        host = json.loads((ENV/"local.json").read_text())
+        host = json.loads((ENV/"rc.json").read_text())
         self.assertEqual(host["engine"], CANDIDATE)
         self.assertEqual(host["local_artifacts"]["libraster_engine.so"], LOCAL_LIBRARY)
         for digest in host["local_artifacts"].values():

@@ -6,7 +6,7 @@ from statistics import median
 
 from evidence import must, rows
 from inference import HIGH, LOW, PLAN
-from study import DATA
+from study import ROOT
 from tradeoffs import skarve
 
 
@@ -25,7 +25,7 @@ def diagnostics(data):
         if tag not in scripts:
             continue
         s = scripts[tag]
-        for r in rows(DATA/"measured"/s["name"]/"trials.jsonl"):
+        for r in rows(ROOT/s["source"]/"trials.jsonl"):
             if not r["rep"] or r["status"]!="ok":
                 continue
             key = s["name"],r["workload"],r["cpus"],r["engine"],r["rep"]
