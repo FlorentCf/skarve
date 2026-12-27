@@ -42,6 +42,9 @@ case "${REPLICATION_SET:-}" in
          test "$(git -C "$frozen" rev-parse HEAD)" = 63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc ;;
   native|features) cases=(three thirty retail hex drive admin boxes)
           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  scale) cases=(small million)
+         frozen="$PWD/original-driver/benchmarks/competitive"
+         test "$(git -C "$frozen" rev-parse HEAD)" = 5da6b3d6ad9a382a404aec3bc5e400eb79d6d6e3 ;;
   population|layouts) cases=(brussels_1_three brussels_20_three brussels_1_thirty
                      brussels_20_thirty brussels_1_stores brussels_20_stores)
               rasters=(worldpop_bel_100m.tif worldpop_bel_20band.tif) ;;
@@ -57,7 +60,7 @@ case "$1" in
   install)
     python -c 'import os; assert len(os.sched_getaffinity(0)) >= 4'
     products=(--lib)
-    if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
+    if [[ "${REPLICATION_SET:-}" =~ ^(native|features|scale)$ ]]; then
       products+=(--bin skarve)
     fi
     (cd "$engine" && cargo build --locked --release --no-default-features --features fast-codecs "${products[@]}" -j 3)
@@ -91,9 +94,13 @@ case "$1" in
     if [[ "${REPLICATION_SET:-}" == features ]]; then
       bash "$driver/env/terrio.sh" "$base/terrio-release"
     fi
-    if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
+    if [[ "${REPLICATION_SET:-}" =~ ^(native|features|scale)$ ]]; then
       bash "$driver/install_cli.sh" "$base/gdal" "$base/cpp" 3
-      cc -O2 -Wall -Wextra -Werror -o "$base/meter" "$driver/cli_meter.c"
+      if [[ "$REPLICATION_SET" == scale ]]; then
+        cc -O2 -Wall -Wextra -Werror -DCOMMAND_TIMEOUT_SECONDS=600 -o "$base/meter600" "$frozen/cli_meter.c"
+      else
+        cc -O2 -Wall -Wextra -Werror -o "$base/meter" "$driver/cli_meter.c"
+      fi
       test -x "$engine/target/release/skarve"
     fi
     if [[ "${REPLICATION_SET:-}" == rust ]]; then
@@ -137,6 +144,12 @@ case "$1" in
       exit 0
     fi
     python -m unittest discover -s "$driver"
+    if [[ "${REPLICATION_SET:-}" == scale ]]; then
+      for name in "${cases[@]}"; do
+        python "$frozen/million_oracle.py" --work "$base/many" --name "$name" --out "$base/scale-ref"
+      done
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/live.py" prepare --work "$base" --report "$report"
       exit 0
@@ -211,6 +224,15 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == scale ]]; then
+      python -u "$frozen/million.py" --work "$base/many" --skv "$base/million.skv" \
+        --reference "$base/scale-ref" --bindings "$PYTHONPATH" --output "$report/paired" \
+        --logs "$base/logs" --meter "$base/meter600" --bench "$base/gdal" --tbb "$base/cpp/tbb" \
+        --binary "$engine/target/release/skarve" --exact "$base/cpp/build/exactextract" \
+        --library "$SKARVE_LIBRARY" --sha "$ENGINE_SHA"
+      python "$driver/public_scale.py" "$report" --part 0
+      exit 0
+    fi
     if [[ "${REPLICATION_SET:-}" == strips ]]; then
       python "$base/driver/strip_trials.py" measure --base "$base" --report "$report"
       exit 0

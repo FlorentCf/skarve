@@ -168,8 +168,11 @@ def write_exports(data,out):
     recovered=list(export_rows(data))
     if recovered:
         (out/"public_calls.csv.gz").write_bytes(gzip_bytes(csv_bytes(pack(recovered))))
+    if any(s["study"]=="scale" for s in data["series"]):
+        from public_scale import export_rows as scale_rows
+        (out/"scale_calls.csv.gz").write_bytes(gzip_bytes(csv_bytes(pack(list(scale_rows(data))))))
     environments = {s["name"]:s["environment"] for s in data["series"]
-                    if "counter_run" in s and "environment" in s}
+                    if ("counter_run" in s or s["study"]=="scale") and "environment" in s}
     if environments:
         (out/"public_environments.json").write_text(json.dumps(environments,sort_keys=True,indent=2)+"\n")
     from belgium import direct_checks

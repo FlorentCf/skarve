@@ -335,6 +335,8 @@ def remote_series(partial,candidate):
         ("julia", "Julia and SedonaDB", 52003425224, None),
         ("belgium", "Established suite", 51988753607, None),
     ]
+    if "scale" in jobs:
+        batches.append(("scale", "Large native batches on public runners", None, None))
     available,missing = [], []
     for tag,title,run,cases in batches:
         if early and run is None:
@@ -371,6 +373,9 @@ def remote_series(partial,candidate):
         elif tag=="live":
             from live_review import load as read_live
             reports = read_live(path(run),candidate)
+        elif tag=="scale":
+            from public_scale import load as read_scale
+            reports = read_scale(path(run),candidate)
         elif tag in ("transfer","strips"):
             import transfer
             lock=path(jobs["transfer_lock"])

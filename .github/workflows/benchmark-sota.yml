@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live, layouts, transfer-lock, transfer, strips or rust.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, scale, population, terrain, fixed, live, layouts, transfer-lock, transfer, strips or rust.
         type: string
         default: ''
 
@@ -247,7 +247,7 @@ jobs:
     if: inputs.intensity == 'replicate' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     # The full roster also keeps the slower alternate-area measurements.
-    timeout-minutes: ${{ inputs.filter == 'full' && 300 || inputs.filter == 'terrain' && 180 || 90 }}
+    timeout-minutes: ${{ inputs.filter == 'scale' && 330 || inputs.filter == 'full' && 300 || inputs.filter == 'terrain' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -277,6 +277,13 @@ jobs:
           ref: ${{ inputs.filter == 'full' && '08608369ad04b1e4c4cd68514303367d83e7591e' || inputs.filter == 'tiles' && '63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc' || 'be94c7a74ae13d087f8307ecc245fa0193dba116' }}
           path: original-driver
           persist-credentials: false
+      - name: Restore the original native scaling driver and generators
+        if: inputs.filter == 'scale'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 5da6b3d6ad9a382a404aec3bc5e400eb79d6d6e3
+          path: original-driver
+          persist-credentials: false
       - name: Compile the candidate and install pinned dependencies
         if: inputs.filter != 'transfer-lock'
         run: bash benchmarks/competitive/replicate.sh install
@@ -298,6 +305,15 @@ jobs:
       - name: Verify the three-country conversion costs and CPU assignments
         if: inputs.filter == 'strips'
         run: python "$RUNNER_TEMP/holdout/driver/strip_trials.py" receipts --base "$RUNNER_TEMP/holdout" --report scratch/replication
+      - name: Verify further small-zone rounds
+        if: inputs.filter == 'scale'
+        run: python benchmarks/competitive/public_scale.py scratch/replication --part 1
+      - name: Verify scaling inputs and the first large rounds
+        if: inputs.filter == 'scale'
+        run: python benchmarks/competitive/public_scale.py scratch/replication --part 2
+      - name: Verify the remaining million-zone rounds
+        if: inputs.filter == 'scale'
+        run: python benchmarks/competitive/public_scale.py scratch/replication --part 3
       - name: Keep raw observations and environment
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
