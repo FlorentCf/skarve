@@ -43,6 +43,15 @@ All four had 40 workloads and zero repeated trial keys. In each, five measured G
 
 **Tolerance.** At a reference sum of 10 million, the primary 10⁻⁵ bound permits 100 units. That is a numerical compatibility check, insufficient as a guarantee for every downstream use. The [gate](agreement.py) also tracks maximum absolute and scaled errors and counts outside 10⁻⁹. It requires the same keys, number of rows and bands, defined values and positive-support extrema. Nulls and zero are interchangeable only for sums on independently verified empty support. The independent [GEOS oracle](oracle.py) computes overlap in pixel coordinates and uses accurate summation. The exactextract family and the GEOS grid-fraction API share implementation lineage. The reference uses direct geometric intersections with each boundary cell. Shared geometry kernels can still share errors. Inspect the analytic probes and the small exhaustive checks in [test_protocol.py](test_protocol.py).
 
+## An aggregate can hide local changes in coverage
+
+The [membership comparison](membership.py) reads the independently verified reference tables for center, all-touched, hybrid and planar rules. The [full differences](data/definitions/membership.json) are between definitions, with no speed interpretation. The synthetic and real tests measure different ways that coverage can change a result.
+
+* Across 2,048 H3 zones, the fractional sum is 312,958.46. Centers give 312,981.75, a 0.0074% increase after cancellation. Summing absolute zone differences instead gives 0.160% of the total absolute reference mass. The largest absolute change in one zone is 34.37 people. Touched-cell inclusion yields 346,213.17, an increase of 10.63%. The unmasked geometry grid records 49,090 assignments beyond a single label per touched pixel.
+* In the 4,096-zone lights workload, 1,666 zones have no fractional support. Centers lose five further zones. A QGIS-style fallback to fractions when zero or one valid center is found restores their support. The normalized sum of absolute differences is still 1.9055% versus 1.9057% for centers. Touched-cell inclusion gives 7.0619%.
+
+For the zone-level median, P95 and maximum divide each absolute change by the greater of one and the absolute fractional sum. Omit only zones that have no valid support under either rule. A zero sum on valid pixels remains an observation. A different definition can be the right choice for another purpose.
+
 ## What changed in the benchmark
 
 * The [Belgian driver revision](../sota/RUNNER_CHANGES.md) retains the original inputs and strategies. It validates every timed result, keeps failed warm-ups, saves the plan, records random order and requires actual OS cache eviction where claimed. A per-call agreement check between direct Skarve and an independent traversal can detect discrepancies. It cannot determine which result is right. For ranks, the real workload check only establishes internal consistency when the synthetic definition gate passes. Discrete outputs get structural checks only in that suite.

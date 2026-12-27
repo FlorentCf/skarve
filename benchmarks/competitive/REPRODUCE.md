@@ -162,6 +162,7 @@ The input generators below never time a candidate. The scale command will create
 
 ```bash
 "$py" discrete_reference.py --work "$work/frozen" --out "$work/discrete" --fractional "$work/ref"
+"$py" -S membership.py --work "$work" --check
 "$py" higher_oracle.py --work "$work/frozen" --out "$work/higher" --receipt "$work/higher/receipt.json"
 cmp data/definitions/higher.json "$work/higher/receipt.json"
 "$py" verify_inputs.py --work "$work" --higher
