@@ -1,0 +1,132 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpus": [
+    4
+  ],
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "stage": "scale",
+  "category": "many-zones",
+  "cases": [
+    "small",
+    "million"
+  ],
+  "pairs": 13,
+  "boundary": "cli",
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "cpp-feature",
+    "cpp-raster",
+    "cpp-parallel",
+    "cpp-parallel-small",
+    "gdal-feature",
+    "gdal-raster"
+  ],
+  "cache_mib": 512,
+  "inputs": {
+    "small": {
+      "oracle": "f3c1ec8438ea73b9773a0a4486c02b82a24cb2871796d8fcd8700389a37b6a69",
+      "generator": "edee28f53f7dd90d6daea9c4791844b60807a129a7539dc4bdb435fc11122c83",
+      "count": 10000,
+      "radius": 3.5,
+      "raster": "018a7ba97665254ce395f6798b9c3015b59e90ce4535c6c381c1089c295c3df2",
+      "zones": "5d2112c89f4ad27c3e4c2e9d02cb4735b641495122024cd2b4b716164815befb",
+      "raster_bytes": 250419504,
+      "zones_bytes": 2916352,
+      "reference": "9daf4dc2f2d2f1842abd9a175cdee6168e93fc43373e4d19f04768ef0cde52b9",
+      "identity": {
+        "grid": "5a55aa50f980be2cf4719806f4e61548991cf6a0af407d0f3e8c1f9aaafdbd6f",
+        "polygons": "3f5a0c4d9c01b95bb4cedec62c1a0943b93551594e5ba7ddaa4936556c36c30d"
+      },
+      "geos_zones": 1500,
+      "geos_max_scaled": 3.566361184951173e-15,
+      "min_positive_overlap": 4.542686459789096e-12,
+      "empty": 26
+    },
+    "million": {
+      "oracle": "f3c1ec8438ea73b9773a0a4486c02b82a24cb2871796d8fcd8700389a37b6a69",
+      "generator": "edee28f53f7dd90d6daea9c4791844b60807a129a7539dc4bdb435fc11122c83",
+      "count": 1000000,
+      "radius": 3.5,
+      "raster": "018a7ba97665254ce395f6798b9c3015b59e90ce4535c6c381c1089c295c3df2",
+      "zones": "cee21f53731f651c3346939c926cd09d0f07b913ea9bfb9599f56026bb123506",
+      "raster_bytes": 250419504,
+      "zones_bytes": 296710144,
+      "reference": "7edd3e3041f9abd07f987f5e9cf4b2b06ee66f58e894a337aff01b110d6b4262",
+      "identity": {
+        "grid": "5a55aa50f980be2cf4719806f4e61548991cf6a0af407d0f3e8c1f9aaafdbd6f",
+        "polygons": "f238459820021907ad595c50b24413dfd0638556443a52b1e351f2a9f52597c3"
+      },
+      "geos_zones": 1790,
+      "geos_max_scaled": 2.195125037624213e-15,
+      "min_positive_overlap": 3.264648868136604e-14,
+      "empty": 2751
+    }
+  },
+  "timeout": 600,
+  "library_sha256": "c342735023551d709dc5b347c2a45a2a0f838bcd4fcef1447cc57a89e5c7a5dd",
+  "binary_sha256": "908f60f3e3cf52673a676eb1522b4a3c102d26909823697a7ea9be336c390421",
+  "exact_sha256": "72cb1e4f6c15df87e41a8e5d4ec0d885ba75473ed80f604d2425d75d54bb21c7",
+  "gdal_sha256": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+  "meter_sha256": "f6436c3cb388aec13b096adeaff6f76f1bb666b6e9b35d5106bcbd3dbdce4cf6",
+  "scripts": {
+    "million.py": "38adfc296c40ed42dc7ef4c05f656c309a8de278e812f4181806e94969a65f0c",
+    "native_commands.py": "c537c23a9178fa45e0dba99ddfa43e1adc3b34d43309a7a98756dfc667f1f05a",
+    "cli_meter.c": "acfa1dbf56af99ded3e41ae9f002b9766b974768f0b5b576a992420db011b64c",
+    "build_index.py": "0d6c2c5f358783540e885f56c8c1960680a8510784b7e6284a3d5f8f10470263"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "started": "2026-12-27T08:12:44.348725+00:00",
+  "builds": [
+    {
+      "ms": 9578.443276,
+      "cpu_ms": 24299.946025999998,
+      "rss_mib": 66.0078125,
+      "logical_read": 909090634,
+      "physical_read": 12288,
+      "logical_write": 329210476,
+      "physical_write": 329203712,
+      "bytes": 329194092,
+      "sha256": "0c00e4add91342becd8ecefd435d1418f18d629aa3ce9ee1dac2e72acfb81958",
+      "status": "ok",
+      "rep": 1,
+      "cpus": 4
+    },
+    {
+      "ms": 7359.221657,
+      "cpu_ms": 20385.387493,
+      "rss_mib": 63.64453125,
+      "logical_read": 909090626,
+      "physical_read": 8192,
+      "logical_write": 329210476,
+      "physical_write": 329203712,
+      "bytes": 329194092,
+      "sha256": "cbab090289bbac1759516a4b59541d297f8260586478f62a111a9800697426aa",
+      "status": "ok",
+      "rep": 2,
+      "cpus": 4
+    },
+    {
+      "ms": 7870.759085,
+      "cpu_ms": 21511.555818,
+      "rss_mib": 64.25390625,
+      "logical_read": 909090626,
+      "physical_read": 4096,
+      "logical_write": 329210476,
+      "physical_write": 329207808,
+      "bytes": 329194092,
+      "sha256": "728fb7b870d91e14b472260ffc2206ee5bfab30620a95110d870d6d1b60e2cc0",
+      "status": "ok",
+      "rep": 3,
+      "cpus": 4
+    }
+  ],
+  "index_sha256": "728fb7b870d91e14b472260ffc2206ee5bfab30620a95110d870d6d1b60e2cc0"
+}
