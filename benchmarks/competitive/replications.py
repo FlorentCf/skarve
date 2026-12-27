@@ -25,6 +25,41 @@ NATIVE = tuple(CASES_SUM)
 FULL = ("three","thirty","drive","admin","coast","boxes","retail","hex","landsat")
 FULL_ENGINES = tuple(REG["primary"]["targets"]+REG["primary"]["comparators"])
 FULL_HEADER = "Full-roster program and package receipts"
+TILES = ("three","thirty","drive","retail","hex","admin","boxes")
+UNPACKED = ENGINES + ("cogzilla",)
+REPACKED = tuple(k+"-cog" for k in UNPACKED if k!="skarve-skv")
+TILE_ENGINES = UNPACKED + REPACKED
+TILE_HEADER = "COG sources and readers"
+TILE_COST = "COG conversion costs"
+
+
+def verify_tiles(receipt, costs):
+    """Validate locked direct inputs and verified per-budget COGs before using timings."""
+    from retile import SETTINGS, GRIDS
+    expected = read_json(ROOT/"data/definitions/planar.json")
+    obj = json.loads(receipt)
+    info = obj["conversion"]
+    must(obj["engines"]==list(TILE_ENGINES) and obj["cases"]==list(TILES)
+         and obj["cpus"]==list(BUDGETS) and obj["boundary"]=="warm-files" and obj["cache_mib"]==128
+         and obj["stage"]=="secondary" and obj["pairs"]==REG["secondary"]["repetitions"]
+         and obj["registration"]==sha(ROOT/"registration.json")
+         and obj["reference"]=={k:expected[k]["sha256"] for k in TILES}
+         and obj["cogzilla"]=="0.18.0" and obj["python"].startswith("3.12.")
+         and obj["source"]==read_json(ROOT/"env/sources.json")["cogzilla"]["sha256"]
+         and obj["gdal_lock"]==sha(ROOT/"env/gdal-linux-64.lock"),"Unexpected tiled comparison")
+    # Scripts recorded by the paired driver at 63fdf0a.
+    must(digest(json.dumps(obj["scripts"],sort_keys=True).encode())==
+         "7f09dce03e8afe5040a036a599ed72fc353da42f546368de9aeb3ffc9b86b84c"
+         and info["program"]==obj["scripts"]["retile.py"] and info["settings"]==SETTINGS
+         and info["holdout"]==sha(ROOT/"holdout.json") and info["cpus"]==[1,4]
+         and len(info["cpu_ids"])>=4 and info["rasterio"]=="1.5.2" and info["gdal"]=="3.12.2",
+         "Changed program or conversion")
+    must(set(obj["files"])=={f"{n}/{grid}" for n in BUDGETS for grid in GRIDS}
+         and all(re.fullmatch("[0-9a-f]{64}",v) for v in (obj["module"],obj["builds"],*obj["files"].values())),
+         "Incomplete conversion receipts")
+    header,*builds = costs.splitlines()
+    must(header.startswith("COG builds"),"Missing conversion table")
+    return parse_builds(builds,TILES)
 
 
 def verify_full(obj):
@@ -83,7 +118,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
     spec=manifest["workloads"][name]
     info = dict(series=series,case=name,cpus=cpu,engine=engine,stage="replication",
                 boundary="cli" if engines == ROSTER else "warm-files",
-                planned=n,index=engine in ("skarve-skv","prefix-map"),raster=spec["raster"],
+                planned=n,index=engine in ("skarve-skv","prefix-map",*REPACKED),raster=spec["raster"],
                 semantics="Planar fractional")
     if name in POPULATION:
         info.update(raster=spec["raster"].removesuffix(".tif"),label=spec["label"],zones=spec["count"],
@@ -116,7 +151,7 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
-    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL),"Unknown replication set")
+    must(workloads in (WORKLOADS, REMAINING, RECIPES, NATIVE, POPULATION,FULL,TILES),"Unknown replication set")
     engines = ROSTER if workloads == NATIVE else RECIPES_ENGINES if workloads == RECIPES else ENGINES
     if geojson:
         must(workloads==NATIVE,"Unexpected native workloads")
@@ -128,6 +163,9 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     host = "Replication host and build costs"
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
+    if workloads==TILES:
+        engines = TILE_ENGINES
+        expected.update((TILE_HEADER,TILE_COST))
     if workloads==FULL:
         engines = FULL_ENGINES
         expected.add(FULL_HEADER)
@@ -155,6 +193,9 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
     must(len(tables)==len(notes) and set(tables)=={*expected,host},"Missing, duplicate or unplanned table")
     machine, builds = parse_host(tables[host],commit,workloads,manifest)
     ledgers = {"skarve-skv": builds}
+    if workloads==TILES:
+        repacked = verify_tiles(tables[TILE_HEADER],tables[TILE_COST])
+        ledgers.update({k:repacked for k in REPACKED})
     if workloads == RECIPES:
         ledgers["prefix-map"] = parse_recipes(tables[extra])
     cells,pairs,costs = [],[],[]
@@ -167,10 +208,15 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
              "Incomplete replication roster")
         cells.extend(r for r,_ in results)
         for n in BUDGETS:
-            for target in engines[:2]:
-                for other in (*engines[2:],"skarve"):
-                    if target!=other:
-                        pairs.append(contrast(group[n,target],group[n,other],"replication"))
+            targets = ("skarve","skarve-skv","skarve-cog") if workloads==TILES else engines[:2]
+            for target in targets:
+                others = [k for k in engines if k not in targets]
+                if target!="skarve":
+                    others.append("skarve")
+                if target=="skarve-skv" and "skarve-cog" in targets:
+                    others.append("skarve-cog")
+                for other in others:
+                    pairs.append(contrast(group[n,target],group[n,other],"replication"))
             raster = manifest["workloads"][name]["raster"]
             eligible = [k for k in engines[2:] if group[n,k][1] and not group[n,k][0]["index"]]
             best = min(eligible,key=lambda k:group[n,k][0]["ms"]) if eligible else None
@@ -180,12 +226,16 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False):
                 if not indexed:
                     continue
                 alternatives = ["skarve",best] + (["prefix-direct"] if target=="prefix-map" else [])
+                if target in REPACKED:
+                    alternatives.append(target.removesuffix("-cog"))
+                scope = ("lossless COG conversion from original TIFF, excludes post-build verification"
+                         if target in REPACKED else "local build, replicated")
                 for other in dict.fromkeys(alternatives):
                     if other and group[n,other][1]:
                         costs.append(dict(series=series,case=name,cpus=n,target=target,stage="replication",
                                           boundary=group[n,target][0]["boundary"],
                                           alternative=other,bytes=b["3"][1],original=manifest["rasters"][raster]["bytes"],
-                                          cost_scope="local build, replicated",
+                                          cost_scope=scope,
                                           **crossover([b[k][0] for k in ("1","2","3")],indexed,group[n,other][1])))
     return dict(name=series,commit=commit,machine=machine,cells=cells,pairs=pairs,costs=costs,
                 confirmation=[],source=f"https://github.com/FlorentCf/skarve/actions/runs/{run_id}/job/{job['id']}")
@@ -201,7 +251,7 @@ def load(path,commit,workloads=WORKLOADS, *, geojson=False):
                   if n["title"]=="Belgian source files and answer keys"]
         must(len(inputs)==2 and inputs[0]==inputs[1],"Source files or Belgian references differ across jobs")
     for job in data["jobs"]:
-        if (workloads in (FULL,RECIPES) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
+        if (workloads in (FULL,RECIPES,TILES) or geojson) and any(r["title"].endswith(" CPU") for r in job["notices"]):
             joined = pages(job["notices"],workloads)
             job = {**job,"notices":[dict(title=k,message=v) for k,v in joined.items()]}
         reports.append(review(job,data["id"],commit,workloads,geojson=geojson))

@@ -10,6 +10,57 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_tiled_budget_blocks_and_bills(self):
+        from replications import BUDGETS, REPACKED, TILES, TILE_ENGINES, TILE_HEADER, TILE_COST, sha
+        from retile import SETTINGS, GRIDS
+        from tradeoffs import external
+        from agreement import REG
+        def table(head):
+            return "\n".join([head]+[f"{i} {n} {grid} 18 250 ok" for i in [3,2,1]
+                                      for grid in GRIDS for n in BUDGETS])
+        ref = json.loads((ROOT/"data/definitions/planar.json").read_bytes())
+        local = ROOT/"data/measured/tiles/host.json"
+        scripts = (json.loads(local.read_bytes())["scripts"] if local.is_file() else
+                   {s:sha(ROOT/s) for s in ("run.py","worker.py","worker.R","oracle.py",
+                                              "access.py","agreement.py","retile.py")})
+        holdout = sha(ROOT/"holdout.json")
+        info = dict(cpus=[1,4],cpu_ids=[0,1,2,3],holdout=holdout,settings=SETTINGS,
+                    rasterio="1.5.2",gdal="3.12.2",program=scripts["retile.py"])
+        receipt = dict(scripts=scripts,conversion=info,cpus=list(BUDGETS),cases=list(TILES),
+                       engines=list(TILE_ENGINES),boundary="warm-files",cache_mib=128,stage="secondary",
+                       pairs=REG["secondary"]["repetitions"],registration=sha(ROOT/"registration.json"),
+                       reference={k:ref[k]["sha256"] for k in TILES},module="e"*64,builds="f"*64,
+                       cogzilla="0.18.0",source=json.loads((ROOT/"env/sources.json").read_bytes())["cogzilla"]["sha256"],
+                       python="3.12.14",gdal_lock=sha(ROOT/"env/gdal-linux-64.lock"),
+                       files={f"{n}/{grid}":"b"*64 for grid in GRIDS for n in BUDGETS})
+        machine = f"Engine {SHA} • Example • CPUs [0,1,2,3]\nLibrary SHA-256 "+"d"*64
+        machine += f"\nHoldout SHA-256 {holdout}\nTrials SHA-256 "+"e"*64+"\n"+table("Index build")
+        notices = [dict(title="Replication host and build costs",message=machine),
+                   dict(title=TILE_HEADER,message=json.dumps(receipt,separators=(",",":"))),
+                   dict(title=TILE_COST,message=table("COG builds"))]
+        for case in TILES:
+            for n in BUDGETS:
+                body = [f"{n} | {k} | 10 | 50 | 8 | 1e-10 | "+" ".join(["10"]*13) for k in TILE_ENGINES]
+                notices.append(dict(title=f"Holdout replication · {case} · {n} CPU",
+                                    message="CPUs | configuration\n"+"\n".join(body)))
+        self.assertTrue(all(len(n["message"].encode())<4060 for n in notices))
+        def read():
+            joined=pages(notices,TILES)
+            job=dict(id=7,conclusion="success",notices=[dict(title=k,message=v) for k,v in joined.items()])
+            return dict(review(job,42,SHA,TILES),study="retiled")
+        report=read()
+        self.assertEqual(len(report["cells"]),210)
+        self.assertEqual(len(report["pairs"]),546)
+        self.assertEqual(len(list(external(dict(series=[report],decisions=[])))),504)
+        self.assertEqual(set(c["target"] for c in report["costs"]),{"skarve-skv",*REPACKED})
+        self.assertTrue(all(c["index"]==(c["engine"] in ("skarve-skv",*REPACKED)) for c in report["cells"]))
+        for change in (dict(files={}),dict(reference={}),dict(scripts={}),dict(conversion=dict(info,settings={}))):
+            notices[1]["message"]=json.dumps(dict(receipt,**change))
+            self.assertRaises(ValueError,read)
+        notices[1]["message"]=json.dumps(receipt)
+        notices[2]["message"]=table("COG builds").rsplit("\n",1)[0]
+        self.assertRaises(ValueError,read)
+
     def test_feature_replicas(self):
         path = FILE.with_name("52029033465.json")
         for result in load(path,SHA,NATIVE,geojson=True):

@@ -131,6 +131,7 @@ The table gives additional components beyond the registered install. Install eac
 | `sampling` | `cli r-current sampling` |
 | `dev` | `dev` |
 | `cog` | `eider` |
+| `tiles` then `owned` | Base install including Cogzilla. Keep the three COGs per CPU budget from `tiles` available when running `owned`. The latter builds separate SKVs from those exact files. |
 | `geotrellis` | `geo-jvm` |
 | `spark-center`, `spark-touch` | `spark`, GeoArrow and discrete answer keys. The first includes the lossless TIFF conversion |
 | `labels` | Discrete answer keys below |
