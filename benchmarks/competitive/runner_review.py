@@ -63,6 +63,11 @@ def replication(folder, budget=None, expected=None, source=None):
             notice("Reviewed holdout source", json.dumps(dict(source=int(source), engine=expected,
                    driver=(folder/"driver.txt").read_text().strip(), sha256=sha(run/"trials.jsonl"))))
     prefixes = folder/"rows" if "prefix-map" in meta["engines"] else None
+    transfer_inputs = (folder/"transfer.json").is_file()
+    if transfer_inputs:
+        import transfer
+        if not prefixes or meta["cases"]!=list(transfer.CASES):
+            raise ValueError("Unexpected WorldPop transfer driver")
     tiles = folder/"tiles" if "skarve-cog" in meta["engines"] else None
     operators = folder/"operators" if "extractrs-ram" in meta["engines"] else None
     report = analyze(run, build, integral=prefixes,cog=tiles,operators=operators)
@@ -73,6 +78,14 @@ def replication(folder, budget=None, expected=None, source=None):
     for row in rows(build/"builds.jsonl"):
         lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row.get('ms'))} "
                      f"{row.get('bytes')} {row['status']}")
+    if transfer_inputs and budget!=1:
+        # Nine case tables plus one host and preparation table per step.
+        lines.append(transfer.PREFIX_COSTS)
+        for row in rows(prefixes/"builds.jsonl"):
+            lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row['ms'])} "
+                         f"{row['bytes']} {row['status']}")
+        if len("\n".join(lines).encode())>3900:
+            raise ValueError("Source or index receipts too large")
     if budget != 1:
         notice("Replication host and build costs", "\n".join(lines))
     if tiles and budget==1:
@@ -92,7 +105,7 @@ def replication(folder, budget=None, expected=None, source=None):
     if operators:
         import fixed_review
         fixed_review.emit(meta,operators,budget,notice)
-    if ((folder/"terrain.json").is_file() or operators) and budget==1:
+    if ((folder/"terrain.json").is_file() or transfer_inputs or operators) and budget==1:
         for r in rows(run/"trials.jsonl"):
             if not r.get("ok"):
                 continue
@@ -100,13 +113,17 @@ def replication(folder, budget=None, expected=None, source=None):
             if (r.get("assigned_cpus") != expected_mask or not r.get("observed_cpus")
                     or not set(r["observed_cpus"]) <= set(expected_mask)):
                 raise ValueError("Missing or unexpected CPU assignment")
-    if (folder/"terrain.json").is_file() and budget==1:
+    if ((folder/"terrain.json").is_file() or transfer_inputs) and budget==1:
         info = full_receipt(meta)
         info.pop("r_lock")
+        title="Terrain program receipts and verified CPU assignments"
+        if transfer_inputs:
+            title=transfer.PROGRAM
+            info.update(prefix_builds=sha(prefixes/"builds.jsonl"),skv_builds=sha(build/"builds.jsonl"))
         raw = json.dumps(info,separators=(",",":"))
         if len(raw.encode())>4060:
-            raise ValueError("Terrain metadata too large")
-        notice("Terrain program receipts and verified CPU assignments",raw)
+            raise ValueError("Supplemental metadata too large")
+        notice(title,raw)
     elif "cogzilla" in meta["engines"] and not tiles and budget==1:
         # Nine case tables plus one header per job step.
         info = json.dumps(full_receipt(meta),separators=(",",":"))
@@ -119,7 +136,7 @@ def replication(folder, budget=None, expected=None, source=None):
         if meta["boundary"] == "cli-geojson":
             receipt["terrio_sha256"] = meta["terrio_sha256"]
         notice("Native command receipts", json.dumps(receipt, separators=(",",":")))
-    if prefixes and budget != 1:
+    if prefixes and not transfer_inputs and budget != 1:
         receipt = read_json(folder/"spatial.json")
         if receipt["sha256"] != meta["duck_sha256"]["spatial.duckdb_extension"]:
             raise ValueError("Installed module and study differ")

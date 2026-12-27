@@ -22,6 +22,9 @@ case "${REPLICATION_SET:-}" in
              rasters=(pop.tif night.tif dem.tif landsat.tif) ;;
   terrain) cases=(cover_03 cover_10 cover_48 cover_h3 dem_02 dem_12 dem_35 dem_tiny)
            rasters=(worldcover_10m_cog.tif copernicus_dem_30m_utm.tif) ;;
+  transfer|transfer-lock)
+           cases=(cri_three cri_thirty cri_stores lka_three lka_thirty lka_stores mwi_three mwi_thirty mwi_stores)
+           rasters=(cri_ppp_2020_UNadj.tif lka_ppp_2020_UNadj.tif mwi_ppp_2020_UNadj.tif) ;;
   full) cases=(three thirty drive admin coast boxes retail hex landsat)
         rasters=(pop.tif rwanda_pop.tif dem.tif night.tif landsat.tif)
         frozen="$PWD/original-driver/benchmarks/competitive"
@@ -42,6 +45,11 @@ case "${REPLICATION_SET:-}" in
               rasters=(worldpop_bel_100m.tif worldpop_bel_20band.tif) ;;
   *) echo "Unexpected replication set"; exit 2 ;;
 esac
+
+if [[ "${REPLICATION_SET:-}" == fixed || "${REPLICATION_SET:-}" == recipes ]]; then
+  frozen="$PWD/original-driver/benchmarks/competitive"
+  test "$(git -C "$frozen" rev-parse HEAD)" = be94c7a74ae13d087f8307ecc245fa0193dba116
+fi
 
 case "$1" in
   install)
@@ -70,7 +78,7 @@ case "$1" in
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
         'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
     fi
-    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == live ]]; then
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == transfer || "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/env/vendor.py" "$base" cogzilla
       py="$(command -v python)"
       (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
@@ -104,12 +112,26 @@ case "$1" in
     sha256sum "$SKARVE_LIBRARY" > "$report/library.sha256"
     ;;
   input)
+    if [[ "${REPLICATION_SET:-}" == transfer-lock ]]; then
+      # This job must not build indexes or run engines, even with cached products.
+      python -m unittest discover -s "$driver" -p test_transfer.py
+      python "$driver/transfer.py" prepare --base "$base" --report "$report" --input-only
+      cp "$base/frozen/holdout.json" "$report"
+      python "$base/driver/oracle.py" --work "$base/frozen" --output "$base/ref" --cases "${cases[@]}"
+      python "$driver/transfer.py" emit --base "$base" --report "$report" --input-only
+      git rev-parse HEAD > "$report/driver.txt"
+      python -m pip freeze --all > "$report/requirements.txt"
+      exit 0
+    fi
     python -m unittest discover -s "$driver"
     if [[ "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/live.py" prepare --work "$base" --report "$report"
       exit 0
     fi
-    if [[ "${REPLICATION_SET:-}" == terrain ]]; then
+    if [[ "${REPLICATION_SET:-}" == transfer ]]; then
+      python "$driver/transfer.py" prepare --base "$base" --report "$report"
+      driver="$base/driver"
+    elif [[ "${REPLICATION_SET:-}" == terrain ]]; then
       host_python="$(command -v python)"
       PATH="$base/gdal/bin:$PATH" "$host_python" "$driver/terrain.py" prepare --base "$base" --report "$report"
       driver="$base/driver"
@@ -139,6 +161,11 @@ PY
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
       python benchmarks/competitive/terrain.py emit --base "$base" --report "$report"
     fi
+    if [[ "${REPLICATION_SET:-}" == transfer ]]; then
+      python benchmarks/competitive/transfer.py emit --base "$base" --report "$report"
+      python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
+        --row-prefix --cpus 1 4 --rasters "${rasters[@]}"
+    fi
     if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == layouts ]]; then
       python benchmarks/competitive/population.py emit --base "$base" --report "$report"
       if [[ "${REPLICATION_SET:-}" == layouts ]]; then
@@ -162,6 +189,9 @@ PY
     fi
     ;;
   measure)
+    if [[ "${REPLICATION_SET:-}" == transfer-lock ]]; then
+      echo "Input-only acquisition cannot time engines"; exit 2
+    fi
     if [[ "${REPLICATION_SET:-}" == live ]]; then
       python "$driver/live.py" measure --work "$base" --report "$report"
       exit 0
@@ -180,7 +210,7 @@ PY
         --logs "$base/logs" --output "$report/paired"
       exit 0
     fi
-    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == terrain ]]; then
+    if [[ "${REPLICATION_SET:-}" == population || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == transfer ]]; then
       driver="$base/driver"
     fi
     if [[ "${REPLICATION_SET:-}" == native || "${REPLICATION_SET:-}" == features ]]; then
@@ -199,7 +229,10 @@ PY
     fi
     extra=()
     if [[ "${REPLICATION_SET:-}" == terrain ]]; then
-      extra=(cogzilla)
+      extra=(cogzilla cogzilla-parts)
+    fi
+    if [[ "${REPLICATION_SET:-}" == transfer ]]; then
+      extra=(cogzilla prefix-direct prefix-map --row-prefix "$base/rows")
     fi
     if [[ "${REPLICATION_SET:-}" == fixed ]]; then
       extra=(geohalo extractrs geohalo-ram extractrs-ram geohalo-npz --operators "$base/weights" --operator-data "$base/plans")
@@ -217,7 +250,7 @@ PY
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == fixed ]]; then
+    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles || "${REPLICATION_SET:-}" == terrain || "${REPLICATION_SET:-}" == fixed || "${REPLICATION_SET:-}" == transfer ]]; then
       python "$driver/runner_review.py" "$report" --budget 4
     else
       python "$driver/runner_review.py" "$report"

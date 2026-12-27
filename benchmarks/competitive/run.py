@@ -419,8 +419,13 @@ def main():
         parser.error("Repeated engines, cases or budgets")
     if set(args.engines) - set((*ALL, *R_ENGINES, *RECTANGLES, *DATABASE, *SAGA, *COVERAGE, *OPERATORS,
                                 *CARVE, *PRELOAD, *OGR_ROWS, *PLANAR, *PREFIX, *PYTHON_METHODS, *EXACT_DEV, *EXACT_LOCAL,
-                                "sabre", "geotrellis-fractional","eider",*REPACKED,*ARRAYS)):
+                                "sabre", "geotrellis-fractional","eider","cogzilla-parts",*REPACKED,*ARRAYS)):
         parser.error("Unknown engine")
+    if "cogzilla-parts" in args.engines:
+        from terrain import CASES as TERRAIN
+        if (args.stage not in ("diagnostic","secondary") or args.boundary!="warm-files"
+                or set(args.cases)-set(TERRAIN)):
+            parser.error("The partitioned control is for the supplemental terrain study only")
     if args.layout or args.store or set(args.engines).intersection(ARRAYS):
         if (not args.layout or not args.store or set(args.engines)-set((*READERS,*ARRAYS)) or
                 args.stage not in ("diagnostic","secondary") or args.boundary not in ("warm-files","http","http-tuned")
@@ -447,7 +452,8 @@ def main():
         if set(PYTHON_METHODS).intersection(args.engines) and not args.sampling:
             parser.error("Use --sampling with a separate environment for regionmask and rio-tiler")
     if set(args.engines).intersection(PREFIX):
-        if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","drive","hex","admin","boxes"}:
+        from transfer import CASES as TRANSFER
+        if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","drive","hex","admin","boxes",*TRANSFER}:
             parser.error("Row integration requires the single-band warm-files sum subset")
         if "prefix-map" in args.engines and not args.row_prefix:
             parser.error("Specify --row-prefix for prefix-map")
@@ -539,6 +545,8 @@ def main():
                 for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")), None),
                 stage=args.stage, boundary=args.boundary, cases=args.cases, engines=args.engines,
                 cpus=args.cpus, pairs=pairs, cache_mib=args.cache_mib)
+    if "cogzilla-parts" in args.engines:
+        meta["scripts"]["cogzilla_parts.py"] = sha(ROOT/"cogzilla_parts.py")
     if set(APPROX).intersection(args.engines):
         for key in ("sampling.py", "env/sampling.lock", "sparse_trials.py"):
             meta["scripts"][key] = sha(ROOT/key)

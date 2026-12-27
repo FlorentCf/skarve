@@ -24,7 +24,7 @@ on:
         type: string
         default: ''
       filter:
-        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live or layouts.
+        description: Optional substring filter on bench_id. For replicate, leave empty or choose remaining, full, recipes, tiles, native, features, population, terrain, fixed, live, layouts, transfer-lock or transfer.
         type: string
         default: ''
 
@@ -241,24 +241,30 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Restore the frozen driver for the full roster or COG study
-        if: inputs.filter == 'full' || inputs.filter == 'tiles'
+      - name: Restore the frozen paired driver for an unchanged protocol
+        if: inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed' || inputs.filter == 'recipes'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ inputs.filter == 'full' && '08608369ad04b1e4c4cd68514303367d83e7591e' || '63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc' }}
+          ref: ${{ inputs.filter == 'full' && '08608369ad04b1e4c4cd68514303367d83e7591e' || inputs.filter == 'tiles' && '63fdf0adbb2d4a24bdf60de32f6a5835ae97e8cc' || 'be94c7a74ae13d087f8307ecc245fa0193dba116' }}
           path: original-driver
           persist-credentials: false
       - name: Compile the candidate and install pinned dependencies
+        if: inputs.filter != 'transfer-lock'
         run: bash benchmarks/competitive/replicate.sh install
+      - name: Install only the data environment for two untimed source checks
+        if: inputs.filter == 'transfer-lock'
+        run: |
+          python -m pip install --only-binary=:all: --no-cache-dir -r benchmarks/competitive/requirements.lock
       - name: Rebuild the locked inputs, oracle and indexes
         run: bash benchmarks/competitive/replicate.sh input
       - name: Run paired measurements at each selected CPU budget
+        if: inputs.filter != 'transfer-lock'
         run: bash benchmarks/competitive/replicate.sh measure
       - name: Display single-CPU measurements on the extended roster
         if: inputs.filter == 'recipes' || inputs.filter == 'features' || inputs.filter == 'full' || inputs.filter == 'tiles' || inputs.filter == 'fixed'
         run: python benchmarks/competitive/runner_review.py scratch/replication --budget 1
-      - name: Check single-CPU measurements against the terrain manifest
-        if: inputs.filter == 'terrain'
+      - name: Check single-CPU measurements against the supplemental manifest
+        if: inputs.filter == 'terrain' || inputs.filter == 'transfer'
         run: python "$RUNNER_TEMP/holdout/driver/runner_review.py" scratch/replication --budget 1
       - name: Keep raw observations and environment
         if: always()

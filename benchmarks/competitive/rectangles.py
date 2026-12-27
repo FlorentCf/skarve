@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import datetime
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -114,6 +116,10 @@ def build(src,dst,transform=prefix):
 
 def prepare(args):
     grids = ["pop.tif","rwanda_pop.tif","night.tif"] if args.row_prefix else ["night.tif"]
+    if args.rasters:
+        if not args.row_prefix or len(set(args.rasters))!=len(args.rasters):
+            raise ValueError("Only distinct row-prefix sources can be selected")
+        grids = args.rasters
     mode = "rows" if args.row_prefix else "build"
     for name in grids:
         record = MANIFEST["rasters"][name]
@@ -137,12 +143,16 @@ def prepare(args):
             for name in grids:
                 source = args.work/MANIFEST["rasters"][name]["path"]
                 for i in range(1,REG["secondary"]["compile_reps"]+1):
-                    dest = directory/f"{source.stem}-{i}.npy"
-                    if dest.exists() or dest.with_suffix(".json").exists():
-                        raise FileExistsError(dest)
-                    result = subprocess.run([sys.executable,__file__,mode,source,dest],
-                                            capture_output=True,text=True,check=True,timeout=180)
-                    emit(stream,dict(cpus=n,rep=i,raster=name,**json.loads(result.stdout)))
+                    # The country grids can each be hundreds of MiB. Keep every
+                    # receipt and only the verified third file, like build_index.
+                    scratch = args.rasters and i<REG["secondary"]["compile_reps"]
+                    with (tempfile.TemporaryDirectory(dir=directory) if scratch else nullcontext(directory)) as parent:
+                        dest = Path(parent)/f"{source.stem}-{i}.npy"
+                        if dest.exists() or dest.with_suffix(".json").exists():
+                            raise FileExistsError(dest)
+                        result = subprocess.run([sys.executable,__file__,mode,source,dest],
+                                                capture_output=True,text=True,check=True,timeout=180)
+                        emit(stream,dict(cpus=n,rep=i,raster=name,**json.loads(result.stdout)))
 
 
 if __name__=="__main__":
@@ -157,4 +167,5 @@ if __name__=="__main__":
             parser.add_argument("--"+key,type=lambda p:Path(p).resolve(),required=True)
         parser.add_argument("--cpus",type=int,nargs="+",default=[1,4])
         parser.add_argument("--row-prefix", action="store_true")
+        parser.add_argument("--rasters", nargs="+", choices=list(MANIFEST["rasters"]))
         prepare(parser.parse_args())

@@ -334,6 +334,9 @@ def cogzilla_api(config):
 
 def setup(config):
     engine = config["engine"]
+    if engine=="cogzilla-parts":
+        from cogzilla_parts import api
+        return api(config)
     if "rank_recipe" in config:
         from rank_api import api
         return api(config)
