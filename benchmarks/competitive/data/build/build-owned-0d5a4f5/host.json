@@ -1,0 +1,27 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-27T01:56:16.057673+00:00",
+  "cpus": [
+    1,
+    4
+  ],
+  "rasters": [
+    "pop.tif",
+    "rwanda_pop.tif",
+    "night.tif"
+  ],
+  "program": "9c30943fd65eca4b8aab7ed62b0093d626bf5089e72a810261b301ef5e2e2d66",
+  "kind": "skv",
+  "chunk_edge": 256,
+  "summaries": true,
+  "owned_cog": true
+}
