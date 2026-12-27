@@ -33,6 +33,7 @@
   const cellKey = (row,engine) => [row.series,row.case,row.cpus,engine].join("/");
   const cellsById = new Map(cells.map(c => [cellKey(c,c.engine), c]));
   const indexed = new Map(scenarios.map(c => [cellKey(c,c.target),c]));
+  const indexPrices = new Map(costs.map(c => [cellKey(c,c.target),c]));
   const cols = data.reserved.comparators;
   const labels = {
     "exact-feature":"exactextract · feature", "exact-raster":"exactextract · raster",
@@ -402,6 +403,64 @@
     draw();
   }
 
+  // Restrict alternatives to a single host, workload, clock, CPU budget and
+  // mathematical definition. Filtering the screen must not change this list.
+  function priced(row,n) {
+    const group=indexed.get(cellKey(row,row.target));
+    if(!group) return null;
+    const lines=group.priced_all.map(engine=>{
+      const key=cellKey(row,engine);
+      const cell=cellsById.get(key);
+      const price=cell.index ? indexPrices.get(key) : null;
+      if(!cell.eligible || (cell.index && !price)) throw Error("Incomplete comparison for "+engine);
+      const build=price ? price.build_ms : 0;
+      const query=price ? price.indexed_ms : cell.ms;
+      return {engine,build,query,total:build+n*query};
+    }).sort((a,b)=>a.total-b.total);
+    const external=lines.filter(x=>group.alternatives.includes(x.engine));
+    const leaders=items=>items.filter(x=>x.total===items[0].total);
+    return {lines, best:leaders(lines), rival:leaders(external)};
+  }
+
+  function costPlot(row,n) {
+    const result=priced(row,n);
+    if(!result) return null;
+    const {lines,best,rival}=result;
+    const compare=new Set([row.target,row.alternative,best[0].engine,rival[0].engine]);
+    const visible=lines.filter(x=>compare.has(x.engine));
+    const highest=Math.max(...visible.map(x=>x.total));
+    const figure=el("figure",null,"cost-plot");
+    const unit=n===1?" query":" queries";
+    const title=el("figcaption","Average latency · "+number(n)+unit+" per build");
+    const key=el("div",null,"price-key");
+    key.append(el("span","Build ÷ queries","charge"),el("span","Query time","use"));
+    title.append(key);
+    figure.append(title);
+    for (const x of visible) {
+      const line=el("div",null,"price-line");
+      line.dataset.engine=x.engine;
+      const label=el("span",engineName(x.engine));
+      const bar=el("span",null,"price-bar");
+      bar.setAttribute("aria-hidden","true");
+      for (const [part,value] of [["charge",x.build],["use",n*x.query]]) {
+        const zone=el("i",null,part);
+        zone.style.width=(100*value/highest)+"%";
+        bar.append(zone);
+      }
+      const value=el("strong",ms(x.total/n));
+      line.title=engineName(x.engine)+" · "+ms(x.build)+" build + "+number(n)+" × "+ms(x.query);
+      line.append(label,bar,value);
+      figure.append(line);
+    }
+    const names=options=>options.map(x=>engineName(x.engine)).join(", ");
+    const note=el("p","Lowest modeled total among "+lines.length+" priced settings · "+names(best)+
+      " ("+ms(best[0].total)+").","caption");
+    if(names(best)!==names(rival)) note.append(" Lowest non-Skarve alternative · "+names(rival)+
+      " ("+ms(rival[0].total)+").");
+    figure.append(note);
+    return figure;
+  }
+
   function details(row) {
     const wrap=el("div",null,"inline"), meta=series[row.series], c=getCell(row), b=otherCell(row);
     const list=el("dl");
@@ -546,6 +605,7 @@
       add("Saving at "+row.observed_n+" queries",ms(row.saving_at_n));
       const extra=indexed.get(cellKey(row,row.target));
       if(extra) {
+        wrap.append(costPlot(row,state.queries));
         const window = extra.first==null ? "Never" : (extra.last==null ? "From "+number(extra.first) : number(extra.first)+" to "+number(extra.last));
         add("Cheaper than all priced rivals",window);
         const all = extra.first_all==null ? "Never" : (extra.last_all==null ?
@@ -575,6 +635,15 @@
   };
   const stats=(row,n) => ({queries:n,indexed_total_ms:row.build_ms+n*row.indexed_ms,
     direct_total_ms:n*row.direct_ms,saving_ms:n*(row.direct_ms-row.indexed_ms)-row.build_ms});
+  function exportScenario(row) {
+    const result=priced(row,state.queries);
+    const names=items=>items.map(x=>x.engine).join(" | ");
+    return {...row,...stats(row,state.queries),
+      priced_count:result?.lines.length,lowest_priced:result && names(result.best),
+      lowest_priced_total_ms:result?.best[0].total,
+      lowest_non_skarve_alternative:result && names(result.rival),
+      lowest_non_skarve_alternative_total_ms:result?.rival[0].total};
+  }
   function displayRow(row,body,id) {
     const tr=el("tr",null,"row"),th=el("th");
     th.scope="row";
@@ -623,7 +692,10 @@
     body.append(tr);
   }
 
-  function draw() {
+  function draw(keepOpen=false) {
+    const scroll=q("results-box");
+    const open=keepOpen ? new Set(Array.from(scroll.querySelectorAll("tr.detail"),el=>el.id)) : null;
+    const {scrollTop,scrollLeft}=scroll;
     const list=state.filtered, length=list.length, maxPage=Math.ceil(length/pageSize);
     const from=pageSize*state.page, to=Math.min(length,from+pageSize);
     q("download").disabled=!length;
@@ -653,11 +725,12 @@
         last=key;
       }
       displayRow(row,body,"details-"+i);
+      if(open?.has("details-"+i)) body.lastElementChild.querySelector("button").click();
     }
     q("results").dataset.view=state.view;
     q("results").replaceChildren(head,body);
-    q("results-box").scrollLeft=0;
-    q("results-box").scrollTop=0;
+    scroll.scrollLeft=keepOpen?scrollLeft:0;
+    scroll.scrollTop=keepOpen?scrollTop:0;
   }
 
   function selectView(view,settings) {
@@ -703,12 +776,12 @@
   q("next").addEventListener("click",()=>{state.page++;draw()});
   q("decision-export").addEventListener("click",()=>download("verdicts",selectedDecisions()));
   q("download").addEventListener("click",()=>download(state.view,state.view==="costs"?
-    state.filtered.map(r=>({...r,...stats(r,state.queries)})):state.filtered));
+    state.filtered.map(exportScenario):state.filtered));
   function changeQueries(v){
     state.queries=v;
     q("range").value=String(Math.log10(v)*100);
     q("range").setAttribute("aria-valuetext",number(v)+" queries");
-    draw();
+    draw(true);
   }
   q("uses").addEventListener("input",()=>{
     if(q("uses").validity.valid&&q("uses").value)changeQueries(Number(q("uses").value));

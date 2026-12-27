@@ -151,11 +151,52 @@ async function test(page) {
     assert.ok(Math.abs(+c.indexed_total_ms - (+c.build_ms+21*c.indexed_ms)) < 1e-8);
     assert.ok(Math.abs(+c.saving_ms - (21*c.direct_ms-c.indexed_total_ms)) < 1e-8);
     assert.equal(+c.saving_ms>0, !!c.first && +c.first<=21);
+    assert.ok(+c.priced_count>=3 && c.lowest_priced && c.lowest_non_skarve_alternative);
+    assert.ok(+c.lowest_priced_total_ms<=Math.min(+c.direct_total_ms,+c.indexed_total_ms)+1e-8);
+    assert.ok(+c.lowest_priced_total_ms<=+c.lowest_non_skarve_alternative_total_ms);
   }
+  await page.locator("#results tr.row button").first().click();
+  const graph=page.locator(".cost-plot");
+  assert.match(await graph.innerText(),/21 queries per build/);
+  assert.ok(await graph.locator(".price-line").count()>=2);
+  await audit();
   await page.locator("#range").press("End");
   assert.equal(await page.inputValue("#uses"),"1000000000");
+  assert.match(await graph.innerText(),/1,000,000,000 queries/);
   await page.locator("#range").press("Home");
   assert.equal(await page.inputValue("#uses"),"1");
+  assert.match(await graph.innerText(),/1 query per build/);
+  for (const width of [320,375,768,1280]) {
+    await page.setViewportSize({width,height:840});
+    assert.ok(await graph.evaluate(g=>g.scrollWidth<=g.clientWidth+1));
+  }
+  // Compare what the JavaScript cost calculator chooses at the four saved
+  // counts with the independent Python envelopes in the offline export.
+  await page.click("#reset");
+  const checkpoints=await page.evaluate(()=>{
+    const table=JSON.parse(document.getElementById("observations").textContent).all_in;
+    return table.rows.map(r=>Object.fromEntries(table.columns.map((k,i)=>[k,r[i]])))
+      .map(x=>[x.series,x.case,x.cpus,x.target,x.scenarios]);
+  });
+  const crosscheck=new Map(checkpoints.map(([series,k,n,t,items])=>[[series,k,n,t].join("/"),items]));
+  for (const n of [1,10,100,1000]) {
+    await page.fill("#uses",String(n));
+    const exported=await csv("#download");
+    const seen=new Set();
+    for (const c of exported) {
+      const key=[c.series,c.case,c.cpus,c.target].join("/");
+      const check=crosscheck.get(key)?.find(x=>x.queries===n);
+      if (!check) {
+        assert.ok(!c.lowest_non_skarve_alternative);
+        continue;
+      }
+      seen.add(key);
+      assert.ok(c.lowest_non_skarve_alternative.split(" | ").includes(check.engine),key);
+      assert.equal(+c.lowest_non_skarve_alternative_total_ms,check.total_ms);
+      assert.equal(+c.indexed_total_ms,check.target_ms);
+    }
+    assert.equal(seen.size,crosscheck.size);
+  }
   await page.click("#reset");
   await audit();
   for (const view of ["verdicts","cells","pairs","costs"]) {
