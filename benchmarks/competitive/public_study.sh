@@ -80,6 +80,10 @@ case "${STUDY:?}" in
         reference=(three thirty landsat fragments stack)
         series=()
         ;;
+    challenge)
+        components=(py engine)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -126,6 +130,10 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
+        if [[ $STUDY == challenge ]]; then
+            echo "All generated fixtures are checked inside the diagnostic."
+            exit 0
+        fi
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
@@ -152,6 +160,9 @@ case "$1" in
         if [[ $STUDY == probes ]]; then
             phase="independent diagnostic probes"
             "$py" -B "$root/probe_suite.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == challenge ]]; then
+            phase="codec and geometry controls"
+            "$py" -B "$root/challenge.py" "$work" "$work/probes.json"
         fi
         for tag in "${series[@]}"; do
             phase="measure $tag"

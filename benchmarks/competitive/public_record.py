@@ -45,7 +45,7 @@ def record(work,out,series):
             meta["binaries"][key]=sha(work/path)
     must("libraster_engine.so" in meta["binaries"] and "skarve" in meta["binaries"],
          "Missing engine binaries")
-    if meta["study"]=="probes":
+    if meta["study"] in ("probes","challenge"):
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())
         out.mkdir(parents=True,exist_ok=True)
@@ -87,5 +87,5 @@ if __name__=="__main__":
     p.add_argument("output",type=Path)
     p.add_argument("series",nargs="*")
     args=p.parse_args()
-    must(args.series or os.environ["STUDY"]=="probes","Missing test series")
+    must(args.series or os.environ["STUDY"] in ("probes","challenge"),"Missing test series")
     record(args.work,args.output,args.series)
