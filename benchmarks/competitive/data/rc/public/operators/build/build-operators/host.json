@@ -1,0 +1,51 @@
+{
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpus": [
+    4
+  ],
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "geohalo-ram",
+    "extractrs-ram",
+    "geohalo-npz",
+    "burn-parquet-index"
+  ],
+  "started": "2026-12-27T10:16:01.478722+00:00",
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "scripts": {
+    "operators.py": "41ac95169f96b10d805acd0ddcc99a4011cb7bb26812af25e89282c08bb88a09",
+    "operator_builds.py": "31af872d76e58c0b140ecb3be7018b5aa84d54e6b66f3e4b940518faf59d40c4",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "gdal_burn.py": "96401c6f9bae9674d2d28256cb44d4de0f71b6c6dc64034d24a2fc539d3c548f"
+  },
+  "operators": {
+    "geohalo": "b86565f830f729ca3719c1679f62d8cfd4982b6bf1fa7b8cba59a9e379b3ce27",
+    "extractrs": "890fda5b48509b08f804a9fb16aea08747d3715bed590835417a817861b264e1",
+    "controlledburn": "485efb649e12f8f7aaf00e53864f2db61a3ca4af5c8444f6a3b4fa13f1701905",
+    "pixtract": "a6a8de2aad5545354cb147b7aa014bf9fce683743d761a25c27ece7283683270",
+    "burn": "89e09cb7c1dd22bf0a5c4c47b21f3fb832f711100c45dbc272c0784b76dc220c",
+    "parquet": "04f340b4533fa00f6dd8d3cd69d88a9f1e4199a71835c989d2a12ae5243f9145"
+  }
+}
