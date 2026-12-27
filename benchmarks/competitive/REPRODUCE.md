@@ -247,6 +247,24 @@ done
 "$py" reproduce.py million --work "$work"
 ```
 
+### Check command I/O separately
+
+Once `million`, `native-cli` and `features-cli` have finished, keep their raw directories, inputs, binaries and indexes. This [independent replay](cli_io.py) reruns each command twice in the order of rounds one and two, using the same CPU sets. It checks the complete output again. It publishes only I/O counts and accuracy information. Linux must account for reaped children in the parent's counters. The [meter](cli_io.c) calibration requires exactly 5,100 logical bytes read and 1,771 written, in two reads and one write.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror cli_io.c -o "$work/cli_io"
+"$work/cli_io" --control
+for study in million native-cli features-cli; do
+  "$py" cli_io.py "$study" --base "$work" --bench "$work/gdal" \
+    --binary "$work/engine/target/release/skarve" --meter "$work/cli_io" \
+    --out "$work/io_${study}.json"
+done
+```
+
+[cli_io.csv](data/export/cli_io.csv) keeps these observations separate from the timed trials. `matches` counts the matching answer checks, including the ordered numerical digest, **and** file sizes among the 14 original calls (including warm-up). A matching size does not establish a byte-identical file. Check `valid` separately. A failed gate can reproduce too.
+
+### Cost accounting
+
 Use `evidence.py --help` for separate inputs to the cost model. A measured CPU budget without a matching build gets no same-budget crossover. The two-CPU series reuses a four-CPU index. [study.py](study.py) also joins verified rasterized labels to the center-only comparison and computes total-cost windows from [costs.py](costs.py). Calculations use medians and a strict inequality. Where applicable the export gives both the individual builds and the first actual cumulative crossing in measured round order. Rebuilding the input resets reuse.
 
 For repeated calls see [the first and sustained crossings](tables/SESSIONS.md). [sessions.csv](data/export/sessions.csv) gives every prefix under each fixed setting and two retrospective rival controls. The `best-per-round` column value means the fastest cumulative total from a single external direct setting at that prefix within that round. `best-paid-per-round` also permits external alternatives with their observed preparation charge, excluding the target. No rival can switch readers within the prefix. All the intermediate answers must pass. Failed sessions appear in the configuration and status files and have no eligible curve. Whole-session medians include construction once. Multiplying such a time by another call count would double charge the build.

@@ -164,6 +164,9 @@ def write_exports(data,out):
     for k in (*VIEWS,"decisions","strongest"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
+    if data["candidate"]==CANDIDATE and any(s["study"]=="million" for s in data["series"]):
+        from cli_io import export_rows as io_rows
+        (out/"cli_io.csv").write_bytes(csv_bytes(pack(list(io_rows()))))
     from public_calls import export_rows
     recovered=list(export_rows(data))
     if recovered:
