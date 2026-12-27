@@ -161,6 +161,10 @@ def write_exports(data,out):
     for k in (*VIEWS,"decisions"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
+    from public_calls import export_rows
+    recovered=list(export_rows(data))
+    if recovered:
+        (out/"public_calls.csv.gz").write_bytes(gzip_bytes(csv_bytes(pack(recovered))))
     from belgium import direct_checks
     controls=list(direct_checks(data["series"]))
     if controls:

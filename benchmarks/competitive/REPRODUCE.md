@@ -200,9 +200,19 @@ The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes
 
 The [release run ledger](data/rc/runs.json) lists the job sets for `63efb72`. Each ID points to the corresponding JSON in [data/actions](data/actions).
 
+### Reading individual rounds
+
+The [round reviews](data/rc/counters.json) correspond by study name to the release ledger. For each of these jobs the `review-pairs` intensity, `rounds` filter, original `source_run` and immutable engine SHA request two read-only replays. The reviewer checks the downloaded artifact digest before reading any data. [public_calls.py](public_calls.py) then checks the engine and schedule and prints only case and engine identifiers, status codes, the digest of the original trial file and numerical counters. Consecutive columns give the actual randomized order, status, elapsed and CPU nanoseconds, peak RSS in KiB, logical and storage read bytes and maximum scaled error. The first entry is warm-up. A single value repeats for all 14 slots. A dash means unobserved, distinct from a measured zero. Nanoseconds and KiB are rounded to the nearest integer. This conversion does not increase the precision of a clock or a meter.
+
+The offline reader matches the replicas by their raw trial digests, regenerates the randomized order and checks every displayed per-round time and aggregate counter, allowing for rounding. Read the resulting [trial CSV](data/export/public_calls.csv.gz) alongside the original tables, which remain the source of the eight-significant-figure timing comparisons. It includes attempts excluded for using another area convention and slots that never executed because their warm-up failed. An `ok` status denotes an individual successful call. Consult the corresponding setting in [cells.csv](data/export/cells.csv) before pairing anything. The live S3 and established Belgian studies have their own per-round tables and clocks in [the Actions receipts](data/actions).
+
+For the three-country population check, first run `replicate` with filter `transfer-lock`. This mode installs the data dependencies, fetches the three specified unwarped TIFFs, rebuilds [the nine zone files](transfer.json) and computes reference outputs. It runs no engine or index build. Capture that run with `action_data.py --notes`. In a clean authoring tree without an input receipt, `transfer.py freeze path/to/run.json` requires both runners to agree before writing a new lock. For verification, call `transfer.freeze(path)` and compare the encoded result to the committed file. Commit the lock before running `replicate` with `transfer`. Any change in grid, file hash, zone or answer prevents measurement. The timing job keeps only the last verified index of each kind per CPU budget, retaining all three cost and verification records.
+
 ### Preliminary and standalone evidence
 
 The runs below concern earlier engines or standalone tools. They are kept for auditing and do not supply timing claims about the release.
+
+The [read-only counter rehearsal](data/actions/52052565279.json) verifies 5,040 planned attempts in the two [preliminary full-roster replicas](data/actions/52031812548.json), including 360 warm-ups. It also supplies a regression check for the release reader.
 
 | Intensity | Filter or input | Retained evidence |
 |---|---|---|

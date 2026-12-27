@@ -17,6 +17,7 @@ from discrete import analyze_discrete
 import discrete_results
 from evidence import analyze, must, read_json
 from inference import PLAN, triggered
+import public_calls
 import replications
 from reproduce import CANDIDATE, PRELIMINARY, SERIES, raw_path
 
@@ -299,6 +300,8 @@ def remote_series(partial,candidate):
     early = candidate==PRELIMINARY
     independent = {"sql-first","sql-touch","julia"}
     jobs = read_json(RELEASE/"runs.json")
+    counters = read_json(RELEASE/"counters.json")
+    must(set(counters)==public_calls.STUDIES,"Different public per-call studies")
     must(jobs["candidate"]==CANDIDATE,"Unexpected public release ledger")
     batches = [
         ("replica", "Additional hardware", 51993118822, replications.WORKLOADS),
@@ -360,6 +363,15 @@ def remote_series(partial,candidate):
             reports = replications.load(path(run),candidate,cases)
         else:
             reports = discrete_results.load(path(run))
+        if not early and tag in counters:
+            rid=counters[tag]
+            if partial and (not rid or not path(rid).exists()):
+                missing.append(tag+"-counters")
+            else:
+                must(type(rid) is int and rid>0,f"Missing source replay for {tag}")
+                replay=read_json(path(rid))
+                must(replay["id"]==rid,"Different replay or run ID")
+                public_calls.enrich(receipt,replay,reports)
         for report in reports:
             if tag=="belgium":
                 report["review"]=read_json(path(review))["html_url"]

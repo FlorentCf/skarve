@@ -10,12 +10,11 @@ import argparse
 from collections import defaultdict
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 from statistics import median
 
-from agreement import REG, finite_number
+from agreement import REG, ROOT, finite_number
 from evidence import expected_order, must, rows
 
 TITLE = "Round counters"
@@ -28,6 +27,7 @@ STATES = ("ok","invalid","failed","unavailable","unsupported","timeout","over-bu
 BLOCK = 10
 LIMIT = 3900
 MAX_PAGES = 50
+STUDIES = {"full","retiled","recipes","native","features","population","layouts","terrain","transfer","fixed"}
 
 
 def number(v, multiplier=1):
@@ -164,8 +164,105 @@ def check_rows(results,report):
                 ("rss_mib",max(r["rss_kib"] for r in passed)/1024,0.51/1024),
                 ("cpu_ms",median(r["cpu_ns"] for r in passed)*1e-6,5.1e-7),
                 ("max_scaled",max(r["max_scaled"] for r in passed),0.)):
-            must(math.isclose(c[name],value,rel_tol=5.1e-8,abs_tol=atol),f"Different {name} for {key}")
+            must(abs(c[name]-value)<=atol+abs(value)*5.1e-8,f"Different {name} for {key}")
     must(expected==set(results),"Unplanned public calls")
+
+
+def trial_digest(job):
+    """Associate replicas by the SHA-256 printed at measurement, never job order."""
+    for note in job["notices"]:
+        if note["title"]=="Replication host and build costs":
+            digest,=re.findall(r"^Trials SHA-256 ([0-9a-f]{64})$",note["message"],re.M)
+            return digest
+        if note["title"]=="Matched SKV layout trials":
+            return json.loads(note["message"])["trials"]
+    raise ValueError("Missing original clock digest")
+
+
+def check_order(results,report):
+    engines=list(dict.fromkeys(c["engine"] for c in report["cells"]))
+    boundary,={c["boundary"] for c in report["cells"]}
+    meta=dict(engines=engines,boundary=boundary,stage="secondary")
+    for name,cpu in {(k[0],k[1]) for k in results}:
+        for i in RANGE:
+            order=expected_order(meta,name,cpu,i)
+            must(all(results[name,cpu,key,i]["order"]==pos for pos,key in enumerate(order)),
+                 "Recovered order differs from published randomization")
+
+
+def check_clocks(results,job):
+    """Check all printed clock readings, allowing for eight digits and 0.5 ns."""
+    seen=set()
+    for note in job["notices"]:
+        if not note["title"].startswith("Holdout replication · "):
+            continue
+        case=note["title"].split(" · ")[1]
+        for item in note["message"].splitlines()[1:]:
+            n,engine,ms,*other=item.split(" | ")
+            key=case,int(n),engine
+            must(key not in seen,"Duplicate source clock series")
+            seen.add(key)
+            if ms=="excluded":
+                continue
+            sequence=list(map(float,other[-1].split()))
+            must(len(sequence)==COUNT-1,"Incomplete source series")
+            for rep,clock in enumerate(sequence,1):
+                ns=results[(*key,rep)]["elapsed_ns"]
+                must(abs(ns/1e6-clock)<=5.1e-7+5.1e-8*abs(clock),"Per-round elapsed times differ")
+    must(seen=={k[:3] for k in results},"Missing or extra trial table")
+
+
+def attach(source,audit,reports):
+    """Validate a read-only replay and return per-attempt rows for permanent storage."""
+    must(source["conclusion"]==audit["conclusion"]=="success" and
+         source["updated_at"]<=audit["created_at"] and len(source["jobs"])==len(audit["jobs"])==len(reports)==2
+         and len({j["id"] for j in audit["jobs"]})==2,"Invalid round review")
+    run=source["id"]
+    archived={}
+    for review in audit["jobs"]:
+        notes=review["notices"]
+        must(review["conclusion"]=="success" and notes,"Incomplete public audit")
+        digest,=re.findall(r"^Run \d+ \| Trials SHA-256 ([a-f0-9]{64})$",notes[0]["message"],re.M)
+        must(digest not in archived,"Duplicated raw replica")
+        archived[digest]=read(notes,run,digest)
+    for job in source["jobs"]:
+        digest=trial_digest(job)
+        must(digest in archived,"Unmatched or reused public source")
+        data=archived.pop(digest)
+        series=f"gha-{run}-{job['id']}"
+        report,=[s for s in reports if s["name"]==series]
+        check_rows(data,report)
+        check_order(data,report)
+        check_clocks(data,job)
+        for key in sorted(data):
+            yield dict(series=series,source_run=run,review_run=audit["id"],**data[key])
+
+
+def enrich(source,audit,reports):
+    seen=defaultdict(list)
+    for r in attach(source,audit,reports):
+        if r["rep"]:
+            seen[r["series"],r["case"],r["cpus"],r["engine"]].append(r)
+    for report in reports:
+        report["counter_run"]=audit["id"]
+        for cell in report["cells"]:
+            if not cell["eligible"]:
+                continue
+            group=seen[report["name"],cell["case"],cell["cpus"],cell["engine"]]
+            for name in ("logical_read","physical_read"):
+                if all(r[name] is not None for r in group):
+                    cell[name]=median(r[name] for r in group)
+
+
+def export_rows(data):
+    by_run=defaultdict(list)
+    def receipt(number):
+        return json.loads((ROOT/f"data/actions/{number}.json").read_bytes())
+    for report in data["series"]:
+        if "counter_run" in report:
+            by_run[report["run"],report["counter_run"]].append(report)
+    for (run,replay),reports in by_run.items():
+        yield from attach(receipt(run),receipt(replay),reports)
 
 
 def publish(folder,expected,source,offset):

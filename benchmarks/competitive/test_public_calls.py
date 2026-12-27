@@ -4,8 +4,9 @@ from copy import deepcopy
 from unittest import TestCase
 from unittest.mock import patch
 
-from evidence import expected_order
-from public_calls import COUNT, MAX_PAGES, RANGE, check_rows, pages, read
+from agreement import ROOT
+from evidence import expected_order, read_json
+from public_calls import COUNT, MAX_PAGES, RANGE, attach, check_rows, enrich, pages, read
 
 
 class TrialEvidence(TestCase):
@@ -71,3 +72,25 @@ class TrialEvidence(TestCase):
             changed=deepcopy(self.cells)
             next(c for c in changed if c["eligible"])[field]=55
             self.assertRaises(ValueError,check_rows,results,dict(cells=changed))
+
+    def test_digest_link_and_per_round_cross_check_on_two_archives(self):
+        from replications import FULL, PRELIMINARY, load
+        path=ROOT/"data/actions/52031812548.json"
+        source=read_json(path)
+        audit=read_json(ROOT/"data/actions/52052565279.json")
+        reports=load(path,PRELIMINARY,FULL)
+        reports.reverse()
+        recovered=list(attach(source,audit,reports))
+        self.assertEqual(len(recovered),2*2*9*10*14)
+        self.assertEqual(sum(r["status"]=="failed" for r in recovered),4)
+        self.assertEqual(sum(r["status"]=="unavailable" for r in recovered),52)
+        enrich(source,audit,reports)
+        self.assertTrue(any(c.get("logical_read",0)>0 for c in reports[0]["cells"]))
+        self.assertRaises(ValueError,list,attach(source,dict(audit,jobs=[audit["jobs"][0]]*2),reports))
+        altered=deepcopy(source)
+        note=next(n for n in altered["jobs"][0]["notices"] if n["title"].startswith("Holdout replication"))
+        lines=note["message"].splitlines()
+        measured=next(i for i in range(1,len(lines)) if "excluded" not in lines[i])
+        lines[measured]=lines[measured].rsplit(" ",1)[0]+" 299999"
+        note["message"]="\n".join(lines)
+        self.assertRaises(ValueError,list,attach(altered,audit,reports))
