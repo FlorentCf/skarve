@@ -129,6 +129,7 @@ The table gives additional components beyond the registered install. Install eac
 | `defaults`, `default-geo`, `default-satellite`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
 | `satellite` | Base install and `compile`. This [supplement](satellite.py) keeps the one-request failures and measures a [native split](cogzilla_blocks.py) separately. |
 | `batch-readers` | Base install and `compile`. [Worker pool](pool_reader.py) measurement uses Linux CPU clocks and per-process I/O counters. The frozen GeoPackages have one-based contiguous integer FIDs. |
+| `pip-readers` | `fiona` adds a separate import directory. Keep both Fiona and the osgeo bindings out of the default Python environment. The [adapter](pip_readers.py) enables each reader only in its own worker. |
 | `imports-warm`, `imports-cold` | No extra component for warm. Add `cli r-current` for cold |
 | `zarr-v2`, `zarr-v3`, `zarr-shard`, `zarr-http-v2`, `zarr-http-v3`, `zarr-http-shard`, `zarr-default-shard` | `zarr-http`. Run `zarr-v2` first to build all three stores |
 | `resident`, `interactive`, `service` | `cli r-current sabre` |

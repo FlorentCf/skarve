@@ -172,6 +172,9 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     if tag=="batch-readers":
         from batch_readers import verify as verify_pool
         verify_pool(meta)
+    if tag=="pip-readers":
+        from pip_readers import verify as verify_pip
+        verify_pip(meta)
     if tag=="satellite":
         from satellite import verify as verify_satellite
         verify_satellite(meta)

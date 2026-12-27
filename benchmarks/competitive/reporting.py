@@ -357,7 +357,7 @@ SECTIONS = {
     "ACCESS":("Startup, handle reuse, memory and scaling",
               ("defaults","default-geo","default-satellite","prepared","resident","interactive","cold","imports-cold","imports-warm",
                "scale-cpu","rss","carve","carve-interactive","service","sessions",
-               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned","batch-readers","response")),
+               "decoded","decoded-five","decoded-r","repeat-tiles","repeat-owned","batch-readers","pip-readers","response")),
     "TRANSPORT":("Metered remote reads and Zarr stores",
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                  "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard","live")),

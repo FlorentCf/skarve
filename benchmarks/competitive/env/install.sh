@@ -138,6 +138,9 @@ function component() (
       arrays)
         install_wheels arrays --target "$work/arrays/libs"
         ;;
+      fiona)
+        install_wheels fiona --target "$work/pip-rasterio"
+        ;;
       sampling)
         "$py" -m venv "$work/bpython"
         "$work/bpython/bin/python" -m pip install --only-binary=:all: --require-hashes --no-deps -r "$root/wheels/sampling.lock"

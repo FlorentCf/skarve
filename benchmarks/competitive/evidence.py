@@ -100,7 +100,7 @@ def percentile(values, p):
 def access_issue(meta, row):
     boundary = meta["boundary"]
     if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite",
-                                "batch-readers", "response"):
+                                "batch-readers", "response", "pip-readers"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
@@ -109,6 +109,11 @@ def access_issue(meta, row):
             return "Missing or out-of-budget CPU affinity evidence"
     if meta.get("category")=="response":
         from response import inspect
+        issue = inspect(row)
+        if issue:
+            return issue
+    if meta.get("category")=="pip-readers":
+        from pip_readers import inspect
         issue = inspect(row)
         if issue:
             return issue

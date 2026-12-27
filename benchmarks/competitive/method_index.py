@@ -71,6 +71,8 @@ def recipes():
         add(python, "exact-"+order+"-dev",f"Source build of 0.3.1.dev with {order} traversal.")
         add(python, "exact-"+order+"-cog",f"Converted COG, {order} traversal.")
         add(python, "exact-"+order+"-array",f"NumPyRasterSource and in-memory GDAL zones, {order} traversal.")
+        for key,vector in (("fiona","Fiona"),("pyogrio","GeoPandas via pyogrio"),("arrow","GeoPandas via pyogrio with Arrow")):
+            add(python,f"rio-{key}-{order}",f"Rasterio and {vector}, no osgeo bindings, {order} traversal.")
         add("xvec", "xvec-"+order,f"Eager xarray with exactextract, {order} traversal.")
         add("rasterix","rasterix-"+order,f"Sparse xarray coverage from exactextract, {order} traversal, NumPy grouped sum.")
         add(python, "xarray-"+order,f"Lazy xarray input to Python, {order} traversal.")
