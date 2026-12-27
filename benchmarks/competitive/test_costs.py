@@ -1,11 +1,24 @@
 import itertools
 import unittest
 
-from costs import cheaper_counts, strict_window
+from costs import cheaper_counts, envelopes, strict_window
 from inference import first_cheaper
 
 
 class IndexedCosts(unittest.TestCase):
+    def test_including_own_alternatives_can_shorten_a_window(self):
+        fixed=dict(series="run",case="case",cpus=1,boundary="warm-files")
+        options = [("skarve",5,0),("skarve-skv",2,30),("skarve-other",1,100),("reader",7,0)]
+        cells = [dict(fixed,engine=k,index=bool(b),ms=q,semantics="Planar fractional",eligible=True)
+                 for k,q,b in options]
+        costs = [dict(fixed,target=k,build_ms=b,indexed_ms=q) for k,q,b in options if b]
+        skv,other = envelopes(dict(cells=cells,costs=costs))
+        self.assertEqual((skv["first"],skv["last"]),(7,None))
+        self.assertEqual((skv["first_all"],skv["last_all"]),(11,69))
+        self.assertEqual(other["first_all"],71)
+        self.assertEqual(len(other["priced_all"]),4)
+        self.assertFalse(other["unpriced_all"])
+
     def test_paired_difference_and_two_lines_agree(self):
         for b,c,d in itertools.product((.5,2,7,10),(0,1.5,3,7),(-1.5,-1,0,1,1.5)):
             expected = strict_window((b,3),[(c,3+d)])

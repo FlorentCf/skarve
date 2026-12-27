@@ -478,8 +478,11 @@
       if(extra) {
         const window = extra.first==null ? "Never" : (extra.last==null ? "From "+number(extra.first) : number(extra.first)+" to "+number(extra.last));
         add("Cheaper than all priced rivals",window);
+        const all = extra.first_all==null ? "Never" : (extra.last_all==null ?
+          "From "+number(extra.first_all) : number(extra.first_all)+" to "+number(extra.last_all));
+        add("Including other Skarve settings",all);
         wrap.append(el("p","Against all priced non-Skarve alternatives in this group, excluding the target. "+extra.alternatives.map(engineName).join(", ")+"."));
-        if(extra.unpriced.length) wrap.append(el("p","No matched build cost for "+extra.unpriced.join(", ")+"."));
+        if(extra.unpriced_all.length) wrap.append(el("p","No matched build cost for "+extra.unpriced_all.join(", ")+"."));
       }
       wrap.append(el("p",row.cost_scope+"."));
     }

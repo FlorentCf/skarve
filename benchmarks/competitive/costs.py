@@ -72,6 +72,7 @@ def envelopes(report):
             if not rivals:
                 continue
             window = strict_window((build,query),list(rivals.values()))
+            all_options = strict_window((build,query),[v for k,v in lines.items() if k!=engine])
             missing = sorted(k for k in group if k not in lines and not k.startswith("skarve"))
             scenarios = []
             for n in (1,10,100,1000):
@@ -81,7 +82,11 @@ def envelopes(report):
             yield dict(series=series,case=name,cpus=cpus,boundary=boundary,semantics=semantics,
                        target=engine,build_ms=build,indexed_ms=query,
                        first=window[0] if window else None,last=window[1] if window else None,
+                       first_all=all_options[0] if all_options else None,
+                       last_all=all_options[1] if all_options else None,
+                       priced_all=sorted(lines),unpriced_all=sorted(group.keys()-lines.keys()),
                        alternatives=sorted(rivals),unpriced=missing,scenarios=scenarios)
+
 
 def cheaper_counts(build, rival, saving):
     """Counts n with build - rival < n * saving at the given per-call difference."""
