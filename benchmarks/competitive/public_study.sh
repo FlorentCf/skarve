@@ -84,6 +84,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    effects)
+        components+=(r cogzilla)
+        reference=(three thirty retail hex drive http)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -166,6 +171,9 @@ case "$1" in
         elif [[ $STUDY == challenge ]]; then
             phase="codec and geometry controls"
             "$py" -B "$root/challenge.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == effects ]]; then
+            phase="metadata and client lifecycle controls"
+            "$py" -B "$root/effects.py" "$work" "$work/probes.json"
         fi
         for tag in "${series[@]}"; do
             phase="measure $tag"
