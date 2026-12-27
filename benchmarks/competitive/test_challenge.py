@@ -1,12 +1,44 @@
+from copy import deepcopy
 import unittest
 
 import challenge
+import challenge_review as review
 from codec_cases import FILES, code_widths, windows, regions
 import gpkg_cases as batch
 from rank_offsets import plans, scenario, summarize
 
 
 class FixtureChecks(unittest.TestCase):
+    def test_baseline_reference(self):
+        counts=review.analyze()
+        self.assertEqual(counts["changes"],[])
+        for obs in counts["passes"]:
+            self.assertEqual(obs["exceptions"],{})
+            self.assertEqual(obs["codec"],dict(images=32,windows=320,samples=34987546,rows=6336,
+                all_widths=14,resets=15,special=11,readers={"skarve_native_geotiff":32},
+                window_differences=0,table_differences=0))
+            self.assertEqual(obs["vector"],dict(records=416,empty=1,trials=3,ordered=3,
+                invalid_rejections=3,differences=0,exact_digests=3))
+            for kind in ("geometry","weights"):
+                self.assertEqual(obs["rank"][kind]["wrong_fields"],0)
+                self.assertEqual(obs["rank"][kind]["rows"],408)
+
+    def test_preserve_failures_and_reject_mislabelled_inputs(self):
+        base=challenge.read(review.BASE,review.CANDIDATE)[0]
+        rows=deepcopy(base)
+        grid=review.quarter_grid()
+        rows["LZW-byte"]=dict(error="EngineError",frames=[])
+        rows["batch"]["trials"][2]["rejected"]=None
+        rows["geometry"]["records"]["skv-1"][0][0]=42
+        self.assertRaises(ValueError,review.summarize,rows,base,grid)
+        rows["geometry"]["failures"]=summarize("geometry",rows["geometry"]["records"])
+        ans=review.summarize(rows,base,grid)
+        self.assertIn("LZW-byte",ans["exceptions"])
+        self.assertEqual(ans["vector"]["invalid_rejections"],2)
+        self.assertEqual(ans["rank"]["geometry"]["wrong_fields"],1)
+        rows["LZW-age"]["image"]="d"*64
+        self.assertRaises(ValueError,review.summarize,rows,base,grid)
+
     def test_rectangle_truth_and_orientation(self):
         zones=list(batch.zones())
         self.assertEqual(len(zones),416)
