@@ -171,18 +171,23 @@ def process_controls(data):
     if data.get("recheck"):
         effects=data["diagnostics"]["effects"]
         reopens=data["diagnostics"]["reopens"]
+        batch=data["diagnostics"]["footprint"]
     else:
         import effects_review
         import reopens_review
+        import batch_review
         effects=effects_review.analyze()
         reopens=reopens_review.analyze()
+        batch=batch_review.analyze()
     for tag,report,name,rows in (
             ("metadata",effects,"paired",effects["sidecars"]),
             ("first_request",effects,None,effects["http"]["calls"]),
             ("client_pool_pairs",effects,None,effects["http"]["new_over_default"]),
             ("startup",reopens,None,reopens["controls"]),
             ("reopens",reopens,None,reopens["cells"]),
-            ("reopen_pairs",reopens,None,reopens["pairs"])):
+            ("reopen_pairs",reopens,None,reopens["pairs"]),
+            ("footprint",batch,None,batch["cells"]),
+            ("footprint_pairs",batch,None,batch["pairs"])):
         must(report["candidate"]==data["candidate"],"Unrelated diagnostic export")
         values=[]
         for r in rows:

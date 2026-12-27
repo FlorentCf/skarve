@@ -33,7 +33,7 @@ PANELS={
     "population":("Brussels population replications",replications.POPULATION),
     "native":("Native command replicas",replications.NATIVE),
 }
-DIAGNOSTICS=("probes","challenge","effects","versions","reopens")
+DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint")
 
 
 def driver_files(tag,step,host):
@@ -130,6 +130,8 @@ def diagnostics(group,folder,candidate):
         import effects_review as reader
     elif group=="reopens":
         import reopens_review as reader
+    elif group=="footprint":
+        import batch_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:

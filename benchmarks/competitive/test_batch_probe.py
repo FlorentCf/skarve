@@ -28,3 +28,24 @@ class Design(unittest.TestCase):
             self.assertEqual(item["assignment"],probe.assignment(kind,n))
             if kind=="prefix" and n in (16,32,64,128,256):
                 self.assertEqual(item["reference"],probe.REFERENCE["sizes"][f"stores_{n}"]["answers"])
+
+class Review(unittest.TestCase):
+    def test_trace_and_failed_attempts(self):
+        import batch_review
+        batch_review.inputs([dict(r,zones="f"*64) for r in batch_review.PLAN])
+        keys=("rep","block","pattern","count","order","raster","cpus")
+        rows=[dict(zip(keys,key),observed=[0],status="ok",open_inputs_after=0,
+                   logical_read=17,physical_read=0,ms=4/key[-1],cpu_ms=4,rss_mib=2,
+                   error=1e-10,slots=key[3],digest="a"*64) for key in probe.schedule()]
+        cells,pairs=batch_review.curve(rows,[0,1,2,3])
+        self.assertEqual(len(cells),384)
+        self.assertEqual(len(pairs),756)
+        for r in pairs:
+            self.assertEqual(r["ratio"],.25 if r["comparison"]=="four_over_one" else 1.)
+        rows[0]["status"]="invalid"
+        cells,pairs=batch_review.curve(rows,[0,1,2,3])
+        self.assertEqual(sum(not c["eligible"] for c in cells),1)
+        self.assertGreaterEqual(sum(p["n"]==0 for p in pairs),3)
+        rows[-1]["observed"]=[9]
+        self.assertRaises(ValueError,batch_review.curve,rows,[0,1,2,3])
+        self.assertRaises(ValueError,batch_review.curve,rows[:-1],[0,1,2,3])
