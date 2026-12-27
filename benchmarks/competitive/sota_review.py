@@ -112,6 +112,13 @@ def report(folder, expected, shard, page=0, source=None):
     measured = audit_order(plan,rows(folder/"raw_results.jsonl"))
     init = audit_order(plan,rows(folder/"warmups.jsonl"),True)
     must(all(stable_seed(p["bench_id"],-5)%4==shard for p in plan),"Invalid shard")
+    if page>=2:
+        from belgian_calls import BLOCK, pages
+        tables = pages(measured,init,source,sha(folder/"raw_results.jsonl"))
+        start = (page-2)*BLOCK
+        for title,body in tables[start:start+BLOCK]:
+            notice(title,body)
+        return
     lines = [f"Engine {expected} • shard {shard} • {info['host']['cpu_model']} • CPUs {info['host']['affinity']}",
              f"All scheduled trial and warm-up slots and randomization orders verified. Run {source}, {len(plan)} workloads.",
              f"Dependencies {info['competitor_versions']} • linked GDAL {info['skarve_linked_gdal']}"]
@@ -137,7 +144,7 @@ if __name__=="__main__":
     parser.add_argument("folder",type=Path)
     parser.add_argument("--expected-engine",required=True)
     parser.add_argument("--shard",type=int,required=True)
-    parser.add_argument("--page",type=int,choices=[0,1],default=0)
+    parser.add_argument("--page",type=int,choices=range(5),default=0)
     parser.add_argument("--source",type=int,required=True)
     args = parser.parse_args()
     report(args.folder,args.expected_engine,args.shard,args.page,args.source)

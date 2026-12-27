@@ -171,6 +171,15 @@ jobs:
       - name: Display additional workloads from this shard
         if: inputs.filter != 'replication' && inputs.filter != 'rounds'
         run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 1
+      - name: Report Belgian call records 1 through 10
+        if: inputs.filter == ''
+        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 2
+      - name: Report Belgian call records 11 through 20
+        if: inputs.filter == ''
+        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 3
+      - name: Report Belgian call records 21 through 30
+        if: inputs.filter == ''
+        run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 4
       - name: Check four-CPU holdout trials from this replica
         if: inputs.filter == 'replication'
         run: python3 benchmarks/competitive/runner_review.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --budget 4

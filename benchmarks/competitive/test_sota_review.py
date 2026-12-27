@@ -2,7 +2,8 @@ from copy import deepcopy
 import random
 import unittest
 
-from sota_review import ENGINE_META, audit_order, line_for, stable_seed
+from sota_review import ENGINE_META, audit_order, line_for, stable_seed, table
+import belgian_calls
 import belgium
 
 
@@ -49,6 +50,43 @@ class Review(unittest.TestCase):
             altered[0][col]=val
             self.assertRaises(ValueError,audit_order,[self.p],altered)
         self.assertRaises(ValueError,audit_order,[self.p],[],True)
+
+    def test_round_records_and_clocks(self):
+        source,digest = 124,"e"*64
+        self.p.update(title="Control",os_cache="warm",emulated_rtt_ms=0)
+        for r in self.init+self.rows:
+            r.update(answer_sha256="b"*64)
+        for warm in (1,0):
+            self.p["warmups"] = warm
+            data = audit_order([self.p],self.rows)
+            init = audit_order([self.p],self.init if warm else [],True)
+            block = table(self.p,data,init,self.checks,4)
+            _,cells,_,_ = belgium.analyze_block(block,"demo-compute",stable_seed("demo",-5)%4,4,{},"compute")
+            report = dict(name="demo-compute",cells=cells,digests={"raw_results.jsonl":digest})
+            items = [dict(title="Paired trials · demo · 3 configurations",message=block)]
+            items.extend(dict(title=t,message=m) for t,m in belgian_calls.pages(data,init,source,digest))
+            job = dict(id=45,notices=items)
+            rows = list(belgian_calls.match(job,report,source))
+            self.assertEqual(len(rows),3*(13+warm))
+            self.assertEqual(rows[0]["rep"],-warm)
+            self.assertEqual(rows[-1]["rep"],12)
+            self.assertEqual(rows[-1]["rss_mib"],14)
+            self.assertEqual(rows[0]["process_ms"],10)
+            self.assertEqual(rows[0]["answer_sha256"],"b"*64)
+            for broken in (items[:-1],items+items[1:]):
+                with self.assertRaises(ValueError):
+                    list(belgian_calls.match(dict(job,notices=broken),report,source))
+            items[1]["message"] = items[1]["message"].replace(" | checked | 2 | "," | checked | 3 | ")
+            with self.assertRaisesRegex(ValueError,"summary differs"):
+                list(belgian_calls.match(job,report,source))
+
+    def test_unaccepted_rows_and_numeric_fields(self):
+        group = [r for r in self.rows if r["engine"]=="terra-exact"]
+        row = dict(group[0],ok=False,timeout=True,gate={"accepted":False},answer_sha256=None)
+        self.assertEqual(belgian_calls.record(row)["status"],"timeout")
+        for field,bad in (("answer_sha256","invalid"),("cpu_ms",-5),("rss_mib",float("inf"))):
+            with self.assertRaises(ValueError):
+                belgian_calls.valid(dict(belgian_calls.record(row),**{field:bad}))
 
     def test_require_every_clock_value(self):
         group = [r for r in self.rows if r["engine"]=="skarve-native"]

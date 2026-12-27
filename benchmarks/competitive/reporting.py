@@ -492,9 +492,10 @@ def section(title,reports):
            "MiB for a prepared object refers to its file or table size, or its working representation "
            "for an explicitly in-memory cache.")
     if any(s["study"]=="belgium" for s in reports):
+        review, = {s["review"].rsplit("/",1)[1] for s in reports if s["study"]=="belgium"}
         yield ("Compute and process are two clocks on the same calls. The established suite has its own "
                "validation protocol and measures one index build per shard. The "
-               "[artifact review](../data/actions/51997843431.json) retains the original identifiers.")
+               f"[artifact review](../data/actions/{review}.json) retains the original identifiers.")
     if any(s["study"]=="layouts" for s in reports):
         from layouts import LAYOUTS
         yield ("### How to read the matched storage experiment")

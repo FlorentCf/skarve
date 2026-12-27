@@ -169,6 +169,10 @@ def write_exports(data,out):
     controls=list(direct_checks(data["series"]))
     if controls:
         (out/"belgium.csv").write_bytes(csv_bytes(pack(controls)))
+        import belgian_calls
+        calls=list(belgian_calls.export_rows(data))
+        if calls:
+            (out/"belgian_calls.csv.gz").write_bytes(gzip_bytes(csv_bytes(pack(calls))))
     formats = list(format_choices(data))
     if formats:
         (out/"formats.csv").write_bytes(csv_bytes(pack(formats)))
