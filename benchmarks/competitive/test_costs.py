@@ -1,11 +1,17 @@
 import itertools
 import unittest
 
-from costs import strict_window
+from costs import cheaper_counts, strict_window
 from inference import first_cheaper
 
 
 class IndexedCosts(unittest.TestCase):
+    def test_paired_difference_and_two_lines_agree(self):
+        for b,c,d in itertools.product((.5,2,7,10),(0,1.5,3,7),(-1.5,-1,0,1,1.5)):
+            expected = strict_window((b,3),[(c,3+d)])
+            self.assertEqual(cheaper_counts(b,c,d),list(expected) if expected else [None,None])
+        self.assertRaises(ValueError,cheaper_counts,5,0,float("inf"))
+
     def test_strict_boundaries(self):
         self.assertEqual(strict_window((100,5),[(0,10),(150,4)]),(21,49))
         self.assertIsNone(strict_window((100,5),[(0,10),(120,4)]))

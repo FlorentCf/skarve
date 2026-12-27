@@ -440,6 +440,8 @@
       add("Matched rounds",number(row.n));
       add("First was quicker",row.n?row.lower_time_pairs+" of "+row.n:null);
       add("Median paired ratio",ratio(row.ratio));
+      add("Second − first, paired",ms(row.paired_saving_ms));
+      add("Paired difference, 95% (ms)",bounds(row.saving_pointwise));
       add("Pointwise interval",bounds(row.pointwise));
       add("Adjusted interval",bounds(row.simultaneous));
       if(row.stage==="confirmation")wrap.append(el("p",row.triggered?"This pair qualified for a second-stage decision.":"This rerun is a consistency check. The initial result still governs."));
@@ -458,6 +460,14 @@
       add("Indexed query",ms(row.indexed_ms));
       add("Direct query",ms(row.direct_ms));
       add("First cheaper",row.first==null?"Never":number(row.first));
+      if (row.paired_range) {
+        add("Paired saving per query",ms(row.paired_saving_ms));
+        add("Saving interval, 95% (ms)",bounds(row.saving_pointwise));
+        add("Paired first cheaper",row.paired_first==null?"Never":number(row.paired_first));
+        const [lo,hi]=row.paired_range;
+        add("Sensitivity in calls",lo==null?"No crossing":hi==null?number(lo)+" to no crossing":number(lo)+" to "+number(hi));
+        wrap.append(el("p","First cheaper uses the two time medians. The sensitivity check uses the paired saving and its pointwise interval, holding the build price fixed."));
+      }
       const current=stats(row,state.queries);
       add("With index at "+number(state.queries),ms(current.indexed_total_ms));
       add("Direct at "+number(state.queries),ms(current.direct_total_ms));

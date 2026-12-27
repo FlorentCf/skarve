@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from audit_decisions import recalculate, verify
+from costs import format_choices
 from export_study import csv_bytes, pack
 from method_index import counted
 from reporting import compare_time, oriented_pair, page, render, table, write
@@ -63,6 +64,18 @@ class Reporting(unittest.TestCase):
         self.assertIn("cogzilla",self.files["METHODS.md"])
         missing = dict(self.data,series=[s for s in self.data["series"] if not s["name"].endswith("-process")])
         self.assertRaises(ValueError,list,counted(missing))
+
+    def test_price_both_storage_paths(self):
+        choices = list(format_choices(self.data))
+        initial = [x for x in choices if x["study"]=="cog"]
+        self.assertEqual(len(initial),7)
+        for r in initial:
+            self.assertTrue(r["skv_build_ms"]>0 and r["cog_build_ms"]>0)
+            self.assertIn("eider",r["excluded"])
+        for r in choices:
+            self.assertEqual(r["cog_build_ms"]==0,r["study"]=="owned")
+            self.assertIn(r["series"],self.files["tables/FORMATS.md"])
+            self.assertEqual(len(r["scenarios"]),4)
 
     def test_sensitivity_uses_exactly_one_stage(self):
         samples=diagnostics(self.data)

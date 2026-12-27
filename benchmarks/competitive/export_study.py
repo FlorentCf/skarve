@@ -12,6 +12,7 @@ from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
 from study import gather
 from method_index import counted, lookup
+from costs import format_choices
 from tradeoffs import advantage, external, faster
 from stability import diagnostics, replication_checks
 
@@ -153,6 +154,9 @@ def write_exports(data,out):
     for k in (*VIEWS,"decisions"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
     (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
+    formats = list(format_choices(data))
+    if formats:
+        (out/"formats.csv").write_bytes(csv_bytes(pack(formats)))
     # Keep a complete denominator. Resource counters, total-cost windows,
     # availability and wall-clock direction are distinct kinds of evidence.
     cases = list(external(data))

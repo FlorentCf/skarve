@@ -98,6 +98,20 @@ class Intervals(unittest.TestCase):
         self.assertEqual(r["first"],3)
         self.assertEqual(r["first_observed"],3)
         self.assertEqual(r["saving_at_n"],2)
+        self.assertEqual(r["paired_first"],3)
+        self.assertIsNone(r["paired_range"])
+
+    def test_break_even_sensitivity_uses_matched_savings(self):
+        x = dict.fromkeys(range(1,14),10)
+        y = dict(zip(x,[3]*4+[11]*5+[13]*4))
+        example = crossover([20],x,y)
+        self.assertEqual(example["paired_first"],21)
+        self.assertEqual(example["saving_pointwise"],[-7.,3.])
+        self.assertEqual(example["paired_range"],[7,None])
+        y = dict(zip(x,[3]*4+[9]*5+[9.9]*4))
+        example = crossover([20],x,y)
+        self.assertIsNone(example["paired_first"])
+        self.assertEqual(example["paired_range"],[None,None])
 
 
 class RawRecords(unittest.TestCase):

@@ -52,6 +52,14 @@ def decision(interval):
     return "inconclusive"
 
 
+def savings(target, comparator):
+    """Matched competitor minus target times. A positive value saves time on the target."""
+    if not target or target.keys()!=comparator.keys():
+        raise ValueError("Mismatched call schedules")
+    values = [float(Fraction(str(comparator[i]))-Fraction(str(target[i]))) for i in target]
+    return dict(paired_saving_ms=median(values),saving_pointwise=bounds(values))
+
+
 def paired(target, comparator, stage, planned):
     """Only complete matched rounds qualify. Never drop malformed observations."""
     if stage in STAGES:
@@ -72,6 +80,7 @@ def paired(target, comparator, stage, planned):
         adjusted = bounds(ratios, alpha)
         verdict = decision(adjusted)
     return dict(n=planned, ratio=median(ratios), pointwise=pointwise, simultaneous=adjusted,
+                **savings(target,comparator),
                 verdict=verdict, lower_time_pairs=sum(v > 1 for v in ratios))
 
 
@@ -98,13 +107,23 @@ def crossover(builds, indexed, direct):
     if not builds or any(not finite_number(t) or t <= 0 for t in (*builds, *indexed.values(), *direct.values())):
         raise ValueError("Invalid sampled cost")
     b, i, d = median(builds), median(indexed.values()), median(direct.values())
+    paired_info = savings(indexed,direct)
+
+    def at(saving):
+        return Fraction(str(b))//Fraction(str(saving))+1 if saving>0 else None
+
+    # This alternative estimand holds the build price fixed. It is separate
+    # from the scenario using the difference between two marginal medians.
+    pointwise = paired_info["saving_pointwise"]
+    paired_info.update(paired_first=at(paired_info["paired_saving_ms"]),
+                       paired_range=[at(pointwise[1]),at(pointwise[0])] if pointwise else None)
     running = -b
     earlier = []
     for k in sorted(indexed):
         running += direct[k]-indexed[k]
         if running > 0:
             earlier.append(k)
-    return dict(build_ms=b, indexed_ms=i, direct_ms=d, first=first_cheaper(b, i, d),
+    return dict(build_ms=b, indexed_ms=i, direct_ms=d, first=first_cheaper(b, i, d), **paired_info,
                 by_build=[first_cheaper(cost, i, d) for cost in sorted(builds)],
                 amortized_1=b+i, amortized_10=b/10+i, amortized_100=b/100+i,
                 first_observed=earlier[0] if earlier else None, observed_n=len(direct),

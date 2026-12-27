@@ -7,6 +7,7 @@ from html import escape
 from pathlib import Path
 
 from agreement import ROOT
+from costs import format_choices
 from evidence import must
 from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
 from inference import PLAN
@@ -506,6 +507,68 @@ def section(title,reports):
         yield from report_rows(report)
 
 
+def span(window):
+    if not window or window[0] is None:
+        return "none"
+    first,last = window
+    return f"{first:,}+" if last is None else f"{first:,}–{last:,}"
+
+
+def formats(data):
+    yield "# Should I retile the source or build SKV?"
+    yield ("[Report](../COMPETITIVE_RESULTS.md) · [Settings](../DECISIONS.md) · "
+           "[All prices and exclusions](../data/export/formats.csv) · "
+           "[Every reader](ALTERNATIVES.md) · [Public readers](REPLICAS.md)")
+    yield ("A COG here is a lossless tiled GeoTIFF with 256² blocks and Deflate, no overviews and no "
+           "predictor. The clock reopens both files in a warm process. All queries are single-band "
+           "planar fractional sums. These additional comparisons have 13 pairs and pointwise intervals. "
+           "Use them for planning. No layout selection changes the registered verdicts.")
+    yield ("**Conversion** starts from the original TIFF on both routes. A reader using the converted COG "
+           "pays for retile once. SKV pays for its own build from the original. **Already tiled** starts "
+           "from a COG for every implementation, so its original conversion and bytes are sunk. SKV is then "
+           "built afresh from that COG. Both builds exclude later verification. Price one call per complete "
+           "batch. A changed raster can reset the calculation.")
+    yield ("The first table per study gives median ms. Rival is the eligible external direct reader with "
+           "the lowest median on the starting file. COG rival selects only COG readers. COG/SKV is the "
+           "median **paired** ratio between Skarve on the COG and SKV. Above one favors SKV. "
+           "Intervals are pointwise 95%. Medians in the next two tables use the same host.")
+    yield ("The cost windows give the integer calls with lower build plus query time using marginal "
+           "medians. “All” includes the other Skarve options and every eligible priced competitor in "
+           "that group. A plus means from that count onward. None means no such count in this model. "
+           "A dash means missing evidence. The last table checks sensitivity. Hold both build prices "
+           "fixed and use the lower endpoint, center or upper endpoint of the paired per-call savings "
+           "estimate. These can move a crossing by thousands of queries or remove it entirely. "
+           "The intervals omit uncertainty in build price, caching, updates and the future request mix.")
+    groups = defaultdict(list)
+    for r in format_choices(data):
+        groups[r["series"]].append(r)
+    for name,rows in groups.items():
+        s = next(a for a in data["series"] if a["name"]==name)
+        task = "Already tiled" if s.get("owned_cog") else "Conversion"
+        yield f"## {task} · {name}"
+        yield f"[Source]({source(s)}) · {s['title']} · {word(s['machine'])}"
+        yield table(["Case","CPUs","Skarve start","Rival","ms","COG rival","ms","Skarve COG","SKV","COG/SKV","95%"],
+                    ([r["case"],r["cpus"],number(r["direct_ms"]),r["rival"] or DASH,number(r["rival_ms"]),
+                      r["rival_cog"] or DASH,number(r["rival_cog_ms"]),number(r["cog_ms"]),number(r["skv_ms"]),
+                      number(r["ratio"],3),interval(r["pointwise"])] for r in rows))
+
+        def prices(r):
+            for k in ("cog","skv"):
+                size = r[k+"_extra_bytes"]
+                yield number(r[k+"_build_ms"])
+                yield number(size/2**20 if size is not None else None)
+
+        yield table(["Case","CPUs","COG ms","Extra MiB","SKV ms","Extra MiB","SKV vs COG","COG vs all","SKV vs all"],
+                    ([r["case"],r["cpus"],*prices(r),span(r["skv_vs_other"]) if r["n"] else DASH,
+                      span(r["cog_vs_all"]) if r["cog_ms"] else DASH,span(r["skv_vs_all"]) if r["skv_ms"] else DASH]
+                     for r in rows))
+        yield table(["Case","CPUs","COG − SKV ms","95%","SKV at low","At median","At high"],
+                    ([r["case"],r["cpus"],number(r.get("paired_saving_ms"),3),
+                      interval(r.get("saving_pointwise")),
+                      *(span(r["skv_at_"+k]) if r["n"] else DASH for k in ("low","median","high"))]
+                     for r in rows))
+
+
 def methods(data):
     rows = list(counted(data))
     by_id, by_study = defaultdict(list), defaultdict(list)
@@ -570,6 +633,7 @@ def methods(data):
 def render(data):
     result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
     result["METHODS.md"] = page(methods(data))
+    result["tables/FORMATS.md"] = page(formats(data))
     studies = {s["study"] for s in data["series"]}-{"primary","confirm"}
     assigned = [k for _,tags in SECTIONS.values() for k in tags]
     must(len(set(assigned))==len(assigned) and studies<=set(assigned),
