@@ -94,6 +94,11 @@ case "${STUDY:?}" in
         reference=(three thirty retail hex drive http)
         series=()
         ;;
+    versions)
+        components=(py engine)
+        reference=(three thirty drive hex admin retail)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -148,7 +153,10 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == saga ]]; then
+        if [[ $STUDY == versions ]]; then
+            phase="build the original release object for the paired control"
+            CANDIDATE=63efb72361b9f4abd6b102a4292ac45da09c148b bash "$root/env/install.sh" "$work/previous" engine
+        elif [[ $STUDY == saga ]]; then
             phase="verify SAGA runtime"
             lib="$work/debian/root/usr/lib/x86_64-linux-gnu"
             for f in "$work/debian/root/usr/bin/saga_cmd" "$lib/saga/"{libshapes_grid,libio_gdal}.so; do
@@ -192,6 +200,9 @@ case "$1" in
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
+        elif [[ $STUDY == family ]]; then
+            phase="reproduce original RC input state"
+            "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then
             # This input is already owned in repeat-owned. repeat-tiles pays for its own conversion(s).
             phase="restore the statistics present during the original conversion"
@@ -210,6 +221,9 @@ case "$1" in
         elif [[ $STUDY == effects ]]; then
             phase="metadata and client lifecycle controls"
             "$py" -B "$root/effects.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == versions ]]; then
+            phase="paired direct-reader control on one VM"
+            "$py" -B "$root/version_pairs.py" "$work" "$work/probes.json"
         fi
         for tag in "${series[@]}"; do
             phase="measure $tag"

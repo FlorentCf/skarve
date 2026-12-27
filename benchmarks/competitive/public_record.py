@@ -61,7 +61,9 @@ def record(work,out,series):
             meta["binaries"][variant]=sha(library)
             must(compiler.name=="g++-14","Unexpected development compiler")
             meta["toolchains"][variant]=subprocess.check_output([compiler,"-dumpfullversion"],text=True).strip()
-    if meta["study"] in ("probes","challenge","effects"):
+    if meta["study"]=="versions":
+        meta["binaries"]["previous.so"]=sha(work/"previous/engine/target/release/libraster_engine.so")
+    if meta["study"] in ("probes","challenge","effects","versions"):
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())
         out.mkdir(parents=True,exist_ok=True)
@@ -70,6 +72,11 @@ def record(work,out,series):
     if meta["study"]=="formats":
         from session_inputs import verify
         meta["session_inputs"]=verify(work/"frozen",work/"tiles/4/pop.tif")
+    if meta["study"]=="family":
+        from session_inputs import MANIFEST, POP, PAM
+        src=work/"frozen"/MANIFEST["rasters"][POP]["path"]
+        meta["auxiliary"]=sha(Path(str(src)+".aux.xml"))
+        must(meta["auxiliary"]==PAM,"Changed statistics sidecar")
     if meta["study"]=="commands":
         meta["io"]={}
         out.mkdir(parents=True,exist_ok=True)
@@ -116,5 +123,5 @@ if __name__=="__main__":
     p.add_argument("output",type=Path)
     p.add_argument("series",nargs="*")
     args=p.parse_args()
-    must(args.series or os.environ["STUDY"] in ("probes","challenge","effects"),"Missing test series")
+    must(args.series or os.environ["STUDY"] in ("probes","challenge","effects","versions"),"Missing test series")
     record(args.work,args.output,args.series)
