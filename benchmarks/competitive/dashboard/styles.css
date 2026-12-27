@@ -52,7 +52,7 @@ nav button:hover:not(:disabled),button.link:hover:not(:disabled) { background:tr
 .heading { margin:26px 0 18px }
 .switches { gap:14px; justify-content:flex-start }
 .segment { display:inline-flex; font-size:.875rem }
-.segment button { border-radius:0; padding:7px 16px; min-height:38px }
+.segment button { border-radius:0; padding:7px 16px; min-height:38px; transition-property:border-color }
 .segment button:first-child { border-radius:5px 0 0 5px }
 .segment button:last-child { border-radius:0 5px 5px 0; margin-left:-1px }
 .segment button[aria-pressed=true],.action { background:var(--accent); color:white; border-color:var(--accent) }
@@ -266,4 +266,82 @@ input::placeholder { opacity:1; color:#61727d }
   #matrix th,#matrix td button,#matrix td .excluded,td,th { font-size:8pt; padding:3px }
   #matrix th:first-child { width:95px }
   tr { break-inside:avoid }
+}
+
+/* Actual session totals share this axis only within one budget and start file. */
+#session-options { display:grid; grid-template-columns:1.16fr 1fr .46fr 1fr 1.16fr; gap:14px; padding:16px 18px; border-radius:6px; background:var(--sub) }
+#session-options select:disabled { opacity:1; color:var(--muted); background:#f7fafb; cursor:default }
+#session-export { flex:none; font-size:.875rem }
+.session-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,27%); gap:28px; margin:24px 0 16px; font-variant-numeric:tabular-nums }
+.session-plot,.session-read { min-width:0 }
+.session-bar,.session-slider { display:flex; align-items:center; justify-content:space-between; gap:12px }
+#session-key { display:flex; flex-wrap:wrap; gap:4px 20px; color:var(--muted); margin:14px 0 6px; font-size:.84rem }
+#session-key span { display:inline-flex; align-items:center; gap:8px }
+#session-key span[class]::before { content:""; width:21px; flex:none; border-top:3px solid var(--accent) }
+#session-key span.dash-key::before { border-top:2px dashed #46527e }
+#session-key span.band-key::before { background:#b9e3da; height:12px; border:0 }
+#session-chart svg { display:block; cursor:crosshair; max-width:100%; overflow:visible }
+#session-chart text { font-size:12px; fill:var(--muted) }
+#session-chart .grid { stroke:var(--line) }
+#session-chart .cursor { stroke:#687b84; stroke-width:1.25 }
+#session-chart .parity { stroke:#506274; stroke-width:1.5; stroke-dasharray:6 4 }
+#session-chart .band { fill:#b9e3da; fill-opacity:.75 }
+#session-chart .solid { color:var(--accent) }
+#session-chart .dash { color:#46527e }
+#session-chart polyline { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linejoin:round }
+#session-chart polyline.dash { stroke-dasharray:7 4 }
+#session-chart circle { fill:currentColor; stroke:white; stroke-width:2 }
+.session-slider { gap:16px; font-weight:600; font-size:.875rem }
+#session-count { min-width:62px; text-align:right }
+#session-calls { flex:1; min-width:36px; width:100%; padding:0; margin:0 }
+.session-read { border-left:1px solid var(--line); padding-left:26px }
+#session-details,#session-crossing { overflow-wrap:anywhere }
+.session-read dl { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:8px 12px; font-size:.875rem; margin:16px 0 }
+.session-read dd { text-align:right; font-weight:650; margin:0 }
+.session-read dt::before { display:inline-block; content:""; width:14px; border-top:3px solid var(--accent); margin:0 6px 3px 0 }
+.session-read dt:nth-of-type(2)::before { border-top:2px dashed #46527e }
+.session-value { font-size:2rem; font-weight:650; letter-spacing:-.03em; line-height:1.2 }
+.session-read p { font-size:.875rem; margin-top:5px }
+#session-crossing { margin-top:20px; border-top:1px solid var(--line); padding-top:16px }
+#session-values { margin:20px 0; font-size:.875rem }
+#session-values summary { font-weight:600; color:var(--accent) }
+#session-values .scroll { max-height:380px; margin-top:12px }
+#session-table { font-size:.85rem; font-variant-numeric:tabular-nums }
+#session-table th,#session-table td { text-align:right; white-space:nowrap; padding:8px 12px }
+#session-table thead th { position:sticky; top:0 }
+#session-table tr:nth-child(even) { background:var(--sub) }
+@media (max-width:1070px) {
+  #session-options { grid-template-columns:1fr 1fr .45fr }
+  #session-options label:last-child { grid-column:2 / -1 }
+  .session-layout { gap:20px }
+  .session-read { padding-left:20px }
+}
+@media (max-width:870px) {
+  .session-layout { grid-template-columns:minmax(0,1fr); gap:12px; margin-top:18px }
+  .session-read { display:grid; grid-template-columns:1fr 1fr; gap:18px; border:0; border-top:1px solid var(--line); padding:14px 0 0 }
+  #session-crossing { margin:0; border:0; padding:0 }
+  .session-value { font-size:1.6rem }
+  .session-read dl { margin:10px 0 }
+}
+@media (max-width:700px) {
+  nav { gap:0; justify-content:space-between }
+  nav button span:first-child { display:none }
+  nav button .short { display:inline }
+  #session-options { grid-template-columns:minmax(0,1fr) 85px; gap:10px; padding:12px }
+  #session-options label:first-child,#session-options label:nth-child(n+4) { grid-column:1/-1 }
+  .session-bar { gap:8px }
+  .session-bar h3 { font-size:1rem }
+  #sessions .heading { flex-wrap:wrap }
+  #session-key { font-size:.8125rem; gap:5px 12px }
+}
+@media (max-width:565px) {
+  .session-read { grid-template-columns:minmax(0,1fr) }
+  .session-bar { align-items:start; flex-direction:column }
+  .session-slider { gap:8px }
+}
+@media (max-width:375px) {
+  nav button { padding-inline:1px }
+}
+@media print {
+  .session-slider,.session-bar button { display:none }
 }

@@ -31,6 +31,7 @@
       <button data-view="cells"><span>Measurements</span><span class="short">Timings</span></button>
       <button data-view="pairs"><span>Paired ratios</span><span class="short">Ratios</span></button>
       <button data-view="costs"><span>Build costs</span><span class="short">Costs</span></button>
+      <button data-view="sessions" id="session-tab" hidden>Sessions</button>
     </nav>
   </div>
   <main class="wrap" id="main" tabindex="-1">
@@ -109,9 +110,55 @@
       </div>
       <p class="hint" id="footnote"></p>
     </section>
+    <section id="sessions" aria-labelledby="session-title" hidden>
+      <div class="heading">
+        <div><h2 id="session-title">When does preparation pay off?</h2>
+          <p>Each session starts from a file, pays for any build once and reopens the input for every call. The chart stops at the last measured call.</p></div>
+        <button id="session-export" class="action">Export curve CSV</button>
+      </div>
+      <div id="session-options">
+        <label>Starting file<select id="session-file"></select></label>
+        <label>Workload<select id="session-case"></select></label>
+        <label>CPUs<select id="session-cpu"></select></label>
+        <label>Prepared path<select id="session-target"></select></label>
+        <label>Compare with<select id="session-rival"></select></label>
+      </div>
+      <p class="hint" id="session-method"></p>
+      <div class="session-layout">
+        <div class="session-plot">
+          <div class="session-bar">
+            <h3 id="session-chart-title"></h3>
+            <div class="segment" role="group" aria-label="Session chart type">
+              <button id="session-ratios" aria-pressed="true">Paired ratio</button>
+              <button id="session-times" aria-pressed="false">Time</button>
+            </div>
+          </div>
+          <div id="session-key"></div>
+          <div id="session-chart"></div>
+          <div class="session-slider">
+            <label for="session-calls">Calls so far</label>
+            <input id="session-calls" type="range" min="1" step="1" value="1">
+            <span id="session-count"></span>
+          </div>
+        </div>
+        <aside class="session-read" aria-labelledby="session-point">
+          <div aria-live="polite" aria-atomic="true" id="session-details"></div>
+          <div id="session-crossing"></div>
+        </aside>
+      </div>
+      <p class="hint" id="session-note"></p>
+      <details id="session-values">
+        <summary>Show every measured call count</summary>
+        <div class="scroll" tabindex="0" role="region" aria-label="Session costs at each call">
+          <table id="session-table"></table>
+        </div>
+      </details>
+      <p class="hint"><a id="session-source">Recorded sessions</a> · <a id="session-methods">How the crossover is measured</a></p>
+    </section>
   </main>
   <footer class="wrap"><span id="scope"></span><a id="inventory">Competitive landscape</a></footer>
   <script type="application/json" id="observations">[[data]]</script>
+  <script>[[session]]</script>
   <script>[[app]]</script>
 </body>
 </html>

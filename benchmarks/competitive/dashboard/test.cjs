@@ -237,6 +237,62 @@ async function test(page) {
     assert.equal(count,lengths[view]);
     await page.click("#reset");
   }
+  const sessions = await page.evaluate(() => JSON.parse(document.getElementById("observations").textContent).sessions);
+  assert.equal(await button("sessions").isVisible(),Boolean(sessions.length));
+  if (sessions.length) {
+    await button("sessions").click();
+    for (const group of sessions) {
+      for (const [field,id] of [["file",group.series],["case",group.case],["cpu",String(group.cpus)]]) {
+        if (await page.inputValue("#session-"+field)!==id) await page.selectOption("#session-"+field,id);
+      }
+      assert.equal(await page.locator("#session-table tbody tr").count(),group.horizon);
+      for (const [target,peers] of Object.entries(group.plans)) {
+        await page.selectOption("#session-target",target);
+        const peer = peers["best-paid-per-round"]?"best-paid-per-round":Object.keys(peers)[0];
+        await page.selectOption("#session-rival",peer);
+        const info=peers[peer];
+        // The precomputed trajectory and the visible shaded interval must
+        // have one point for every measured prefix of this session.
+        assert.deepEqual(await page.evaluate(() => {
+          const count=sel=>document.querySelector("#session-chart "+sel).points.numberOfItems;
+          return [count(".solid"),count(".band")];
+        }),[group.horizon,2*group.horizon]);
+        const records=await csv("#session-export");
+        assert.equal(records.length,group.horizon);
+        records.forEach((r,i)=>{
+          assert.equal(r.case,group.case);
+          assert.equal(r.target,target);
+          assert.equal(r.rival,peer);
+          assert.equal(+r.calls,i+1);
+          assert.equal(+r.target_ms,group.totals[target][i]);
+          assert.equal(+r.rival_ms,group.totals[info.total][i]);
+          assert.equal(+r.ratio,info.ratio[i]);
+          assert.deepEqual(JSON.parse(r.pointwise),[info.lo[i],info.hi[i]]);
+        });
+      }
+    }
+    await page.locator("#session-calls").press("Home");
+    assert.equal(await page.textContent("#session-point"),"After 1 call");
+    await page.locator("#session-calls").press("ArrowRight");
+    assert.equal(await page.textContent("#session-point"),"After 2 calls");
+    await page.click("#session-times");
+    assert.equal(await page.locator("#session-chart polyline").count(),2);
+    await page.click("#session-values summary");
+    await audit();
+    for (const width of [320,375,568,768,1024,1280]) {
+      await page.setViewportSize({width,height:840});
+      for(const chart of ["ratios","times"]) {
+        await page.click("#session-"+chart);
+        assert.equal(await page.evaluate(() => {
+          const nav=document.querySelector("nav"), tab=document.getElementById("sessions");
+          return document.documentElement.scrollWidth>innerWidth || nav.scrollWidth>nav.clientWidth ||
+            tab.scrollWidth>tab.clientWidth || /\b(undefined|NaN|null)\b/.test(tab.textContent);
+        }),false,"Session layout at "+width);
+      }
+    }
+    await page.click("#session-ratios");
+    await audit();
+  }
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
   console.log("Offline dashboard passed",lengths);

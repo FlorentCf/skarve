@@ -737,8 +737,11 @@
     scroll.scrollTop=keepOpen?scrollTop:0;
   }
 
+  const showSession = setupSessionView({data,q,el,shape,labels,engineName,number,ms,ratio,bounds,download,
+    setLink,source,root});
   function selectView(view,settings) {
     const verdicts=view==="verdicts";
+    const sessions=view==="sessions";
     const previous=state.view;
     state.view=view;
     document.querySelectorAll("nav button").forEach(b=>{
@@ -746,15 +749,18 @@
       else b.removeAttribute("aria-current");
     });
     q("primary").hidden=!verdicts;
-    q("data-view").hidden=verdicts;
+    q("data-view").hidden=verdicts||sessions;
+    q("sessions").hidden=!sessions;
     q("scenario").hidden=view!=="costs";
-    if(verdicts) {
+    if(sessions) {
+      showSession();
+    } else if(verdicts) {
       renderMatrix();
     } else {
       q("view-title").textContent=subtitles[view][0];
       q("subtitle").textContent=subtitles[view][1];
       q("filters").elements.status.parentElement.hidden=view==="costs";
-      const preserve=previous!=="verdicts" ? {...selection,status:""} : {};
+      const preserve=previous!=="verdicts" && previous!=="sessions" ? {...selection,status:""} : {};
       if(view==="costs")preserve.index="";
       setupFilters(settings||preserve);
     }
@@ -765,7 +771,7 @@
   }
   for(const button of document.querySelectorAll("nav button"))
     button.addEventListener("click",()=>selectView(button.dataset.view));
-  for(const button of document.querySelectorAll(".segment button")) {
+  for(const button of document.querySelectorAll("#primary .segment button")) {
     button.addEventListener("click",()=>{
       if(button.dataset.target) state.target=button.dataset.target;
       else state.cpus=Number(button.dataset.cpus);

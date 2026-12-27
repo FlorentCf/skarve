@@ -209,10 +209,14 @@ def write_exports(data,out):
 
 
 def html(data):
+    from session_review import chart_groups, recorded_prefixes
     folder = ROOT/"dashboard"
     template = (folder/"index.html").read_text()
+    observations = display_data(data)
+    observations["sessions"] = chart_groups(recorded_prefixes(data))
     parts = dict(styles=(folder/"styles.css").read_text(),app=(folder/"app.js").read_text(),
-                 data=compact(display_data(data)).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))
+                 session=(folder/"sessions.js").read_text(),
+                 data=compact(observations).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026"))
     for name,value in parts.items():
         marker = "[["+name+"]]"
         must(template.count(marker)==1, "Missing template marker")

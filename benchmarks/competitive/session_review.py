@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import groupby
 import math
 import re
 from statistics import median
@@ -156,3 +157,33 @@ def recorded_prefixes(data):
             meta=read_json(folder/"host.json")
             must(report["name"]==meta["design"]==tag,"Mismatched session records")
             yield from curves(folder,meta)
+
+
+def chart_groups(prefixes):
+    """Pack each full trajectory once. Hindsight choices can depend on the target."""
+    seen = set()
+    def key(r):
+        return (r["series"],r["case"],r["cpus"],r["target"],r["rival"])
+    batches = {}
+    for pair,values in groupby(prefixes,key):
+        tag,case,cpus,target,rival = pair
+        rows = list(values)
+        first = rows[0]
+        horizon = first["horizon"]
+        must(pair not in seen and len(rows)==horizon and [r["calls"] for r in rows]==list(range(1,horizon+1)),
+             "Incomplete or repeated session trajectory")
+        seen.add(pair)
+        common = ("series","case","cpus","n","horizon","best_direct")
+        batch = batches.setdefault(pair[:3],dict(totals={},plans={},**{k:first[k] for k in common}))
+        must(all(all(r[k]==batch[k] for k in common) and r["first"]==first["first"]
+                 and r["sustained"]==first["sustained"] and r["pointwise"] for r in rows),
+             "Mismatched session trajectory")
+        total_id = rival+"@"+target if rival=="best-paid-per-round" else rival
+        for field,engine in (("target_ms",target),("rival_ms",total_id)):
+            totals = [r[field] for r in rows]
+            must(batch["totals"].setdefault(engine,totals)==totals,"Different totals for the same reader")
+        batch["plans"].setdefault(target,{})[rival] = dict(
+            total=total_id,first=first["first"],sustained=first["sustained"],
+            ratio=[r["ratio"] for r in rows],cheaper=[r["cheaper"] for r in rows],
+            lo=[r["pointwise"][0] for r in rows],hi=[r["pointwise"][1] for r in rows])
+    return list(batches.values())

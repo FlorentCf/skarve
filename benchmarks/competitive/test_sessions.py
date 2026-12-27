@@ -4,7 +4,7 @@ import unittest
 
 from sessions import group_answers, assess, HORIZON, DESIGNS, TO_COG, SETTINGS, COG_SHA, POP
 from agreement import MANIFEST
-from session_review import check_cost, crossings, compare, curves, design, trajectory
+from session_review import chart_groups, check_cost, crossings, compare, curves, design, trajectory
 
 
 class WholeSessions(unittest.TestCase):
@@ -36,6 +36,24 @@ class WholeSessions(unittest.TestCase):
         self.assertEqual(rows["best-per-round"]["sustained"],2)
         self.assertIsNone(rows["skarve-cog"]["first"])
         self.assertIn("best-paid-per-round",page(session_table(list(rows.values()))))
+        batch, = chart_groups(samples)
+        # If Terrio's repacked file is the target, it cannot also be its own
+        # best paid competitor. Each target has its own hindsight trajectory.
+        self.assertEqual(batch["totals"]["best-paid-per-round@skarve-skv"],[3,7])
+        self.assertEqual(batch["totals"]["best-paid-per-round@terrio-cog"],[3,8])
+        for r in samples:
+            path = batch["plans"][r["target"]][r["rival"]]
+            i = r["calls"]-1
+            self.assertEqual(batch["totals"][path["total"]][i],r["rival_ms"])
+            self.assertEqual(batch["totals"][r["target"]][i],r["target_ms"])
+            self.assertEqual([path["lo"][i],path["hi"][i]],r["pointwise"])
+            for k in ("ratio","cheaper"):
+                self.assertEqual(path[k][i],r[k])
+            for k in ("first","sustained"):
+                self.assertEqual(path[k],r[k])
+        for bad in (samples[:-1], samples+samples, samples[1::-1]+samples[2:],
+                    [dict(samples[0],target_ms=-1),*samples[1:]]):
+            self.assertRaises(ValueError,chart_groups,bad)
 
     def test_strict_crossing_and_reversal(self):
         for hits, expected in (([],(None,None)), ([False]*7,(None,None)), ([True]*9,(1,1)),
