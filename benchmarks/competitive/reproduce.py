@@ -22,9 +22,13 @@ from agreement import ROOT
 PRELIMINARY = "0d5a4f5fad666730b296c27f612582a77b472988"
 CANDIDATE = "63efb72361b9f4abd6b102a4292ac45da09c148b"
 SERIES = json.loads((ROOT/"series.json").read_bytes())
+SUPPLEMENTS = json.loads((ROOT/"supplements.json").read_bytes())
+if SERIES.keys() & SUPPLEMENTS.keys():
+    raise ValueError("A supplemental series cannot replace a frozen one")
+SERIES.update(SUPPLEMENTS)
 PROGRAMS = {"run.py","native_commands.py","discrete.py","build_index.py","rectangles.py","labels.py",
             "operator_builds.py","million.py","retile.py","postgis.py","zarr_store.py","sessions.py","higher.py",
-            "changing.py","percentiles.py","decoded.py"}
+            "changing.py","percentiles.py","decoded.py","satellite.py"}
 REPO = ROOT.parent.parent
 
 

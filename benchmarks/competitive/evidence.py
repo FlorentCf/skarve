@@ -96,13 +96,18 @@ def percentile(values, p):
 
 def access_issue(meta, row):
     boundary = meta["boundary"]
-    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions"):
+    if meta.get("category") in ("higher", "grid", "percentiles", "decoded", "sessions", "satellite"):
         expected = meta["cpu_ids"][:row["cpus"]]
         observed = row.get("observed_cpus")
         if (len(expected) != row["cpus"] or row.get("assigned_cpus") != expected
                 or not isinstance(observed,list) or not observed
                 or any(type(c) is not int or c not in expected for c in observed)):
             return "Missing or out-of-budget CPU affinity evidence"
+    if row.get("engine")=="cogzilla-blocks":
+        from satellite import CALLS
+        if (meta.get("category")!="satellite" or row["workload"] not in CALLS
+                or (row.get("source_windows"),row.get("zonal_calls"))!=CALLS[row["workload"]]):
+            return "Unexpected satellite partition or band request count"
     if boundary=="decoded" and (row.get("open_inputs_after")!=0
                                 or not finite_number(row.get("setup_rss_mib"))
                                 or row["setup_rss_mib"]<=0):

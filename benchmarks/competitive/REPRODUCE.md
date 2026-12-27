@@ -89,7 +89,7 @@ The [input builder](prepare.py) verifies downloads and checks the regenerated ho
 "$py" evidence.py "$work/raw/closed-63efb72" --build "$work/raw/build-63efb72" --out "$work/primary.json"
 ```
 
-[series.json](series.json) lists the exact arguments and full driver commit for each local series. [reproduce.py](reproduce.py) extracts the selected driver under `$work/tmp` and launches the original scripts. `--show` prints the recipe before any automatic restriction to confirmation cases. The confirmation command recomputes the trigger from *your* first stage. It skips untriggered workloads and exits successfully if none qualify. The two samples never pool. To reconstruct the decisions from your own run, use the same resolver.
+[series.json](series.json) lists the arguments and full driver commit for each original local series. [supplements.json](supplements.json) records the additions after the release freeze. [reproduce.py](reproduce.py) extracts the selected driver under `$work/tmp` and launches the original scripts. `--show` prints the recipe before any automatic restriction to confirmation cases. The confirmation command recomputes the trigger from *your* first stage. It skips untriggered workloads and exits successfully if none qualify. The two samples never pool. To reconstruct the decisions from your own run, use the same resolver.
 
 ```bash
 "$py" - "$work" <<'PY'
@@ -118,6 +118,7 @@ The table gives additional components beyond the registered install. Install eac
 | Series argument to `reproduce.py` | Extra installation or dependency |
 |---|---|
 | `defaults`, `default-geo`, `default-satellite`, `prepared`, `cold`, `scale-cpu`, `more-r`, `more-r-five` | `cli r-current` |
+| `satellite` | Base install and `compile`. This [supplement](satellite.py) keeps the one-request failures and measures a [native split](cogzilla_blocks.py) separately. |
 | `imports-warm`, `imports-cold` | No extra component for warm. Add `cli r-current` for cold |
 | `zarr-v2`, `zarr-v3`, `zarr-shard`, `zarr-http-v2`, `zarr-http-v3`, `zarr-http-shard`, `zarr-default-shard` | `zarr-http`. Run `zarr-v2` first to build all three stores |
 | `resident`, `interactive`, `service` | `cli r-current sabre` |

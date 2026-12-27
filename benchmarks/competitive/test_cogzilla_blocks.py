@@ -4,11 +4,25 @@ import unittest
 
 from agreement import ROOT
 from cogzilla_blocks import CAP, combine, pieces, plan
-from evidence import read_json, rows
-from satellite import CALLS, IMAGES
+from evidence import access_issue, read_json, rows
+from satellite import CALLS, ENGINES, IMAGES, verify
 
 
 class SatelliteChecks(unittest.TestCase):
+    def test_gate_requires_exact_schedule_and_cpu_and_block_records(self):
+        path = ROOT / "data/diagnostic/diag-satellite"
+        host = read_json(path / "host.json")
+        indexes = {f"{cpu}/{name}.tif.skv": "a" * 64
+                   for cpu in [1, 4] for name in ("landsat", "fragments", "stress")}
+        full = dict(host, engines=ENGINES, cpus=[1, 4], stage="secondary", pairs=13, indexes=indexes)
+        verify(full)
+        for key, value in (("engines", ENGINES[:-1]), ("indexes", {}), ("pairs", 12)):
+            self.assertRaises(ValueError, verify, {**full, key: value})
+        row = next(r for r in rows(path / "trials.jsonl") if r["engine"] == "cogzilla-blocks")
+        self.assertIsNone(access_issue(host, row))
+        for key, value in (("source_windows", None), ("zonal_calls", 1), ("observed_cpus", [13])):
+            self.assertIsNotNone(access_issue(host, {**row, key: value}))
+
     def test_strips_and_tiles(self):
         for layout, sizes in [
             ((1, 1060, 4, False, 1128, 1), (1, 512, 4)),

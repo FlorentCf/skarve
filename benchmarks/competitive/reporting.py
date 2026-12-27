@@ -327,7 +327,7 @@ SECTIONS = {
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","terrain","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","percentiles","bundle","arrivals",
-              "dev","more-r","more-r-five")),
+              "dev","more-r","more-r-five","satellite")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
                     ("rectangles","sparse","operators","planar","cog","tiles","owned","saga-radius","saga-batches",
                      "geotrellis","sql")),
