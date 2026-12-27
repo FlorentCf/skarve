@@ -21,6 +21,8 @@ RASTERS = {
     "pop-v3.zarr":"WorldPop · Zarr v3",
     "pop-shard.zarr":"WorldPop · Sharded Zarr v3",
     "pop-cog.tif":"WorldPop · Djibouti COG",
+    "rwanda_pop-cog.tif":"WorldPop · Rwanda COG",
+    "night-cog.tif":"Night lights · Rwanda COG",
     "rwanda_pop.tif":"WorldPop · Rwanda",
     "dem.tif":"EU DEM · São Miguel",
     "night.tif":"Night lights · Rwanda",

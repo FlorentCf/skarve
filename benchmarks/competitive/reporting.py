@@ -321,13 +321,13 @@ SECTIONS = {
                  ("http-0","http-tuned-0","http-20","http-tuned-20","zarr-v2","zarr-v3","zarr-shard",
                   "zarr-http-v2","zarr-http-v3","zarr-http-shard","zarr-default-shard")),
     "REPLICAS":("Later replication and additional public hosts",
-                ("temporal","replica","remaining","full","recipes","native","features")),
+                ("temporal","replica","remaining","full","recipes","native","features","retiled")),
     "BELGIUM":("Established suite and Belgian applications",("population","layouts","belgium")),
     "FILES":("Environmental data, source versions and large batches",
              ("native-cli","features-cli","million","environment","stress","higher","bundle","arrivals",
               "dev","more-r","more-r-five")),
     "ALTERNATIVES":("Alternative algorithms and prepared representations",
-                    ("rectangles","sparse","operators","planar","cog","saga-radius","saga-batches",
+                    ("rectangles","sparse","operators","planar","cog","tiles","owned","saga-radius","saga-batches",
                      "geotrellis","sql")),
     "DEFINITIONS":("Separate definitions and discrete controls",
                    ("center","touch","hybrid","spark-center","spark-touch","julia","sql-first","sql-touch","sampling")),
@@ -414,6 +414,12 @@ def report_rows(s):
                "The verification column is a separate measurement after the last call. "
                "Through 1st includes construction when applicable. Visit cycles the same 25 stores three "
                "times, one per call. [Every prefix](../data/export/sessions.csv) is priced separately.")
+    if s["study"] in ("cog","tiles","retiled"):
+        yield ("The original TIFF is the common starting file. The -cog suffix denotes the costed "
+               "conversion to a lossless tiled COG. SKV is also compiled from the original file.")
+    if s.get("owned_cog"):
+        yield ("All methods start with the same existing COG. The only preparation charged here is "
+               "compiling a new SKV from that COG. Compare the conversion rows separately.")
     if s["study"] in ("bundle","arrivals"):
         yield ("All inputs start closed. Each repetition includes preparing any coverage operator. "
                "The four source files contain count, perimeter, surface and volume. Each uses its own valid mask. "

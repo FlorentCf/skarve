@@ -1,6 +1,6 @@
 """Repack three striped or tiled TIFFs into a common COG layout, without overviews.
 
-Only for the supplemental Eider study. Keep all original-file results alongside.
+For the supplemental Eider, layout and already-tiled studies. Keep the originals.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import time
 
 from agreement import CASES, MANIFEST, REG, ROOT
 
-DRIVERS = ("skarve", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster", "terrio", "eider")
+DRIVERS = ("skarve", "exact-feature", "exact-raster", "gdal-feature", "gdal-raster", "terrio", "cogzilla", "eider")
 REPACKED = tuple(engine + "-cog" for engine in DRIVERS)
 GRIDS = ("pop.tif", "rwanda_pop.tif", "night.tif")
 SETTINGS = dict(driver="COG", blocksize=256, overviews="NONE", compress="DEFLATE",
@@ -48,9 +48,15 @@ def register(args, meta):
         binary, = (args.eider/"libs").glob("_duckdb*.so")
         meta["eider_sha256"] = {p.name:sha(p) for p in (*paths, binary)}
     meta["scripts"]["retile.py"] = sha(__file__)
-    if set(args.engines).intersection(REPACKED):
+    if set(args.engines).intersection(REPACKED) or getattr(args,"owned_cog",False):
         meta["cog_files"] = {f"{n}/{grid}":sha(args.cog/str(n)/grid)
                              for n in args.cpus for grid in {CASES[c]["raster"] for c in args.cases}}
+        if getattr(args,"owned_cog",False):
+            meta["owned_cog"] = True
+            meta["scripts"]["build_index.py"] = sha(ROOT/"build_index.py")
+            for entry in meta["cog_files"]:
+                grid = entry.split("/")[1]
+                check_copy(args.work/MANIFEST["rasters"][grid]["path"],args.cog/entry)
 
 
 def check_copy(source, path):
@@ -103,34 +109,41 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--cog", type=Path, required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--cpus", type=int, required=True)
+    parser.add_argument("--cpus", nargs="+", type=int, required=True)
     parser.add_argument("--one", choices=GRIDS)
     parser.add_argument("--rep", type=int)
     parser.add_argument("--pixels-only", action="store_true", help="Plain TIFF for discrete JVM controls")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))
-    if args.cpus < 1 or args.cpus > len(cpus):
-        parser.error("Unavailable CPU budget")
-    os.sched_setaffinity(0, cpus[:args.cpus])
+    if len(set(args.cpus))!=len(args.cpus) or not all(1<=n<=len(cpus) for n in args.cpus):
+        parser.error("Unavailable or repeated CPU budget")
     if args.one:
-        return replicate(args.work, args.cog, args.one, args.cpus, args.rep, args.pixels_only)
+        if len(args.cpus)!=1 or not args.rep:
+            parser.error("One conversion needs a single CPU budget and a repetition number")
+        n = args.cpus[0]
+        os.sched_setaffinity(0, cpus[:n])
+        return replicate(args.work, args.cog, args.one, n, args.rep, args.pixels_only)
     if not args.output or args.cog.exists():
         parser.error("Supply --output and a fresh --cog directory")
     args.output.mkdir(exist_ok=False, parents=True)
     import rasterio
-    meta = dict(cpu_ids=cpus, program=sha(__file__), holdout=sha(ROOT/"holdout.json"),
+    meta = dict(cpu_ids=cpus, cpus=args.cpus, program=sha(__file__), holdout=sha(ROOT/"holdout.json"),
                 settings=PIXEL_SETTINGS if args.pixels_only else SETTINGS,
                 started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 rasterio=rasterio.__version__, gdal=rasterio.__gdal_version__)
     (args.output/"host.json").write_text(json.dumps(meta,indent=2)+"\n")
     with (args.output/"builds.jsonl").open("x") as stream:
         for grid in (("pop.tif","night.tif") if args.pixels_only else GRIDS):
-            for i in range(1, REG["secondary"]["compile_reps"]+1):
-                command = [sys.executable, __file__, *sys.argv[1:], "--one", grid, "--rep", str(i)]
-                raw = subprocess.check_output(command,text=True,timeout=180)
-                meta = json.loads(raw)
-                print(grid, i, meta["bytes"], meta["status"], flush=True)
-                print(raw.strip(),file=stream,flush=True)
+            for n in args.cpus:
+                for i in range(1, REG["secondary"]["compile_reps"]+1):
+                    command = [sys.executable, __file__, "--work", str(args.work), "--cog", str(args.cog),
+                               "--cpus", str(n), "--one", grid, "--rep", str(i)]
+                    if args.pixels_only:
+                        command.append("--pixels-only")
+                    raw = subprocess.check_output(command,text=True,timeout=180)
+                    result = json.loads(raw)
+                    print(grid, n, i, result["bytes"], result["status"], flush=True)
+                    print(raw.strip(),file=stream,flush=True)
 
 
 if __name__ == "__main__":

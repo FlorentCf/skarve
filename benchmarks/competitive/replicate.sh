@@ -25,6 +25,8 @@ case "${REPLICATION_SET:-}" in
         test "$(git -C "$frozen" rev-parse HEAD)" = 08608369ad04b1e4c4cd68514303367d83e7591e ;;
   recipes) cases=(three thirty drive retail admin hex boxes)
            rasters=(pop.tif rwanda_pop.tif night.tif) ;;
+  tiles) cases=(three thirty drive retail hex admin boxes)
+         rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   native|features) cases=(three thirty retail hex drive admin boxes)
           rasters=(pop.tif rwanda_pop.tif night.tif) ;;
   population|layouts) cases=(brussels_1_three brussels_20_three brussels_1_thirty
@@ -54,6 +56,8 @@ case "$1" in
       "$base/bin/micromamba" list --explicit -p "$base/r" > "$report/r.txt"
       LD_LIBRARY_PATH="$base/r/lib" "$base/r/bin/Rscript" --vanilla -e \
         'stopifnot(as.character(packageVersion("terra"))=="1.9.50", as.character(packageVersion("exactextractr"))=="0.10.1")'
+    fi
+    if [[ "${REPLICATION_SET:-}" == full || "${REPLICATION_SET:-}" == tiles ]]; then
       python "$driver/env/vendor.py" "$base" cogzilla
       py="$(command -v python)"
       (cd "$base/source/cogzilla/crates/cogzilla-py" && RUSTUP_TOOLCHAIN=1.98.1 \
@@ -120,6 +124,9 @@ PY
     fi
     python "$driver/build_index.py" --work "$base/frozen" --skv "$base/skv" --report "$report/indexes" \
       --sha "$ENGINE_SHA" --cpus 1 4 --rasters "${rasters[@]}"
+    if [[ "${REPLICATION_SET:-}" == tiles ]]; then
+      python "$driver/retile.py" --work "$base/frozen" --cog "$base/cog" --output "$report/tiles" --cpus 1 4
+    fi
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       python "$driver/rectangles.py" --work "$base/frozen" --out "$report/rows" --index "$base/rows" \
         --row-prefix --cpus 1 4
@@ -158,6 +165,10 @@ PY
       exit 0
     fi
     extra=()
+    if [[ "${REPLICATION_SET:-}" == tiles ]]; then
+      extra=(cogzilla skarve-cog exact-feature-cog exact-raster-cog gdal-feature-cog gdal-raster-cog terrio-cog
+        cogzilla-cog --cog "$base/cog")
+    fi
     if [[ "${REPLICATION_SET:-}" == recipes ]]; then
       extra=(controlledburn-rs burnscars exactcover geos-grid duck-spatial prefix-direct prefix-map
         --coverage-trials "$base" --geos-grid "$base/geos_grid.so" --duck-spatial "$base" --row-prefix "$base/rows")
@@ -167,7 +178,7 @@ PY
       --r "$base/unused" --output "$report/paired" --logs "$base/logs" --stage secondary --cpus 4 1 \
       --cases "${cases[@]}" \
       --engines skarve skarve-skv exact-feature exact-raster gdal-feature gdal-raster terrio "${extra[@]}"
-    if [[ "${REPLICATION_SET:-}" == recipes ]]; then
+    if [[ "${REPLICATION_SET:-}" == recipes || "${REPLICATION_SET:-}" == tiles ]]; then
       python "$driver/runner_review.py" "$report" --budget 4
     else
       python "$driver/runner_review.py" "$report"

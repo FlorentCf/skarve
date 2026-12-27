@@ -30,6 +30,7 @@ EXTRA_COSTS = {
     "carve":("rsi","build-rsi"), "carve-interactive":("rsi","build-rsi"),
     "sql":("database","build-sql-"+CANDIDATE[:7]), "operators":("operators","build-operators"),
     "cog":("cog","build-cog"),
+    "tiles":("cog","build-tiles"),
 }
 
 
@@ -165,8 +166,19 @@ def local(tag, folder, builds):
             key, name = EXTRA_COSTS[tag]
             costs[key] = builds/name
         if "skarve-skv" in meta["engines"] and tag not in ("scale-cpu","million"):
-            costs["build"] = builds/("build-"+CANDIDATE[:7])
+            costs["build"] = builds/("build-"+("owned-" if tag=="owned" else "")+CANDIDATE[:7])
+        if tag in ("tiles","owned"):
+            from evidence import cog_builds
+            from retile import SETTINGS
+            must(meta.get("owned_cog",False)==(tag=="owned"),"Different treatment of conversion")
+            cog_builds(builds/"build-tiles",meta,settings=SETTINGS)
         report = analyze(folder,**costs)
+        if tag=="owned":
+            report["owned_cog"] = True
+            sizes = {(c["case"],c["cpus"]):c["original"] for c in report["costs"]}
+            for c in report["cells"]:
+                c.update(raster=c["raster"].replace(".tif","-cog.tif"),
+                         source_bytes=sizes[c["case"],c["cpus"]],source_files=1)
     if tag=="higher":
         from higher import verify as verify_stats
         prep = dict(ms=verify_stats(meta),bytes=meta["weights"][0]["file"]["bytes"])

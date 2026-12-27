@@ -63,7 +63,8 @@ def replication(folder, budget=None, expected=None, source=None):
             notice("Reviewed holdout source", json.dumps(dict(source=int(source), engine=expected,
                    driver=(folder/"driver.txt").read_text().strip(), sha256=sha(run/"trials.jsonl"))))
     prefixes = folder/"rows" if "prefix-map" in meta["engines"] else None
-    report = analyze(run, build, integral=prefixes)
+    tiles = folder/"tiles" if "skarve-cog" in meta["engines"] else None
+    report = analyze(run, build, integral=prefixes,cog=tiles)
     lines = [f"Engine {meta['commit']} • {meta['cpu_model']} • CPUs {meta['cpu_ids']}",
              f"Library SHA-256 {meta['library_sha256']}", f"Holdout SHA-256 {meta['holdout']}",
              f"Trials SHA-256 {sha(run/'trials.jsonl')}",
@@ -73,7 +74,21 @@ def replication(folder, budget=None, expected=None, source=None):
                      f"{row.get('bytes')} {row['status']}")
     if budget != 1:
         notice("Replication host and build costs", "\n".join(lines))
-    if "cogzilla" in meta["engines"] and budget==1:
+    if tiles and budget==1:
+        info = full_receipt(meta)
+        info.pop("r_lock")
+        info.update(files=meta["cog_files"], builds=sha(tiles/"builds.jsonl"), conversion=read_json(tiles/"host.json"))
+        raw = json.dumps(info,separators=(",",":"))
+        if len(raw.encode())>4060:
+            raise ValueError("COG metadata too large")
+        notice("COG sources and readers",raw)
+    if tiles and budget==4:
+        lines = ["COG builds • CPUs • raster • ms • bytes"]
+        for row in rows(tiles/"builds.jsonl"):
+            lines.append(f"{row['rep']} {row['cpus']} {row['raster']} {value(row['ms'])} "
+                         f"{row['bytes']} {row['status']}")
+        notice("COG conversion costs","\n".join(lines))
+    if "cogzilla" in meta["engines"] and not tiles and budget==1:
         # Nine case tables plus one header per job step.
         info = json.dumps(full_receipt(meta),separators=(",",":"))
         if len(info.encode())>4060:

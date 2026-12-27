@@ -75,6 +75,7 @@ def recipes():
     add("Terrio","terrio-cli","Stand-alone musl command emitting features with geometry.")
     add("Terrio","terrio-cog","Fractional extraction on the converted COG.")
     add("Cogzilla","cogzilla","Exact intersections at full resolution, compute planar mean from sum and count.")
+    add("Cogzilla","cogzilla-cog","Full-resolution extraction on the converted COG using a private context.")
     add("Sabre","sabre","Local running service with serial loopback requests, one per geometry.")
     add("GeoTrellis","geotrellis","Scala rasterization using the named discrete membership rule.")
     add("GeoTrellis","geotrellis-fractional","Scala FractionalRasterizer with per-cell accumulation.")

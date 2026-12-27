@@ -277,6 +277,10 @@ def verified_builds(folder, meta, kind="skv"):
         return {}
     info = read_json(folder/"host.json")
     must(kind in ("skv","rsi") and info.get("kind","skv") == kind, "Wrong type of index")
+    must(meta.get("owned_cog",False)==info.get("owned_cog",False), "Different SKV starting file")
+    if info.get("owned_cog"):
+        must(info["program"]==meta["scripts"]["build_index.py"] and info["chunk_edge"]==256
+             and info["summaries"] is True, "Different COG to SKV build")
     table = meta["rsi_indexes" if kind=="rsi" else "indexes"]
     if kind=="rsi":
         must(info["program"]==meta["scripts"]["build_index.py"] and info["tile_edge"]==16
@@ -297,8 +301,14 @@ def verified_builds(folder, meta, kind="skv"):
             continue
         retained = max(group,key=lambda r:r["rep"])
         must(retained["sha256"] == table[path], f"Index digest mismatch {path}")
-        builds[key] = dict(costs=[r["ms"] for r in group], bytes=retained["bytes"],
-                           original=MANIFEST["rasters"][raster]["bytes"])
+        size = MANIFEST["rasters"][raster]["bytes"]
+        if info.get("owned_cog"):
+            size = retained["source_bytes"]
+            must(size>0 and all(r["source"]==meta["cog_files"][f"{cpus}/{raster}"]
+                                and r["source_bytes"]==size for r in group), "Unexpected SKV source COG")
+        builds[key] = dict(costs=[r["ms"] for r in group], bytes=retained["bytes"], original=size)
+    if info.get("owned_cog"):
+        must({f"{n}/{raster}" for n,raster in builds}==set(meta["cog_files"]), "Missing COG to SKV build")
     return builds
 
 
@@ -409,6 +419,8 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta, *, raster=No
         if key in REPACKED:
             others.append(key.removesuffix("-cog"))
             cost_scope = "lossless COG conversion from original TIFF, excludes post-build verification"
+        if meta.get("owned_cog"):
+            cost_scope = "SKV built from the existing COG, excludes post-build verification"
         if key in CACHED:
             others.append(BURN_FRESH if key == BURN_INDEX else key.split("-")[0])
             storage = ("RAM, no disk file" if key.endswith("-ram") else
@@ -487,6 +499,8 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
                     rivals.append("skarve-carve")
                 if target=="skarve-preload-skv":
                     rivals.extend(r for r in ("skarve-skv","skarve-preload") if r in group)
+                if target=="skarve-skv" and "skarve-cog" in group:
+                    rivals.append("skarve-cog")
                 for rival in rivals:
                     item = contrast(group[target], group[rival], stage)
                     contrasts.append(item)

@@ -57,6 +57,13 @@ def build(args, report, cpus, name):
     src = args.work / spec["path"]
     if sha(src) != spec["sha256"]:
         raise ValueError(f"{name} differs from holdout")
+    source = {}
+    if args.cog:
+        from retile import check_copy
+        cog = args.cog/str(cpus)/name
+        check_copy(src,cog)
+        src = cog
+        source = dict(source=sha(src),source_bytes=src.stat().st_size)
     parent = (args.skv or args.rsi) / str(cpus)
     parent.mkdir(exist_ok=True, parents=True)
     kind = "rsi" if args.rsi else "skv"
@@ -79,7 +86,7 @@ def build(args, report, cpus, name):
             if result["status"] == "ok" and i == reps:
                 (dst/"summary.rsi" if args.rsi else dst).rename(retained)
             print(name, cpus, i, result["status"], result.get("bytes"), flush=True)
-            emit(report, dict(cpus=cpus, raster=name, rep=i, **result))
+            emit(report, dict(cpus=cpus, raster=name, rep=i, **source, **result))
 
 
 def main():
@@ -90,6 +97,7 @@ def main():
     index.add_argument("--skv", type=Path)
     index.add_argument("--rsi", type=Path)
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--cog", type=Path, help="Build from verified existing COGs in the per-budget directories")
     parser.add_argument("--cpus", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--rasters", nargs="+", choices=list(MANIFEST["rasters"]))
     args = parser.parse_args()
@@ -98,9 +106,15 @@ def main():
     args.report.mkdir(exist_ok=True, parents=True)
     primary = [CASES[key]["raster"] for key in REG["primary"]["workloads"]]
     names = args.rasters or list(dict.fromkeys(primary + list(MANIFEST["rasters"])))
+    if args.cog:
+        from retile import GRIDS
+        if not args.skv or set(names)!=set(GRIDS):
+            parser.error("The already tiled comparison requires all three COGs and SKV")
     ids = sorted(os.sched_getaffinity(0))
     settings = (dict(kind="rsi", boundary_source="original", tile_edge=16) if args.rsi
                 else dict(kind="skv", chunk_edge=256, summaries=True))
+    if args.cog:
+        settings["owned_cog"] = True
     with (args.report / "host.json").open("x") as info:
         print(json.dumps(dict(commit=args.sha, holdout=sha(ROOT / "holdout.json"),
                               library_sha256=sha(os.environ["SKARVE_LIBRARY"]), cpu_ids=ids,

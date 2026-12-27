@@ -72,7 +72,7 @@ def config(args, engine, name, cpus, boundary):
     job = CASES[name]
     raster = MANIFEST["rasters"][job["raster"]]
     path = args.work / raster["path"]
-    if engine in REPACKED:
+    if engine in REPACKED or getattr(args,"owned_cog",False):
         path = args.cog / str(cpus) / job["raster"]
         engine = engine.removesuffix("-cog")
     if engine in ("skarve-skv","skarve-carve-skv","skarve-preload-skv"):
@@ -363,6 +363,7 @@ def main():
     parser.add_argument("--engines", nargs="+", default=ALL)
     parser.add_argument("--boundary", default="warm-files")
     parser.add_argument("--stage", choices=("primary","confirmation","secondary","diagnostic"), default="primary")
+    parser.add_argument("--owned-cog",action="store_true",help="All methods begin with the same existing COG")
     parser.add_argument("--store",type=Path)
     parser.add_argument("--layout",choices=list(LAYOUTS))
     parser.add_argument("--cache-mib", type=int, default=128)
@@ -399,7 +400,12 @@ def main():
     if set(args.engines).intersection((*PRELOAD,*OGR_ROWS)):
         if args.boundary not in ("warm-files","constrained","cold") or args.stage not in ("diagnostic","secondary"):
             parser.error("Import controls require a supplemental file, startup or RSS trial")
-    if set(args.engines).intersection(("eider",*REPACKED)):
+    if args.owned_cog:
+        from retile import DRIVERS
+        if (args.stage not in ("diagnostic","secondary") or not args.cog or args.reuse_index or
+                set(args.engines)!=(set(DRIVERS)-{"eider"}|{"skarve-skv"})):
+            parser.error("Expected complete existing COG comparison at the same build and query budget")
+    if args.owned_cog or set(args.engines).intersection(("eider",*REPACKED)):
         if args.boundary!="warm-files" or set(args.cases)-{"three","thirty","retail","hex","drive","boxes","admin"}:
             parser.error("Repacking study requires original file-to-table single-band sums")
         if set(args.engines).intersection(("eider","eider-cog")) and not args.eider:
@@ -537,10 +543,11 @@ def main():
         register_geotrellis(args, meta)
     if set(args.engines).intersection(PLANAR):
         meta["scripts"]["planar.py"] = sha(ROOT/"planar.py")
-    if set(args.engines).intersection(("eider",*REPACKED)):
+    if args.owned_cog or set(args.engines).intersection(("eider",*REPACKED)):
         from retile import register
         register(args, meta)
-        meta["scripts"]["eider_query.py"] = sha(ROOT/"eider_query.py")
+        if set(args.engines).intersection(("eider","eider-cog")):
+            meta["scripts"]["eider_query.py"] = sha(ROOT/"eider_query.py")
     if "geos-grid" in args.engines:
         meta["scripts"]["geos_grid.cpp"] = sha(ROOT/"geos_grid.cpp")
         meta["grid_sha256"] = sha(args.geos_grid)
