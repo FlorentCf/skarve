@@ -1,0 +1,41 @@
+# Skarve competitive evaluation
+
+An independent comparison of raster zonal statistics on [the frozen v0.5.0 candidate](CANDIDATE.md). Every engine comparison is scoped to an inclusion rule, request, input representation, clock and CPU budget. The project’s historical benchmarks are preserved.
+
+**Start with the [executive summary](EXECUTIVE_SUMMARY.md).** There is no universal speed winner. I recommend holding this build because of the [small-overlap reversal](AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve) and the [rank and majority errors at exact ties](AUDIT.md#a-balanced-diamond-changes-the-median-and-majority).
+
+## Explore the results
+
+[Download the interactive dashboard](https://raw.githubusercontent.com/FlorentCf/skarve/codex/competitive-evaluation/benchmarks/competitive/dashboard.html) and open the saved HTML in a browser with JavaScript enabled. The data and scripts are embedded. The application makes no requests. The source links are optional.
+
+| Question | View |
+|---|---|
+| Which differences cleared the prespecified thresholds? | **Primary verdicts** compares the same workloads across engines. Select a cell to inspect evidence and replications. |
+| How long does one request take? | **Measurements** filters settings by engine, workload, dataset, statistics, inclusion rule, CPU budget, thread setting, clock, preparation, runner and outcome. Order each group by time, CPU use or peak memory. |
+| Is the lead consistent? | **Paired ratios** gives median within-round ratios and intervals. Values above one favor the named target. |
+| How many calls until a build pays for itself? | **Build costs** includes storage and competing preparation options. Expand a row and vary the number of calls. |
+| Did the investment actually pay back during a session? | **Sessions** shows cumulative timings including construction and any reversals. Below the chart, compare all three opens of the same HTTP object and the process total. |
+| Should I add CPUs or batch more stores? | **Scaling** compares 1, 2 and 4 CPUs on the same nine batch sizes. Switch between latency and throughput. The second chart compares logical reads, CPU and wall time over repeated circles and growing store batches. |
+| What if different requests share the same raster? | **Workload mix** models one build, your call counts and the cost until the next refresh. |
+
+The HTML is also available [in this directory](dashboard.html). GitHub’s source viewer can display raw HTML instead of opening the dashboard. For text and data alone, use the links below.
+
+## Read the evidence
+
+| Read | For |
+|---|---|
+| [Detailed results](COMPETITIVE_RESULTS.md) · [every measured disadvantage](LOSSES.md) | Workload-level conclusions and counterexamples |
+| [Population planning](HORIZON.md) | Radii, age and sex layers, drive-time enrichment, retail, H3, interactive use and administrative batches |
+| [Specialists](SPECIALISTS.md) · [pixel rules](PIXEL_RULES.md) | Reuse, databases, compiled kernels, grid labels, center, touch and approximate coverage |
+| [Competitive landscape](COMPETITIVE_LANDSCAPE.md) · [implementations tested](METHODS.md) | Projects, releases, licenses, supported operations and gaps |
+| [Correctness audit](AUDIT.md) · [decisions](DECISIONS.md) | Oracles, definitions, exclusions, failed attempts, repairs and follow-ups |
+| [Protocol](BENCHMARK_METHODOLOGY.md) · [registration](registration.json) · [release plan](RELEASE_PLAN.md) | Holdout, pairing, inference and what the second stage can change |
+| [Architecture](ARCHITECTURE.md) · [improvement backlog](BACKLOG.md) · [claims](CLAIMS.md) | What to preserve, what to investigate and proposed public wording |
+
+## Inspect and reproduce
+
+* [Machine-readable tables](data/export) give comparable times, intervals, errors, costs and statuses. The [appendices](tables) organize the detailed results by purpose.
+* [Local calls and builds](data/rc), [public job records](data/actions), [input and diagnostic evidence](data/definitions) and [environment manifests](ENVIRONMENT.md) identify what ran. [Earlier local results](data/measured) retain the separate preliminary engine comparison and studies independent of Skarve.
+* [Reproduction instructions](REPRODUCE.md) cover the offline audit, exact driver commits, input preparation, reruns and optional environments. The release tree remains separate from the benchmark code. For a later engine revision use the [revalidation guide](CANDIDATE.md#what-survives-a-change).
+
+From this directory in a full checkout, run `python -BS verify_study.py` to verify the recorded study and regenerate the published tables in a temporary directory. This check uses the Python standard library. Repeating the measurements requires the listed tools, data and host resources.

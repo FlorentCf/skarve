@@ -66,7 +66,7 @@ class PublicScale(unittest.TestCase):
             scale.recover(notes,*header)
 
     def test_no_private_paths_or_silent_field_loss(self):
-        for msg in ("/home/runner/secret",scale.ABSENT):
+        for msg in ("/workspace/private/example.txt",scale.ABSENT):
             with self.subTest(msg=msg),self.assertRaises(ValueError):
                 args = example()
                 args[1][0]["error"] = msg

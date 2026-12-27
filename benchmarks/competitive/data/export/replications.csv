@@ -1,0 +1,919 @@
+series,case,cpus,target,rival,stage,verdict,status,reason,ratio,pointwise,n,interval_kept_margin,original_ratio,original_reason,original_series,study
+temporal,three,4,skarve,exact-feature,primary,loss,same margin,,0.5362763445896893,"[0.5276893270333289,0.5457637121103706]",13,True,0.6367324653117153,,closed-63efb72,temporal
+temporal,three,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,0.8461152311574516,"[0.817816777585473,0.9140006689275043]",13,,1.0020641590708725,,confirm-63efb72,temporal
+temporal,three,4,skarve,gdal-feature,primary,loss,same margin,,0.5362178547371453,"[0.5135496771033232,0.5428578533441957]",13,True,0.593910823914151,,closed-63efb72,temporal
+temporal,three,4,skarve,gdal-raster,primary,win,same margin,,2.022189240906884,"[1.9789994273958489,2.140378412381869]",13,True,2.525938877887121,,closed-63efb72,temporal
+temporal,three,4,skarve,exactextractr,primary,win,same margin,,1.1125347946216289,"[1.0578768056728631,1.1753587971935708]",13,True,1.393379627608654,,closed-63efb72,temporal
+temporal,three,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,three,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.4401298443008813,"[0.4276379986433602,0.45813023378853657]",13,,0.5930072510314048,,closed-63efb72,temporal
+temporal,three,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.6835543415717859,"[0.6655958677934556,0.6982111499412362]",13,,0.7260230945264593,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,exact-feature,primary,win,same margin,,5.284500886358112,"[5.118702070403036,5.397807044362933]",13,True,6.039678015104077,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,exact-raster,primary,win,same margin,,8.333610797798524,"[8.02466160914257,9.097094882933536]",13,True,8.618369480837618,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,gdal-feature,primary,win,same margin,,5.20884851539826,"[5.1352332690567,5.577675219279503]",13,True,5.430900050190841,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,gdal-raster,primary,win,same margin,,20.35097894697312,"[19.26445427881566,21.02891591342224]",13,True,20.85960298966261,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,exactextractr,primary,win,same margin,,11.042911318453008,"[10.556311569491635,11.27415839390518]",13,True,11.764076091130201,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,three,4,skarve-skv,terrio,primary,win,same margin,,4.246807437940448,"[4.187791172374046,4.481889992034641]",13,True,5.090584793871935,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,cogzilla,primary,win,same margin,,6.77311623137009,"[6.565188343593924,6.908987092007396]",13,True,6.627609756097562,,closed-63efb72,temporal
+temporal,three,4,skarve-skv,skarve,primary,win,same margin,,9.865238392226203,"[9.595464278593163,10.142832811771527]",13,True,8.796886171842617,,closed-63efb72,temporal
+temporal,three,1,skarve,exact-feature,primary,loss,same margin,,0.5403979869954783,"[0.5230467599613635,0.5563694945636833]",13,True,0.6344617124921053,,closed-63efb72,temporal
+temporal,three,1,skarve,exact-raster,primary,win,same margin,,1.990441699228632,"[1.6568031732108344,2.288727877298444]",13,True,2.590479563700695,,closed-63efb72,temporal
+temporal,three,1,skarve,gdal-feature,primary,loss,same margin,,0.5259383578237633,"[0.5192572731878142,0.5303509962896296]",13,True,0.6353630988286088,,closed-63efb72,temporal
+temporal,three,1,skarve,gdal-raster,primary,win,same margin,,3.429067621480382,"[3.2302188095222295,3.4528326970180476]",13,True,3.5275532380330143,,closed-63efb72,temporal
+temporal,three,1,skarve,exactextractr,primary,win,same margin,,1.0735291399276954,"[1.0345806735880425,1.1624697020629413]",13,False,1.3816614451495497,,closed-63efb72,temporal
+temporal,three,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,three,1,skarve,terrio,primary,loss,same margin,,0.40659826798541787,"[0.3962083298220485,0.4383949489424712]",13,True,0.49411453389756443,,closed-63efb72,temporal
+temporal,three,1,skarve,cogzilla,primary,loss,same margin,,0.6706034545868296,"[0.6405259898999646,0.6841867836270495]",13,True,0.6828141594735835,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,exact-feature,primary,win,same margin,,5.478644840745114,"[5.436962310528472,5.667407606496844]",13,True,6.298944315106089,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,exact-raster,primary,win,same margin,,21.40175357843147,"[16.994562208665034,22.19409586893131]",13,True,25.687991086566875,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,gdal-feature,primary,win,same margin,,5.487482085131637,"[5.185143320597318,5.547819822934216]",13,True,6.4077907720660505,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,gdal-raster,primary,win,same margin,,35.1334469522239,"[32.96877380630367,36.11996767153366]",13,True,37.454383353251416,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,exactextractr,primary,win,same margin,,10.978587288782961,"[10.157086685144423,11.864583461348515]",13,True,14.3928256208584,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,three,1,skarve-skv,terrio,primary,win,same margin,,4.193871989314003,"[3.996842491947928,4.409121964180172]",13,True,4.999471194640689,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,cogzilla,primary,win,same margin,,6.847858365460563,"[6.583708350140657,7.024574003126477]",13,True,7.0836727068065395,,closed-63efb72,temporal
+temporal,three,1,skarve-skv,skarve,primary,win,same margin,,10.226631844872319,"[9.87940124557877,10.532158795116242]",13,True,10.292925890165748,,closed-63efb72,temporal
+temporal,thirty,4,skarve,exact-feature,primary,loss,same margin,,0.31932176354623987,"[0.30906393352709804,0.32750783384915333]",13,True,0.44721518066776833,,closed-63efb72,temporal
+temporal,thirty,4,skarve,exact-raster,primary,loss,same margin,,0.3336817567663931,"[0.3232079125861343,0.33849036873373306]",13,True,0.4615506430887883,,closed-63efb72,temporal
+temporal,thirty,4,skarve,gdal-feature,primary,loss,same margin,,0.3113600541775041,"[0.3072675482165935,0.3260759670269808]",13,True,0.44671668091530614,,closed-63efb72,temporal
+temporal,thirty,4,skarve,gdal-raster,confirmation,inconclusive,original inconclusive,,0.7241356994612678,"[0.7134281878915324,0.7389684876769346]",13,,0.8828624847858505,,confirm-63efb72,temporal
+temporal,thirty,4,skarve,exactextractr,confirmation,inconclusive,original inconclusive,,0.5207412743717375,"[0.5001939892140677,0.5763600232970078]",13,,1.06246128118384,,confirm-63efb72,temporal
+temporal,thirty,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,thirty,4,skarve,terrio,primary,loss,same margin,,0.35347274382078164,"[0.33010725389956663,0.3768451854760459]",13,True,0.5427512855665195,,closed-63efb72,temporal
+temporal,thirty,4,skarve,cogzilla,confirmation,inconclusive,original inconclusive,,0.5845976293221693,"[0.5719834655973878,0.5995020525439804]",13,,0.8207362015203944,,confirm-63efb72,temporal
+temporal,thirty,4,skarve-skv,exact-feature,primary,win,same margin,,4.696255959909105,"[4.589702234801819,4.872896922242756]",13,True,4.619616361406211,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,exact-raster,primary,win,same margin,,4.939904056493964,"[4.671894310611067,5.024668878493649]",13,True,5.233086437438168,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,gdal-feature,primary,win,same margin,,4.602719614866291,"[4.561060414083527,4.787323535022097]",13,True,4.648164419268864,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,gdal-raster,primary,win,same margin,,10.741256087570978,"[10.506182563794807,11.108764300335498]",13,True,9.191688608732305,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,exactextractr,primary,win,same margin,,7.932771447199508,"[7.392807398841739,8.664304036928666]",13,True,12.34975610372983,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,terrio,primary,win,same margin,,5.217684179425012,"[4.954969051050962,5.595217238333198]",13,True,5.3920356683910216,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,cogzilla,primary,win,same margin,,8.6656536269346,"[8.324628973096713,9.173489097521996]",13,True,8.320435722636798,,closed-63efb72,temporal
+temporal,thirty,4,skarve-skv,skarve,primary,win,same margin,,14.872896550612078,"[14.640073891811388,15.150182038713421]",13,True,10.577591840421789,,closed-63efb72,temporal
+temporal,thirty,1,skarve,exact-feature,primary,loss,same margin,,0.5536025144050863,"[0.5445669506153138,0.5633969118946157]",13,True,0.7274866059012783,,closed-63efb72,temporal
+temporal,thirty,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.7236062304552852,"[0.5934698860899239,0.7554656906157545]",13,,0.8856680948286261,,closed-63efb72,temporal
+temporal,thirty,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.5672052033757549,"[0.552722636721904,0.6008926854484494]",13,,0.7259392069278654,,closed-63efb72,temporal
+temporal,thirty,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.126893185955019,"[1.1009000885937708,1.147173735601131]",13,,1.2237763310751943,,closed-63efb72,temporal
+temporal,thirty,1,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.720149205405896,"[0.6644097393909016,0.7780373276624253]",13,,1.631063638520504,,closed-63efb72,temporal
+temporal,thirty,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,thirty,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.4475292921917602,"[0.4314434126191615,0.4633948400059493]",13,,0.5838156923157004,,closed-63efb72,temporal
+temporal,thirty,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.7814934041187337,"[0.7457774755946353,0.803641812086545]",13,,1.0438117918830743,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,exact-feature,primary,win,same margin,,8.194315639162905,"[8.05829644291022,8.348227820272156]",13,True,6.653949288429537,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,exact-raster,primary,win,same margin,,10.607313940775802,"[9.22639496873497,11.244464023191874]",13,True,8.613470186385193,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,gdal-feature,primary,win,same margin,,8.434492876429687,"[8.169077157389694,8.830757621148168]",13,True,7.536456990158243,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,gdal-raster,primary,win,same margin,,16.62138765175907,"[16.10395432920019,17.14225545284598]",13,True,12.223952335624638,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,exactextractr,primary,win,same margin,,10.504565193790132,"[9.84528368619269,12.323512359960441]",13,True,15.466281870652342,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,terrio,primary,win,same margin,,6.660490355329752,"[6.363680515880915,6.9075804395810625]",13,True,5.540071170244255,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,cogzilla,primary,win,same margin,,11.739533004037803,"[10.933643680168885,11.938796394959914]",13,True,9.978100646630494,,closed-63efb72,temporal
+temporal,thirty,1,skarve-skv,skarve,primary,win,same margin,,14.817666984006658,"[14.380591759330343,15.443241810857375]",13,True,9.366827137933088,,closed-63efb72,temporal
+temporal,drive,4,skarve,exact-feature,primary,inconclusive,original inconclusive,,0.6262955206230175,"[0.6175270051654578,0.6430898057570608]",13,,0.7181435650893517,,closed-63efb72,temporal
+temporal,drive,4,skarve,exact-raster,primary,loss,same margin,,0.4134714939735332,"[0.4064374141232841,0.4694153214356776]",13,True,0.5773533577043127,,closed-63efb72,temporal
+temporal,drive,4,skarve,gdal-feature,primary,loss,same margin,,0.5532994955758013,"[0.5498215949952975,0.5801009328452366]",13,True,0.6388245769314262,,closed-63efb72,temporal
+temporal,drive,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,0.7156667805387201,"[0.7059695065134011,0.7449717745691384]",13,,1.0545219438278242,,closed-63efb72,temporal
+temporal,drive,4,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.6781251490616504,"[0.660813970510215,0.7438290035924175]",13,,1.180202812960239,,closed-63efb72,temporal
+temporal,drive,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,drive,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.5395114525289049,"[0.519964002105244,0.5580449015041835]",13,,0.6588848265657382,,closed-63efb72,temporal
+temporal,drive,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,1.0413012661014955,"[1.018810604100562,1.0541788055824988]",13,,0.9674460613792545,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,exact-feature,primary,win,same margin,,4.046887014204814,"[3.953893686350199,4.226563441192687]",13,True,4.374984031957859,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,exact-raster,primary,win,same margin,,2.6768770196131966,"[2.625027969350661,2.857810351606147]",13,True,3.143807855998073,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,gdal-feature,primary,win,same margin,,3.6374895183061744,"[3.5063510411071657,3.744049601402647]",13,True,3.8598944282579097,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,gdal-raster,primary,win,same margin,,4.670813088621114,"[4.588905065179019,4.752193004376727]",13,True,6.210017065106015,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,exactextractr,primary,win,same margin,,4.35498410831373,"[4.245931825673175,4.886967879350665]",13,True,7.249392206903162,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,terrio,primary,win,same margin,,3.4657927121850496,"[3.359960994239476,3.5554980069814253]",13,True,3.980288407348253,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,cogzilla,primary,win,same margin,,6.688592127782215,"[6.481630216187553,6.89118740240251]",13,True,5.747868957756529,,closed-63efb72,temporal
+temporal,drive,4,skarve-skv,skarve,primary,win,same margin,,6.412069401523302,"[6.282126147599388,6.590217854163042]",13,True,6.256561654070114,,closed-63efb72,temporal
+temporal,drive,1,skarve,exact-feature,primary,loss,same margin,,0.6372911797447962,"[0.6296898826439183,0.6593416914575684]",13,True,0.7577857018883137,,closed-63efb72,temporal
+temporal,drive,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.6616769289419708,"[0.6418224674284517,0.6975641945675067]",13,,0.9527179701790681,,closed-63efb72,temporal
+temporal,drive,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.5964265841668671,"[0.5745343318781844,0.6103097215057912]",13,,0.7266134247328697,,closed-63efb72,temporal
+temporal,drive,1,skarve,gdal-raster,primary,win,same margin,,1.1048676931121615,"[1.0033274681368012,1.1730681543250325]",13,False,2.061026439224288,,closed-63efb72,temporal
+temporal,drive,1,skarve,exactextractr,primary,win,opposite margin,,0.9031477715385778,"[0.8116011986740874,1.0475500194193037]",13,False,1.5860709404271505,,closed-63efb72,temporal
+temporal,drive,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,drive,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.7283708555681881,"[0.6728835603492133,0.750570352174069]",13,,0.8173625244379179,,closed-63efb72,temporal
+temporal,drive,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,1.0465367768970086,"[0.9925833512701843,1.075906861221326]",13,,1.0652076940145299,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,exact-feature,primary,win,same margin,,3.9348754766773233,"[3.871311886908225,4.1000559899570765]",13,True,4.295940052514094,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,exact-raster,primary,win,same margin,,4.089006704614908,"[3.9552245132118076,4.305609828410305]",13,True,5.5627012650346925,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,gdal-feature,primary,win,same margin,,3.6717266387155068,"[3.476209612258744,3.8415053001634694]",13,True,4.283097269145735,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,gdal-raster,primary,win,same margin,,6.792688832551453,"[6.448073757351454,7.065543718048537]",13,True,11.037917841138775,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,exactextractr,primary,win,same margin,,5.504042796046755,"[4.999315608185274,6.190079776922546]",13,True,10.07776778206437,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,terrio,primary,win,same margin,,4.470920264876468,"[4.342804928905925,4.554374503433682]",13,True,4.882715213484398,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,cogzilla,primary,win,same margin,,6.447927880258143,"[6.206116311645309,6.651724438718787]",13,True,6.264399046195618,,closed-63efb72,temporal
+temporal,drive,1,skarve-skv,skarve,primary,win,same margin,,6.161182884850459,"[6.038989870015692,6.316654385079928]",13,True,5.831053328614723,,closed-63efb72,temporal
+temporal,admin,4,skarve,exact-feature,primary,win,same margin,,2.2517371093155747,"[2.033324555997943,2.2830482634855507]",13,True,2.1864641111101513,,closed-63efb72,temporal
+temporal,admin,4,skarve,exact-raster,primary,win,same margin,,1.8452006585672347,"[1.660403242509616,1.8572603285052927]",13,True,1.7668412218028466,,closed-63efb72,temporal
+temporal,admin,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.2135842744628493,"[1.1145400749096408,1.2599507339764315]",13,,1.092525915340188,,closed-63efb72,temporal
+temporal,admin,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.2225592658504205,"[1.1190203401089993,1.2781789775805754]",13,,1.1362580335695969,,closed-63efb72,temporal
+temporal,admin,4,skarve,exactextractr,primary,win,same margin,,3.993933802260254,"[3.587844741943375,4.249963442201335]",13,True,5.4872388171618,,closed-63efb72,temporal
+temporal,admin,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,admin,4,skarve,terrio,primary,win,same margin,,1.4870239850141296,"[1.3391536749866166,1.5572783677414332]",13,True,1.7826229609826816,,closed-63efb72,temporal
+temporal,admin,4,skarve,cogzilla,primary,win,same margin,,3.878484874656019,"[3.4897903134252757,3.94369720817407]",13,True,3.1589571797198857,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,exact-feature,primary,win,same margin,,2.2959909409181556,"[2.091278046533174,2.3429768605759236]",13,True,1.9012998637466552,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,exact-raster,primary,win,same margin,,1.8738615401452179,"[1.629029186216684,1.9221267836073632]",13,True,1.5391376080885117,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.2585171942837474,"[1.098482075163612,1.2857360329761256]",13,,0.9622547622720506,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,gdal-raster,primary,inconclusive,original inconclusive,,1.263576223488059,"[1.088670169906871,1.280672762644927]",13,,1.124100711476548,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,exactextractr,primary,win,same margin,,4.124590260490438,"[3.8786350912945005,4.262118657547013]",13,True,4.908389401037375,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,terrio,primary,win,same margin,,1.5330816477387728,"[1.3541622110393428,1.5906256009157362]",13,True,1.485586043567295,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,cogzilla,primary,win,same margin,,3.9583670584715653,"[3.566361669237485,4.057361181717936]",13,True,2.7682614963202252,,closed-63efb72,temporal
+temporal,admin,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0249702387358972,"[0.9604132416044271,1.04923862491684]",13,,0.8708371083727044,,closed-63efb72,temporal
+temporal,admin,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.2635970642074976,"[1.2505404203438528,1.273755407952361]",13,,1.380877028792873,,closed-63efb72,temporal
+temporal,admin,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.0290175398926682,"[1.0160726812199927,1.0410184867067458]",13,,1.0689238042954285,,closed-63efb72,temporal
+temporal,admin,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.6902156573036696,"[0.6811077221183,0.7041985210630709]",13,,0.7574505259275619,,closed-63efb72,temporal
+temporal,admin,1,skarve,gdal-raster,primary,loss,same margin,,0.6901907982250027,"[0.6742379190198298,0.7101259107480526]",13,True,0.703371907219688,,closed-63efb72,temporal
+temporal,admin,1,skarve,exactextractr,primary,win,same margin,,2.2039645047246506,"[2.159184762216359,2.321576925285322]",13,True,2.7748286288359614,,closed-63efb72,temporal
+temporal,admin,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,admin,1,skarve,terrio,primary,win,same margin,,1.9835505246402698,"[1.9330256494975198,2.0188008405348095]",13,True,2.02313590831399,,closed-63efb72,temporal
+temporal,admin,1,skarve,cogzilla,primary,win,same margin,,2.178967980130625,"[2.139298780210333,2.2363910431196254]",13,True,1.9713220283868038,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,exact-feature,primary,inconclusive,original inconclusive,,1.212290181209835,"[1.193408647299659,1.2436486417695853]",13,,1.326866696033577,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,0.9855910139113845,"[0.9720261164774094,1.0188988977047726]",13,,1.0882083689394169,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,0.6687733996615117,"[0.6530630027250705,0.6815354985847389]",13,,0.7256102205593912,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,gdal-raster,primary,loss,same margin,,0.6661966988322162,"[0.6501400982126674,0.6699082379680242]",13,True,0.6838000889445294,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,exactextractr,primary,win,same margin,,2.124165465408859,"[2.0390232902365715,2.2790256781418137]",13,True,2.6274274748493713,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,terrio,primary,win,same margin,,1.9053019989159967,"[1.8596436544109476,1.933981221112466]",13,True,1.9877530966044339,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,cogzilla,primary,win,same margin,,2.083194637079106,"[2.0690492587334064,2.129554323892749]",13,True,1.8844567456797983,,closed-63efb72,temporal
+temporal,admin,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,0.9637929562183394,"[0.9412689212438193,0.9842129876659507]",13,,0.9731568411090226,,closed-63efb72,temporal
+temporal,coast,4,skarve,exact-feature,primary,win,same margin,,2.0912640387005164,"[1.9640155042078784,2.1997171545581184]",13,True,1.9597857849306228,,closed-63efb72,temporal
+temporal,coast,4,skarve,exact-raster,primary,inconclusive,original inconclusive,,2.0058606878592067,"[1.9390362876031761,2.091219576105146]",13,,1.8556576988473297,,closed-63efb72,temporal
+temporal,coast,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,2.0164159657264924,"[1.8731097537573225,2.0774742981295593]",13,,1.959501193599121,,closed-63efb72,temporal
+temporal,coast,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,2.1857628095866164,"[2.050951739824447,2.3119777988196692]",13,,2.187716744295586,,closed-63efb72,temporal
+temporal,coast,4,skarve,exactextractr,primary,win,same margin,,6.830583625843556,"[6.304886369889871,7.814965052801007]",13,True,9.928057696050947,,closed-63efb72,temporal
+temporal,coast,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,coast,4,skarve,terrio,primary,inconclusive,original inconclusive,,1.211762402428798,"[1.1814952390122282,1.3779732590522722]",13,,1.3817793374432974,,closed-63efb72,temporal
+temporal,coast,4,skarve,cogzilla,primary,win,same margin,,3.288313185743657,"[3.1181335124972396,3.4093358524415467]",13,True,2.867022364178796,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,exact-feature,primary,win,same margin,,2.091751689070169,"[1.9893724507192556,2.1781281264644097]",13,True,2.1387261633682217,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,1.937044877853965,"[1.9271616894374346,2.085750330825732]",13,,1.8065505764728285,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.9776767036811485,"[1.906269534657074,2.080962374435217]",13,,2.204005018186089,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,gdal-raster,primary,win,same margin,,2.1746225150445357,"[2.1190417349323765,2.2899745741891895]",13,True,2.182888399292168,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,exactextractr,primary,win,same margin,,6.849108615727725,"[6.437375536733456,8.44639008166505]",13,True,9.603958262676114,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.2278783720279232,"[1.193736363160108,1.349294440410139]",13,,1.3838251564333093,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,cogzilla,primary,win,same margin,,3.3153876543761895,"[3.1805396521493496,3.3747577528667816]",13,True,3.0023062771142515,,closed-63efb72,temporal
+temporal,coast,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0057261831818585,"[0.9612675411135596,1.0886878796799313]",13,,0.9444028794956485,,closed-63efb72,temporal
+temporal,coast,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.8143780711865856,"[1.712461974253522,1.8475520735264823]",13,,1.7053307571519096,,closed-63efb72,temporal
+temporal,coast,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.7180760935517925,"[1.6623511366561659,1.8419939720645124]",13,,1.6639040959447975,,closed-63efb72,temporal
+temporal,coast,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.5696669859318924,"[1.5223506815040735,1.650415485416319]",13,,1.4868799273848254,,closed-63efb72,temporal
+temporal,coast,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.6561572010887742,"[1.5800872008605984,1.7082334691874348]",13,,1.7065785752720344,,closed-63efb72,temporal
+temporal,coast,1,skarve,exactextractr,primary,win,same margin,,6.17546375371234,"[5.943272934040368,7.5124677679791825]",13,True,7.953294448294705,,closed-63efb72,temporal
+temporal,coast,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,coast,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.252239302557842,"[1.2021313811736705,1.2886776142582481]",13,,1.1538789152006341,,closed-63efb72,temporal
+temporal,coast,1,skarve,cogzilla,primary,win,same margin,,3.227666547628145,"[3.1541614523457326,3.275159399463896]",13,True,2.9822929996440934,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,exact-feature,primary,win,same margin,,1.8523018751071576,"[1.7372381634967806,2.011055171922648]",13,True,1.9705833545222948,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,exact-raster,primary,win,same margin,,1.8267658907157636,"[1.6806221392474328,1.9182077701195623]",13,True,1.9281839141940815,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,gdal-feature,primary,win,same margin,,1.6251567215957867,"[1.5674678300119247,1.7295946789724082]",13,True,1.6738161538343586,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,gdal-raster,primary,win,same margin,,1.7292320148950655,"[1.664346491498366,1.7848681034224931]",13,True,1.8625589679063357,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,exactextractr,primary,win,same margin,,6.589328219256745,"[6.244385533911491,7.851235308374225]",13,True,9.493531389868346,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.3106320918293692,"[1.1960110434147126,1.3627910154834]",13,,1.2452501758381422,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,cogzilla,primary,win,same margin,,3.350247012273399,"[3.153387745669713,3.5449318860003967]",13,True,3.447689649416783,,closed-63efb72,temporal
+temporal,coast,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0376182503675917,"[0.9974139125303662,1.1256257352334098]",13,,1.2014464889167462,,closed-63efb72,temporal
+temporal,boxes,4,skarve,exact-feature,primary,win,same margin,,8.725277804305483,"[8.42948675161962,9.084049795545072]",13,True,7.293257925740962,,closed-63efb72,temporal
+temporal,boxes,4,skarve,exact-raster,primary,win,same margin,,5.962649281986205,"[5.731149602195457,6.238727589251483]",13,True,3.8340148636310025,,closed-63efb72,temporal
+temporal,boxes,4,skarve,gdal-feature,primary,win,same margin,,2.501066024474709,"[2.4018183820857626,2.6794332585518594]",13,True,2.580614698598669,,closed-63efb72,temporal
+temporal,boxes,4,skarve,gdal-raster,primary,win,same margin,,2.1843664302110852,"[2.10637340033376,2.2782175544575622]",13,True,2.1805685207602328,,closed-63efb72,temporal
+temporal,boxes,4,skarve,exactextractr,primary,win,same margin,,19.25253786123359,"[17.191185617228847,20.1667395056738]",13,True,24.604408209623905,,closed-63efb72,temporal
+temporal,boxes,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,boxes,4,skarve,terrio,primary,win,same margin,,1.682436679690155,"[1.6075473300550827,1.783530364948295]",13,True,1.818655555853575,,closed-63efb72,temporal
+temporal,boxes,4,skarve,cogzilla,primary,win,same margin,,18.80821100997878,"[18.105454558741197,19.830119266829186]",13,True,11.064551417783276,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,exact-feature,primary,win,same margin,,13.297154879448678,"[12.424198989292346,13.595556649459336]",13,True,9.047421153019332,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,exact-raster,primary,win,same margin,,8.965578866123513,"[8.38164817021727,9.288117384776731]",13,True,4.839285467365836,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,gdal-feature,primary,win,same margin,,3.778426218390434,"[3.6123714581613053,3.9089350134415954]",13,True,3.1257340581516595,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,gdal-raster,primary,win,same margin,,3.29893041609551,"[3.1226505876239488,3.436875050065885]",13,True,2.9622053328906537,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,exactextractr,primary,win,same margin,,28.154360476892144,"[26.223322255331965,29.314469569270607]",13,True,32.99611490771052,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,terrio,primary,win,same margin,,2.547530636749587,"[2.3757320886768087,2.7169473925311713]",13,True,2.5494203034846468,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,cogzilla,primary,win,same margin,,28.78355926987065,"[26.89267032872892,29.34937983087798]",13,True,13.905162989517141,,closed-63efb72,temporal
+temporal,boxes,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.496640480342453,"[1.422630076657473,1.5352404696315058]",13,,1.44518373897806,,closed-63efb72,temporal
+temporal,boxes,1,skarve,exact-feature,primary,win,same margin,,4.107765209850709,"[3.9264169335003607,4.188798331392415]",13,True,4.133534197023151,,closed-63efb72,temporal
+temporal,boxes,1,skarve,exact-raster,primary,win,same margin,,3.447066444451768,"[3.358460540211787,3.4696735466772917]",13,True,3.57076502293228,,closed-63efb72,temporal
+temporal,boxes,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.8483183270937951,"[0.8355902018528439,0.8660820231054713]",13,,1.1750299527930492,,closed-63efb72,temporal
+temporal,boxes,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.7844916440196585,"[1.6804969318311387,1.8459343029285002]",13,,2.468437358270709,,closed-63efb72,temporal
+temporal,boxes,1,skarve,exactextractr,primary,win,same margin,,12.309811822261544,"[11.065888603341678,14.186270835033186]",13,True,14.033754509941655,,closed-63efb72,temporal
+temporal,boxes,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,boxes,1,skarve,terrio,primary,win,same margin,,1.9526429563957481,"[1.8683103143921536,1.9896996880238715]",13,True,2.2188722597463975,,closed-63efb72,temporal
+temporal,boxes,1,skarve,cogzilla,primary,win,same margin,,10.169969806926828,"[9.927922100833737,10.358966586263326]",13,True,6.990794941986781,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,exact-feature,primary,win,same margin,,5.654955007557244,"[5.515479997000134,5.905491775841031]",13,True,6.412954971658127,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,exact-raster,primary,win,same margin,,4.7707259409038265,"[4.6551396113691474,4.860193104031035]",13,True,5.881258977377454,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.1813325098629939,"[1.1495314039191673,1.2247076203726714]",13,,1.9759075381039506,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,gdal-raster,primary,win,same margin,,2.4366834931926022,"[2.390236696242159,2.585717949799346]",13,True,3.6025857160485173,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,exactextractr,primary,win,same margin,,17.127468273325174,"[15.342517483712072,19.921747239633174]",13,True,21.64672604142397,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,terrio,primary,win,same margin,,2.6914864380979484,"[2.606773332514425,2.8020125134308396]",13,True,3.2304808310188946,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,cogzilla,primary,win,same margin,,14.224627763732165,"[13.849737326424137,14.312478477452736]",13,True,11.171337449563953,,closed-63efb72,temporal
+temporal,boxes,1,skarve-skv,skarve,primary,win,same margin,,1.3911372156116188,"[1.3670520239121342,1.4042976812790118]",13,True,1.5719822936521979,,closed-63efb72,temporal
+temporal,retail,4,skarve,exact-feature,primary,win,same margin,,1.7448702414587904,"[1.5797992820060702,1.8016551704672343]",13,True,1.846034878809997,,closed-63efb72,temporal
+temporal,retail,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,1.1935400778826726,"[1.1348632759280055,1.230967308303356]",13,,1.1740437175780885,,confirm-63efb72,temporal
+temporal,retail,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.4367511753141864,"[1.4029953933743307,1.508828757261356]",13,,1.5716324058439315,,closed-63efb72,temporal
+temporal,retail,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.3500437098531548,"[1.3166314929142198,1.4442578794086598]",13,,1.6143055159417778,,closed-63efb72,temporal
+temporal,retail,4,skarve,exactextractr,primary,win,same margin,,2.448098864132853,"[2.2392359232296313,2.6355008724356184]",13,True,4.04603153915709,,closed-63efb72,temporal
+temporal,retail,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,retail,4,skarve,terrio,confirmation,inconclusive,original inconclusive,,0.5858637488667906,"[0.537994726163093,0.6446120877843935]",13,,0.9555717433812703,,confirm-63efb72,temporal
+temporal,retail,4,skarve,cogzilla,primary,win,same margin,,3.2759939557944606,"[3.09390947216325,3.3622776830862717]",13,True,2.8819839994329626,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,exact-feature,primary,win,same margin,,4.078886768454766,"[3.9255699814607334,4.173915130259828]",13,True,4.543078017338021,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,exact-raster,primary,win,same margin,,2.7799333983628283,"[2.7064349602977797,2.821801823629618]",13,True,2.7893555731571555,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,gdal-feature,primary,win,same margin,,3.3828086744147736,"[3.349785357176941,3.5470988936845425]",13,True,3.6552660349582258,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,gdal-raster,primary,win,same margin,,3.245988826250587,"[3.175182405179824,3.304089175928645]",13,True,4.0543039617401115,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,exactextractr,primary,win,same margin,,5.782072504226641,"[5.469401732423167,6.284976457832711]",13,True,9.136799181263981,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,terrio,primary,win,same margin,,1.3711674876668536,"[1.356189281568552,1.546211588316894]",13,True,2.281684106943514,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,cogzilla,primary,win,same margin,,7.683263988520073,"[7.502365126765984,7.7374467401345415]",13,True,7.012014559946526,,closed-63efb72,temporal
+temporal,retail,4,skarve-skv,skarve,primary,win,same margin,,2.3834751023688105,"[2.2639663989624403,2.4469691950231955]",13,True,2.5114849213501267,,closed-63efb72,temporal
+temporal,retail,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.1128509287662205,"[1.0860412855708819,1.1559439722663283]",13,,1.343061205394927,,closed-63efb72,temporal
+temporal,retail,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.9158706374065542,"[0.8918349640270334,0.9325400321393266]",13,,1.0289083149654303,,closed-63efb72,temporal
+temporal,retail,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.9421129884306134,"[0.9030294730665297,0.9559252402352271]",13,,0.9917886329032983,,closed-63efb72,temporal
+temporal,retail,1,skarve,gdal-raster,primary,win,same margin,,1.1681308929544942,"[1.1438075144495354,1.1920535513663153]",13,True,2.05648296049008,,closed-63efb72,temporal
+temporal,retail,1,skarve,exactextractr,primary,win,same margin,,1.7538669232558544,"[1.672179194794181,1.8877956932824604]",13,True,3.591232857785625,,closed-63efb72,temporal
+temporal,retail,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,retail,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.6841712156883175,"[0.6657739785185612,0.706587742107407]",13,,0.9006319096281172,,closed-63efb72,temporal
+temporal,retail,1,skarve,cogzilla,primary,win,same margin,,2.0622763441185885,"[2.029712377950911,2.0887785116741013]",13,True,1.9524860374523445,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,exact-feature,primary,win,same margin,,3.0385618466486153,"[3.0027427571408167,3.107106487066174]",13,True,3.3003783364615584,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,exact-raster,primary,win,same margin,,2.501495498054425,"[2.437181981326146,2.5879455290624422]",13,True,2.8201339162038757,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,gdal-feature,primary,win,same margin,,2.569468405343129,"[2.421607860066464,2.6198771137791845]",13,True,2.2812652503036985,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,gdal-raster,primary,win,same margin,,3.1794066806927197,"[3.1380121670995553,3.2473369252663455]",13,True,4.697355994452812,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,exactextractr,primary,win,same margin,,4.745256758440682,"[4.578189496651231,5.20475807741219]",13,True,8.883047084405648,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,terrio,primary,win,same margin,,1.871148029230724,"[1.8089218140154015,1.9105447372855624]",13,True,2.42816384345036,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,cogzilla,primary,win,same margin,,5.614508505064228,"[5.491583341615493,5.666530756953458]",13,True,4.721078112580388,,closed-63efb72,temporal
+temporal,retail,1,skarve-skv,skarve,primary,win,same margin,,2.717940305349506,"[2.682453741225222,2.7622924054270235]",13,True,2.4413099190918253,,closed-63efb72,temporal
+temporal,hex,4,skarve,exact-feature,primary,win,same margin,,2.386077210487923,"[2.333110962000808,2.4382402282692497]",13,True,2.556948728381304,,closed-63efb72,temporal
+temporal,hex,4,skarve,exact-raster,primary,win,same margin,,1.8167543373046644,"[1.741512689258935,1.8686057992701215]",13,True,1.740029763480985,,closed-63efb72,temporal
+temporal,hex,4,skarve,gdal-feature,primary,win,same margin,,1.4374901445809019,"[1.4157069268234679,1.5319015141829306]",13,True,1.5788525002737324,,closed-63efb72,temporal
+temporal,hex,4,skarve,gdal-raster,primary,win,same margin,,1.4900597088881156,"[1.4211062730181963,1.514119032803486]",13,True,1.6164228722402332,,closed-63efb72,temporal
+temporal,hex,4,skarve,exactextractr,primary,win,same margin,,4.37500585767286,"[4.1845905314639795,4.557418541577767]",13,True,6.084213722632923,,closed-63efb72,temporal
+temporal,hex,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,hex,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.3434198163524019,"[0.3316638317224812,0.36950762355960387]",13,,0.679523480984495,,closed-63efb72,temporal
+temporal,hex,4,skarve,cogzilla,primary,win,same margin,,3.909972531061955,"[3.754550931604227,4.070029767564207]",13,True,3.506217525148696,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,exact-feature,primary,win,same margin,,13.989553892176325,"[12.987862627761238,14.416290061444709]",13,True,11.55622195660896,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,exact-raster,primary,win,same margin,,10.86147591093647,"[9.92124771636775,11.165359538741884]",13,True,7.757403987652997,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,gdal-feature,primary,win,same margin,,8.747651539719833,"[7.879649127075922,9.074014930601546]",13,True,5.571535651753939,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,gdal-raster,primary,win,same margin,,8.800982747409398,"[7.9264547239049215,9.069484457456639]",13,True,6.764152715203495,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,exactextractr,primary,win,same margin,,24.626131117219984,"[23.7900669463942,28.14872660226247]",13,True,24.289580468007745,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,terrio,primary,win,same margin,,2.0635054297327016,"[1.8303568505808303,2.2087453956428074]",13,True,2.774574011155673,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,cogzilla,primary,win,same margin,,23.426523402368186,"[21.149490857304063,23.8987075240955]",13,True,13.491146778081806,,closed-63efb72,temporal
+temporal,hex,4,skarve-skv,skarve,primary,win,same margin,,5.871083018086174,"[5.508450523211329,6.1159563678874544]",13,True,3.640286967327046,,closed-63efb72,temporal
+temporal,hex,1,skarve,exact-feature,primary,win,same margin,,2.6952778001833417,"[2.586508772886921,2.7524530620319463]",13,True,2.9365586934072927,,closed-63efb72,temporal
+temporal,hex,1,skarve,exact-raster,primary,win,same margin,,2.2487219374914256,"[2.1920311458010517,2.290010542447283]",13,True,2.2055622278831626,,closed-63efb72,temporal
+temporal,hex,1,skarve,gdal-feature,primary,win,same margin,,1.626513176867361,"[1.5979353556017155,1.6663455282968647]",13,True,1.7929474672332764,,closed-63efb72,temporal
+temporal,hex,1,skarve,gdal-raster,primary,win,same margin,,1.9181380133211183,"[1.8539935006264245,1.9610953427222173]",13,True,2.728880228441946,,closed-63efb72,temporal
+temporal,hex,1,skarve,exactextractr,primary,win,same margin,,4.682513508719931,"[4.393505501280709,5.109707976551408]",13,True,8.31236544566217,,closed-63efb72,temporal
+temporal,hex,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,hex,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.8270830537825358,"[0.7912650890777199,0.8419637391805842]",13,,1.4115508677639261,,closed-63efb72,temporal
+temporal,hex,1,skarve,cogzilla,primary,win,same margin,,4.628398805825639,"[4.485774930660528,4.722256264629724]",13,True,4.1453286038508175,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,exact-feature,primary,win,same margin,,5.710187539892083,"[5.619960973067732,5.8431848186586395]",13,True,4.944774003984119,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,exact-raster,primary,win,same margin,,4.790586511677437,"[4.646262211218995,4.900718908639442]",13,True,3.980624220701687,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,gdal-feature,primary,win,same margin,,3.4524824010193007,"[3.434355556692442,3.549000381752427]",13,True,2.8763044653985483,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,gdal-raster,primary,win,same margin,,4.082356264702861,"[4.008571519534675,4.1299548834223305]",13,True,4.799701331464745,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,exactextractr,primary,win,same margin,,10.121629252661592,"[9.28076757461563,11.060168175055269]",13,True,15.885472824249202,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,terrio,primary,win,same margin,,1.74285958729792,"[1.7055698917717168,1.8205084843566959]",13,True,2.0606997437442525,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,cogzilla,primary,win,same margin,,9.892396630844214,"[9.587594621809307,9.929640851931483]",13,True,7.405777002847556,,closed-63efb72,temporal
+temporal,hex,1,skarve-skv,skarve,primary,win,same margin,,2.1310219352918978,"[2.068113355237339,2.213584275943454]",13,True,1.8611140901604197,,closed-63efb72,temporal
+temporal,landsat,4,skarve,exact-feature,primary,win,same margin,,4.240260526700575,"[4.192536911118866,4.435052217881332]",13,True,3.568592438773187,,closed-63efb72,temporal
+temporal,landsat,4,skarve,exact-raster,primary,win,same margin,,5.2653767453860025,"[5.010866461571788,5.712991799544734]",13,True,4.654228374186157,,closed-63efb72,temporal
+temporal,landsat,4,skarve,gdal-feature,primary,win,same margin,,3.6090428015662837,"[3.5417746734845186,3.8893588170375537]",13,True,3.617171658046244,,closed-63efb72,temporal
+temporal,landsat,4,skarve,gdal-raster,primary,win,same margin,,6.189392159098313,"[5.654805777690199,6.515642647749636]",13,True,5.690134613491372,,closed-63efb72,temporal
+temporal,landsat,4,skarve,exactextractr,primary,win,same margin,,26.674784956643485,"[8.965473087755509,29.633374951837958]",13,True,19.751515174969533,,closed-63efb72,temporal
+temporal,landsat,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,landsat,4,skarve,terrio,primary,win,same margin,,1.6953810102743956,"[1.6128552107078706,1.781168484905098]",13,True,1.5221547289467028,,closed-63efb72,temporal
+temporal,landsat,4,skarve,cogzilla,primary,excluded,excluded replication,cogzilla failed,,,0,,,cogzilla failed,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,exact-feature,primary,win,same margin,,5.845578559921095,"[5.499781375553806,6.581149305968015]",13,True,3.9923922300736727,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,exact-raster,primary,win,same margin,,7.391005352250688,"[6.4085103360355165,8.431039355222186]",13,True,5.446661869153574,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,gdal-feature,primary,win,same margin,,5.178392532311197,"[4.704780945472576,5.551410196739534]",13,True,3.6484559444754217,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,gdal-raster,primary,win,same margin,,8.42940990860656,"[7.895741334090701,9.589417823448365]",13,True,6.819851435232732,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,exactextractr,primary,win,same margin,,33.79013627373367,"[11.792333223430754,40.69343563918857]",13,True,19.270716692234867,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,2.374169690134097,"[2.19657241154896,2.5821828475064685]",13,,1.5291492885388853,,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla failed,,,0,,,cogzilla failed,closed-63efb72,temporal
+temporal,landsat,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.4277801355863153,"[1.2887386436303694,1.4933044827378334]",13,,0.9756576405164114,,closed-63efb72,temporal
+temporal,landsat,1,skarve,exact-feature,primary,win,same margin,,1.4305631400233878,"[1.3908858551394243,1.4441717891991874]",13,True,1.6829081488227555,,closed-63efb72,temporal
+temporal,landsat,1,skarve,exact-raster,primary,win,same margin,,1.7189239192735026,"[1.667264248597176,1.7438795541923693]",13,True,2.717968648649271,,closed-63efb72,temporal
+temporal,landsat,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.3375158485904106,"[1.3227891326742935,1.3682445543621213]",13,,1.6242283540341473,,closed-63efb72,temporal
+temporal,landsat,1,skarve,gdal-raster,primary,win,same margin,,2.104463136067555,"[2.0863628571940325,2.133915851430941]",13,True,3.261423582549434,,closed-63efb72,temporal
+temporal,landsat,1,skarve,exactextractr,primary,win,same margin,,11.511189487284538,"[3.3150000261385126,11.680527217031159]",13,True,11.357004684581842,,closed-63efb72,temporal
+temporal,landsat,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,landsat,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.2063481591764948,"[1.0996890212548232,1.2388597812528854]",13,,1.199550365337274,,closed-63efb72,temporal
+temporal,landsat,1,skarve,cogzilla,primary,excluded,excluded replication,cogzilla failed,,,0,,,cogzilla failed,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,exact-feature,primary,win,same margin,,1.7513991914556302,"[1.5540252726487875,1.8216788938834991]",13,True,2.16217584765815,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,exact-raster,primary,win,same margin,,2.0690471467141487,"[1.8582442402017836,2.227212104572189]",13,True,3.229947809245432,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,gdal-feature,primary,win,same margin,,1.6344367661924775,"[1.4511187299851322,1.7009681910395829]",13,True,1.814784272784973,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,gdal-raster,primary,win,same margin,,2.5779076023419023,"[2.2867614571739323,2.8500026906695117]",13,True,3.5256549816412384,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,exactextractr,primary,win,same margin,,12.282407800675127,"[4.181138106498582,14.348498080409419]",13,True,11.582836189225967,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.4331255140529509,"[1.2509899520933754,1.5409420381710972]",13,,1.408853279513366,,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla failed,,,0,,,cogzilla failed,closed-63efb72,temporal
+temporal,landsat,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.2279423135648668,"[1.086473673969045,1.3358482954613515]",13,,1.126716709862567,,closed-63efb72,temporal
+gha-52049175449-160935885399,three,4,skarve,exact-feature,primary,loss,same margin,,0.5233153329659564,"[0.5186777207319171,0.5285140097725297]",13,True,0.6367324653117153,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,0.835027905226221,"[0.8054374463933358,0.8704358300033016]",13,,1.0020641590708725,,confirm-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,gdal-feature,primary,loss,same margin,,0.5259530739779666,"[0.5196909436139935,0.530787455393867]",13,True,0.593910823914151,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,gdal-raster,primary,win,same margin,,1.9747503632647903,"[1.9090343418202211,2.1017466683870234]",13,True,2.525938877887121,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,exactextractr,primary,win,same margin,,1.0807552821444129,"[1.0658905175741933,1.1570760287411033]",13,True,1.393379627608654,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.42950315244097964,"[0.4251691262961084,0.43326219363479807]",13,,0.5930072510314048,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.6729549749708211,"[0.6667244342652132,0.6797053270283052]",13,,0.7260230945264593,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,exact-feature,primary,win,same margin,,5.316240312120565,"[5.225822971728245,5.414093532766925]",13,True,6.039678015104077,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,exact-raster,primary,win,same margin,,8.468672337788517,"[8.18992717854159,9.093802512412674]",13,True,8.618369480837618,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,gdal-feature,primary,win,same margin,,5.366195138235787,"[5.254776383101434,5.4350413657554455]",13,True,5.430900050190841,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,gdal-raster,primary,win,same margin,,19.967643705422862,"[19.52586993146954,22.103177418810915]",13,True,20.85960298966261,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,exactextractr,primary,win,same margin,,10.971296166189322,"[10.870528352519319,11.739416637645084]",13,True,11.764076091130201,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,terrio,primary,win,same margin,,4.389743527753343,"[4.296393548535961,4.467007218286071]",13,True,5.090584793871935,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,cogzilla,primary,win,same margin,,6.8800917718797425,"[6.714199862715832,6.92202153049472]",13,True,6.627609756097562,,closed-63efb72,full
+gha-52049175449-160935885399,three,4,skarve-skv,skarve,primary,win,same margin,,10.198541194698878,"[10.012117932767318,10.328296621685979]",13,True,8.796886171842617,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,exact-feature,primary,loss,same margin,,0.5245686869512589,"[0.5153343142221541,0.528902368303244]",13,True,0.6344617124921053,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,exact-raster,primary,win,same margin,,1.9427672277109989,"[1.6880490021685148,2.1879777878319073]",13,True,2.590479563700695,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,gdal-feature,primary,loss,same margin,,0.5371705753369399,"[0.529528149708003,0.5432730647259877]",13,True,0.6353630988286088,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,gdal-raster,primary,win,same margin,,3.3596100404545064,"[3.2299024526981737,3.452930391218101]",13,True,3.5275532380330143,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,exactextractr,primary,win,same margin,,1.079707482279899,"[1.044186604647161,1.2465139759811577]",13,False,1.3816614451495497,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,terrio,primary,loss,same margin,,0.403862166983797,"[0.3990955183818834,0.4089833425781853]",13,True,0.49411453389756443,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve,cogzilla,primary,loss,same margin,,0.6708642593489373,"[0.6106671240814803,0.6751353306091866]",13,True,0.6828141594735835,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,exact-feature,primary,win,same margin,,5.434672937091861,"[5.202183527508908,5.738305725768668]",13,True,6.298944315106089,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,exact-raster,primary,win,same margin,,19.398390967380355,"[17.112102191388615,23.751671124755443]",13,True,25.687991086566875,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,gdal-feature,primary,win,same margin,,5.511988123349324,"[5.468105307893449,5.7234332591722366]",13,True,6.4077907720660505,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,gdal-raster,primary,win,same margin,,34.85741316246213,"[33.32406884003375,35.95018499049344]",13,True,37.454383353251416,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,exactextractr,primary,win,same margin,,11.05597399700405,"[10.686254879569617,12.08279686008409]",13,True,14.3928256208584,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,terrio,primary,win,same margin,,4.204211020067971,"[4.08405370186837,4.409544918623144]",13,True,4.999471194640689,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,cogzilla,primary,win,same margin,,6.953962501581267,"[6.44592596012058,7.0746506766157475]",13,True,7.0836727068065395,,closed-63efb72,full
+gha-52049175449-160935885399,three,1,skarve-skv,skarve,primary,win,same margin,,10.288264966403116,"[10.13392935800022,10.716025715283624]",13,True,10.292925890165748,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,exact-feature,primary,loss,same margin,,0.3165393837635117,"[0.310512559816823,0.3204896592184502]",13,True,0.44721518066776833,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,exact-raster,primary,loss,same margin,,0.32926214107663193,"[0.3203816303931273,0.3345313447047699]",13,True,0.4615506430887883,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,gdal-feature,primary,loss,same margin,,0.3069925734663972,"[0.2956568376055419,0.31365814887793153]",13,True,0.44671668091530614,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,gdal-raster,confirmation,inconclusive,original inconclusive,,0.7070531044203776,"[0.6877829189177334,0.7269851689315029]",13,,0.8828624847858505,,confirm-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,exactextractr,confirmation,inconclusive,original inconclusive,,0.5102616387789715,"[0.4864714040010345,0.5821125514876323]",13,,1.06246128118384,,confirm-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,terrio,primary,loss,same margin,,0.34056597436003144,"[0.3192501653928821,0.3620596999754224]",13,True,0.5427512855665195,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve,cogzilla,confirmation,inconclusive,original inconclusive,,0.5796103835764701,"[0.5733325569823237,0.6008872619460962]",13,,0.8207362015203944,,confirm-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,exact-feature,primary,win,same margin,,4.799779290727095,"[4.637785419586477,4.85959777853463]",13,True,4.619616361406211,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,exact-raster,primary,win,same margin,,4.967045014716508,"[4.879904285111211,5.079458062148583]",13,True,5.233086437438168,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,gdal-feature,primary,win,same margin,,4.611908862523429,"[4.531919554981655,4.691785723032712]",13,True,4.648164419268864,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,gdal-raster,primary,win,same margin,,10.651443042061006,"[10.311914658001815,11.037096702156322]",13,True,9.191688608732305,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,exactextractr,primary,win,same margin,,7.861857341929912,"[7.473870454279626,8.800997987995974]",13,True,12.34975610372983,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,terrio,primary,win,same margin,,5.2350074948767,"[4.921481388798932,5.484350872910532]",13,True,5.3920356683910216,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,cogzilla,primary,win,same margin,,8.806774339681049,"[8.633315669644748,9.225322230682554]",13,True,8.320435722636798,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,4,skarve-skv,skarve,primary,win,same margin,,15.119065832723178,"[14.65152729004929,15.493019283954078]",13,True,10.577591840421789,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,exact-feature,primary,loss,same margin,,0.5627519483530837,"[0.553961234551122,0.5723388462446587]",13,True,0.7274866059012783,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.7403565605802381,"[0.7308745589864868,0.7531487502950343]",13,,0.8856680948286261,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.5669026556305843,"[0.5547562246607619,0.5744864968326984]",13,,0.7259392069278654,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.135216293990769,"[1.1190567953591843,1.1517106009263494]",13,,1.2237763310751943,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.7370996436739116,"[0.6913021743326784,0.7960231109686441]",13,,1.631063638520504,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.46534694996401904,"[0.4389281341286518,0.47727626883800256]",13,,0.5838156923157004,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.7910173822939773,"[0.7632138180167181,0.8106283461152968]",13,,1.0438117918830743,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,exact-feature,primary,win,same margin,,8.320219183036528,"[8.14802048388239,8.64612039174961]",13,True,6.653949288429537,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,exact-raster,primary,win,same margin,,10.941548239808185,"[10.488647239838233,11.480589285830883]",13,True,8.613470186385193,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,gdal-feature,primary,win,same margin,,8.37228988682164,"[8.15971371310822,8.699197800347179]",13,True,7.536456990158243,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,gdal-raster,primary,win,same margin,,16.605364960585625,"[16.2273131907196,17.235937936442582]",13,True,12.223952335624638,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,exactextractr,primary,win,same margin,,10.618402630907218,"[10.183832050519761,12.269009309064954]",13,True,15.466281870652342,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,terrio,primary,win,same margin,,6.928090640693741,"[6.358221478878607,7.072176443554644]",13,True,5.540071170244255,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,cogzilla,primary,win,same margin,,11.700513039934636,"[11.289416042308964,12.651992150041165]",13,True,9.978100646630494,,closed-63efb72,full
+gha-52049175449-160935885399,thirty,1,skarve-skv,skarve,primary,win,same margin,,14.745109303366045,"[14.405857528221585,14.965511233967362]",13,True,9.366827137933088,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,exact-feature,primary,inconclusive,original inconclusive,,0.6303659995091822,"[0.6107081490614245,0.6615845195364455]",13,,0.7181435650893517,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,exact-raster,primary,loss,same margin,,0.40733560153534326,"[0.4024221619892951,0.4309946747008978]",13,True,0.5773533577043127,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,gdal-feature,primary,loss,same margin,,0.6221723832870701,"[0.5546266397724593,0.6316414711157299]",13,True,0.6388245769314262,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,0.7134765639018712,"[0.6952715670796301,0.7407510719709315]",13,,1.0545219438278242,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.6751952946241365,"[0.6624490321796382,0.7996701033938213]",13,,1.180202812960239,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.551337446837772,"[0.5040266762621404,0.5806940993778054]",13,,0.6588848265657382,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,1.0350608649144208,"[1.027055340268887,1.0405340670880594]",13,,0.9674460613792545,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,exact-feature,primary,win,same margin,,4.049419037265514,"[3.898862908672054,4.225459676577482]",13,True,4.374984031957859,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,exact-raster,primary,win,same margin,,2.627959660007842,"[2.589431303894818,2.7430500840461756]",13,True,3.143807855998073,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,gdal-feature,primary,win,same margin,,3.9970728045424746,"[3.769646805093467,4.126983252013304]",13,True,3.8598944282579097,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,gdal-raster,primary,win,same margin,,4.628722849500701,"[4.4704746534181234,4.849852166347777]",13,True,6.210017065106015,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,exactextractr,primary,win,same margin,,4.394145633198832,"[4.256107050545952,5.06975090843759]",13,True,7.249392206903162,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,terrio,primary,win,same margin,,3.523805387695387,"[3.4011752694935313,3.696569786091742]",13,True,3.980288407348253,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,cogzilla,primary,win,same margin,,6.611987479972666,"[6.558038250962124,6.778707410529929]",13,True,5.747868957756529,,closed-63efb72,full
+gha-52049175449-160935885399,drive,4,skarve-skv,skarve,primary,win,same margin,,6.412396140958387,"[6.3280721537837845,6.633182961624825]",13,True,6.256561654070114,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,exact-feature,primary,loss,same margin,,0.6467796674527868,"[0.6389956836114169,0.6554334275157119]",13,True,0.7577857018883137,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.8119388425365917,"[0.6557194639519917,0.8215007514690658]",13,,0.9527179701790681,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.6121108372986671,"[0.6023885644310792,0.6215333971472238]",13,,0.7266134247328697,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,gdal-raster,primary,win,same margin,,1.1152347609901927,"[1.0778256138827618,1.1331157772522606]",13,True,2.061026439224288,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,exactextractr,primary,win,opposite margin,,0.9130382214041525,"[0.8555811193631137,1.0302248467343176]",13,False,1.5860709404271505,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.7278613322340738,"[0.7060426670923919,0.7346929609420808]",13,,0.8173625244379179,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,1.060791595558447,"[1.0432383012130777,1.0665955368493942]",13,,1.0652076940145299,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,exact-feature,primary,win,same margin,,3.961148393069234,"[3.7566316174680536,4.089507293494778]",13,True,4.295940052514094,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,exact-raster,primary,win,same margin,,4.916084875534098,"[4.221845995638968,5.050923209096414]",13,True,5.5627012650346925,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,gdal-feature,primary,win,same margin,,3.7543537029803393,"[3.4757243895329286,3.8605186684005686]",13,True,4.283097269145735,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,gdal-raster,primary,win,same margin,,6.7732222849819035,"[6.26215960851092,7.018404921734449]",13,True,11.037917841138775,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,exactextractr,primary,win,same margin,,5.479618732918313,"[5.136397659628849,6.329178699065079]",13,True,10.07776778206437,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,terrio,primary,win,same margin,,4.418378249908539,"[4.270599585636798,4.5269561971019545]",13,True,4.882715213484398,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,cogzilla,primary,win,same margin,,6.456120087937606,"[6.373800243246661,6.594037597892009]",13,True,6.264399046195618,,closed-63efb72,full
+gha-52049175449-160935885399,drive,1,skarve-skv,skarve,primary,win,same margin,,6.10963021184633,"[6.048642362116556,6.211281141319137]",13,True,5.831053328614723,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,exact-feature,primary,win,same margin,,2.27217401792595,"[2.1584069775703223,2.3309476992833575]",13,True,2.1864641111101513,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,exact-raster,primary,win,same margin,,1.8574725728710904,"[1.6513585688817218,1.879920185517937]",13,True,1.7668412218028466,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.2354657797214805,"[1.1836704544562981,1.2579452916705343]",13,,1.092525915340188,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.244946855669371,"[1.126784914408387,1.262269163424646]",13,,1.1362580335695969,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,exactextractr,primary,win,same margin,,4.038937184362197,"[3.718581129781162,4.194707907573675]",13,True,5.4872388171618,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,terrio,primary,win,same margin,,1.4809787552145726,"[1.360859806830213,1.530728734630518]",13,True,1.7826229609826816,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve,cogzilla,primary,win,same margin,,3.90363728908558,"[3.4915640207143914,3.961056781702499]",13,True,3.1589571797198857,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,exact-feature,primary,win,same margin,,2.0725218870476505,"[1.993469115000542,2.305450449948791]",13,True,1.9012998637466552,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,exact-raster,primary,win,same margin,,1.6753279884665204,"[1.648108406153314,1.8627283102903949]",13,True,1.5391376080885117,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.125216709808975,"[1.1001293841505615,1.2550230223145067]",13,,0.9622547622720506,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,gdal-raster,primary,inconclusive,original inconclusive,,1.1162848850429334,"[1.0950317959681735,1.2707348702991725]",13,,1.124100711476548,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,exactextractr,primary,win,same margin,,3.6768876774778922,"[3.6062924355898347,4.114640525625653]",13,True,4.908389401037375,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,terrio,primary,win,same margin,,1.359930745650999,"[1.3252431061073366,1.5055455384958485]",13,True,1.485586043567295,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,cogzilla,primary,win,same margin,,3.531035888411639,"[3.4227558297851166,3.987789614446868]",13,True,2.7682614963202252,,closed-63efb72,full
+gha-52049175449-160935885399,admin,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,0.9024482427761533,"[0.8662790878569143,1.0217792840627822]",13,,0.8708371083727044,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.2889959633780534,"[1.271462967700189,1.2970778837316748]",13,,1.380877028792873,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.0329935792982736,"[1.025592294644165,1.0508062767211448]",13,,1.0689238042954285,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.691984308076566,"[0.680552742659327,0.6945130507617866]",13,,0.7574505259275619,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,gdal-raster,primary,loss,same margin,,0.6973337904736306,"[0.6912612031417872,0.7070157036315695]",13,True,0.703371907219688,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,exactextractr,primary,win,same margin,,2.2896411920910293,"[2.2450585363869506,2.438823720201092]",13,True,2.7748286288359614,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,terrio,primary,win,same margin,,1.9671612857042096,"[1.9503332005811678,1.9958183162708085]",13,True,2.02313590831399,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve,cogzilla,primary,win,same margin,,2.1656082608449587,"[2.138572727232233,2.1962234447169084]",13,True,1.9713220283868038,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,exact-feature,primary,inconclusive,original inconclusive,,1.233878217351902,"[1.2165024033440108,1.2499520759699017]",13,,1.326866696033577,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,0.9927590363975354,"[0.9892091932343814,1.0056856541631198]",13,,1.0882083689394169,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,0.6632553113397388,"[0.6533892485093449,0.6668140309993643]",13,,0.7256102205593912,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,gdal-raster,primary,loss,same margin,,0.6713232077946253,"[0.6636702928851064,0.6764788801880224]",13,True,0.6838000889445294,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,exactextractr,primary,win,same margin,,2.1916047754182886,"[2.1525917832756263,2.392630288016002]",13,True,2.6274274748493713,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,terrio,primary,win,same margin,,1.8929309475272638,"[1.8775611086040427,1.914321149128028]",13,True,1.9877530966044339,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,cogzilla,primary,win,same margin,,2.0841369108445784,"[2.0699485736943273,2.10246125056096]",13,True,1.8844567456797983,,closed-63efb72,full
+gha-52049175449-160935885399,admin,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,0.9591660390736076,"[0.9558277972613072,0.9721580622956238]",13,,0.9731568411090226,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,exact-feature,primary,win,same margin,,2.1580318429075964,"[2.119808493898254,2.279944759204281]",13,True,1.9597857849306228,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,exact-raster,primary,inconclusive,original inconclusive,,2.1217406656741016,"[1.9856019194370633,2.2129660764521994]",13,,1.8556576988473297,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,2.0306913757685474,"[1.9672080980255053,2.1953239503491666]",13,,1.959501193599121,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,2.263666379719447,"[2.200219537150176,2.4090190572026597]",13,,2.187716744295586,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,exactextractr,primary,win,same margin,,7.23130720553498,"[6.862997531663894,8.120078174155656]",13,True,9.928057696050947,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,terrio,primary,inconclusive,original inconclusive,,1.3163382518486404,"[1.1626769995912456,1.4180974645722548]",13,,1.3817793374432974,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve,cogzilla,primary,win,same margin,,3.343082323020075,"[3.2636548267859795,3.6402650063681015]",13,True,2.867022364178796,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,exact-feature,primary,win,same margin,,2.152637813514333,"[2.1088114164825646,2.215903383069877]",13,True,2.1387261633682217,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,2.102884364042529,"[2.0469998069694473,2.1649298539737343]",13,,1.8065505764728285,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,2.0509364933908807,"[1.9936857258834837,2.1251259455490987]",13,,2.204005018186089,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,gdal-raster,primary,win,same margin,,2.2873031543340434,"[2.1945745289268417,2.3548404592328533]",13,True,2.182888399292168,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,exactextractr,primary,win,same margin,,7.3147789866061395,"[6.843257945729856,8.924918428013886]",13,True,9.603958262676114,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.3291007151249241,"[1.1597708729132368,1.3551583855945055]",13,,1.3838251564333093,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,cogzilla,primary,win,same margin,,3.3626920520017727,"[3.3208102257787377,3.41864860278512]",13,True,3.0023062771142515,,closed-63efb72,full
+gha-52049175449-160935885399,coast,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,0.9971237661323691,"[0.9556172403166,1.0558283325346034]",13,,0.9444028794956485,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.8495605564015152,"[1.8190294529556197,1.883003556773172]",13,,1.7053307571519096,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.8162362962926804,"[1.7567210981845267,1.8361576116659728]",13,,1.6639040959447975,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.6621263843290122,"[1.5758094344619555,1.6895273533004622]",13,,1.4868799273848254,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.7070865691767227,"[1.6457717064893909,1.7499407204471373]",13,,1.7065785752720344,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,exactextractr,primary,win,same margin,,6.8160052035347025,"[6.541933361393731,7.402829436636505]",13,True,7.953294448294705,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.258952118334007,"[1.2244204343293594,1.2821511848232972]",13,,1.1538789152006341,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve,cogzilla,primary,win,same margin,,3.2914878581542277,"[3.233269243762146,3.349346482393816]",13,True,2.9822929996440934,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,exact-feature,primary,win,same margin,,1.8936431052863896,"[1.8342118356564368,1.947945871250177]",13,True,1.9705833545222948,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,exact-raster,primary,win,same margin,,1.8373416452871443,"[1.7985457469624295,1.8854368264982193]",13,True,1.9281839141940815,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,gdal-feature,primary,win,same margin,,1.6968046624779898,"[1.6606660675933393,1.738436345039951]",13,True,1.6738161538343586,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,gdal-raster,primary,win,same margin,,1.7575306165402447,"[1.7042516948487312,1.7888743608994377]",13,True,1.8625589679063357,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,exactextractr,primary,win,same margin,,7.165359237896244,"[6.741944008176901,7.579078666790352]",13,True,9.493531389868346,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.2906355954762214,"[1.2577138254200586,1.312983949961968]",13,,1.2452501758381422,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,cogzilla,primary,win,same margin,,3.3527915565768986,"[3.2747086557105445,3.4645772959563024]",13,True,3.447689649416783,,closed-63efb72,full
+gha-52049175449-160935885399,coast,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0268382270231884,"[0.9863822935440326,1.0608619487388813]",13,,1.2014464889167462,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,exact-feature,primary,win,same margin,,8.753328992306194,"[8.5856106248969,9.198036106367406]",13,True,7.293257925740962,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,exact-raster,primary,win,same margin,,6.128932177063376,"[6.001210431069269,6.425407691975447]",13,True,3.8340148636310025,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,gdal-feature,primary,win,same margin,,2.540708766335441,"[2.4479407758395113,2.6189593717861674]",13,True,2.580614698598669,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,gdal-raster,primary,win,same margin,,2.2007705317976662,"[2.111695751061641,2.296968912278256]",13,True,2.1805685207602328,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,exactextractr,primary,win,same margin,,19.43570895619036,"[18.284788267511402,20.314096878185357]",13,True,24.604408209623905,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,terrio,primary,win,same margin,,1.767726228739229,"[1.6731744079769715,1.8072664154258933]",13,True,1.818655555853575,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve,cogzilla,primary,win,same margin,,19.034426834704604,"[18.808431181926732,20.371546203529977]",13,True,11.064551417783276,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,exact-feature,primary,win,same margin,,13.436045833540714,"[12.857477058928545,13.579810078587737]",13,True,9.047421153019332,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,exact-raster,primary,win,same margin,,9.387751653341468,"[8.974357073210564,9.49038256603441]",13,True,4.839285467365836,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,gdal-feature,primary,win,same margin,,3.768415485578305,"[3.6659410427607435,3.9339647568292646]",13,True,3.1257340581516595,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,gdal-raster,primary,win,same margin,,3.343085062571522,"[3.265785554550124,3.433727752759819]",13,True,2.9622053328906537,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,exactextractr,primary,win,same margin,,28.506539002128218,"[27.382588839418375,31.914751535924566]",13,True,32.99611490771052,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,terrio,primary,win,same margin,,2.6105517666965063,"[2.476827742786215,2.750869945172002]",13,True,2.5494203034846468,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,cogzilla,primary,win,same margin,,29.45578462095997,"[28.32624592612907,29.942548199928005]",13,True,13.905162989517141,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.4718873399661374,"[1.4487020545328975,1.560839190033634]",13,,1.44518373897806,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,exact-feature,primary,win,same margin,,4.20012252790715,"[4.095855135030557,4.2387805842008985]",13,True,4.133534197023151,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,exact-raster,primary,win,same margin,,3.4070618516522315,"[3.3594002884667753,3.475648117905356]",13,True,3.57076502293228,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.8449603792742494,"[0.837689481330872,0.8671999166062613]",13,,1.1750299527930492,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.7213272919005673,"[1.7005139317095532,1.7640625814819817]",13,,2.468437358270709,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,exactextractr,primary,win,same margin,,10.629809971403066,"[10.23841350832167,10.956252051382748]",13,True,14.033754509941655,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,terrio,primary,win,same margin,,1.876332868152343,"[1.8444601287021978,1.9266328375543305]",13,True,2.2188722597463975,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve,cogzilla,primary,win,same margin,,10.325312418348078,"[10.174673163930013,10.466259448053062]",13,True,6.990794941986781,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,exact-feature,primary,win,same margin,,5.776237538327743,"[5.663193180553171,5.89698404695072]",13,True,6.412954971658127,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,exact-raster,primary,win,same margin,,4.7108232122217935,"[4.648694092784926,4.747857355796973]",13,True,5.881258977377454,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.178059855642783,"[1.1623696131523211,1.182723546420138]",13,,1.9759075381039506,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,gdal-raster,primary,win,same margin,,2.393968151770749,"[2.351240115678885,2.4298061284050294]",13,True,3.6025857160485173,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,exactextractr,primary,win,same margin,,14.765127098612615,"[14.102207215372136,15.02318219788118]",13,True,21.64672604142397,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,terrio,primary,win,same margin,,2.5978960053699303,"[2.5469327637832673,2.6521922847939616]",13,True,3.2304808310188946,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,cogzilla,primary,win,same margin,,14.20901258780563,"[14.085682458325625,14.397953113159842]",13,True,11.171337449563953,,closed-63efb72,full
+gha-52049175449-160935885399,boxes,1,skarve-skv,skarve,primary,win,same margin,,1.3849060886111975,"[1.3762302527083434,1.3960070536669174]",13,True,1.5719822936521979,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,exact-feature,primary,win,same margin,,1.6921722812797715,"[1.6672861339024114,1.779835455199786]",13,True,1.846034878809997,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,1.1734255301343313,"[1.1581772081950632,1.2039603140296737]",13,,1.1740437175780885,,confirm-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.4459110136712527,"[1.4116534270969467,1.4941109632429035]",13,,1.5716324058439315,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.3820747760411543,"[1.310878074570455,1.4340240026619895]",13,,1.6143055159417778,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,exactextractr,primary,win,same margin,,2.3263258944586505,"[2.1220364439677737,2.3970405206970886]",13,True,4.04603153915709,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,terrio,confirmation,inconclusive,original inconclusive,,0.5792677722589216,"[0.5541492569332366,0.6403698748673665]",13,,0.9555717433812703,,confirm-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve,cogzilla,primary,win,same margin,,3.2473845375894754,"[3.1001221225269404,3.3319898337174174]",13,True,2.8819839994329626,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,exact-feature,primary,win,same margin,,4.036967074914094,"[3.940918065607518,4.231932140633408]",13,True,4.543078017338021,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,exact-raster,primary,win,same margin,,2.788077273139574,"[2.721710585424586,2.8103825111375946]",13,True,2.7893555731571555,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,gdal-feature,primary,win,same margin,,3.399626823588337,"[3.33488559229848,3.472184758864519]",13,True,3.6552660349582258,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,gdal-raster,primary,win,same margin,,3.2663208398697727,"[3.1637737667879047,3.3365399919899867]",13,True,4.0543039617401115,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,exactextractr,primary,win,same margin,,5.466473886749566,"[5.037449880618745,5.763831018331101]",13,True,9.136799181263981,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,terrio,primary,win,same margin,,1.3421235042907367,"[1.2557539290488455,1.543123098140266]",13,True,2.281684106943514,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,cogzilla,primary,win,same margin,,7.714384270308324,"[7.532401105982208,7.779010227645002]",13,True,7.012014559946526,,closed-63efb72,full
+gha-52049175449-160935885399,retail,4,skarve-skv,skarve,primary,win,same margin,,2.369298858536936,"[2.232020026852794,2.421280302658826]",13,True,2.5114849213501267,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.1078412957407404,"[1.0987578366964599,1.1189001146126418]",13,,1.343061205394927,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.9222348684373367,"[0.9185685552413213,0.9347536814518624]",13,,1.0289083149654303,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.9411828016117701,"[0.9360238845928601,0.9497149600513091]",13,,0.9917886329032983,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,gdal-raster,primary,win,same margin,,1.164372331655422,"[1.1555655202623678,1.1709776909000014]",13,True,2.05648296049008,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,exactextractr,primary,win,same margin,,1.6058944086088522,"[1.5171509035435806,1.809359691320966]",13,True,3.591232857785625,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.6781448017975413,"[0.6608819375319605,0.7207526059421119]",13,,0.9006319096281172,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve,cogzilla,primary,win,same margin,,2.0761497592620497,"[2.0484739130582255,2.1020872236832937]",13,True,1.9524860374523445,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,exact-feature,primary,win,same margin,,2.9836678247164206,"[2.929311117295364,3.0124534715781213]",13,True,3.3003783364615584,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,exact-raster,primary,win,same margin,,2.5123300194338256,"[2.455367386240382,2.528586090888788]",13,True,2.8201339162038757,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,gdal-feature,primary,win,same margin,,2.5466776247170615,"[2.483447763043549,2.5862127476495678]",13,True,2.2812652503036985,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,gdal-raster,primary,win,same margin,,3.147954087351401,"[3.0945741295757343,3.175299828444445]",13,True,4.697355994452812,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,exactextractr,primary,win,same margin,,4.384699566768839,"[3.947863555521049,4.943013770250473]",13,True,8.883047084405648,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,terrio,primary,win,same margin,,1.8185009528728067,"[1.7742276034293685,1.9353037905276989]",13,True,2.42816384345036,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,cogzilla,primary,win,same margin,,5.5962530882144375,"[5.468081058719221,5.669301154156207]",13,True,4.721078112580388,,closed-63efb72,full
+gha-52049175449-160935885399,retail,1,skarve-skv,skarve,primary,win,same margin,,2.703563114451426,"[2.648097935225819,2.7364876133269944]",13,True,2.4413099190918253,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,exact-feature,primary,win,same margin,,2.4752087942836294,"[2.3869870207522577,2.5445369692640014]",13,True,2.556948728381304,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,exact-raster,primary,win,same margin,,1.8408564144165025,"[1.763517997009739,1.8796166580881684]",13,True,1.740029763480985,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,gdal-feature,primary,win,same margin,,1.4917953616630701,"[1.4569416212272908,1.5222119065139526]",13,True,1.5788525002737324,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,gdal-raster,primary,win,same margin,,1.500660810811709,"[1.4596129331324603,1.5728429366819634]",13,True,1.6164228722402332,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,exactextractr,primary,win,same margin,,3.696258886516708,"[3.5031515174926926,3.8621531671967726]",13,True,6.084213722632923,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.35964938521973516,"[0.34791871906427607,0.38939333293451434]",13,,0.679523480984495,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve,cogzilla,primary,win,same margin,,4.027179894735513,"[3.888910133781846,4.077591075296644]",13,True,3.506217525148696,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,exact-feature,primary,win,same margin,,14.19893570260439,"[13.595987659641093,14.482012888632086]",13,True,11.55622195660896,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,exact-raster,primary,win,same margin,,10.518191679580797,"[9.952219647171052,10.662290706282008]",13,True,7.757403987652997,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,gdal-feature,primary,win,same margin,,8.492294001036637,"[8.346325190410045,8.765760935171086]",13,True,5.571535651753939,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,gdal-raster,primary,win,same margin,,8.707851735967147,"[8.07368865824274,8.78010342150956]",13,True,6.764152715203495,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,exactextractr,primary,win,same margin,,21.194175416252463,"[20.940631184173608,21.944386695321466]",13,True,24.289580468007745,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,terrio,primary,win,same margin,,2.0700176847850797,"[1.9884405234908227,2.180754171232518]",13,True,2.774574011155673,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,cogzilla,primary,win,same margin,,22.921704734221137,"[21.560075832671906,23.56232382298038]",13,True,13.491146778081806,,closed-63efb72,full
+gha-52049175449-160935885399,hex,4,skarve-skv,skarve,primary,win,same margin,,5.705796491232041,"[5.424520797121598,5.993601395813534]",13,True,3.640286967327046,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,exact-feature,primary,win,same margin,,2.6455981426882595,"[2.5131121950507085,2.703712478796024]",13,True,2.9365586934072927,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,exact-raster,primary,win,same margin,,2.1938858580283105,"[2.0664045346762365,2.247948520893957]",13,True,2.2055622278831626,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,gdal-feature,primary,win,same margin,,1.6352311161059618,"[1.5343092470587627,1.6674929222408859]",13,True,1.7929474672332764,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,gdal-raster,primary,win,same margin,,1.9014317932769749,"[1.867086427206511,1.9323975155610575]",13,True,2.728880228441946,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,exactextractr,primary,win,same margin,,4.059464667474393,"[3.8303781666428156,4.2987273416080845]",13,True,8.31236544566217,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.8229124469025504,"[0.7377419756409394,0.8524669307798861]",13,,1.4115508677639261,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve,cogzilla,primary,win,same margin,,4.510420731067672,"[4.34189639282503,4.5596946212770275]",13,True,4.1453286038508175,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,exact-feature,primary,win,same margin,,5.658226309880787,"[5.594885609218321,5.718582657937557]",13,True,4.944774003984119,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,exact-raster,primary,win,same margin,,4.679769041174691,"[4.625436771825396,4.698093797668175]",13,True,3.980624220701687,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,gdal-feature,primary,win,same margin,,3.4671729920653953,"[3.4405207501004873,3.522672612809734]",13,True,2.8763044653985483,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,gdal-raster,primary,win,same margin,,4.036553782181943,"[4.000426186103104,4.103673422542009]",13,True,4.799701331464745,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,exactextractr,primary,win,same margin,,8.621557177223961,"[8.444234898440591,9.349820152393752]",13,True,15.885472824249202,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,terrio,primary,win,same margin,,1.7449672226649078,"[1.618773043251833,1.803041079179661]",13,True,2.0606997437442525,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,cogzilla,primary,win,same margin,,9.599335499568133,"[9.512711207767058,9.710618723682545]",13,True,7.405777002847556,,closed-63efb72,full
+gha-52049175449-160935885399,hex,1,skarve-skv,skarve,primary,win,same margin,,2.1219716319218,"[2.099496688074093,2.1750205140705985]",13,True,1.8611140901604197,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,exact-feature,primary,win,same margin,,4.373404748225898,"[4.207952937377705,4.5433507649454485]",13,True,3.568592438773187,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,exact-raster,primary,win,same margin,,5.248416215938675,"[5.043283432825236,5.464097628491156]",13,True,4.654228374186157,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,gdal-feature,primary,win,same margin,,3.7254282426060703,"[3.6034085875805792,3.8949937946550226]",13,True,3.617171658046244,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,gdal-raster,primary,win,same margin,,6.290611840469475,"[6.025434591422543,6.574836510613825]",13,True,5.690134613491372,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,exactextractr,primary,win,same margin,,28.01531653696103,"[8.980883413326646,30.639404981999405]",13,True,19.751515174969533,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,terrio,primary,win,same margin,,1.6923437751727188,"[1.6033373960454893,1.7277744698835202]",13,True,1.5221547289467028,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,exact-feature,primary,win,same margin,,6.351330205044995,"[6.1097641024864355,6.644635317367365]",13,True,3.9923922300736727,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,exact-raster,primary,win,same margin,,7.720025480477914,"[7.157909580644234,8.006994740333784]",13,True,5.446661869153574,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,gdal-feature,primary,win,same margin,,5.42239468332824,"[5.0672917941969775,5.7051998931805]",13,True,3.6484559444754217,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,gdal-raster,primary,win,same margin,,9.25239550391035,"[8.825976105576416,9.639929920328294]",13,True,6.819851435232732,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,exactextractr,primary,win,same margin,,40.62992539612185,"[12.607227980910935,46.38450207345824]",13,True,19.270716692234867,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,2.49800132517976,"[2.3190630762312243,2.558380983346629]",13,,1.5291492885388853,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885399,landsat,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.4602604951643945,"[1.3467776004805925,1.52560208849628]",13,,0.9756576405164114,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,exact-feature,primary,win,same margin,,1.447093022200192,"[1.4201462354540895,1.4844410698398338]",13,True,1.6829081488227555,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,exact-raster,primary,win,same margin,,1.7628319512950428,"[1.709439218661389,1.8730004405454164]",13,True,2.717968648649271,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.3663012337341869,"[1.3447207059708177,1.4096289997378584]",13,,1.6242283540341473,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,gdal-raster,primary,win,same margin,,2.142092390491766,"[2.124564052252314,2.249781006325531]",13,True,3.261423582549434,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,exactextractr,primary,win,same margin,,11.301009727239329,"[3.430761316969559,12.158361491342585]",13,True,11.357004684581842,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.1660479450713404,"[1.1430289741922985,1.178716531887687]",13,,1.199550365337274,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,exact-feature,primary,win,same margin,,1.7605601171186172,"[1.6286664387054328,1.9977063626129419]",13,True,2.16217584765815,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,exact-raster,primary,win,same margin,,2.1382737411867323,"[1.9666540850790009,2.461133012265458]",13,True,3.229947809245432,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,gdal-feature,primary,win,same margin,,1.6788073240515546,"[1.5449500775015774,1.9691452205998095]",13,True,1.814784272784973,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,gdal-raster,primary,win,same margin,,2.647910284692325,"[2.4622696923161524,3.0482438036909563]",13,True,3.5256549816412384,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,exactextractr,primary,win,same margin,,13.455403258413043,"[4.275864578381476,16.784571370038105]",13,True,11.582836189225967,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.418038223791262,"[1.290044668409432,1.6122198102025924]",13,,1.408853279513366,,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885399,landsat,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.239703400372484,"[1.0944486087282204,1.3804961615913158]",13,,1.126716709862567,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,exact-feature,primary,loss,same margin,,0.5240021481134141,"[0.5220899317752844,0.5292244139696363]",13,True,0.6367324653117153,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,0.8231744395859671,"[0.79664941206688,0.8764113781906903]",13,,1.0020641590708725,,confirm-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,gdal-feature,primary,loss,same margin,,0.5352072277724311,"[0.5300654083904207,0.5385157816379116]",13,True,0.593910823914151,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,gdal-raster,primary,win,same margin,,1.9522327225916036,"[1.9198876310294954,2.0932434974046954]",13,True,2.525938877887121,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,exactextractr,primary,win,same margin,,1.0814340656710735,"[1.0397933117313276,1.1217581542588984]",13,False,1.393379627608654,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.4617215595111042,"[0.4540469330010643,0.48707264138381734]",13,,0.5930072510314048,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.7082909206124075,"[0.6985772887043075,0.7163688710492773]",13,,0.7260230945264593,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,exact-feature,primary,win,same margin,,5.425986283648645,"[5.337129667868398,5.471170200852895]",13,True,6.039678015104077,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,exact-raster,primary,win,same margin,,8.555767589185855,"[8.206942010167811,9.25163519195875]",13,True,8.618369480837618,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,gdal-feature,primary,win,same margin,,5.508146627275641,"[5.446864792814329,5.629444448200298]",13,True,5.430900050190841,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,gdal-raster,primary,win,same margin,,20.166584722184172,"[19.637324264598398,22.763382636257774]",13,True,20.85960298966261,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,exactextractr,primary,win,same margin,,11.192050434913195,"[10.632099699009224,11.683636624041117]",13,True,11.764076091130201,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,terrio,primary,win,same margin,,4.756831379392581,"[4.663010493477027,5.0280198058900964]",13,True,5.090584793871935,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,cogzilla,primary,win,same margin,,7.301461271986521,"[7.22792921920091,7.388621107456851]",13,True,6.627609756097562,,closed-63efb72,full
+gha-52049175449-160935885652,three,4,skarve-skv,skarve,primary,win,same margin,,10.32293620845761,"[10.180092248838381,10.739689830421398]",13,True,8.796886171842617,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,exact-feature,primary,loss,same margin,,0.5268816895945343,"[0.5160488084413626,0.5341991262399103]",13,True,0.6344617124921053,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,exact-raster,primary,win,same margin,,1.9260622779611334,"[1.652871750676066,2.229332315105044]",13,True,2.590479563700695,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,gdal-feature,primary,loss,same margin,,0.5352749711545606,"[0.5276836808753993,0.5385387773308723]",13,True,0.6353630988286088,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,gdal-raster,primary,win,same margin,,3.3173811506006214,"[3.2638550455552267,3.4615279014657143]",13,True,3.5275532380330143,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,exactextractr,primary,win,same margin,,1.070499093642286,"[1.0341065556853948,1.1506560518700002]",13,False,1.3816614451495497,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,terrio,primary,loss,same margin,,0.40205890081709367,"[0.3973203651326165,0.40615288095296354]",13,True,0.49411453389756443,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve,cogzilla,primary,loss,same margin,,0.668705232621366,"[0.6320926917025536,0.6789401856632036]",13,True,0.6828141594735835,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,exact-feature,primary,win,same margin,,5.496215540721477,"[5.32449636336676,5.707841809538252]",13,True,6.298944315106089,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,exact-raster,primary,win,same margin,,20.578201274971057,"[16.780531718611467,22.785711977595867]",13,True,25.687991086566875,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,gdal-feature,primary,win,same margin,,5.547241198260542,"[5.384602567490377,5.637785102453341]",13,True,6.4077907720660505,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,gdal-raster,primary,win,same margin,,34.92791734706696,"[33.54180563025458,35.609358265133785]",13,True,37.454383353251416,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,exactextractr,primary,win,same margin,,11.167011249399897,"[10.584894055330796,11.941537003556487]",13,True,14.3928256208584,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,terrio,primary,win,same margin,,4.18585416441032,"[4.040543332108146,4.291290010486398]",13,True,4.999471194640689,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,cogzilla,primary,win,same margin,,6.8243872628971785,"[6.524796776898631,7.1230375068454155]",13,True,7.0836727068065395,,closed-63efb72,full
+gha-52049175449-160935885652,three,1,skarve-skv,skarve,primary,win,same margin,,10.43159337146662,"[10.049630349923,10.684078864134376]",13,True,10.292925890165748,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,exact-feature,primary,loss,same margin,,0.3164537437880052,"[0.31038193943404685,0.32332557688520347]",13,True,0.44721518066776833,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,exact-raster,primary,loss,same margin,,0.3254454290850185,"[0.32109441092965624,0.33751927023870915]",13,True,0.4615506430887883,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,gdal-feature,primary,loss,same margin,,0.30824988362061784,"[0.2988419092675509,0.3172326605889452]",13,True,0.44671668091530614,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,gdal-raster,confirmation,inconclusive,original inconclusive,,0.7092591782244048,"[0.692130821072565,0.7402989436159436]",13,,0.8828624847858505,,confirm-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,exactextractr,confirmation,inconclusive,original inconclusive,,0.534054133620691,"[0.49152252704741983,0.57299102641874]",13,,1.06246128118384,,confirm-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,terrio,primary,loss,same margin,,0.3386137403403964,"[0.3202251377920559,0.3508621234801217]",13,True,0.5427512855665195,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve,cogzilla,confirmation,inconclusive,original inconclusive,,0.5723855274883712,"[0.5682099045366225,0.5846646513728745]",13,,0.8207362015203944,,confirm-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,exact-feature,primary,win,same margin,,4.773627926666047,"[4.7065956588503015,4.964517418708603]",13,True,4.619616361406211,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,exact-raster,primary,win,same margin,,4.93353278981817,"[4.873142237961162,5.069644724667614]",13,True,5.233086437438168,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,gdal-feature,primary,win,same margin,,4.628202817772316,"[4.577637691249591,4.77707624447079]",13,True,4.648164419268864,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,gdal-raster,primary,win,same margin,,10.684173793209853,"[10.495391335451185,11.026902661874018]",13,True,9.191688608732305,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,exactextractr,primary,win,same margin,,8.0259035863764,"[7.545011630260449,8.615464620056008]",13,True,12.34975610372983,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,terrio,primary,win,same margin,,5.2027127666769,"[4.7983236041960176,5.368786985085238]",13,True,5.3920356683910216,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,cogzilla,primary,win,same margin,,8.779633268447325,"[8.640425464528105,8.87059599630625]",13,True,8.320435722636798,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,4,skarve-skv,skarve,primary,win,same margin,,15.163883785997182,"[14.912429891365363,15.384414287301935]",13,True,10.577591840421789,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,exact-feature,primary,loss,same margin,,0.5618652656969418,"[0.5531875640179108,0.5690652463725133]",13,True,0.7274866059012783,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.7460515970349738,"[0.7397398287970322,0.7490406644067874]",13,,0.8856680948286261,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.5680400906060296,"[0.560390492488012,0.578844601070782]",13,,0.7259392069278654,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.1335845794249315,"[1.1163063953441836,1.1488516828764554]",13,,1.2237763310751943,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.6902407439280716,"[0.6696237356037587,0.7662564192353933]",13,,1.631063638520504,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.45120556909759535,"[0.44645294230581317,0.47579680837183574]",13,,0.5838156923157004,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.7725899158808824,"[0.7243311793679418,0.8111880807554004]",13,,1.0438117918830743,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,exact-feature,primary,win,same margin,,8.43365339886125,"[8.36706823160155,8.561313350827929]",13,True,6.653949288429537,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,exact-raster,primary,win,same margin,,11.064225798642125,"[10.58519090494499,12.043911213255788]",13,True,8.613470186385193,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,gdal-feature,primary,win,same margin,,8.514047250027128,"[8.335561480756821,8.820032690675234]",13,True,7.536456990158243,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,gdal-raster,primary,win,same margin,,16.890373508209077,"[16.135953131088446,17.49346616474107]",13,True,12.223952335624638,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,exactextractr,primary,win,same margin,,10.24089294872293,"[10.050862196248723,12.009053398863317]",13,True,15.466281870652342,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,terrio,primary,win,same margin,,6.875546519112954,"[6.520451944318757,7.141345661905551]",13,True,5.540071170244255,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,cogzilla,primary,win,same margin,,11.364014853691144,"[10.978443043913192,12.044791983345137]",13,True,9.978100646630494,,closed-63efb72,full
+gha-52049175449-160935885652,thirty,1,skarve-skv,skarve,primary,win,same margin,,14.826317515571843,"[14.328720304995791,15.23816856441721]",13,True,9.366827137933088,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,exact-feature,primary,inconclusive,original inconclusive,,0.6199455472051862,"[0.6149154323928041,0.6265268519372749]",13,,0.7181435650893517,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,exact-raster,primary,loss,same margin,,0.40586643932690786,"[0.4033290623129463,0.41965357958852206]",13,True,0.5773533577043127,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,gdal-feature,primary,loss,same margin,,0.5596448850241612,"[0.5545346130819917,0.5720202066283587]",13,True,0.6388245769314262,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,0.7177614622424632,"[0.709181195041647,0.7553091802334164]",13,,1.0545219438278242,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,exactextractr,primary,inconclusive,original inconclusive,,0.672235773514245,"[0.6497406109317542,0.7867740994326384]",13,,1.180202812960239,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.5331397439779362,"[0.5240477219775787,0.5592527855598559]",13,,0.6588848265657382,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve,cogzilla,primary,inconclusive,original inconclusive,,0.9777948706817471,"[0.9704005407805512,1.0102844845257546]",13,,0.9674460613792545,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,exact-feature,primary,win,same margin,,4.016146198557417,"[3.9907356773942997,4.089196984996527]",13,True,4.374984031957859,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,exact-raster,primary,win,same margin,,2.628851736024571,"[2.597857123083597,2.7467079603514377]",13,True,3.143807855998073,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,gdal-feature,primary,win,same margin,,3.6330207600135807,"[3.590783694562214,3.713040436973525]",13,True,3.8598944282579097,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,gdal-raster,primary,win,same margin,,4.682788539783321,"[4.586518177669957,4.8923897969075725]",13,True,6.210017065106015,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,exactextractr,primary,win,same margin,,4.366635981664476,"[4.2011624855721195,5.0960420885815685]",13,True,7.249392206903162,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,terrio,primary,win,same margin,,3.4707585651400397,"[3.3636721314800946,3.5700077011617988]",13,True,3.980288407348253,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,cogzilla,primary,win,same margin,,6.344235635271815,"[6.274602322617263,6.581738088464038]",13,True,5.747868957756529,,closed-63efb72,full
+gha-52049175449-160935885652,drive,4,skarve-skv,skarve,primary,win,same margin,,6.477135040739707,"[6.456579022424443,6.568564351885968]",13,True,6.256561654070114,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,exact-feature,primary,loss,same margin,,0.6469354023019278,"[0.6424537914982492,0.6553047496588085]",13,True,0.7577857018883137,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.7797255483644885,"[0.6460961248307608,0.808235166814831]",13,,0.9527179701790681,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.6058538660686389,"[0.6015152153465791,0.6127126548306272]",13,,0.7266134247328697,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,gdal-raster,primary,win,same margin,,1.1105974154267901,"[1.1076358726588897,1.1231421209184742]",13,True,2.061026439224288,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,exactextractr,primary,win,opposite margin,,0.8987854153521853,"[0.8391745000632664,1.0027954781951645]",13,False,1.5860709404271505,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.7209879311159152,"[0.7054021969233137,0.7328868538542441]",13,,0.8173625244379179,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve,cogzilla,primary,inconclusive,original inconclusive,,1.0587731561848108,"[1.0552560918852816,1.0673860959859562]",13,,1.0652076940145299,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,exact-feature,primary,win,same margin,,3.98706584050694,"[3.8700178366465035,4.057796805385376]",13,True,4.295940052514094,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,exact-raster,primary,win,same margin,,4.708300459090124,"[3.9700327173189938,4.92895919295127]",13,True,5.5627012650346925,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,gdal-feature,primary,win,same margin,,3.7432962125922566,"[3.4724485883445273,3.790900840092714]",13,True,4.283097269145735,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,gdal-raster,primary,win,same margin,,6.790732333183604,"[6.706239563249394,6.960832399778922]",13,True,11.037917841138775,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,exactextractr,primary,win,same margin,,5.486286971486554,"[5.068648832512826,6.286718848721029]",13,True,10.07776778206437,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,terrio,primary,win,same margin,,4.381434884436779,"[4.279569747536697,4.555145985407396]",13,True,4.882715213484398,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,cogzilla,primary,win,same margin,,6.5230436014248925,"[6.386814764823202,6.591436535576568]",13,True,6.264399046195618,,closed-63efb72,full
+gha-52049175449-160935885652,drive,1,skarve-skv,skarve,primary,win,same margin,,6.144851375740393,"[6.038407320327016,6.25122492867087]",13,True,5.831053328614723,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,exact-feature,primary,win,same margin,,2.239571585431891,"[2.0309943172518494,2.328937097394862]",13,True,2.1864641111101513,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,exact-raster,primary,win,same margin,,1.7696403644039762,"[1.6122222347201245,1.8436398111022723]",13,True,1.7668412218028466,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.1936407050081934,"[1.0957830827527937,1.2538455266904909]",13,,1.092525915340188,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.1998488549093382,"[1.0931631215663153,1.2532032436389164]",13,,1.1362580335695969,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,exactextractr,primary,win,same margin,,3.996545370210488,"[3.5083597051489948,4.135121858315594]",13,True,5.4872388171618,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,terrio,primary,win,same margin,,1.4455796736792617,"[1.330950346284058,1.5297122896852577]",13,True,1.7826229609826816,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve,cogzilla,primary,win,same margin,,3.8090231208743632,"[3.446722343379772,3.9565916162867247]",13,True,3.1589571797198857,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,exact-feature,primary,win,same margin,,2.3069559382907356,"[2.074057891241708,2.3648961498721026]",13,True,1.9012998637466552,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,exact-raster,primary,win,same margin,,1.8232271860038805,"[1.6538397886998761,1.8769410556292183]",13,True,1.5391376080885117,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.238372212527596,"[1.1167728310254965,1.2736568571213709]",13,,0.9622547622720506,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,gdal-raster,primary,inconclusive,original inconclusive,,1.2434454828579125,"[1.1276328765936154,1.266753603336102]",13,,1.124100711476548,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,exactextractr,primary,win,same margin,,4.032919386193964,"[3.647366437537603,4.146043178330202]",13,True,4.908389401037375,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,terrio,primary,win,same margin,,1.4998253662211452,"[1.374014980881121,1.546751711298024]",13,True,1.485586043567295,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,cogzilla,primary,win,same margin,,3.897823602555579,"[3.5371241388227035,4.018030770866344]",13,True,2.7682614963202252,,closed-63efb72,full
+gha-52049175449-160935885652,admin,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0252710063611887,"[0.8983173081717208,1.1308783285205006]",13,,0.8708371083727044,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.2547803943230453,"[1.2372680155274918,1.2641383673462216]",13,,1.380877028792873,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.0185417931339047,"[1.0099171217225682,1.029856572599463]",13,,1.0689238042954285,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.6857690697107628,"[0.6814271219466848,0.6900076463902491]",13,,0.7574505259275619,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,gdal-raster,primary,loss,same margin,,0.6879759575820011,"[0.6817650748399877,0.6940618618918228]",13,True,0.703371907219688,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,exactextractr,primary,win,same margin,,2.2285417656410322,"[2.199594137724666,2.2660792780149235]",13,True,2.7748286288359614,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,terrio,primary,win,same margin,,1.9688115401522384,"[1.9429724296739126,1.9850936428868609]",13,True,2.02313590831399,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve,cogzilla,primary,win,same margin,,2.171134903918064,"[2.142187923817759,2.1859407287010235]",13,True,1.9713220283868038,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,exact-feature,primary,inconclusive,original inconclusive,,1.2058759712566467,"[1.2014239098318844,1.21026741799218]",13,,1.326866696033577,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,0.9813857318116458,"[0.9764011972401893,0.986755963268446]",13,,1.0882083689394169,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,0.6601616945386816,"[0.6546444620760208,0.6642734866868877]",13,,0.7256102205593912,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,gdal-raster,primary,loss,same margin,,0.6630583322252421,"[0.6553765011850503,0.6674607830868375]",13,True,0.6838000889445294,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,exactextractr,primary,win,same margin,,2.137412989378505,"[2.1143280556588273,2.207499758992847]",13,True,2.6274274748493713,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,terrio,primary,win,same margin,,1.8918910890133154,"[1.8848866952443184,1.8969992719368327]",13,True,1.9877530966044339,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,cogzilla,primary,win,same margin,,2.087836192990638,"[2.061402646441624,2.0999003746210554]",13,True,1.8844567456797983,,closed-63efb72,full
+gha-52049175449-160935885652,admin,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,0.9628942004528775,"[0.9495202919007818,0.9728523998672949]",13,,0.9731568411090226,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,exact-feature,primary,win,same margin,,2.157081642713587,"[2.0418279119044427,2.2322663287773357]",13,True,1.9597857849306228,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,exact-raster,primary,inconclusive,original inconclusive,,2.088476569732019,"[1.9644675578344917,2.1838403708857816]",13,,1.8556576988473297,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,2.0049170650739963,"[1.9513366668693777,2.065685017429514]",13,,1.959501193599121,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,2.2434341972266996,"[2.1441426395614345,2.3630852585163753]",13,,2.187716744295586,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,exactextractr,primary,win,same margin,,6.70860482526652,"[6.541299457737667,8.00617091705662]",13,True,9.928057696050947,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,terrio,primary,inconclusive,original inconclusive,,1.3264469164599817,"[1.1753180959806941,1.4635221402674676]",13,,1.3817793374432974,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve,cogzilla,primary,win,same margin,,3.323216692271609,"[3.1572107878279647,3.5329396930106434]",13,True,2.867022364178796,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,exact-feature,primary,win,same margin,,2.1580459282719615,"[2.0738519973012783,2.213495058249254]",13,True,2.1387261633682217,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,exact-raster,primary,inconclusive,original inconclusive,,2.0502796767605425,"[2.009585946155577,2.175330030159684]",13,,1.8065505764728285,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,2.0133773564416715,"[1.9538954077660577,2.097282217745261]",13,,2.204005018186089,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,gdal-raster,primary,win,same margin,,2.2319373108230423,"[2.1842150116647105,2.317209969971184]",13,True,2.182888399292168,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,exactextractr,primary,win,same margin,,6.876177480004591,"[6.650455412446243,8.030055514030419]",13,True,9.603958262676114,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.3512371862073804,"[1.191598345841856,1.4568685743042902]",13,,1.3838251564333093,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,cogzilla,primary,win,same margin,,3.336438702638365,"[3.1746891709614897,3.3995417914564]",13,True,3.0023062771142515,,closed-63efb72,full
+gha-52049175449-160935885652,coast,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0140455167275404,"[0.9361350148276402,1.0569186147813605]",13,,0.9444028794956485,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.7737154138588922,"[1.720232689100833,1.8220249828508075]",13,,1.7053307571519096,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,1.7564483286698886,"[1.6900232595258662,1.8289093419803468]",13,,1.6639040959447975,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.5917112579678696,"[1.5299447961015404,1.6364688446177302]",13,,1.4868799273848254,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.656140037234764,"[1.6208812904244794,1.69632285727893]",13,,1.7065785752720344,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,exactextractr,primary,win,same margin,,6.495883273126706,"[6.1295234257025095,6.6365423246697395]",13,True,7.953294448294705,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.2764864121626085,"[1.2418744854970705,1.3124885611594581]",13,,1.1538789152006341,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve,cogzilla,primary,win,same margin,,3.274368837061698,"[3.159045145252394,3.3270155140189814]",13,True,2.9822929996440934,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,exact-feature,primary,win,same margin,,1.8464180060146274,"[1.7692454188762918,1.9102100644720812]",13,True,1.9705833545222948,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,exact-raster,primary,win,same margin,,1.8257032026051447,"[1.7328898732802767,1.8642923529455249]",13,True,1.9281839141940815,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,gdal-feature,primary,win,same margin,,1.6338593334549203,"[1.555588258299601,1.7044232937844663]",13,True,1.6738161538343586,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,gdal-raster,primary,win,same margin,,1.7242720126256967,"[1.6624810013900702,1.773786351769585]",13,True,1.8625589679063357,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,exactextractr,primary,win,same margin,,6.696418204281849,"[6.418822051833694,7.2853000946987745]",13,True,9.493531389868346,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.3066859770835284,"[1.2729582051438983,1.369592422627578]",13,,1.2452501758381422,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,cogzilla,primary,win,same margin,,3.375646201573493,"[3.258951041280987,3.4565022583245026]",13,True,3.447689649416783,,closed-63efb72,full
+gha-52049175449-160935885652,coast,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.0450431407396517,"[1.005534612169576,1.0628409616806305]",13,,1.2014464889167462,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,exact-feature,primary,win,same margin,,8.457202844995225,"[7.9996231534986295,8.68344047814585]",13,True,7.293257925740962,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,exact-raster,primary,win,same margin,,5.817585834437941,"[5.616047311294373,6.057975620969798]",13,True,3.8340148636310025,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,gdal-feature,primary,win,same margin,,2.4051650972284397,"[2.351763120983222,2.5313806950998963]",13,True,2.580614698598669,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,gdal-raster,primary,win,same margin,,2.148893118465436,"[2.0458524707625996,2.203848313967504]",13,True,2.1805685207602328,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,exactextractr,primary,win,same margin,,18.29264765038066,"[17.522876982014427,19.278471488443554]",13,True,24.604408209623905,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,terrio,primary,win,same margin,,1.636512030781411,"[1.565597757267466,1.721836518696118]",13,True,1.818655555853575,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve,cogzilla,primary,win,same margin,,18.958834586831816,"[18.095069446983956,19.497719166348062]",13,True,11.064551417783276,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,exact-feature,primary,win,same margin,,13.04512292005277,"[12.867026549017284,13.258987608198645]",13,True,9.047421153019332,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,exact-raster,primary,win,same margin,,9.008703243450299,"[8.762413494920487,9.18812176255698]",13,True,4.839285467365836,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,gdal-feature,primary,win,same margin,,3.7340093833622143,"[3.6778687580114187,3.8000857770515264]",13,True,3.1257340581516595,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,gdal-raster,primary,win,same margin,,3.30262154671569,"[3.1403774664287964,3.359273151218754]",13,True,2.9622053328906537,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,exactextractr,primary,win,same margin,,28.202173616447922,"[26.91048489597091,29.075334528531204]",13,True,32.99611490771052,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,terrio,primary,win,same margin,,2.548766400754121,"[2.4578230821562954,2.6384153530448344]",13,True,2.5494203034846468,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,cogzilla,primary,win,same margin,,29.190911731749605,"[28.578594807720815,29.664029887583204]",13,True,13.905162989517141,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.5387102032028406,"[1.461393049027677,1.5759333770140054]",13,,1.44518373897806,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,exact-feature,primary,win,same margin,,4.111330818510006,"[4.030576110946613,4.175863394311795]",13,True,4.133534197023151,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,exact-raster,primary,win,same margin,,3.3428604984075188,"[3.254740129465263,3.382896624257446]",13,True,3.57076502293228,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.8390313525659946,"[0.8159785693359285,0.8716481206059522]",13,,1.1750299527930492,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.6729769677592587,"[1.4963012985516149,1.6905789167871033]",13,,2.468437358270709,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,exactextractr,primary,win,same margin,,10.080849763599673,"[9.812917720542556,10.45156867723096]",13,True,14.033754509941655,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,terrio,primary,win,same margin,,1.8517221948465332,"[1.798814837695731,1.8888920565754619]",13,True,2.2188722597463975,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve,cogzilla,primary,win,same margin,,10.116754875165508,"[9.932915027443897,10.206073425537754]",13,True,6.990794941986781,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,exact-feature,primary,win,same margin,,5.768518461019121,"[5.701292360075831,5.838942887200575]",13,True,6.412954971658127,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,exact-raster,primary,win,same margin,,4.72331652850169,"[4.590290450736434,4.893808430951162]",13,True,5.881258977377454,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,gdal-feature,primary,inconclusive,original inconclusive,,1.180495289515866,"[1.1409502212218146,1.3255800856199438]",13,,1.9759075381039506,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,gdal-raster,primary,win,same margin,,2.3481990915070408,"[2.2972279147110877,2.391229262699196]",13,True,3.6025857160485173,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,exactextractr,primary,win,same margin,,14.315623923239965,"[13.722146094574914,14.872530898773837]",13,True,21.64672604142397,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,terrio,primary,win,same margin,,2.6124346114268504,"[2.5358514887530346,2.6432533899414454]",13,True,3.2304808310188946,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,cogzilla,primary,win,same margin,,14.175618695515274,"[13.963883012341137,14.325297244110413]",13,True,11.171337449563953,,closed-63efb72,full
+gha-52049175449-160935885652,boxes,1,skarve-skv,skarve,primary,win,same margin,,1.3982600329201773,"[1.3755397807809484,1.4268120139240854]",13,True,1.5719822936521979,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,exact-feature,primary,win,same margin,,1.658319112488399,"[1.6194432018717688,1.7501695755117788]",13,True,1.846034878809997,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,exact-raster,confirmation,inconclusive,original inconclusive,,1.1649159062822085,"[1.0818087914174717,1.2088105212019706]",13,,1.1740437175780885,,confirm-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.389680760895544,"[1.3576753654272793,1.5006600741030618]",13,,1.5716324058439315,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,gdal-raster,primary,inconclusive,original inconclusive,,1.3485222155889462,"[1.269647665740258,1.4301998297419893]",13,,1.6143055159417778,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,exactextractr,primary,win,same margin,,2.250102476066788,"[2.0872959037177625,2.487089000942813]",13,True,4.04603153915709,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,terrio,confirmation,inconclusive,original inconclusive,,0.5568790898054539,"[0.5324912197327536,0.5864672586628655]",13,,0.9555717433812703,,confirm-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve,cogzilla,primary,win,same margin,,3.1920702433014285,"[3.0057546980482583,3.3408503867741657]",13,True,2.8819839994329626,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,exact-feature,primary,win,same margin,,4.025290637352592,"[3.9476787638993063,4.108476007699294]",13,True,4.543078017338021,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,exact-raster,primary,win,same margin,,2.741252286385842,"[2.722440983039217,2.8208016902395134]",13,True,2.7893555731571555,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,gdal-feature,primary,win,same margin,,3.4028996293273845,"[3.358607519262395,3.4679669079595397]",13,True,3.6552660349582258,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,gdal-raster,primary,win,same margin,,3.219535138353761,"[3.1624558771695006,3.2889100219319323]",13,True,4.0543039617401115,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,exactextractr,primary,win,same margin,,5.40397082804395,"[4.973621578864946,5.661738697611283]",13,True,9.136799181263981,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,terrio,primary,win,same margin,,1.3196897208305156,"[1.2829473000358305,1.388463603343197]",13,True,2.281684106943514,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,cogzilla,primary,win,same margin,,7.610278554725259,"[7.533137969922566,7.658735154111624]",13,True,7.012014559946526,,closed-63efb72,full
+gha-52049175449-160935885652,retail,4,skarve-skv,skarve,primary,win,same margin,,2.4329696789550574,"[2.276451986826774,2.5175806210877094]",13,True,2.5114849213501267,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,exact-feature,primary,inconclusive,original inconclusive,,1.0941410130456977,"[1.0736401338113155,1.1088167075330837]",13,,1.343061205394927,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,exact-raster,primary,inconclusive,original inconclusive,,0.9275201266129797,"[0.9187756531757933,0.9390534047204839]",13,,1.0289083149654303,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,0.9439669112117115,"[0.9394287313779692,0.9530926439849089]",13,,0.9917886329032983,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,gdal-raster,primary,win,same margin,,1.1798831324110701,"[1.1684385478950263,1.1886485600774161]",13,True,2.05648296049008,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,exactextractr,primary,win,same margin,,1.6098669900544669,"[1.5071165856247795,1.8208554285467875]",13,True,3.591232857785625,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.680863047153664,"[0.6421183849719467,0.7034012449045348]",13,,0.9006319096281172,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve,cogzilla,primary,win,same margin,,2.079447418115877,"[2.0532473774199382,2.09688464634449]",13,True,1.9524860374523445,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,exact-feature,primary,win,same margin,,2.9704898279650704,"[2.9141915083038232,3.022555275938305]",13,True,3.3003783364615584,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,exact-raster,primary,win,same margin,,2.524695227069881,"[2.5037331524035324,2.5656643945209536]",13,True,2.8201339162038757,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,gdal-feature,primary,win,same margin,,2.5671432837784947,"[2.543104562498984,2.602014856848808]",13,True,2.2812652503036985,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,gdal-raster,primary,win,same margin,,3.2030093312383223,"[3.1872685246381494,3.2274127225213203]",13,True,4.697355994452812,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,exactextractr,primary,win,same margin,,4.418069336759127,"[4.117928091490757,4.917549324403325]",13,True,8.883047084405648,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,terrio,primary,win,same margin,,1.8384808527898782,"[1.7679619045522466,1.9010524301829834]",13,True,2.42816384345036,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,cogzilla,primary,win,same margin,,5.646126061936948,"[5.593889805240637,5.735343136013189]",13,True,4.721078112580388,,closed-63efb72,full
+gha-52049175449-160935885652,retail,1,skarve-skv,skarve,primary,win,same margin,,2.7075922812338478,"[2.700221227272673,2.764270047364016]",13,True,2.4413099190918253,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,exact-feature,primary,win,same margin,,2.435489379846472,"[2.3761046860603154,2.5057091701837972]",13,True,2.556948728381304,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,exact-raster,primary,win,same margin,,1.8166602209443528,"[1.7867759262909961,1.8424156707981751]",13,True,1.740029763480985,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,gdal-feature,primary,win,same margin,,1.499666777754253,"[1.4520480967025264,1.5218305160028534]",13,True,1.5788525002737324,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,gdal-raster,primary,win,same margin,,1.5076890019065003,"[1.45364682282112,1.5264269078685002]",13,True,1.6164228722402332,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,exactextractr,primary,win,same margin,,3.730223692971772,"[3.5401359329668534,3.854099967028678]",13,True,6.084213722632923,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,terrio,primary,inconclusive,original inconclusive,,0.36175616000549166,"[0.3529348261267444,0.3987768645745057]",13,,0.679523480984495,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve,cogzilla,primary,win,same margin,,4.023014400954076,"[3.9025385803719814,4.0917607173692945]",13,True,3.506217525148696,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,exact-feature,primary,win,same margin,,14.268149454214353,"[12.544494243636422,14.544918742491483]",13,True,11.55622195660896,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,exact-raster,primary,win,same margin,,10.469593846038537,"[9.250470990261165,10.854163197011673]",13,True,7.757403987652997,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,gdal-feature,primary,win,same margin,,8.667698675954043,"[7.675533925382457,8.913305527006926]",13,True,5.571535651753939,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,gdal-raster,primary,win,same margin,,8.652659943248826,"[7.727884508405078,8.890320714302385]",13,True,6.764152715203495,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,exactextractr,primary,win,same margin,,21.60195389647531,"[19.11880871189544,22.544591271882524]",13,True,24.289580468007745,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,terrio,primary,win,same margin,,2.079233400695637,"[1.8229414769425518,2.3640049105907086]",13,True,2.774574011155673,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,cogzilla,primary,win,same margin,,23.3859754979733,"[21.008560387304602,23.90555168418726]",13,True,13.491146778081806,,closed-63efb72,full
+gha-52049175449-160935885652,hex,4,skarve-skv,skarve,primary,win,same margin,,5.744658583683268,"[5.004668549245704,6.102012551357467]",13,True,3.640286967327046,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,exact-feature,primary,win,same margin,,2.732965401048266,"[2.657193106004276,2.7506062436520136]",13,True,2.9365586934072927,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,exact-raster,primary,win,same margin,,2.199438008590427,"[2.1712943205903477,2.2224592220468278]",13,True,2.2055622278831626,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,gdal-feature,primary,win,same margin,,1.6410758878728908,"[1.6037931642973449,1.6726827894121807]",13,True,1.7929474672332764,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,gdal-raster,primary,win,same margin,,1.9050775824815493,"[1.8632523437595763,1.9347127049159922]",13,True,2.728880228441946,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,exactextractr,primary,win,same margin,,3.986464445378768,"[3.907383767745529,4.210205069263238]",13,True,8.31236544566217,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,terrio,primary,inconclusive,original inconclusive,,0.8249309864739874,"[0.8030244103827155,0.840713239473277]",13,,1.4115508677639261,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve,cogzilla,primary,win,same margin,,4.544718032909276,"[4.4718377897091255,4.620906514006488]",13,True,4.1453286038508175,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,exact-feature,primary,win,same margin,,5.744569230229684,"[5.681350295809802,5.771585309271497]",13,True,4.944774003984119,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,exact-raster,primary,win,same margin,,4.6513963723004546,"[4.584266821979788,4.711890290724772]",13,True,3.980624220701687,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,gdal-feature,primary,win,same margin,,3.485510674763243,"[3.4331280016807235,3.5173051792050445]",13,True,2.8763044653985483,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,gdal-raster,primary,win,same margin,,4.038387263691414,"[3.9955382724108364,4.0759365562592755]",13,True,4.799701331464745,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,exactextractr,primary,win,same margin,,8.442465643282354,"[8.286754577448093,8.76186372679237]",13,True,15.885472824249202,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,terrio,primary,win,same margin,,1.7595564810389153,"[1.6822381464687544,1.7834131630303354]",13,True,2.0606997437442525,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,cogzilla,primary,win,same margin,,9.6401649327159,"[9.48831008732056,9.716922347692538]",13,True,7.405777002847556,,closed-63efb72,full
+gha-52049175449-160935885652,hex,1,skarve-skv,skarve,primary,win,same margin,,2.1118398743934805,"[2.081101414930757,2.161893773263628]",13,True,1.8611140901604197,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,exact-feature,primary,win,same margin,,4.208122844961657,"[4.084098672434458,4.445694475731094]",13,True,3.568592438773187,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,exact-raster,primary,win,same margin,,5.140012006911825,"[5.001369005604441,5.272874259728386]",13,True,4.654228374186157,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,gdal-feature,primary,win,same margin,,3.654522412658491,"[3.474625283638762,3.769526640158656]",13,True,3.617171658046244,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,gdal-raster,primary,win,same margin,,6.073060212105271,"[5.934142349780224,6.418240359289321]",13,True,5.690134613491372,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,exactextractr,primary,win,same margin,,23.692696315869863,"[8.785973499873407,29.04895869252722]",13,True,19.751515174969533,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,terrio,primary,win,same margin,,1.6576969788380003,"[1.5904690298153674,1.6819724256328028]",13,True,1.5221547289467028,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,exact-feature,primary,win,same margin,,6.487639198892981,"[5.62749058161048,6.6813087055064]",13,True,3.9923922300736727,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,exact-raster,primary,win,same margin,,7.867624573483827,"[6.848899711949675,7.995962080746548]",13,True,5.446661869153574,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,gdal-feature,primary,win,same margin,,5.489634545873423,"[4.9197725285041445,5.680997310393009]",13,True,3.6484559444754217,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,gdal-raster,primary,win,same margin,,9.21803996924657,"[8.043346358450144,9.556938034743022]",13,True,6.819851435232732,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,exactextractr,primary,win,same margin,,34.463920671393524,"[13.380115894478015,44.67323608466605]",13,True,19.270716692234867,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,terrio,primary,inconclusive,original inconclusive,,2.4903474296876507,"[2.1306114851040268,2.6302177548590855]",13,,1.5291492885388853,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885652,landsat,4,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.507085067358458,"[1.3272248277412957,1.588630328918872]",13,,0.9756576405164114,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,exact-feature,primary,win,same margin,,1.432475805598414,"[1.4102068721424323,1.449791785555972]",13,True,1.6829081488227555,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,exact-raster,primary,win,same margin,,1.7289509156559313,"[1.7071268687257939,1.7500701331177555]",13,True,2.717968648649271,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,gdal-feature,primary,inconclusive,original inconclusive,,1.3400767394963877,"[1.3196560403700799,1.3567653917333922]",13,,1.6242283540341473,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,gdal-raster,primary,win,same margin,,2.150779557207724,"[2.129064860080017,2.1986037521285535]",13,True,3.261423582549434,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,exactextractr,primary,win,same margin,,10.950064630679906,"[3.5509286250705845,11.560545871799153]",13,True,11.357004684581842,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,terrio,primary,inconclusive,original inconclusive,,1.1885891419968224,"[1.1679689145179482,1.199553385039002]",13,,1.199550365337274,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,exact-feature,primary,win,same margin,,1.7609509779088897,"[1.6446532100125208,2.0239833917662677]",13,True,2.16217584765815,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,exact-raster,primary,win,same margin,,2.1327133276866044,"[1.9067865125752195,2.4748612335679967]",13,True,3.229947809245432,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,gdal-feature,primary,win,same margin,,1.675964682558852,"[1.5253528225521151,1.8831852085069813]",13,True,1.814784272784973,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,gdal-raster,primary,win,same margin,,2.6845068361396964,"[2.5105787130009465,3.0237095711926214]",13,True,3.5256549816412384,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,exactextractr,primary,win,same margin,,12.138030611111716,"[4.392977358946344,16.348343003848722]",13,True,11.582836189225967,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,terra,primary,excluded,excluded replication,terra different definition,,,0,,,terra different definition,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,terrio,primary,inconclusive,original inconclusive,,1.4462621128558715,"[1.3013655385654894,1.6863091719424834]",13,,1.408853279513366,,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,cogzilla,primary,excluded,excluded replication,cogzilla excluded,,,0,,,cogzilla failed,closed-63efb72,full
+gha-52049175449-160935885652,landsat,1,skarve-skv,skarve,primary,inconclusive,original inconclusive,,1.2485519915965917,"[1.114212478080033,1.4141497456213503]",13,,1.126716709862567,,closed-63efb72,full

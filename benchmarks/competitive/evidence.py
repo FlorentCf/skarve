@@ -476,7 +476,11 @@ def crossovers(group, competitors, builds, folder, name, cpu, meta, *, raster=No
     scope = ("local build only, excludes upload" if boundary.startswith("http") else
              "local build, excludes object setup" if boundary == "resident" else
              "local build, unconstrained" if boundary == "constrained" else "local build")
-    for key, records in builds.items():
+    # The archived fixed-zone builder returns the intersection of two sets.
+    # Preserve the declared order of prepared operators across Python hash seeds.
+    order = [k for k in builds if k not in CACHED] + [k for k in CACHED if k in builds]
+    for key in order:
+        records = builds[key]
         indexed = group.get(key)
         b = records.get((cpu,name if key in CACHED else raster))
         if not (b and indexed and indexed[1]):

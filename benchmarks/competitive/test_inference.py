@@ -12,6 +12,18 @@ from inference import HIGH, LOW, bounds, crossover, decision, first_cheaper, ind
 
 
 class Intervals(unittest.TestCase):
+    def test_operator_cost_order_is_independent_of_build_dictionary(self):
+        stored = ("geohalo-ram", "extractrs-ram", "geohalo-npz")
+        costs = {(4,"three"):dict(costs=[20,22,21],bytes=11,original=42)}
+        group = {k:(dict(ms=t,index=k in stored),dict(enumerate([t]*13,1)))
+                 for k,t in (("skarve",12),("terrio",9),*zip(stored,(1,2,3)))}
+        def prices(order):
+            return list(crossovers(group,["terrio"],dict.fromkeys(order,costs),Path("operators"),
+                                   "three",4,dict(boundary="warm-files",stage="secondary")))
+        rows = prices(stored)
+        self.assertEqual(rows,prices(reversed(stored)))
+        self.assertEqual([r["target"] for r in rows if r["alternative"]=="terrio"],list(stored))
+
     def test_summary_is_bound_to_retained_source_and_not_skv(self):
         common = dict(commit="x", library_sha256="y", holdout="z", cpu_ids=[0,1])
         meta = dict(common, scripts={"build_index.py":"p"}, rsi_indexes={"1/pop.tif.rsi":"3"})
