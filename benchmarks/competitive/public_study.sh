@@ -123,7 +123,15 @@ case "$1" in
         for component in "${components[@]}"; do
             phase="install $component"
             echo "Installing $component"
-            bash "$root/env/install.sh" "$work" "$component"
+            # Expose only short compiler diagnostics. The runner log itself can require a
+            # signed download, whereas the GitHub checks API also works in a restricted VM.
+            if ! bash "$root/env/install.sh" "$work" "$component" 2>&1 | tee "$work/compiler.log"; then
+                grep -E ':[0-9]+:[0-9]+: (fatal )?error:|^CMake Error|cc1plus:|/ld:|^make.*Error|^ERROR: compilation failed' \
+                    "$work/compiler.log" | grep -vE '(https?://|=|@|[[:cntrl:]])' | sed -n '1,4p' | \
+                    cut -c1-240 | sed -e 's/%/%25/g' -e "s/^/::error title=Build $component::/" || true
+                echo "::error title=Locked study::Failure during $phase"
+                exit 1
+            fi
         done
         if [[ $STUDY == changing ]]; then
             phase="install geometry reuse readers"
