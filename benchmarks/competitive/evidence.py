@@ -67,6 +67,9 @@ def validate(metadata):
     elif metadata.get("category")=="response":
         from response import verify
         verify(metadata)
+    elif metadata.get("category")=="nested":
+        from nested import verify
+        verify(metadata)
     else:
         must(set(metadata["cases"]) <= set(CASES), "Unknown cases")
     stage = metadata["stage"]
@@ -444,7 +447,11 @@ def cog_builds(folder, meta, *, repacked=REPACKED, settings=None):
         must(info.get("settings")==settings, "Different repack settings")
     for key in ("holdout", "cpu_ids"):
         must(info[key] == meta[key], f"Different {key} for the COG")
-    must(meta["scripts"]["retile.py"] == info["program"], "Different repacking script")
+    if meta.get("category")=="nested":
+        from nested import COG_BUILDER
+        must(meta["cog_builder"]==COG_BUILDER==info["program"],"Different nested repack")
+    else:
+        must(meta["scripts"]["retile.py"] == info["program"], "Different repacking script")
     records = list(rows(folder/"builds.jsonl"))
     result = {}
     for path, digest in meta["cog_files"].items():
@@ -527,6 +534,9 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
     elif meta.get("category")=="grid":
         from changing import DESIGN
         extra = DESIGN
+    elif meta.get("category")=="nested":
+        from nested import DESIGN
+        extra = DESIGN
     integral_key = "prefix-map" if "prefix-map" in meta["engines"] else "numpy-integral"
     builds = {"skarve-skv":verified_builds(build, meta), integral_key:integral_builds(integral,meta)}
     if "skarve-carve-skv" in meta["engines"]:
@@ -542,7 +552,11 @@ def analyze(folder, build=None, complete_only=False, integral=None, database=Non
         from operator_builds import checked
         builds.update(checked(operators,meta))
     by_engine = defaultdict(list)
-    for r in rows(folder/"trials.jsonl"):
+    trials = rows(folder/"trials.jsonl")
+    if meta.get("category")=="nested":
+        from nested import check_schedule
+        trials = check_schedule(meta,trials)
+    for r in trials:
         name, cpus, engine = r["workload"],r["cpus"],r["engine"]
         must(name in meta["cases"] and cpus in meta["cpus"] and engine in meta["engines"],
              "Result was not scheduled on this host")

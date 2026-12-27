@@ -172,6 +172,12 @@ def write_exports(data,out):
         from page_cache import changes
         cold,warm = [ROOT/s["source"] for s in cache]
         (out/"input_cache.csv").write_bytes(csv_bytes(pack(list(changes(cold,warm)))))
+    nested = [s for s in data["series"] if s["study"]=="nested"]
+    if nested:
+        from nested import contrasts
+        report, = nested
+        changes_by_size = list(contrasts(report,ROOT/report["source"]))
+        (out/"scaling.csv").write_bytes(csv_bytes(pack(changes_by_size)))
     from public_calls import export_rows
     recovered=list(export_rows(data))
     if recovered:

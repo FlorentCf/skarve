@@ -1,0 +1,51 @@
+{
+  "geometry": "ea849febda5b9a6291113412ad9309ab1169f6040e5243ca68646321116c89f7",
+  "answers": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+  "sizes": {
+    "stores_1": {
+      "count": 1,
+      "answers": "490f7b2a16d25e1aaf769ed03649822eb289249d754b8751382e6e0b649ef7e0",
+      "features": "3ab4830aa143a929fa5837f78e1bf6a53f75b84398ab3c1f7ec61eeaefbaa02b"
+    },
+    "stores_2": {
+      "count": 2,
+      "answers": "560ac83224fb42323fdc102f45c0b20fcf9f43edcd530225180aaf4af3f8a469",
+      "features": "2b71d08c98ec74d0f49bb7d27fff2f005293b62b7f7abaf3d3db5df77ec1f1cf"
+    },
+    "stores_4": {
+      "count": 4,
+      "answers": "e3a222ad01b13db2790a46793893070cb0874ba64cf3111519691007d914f943",
+      "features": "d3dc23a5b4e8cb6749b0c9d88db33ed96515de1026fa30f52c34d7cf2f2af6a1"
+    },
+    "stores_8": {
+      "count": 8,
+      "answers": "e3d4c14cf25fdb72ffc544871807d5f8e8d2aa64a43494f44aeb265d71b701a7",
+      "features": "cc5ca6ae7965ca3ea8e246e505084b6c60b0296751ac47702347723c24dab764"
+    },
+    "stores_16": {
+      "count": 16,
+      "answers": "910deef99daf26894c0d7a43a5cfc6de5e9391f6ad18778e5373de678866e8e2",
+      "features": "a7d43bfb369bc01a3de9cab9bf83400811c5f54b3f228a09de0f94c39d04e787"
+    },
+    "stores_32": {
+      "count": 32,
+      "answers": "a5090037ade9f2522248f4f656f5aca01342b8451d28498da1b9334a38d52648",
+      "features": "5320898c6654665c35406779a3f8c04491b8228329e70f02f35e06f38bf44eb2"
+    },
+    "stores_64": {
+      "count": 64,
+      "answers": "5aa8beabc21cafbb6062edf703bc4412f2cdce62cb747020da8cee0553079afe",
+      "features": "b61b8b656bd7a0df3aff54546d300f9bb62308ac38b6b12c6b08d0e7a8087038"
+    },
+    "stores_128": {
+      "count": 128,
+      "answers": "d94597f7c91a603d84445f433560f57b41134e20911fcd31ba68b1705e5bc04a",
+      "features": "428d652fc0e6b13062058375f5eb8cbbfcd4bbc32f789da3f91af91b228618a5"
+    },
+    "stores_256": {
+      "count": 256,
+      "answers": "1333f7a30eb6d798baa24104ff4b4062a8a236863330a2cafa61bcdd36571073",
+      "features": "2b62f47ee6907e9e2d2e7c72233c8532adfcc3d5140792c9121de4d736d4820a"
+    }
+  }
+}

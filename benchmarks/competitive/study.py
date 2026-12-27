@@ -37,6 +37,7 @@ EXTRA_COSTS = {
     "sql":("database","build-sql-{rev}"), "operators":("operators","build-operators"),
     "cog":("cog","build-cog"),
     "tiles":("cog","build-tiles"),
+    "nested":("cog","build-tiles"),
 }
 
 
@@ -180,6 +181,11 @@ def validate_launch(tag, meta, candidate=CANDIDATE):
     if tag=="page-cache":
         from page_cache import verify as verify_cache
         verify_cache(meta)
+    if tag=="nested":
+        from nested import verify as verify_nested
+        verify_nested(meta)
+        must(meta["reference"]=={"retail":INPUTS["retail"]["sha256"]},"Different retail reference")
+        return
     if tag=="satellite":
         from satellite import verify as verify_satellite
         verify_satellite(meta)
@@ -210,7 +216,7 @@ def local(tag, folder, builds, *, candidate=CANDIDATE):
             costs[key] = builds/name.format(rev=candidate[:7])
         if "skarve-skv" in meta["engines"] and tag not in ("scale-cpu","million"):
             costs["build"] = builds/("build-"+("owned-" if tag=="owned" else "")+candidate[:7])
-        if tag in ("tiles","owned"):
+        if tag in ("tiles","owned","nested"):
             from evidence import cog_builds
             from retile import SETTINGS
             must(meta.get("owned_cog",False)==(tag=="owned"),"Different treatment of conversion")

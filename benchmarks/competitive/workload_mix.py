@@ -11,7 +11,7 @@ from evidence import must
 # Restrict the calculator to shared-file experiments with one verified bill per
 # method. A fixed polygon operator cannot be shared across different geometries.
 STUDIES = ("primary", "full", "temporal", "planar", "recipes", "rust", "tiles", "retiled",
-           "owned", "population", "layouts", "transfer", "strips")
+           "owned", "population", "layouts", "transfer", "strips", "nested")
 GRIDS = {"pop.tif", "pop-cog.tif", "worldpop_bel_100m", "worldpop_bel_20band",
          "cri_ppp_2020_UNadj", "lka_ppp_2020_UNadj", "mwi_ppp_2020_UNadj"}
 LIMIT = 1_000_000
@@ -34,6 +34,9 @@ def workloads(data):
             must(costs.setdefault(k, amount) == amount, "Conflicting preparation prices")
         groups = defaultdict(list)
         for c in report["cells"]:
+            if report["study"]=="nested" and c["cpus"]!=4:
+                # All query budgets use the same four-CPU prepared files.
+                continue
             if c["raster"] in GRIDS:
                 must(c["series"] == report["name"] and c["boundary"] == "warm-files",
                      "Unexpected source or clock for a mixed workload")
