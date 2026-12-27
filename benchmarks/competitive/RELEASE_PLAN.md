@@ -1,0 +1,19 @@
+# Release-candidate replication plan
+
+Recorded on 27 December 2026 UTC, before timing the release candidate.
+
+The stabilization owner [identified the immutable revision](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8109886535). The [evaluation handoff](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8110330548) acknowledges that freeze. The evaluation concerns **[63efb72361b9f4abd6b102a4292ac45da09c148b](https://github.com/FlorentCf/skarve/commit/63efb72361b9f4abd6b102a4292ac45da09c148b)**. The tree is `545b852986ee9a6e739a83ea6336cddb83d2bc6e`. No merge, tag, packaging or public performance assertion follows from this designation.
+
+## Scope of the change
+
+The [diff](https://github.com/FlorentCf/skarve/compare/0d5a4f5fad666730b296c27f612582a77b472988...63efb72361b9f4abd6b102a4292ac45da09c148b) spans two commits. The Rust delta is confined to the native Zarr paths, a Windows-only library pin with an empty implementation on other operating systems and a call to it in the FFI. There is also a Node geometry guard. The other changes are tests, release notes and documentation. No tracked changes to the Python bindings, GeoTIFF algorithms, SKV format, reducers or Cargo locks were found. Compiling different source can still change binary layout or dispatch costs. Treat the two builds separately.
+
+## Commitments
+
+1. Preserve the exploratory and preliminary measurements for `0d5a4f5`. The inputs are now known. The new evaluation is a **locked replication** of the registered experiment, with the original [protocol](BENCHMARK_METHODOLOGY.md), [registration](registration.json), [holdout](holdout.json), drivers, package locks, CPU budgets and stage rules. The two versions have separate decision families. The release judgement uses only the new one. Do not select the better outcome from either version, carry over the earlier trigger set or pool any times.
+2. Extract the release by object ID. Verify tracked bytes independently and record binary hashes. Rebuild and verify indexes on the release. Interleave all eligible controls again, including all 21 primary rounds per case, budget and setting and 31 fresh rounds for the prospectively triggered blocks. Count exclusions against the original 306 slots. Document changes in decision status, including unresolved results and conflicts. Keep all other analyses descriptive.
+3. Repeat the local Skarve studies in [the series ledger](series.json) against the release. Preserve independent, Skarve-free demonstrations of other pixel rules under their actual identities. The diagnostic probes and failed pilot retain the actual versions on which they ran. Verify the Zarr request cap, opening and repeat behavior on the release and retain the original trace alongside it. Inspect the other affected low-level operations as correctness and transport checks. The million-zone study was still queued at the freeze and moves directly to the release.
+4. Use fresh public Linux jobs for the complete registered roster at both CPU budgets, the Belgian suite and key specialist, format, native, remote and application claims. Additional paired runs use the registered secondary count and pointwise intervals. Rebuild inputs and check their identities on the runner. Do not splice the old partial-roster runners into the release results. Preserve runtime failures and document any adapter or acquisition problem.
+5. The same source and equal budget do not guarantee the same host clock, dependency build or request pattern. Keep paired comparisons inside one job, boundary, release, definition and data snapshot. Report each machine separately. Use disagreement between replications as a reason to narrow any proposed wording.
+
+A future change of the candidate requires another scope review. The [candidate record](CANDIDATE.md) specifies how to check the identity and which experiments depend on each change.
