@@ -99,7 +99,7 @@ class Reporting(unittest.TestCase):
                             for r in firm if r["n"]))
         self.assertEqual(sum(r["verdict"]=="loss" and r["n"]>0 for r in firm),32)
         full = [r for r in controls if r["study"]=="full"]
-        self.assertIn(len(full),(0,612))
+        self.assertEqual(len(full),612)
         self.assertTrue(all(r["status"]!="not in roster" for r in full))
         self.assertIn(len(controls)-len(public)-len(full),(0,306))
 

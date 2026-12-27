@@ -10,6 +10,17 @@ FILE = ROOT / "data/actions/51993118822.json"
 
 
 class ReplicationReview(unittest.TestCase):
+    def test_complete_repetitions_match_both_original_budgets(self):
+        from collections import Counter
+        from replications import FULL
+        results = load(ROOT/"data/actions/52031812548.json",SHA,FULL)
+        self.assertEqual(len({r["machine"] for r in results}),2)
+        for r in results:
+            self.assertEqual(Counter(c["status"] for c in r["cells"]),
+                             {"ok":160,"different definition":18,"excluded":2})
+            self.assertEqual(Counter(p["n"] for p in r["pairs"]),{13:266,0:40})
+            self.assertEqual(len(r["costs"]),36)
+
     def test_tiled_budget_blocks_and_bills(self):
         from replications import BUDGETS, REPACKED, TILES, TILE_ENGINES, TILE_HEADER, TILE_COST, sha
         from retile import SETTINGS, GRIDS

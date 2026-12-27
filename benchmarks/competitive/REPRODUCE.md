@@ -195,6 +195,7 @@ The existing [manual workflow](../../.github/workflows/benchmark-sota.yml) takes
 | `rigorous` | Empty | [Four Belgian shards](data/actions/51988753607.json) |
 | `review-pairs` | `source_run=51988753607` | [Final two-page review](data/actions/51997843431.json) and [earlier reading](data/actions/51996728786.json) |
 | `replicate` | Empty, then `remaining` | [Population](data/actions/51993118822.json) and [other four workloads](data/actions/52008148022.json), two additional machines each |
+| `replicate` | `full` | [All ten settings and both budgets on two more hosts](data/actions/52031812548.json), including R and Cogzilla |
 | `replicate` | `recipes` | [Sum operators](data/actions/52012449064.json) plus [two-page artifact replay](data/actions/52014716099.json) |
 | `replicate` | `features` | [GeoJSON command output](data/actions/52029033465.json), checked for geometry, IDs and values |
 | `replicate` | `native` | [Native commands](data/actions/52014720814.json) |

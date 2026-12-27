@@ -264,6 +264,7 @@ def remote_series(partial):
     batches = [
         ("replica", "Additional hardware", 51993118822, replications.WORKLOADS),
         ("remaining", "Additional hardware", 52008148022, replications.REMAINING),
+        ("full", "Full public replication", 52031812548, replications.FULL),
         ("recipes", "Additional sum algorithms", 52012449064, replications.RECIPES),
         ("native", "Native command replicas", 52014720814, replications.NATIVE),
         ("features", "Native GeoJSON replications", 52029033465, replications.NATIVE),
