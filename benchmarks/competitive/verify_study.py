@@ -91,6 +91,7 @@ def check_exports(data, root, files):
                 old, new = gzip.decompress(old), gzip.decompress(new)
             must(old == new, f"Stale export {name}")
     audit_decisions.verify(audit_decisions.recalculate(), root / exports / "decisions.csv")
+    audit_decisions.verify(audit_decisions.recalculate(audit_decisions.EARLY), root / exports / "preliminary.csv")
     return len(expected) + len(names)
 
 

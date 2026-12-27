@@ -38,7 +38,8 @@ class Reporting(unittest.TestCase):
             path.write_bytes(csv_bytes(pack(rows)))
             verify(second,path)
             for alteration in ({"ratio":1e20},{"pointwise":[0,1e20]},{"simultaneous":0},
-                               {"triggered":False},{"stage":"primary"},{"n":21}):
+                               {"triggered":False},{"stage":"primary"},{"n":21},{"series":"other"},
+                               {"repeat_verdict":"undocumented"},{"conflict":not rows[i]["conflict"]}):
                 bad = rows.copy()
                 bad[i] = dict(rows[i],**alteration)
                 path.write_bytes(csv_bytes(pack(bad)))

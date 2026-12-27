@@ -105,11 +105,18 @@ def recalculate(revision=ENGINE):
     require(len(first)==PLAN["family_size"]==306, "Family size")
     triggers = {k for k,r in first.items() if k[0] in ("three","thirty","retail") and k[1]==4
                 and r["verdict"]=="inconclusive" and Fraction(4,5)<=r["ratio"]<=Fraction(5,4)}
-    second = clocks("confirm","confirmation",{k[0] for k in triggers},{4},31,revision) if triggers else {}
+    blocks = {k[0] for k in triggers}
+    second = clocks("confirm","confirmation",blocks,{4},31,revision) if triggers else {}
     for k,row in first.items():
-        active = k in triggers
-        selected = decide(second,*k,31) if active else row
-        yield k, dict(selected, triggered=active, first_verdict=row["verdict"],
+        repeated = decide(second,*k,31) if k[0] in blocks and k[1]==4 else None
+        active = k in triggers and repeated["n"]>0
+        selected = repeated if active else row
+        stable = {"win","loss","equivalent"}
+        new = repeated["verdict"] if repeated else ""
+        conflict = row["verdict"] in stable and new in stable and new!=row["verdict"]
+        yield k, dict(selected, triggered=k in triggers, first_verdict=row["verdict"],
+                      repeat_verdict=new, conflict=conflict,
+                      series=("confirm-" if active else "closed-")+revision[:7],
                       stage="confirmation" if active else "primary")
 
 
@@ -120,7 +127,7 @@ def verify(rows, file):
             k = row["case"], int(row["cpus"]), row["target"], row["rival"]
             require(k in left, f"Extra or duplicate decision {k}")
             expected = left.pop(k)
-            for name in ("n","verdict","triggered","first_verdict","stage"):
+            for name in ("n","verdict","triggered","first_verdict","repeat_verdict","conflict","series","stage"):
                 require(str(expected[name])==row[name],(k,name))
             for name in ("pointwise","simultaneous","ratio","lower_time_pairs"):
                 if not expected["n"]:
