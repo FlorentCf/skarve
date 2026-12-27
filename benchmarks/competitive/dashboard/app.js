@@ -263,7 +263,8 @@
   function field(row,k) {
     const c=getCell(row), a=series[row.series];
     switch(k) {
-      case "engine": return [row.engine,row.target,row.rival,row.alternative].filter(Boolean).map(s=>s+" "+engineName(s)).join(" ").toLowerCase();
+      case "engine": return [row.engine,row.target,row.rival,row.alternative].filter(Boolean)
+        .map(s=>s+" "+engineName(s)+" "+data.methods[s].project).join(" ").toLowerCase();
       case "study": return a.study;
       case "workload": return c.case;
       case "dataset": return c.raster;
@@ -348,6 +349,11 @@
     wrap.append(el("h3",c.label));
     wrap.append(el("p",[data.datasets[c.raster],number(c.zones)+(c.zones===1?" zone":" zones"),
       number(c.bands)+(c.bands===1?" band":" bands"),data.metrics[c.profile],c.semantics,clock(c)].join(" · ")));
+    for (const id of [row.engine,row.target,row.rival,row.alternative].filter(Boolean)) {
+      const method=data.methods[id], p=el("p");
+      p.append(el("strong",method.project+" · "+id+" "),document.createTextNode(method.recipe));
+      wrap.append(p);
+    }
     if (fresh(c) && (c.boundary.startsWith("http") || c.boundary==="belgium-compute")) {
       wrap.append(el("p","A fresh worker ran each call. This clock excludes startup."));
     }
@@ -363,6 +369,9 @@
       add("Median",ms(c.ms));
       add("Completed",number(c.completed)+" / "+number(c.planned));
       add("Failed or missing slots",number(c.failed));
+      if (c.counts?.unavailable) {
+        wrap.append(el("p",number(c.counts.unavailable)+" scheduled slots were marked unavailable. These were skipped after an earlier issue."));
+      }
       if(c.planned)add("Unusable slots",number(100*c.failed/c.planned)+"%");
       add("95% median interval (ms)",bounds(c.median_interval));
       add(c.boundary==="reuse"?"Session clock":"Query clock",ms(c.compute_ms));

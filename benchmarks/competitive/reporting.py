@@ -10,6 +10,7 @@ from agreement import ROOT
 from evidence import must
 from export_study import BOUNDARIES, FIELDS, RASTERS, SHORT, label
 from inference import PLAN
+from method_index import counted
 from study import gather
 from stability import diagnostics, replication_checks
 from tradeoffs import external, faster, skarve
@@ -499,8 +500,70 @@ def section(title,reports):
         yield from report_rows(report)
 
 
+def methods(data):
+    rows = list(counted(data))
+    by_id, by_study = defaultdict(list), defaultdict(list)
+    for r in rows:
+        by_id[r["engine"]].append(r)
+        by_study[r["study"]].append(r)
+    yield "# What ran, what failed and how to find it"
+    yield ("[Report](COMPETITIVE_RESULTS.md) · [Inventory](COMPETITIVE_LANDSCAPE.md) · "
+           "[Versions](ENVIRONMENT.md) · [Settings](DECISIONS.md) · [Complete ledger](data/export/status.csv)")
+    yield (f"**{len(by_id):,} configuration IDs** appear in {len(rows):,} settings. "
+           "Use an ID in the [dashboard](dashboard.html) or the CSV engine column. An ID is a recipe. "
+           "It can mean a project, traversal strategy, input layout, binding, or combination of tools. "
+           "Use the execution boundary, study and CPU columns alongside it. "
+           "The inventory describes projects, including options that were only investigated. "
+           "The presence of one adapter here does not cover every mode of that project.")
+    yield "## Completion by study"
+    yield ("A setting means one workload, CPU budget, configuration and series. "
+           "The established Belgian suite has two clocks for the same executions. "
+           "This ledger counts them once after checking that the records match. "
+           "Separate confirmation and replication runs are distinct observations. "
+           "The pilot, untimed diagnostics and abandoned setup jobs stay outside this denominator.")
+    yield ("**Eligible** means the setting passed its own measurement and numerical gates, including "
+           "center or touch experiments in their respective groups. **Other** means a different definition "
+           "that cannot compete for the requested result. **Blocked** includes unsupported operations, "
+           "wrong answers, resource limits and unavailable workers. A missing scheduled measurement "
+           "counts against completion. A failed warm-up can block an entire schedule. The last column "
+           "measures unfilled or unusable slots, not the probability of a crash per execution. "
+           "Local 'unavailable' counts identify skipped slots explicitly. A dash means the counter was "
+           "not recorded. A valid answer under another definition may fill a slot without ranking.")
+
+    def totals(group):
+        eligible = sum(r["eligible"] for r in group)
+        other = sum(r["status"]=="different definition" for r in group)
+        blocked = len(group)-eligible-other
+        missed = sum(r["failed"] for r in group)
+        n = sum(r["planned"] for r in group)
+        skipped = [r["unavailable"] for r in group]
+        return [eligible,other,blocked,n,missed,DASH if None in skipped else sum(skipped),f"{100*missed/n:.2f}%"]
+
+    yield table(["Study","Where","Eligible","Other","Blocked","Slots","Missing","Unavailable","Missing %"],
+                ([tag,group[0]["location"],*totals(group)] for tag,group in by_study.items()))
+    yield "## Problems by configuration"
+    yield ("For each incomplete or blocked result see the full [reason and status counts](data/export/status.csv). "
+           "“Warm-up” counts settings with explicit first-round evidence. An absent marker cannot certify "
+           "that warm-up succeeded. Different definitions have their own column above.")
+    problems = defaultdict(list)
+    for r in rows:
+        if r["failed"] or r["status"] not in ("ok","different definition"):
+            problems[r["engine"],r["study"],r["status"]].append(r)
+    yield table(["ID","Study","Status","Affected settings","Warm-up","Workloads"],
+                ([*key,len(g),sum(r["warmup_issue"] is True for r in g),
+                  ", ".join(sorted(set(r["case"] for r in g)))] for key,g in sorted(problems.items())))
+    yield "## Configuration key"
+    yield ("Use the name in the first column to look up release and source information. "
+           "Multiple drivers can implement a recipe. The [series manifest](series.json) and "
+           "[public job receipts](data/actions/) pin the actual versions and commands.")
+    yield table(["Project or component","ID","Setting","Eligible","Other","Blocked"],
+                ([group[0]["project"],code,group[0]["recipe"],*totals(group)[:3]]
+                 for code,group in sorted(by_id.items(),key=lambda x:(x[1][0]["project"].casefold(),x[0]))))
+
+
 def render(data):
     result = {"tables/PRIMARY.md":page(registered(data)),"LOSSES.md":page(losses(data,list(external(data))))}
+    result["METHODS.md"] = page(methods(data))
     studies = {s["study"] for s in data["series"]}-{"primary","confirm"}
     assigned = [k for _,tags in SECTIONS.values() for k in tags]
     must(len(set(assigned))==len(assigned) and studies<=set(assigned),

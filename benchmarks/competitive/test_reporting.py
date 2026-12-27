@@ -5,6 +5,7 @@ import unittest
 
 from audit_decisions import recalculate, verify
 from export_study import csv_bytes, pack
+from method_index import counted
 from reporting import compare_time, oriented_pair, page, render, table, write
 from study import ROOT, gather
 from stability import diagnostics, replication_checks, within_direction
@@ -49,6 +50,19 @@ class Reporting(unittest.TestCase):
             if report["study"] not in ("primary","confirm"):
                 self.assertEqual(parts.count(f"[{report['name']}]("),1)
         self.assertNotIn(" (loss)",self.files["tables/DEFINITIONS.md"])
+
+    def test_completion_counts_each_implementation_once_per_execution(self):
+        rows = list(counted(self.data))
+        total = sum(len(s["cells"]) for s in self.data["series"])
+        self.assertEqual(len(rows),total-297)
+        self.assertEqual(sum(r["study"]=="belgium" for r in rows),297)
+        self.assertTrue(all(r["project"] and r["recipe"] for r in rows))
+        cog = [r for r in rows if r["study"]=="primary" and r["failed"]]
+        self.assertEqual(len(cog),2)
+        self.assertTrue(all(r["warmup_issue"] and r["unavailable"]==21 for r in cog))
+        self.assertIn("cogzilla",self.files["METHODS.md"])
+        missing = dict(self.data,series=[s for s in self.data["series"] if not s["name"].endswith("-process")])
+        self.assertRaises(ValueError,list,counted(missing))
 
     def test_sensitivity_uses_exactly_one_stage(self):
         samples=diagnostics(self.data)

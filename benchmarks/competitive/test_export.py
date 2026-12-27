@@ -12,9 +12,11 @@ from export_study import compact, csv_bytes, html, label, pack, write_exports
 
 
 def example():
-    row = dict(engine="test", series="a", case="retail", cpus=4, raster="pop.tif", boundary="warm-files",
+    row = dict(engine="terrio", series="a", case="retail", cpus=4, raster="pop.tif", boundary="warm-files",
+               planned=13,completed=0,failed=13,status="failed",counts={"unavailable":13},
                ms=None, answer_count=0, eligible=False, reason="</script><script>unexpected()</script>")
-    report = dict(name="a", cells=[row], pairs=[], costs=[], all_in=[])
+    report = dict(name="a", study="test", source="data/measured/a", location="Local",
+                  cells=[row], pairs=[], costs=[], all_in=[])
     return dict(candidate="a"*40, pending=[], series=[report], decisions=[])
 
 
@@ -56,6 +58,10 @@ class Export(unittest.TestCase):
             write_exports(data,out)
             first = (out/"study.json.gz").read_bytes()
             self.assertEqual(json.loads(gzip.decompress(first)),data)
-            self.assertEqual(len(list(out.glob("*.csv"))),6)
+            self.assertEqual(len(list(out.glob("*.csv"))),7)
+            with (out/"status.csv").open(newline="") as stream:
+                status, = csv.DictReader(stream)
+                self.assertEqual(status["project"],"Terrio")
+                self.assertEqual(status["unavailable"],"13")
             write_exports(data,out)
             self.assertEqual((out/"study.json.gz").read_bytes(),first)

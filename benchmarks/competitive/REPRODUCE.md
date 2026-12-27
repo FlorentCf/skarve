@@ -15,7 +15,7 @@ python -S study.py --check-git
 python -S export_study.py
 python -S audit_decisions.py
 python -S reporting.py
-git diff --exit-code -- data/export dashboard.html tables LOSSES.md
+git diff --exit-code -- data/export dashboard.html tables LOSSES.md METHODS.md
 ```
 
 `study.py` validates the expected series and candidate, recorded code and reference digests, measured rounds, deterministic ordering, exclusions, compilation receipts and compatible pairs. It resolves the registered comparisons in two stages. The `--check-git` option compares the recorded local scripts to their original Git objects. The checked-in files are the evidence. A valid checksum establishes file identity. It cannot certify an independent rerun of an engine. Do not copy new measurements into the historical directories.
@@ -30,7 +30,9 @@ For a separate check, [audit_decisions.py](audit_decisions.py) needs only the Py
 
 [tradeoffs.csv](data/export/tradeoffs.csv) contains **every** planned external pair including those without a usable clock. Filter `supported_loss` for the registered losses. `speed_signal` also includes a lower marginal or paired median, even if inconclusive. `any_signal` includes those comparisons, lower observed resource counters, windows of lower modeled total cost and an eligible rival where Skarve could not return a comparable answer. Inspect `role`, `decision`, `priced`, the preparation scope and the individual counters before interpreting any direction. [The loss report](LOSSES.md) gives the definitions and groups the time observations by series. No aggregate rank is computed.
 
-[sensitivity.csv](data/export/sensitivity.csv) preserves early, late and relative-order subsets of the selected complete pairs. [answers.csv](data/export/answers.csv) checks consistency of serialized results across selected Skarve paths and budgets. These are exploratory checks for reversals. Neither feeds back into the registered decisions.
+[status.csv](data/export/status.csv) maps configuration IDs to projects and recipes, with the actual inclusion rule, planned and completed slots, reason and source per setting. It counts the two clocks of the established suite once. [METHODS.md](METHODS.md) summarizes the denominators and explains why missing slots do not count as separate crashes.
+
+[sensitivity.csv](data/export/sensitivity.csv) preserves early, late and relative-order subsets of the selected complete pairs. [answers.csv](data/export/answers.csv) checks consistency of serialized results across selected Skarve paths and budgets. [replications.csv](data/export/replications.csv) retains each matching comparison, including the absence of a particular configuration from a rerun. These are exploratory checks for reversals. None feeds back into the registered decisions.
 
 [sessions.csv](data/export/sessions.csv) includes the observed cost through each query in each scenario with a new build. Columns `first` and `sustained` use the median paired ratio and strict savings. The latter requires savings through the last tested call. `best_direct` names the competing direct engine with the smallest median total at the endpoint. The `best-per-round` comparator allows retrospective choice of one competing direct engine for an entire prefix in each block. This is a conservative cost control, unavailable as an a priori deployment choice. The [complete session clocks](data/measured/sessions) include each preparation, every call and the separate verification.
 

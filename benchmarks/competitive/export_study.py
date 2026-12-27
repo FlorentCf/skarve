@@ -11,6 +11,7 @@ from pathlib import Path
 from agreement import CASES, MANIFEST, REG, ROOT
 from evidence import must
 from study import gather
+from method_index import counted, lookup
 from tradeoffs import advantage, external, faster
 from stability import diagnostics, replication_checks
 
@@ -114,6 +115,7 @@ def display_data(data):
         for name in VIEWS[1:]:
             content[name].extend(report[name])
     return dict(candidate=data["candidate"],reserved=REG["primary"],pending=data["pending"],series=series,
+                methods=lookup(),
                 datasets=RASTERS,clocks=BOUNDARIES,short=SHORT,metrics=FIELDS,decisions=pack(data["decisions"]),
                 **{name:pack(rows) for name,rows in content.items()})
 
@@ -148,6 +150,7 @@ def write_exports(data,out):
     tables = display_data(data)
     for k in (*VIEWS,"decisions"):
         (out/(k+".csv")).write_bytes(csv_bytes(tables[k]))
+    (out/"status.csv").write_bytes(csv_bytes(pack(list(counted(data)))))
     # Keep a complete denominator. Resource counters, total-cost windows,
     # availability and wall-clock direction are distinct kinds of evidence.
     cases = list(external(data))
