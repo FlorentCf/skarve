@@ -352,7 +352,7 @@
     ]
   },
   "sessions": {
-    "driver": "f5207d6f095b1aacf7562fd3d1719a6879d5c6be",
+    "driver": "deb3c4d679e2245ba1c4ee65761f34a4c2206892",
     "label": "Build plus measured file sessions",
     "steps": [
       "sessions.py --sha $sha --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --geos-grid $work/geos_grid.so --output $work/raw/sessions --logs $work/errors/sessions --bench $gdal"
@@ -449,6 +449,20 @@
     "label": "R raster and stars on decoded catchments",
     "steps": [
       "decoded.py --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --sha $sha --r $r --r-extra $work/r-current --tbb $work/cpp/tbb --bench $gdal --arrays $work/arrays/libs --coverage-trials $work/rust-extensions --output $work/raw/decoded-r --logs $work/errors/decoded-r --roster decoded-r --stage secondary --cpus 4"
+    ]
+  },
+  "repeat-tiles": {
+    "driver": "deb3c4d679e2245ba1c4ee65761f34a4c2206892",
+    "label": "Build and query a COG, prefix or SKV from TIFF",
+    "steps": [
+      "sessions.py --sha $sha --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --geos-grid $work/geos_grid.so --output $work/raw/repeat-tiles --logs $work/errors/repeat-tiles --bench $gdal --design repeat-tiles"
+    ]
+  },
+  "repeat-owned": {
+    "driver": "deb3c4d679e2245ba1c4ee65761f34a4c2206892",
+    "label": "Build and query a prefix or SKV from existing COG",
+    "steps": [
+      "sessions.py --sha $sha --work $work/frozen --reference $work/ref --library $library --bindings $engine/bindings/python --geos-grid $work/geos_grid.so --output $work/raw/repeat-owned --logs $work/errors/repeat-owned --bench $gdal --design repeat-owned --cog $work/tiles/4/pop.tif"
     ]
   }
 }
