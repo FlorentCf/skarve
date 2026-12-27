@@ -1,0 +1,91 @@
+{
+  "commit": "0d5a4f5fad666730b296c27f612582a77b472988",
+  "library_sha256": "d8de18e98fac61f46fed297b24bec0865d6f688f94395eda986e1518d5e11acd",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "retile.py": "f78ca8e84fa1ad071db43f40b9ee29eb835124f5c77630e6d246b8bb84a59889",
+    "eider_query.py": "854bdf38fbc8b2649a199b47020409e22ba01c7dec0f7580577dc94656007ebb"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "1e66060ce3318683a3d25a7e60e1d10771b3e675c79a95900ecafdd1b61664e8",
+    "4/rwanda_pop.tif.skv": "853766ce277b6dd4ecdecfc8b5847dbb06e78dc286191ca043e5500a145a5466",
+    "4/night.tif.skv": "565300627d99df2fc406b3e7f4b7585c7ab8895a76e99288818478beceeddddf"
+  },
+  "reuse_index": null,
+  "python": "3.12.14",
+  "limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "34359738368"
+  },
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "started": "2026-12-27T00:41:08.586227+00:00",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "eider",
+    "eider-cog",
+    "skarve-cog",
+    "exact-feature-cog",
+    "exact-raster-cog",
+    "gdal-feature-cog",
+    "gdal-raster-cog",
+    "terrio-cog"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "eider_sha256": {
+    "eider.duckdb_extension": "4db965b0fef6c4e192ceec346c613b04caabe7b467d849908e3da14038f2e330",
+    "spatial.duckdb_extension": "bf819d0d2a721cff69e7fe1e6a6f9d1fa490cede58bac499dd1f4ce2cf61126c",
+    "_duckdb.cpython-312-x86_64-linux-gnu.so": "3df1b67c01f59581c71ee8100aaefb7ce8e98f69000c3949dfac727a16e8e67b"
+  },
+  "cog_files": {
+    "4/night.tif": "2b3511531866415a5c72e1a7bd3ee294a4c273d2e1b407b81e4442424b73c40a",
+    "4/rwanda_pop.tif": "f41864dabf4d7bc8ebde47c74659fd506316ad059f160f5e22867a012dd95750",
+    "4/pop.tif": "508eb8ceb253a387622a5f1197aa00b2466ad15fb474b515dd5e9c98519842d1"
+  }
+}
