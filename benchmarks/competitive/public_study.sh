@@ -104,6 +104,11 @@ case "${STUDY:?}" in
         reference=(retail)
         series=()
         ;;
+    imports)
+        components=(py engine)
+        reference=(http three admin)
+        series=()
+        ;;
     family)
         components+=(r cogzilla)
         reference=(three thirty drive admin coast boxes retail hex landsat)
@@ -239,6 +244,9 @@ case "$1" in
         elif [[ $STUDY == versions ]]; then
             phase="paired direct-reader control on one VM"
             "$py" -B "$root/version_pairs.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == imports ]]; then
+            phase="first-query optional imports and minimal interpreter"
+            "$py" -B "$root/import_probe.py" "$work" "$work/probes.json"
         elif [[ $STUDY == footprint ]]; then
             phase="repeat a fixed footprint over increasing batch sizes"
             "$py" -B "$root/batch_probe.py" "$work" "$work/probes.json"

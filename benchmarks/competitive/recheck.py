@@ -13,6 +13,7 @@ from costs import envelopes
 from evidence import must, read_json
 from freeze import RECHECK, frozen
 from public_ledger import validate
+from public_review import DIAGNOSTICS
 from reproduce import SERIES, raw_path, CANDIDATE
 import public_calls
 import replications
@@ -35,7 +36,6 @@ PANELS={
     "population":("Brussels population replications",replications.POPULATION),
     "native":("Native command replicas",replications.NATIVE),
 }
-DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint")
 
 
 def driver_files(tag,step,host):
@@ -134,6 +134,8 @@ def diagnostics(group,folder,candidate):
         import reopens_review as reader
     elif group=="footprint":
         import batch_review as reader
+    elif group=="imports":
+        import import_review as reader
     elif group=="versions":
         import version_pairs as reader
     else:
