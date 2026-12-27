@@ -1,0 +1,35 @@
+{
+  "artifacts": [
+    {
+      "digest": "sha256:8095a0b69b19d1deed35c6c6616f2b728f295bcdf03627638c3efff35e5e1d54",
+      "expires_at": "2027-01-26T09:57:58Z",
+      "id": 17968697744,
+      "name": "locked-study",
+      "size_in_bytes": 209630
+    }
+  ],
+  "conclusion": "success",
+  "created_at": "2026-12-27T09:35:48Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "bb465dbc8820f6bb6697d78cf40510d7f2a11ff3",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52089007580",
+  "id": 52089007580,
+  "jobs": [
+    {
+      "completed_at": "2026-12-27T09:58:06Z",
+      "conclusion": "success",
+      "id": 161063074783,
+      "name": "locked-study",
+      "notices": [
+        {
+          "message": "commands 63efb72361b9f4abd6b102a4292ac45da09c148b 177a32f4918a8ca8f94b88e9e1fea936de05c9d356e5b120ab5c72cde673a81c",
+          "title": "Verified study"
+        }
+      ],
+      "started_at": "2026-12-27T09:35:52Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-27T09:58:06Z"
+}

@@ -1,0 +1,133 @@
+{
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpus": [
+    4
+  ],
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "stage": "secondary",
+  "cases": [
+    "three",
+    "thirty",
+    "retail",
+    "hex",
+    "drive",
+    "admin",
+    "boxes"
+  ],
+  "boundary": "cli-geojson",
+  "category": "page-cache",
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "cpp-feature",
+    "cpp-raster",
+    "cpp-parallel",
+    "cpp-parallel-small",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio-cli"
+  ],
+  "cache_mib": 128,
+  "pairs": 13,
+  "files": {
+    "zones/three.gpkg": {
+      "bytes": 98304,
+      "sha256": "83a9741dceb2192de29a8c00217a052cb5e1af030d7693b02144d47da73a1079"
+    },
+    "inputs/pop.tif": {
+      "bytes": 10512682,
+      "sha256": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff"
+    },
+    "4/pop.tif.skv": {
+      "bytes": 8909257,
+      "sha256": "7da703731887f2809b954f5f124ae0abd46230b8fd76082f74b941aa33b91111"
+    },
+    "zones/thirty.gpkg": {
+      "bytes": 98304,
+      "sha256": "462ec536f30710f251847dd5863d7267dc71d3b93ab12aa6607d8637c49dd415"
+    },
+    "zones/retail.gpkg": {
+      "bytes": 1159168,
+      "sha256": "0746538e21946b22c6665acab6ff81928b4d89c830a00be4f090a61beeba786c"
+    },
+    "zones/hex.gpkg": {
+      "bytes": 614400,
+      "sha256": "f7c1636fd1d4dee1b401b93367ec56bd83445791c08a0f17c67520bf4b5d8e11"
+    },
+    "zones/drive.gpkg": {
+      "bytes": 241664,
+      "sha256": "7e66ecf6d86ef92e8077118b6f0ee0fa6f40037d54b7d04137fb14cb952fd9d2"
+    },
+    "zones/admin.gpkg": {
+      "bytes": 2600960,
+      "sha256": "6d7518cff1202fd376b091653c69e5371d8b1a3a87afb51d5f9f8861f1a152a0"
+    },
+    "inputs/rwanda_pop.tif": {
+      "bytes": 122834,
+      "sha256": "a3bdbf81428543718952be2a544296aebe0525ae691290a87af7db2a65dcfd27"
+    },
+    "4/rwanda_pop.tif.skv": {
+      "bytes": 121705,
+      "sha256": "dd874cfd1811d959bc99c7569e3160d0243029f053abb119772927566a01e74a"
+    },
+    "zones/boxes.gpkg": {
+      "bytes": 958464,
+      "sha256": "6565493b7103d52191792c5a81110b5671c403fb5479b0886c81aa0409338e30"
+    },
+    "inputs/night.tif": {
+      "bytes": 2874945,
+      "sha256": "d0916202545a9ada10376629bc511f09e8578db87fa82d459a158e5cd13b9efc"
+    },
+    "4/night.tif.skv": {
+      "bytes": 2314771,
+      "sha256": "40d18743ef167bf2fa1af0c5dfda558fa07c15845ce7242c40090538fbadebf1"
+    }
+  },
+  "control": [
+    5100,
+    1771,
+    2,
+    1,
+    0,
+    0,
+    0
+  ],
+  "page_bytes": 4096,
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "binary_sha256": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e",
+  "exact_sha256": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+  "terrio_sha256": "3ff1fe95b88f5e3509ebb03f59316fb5271de467c0b4fe9d7beb9be905fc3485",
+  "gdal_sha256": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+  "meter_sha256": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "page_cache.py": "fe2c22da9b0d567b9f287bb87f84fb097927e8cf177a53efcd0a5250b648a648",
+    "native_commands.py": "216cb53cf5715a8d00dab4a1f5c6c3adb252613e414894767ad3002c0b48e8be",
+    "cli_io.c": "65976b12556b20f80836ea75b14d5e986ae9a0da023385ddcc097ff96eef1a4c",
+    "cli_io.py": "010a4b3073c7d45f583e86e6305ee1968a28a79aeded88db73bb3168d2fc0a77"
+  },
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "7da703731887f2809b954f5f124ae0abd46230b8fd76082f74b941aa33b91111",
+    "4/rwanda_pop.tif.skv": "dd874cfd1811d959bc99c7569e3160d0243029f053abb119772927566a01e74a",
+    "4/night.tif.skv": "40d18743ef167bf2fa1af0c5dfda558fa07c15845ce7242c40090538fbadebf1"
+  },
+  "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "started": "2026-12-27T09:51:39.642664+00:00",
+  "input_cache": "cold"
+}

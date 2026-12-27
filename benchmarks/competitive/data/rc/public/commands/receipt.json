@@ -1,0 +1,76 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "skarve": "d5d2f5f99062b134594310e63896d1cc2097d7cf25e5f5d369de639deb77c01e"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+  "driver": "bb465dbc8820f6bb6697d78cf40510d7f2a11ff3",
+  "files": {
+    "build/build-63efb72": {
+      "host": "e82f237a993057d5d3dd22c25b9efb9ab025a77f2fee3b7eba78f65da74b7a74",
+      "records": 78,
+      "sha256": "6079c9762b8e26e708900dda01ce505ad8c32924c2d0c44ba425850fcb31781b",
+      "tag": "compile"
+    },
+    "measured/features-cli": {
+      "host": "c0501ac4ee9f97bef099e6d8ac766012af48ef86f094e8ea46fb24fd50e0bbbd",
+      "records": 1764,
+      "sha256": "9046c67c766dcba046dda04aeb360df7130dc7fdf99e71d8221256302f340430",
+      "tag": "features-cli"
+    },
+    "measured/native-cli": {
+      "host": "1626ae9c8f1cd34334b0efab30d2bd2a66129e6b1e74de08a6b71fa860c9665d",
+      "records": 1568,
+      "sha256": "22ace8ad5a9b2e0d2bbe95a71fe9e9b4d8eb1dfa9f57e8e6857d441a48ae79ae",
+      "tag": "native-cli"
+    },
+    "measured/page-cold-63efb72": {
+      "host": "592d8d27b57d70c2887716bb5a1bf396158dc0248114e4ea39c9dfd00ed15c75",
+      "records": 882,
+      "sha256": "878925404438397aed5cd18718a8a50b2de1376f72dd21472543d697a60ebd4c",
+      "tag": "page-cache"
+    },
+    "measured/page-warm-63efb72": {
+      "host": "31dc3d14e542d77c4d78957b8d9553d5800f9e3d497917cb07b0ece96136244b",
+      "records": 882,
+      "sha256": "44c45122928fec7e481713e451a762a80b306097046f57780dc80150f12ff5a6",
+      "tag": "page-cache"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "io": {
+    "io_features-cli.json": "eafef2f7c67cbc536d3a174043da01fd9743838dce5e9aee4156dbfd00031fbc",
+    "io_native-cli.json": "eb440e78ef53c8a86e19ee29c2243737ae3cc07445ddb65b9424507464e0c4b1"
+  },
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "features-cli": "1b1c266c33c35a1ab56f995b8b795c3283555780",
+    "native-cli": "8a24ee939c463b16cdaa4e5f1af30dc4041b912a",
+    "page-cache": "37b32e9cbe48d5bb529e7339e1d413962b4943ac"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52089007580,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "native-cli",
+    "features-cli",
+    "page-cache"
+  ],
+  "study": "commands"
+}
