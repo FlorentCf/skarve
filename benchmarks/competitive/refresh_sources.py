@@ -34,9 +34,9 @@ def channels(projects):
         service=identify(entry)
         if service:
             result.add(("branch",service))
+            result.add(("tags",service))
         if entry["name"] in RUST:
             result.add(("crates",RUST[entry["name"]]))
-            result.add(("tags",service))
         if "release_url" not in entry:
             continue
         channel=urlparse(entry["release_url"])
@@ -83,10 +83,12 @@ def lookup(kind,name):
         data=github(name,"contents/DESCRIPTION",raw=True)
         return dict(version=re.search(r"^Version:[ \t]*(\S+)",data,re.M)[1])
     if kind=="tags":
-        recent=github(name,"tags?per_page=12")
+        # A release tag can sit below many historical or RC-only tag names.
+        recent=github(name,"tags?per_page=100")
         releases=github(name,"releases?per_page=20")
         stable=next((x for x in releases if not x["draft"] and not x["prerelease"]),None)
-        return dict(tags=[t["name"] for t in recent],latest_public=stable["tag_name"] if stable else None)
+        return dict(tags=[t["name"] for t in recent],latest_public=stable["tag_name"] if stable else None,
+                    released_at=stable["published_at"] if stable else None)
     raise ValueError(kind)
 
 
@@ -123,8 +125,11 @@ def verify(projects,data,*,compare_builds=True):
             if not re.fullmatch("[a-f0-9]{40}",r["sha"]):
                 raise ValueError("Unpinned default branch")
         elif kind=="tags":
-            if not isinstance(r["tags"],list) or len(r["tags"])>12:
+            if not isinstance(r["tags"],list) or len(r["tags"])>100 or not all(
+                    isinstance(t,str) and t for t in r["tags"]):
                 raise ValueError("Invalid tag listing")
+            if bool(r["latest_public"])!=bool(r["released_at"]):
+                raise ValueError("Missing or orphaned GitHub release date")
         elif not r["version"]:
             raise ValueError("Missing version")
     if not compare_builds:

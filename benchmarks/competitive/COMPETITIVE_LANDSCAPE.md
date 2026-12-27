@@ -30,7 +30,9 @@ Direct access to several publisher, hosted documentation, research-index and clo
 
 ### Release and development recheck
 
-The [second pass](data/research/upstream.json) made 189 observations. It checked the default branch of 109 unique repositories, tag and release lists on 38, the current versions of 31 PyPI packages, eight CRAN mirror descriptions and the published versions and checksums of the three Rust coverage crates. The original source links preserve the code examined during discovery. Additional branch changes appear below. This check covered public distribution records and repository heads. It could not verify the software deployed inside a hosted product.
+The [second pass](data/research/upstream.json) made 260 observations. It checked the default branch and the tags and releases of all 109 unique source repositories, the current versions of 31 PyPI packages, eight CRAN mirror descriptions and the published versions and checksums of the three Rust coverage crates. The original source links preserve the code examined during discovery. Additional branch changes appear below. This check covered public distribution records and repository heads. It could not verify the software deployed inside a hosted product.
+
+For each GitHub project the check retained up to 100 tag names and the first public release among the first 20 entries that the project did not flag as a prerelease. Projects can tag a beta as public, distribute a later stable build elsewhere or use several unrelated version schemes. Check the version links for the basis of each selection. The wider search confirmed [PCRaster 4.4.3 in packaging](https://github.com/conda-forge/pcraster-feedstock/blob/a5b0ce371f8c2c55530b8a9b5d9fa88e11754d2e/recipe/meta.yaml) and found [Orfeo ToolBox 10.0.0](https://github.com/orfeotoolbox/OTB/tree/0225f03677ba67f64fb42f6997d3c406bb37dd8e) below old release candidates in a mirror. The latter is a lower bound on availability because the canonical server was inaccessible.
 
 The three Rust crate checksums match the [newer comparison lock](coverage_current/Cargo.lock). For controlledburn-rs, GitHub's formal releases stopped at 0.3.2 while [0.3.3](https://crates.io/crates/controlledburn/0.3.3) was already published and tagged. Keep both versions and compare the two in the same process environment using identical wrapper code. No PyPI or CRAN version in the recheck differed from the catalog. Tag lists alone can be misleading. For example, an old tag prefixed with a letter may sort ahead of multiple newer releases.
 
@@ -195,7 +197,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** COG, Zarr and STAC in the stack, GeoJSON polygons · **Remote** HTTP and object stores
 * **Install** Build pinned PyO3 module with maturin or use matching distribution
-* **Comparison** Request exact coverage, verify the grid and include geometry conversion. The [4,096-cell cap](AUDIT.md) silently changes one large grid. Test an additional [pixel-aligned split](cogzilla_parts.py). Native CPU flags follow the project.
+* **Comparison** Request exact coverage, verify the grid and include geometry conversion. The [4,096-cell cap](AUDIT.md) silently changes one large grid. Test an additional [pixel-aligned split](cogzilla_parts.py). A coverage cutoff of one millionth agrees with eight [extra extrema differences](data/definitions/extrema.json) across 6,830 original zones. Skarve also has a [small-overlap defect](AUDIT.md) on constructed cases. Native CPU flags follow the project.
 
 ### [Sabre](https://github.com/IndawoMaps/sabre) · A · Study
 
@@ -1019,7 +1021,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 
 [Source](https://github.com/orfeotoolbox/OTB/blob/33a93c245f498a06c18ee19c56449e3bc336e115/Modules/Core/Applications/app/otbZonalStatistics.cxx) · [development 33a93c245](https://github.com/orfeotoolbox/OTB/tree/33a93c245f498a06c18ee19c56449e3bc336e115) · 2026-12-14 · Activity in 2026
 
-**Release** Stable unverified, 10.0 development · **License** Apache-2.0 · **Implementation** C++ and ITK
+**Release** [10.0.0 (latest release tag visible in GitHub mirror)](https://github.com/orfeotoolbox/OTB/tree/0225f03677ba67f64fb42f6997d3c406bb37dd8e) · **License** Apache-2.0 · **Implementation** C++ and ITK
 
 * **Statistics** Count, extrema, mean and standard deviation by band
 * **Pixels and fractions** Zone label image or rasterized vectors
@@ -1049,7 +1051,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 
 [Source](https://github.com/pcraster/pcraster/blob/bc57902c2b487c504ca6489653146d8ee8085911/documentation/pcraster_manual/sphinx/op_areatotal.rst) · [development bc57902c2](https://github.com/pcraster/pcraster/tree/bc57902c2b487c504ca6489653146d8ee8085911) · 2026-12-02 · Activity in 2026
 
-**Release** 4.5.0 development, stable unverified · **License** GPL-3.0 · **Implementation** C++ and Python
+**Release** [4.4.3, development 4.5.0](https://github.com/pcraster/pcraster/blob/84f3bdf4df9f4bc63dc5b71f0dada39f0d335f9b/CMakeLists.txt) · **License** GPL-3.0 · **Implementation** C++ and Python
 
 * **Statistics** Area total, average and other local and zonal algebra
 * **Pixels and fractions** Categorical area map
@@ -1276,7 +1278,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 
 [Source](https://github.com/alitrack/duckdb-s2raster/tree/ccc178fe1f4d925ba222e4358424bc1023d39956) · [development ccc178fe1](https://github.com/alitrack/duckdb-s2raster/tree/ccc178fe1f4d925ba222e4358424bc1023d39956) · 2026-10-10 · Activity in 2026
 
-**Release** No stable release verified · **License** License unverified · **Implementation** Rust and SQL
+**Release** [v0.1.2 tag, signed build unverified](https://github.com/alitrack/duckdb-s2raster/blob/80bd487da7cab44f34f2c40fbce380db91f10ed5/description.yml) · **License** MIT per package metadata · **Implementation** Rust and SQL
 
 * **Statistics** GeoTIFF statistics, pixel access, S2 covers and histograms
 * **Pixels and fractions** Caller-defined S2 or pixel membership, no verified native fractional sum
@@ -1285,7 +1287,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** GeoTIFF and WKT · **Remote** Unverified
 * **Install** Build and load compatible extension
-* **Comparison** S2 covering is spherical and resolution dependent. A native-grid polygon rule and versioned distribution need verification.
+* **Comparison** S2 covering is spherical and resolution dependent. At this tag the Cargo manifest says 0.1.0 and installation refers to v0.1.1. A matched binary and native-grid polygon rule need verification.
 
 ### [RaQuet and DuckDB plugin](https://github.com/CartoDB/duckdb-raquet) · C D · Distinct
 

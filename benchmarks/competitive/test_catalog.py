@@ -10,7 +10,14 @@ class ResearchTest(unittest.TestCase):
         projects=read(SURVEY/"catalog.json")["projects"]
         rows=read(SURVEY/"upstream.json")
         verify(projects,rows)
-        self.assertEqual(Counter(x["channel"] for x in rows),dict(branch=109,tags=38,pypi=31,cran=8,crates=3))
+        self.assertEqual(Counter(x["channel"] for x in rows),dict(branch=109,tags=109,pypi=31,cran=8,crates=3))
+        tags={r["project"]:r["tags"] for r in rows if r["channel"]=="tags"}
+        self.assertIn("10.0.0",tags["orfeotoolbox/OTB"])
+        self.assertIn("v4.4.3",tags["pcraster/pcraster"])
+        one=next(x for x in rows if x["channel"]=="tags")
+        for invalid in [dict(tags=["v1"]*101),dict(latest_public="v3",released_at=None)]:
+            broken=[{**x,**invalid} if x is one else x for x in rows]
+            self.assertRaises(ValueError,verify,projects,broken)
         latest={a["project"]:a["sha"] for a in rows if a["channel"]=="branch"}
         moved={p["name"] for p in projects if identify(p) and latest[identify(p)]!=p["development"]}
         self.assertEqual(moved,{"terra","Terrio","GRASS GIS","RustGIS","PostGIS Raster","Open Data Cube"})
