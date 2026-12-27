@@ -26,5 +26,12 @@
     "steps": [
       "changing.py --work $work/frozen --reference $work/ref --output $work/raw/zonal-arrivals-$rev --logs $work/errors/zonal-arrivals-$rev --skv $work/skv-$rev --bench $gdal --r $r --library $library --bindings $engine/bindings/python --sha $sha --stage secondary --cpus 1 4 --boundary arrivals --grid $work/changing --operators $work/weights/libs --zonal-root $work --engines skarve exactextractr geohalo zonal-r"
     ]
+  },
+  "response": {
+    "driver": "75b81f750c7525e85a237fd651aa1384eafeb8a8",
+    "label": "Time through each of 25 individual responses",
+    "steps": [
+      "response.py --sha $sha --stage secondary --work $work/frozen --reference $work/ref --skv $work/skv-$rev --library $library --bindings $engine/bindings/python --output $work/raw/response-$rev --logs $work/errors/response-$rev --bench $gdal --r $r --row-prefix $work/rows"
+    ]
   }
 }
