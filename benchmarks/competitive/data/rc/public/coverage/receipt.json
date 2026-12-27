@@ -1,0 +1,55 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "coverage_trials.so": "d51ea20f3c42a71fa11aaf22e341ef960cea4e5c6d913a4f011d0dc582e40aae",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "r-extra/controlledburn/libs/controlledburn.so": "b5ef36f3c6fe6801ccf9e0276a961012a01047a4a0ff030f5b103a85aa97ca20",
+    "r-grid/gridburn/libs/gridburn.so": "31919e344e1e5f62eab0eef811646334f0e91053a72cd2a1d258617723aef231",
+    "r-grid/libgeos/libs/libgeos.so": "94cbd8e75e4606ff4d846ad26f0e5ee388b11947c38160dd3c0fd0833fae0df2",
+    "skarve": "a299dcc9d04b01b2c7455d6a222e6a8957b4c7ab25c7afbc61503d134d05ad07"
+  },
+  "candidate": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "driver": "ef08728d64cbb7b7ec5395de9e1d289271c9029c",
+  "files": {
+    "build/build-63efb72": {
+      "host": "df6ee228cfa11354060acef5941fac8d4eacfa17eaadd446440de1fe0901e9f0",
+      "records": 78,
+      "sha256": "1a771dc7df19b3b05d790d1f03fd6d8ad93231faa7ddcc3b62f640eff555f117",
+      "tag": "compile"
+    },
+    "measured/sparse": {
+      "host": "2696ee818b44c7f69070b1ce33a099983d7157e52e932ad0cf91c0f1deecd974",
+      "records": 2352,
+      "sha256": "787d6b235aa6ec2014ae4f45c5fdf0b420e3785ef32e316c0f3e788e681f0cef",
+      "tag": "sparse"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1018-aws",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "sparse": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52092389980,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "sparse"
+  ],
+  "study": "coverage"
+}
