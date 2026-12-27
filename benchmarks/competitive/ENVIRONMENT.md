@@ -48,6 +48,10 @@ The `geo-jvm` and `spark` components require Java and Maven on PATH. [Sedona 1.9
 
 The optional CLI installer needs access to a GitHub release asset. Building from vendor sources executes upstream build code. Use a disposable user environment with no unrelated credentials.
 
+## Climate area models
+
+The [explicit Linux environment](env/weather-linux-64.lock) fixes the builds of 197 packages for the climate subprocess. These include xagg 0.3.3.1, xESMF 0.9.2, ESMPy 8.9.1 with the serial ESMF library, xarray 2026.12.0 and Dask for the Numba route. The parent process evaluates the candidate and GeoHalo 2.2.0 separately. [Outputs and independent references](data/definitions/weather.json) come from an untimed check, with no MPI or Dask cluster.
+
 ## Remote jobs
 
 Each [run receipt](data/actions) identifies a separate benchmark commit. Use its workflow and job-specific environment report. The main Python lock governs the holdout replication jobs. The Belgian ecosystem uses its own resolved competitor environment. Julia and DuckDB Raster have separate manual jobs. Version and hardware strings printed by each reader take precedence over local defaults. Each job is a distinct block. Sharing a CPU model does not permit dividing one machine's latencies by another's.

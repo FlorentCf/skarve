@@ -190,6 +190,12 @@ cmp data/definitions/percentiles.json "$work/ranks/receipt.json"
 "$py" area_rules.py --work "$work/frozen" --operators "$work/weights/libs" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/area_rules.json"
+# Optional, separate physical-area and climate stack. Keep the primary Python
+# environment for the outer script. Only the climate subprocess uses ESMF.
+micromamba create -y -p "$work/weather" --file env/weather-linux-64.lock
+"$py" weather_probe.py --climate-env "$work/weather" --work "$work/frozen" \
+    --operators "$work/weights/libs" --library "$work/engine/target/release/libraster_engine.so" \
+    --bindings "$work/engine/bindings/python" --output "$work/weather.json"
 "$py" edge_values.py --bench "$work/gdal" --r "$work/r" \
     --library "$work/engine/target/release/libraster_engine.so" --bindings "$work/engine/bindings/python" \
     --output "$work/edge_values.json"

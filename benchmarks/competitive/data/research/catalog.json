@@ -337,7 +337,7 @@
       "formats": "Regular longitude and latitude grids, NumPy or xarray",
       "remote": "Via array loader",
       "install": "Python geohalo, geometry and sparse dependencies",
-      "assessment": "Compare native grid without spherical correction, charging construction. Matrix is valid only for the same zones and grid.",
+      "assessment": "Timed planar runs charge stencil construction and require a fixed grid and zones. On 300 weather means, the optional spherical correction matches planar fractions times whole-cell areas.",
       "group": "Reusable coverage and specialized kernels",
       "url": "https://github.com/campiohe/geohalo",
       "development": "3eb04482ea9798ac4c341ef4f06a8b98b7b65c22",
@@ -1005,7 +1005,7 @@
       "formats": "xarray and GeoPandas",
       "remote": "Via xarray loaders",
       "install": "Install xagg and spatial dependencies",
-      "assessment": "Physical-area normalized means on climate grids. Not equivalent to total extensive population in native pixel coordinates.",
+      "assessment": "Checked three reduction modes against 300 independent weather means each. All match the projected-corner area model in EPSG:6931 here. No speed comparison to a planar sum.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/ks905383/xagg",
       "development": "e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20",
@@ -1013,7 +1013,7 @@
       "maintenance": "No 2026 commit seen",
       "source_url": "https://github.com/ks905383/xagg/tree/e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20",
       "release_url": "https://pypi.org/project/xagg/0.3.3.1/",
-      "status": "Distinct"
+      "status": "Study"
     },
     {
       "name": "xESMF SpatialAverager",
@@ -1033,7 +1033,7 @@
       "formats": "xarray bounds, structured grids and polygons",
       "remote": "Via dataset loader",
       "install": "Conda packages with ESMPy and ESMF",
-      "assessment": "Spherical conservative averages and edge geometry need a physical-area oracle. No planar total inferred.",
+      "assessment": "Checked 300 weather means with explicit corners. Results agree within 0.000002 K with a great-circle model on the sphere. No speed comparison to a planar sum.",
       "group": "Interfaces, delegates and approximation",
       "url": "https://github.com/pangeo-data/xESMF",
       "development": "e79e5ced2d9702fb94540ae10529f2f66be16dc2",
@@ -1041,7 +1041,7 @@
       "maintenance": "Activity in 2026",
       "source_url": "https://github.com/pangeo-data/xESMF/tree/e79e5ced2d9702fb94540ae10529f2f66be16dc2",
       "release_url": "https://pypi.org/project/xesmf/0.9.2/",
-      "status": "Distinct"
+      "status": "Study"
     },
     {
       "name": "rasterstats",

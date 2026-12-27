@@ -19,7 +19,7 @@ For a polygon that cuts through a pixel, the user must decide what that pixel co
 ## Scope and evidence
 
 <!-- survey footprint -->
-**114 records** cover 6 primary projects, 43 supplemental studies or components and 65 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
+**114 records** cover 6 primary projects, 45 supplemental studies or components and 63 related, distinct or untested options. The log contains 133 distinct GitHub repository searches. 119 tool searches returned 1,200 distinct names on their first pages, including unrelated results. Discovery also included 13 issue or review searches and 97 PyPI project records. 330 distinct repository snapshots include sources of data, dependencies and documentation.
 <!-- end footprint -->
 
 Searches cover multiple languages and spellings, programming ecosystems, remote and indexed execution, raster-vector joins, coverage operators and accelerators. Selection favors a documented operation, usable implementation, a distinct algorithm or a plausible adoption path. Libraries, integrations, algorithms and services are all labeled. The two NumPy controls are implementations for this study. They do not represent separate commercial products. Projects using the same rasterizer can offer different end-to-end costs. They do not constitute independent confirmations of that rasterizer.
@@ -289,7 +289,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** CPU path. No accelerator or cluster requirement established.
 * **Inputs** Regular longitude and latitude grids, NumPy or xarray · **Remote** Via array loader
 * **Install** Python geohalo, geometry and sparse dependencies
-* **Comparison** Compare native grid without spherical correction, charging construction. Matrix is valid only for the same zones and grid.
+* **Comparison** Timed planar runs charge stencil construction and require a fixed grid and zones. On 300 weather means, the optional spherical correction matches planar fractions times whole-cell areas.
 
 ### [extractrs](https://github.com/DeepGroundwater/extractrs) · A C D · Study
 
@@ -653,7 +653,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **Install** Install application and serve endpoints
 * **Comparison** A full-resolution endpoint with matched response contract would be needed. Sampling and default size limits require checks. No independent server timing.
 
-### [xagg](https://github.com/ks905383/xagg) · A D · Distinct
+### [xagg](https://github.com/ks905383/xagg) · A D · Study
 
 [Source](https://github.com/ks905383/xagg/tree/e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20) · [development e49929d9a](https://github.com/ks905383/xagg/tree/e49929d9a3aa77346b7b51f8bedbd7c0eaa19e20) · 2025-04-08 · No 2026 commit seen
 
@@ -666,9 +666,9 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Dask support depends on operation
 * **Inputs** xarray and GeoPandas · **Remote** Via xarray loaders
 * **Install** Install xagg and spatial dependencies
-* **Comparison** Physical-area normalized means on climate grids. Not equivalent to total extensive population in native pixel coordinates.
+* **Comparison** Checked three reduction modes against 300 independent weather means each. All match the projected-corner area model in EPSG:6931 here. No speed comparison to a planar sum.
 
-### [xESMF SpatialAverager](https://github.com/pangeo-data/xESMF) · A D E · Distinct
+### [xESMF SpatialAverager](https://github.com/pangeo-data/xESMF) · A D E · Study
 
 [Source](https://github.com/pangeo-data/xESMF/tree/e79e5ced2d9702fb94540ae10529f2f66be16dc2) · [development e79e5ced2](https://github.com/pangeo-data/xESMF/tree/e79e5ced2d9702fb94540ae10529f2f66be16dc2) · 2026-12-21 · Activity in 2026
 
@@ -681,7 +681,7 @@ Classes can overlap. **A** includes exact geometry primitives, specialized algor
 * **GPU or distributed** Dask and underlying ESMF capabilities vary by call
 * **Inputs** xarray bounds, structured grids and polygons · **Remote** Via dataset loader
 * **Install** Conda packages with ESMPy and ESMF
-* **Comparison** Spherical conservative averages and edge geometry need a physical-area oracle. No planar total inferred.
+* **Comparison** Checked 300 weather means with explicit corners. Results agree within 0.000002 K with a great-circle model on the sphere. No speed comparison to a planar sum.
 
 ## Raster masks and array reductions
 
