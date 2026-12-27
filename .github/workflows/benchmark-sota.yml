@@ -16,7 +16,7 @@ on:
           - discrete-sql
           - discrete-julia
       source_run:
-        description: Completed rigorous run ID, or holdout run ID with filter replication (review-pairs only)
+        description: Completed rigorous run ID, or holdout run ID with filter replication or rounds (review-pairs only)
         type: string
         default: ''
       engine_sha:
@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.filter == 'replication' && '[1,2]' || '[0,1,2,3]') }}
+        shard: ${{ fromJSON((inputs.filter == 'replication' || inputs.filter == 'rounds') && '[1,2]' || '[0,1,2,3]') }}
     env:
       SOURCE_RUN: ${{ inputs.source_run }}
       EXPECTED: ${{ inputs.engine_sha }}
@@ -160,16 +160,16 @@ jobs:
       - name: Check integrity of the original results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ inputs.filter == 'replication' && format('holdout-replica-{0}', matrix.shard) || format('skarve-sota-benchmark-results-{0}', matrix.shard) }}
+          name: ${{ (inputs.filter == 'replication' || inputs.filter == 'rounds') && format('holdout-replica-{0}', matrix.shard) || format('skarve-sota-benchmark-results-{0}', matrix.shard) }}
           path: ${{ runner.temp }}/measurements
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           digest-mismatch: error
       - name: Audit the plan, warm-ups, gates, order and measured calls
-        if: inputs.filter != 'replication'
+        if: inputs.filter != 'replication' && inputs.filter != 'rounds'
         run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 0
       - name: Display additional workloads from this shard
-        if: inputs.filter != 'replication'
+        if: inputs.filter != 'replication' && inputs.filter != 'rounds'
         run: python3 benchmarks/competitive/sota_review.py "$RUNNER_TEMP/measurements" --expected-engine "$EXPECTED" --shard "$SHARD" --source "$SOURCE_RUN" --page 1
       - name: Check four-CPU holdout trials from this replica
         if: inputs.filter == 'replication'
@@ -177,6 +177,23 @@ jobs:
       - name: Check single-CPU holdout trials from this replica
         if: inputs.filter == 'replication'
         run: python3 benchmarks/competitive/runner_review.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --budget 1
+      # Annotations allow ten notices per step. Keep the CPU, RSS and I/O of
+      # individual attempts, including failed queries and every warm-up.
+      - name: Report numerical trial counters 1 through 10
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 0
+      - name: Report numerical trial counters 11 through 20
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 10
+      - name: Report numerical trial counters 21 through 30
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 20
+      - name: Report numerical trial counters 31 through 40
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 30
+      - name: Report numerical trial counters 41 through 50
+        if: inputs.filter == 'rounds'
+        run: python3 benchmarks/competitive/public_calls.py "$RUNNER_TEMP/measurements" --source "$SOURCE_RUN" --expected-engine "$EXPECTED" --offset 40
 
   historical-review:
     if: inputs.intensity == 'review' && github.repository == 'FlorentCf/skarve' && github.event.repository.private == false
