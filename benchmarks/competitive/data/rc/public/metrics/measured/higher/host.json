@@ -1,0 +1,137 @@
+{
+  "category": "higher",
+  "commit": "63efb72361b9f4abd6b102a4292ac45da09c148b",
+  "library_sha256": "a8f2e8137925a1382add032ab20ecb5cc46f66b0571308113b607e154a720e83",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "higher.py": "692afa00ceea3640d8f418057e96b2332baa8e1995597ec888823e7bdb5f5913",
+    "higher_api.py": "748f84f05c3fe7627a97912fcf73ef8eac117650f08b18451357919739f42959",
+    "higher_oracle.py": "62a360b50f16f5ba1e3af8f6fe54df60d256a92b7429763f34d770e12d73f5a8",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "worker.R": "e31bfa03295dcd803b4d6010f0a223f8f628aec432754616fd6f14c8dedb8f76",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "data/definitions/higher.json": "39d46639df553db8659f0003c21997f1a47005bf676e03b6c64021aecf5533cc"
+  },
+  "weights": [
+    {
+      "rep": 1,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 291.854764,
+      "cpu_ms": 291.711161
+    },
+    {
+      "rep": 2,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 262.283624,
+      "cpu_ms": 262.278904
+    },
+    {
+      "rep": 3,
+      "cpus": 1,
+      "file": {
+        "sha256": "bc3b9f496e2d325c62ac4147add18196f27944574e8247976bd4814f687ef0d7",
+        "bytes": 3150738,
+        "origin_delta_px": [
+          0.0,
+          1.7053025726454506e-11
+        ],
+        "masked": 4413971,
+        "positive": 840629
+      },
+      "ms": 261.15023199999996,
+      "cpu_ms": 261.125804
+    }
+  ],
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "indexes": {
+    "1/pop.tif.skv": "7face59fb6974fb25c74bf15f91d55fb27f35f014caa8705aae4f43825fa6d4d",
+    "4/pop.tif.skv": "18c7df39ae159c70692b8ab1b7273f6f15ffcc57204269bcb02471d9d8b424f0",
+    "1/rwanda_pop.tif.skv": "c52cedff9e5a9318c0c90a2d5565fb0119456b2df171b5d49ffed239c22adb10",
+    "4/rwanda_pop.tif.skv": "8a20825e9829b9243bcf66890b201f62b4eaf244228982bda9b1ac0666c37fd6",
+    "1/dem.tif.skv": "775b7d5dfe82bb0938d59137ea0ed95f02c7364ead9057d0076d5841a8afa3cf",
+    "4/dem.tif.skv": "6e5c932d53cfa281c5f237f9734b54c9f8e4840eb4eb88e1c04dd6e7f1cb6ae2",
+    "1/landsat.tif.skv": "eba8461110d0087b4db620a7043ec11e7860badc815d2b51e25dc546b184c9be",
+    "4/landsat.tif.skv": "c7826da42cb8ccd5f8e1647dc5a8f3b9517c2bdb7f624b3ceeae9c58f506602f",
+    "1/azores.tif.skv": "d022c3e0f5cd686f90e87e54f8d6e339d10fd226e20c2b3ef8168d2769339709",
+    "4/azores.tif.skv": "4556b4bed84cde1a2639acf3d277c3afa85414353444e94e5af19e6525724b19",
+    "1/night.tif.skv": "f8c4dc7a54bcb445236be53471f097432fca0e5ca5ad01a42d6573b77ebb0de9",
+    "4/night.tif.skv": "48cb1c98bd8b025a0e302e6f20150afe0e9cd30599db3743f0b02132f5b12372"
+  },
+  "reference": {
+    "moments_three": "40bf1ab2069ac73ebcceaf3d0846b5985b6bace19c7c90d8d3ccabc2e8a21781",
+    "moments_thirty": "6b68a6c640dc4e18bc6a5aaaa12e76ebe48227e3d4f7f7324310e387548e25bf",
+    "moments_retail": "c59ed1af320d3f9219b885ef3e272d2728049a7713647700e334ad991eda3b59",
+    "moments_drive": "7338a17f9c8cd8c911dd19533479543ea475a853e59514f382eb68ef58dd1b0f",
+    "moments_admin": "d965fe574ce2ac9b0afdb02e2e60a0963188f87a15e4e6122fd38a9415fb39d8",
+    "moments_coast": "306527a6cea6c3ddf823eb2bf1d88e80a5e257f2d454a98d9feabed51c141cd9",
+    "moments_landsat": "2bdbfb02c5d390121302b4b2570d4e60263631cbd9af9f4e7bc7bbdb3ef9b414",
+    "classes_cover": "bd73967e295a8d43ebcaba75c420fe81ade66878dc6076ac0f09ba43dd338ec5",
+    "shares_cover": "099b5ba4cc23b7c71d4f68f177cf22e1562db261d1defeb542ef897e88419068",
+    "weighted_admin": "e29c586275b4b9780035ae0885af942e7ff3ed96609b3967d05e8a798c7aebf5",
+    "weighted_boxes": "de7210cb01baac1825101b2f17554533006db24b421bfb7452dd823be1504596"
+  },
+  "started": "2026-12-27T10:16:14.146006+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "moments_three",
+    "moments_thirty",
+    "moments_retail",
+    "moments_drive",
+    "moments_admin",
+    "moments_coast",
+    "moments_landsat",
+    "classes_cover",
+    "shares_cover",
+    "weighted_admin",
+    "weighted_boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terrio"
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128
+}
