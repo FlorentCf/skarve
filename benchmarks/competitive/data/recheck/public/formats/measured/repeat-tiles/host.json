@@ -1,0 +1,92 @@
+{
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "sessions.py": "d26c47c2858d80883ec226e67323aa4e16eac6ef44a474791cd50ccdcb873972",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "evidence.py": "ff3733504e4e8c3df0560b2d03199bdb6b21f2175faa6df583a77593a4321b18",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "boundary_sum.py": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a",
+    "rectangles.py": "69a71edebaf12b42679ff210bfe5ce7e45fa792bef9cecf0421ce06d270a7b62",
+    "planar.py": "a74bffd7dd33e83129fe1999057a862ecc5fd918c71806c0c01dd54dcf5d12da",
+    "geos_grid.cpp": "26eb08b0be2a69976e89cd0b9ddde5bfe58a3ca67446f1d7911369ef13086484",
+    "retile.py": "8ce8ad13b8a509e641fa3e18e6c51417383c5253a02224a086ce8d596201c35b"
+  },
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "grid_sha256": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "visit": "2e2f1d909688d082c03b8649f08eb8cbae67da03de812e6e626fe28f21a08db2"
+  },
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "started": "2026-12-28T17:28:13.571351+00:00",
+  "limits": {},
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "category": "sessions",
+  "stage": "secondary",
+  "pairs": 13,
+  "boundary": "reuse",
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "gdal-feature-rows",
+    "terrio",
+    "cogzilla",
+    "geos-grid",
+    "prefix-direct",
+    "prefix-map",
+    "skarve-cog",
+    "exact-feature-cog",
+    "exact-raster-cog",
+    "gdal-feature-cog",
+    "gdal-raster-cog",
+    "terrio-cog",
+    "cogzilla-cog"
+  ],
+  "design": "repeat-tiles",
+  "source": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff",
+  "conversion": {
+    "driver": "COG",
+    "blocksize": 256,
+    "overviews": "NONE",
+    "compress": "DEFLATE",
+    "predictor": "NO",
+    "bigtiff": "NO"
+  },
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "visit"
+  ],
+  "horizon": {
+    "three": 32,
+    "thirty": 128,
+    "drive": 16,
+    "retail": 12,
+    "visit": 50
+  },
+  "cpus": [
+    4
+  ],
+  "cache_mib": 128
+}

@@ -1,0 +1,23 @@
+{
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "started": "2026-12-28T17:28:06.522672+00:00",
+  "numpy": "2.5.5",
+  "program": "69a71edebaf12b42679ff210bfe5ce7e45fa792bef9cecf0421ce06d270a7b62",
+  "mode": "rows",
+  "grids": [
+    "pop.tif",
+    "rwanda_pop.tif",
+    "night.tif"
+  ],
+  "prefix_program": "8741e8c09d68a8c6a462e8fa033800432e5d56ef903400830de947c2af82c67a"
+}

@@ -1,0 +1,85 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "coverage_trials.so": "d51ea20f3c42a71fa11aaf22e341ef960cea4e5c6d913a4f011d0dc582e40aae",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "geos_grid.so": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+    "geos_percentiles.so": "688ea63e38bf51e9a05af068efce7bb65780f930e3f1ed605fa8e334a33a3fd7",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "97cbc02bd220fdd3d4c6654e5f1eff983e6b2487217ea89cd0104aab9f0d669d"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-3071aa4": {
+      "host": "c2720ce6004061b779a84739ad84c91912b6e620a427e0abfb853c98c60fa141",
+      "records": 78,
+      "sha256": "ebfe8de2072b01f3c7e847c6356fcf37d8730cc5f35565cb9e77aa3e8f44a91a",
+      "tag": "compile"
+    },
+    "build/build-prefix": {
+      "host": "97971f765571dc1e698adc21e693b2780359fb2c86694f21ad5ad87d2b7ca0d7",
+      "records": 18,
+      "sha256": "382e2e8d53edcf54beb1704c8cfc6dc72dee58f59c85e2b0dd9bbab7c0ab1736",
+      "tag": "planar"
+    },
+    "build/build-rsi": {
+      "host": "9fa827fcf90b983b8a68c297016049d6dd65d9767fe5c335fba3ca701b4442cd",
+      "records": 6,
+      "sha256": "69c973b751db9a0f3d732620d4e776ce58f0a2c93a668642e52be93c98a85e4d",
+      "tag": "carve"
+    },
+    "measured/carve": {
+      "host": "3b8e24615814d1c4c1421516b937bcb8688d95cd503bc3df8ba065c1f56011a9",
+      "records": 1232,
+      "sha256": "6a6f52f9817045e080f581b59dcaad1d16652febf130c5d0066d346c07e046e6",
+      "tag": "carve"
+    },
+    "measured/carve-interactive": {
+      "host": "32801951fb43fb143854d8d10a5f46f8f0e124adec6ac95051e82b14fbd377ea",
+      "records": 504,
+      "sha256": "acf60a507c285f8317aa8e9a54247ce70e3673457bb14eefc0820203e0e3608f",
+      "tag": "carve-interactive"
+    },
+    "measured/planar": {
+      "host": "248a03b8745df89520295f997c227170fa8b5ed5f46d51a59c0226e414e59317",
+      "records": 2744,
+      "sha256": "0324a4353bcf0cfc0d105a4700a8028359102ac1a216bf3df0ceb811c8f3c48d",
+      "tag": "planar"
+    },
+    "measured/response-3071aa4": {
+      "host": "adf4031655e439c2bf2a5f12754d223b112ef37b7e3c432c85d5e85157b115ae",
+      "records": 672,
+      "sha256": "b3898b4676d822851b3f58779a84cdfc21280d10d001af9e03f576c3f33a2257",
+      "tag": "response"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "carve": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "carve-interactive": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "planar": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "response": "75b81f750c7525e85a237fd651aa1384eafeb8a8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52344948776,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "planar",
+    "response",
+    "carve",
+    "carve-interactive"
+  ],
+  "study": "geometry"
+}

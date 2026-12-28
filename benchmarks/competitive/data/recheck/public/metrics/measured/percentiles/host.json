@@ -1,0 +1,87 @@
+{
+  "category": "percentiles",
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "scripts": {
+    "percentiles.py": "fdd4600b4d07bf275d84b1a60ec5a0cf5bbd5b438e4ba27cb0d2a19b2f96eff5",
+    "rank_api.py": "371a25d73fb84c27b17be4c18e6fa11e84104f0d9e630faada016939fe93b4e4",
+    "rank_api.R": "ebda43e64de4099b2437367d561c350f9dfde115c1837543023ccf9a5bf37fff",
+    "geos_percentiles.cpp": "6e1c91ee47479e888349bce80272b92de5520e2c6c20a95104de41a02f269808",
+    "rank_oracle.py": "9e7d9195c468b712d1727331a1c82b2fad0159470d352bf664f7b6471ba3c9c8",
+    "run.py": "d9fccfdfb5c7dd982c6088e2fcdb2923c69cbd9ec247bb006ed9b4dcc45c1b02",
+    "worker.py": "8c2f3b87b232637553b36d00863a5cc337249bc7b2f3f9192536b38a0b82d5b5",
+    "worker.R": "e31bfa03295dcd803b4d6010f0a223f8f628aec432754616fd6f14c8dedb8f76",
+    "agreement.py": "f47d2ee84b1d947301639eab71bfad57b0b4f34fb5af9f5c12b7d2e728440588",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "data/definitions/percentiles.json": "9be2dab5ddc6617ec1e7c3b5fb443cda714ec303b697b3418f7a2de30247784c"
+  },
+  "indexes": {
+    "1/pop.tif.skv": "9335f262bb096f54a652248bf9408586279d778d5578b236d271bcb0f6880fe7",
+    "4/pop.tif.skv": "dd8667a4ec47cfddff17bbabf0905f82196ba9f3842da5b5a0ab29f174c82c9e",
+    "1/rwanda_pop.tif.skv": "b391213db2c30f9cc33d31b12a460992f38f3489c820744731870346030c4e6c",
+    "4/rwanda_pop.tif.skv": "fcab9f16c49fcd798dcce6407db35873a96875f4a7008e440e11f499268117d3",
+    "1/night.tif.skv": "7f48b22c31d3a8dad957825d1e98d691bd4f0f4b2980b4d41ebb65f0afdaeeff",
+    "4/night.tif.skv": "3af221697a3deea50eb411136d4dcfddb221d4dc17e96cc0a2d0dc5f937e9e62",
+    "1/dem.tif.skv": "81899ccfb749ecdaca0ad003662b9b69c42c7f2b8e834321e3a3554c30627480",
+    "4/dem.tif.skv": "ab3a76cda565d47155671b939aa096087cff62b258e8df5c23d9666b9b6fe715"
+  },
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "reference": {
+    "ranks_three": "c6b369c719e8474ba9345d5af527efde19e1e0f80aa17530683682e2a310360b",
+    "ranks_thirty": "84e4dd98959cdeaab46552ec56f9e44ff026207ab6b5e7adb5f5c4a3c213ce28",
+    "ranks_drive": "910fa4d43a43f40f38315e2467b19afb7a3bb514b0cb01d8e746dee9fcd66f0c",
+    "ranks_retail": "9c9aeb662be076c2bce150226511c24a962c3d2186b533ac0ed30a09b3edaa2a",
+    "ranks_hex": "85edf9f82e27cf5e7333c665b2de75d7d5cd960fa5b9769b73fde3e7c1f6bde0",
+    "ranks_admin": "d4c3fc9d6ef2e390499e39a04cda6dfb11bf52cef7554ab792c492619cfdb731",
+    "ranks_boxes": "a6c5a3e1ae945489f30de77791a10c7776fb1aa4cdd8ce64871bbfbfbdc56d9a",
+    "ranks_coast": "4c6089323dd2431359371042824727fbda33e8be96eb320fc5db0a421b2b31c6"
+  },
+  "rank_grid_sha256": "688ea63e38bf51e9a05af068efce7bb65780f930e3f1ed605fa8e334a33a3fd7",
+  "terra_current_sha256": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+  "started": "2026-12-28T17:51:44.929007+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "ranks_three",
+    "ranks_thirty",
+    "ranks_drive",
+    "ranks_retail",
+    "ranks_hex",
+    "ranks_admin",
+    "ranks_boxes",
+    "ranks_coast"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "cogzilla",
+    "exact-feature-pixels",
+    "exact-feature-shares",
+    "exact-raster-pixels",
+    "exact-raster-shares",
+    "gdal-feature-pixels",
+    "gdal-feature-shares",
+    "gdal-raster-pixels",
+    "gdal-raster-shares",
+    "exactextractr-cdf",
+    "terra-latest-grid-cdf",
+    "geos-cdf"
+  ],
+  "cpus": [
+    1,
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128
+}

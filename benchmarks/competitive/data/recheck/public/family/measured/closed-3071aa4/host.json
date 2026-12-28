@@ -1,0 +1,79 @@
+{
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "5163aa452bf1c2923a2e468b93428c9247e149d5f36cca47d564c6e322b0e22c",
+    "run.py": "a24e4e3b60351585c0020b436aa4ffeb9816cbf57856e55a6b81eb677d358684",
+    "worker.py": "deaa73ece3ae1751c49587727c9b39853ebcf443189ac1a7082135624bdc9868",
+    "worker.R": "409421f1440596b3bf8ff7cbda5dd1cacc5dfb65391c90f6d8f7619a43aa2f3b",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65"
+  },
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "coast": "e34c6e81a9540b1cb3a5528624f8a8ab54124f7edc66515bd1caf280ba1cdc47",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "landsat": "830b97a1cb00faec578d98baa4209a34013b57fa87c52da88400b1a95b497e80"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "2487d8094bc1aef29dc546289cf1e9605da127fd13df27ba7655cd7f2303b98c",
+    "1/pop.tif.skv": "f878bca1eea5b03203a190cbee021424a8722262d7f2b28f0081daca1c176fd0",
+    "4/rwanda_pop.tif.skv": "65fc3e896730deca1c1741a24760ce430f9fd0350c3e08cd509300cbebe11031",
+    "1/rwanda_pop.tif.skv": "3dc19555b9f5aec3451a4f1db7eda11109b561f9200810535c3a6870bea47eb6",
+    "4/dem.tif.skv": "4726016134cacaa46976ddb4a7eca362df030c5eb14ac81ddc63d76a2c53334f",
+    "1/dem.tif.skv": "d92e5a3e99b982398856eddeaa1dc606e0a7396b540f1fe4e0ae1b1df0a9845d",
+    "4/night.tif.skv": "302c411c70c5d4ed07eec1679d3476bbf5e31a8bb2e036b9c42a0d3371a6fc2f",
+    "1/night.tif.skv": "2325e3810986cf7b713143a352b20cf38c095db835c5c016b2603a3077a1d8af",
+    "4/landsat.tif.skv": "eaf1b4ebfd57e2d36ff0015bd5ff8aecce8d8e527d5b61bdd56317d376135613",
+    "1/landsat.tif.skv": "15e27ca29606de724ef76340e6f01a5bdef398d3109032ec32fdbf24a9af7b72"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-28T17:29:04.586614+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "stage": "primary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "admin",
+    "coast",
+    "boxes",
+    "retail",
+    "hex",
+    "landsat"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "exactextractr",
+    "terra",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    4,
+    1
+  ],
+  "pairs": 21,
+  "cache_mib": 128
+}

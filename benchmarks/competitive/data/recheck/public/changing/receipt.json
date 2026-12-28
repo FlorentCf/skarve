@@ -1,0 +1,70 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-3071aa4": {
+      "host": "941bcec42a2a5735618214869e0d730234933bac8dbb0098fc1f50119ed81135",
+      "records": 78,
+      "sha256": "1baecee0df82ee27337bc8bb868c8c02986c2eda599284971bc936996f48a4b1",
+      "tag": "compile"
+    },
+    "measured/arrivals": {
+      "host": "82d46e30b674df1ab3a58162576e8907a79b65be3fa44d405d03f3416f73b1bd",
+      "records": 560,
+      "sha256": "c5e24b1cea930258262a5c6992fe08655d58cdffecc0d43ab75f3f30fecd936f",
+      "tag": "arrivals"
+    },
+    "measured/bundle": {
+      "host": "7e973c836f5ec948696516cfe9870f0a0c8c84909182d4de23d3a9cc9e0d2322",
+      "records": 560,
+      "sha256": "861209ca92a3c7f145437d0c06e0ebf41ae00db963d045bab1fe4af3a296ae8c",
+      "tag": "bundle"
+    },
+    "measured/zonal-arrivals-3071aa4": {
+      "host": "a2a8259b4184e74da1dc159e051194690953a277972b3934f1bcce351fde02a6",
+      "records": 224,
+      "sha256": "afd4008edeeb2ff8fd4902c47be2e68d0ade3fa4af3f9370362066ea7e378fd4",
+      "tag": "zonal-arrivals"
+    },
+    "measured/zonal-bundle-3071aa4": {
+      "host": "b562d557315dc7f919aa9534183d556d1f39728c51d9f9bf6635d5a24da43327",
+      "records": 224,
+      "sha256": "86e98ff1d36916e5f6d3617a428fbe7d37d452ccaa56298df3ddaf28cb56c2c7",
+      "tag": "zonal-bundle"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "arrivals": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
+    "bundle": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "zonal-arrivals": "d9839d78e789e0b0a9140791ea3c0c6a35cd2a41",
+    "zonal-bundle": "d9839d78e789e0b0a9140791ea3c0c6a35cd2a41"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52347610426,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "bundle",
+    "arrivals",
+    "zonal-bundle",
+    "zonal-arrivals"
+  ],
+  "study": "changing"
+}

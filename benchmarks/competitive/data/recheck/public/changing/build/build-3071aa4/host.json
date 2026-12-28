@@ -1,0 +1,34 @@
+{
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-28T17:38:02.705874+00:00",
+  "cpus": [
+    1,
+    4
+  ],
+  "rasters": [
+    "pop.tif",
+    "rwanda_pop.tif",
+    "dem.tif",
+    "landsat.tif",
+    "night.tif",
+    "azores.tif",
+    "buildings.tif",
+    "fragments.tif",
+    "gpw.tif",
+    "pop-cog.tif",
+    "rgb.tif",
+    "stress.tif",
+    "temperature.tif"
+  ],
+  "program": "aad1bbec50cefb064c61c337350c992c2e6de6b39de75bbce667784679088396",
+  "chunk_edge": 256,
+  "summaries": true
+}

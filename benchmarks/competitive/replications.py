@@ -224,11 +224,11 @@ def cell(series, name, entry, engines=ENGINES, manifest=MANIFEST):
         dict(enumerate(times,1))
 
 
-def check_transfer_commit(commit):
+def check_release_commit(commit):
     if commit!=CANDIDATE:
         from freeze import frozen, RECHECK
         must((RECHECK/"freeze.json").is_file() and commit==frozen(),
-             "WorldPop transfer requires a frozen release candidate")
+             "This replication requires a frozen release candidate")
 
 
 def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=False):
@@ -247,7 +247,7 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=Fa
     expected = {"Holdout replication · "+name for name in workloads}
     manifest=MANIFEST
     if workloads==RUST:
-        must(commit==CANDIDATE,"Rust version study requires the release candidate")
+        check_release_commit(commit)
         engines=RUST_ENGINES
         expected.add(rust_review.HEADER)
         rust_review.verify(json.loads(tables[rust_review.HEADER]),engines,BUDGETS)
@@ -262,7 +262,7 @@ def review(job, run_id, commit, workloads=WORKLOADS, *, geojson=False, strips=Fa
         manifest=verify_terrain(json.loads(tables[TERRAIN_INPUTS]),json.loads(tables[TERRAIN_HEADER]),
                                 split=commit==CANDIDATE)
     if workloads==TRANSFER:
-        check_transfer_commit(commit)
+        check_release_commit(commit)
         engines=tuple(strip_trials.ENGINES) if strips else TRANSFER_ENGINES
         expected.update((transfer.HEADER,transfer.PROGRAM))
         if strips:

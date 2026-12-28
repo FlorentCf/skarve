@@ -1,0 +1,92 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-zarr": {
+      "host": "6cbf9eab1bfe6360a4f3650583365879495972890ffcb6bd00caf4920a328aeb",
+      "records": 9,
+      "sha256": "ace81ceb6b63a4b6ac58880d1f0c467e41e85d59d9ae3a82c6f0e067056ded10",
+      "tag": "zarr-v2"
+    },
+    "measured/zarr-default-shard": {
+      "host": "a5004f23334ed10cd49f09ed798c11350cfc742979f107e396a3fbca333cf006",
+      "records": 336,
+      "sha256": "b64ee9ae7115748b5a264d71d3a053591b1307daab4a27770e0e927ca3634098",
+      "tag": "zarr-default-shard"
+    },
+    "measured/zarr-http-shard": {
+      "host": "da214f60cc9e9f8b6e4b09d156a2349ded70457875e5695bca9f5eaf1e451d17",
+      "records": 336,
+      "sha256": "7b36ea484ad2cc409e33f322e40ad97b4dbf7465f6c09fd001caa890267a6142",
+      "tag": "zarr-http-shard"
+    },
+    "measured/zarr-http-v2": {
+      "host": "899d4b712ea567c34935ff6ce037994f8d414d1810934b64ef7e04a616ed18e1",
+      "records": 336,
+      "sha256": "f2daf4267244c746725362a68cf334ea2169bbfa3a56daa68fa79a3db931eb15",
+      "tag": "zarr-http-v2"
+    },
+    "measured/zarr-http-v3": {
+      "host": "8a90fc6bbed0049c34226c78ae2a36fa59e4ba640447b6c42ee92640589713da",
+      "records": 336,
+      "sha256": "133c2e5f13bbade5bd78e756de2801b6fc130779ff600101e1aa61fc8e41770f",
+      "tag": "zarr-http-v3"
+    },
+    "measured/zarr-shard": {
+      "host": "1a7c0d3562bda7927ccd393f4cc7075cecec4888f58d8e0ae114bec63a7adcce",
+      "records": 672,
+      "sha256": "f97cebba71906ad41c06820f23cf175fb4a2feeb2cbd93289822b4b3fc370931",
+      "tag": "zarr-shard"
+    },
+    "measured/zarr-v2": {
+      "host": "54db5a4a2d2021c3560fb5bed1a5571b60554d5f18f805b313cc760ab3ada80c",
+      "records": 504,
+      "sha256": "8be7ccbd1a99f1e469246c592cbfca5871b45986d6b9ebc0fc5d27b5dfe0cafa",
+      "tag": "zarr-v2"
+    },
+    "measured/zarr-v3": {
+      "host": "5ca514cbb911693d90b90e8b5730314ba8b495c0ffca27732de3985734d54b44",
+      "records": 504,
+      "sha256": "7b9817f9b1a55f64b4affefe6424321310dc5a30690c8cb14a10e5ff30aaefa9",
+      "tag": "zarr-v3"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "zarr-default-shard": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-http-shard": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-http-v2": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-http-v3": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-shard": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-v2": "58cb5f603f25425b349784958c4b6770c14adb23",
+    "zarr-v3": "58cb5f603f25425b349784958c4b6770c14adb23"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52344909559,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "zarr-v2",
+    "zarr-v3",
+    "zarr-shard",
+    "zarr-http-v2",
+    "zarr-http-v3",
+    "zarr-http-shard",
+    "zarr-default-shard"
+  ],
+  "study": "zarr"
+}

@@ -1,0 +1,64 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "geos_grid.so": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+    "geos_percentiles.so": "688ea63e38bf51e9a05af068efce7bb65780f930e3f1ed605fa8e334a33a3fd7",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "r-extra/controlledburn/libs/controlledburn.so": "b5ef36f3c6fe6801ccf9e0276a961012a01047a4a0ff030f5b103a85aa97ca20",
+    "r-grid/gridburn/libs/gridburn.so": "31919e344e1e5f62eab0eef811646334f0e91053a72cd2a1d258617723aef231",
+    "r-grid/libgeos/libs/libgeos.so": "94cbd8e75e4606ff4d846ad26f0e5ee388b11947c38160dd3c0fd0833fae0df2",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-3071aa4": {
+      "host": "d3fadbbd692fdf4151a6b9ebb29769a929fc2072d6f3719cbe46612493b753c3",
+      "records": 78,
+      "sha256": "17be9ec9a0a6042d5e87dcc497ecd2474998c9b2fec6423fd39dac913612afc6",
+      "tag": "compile"
+    },
+    "measured/higher": {
+      "host": "05007e8e1dd0712c9b324c280664b99024cbaabf59567db8c7716167a060b8fc",
+      "records": 2464,
+      "sha256": "4533dd50c2b1b5ab4c7e5ae37ba0ebc5517b75c8482dab4269baf024a9d4c1a6",
+      "tag": "higher"
+    },
+    "measured/percentiles": {
+      "host": "04fc0defa0970258422fe3b84c3d736de6320fb3fc5556828fc3c78e76c82e26",
+      "records": 3136,
+      "sha256": "f0130ee5511bd73949b35d7610e7b556126b356d6088675ba19e7c639a3e351a",
+      "tag": "percentiles"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "higher": "60cf4afec05579c2dedfa08b7816a4db5afb8881",
+    "percentiles": "60cf4afec05579c2dedfa08b7816a4db5afb8881"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52344855125,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "higher",
+    "percentiles"
+  ],
+  "study": "metrics"
+}

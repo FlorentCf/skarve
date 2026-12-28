@@ -1,0 +1,83 @@
+{
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "807c5f97371f4d85a339eda4209692311dd912dedf1d0c41a70d116a2cb96dfb",
+    "run.py": "0c5aacf21642f90ab13d3cd59ff6c2e2d644cce28425500e4426f7abe865601a",
+    "worker.py": "8a408353b4539c19f330584f4edadad3873ef150a144ce5e725c3e943cf51eae",
+    "worker.R": "69bc497a2953289d9b8154e0b1519b36bd5f61cb00a097e6d05a0059f35c2d0b",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bccb98079743637d77addfbc835a3b2f3379094ea5a793fc727c26575a463f8e",
+    "retile.py": "8ce8ad13b8a509e641fa3e18e6c51417383c5253a02224a086ce8d596201c35b",
+    "build_index.py": "9c30943fd65eca4b8aab7ed62b0093d626bf5089e72a810261b301ef5e2e2d66"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "3e2a4c7a100a6a6c2fab6d3f62222ceea8a18427bc8450520801ee4d51a48d2a",
+    "1/pop.tif.skv": "e8f72836fcab33fc2bd606e96e6496b6f291a8156fe43c8080921eef113e25e8",
+    "4/rwanda_pop.tif.skv": "8d14582936aab4d380fd9075ad3dcd2e5e9a66c5953290f03ee494093db2fb5e",
+    "1/rwanda_pop.tif.skv": "6303fae327bd1909f641f44c251b7ce3179c59b920fa1570f52386f1cb4cf829",
+    "4/night.tif.skv": "1933bca96edf7e782db700d11932160c25c3825a8008f70b236388cbb3d39ab1",
+    "1/night.tif.skv": "1a40d365ddc9059624e109e6f7cae58368d3a368e0d7fb2306f3ae83d46eb077"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-28T17:40:05.395425+00:00",
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "hex",
+    "admin",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "cogzilla"
+  ],
+  "cpus": [
+    4,
+    1
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "cog_files": {
+    "4/night.tif": "2b3511531866415a5c72e1a7bd3ee294a4c273d2e1b407b81e4442424b73c40a",
+    "4/pop.tif": "a5746b5b44285f014b67a0bbd972da34077d135c808aa277a30a6c4895cb72db",
+    "4/rwanda_pop.tif": "f41864dabf4d7bc8ebde47c74659fd506316ad059f160f5e22867a012dd95750",
+    "1/night.tif": "2b3511531866415a5c72e1a7bd3ee294a4c273d2e1b407b81e4442424b73c40a",
+    "1/pop.tif": "a5746b5b44285f014b67a0bbd972da34077d135c808aa277a30a6c4895cb72db",
+    "1/rwanda_pop.tif": "f41864dabf4d7bc8ebde47c74659fd506316ad059f160f5e22867a012dd95750"
+  },
+  "owned_cog": true
+}

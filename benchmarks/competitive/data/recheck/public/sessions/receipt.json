@@ -1,0 +1,41 @@
+{
+  "attempt": 1,
+  "auxiliary": "d574c21c8558cc3132520a4d4e5f9080df0d66f40e94ecebc573857bac8d6087",
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "geos_grid.so": "c8e24f93901d45fb725ba9c2fd5b96b7716212e823a986892bdfd2bb1293fe16",
+    "geos_percentiles.so": "688ea63e38bf51e9a05af068efce7bb65780f930e3f1ed605fa8e334a33a3fd7",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "measured/sessions": {
+      "host": "116e1758108d43e1a9340e973cb8464c37718475cfc26994ccdb11cb2c1887d6",
+      "records": 1680,
+      "sha256": "5f10162d85a1b3a0a6e207636945c7d8885f0ca7b20c136c74e578df11506369",
+      "tag": "sessions"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "sessions": "deb3c4d679e2245ba1c4ee65761f34a4c2206892"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52344893124,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "sessions"
+  ],
+  "study": "sessions"
+}

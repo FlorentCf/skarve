@@ -1,0 +1,53 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "coverage_trials.so": "d51ea20f3c42a71fa11aaf22e341ef960cea4e5c6d913a4f011d0dc582e40aae",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-3071aa4": {
+      "host": "9c3d92b5b6721e58de86db8e5e57f76e111447d1b463732c5f4a139e28155ff9",
+      "records": 78,
+      "sha256": "1dc8775be36c6c51561af4d997622a702d4deec436ff53fa798737fadacdc0f7",
+      "tag": "compile"
+    },
+    "build/build-operators": {
+      "host": "c6df2274743347ba71798a485e9bfe5a0e61605935400582061f0f07c479425b",
+      "records": 84,
+      "sha256": "692f605d7c9ebbd53392b173be2017300d2e111dc64614b3f543d2db341061ce",
+      "tag": "operators"
+    },
+    "measured/operators": {
+      "host": "8a0a765b8ffe688868a2aa25eb04678329970c96b48e69e367dd6ddc5c778a6d",
+      "records": 1764,
+      "sha256": "7d88fe9eca50aa012339bf6a759fb04fda2fb11139e4f9fc92f22ce209aefcc3",
+      "tag": "operators"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1018-aws",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "operators": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52347626004,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "operators"
+  ],
+  "study": "operators"
+}

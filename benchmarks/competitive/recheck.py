@@ -29,7 +29,10 @@ WORKERS={
     "commands":"compile "+study.PUBLIC_STUDIES["commands"],
     "sessions":"sessions",
     "formats":study.PUBLIC_STUDIES["formats"],
-    **{k:"compile "+study.PUBLIC_STUDIES[k] for k in ("metrics","geometry","defaults","methods")},
+    **{k:"compile "+study.PUBLIC_STUDIES[k] for k in (
+        "metrics","geometry","defaults","methods",
+        # Additional specialist comparisons, outside the registered family.
+        "changing","coverage","decoded","operators")},
 }
 PANELS={
     "layouts":("Fixed twenty-band SKV recipes",None),
@@ -40,6 +43,8 @@ PANELS={
     "transfer":("Three additional national WorldPop grids",replications.TRANSFER),
     "strips":("WorldPop strips and paid tile conversion",replications.TRANSFER),
     "scale":("Large native batches on public runners",None),
+    "fixed":("Fixed zones and grids on other hosts",replications.FIXED),
+    "rust":("Rust coverage versions and R binding",replications.RUST),
 }
 
 
@@ -121,7 +126,7 @@ def panel(tag,source,review,candidate):
         audit=run(review)
         must(audit["created_at"]>=record["updated_at"],"Misordered readback")
         public_calls.enrich(record,audit,reports)
-        must(all("environment" in r and ("r" in r["environment"]["packages"])==(tag=="full")
+        must(all("environment" in r and ("r" in r["environment"]["packages"])==(tag in ("full","rust"))
                  for r in reports),"Missing public environment")
     else:
         must(review is None,"Live and scale records use the original jobs")
@@ -275,6 +280,7 @@ def render(data):
     import band_review
     import public_index
     import reporting
+    import sprint_targets
     import verification
     import version_report
     from paired_clocks import compare
@@ -307,6 +313,7 @@ def render(data):
     result["tables/RECHECK_VALIDATION.md"]=verification.output(
         verification.load(data),verification.load({"candidate":CANDIDATE}))
     result["recheck.html"]=html(data).replace("files are in data/export.","files are in data/recheck/export.")
+    result.update(sprint_targets.render(data))
     return result
 
 

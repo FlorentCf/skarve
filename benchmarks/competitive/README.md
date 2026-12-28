@@ -1,5 +1,9 @@
 # Skarve competitive evaluation
 
+**Replacement `3071aa4` · [HOLD](RECHECK.md)** · [All measured losses](RECHECK_LOSSES.md) · [Sprint targets over 5%](SPRINT.md) · [Reproduce](REPRODUCE.md#preserve-a-replacement-candidate-separately)
+
+## Original candidate `63efb72`
+
 An independent comparison of raster zonal statistics on [the frozen v0.5.0 candidate](CANDIDATE.md). Every engine comparison is scoped to an inclusion rule, request, input representation, clock and CPU budget. The project’s historical benchmarks are preserved.
 
 **Start with the [executive summary](EXECUTIVE_SUMMARY.md).** There is no universal speed winner. I recommend holding this build because of the [small-overlap reversal](AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve) and the [rank and majority errors at exact ties](AUDIT.md#a-balanced-diamond-changes-the-median-and-majority).

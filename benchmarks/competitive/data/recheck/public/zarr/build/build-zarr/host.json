@@ -1,0 +1,17 @@
+{
+  "source": "36d4977fe273b23d9f6e37f10380b75fd0eb7d5109e74956dd50ac816db0c3ff",
+  "cpus": 4,
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "zarr": "3.5.0",
+  "numcodecs": "0.18.0",
+  "rasterio": "1.5.2",
+  "scripts": {
+    "zarr_store.py": "889f7a3f136d56387dd8fe0152038204b67fc1003d3ff0fe0e75b1d9fba47f68",
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca"
+  }
+}

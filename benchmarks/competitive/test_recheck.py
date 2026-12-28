@@ -60,7 +60,7 @@ class Verification(unittest.TestCase):
         self.assertRaises(ValueError,check.panel,"scale",sources["scale"],controls["full"],CANDIDATE)
 
     def test_transfer_requires_a_frozen_object_and_matching_job(self):
-        guard=check.replications.check_transfer_commit
+        guard=check.replications.check_release_commit
         guard(CANDIDATE)
         with tempfile.TemporaryDirectory() as d,patch("freeze.RECHECK",Path(d)), \
                 patch("freeze.frozen",return_value="d"*40):
@@ -70,6 +70,16 @@ class Verification(unittest.TestCase):
             self.assertRaises(ValueError,guard,"f"*40)
             self.assertRaises(ValueError,check.panel,"transfer",read_json(RELEASE/"runs.json")["transfer"],
                               read_json(RELEASE/"counters.json")["transfer"],"d"*40)
+
+    def test_specialist_panels_require_matching_revisions_and_dependencies(self):
+        sources=read_json(RELEASE/"runs.json")
+        reviews=read_json(RELEASE/"counters.json")
+        for key in ("fixed","rust"):
+            reports=check.panel(key,sources[key],reviews[key],CANDIDATE)
+            self.assertEqual(len(reports),2)
+            for report in reports:
+                self.assertEqual("r" in report["environment"]["packages"],key=="rust")
+            self.assertRaises(ValueError,check.panel,key,sources[key],reviews[key],"d"*40)
 
     def test_no_fallback_to_old_ledger(self):
         with tempfile.TemporaryDirectory() as d:

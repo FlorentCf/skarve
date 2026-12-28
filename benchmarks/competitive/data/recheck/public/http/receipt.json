@@ -1,0 +1,78 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "cli_io": "331e9ee972a97dbff6f7de54cb69a787d37650a9cada75113bd654059a50b8b3",
+    "cli_meter": "ef02e603ae5473ead5d8a5d1002a5e278191cdccbcb5a35da1b20e3189a31cfb",
+    "exactextract": "3dc6afa2ae33f713858becd0c0ac81bfdd95f6cf0db524c908a6d1635f85596c",
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "page_meter": "8869df1f92bf5d6987545323adf0544fe60bb0a3bce25eac43e92a17b3289317",
+    "r-current/terra/libs/terra.so": "9bdd2c061151fbb89d576b672d06b8aa856d8ab2ae8e2caeb85da8884a00b723",
+    "r-extra/controlledburn/libs/controlledburn.so": "b5ef36f3c6fe6801ccf9e0276a961012a01047a4a0ff030f5b103a85aa97ca20",
+    "r-grid/gridburn/libs/gridburn.so": "31919e344e1e5f62eab0eef811646334f0e91053a72cd2a1d258617723aef231",
+    "r-grid/libgeos/libs/libgeos.so": "94cbd8e75e4606ff4d846ad26f0e5ee388b11947c38160dd3c0fd0833fae0df2",
+    "skarve": "b9b9dcc6df44a1ab78d149b652399b848f804d2be98168c78efcb044ed5128c0"
+  },
+  "candidate": "3071aa403975049a5a64cbc714c989d969875615",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "bdc18946e5efc970f9287f678aeff33b15525c09",
+  "files": {
+    "build/build-3071aa4": {
+      "host": "78b7ff5beb1fa4717546b0ac02b5a5ad276ff1908d7f829e725323b9ba9da15f",
+      "records": 78,
+      "sha256": "31b0dad504433e7f5106763bc716e51cbe6a53e5b5a5eb0fbabc045a7a07ef5e",
+      "tag": "compile"
+    },
+    "measured/http-0": {
+      "host": "0bbccd2372b43b2d12ddab507492b371dda0d773a10e205c2ccd73e6c91273d2",
+      "records": 140,
+      "sha256": "4dec8c78a58f427794705645217b1a5995162960b36ec6658d5ad8104bd4e5ce",
+      "tag": "http-0"
+    },
+    "measured/http-20": {
+      "host": "0d8995a84905c4c758a649295d334411e6c0f68b960d8ed32c46bb5eddc24daa",
+      "records": 140,
+      "sha256": "a3524db3417af2b77deb9cf268e814694525427d573b9898768bfa145aacb969",
+      "tag": "http-20"
+    },
+    "measured/http-tuned-0": {
+      "host": "9b428137e58ce41176116626471a21222b930cb257f2bb419b75a17e7a766a79",
+      "records": 140,
+      "sha256": "114d2916b4ce4621a2b092818c1b84adee504796ecffca840abbee42c1314f1b",
+      "tag": "http-tuned-0"
+    },
+    "measured/http-tuned-20": {
+      "host": "db202ff04a0d8ed4d10c84b5ae6c8eeb52267beca7b30b469254099fabd48f97",
+      "records": 140,
+      "sha256": "40c9d3cc3b1a6a21ecbd07aa222022e0ac20af4b063ed563013f8413c72fca24",
+      "tag": "http-tuned-20"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "http-0": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-20": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-tuned-0": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8",
+    "http-tuned-20": "22f6a7cd94ee3e8b49eaf38dafec8e8dbcde1cc8"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52344868503,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "http-0",
+    "http-tuned-0",
+    "http-20",
+    "http-tuned-20"
+  ],
+  "study": "http"
+}

@@ -1,0 +1,154 @@
+{
+  "commit": "3071aa403975049a5a64cbc714c989d969875615",
+  "library_sha256": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "scripts": {
+    "agreement.py": "7d928deab3095c9edccb87ba7524c659aeff69df77f1e926444abb63f5fd62ca",
+    "run.py": "5ccb7576eb2e6c6f2955ce8735ff2946a608267e10f913aae3ed5f103fc35124",
+    "worker.py": "7e88771ee0abdcb7ea5ff3f6f7d1b7f33bb6cad5246e00c2b947fb5572e1ff07",
+    "worker.R": "dfe885bace4864eb924e921266e317030b8794f3273832b2065ea74503a0bd33",
+    "oracle.py": "6cd879dc41459745d84862f9eef880b723a04a6697ddc7a55455154a3f11cb65",
+    "access.py": "bc0fa98c3fd778590b6452b745c627ac437ea79bf71d67b22bd849a947fe4f38",
+    "operators.py": "41ac95169f96b10d805acd0ddcc99a4011cb7bb26812af25e89282c08bb88a09",
+    "operator_builds.py": "31af872d76e58c0b140ecb3be7018b5aa84d54e6b66f3e4b940518faf59d40c4",
+    "sparse_trials.py": "8dd2e1d9b6815baadc1e2cea5b0b2edb6e915130773dfda270eefb55df479a58",
+    "gdal_burn.py": "96401c6f9bae9674d2d28256cb44d4de0f71b6c6dc64034d24a2fc539d3c548f",
+    "coverage_trials/Cargo.toml": "6d3d71fee8e6ef48899fd13d8e886848bfc019c97e956adc35d198cbed0260b1",
+    "coverage_trials/Cargo.lock": "3f4b93cd0127a4d04185aba4c369778724463505b7fa010d07f9779432e7c6d8",
+    "coverage_trials/src/lib.rs": "8792d76f6a5d50ae6c94bcb6197261238974bb32597c32e36f5d724a1170d758"
+  },
+  "rtt_ms": null,
+  "memory_mib": null,
+  "reference": {
+    "three": "ff6a6273747edf5484cd2ded254616ee8190c43073a8d669e765126d062542ac",
+    "thirty": "8eab07815ca7fd23a15471074553584c263cc0d2e5c71b295803b1aa64728a32",
+    "drive": "7f7656dd417f83e91175daf6f6fde15d956774a9f149afdb677dad23ebf93170",
+    "retail": "ffc3132b1d350cf4ff862cd650ca46340ff9fc5fc8cb9ce5f1caf1053f1e5078",
+    "admin": "1e0e0c2f2ee0f8169f25bcaed639fd628f021afde220a8a5a9435c0be97bddaa",
+    "hex": "f0292fad48ac5c9ad390bea8fb57232116b83fa8d6e0d02f2951d9bde910c436",
+    "boxes": "4c4815d31650cd7cec0b054ec13173ae2196c031a43d24082c5c21abdaad32db"
+  },
+  "indexes": {
+    "4/pop.tif.skv": "47accfb8471522ac2cae6f39b6f3101c200429c3d8d5893b41e7bfd73153da94",
+    "4/rwanda_pop.tif.skv": "f739af98f2adb43ecd0c4ca4b8bd0ca6a6a1bfea30b68b7ae44c46fff75d7cab",
+    "4/night.tif.skv": "15aff7dc14e2b6bff0dc22a8e05bab9e82ad62749c7f48e2d46616c7777f3f9e"
+  },
+  "reuse_index": null,
+  "python": "3.12.16",
+  "limits": {},
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "started": "2026-12-28T17:38:18.659852+00:00",
+  "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "stage": "secondary",
+  "boundary": "warm-files",
+  "cases": [
+    "three",
+    "thirty",
+    "drive",
+    "retail",
+    "admin",
+    "hex",
+    "boxes"
+  ],
+  "engines": [
+    "skarve",
+    "skarve-skv",
+    "exact-feature",
+    "exact-raster",
+    "gdal-feature",
+    "gdal-raster",
+    "terrio",
+    "controlledburn-rs",
+    "burnscars",
+    "exactcover",
+    "geohalo",
+    "extractrs",
+    "pixtract",
+    "burn-parquet",
+    "geohalo-ram",
+    "geohalo-npz",
+    "extractrs-ram",
+    "burn-parquet-index"
+  ],
+  "cpus": [
+    4
+  ],
+  "pairs": 13,
+  "cache_mib": 128,
+  "operators": {
+    "geohalo": "b86565f830f729ca3719c1679f62d8cfd4982b6bf1fa7b8cba59a9e379b3ce27",
+    "extractrs": "890fda5b48509b08f804a9fb16aea08747d3715bed590835417a817861b264e1",
+    "controlledburn": "485efb649e12f8f7aaf00e53864f2db61a3ca4af5c8444f6a3b4fa13f1701905",
+    "pixtract": "a6a8de2aad5545354cb147b7aa014bf9fce683743d761a25c27ece7283683270",
+    "burn": "89e09cb7c1dd22bf0a5c4c47b21f3fb832f711100c45dbc272c0784b76dc220c",
+    "parquet": "04f340b4533fa00f6dd8d3cd69d88a9f1e4199a71835c989d2a12ae5243f9145"
+  },
+  "operator_files": {
+    "4/three": [
+      "996ea3e29d7c7cd99c5f5c3ee737989f18f44739143486d464ee5a788f18d84d",
+      "0e52b704659ea23c44ac61212d8f814b134e0349a2aa7e2c5ec39bf87d12c2f6"
+    ],
+    "4/thirty": [
+      "c9ae978fc256455d4ac53d98eaad2c271e11117b47d1e9635e6593729a777540",
+      "30addf01bde5080e8f8d4bdb2760c8b58c336765750dc4eae2e2ee8a1db74369"
+    ],
+    "4/drive": [
+      "f3c7d1a36a18018fc8cef84bd2ab632f93306e42f385cfdb402f74b0932b00a6",
+      "7fb64d1faffda66515dfe6828aa727b94c2d02087dcd5e069bfaa5e9fe9234f6"
+    ],
+    "4/retail": [
+      "218bda08c28bddb3d622070bc3bee56ae367854e340ded9bf7ef99d053658c3f",
+      "9e28a55f659f0774cd6a184a3d9a6c1da488fff45b3f6a6b0006a8050284955e"
+    ],
+    "4/admin": [
+      "f778ba65eaf126a1f58d3edb19a5a477231323053e7431a78d64b59bee1b77f4",
+      "8a55adc45d2e3fa27ef044c88988d7acc409ca6f0e8479811e110faa0ab54adb"
+    ],
+    "4/hex": [
+      "ca272a06541d37c7eec54750736819ac67accd9e52ec551f3e7e381e6db150aa",
+      "a6477aabb0bfeafd8e2e612e11f7b05e282464f14a1d8fa264da85c78861acc3"
+    ],
+    "4/boxes": [
+      "964027319b57f406b3ea44454b3bb2d62e2c24914501e379e437031c641a1812",
+      "aea18c8dcaebd44dc1d79eca36545086a10eff509df0bea601284d45adfb4f67"
+    ]
+  },
+  "burn_files": {
+    "4/three": [
+      "77220aae46829fdf561447304145b806566ab91f0194f01e92e624d4e3d942f5",
+      "1c1331019d5357b381f85dfcdc73a7fb73ebe3c16390a308654d6488f1f23f3b"
+    ],
+    "4/thirty": [
+      "846dd7aebc0c533841e1827af84e258559929b82a90a4242b1ae4756f196c0a7",
+      "1c1331019d5357b381f85dfcdc73a7fb73ebe3c16390a308654d6488f1f23f3b"
+    ],
+    "4/drive": [
+      "6053cb621eb5371a1e2a39e2507b06bec3ebb05d39a9b384bb358899bb568c08",
+      "1201e86a932029325bd91e2ae2de6d63281a10f4b461451f62ae05601943c181"
+    ],
+    "4/retail": [
+      "ca7a79f4f55b8cc34aedd4faf4f98f2b613a11704587154a98ad4c8bc5fa2092",
+      "7d419a577c906aee6788b612c17282720f6cf8c54f79842e26660e112f1f7b1e"
+    ],
+    "4/admin": [
+      "f89bc439255290aabe428dc343da4987ce7142b1576ea295503d760812e2e2fc",
+      "fc18c47973a22eb670ab5eb1e98d0c8231a1c195bf397e9e84103e209fc18aec"
+    ],
+    "4/hex": [
+      "ceac781774a6ec49c28670d9640a3d62911d73cdfd1ee6b7a761480875ba524b",
+      "e2325af21f46fd773ba53073c5e686ba270c5791303e3d21309da2ecbbd00d46"
+    ],
+    "4/boxes": [
+      "b60aa504efaa414a9b954f02d583006fb055e9caf4757e64bf95926cf72aeabf",
+      "edd3b738d6c515c1516d2a4e6599dc4879409c4d7e9e243026315263ce00c87c"
+    ]
+  },
+  "coverage_sha256": "d51ea20f3c42a71fa11aaf22e341ef960cea4e5c6d913a4f011d0dc582e40aae"
+}

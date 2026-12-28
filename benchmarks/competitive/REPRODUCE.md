@@ -369,6 +369,8 @@ Use the frozen SHA with the same manual workflow commands as above. The complete
 | `study` | `probes challenge effects versions reopens footprint imports affine bands partitions prefixes` | Separate checks and controls, including old and new binaries on the same VM for `versions` |
 | `replicate` | `layouts full population native transfer strips` | Both hosts plus `review-pairs` with `filter=rounds` for the same source run |
 | `replicate` | `live scale` | Original records for both hosts, no paired review |
+| `study` | `changing coverage decoded operators` | Additional specialist comparisons for the sprint, each with a separate review |
+| `replicate` | `fixed rust` | Additional specialist replicas on both hosts, each with a paired review using `rounds` |
 
 For `study`, use the number printed under **Review parts** as the `review-study` filter. Check the original artifact, SHA and review together. Preserve unsuccessful runs separately. For the country tests retain the [existing input lock](data/definitions/transfer_inputs.json). Keep the 256-pixel compile in the primary program even if a package default changes. The separate `bands` program measures compilation without options.
 
@@ -377,7 +379,7 @@ For `study`, use the number printed under **Review parts** as the `review-study`
 python -BS public_ledger.py "$source_id" "$review_id" "$sha" data/recheck/public
 # For each replicate filter, record its source and any paired review
 python -BS action_data.py --notes --out data/actions "$source_id"
-# For layouts, full, population, native, transfer and strips
+# For layouts, full, population, native, transfer, strips, fixed and rust
 python -BS action_data.py --notes --out data/actions "$review_id"
 python -BS recheck.py --panel "$filter" --source "$source_id" --review "$review_id"
 # For live and scale only
@@ -387,7 +389,7 @@ python -BS recheck.py --write
 python -BS audit_decisions.py --replacement
 ```
 
-The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. The new methods inventory shows which series ran on each revision, including older observations that were never repeated. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
+The writer reconstructs the separate replacement CSVs, HTML, tables, changes relative to the original decision slots and loss ledger. It also regenerates [the sprint list](SPRINT.md), [main pairs](sprint_targets.csv) and [other clocks](sprint_clocks.csv) using [the paired median filter](sprint_targets.py). The new methods inventory shows which series ran on each revision, including older observations that were never repeated. The narrative and the new interval citations require independent review before sealing. Use `verify_study.py` in a clean clone of the finished publication to rebuild the computed outputs and verify every printed interval. A checkout of the original report by itself needs no new jobs.
 
 The [revision comparison](version_report.py) has two different sources. Use `revisions.csv` for changes in the registered competitive decisions. Only `versions.csv` measures the two Skarve builds in pairs on one machine. Its twelve rows, the direct-reader chart and `tables/RECHECK_VERSIONS.md` all come from [one diagnostic](version_pairs.py) with six workloads and two CPU budgets. Each summary retains both commits, the public run number and the status counts for both processes, including warm-ups. A change in the competitive decision alone cannot measure an engine speedup.
 
