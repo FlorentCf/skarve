@@ -30,11 +30,12 @@ try {
   await assert.rejects(original.compile(output, { signal: aborted.signal }), { code: 'ABORTED' });
   assert(!existsSync(output));
   const compilation = await original.compile(output, { chunk_edge: 64, band_group: 4 });
-  assert.equal(compilation.predictor, 'none');
+  assert.equal(compilation.predictor, 'byte_delta_v1');
   assert.equal(compilation.payload_layout, 'band');
   await assert.rejects(original.compile(output), /exist|overwrite/);
   const plainOutput = join(dirname(path), 'node-none.skv');
-  await original.compile(plainOutput, { chunk_edge: 64, band_group: 4, codec: 'none' });
+  const plainCompilation = await original.compile(plainOutput, { chunk_edge: 64, band_group: 4, codec: 'none' });
+  assert.equal(plainCompilation.predictor, 'none');
   const predictedOutputs = [], predictorReceipts = [];
   const groupedOutputs = [], groupReceipts = [];
   for (const codec of ['none', 'deflate']) {

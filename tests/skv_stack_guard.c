@@ -98,8 +98,10 @@ int main(int argc, char **argv) {
         .free_string = dlsym(library, "re_free_string"),
         .drop = dlsym(library, "re_drop"),
         .source = argv[2], .output = argv[3], .codec = argv[4],
-        .predictor_json = argc >= 6 && !strcmp(argv[5], "byte_delta_v1")
-            ? ",\"predictor\":\"byte_delta_v1\"" : "",
+        .predictor_json = argc >= 6
+            ? (!strcmp(argv[5], "byte_delta_v1") ? ",\"predictor\":\"byte_delta_v1\""
+                : ",\"predictor\":\"none\"")
+            : "",
         .overview_json = overview,
         .layout_json = argc == 9 && !strcmp(argv[8], "row_group_v1")
             ? ",\"payload_layout\":\"row_group_v1\",\"band_group\":64" : "",

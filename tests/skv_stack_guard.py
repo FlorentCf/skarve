@@ -35,9 +35,7 @@ def main():
     checks = []
     for codec in (["deflate"] if args.expect_crash else ["none", "deflate"]):
         output = args.scratch / (codec + ".skv")
-        command = [str(executable), str(args.library.resolve()), str(args.source.resolve()), str(output), codec]
-        if args.predictor != "none" or args.overview is not None or args.ordered or args.payload_layout != "band":
-            command.append(args.predictor)
+        command = [str(executable), str(args.library.resolve()), str(args.source.resolve()), str(output), codec, args.predictor]
         if args.overview is not None or args.ordered or args.payload_layout != "band":
             command.append(str(args.overview) if args.overview is not None else "none")
         if args.ordered or args.payload_layout != "band":
