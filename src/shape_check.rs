@@ -529,11 +529,7 @@ fn segments_intersect_or_touch(
 /// Exact O(n) certificate for a single strictly convex simple ring (winding ±1, zero crossings or
 /// self-touches): every corner turns strictly in the same direction (`orient2d != 0`) AND the
 /// cycle has exactly 2 `sweep_order` direction reversals (which rules out multi-winding stars).
-fn is_strictly_convex_simple(shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
-    if shape.rings.len() != 1 || shape.rings[0].hole {
-        return Ok(false);
-    }
-    let pts = shape.ring(&shape.rings[0]);
+fn is_strictly_convex_simple_ring(pts: &[Coord<f64>], cancel: &AtomicBool) -> Result<bool> {
     if pts.len() < 4 || pts[0] != *pts.last().unwrap() {
         return Ok(false);
     }
@@ -576,25 +572,34 @@ fn is_strictly_convex_simple(shape: &Shape, cancel: &AtomicBool) -> Result<bool>
     Ok(reversals == 2)
 }
 
+#[cfg(test)]
+fn is_strictly_convex_simple(shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
+    if shape.rings.len() != 1 || shape.rings[0].hole {
+        return Ok(false);
+    }
+    is_strictly_convex_simple_ring(shape.ring(&shape.rings[0]), cancel)
+}
+
 impl Checker {
     /// Memory for a zone with this many points: corners and edges at the sweep line.
     pub fn bytes(points: usize) -> usize {
         points.saturating_mul(size_of::<Corner>() + size_of::<Edge>())
     }
 
-    /// Exact monotone-chain Jordan curve certificate for any simple single outer ring.
+    /// Exact monotone-chain Jordan curve certificate for any simple single ring.
     ///
     /// Decomposes the ring into maximal strictly `sweep_order`-monotone chains (`K` chains), checks
     /// non-collinearity at all `K` chain junctions, and sweeps only the `K` chains with two-pointer
     /// overlap checks + y-bbox filtering. Whenever any crossing, self-touch, collinear foldback,
     /// repeated vertex, or excessive chain overlap occurs, returns `Ok(false)` so the full
     /// Bentley-Ottmann sweep handles it with bit-identical fault/tolerance semantics.
-    fn is_simple_by_chains(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
-        const MAX_CHAINS: usize = 256;
-        if shape.rings.len() != 1 || shape.rings[0].hole {
-            return Ok(false);
-        }
-        let pts = shape.ring(&shape.rings[0]);
+    fn is_simple_ring_by_chains(
+        &mut self,
+        pts: &[Coord<f64>],
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        const MAX_CHAINS: usize = 4096;
+        const MAX_ACTIVE_CHAINS: usize = 64;
         if pts.len() < 4 || pts[0] != *pts.last().unwrap() {
             return Ok(false);
         }
@@ -740,8 +745,15 @@ impl Checker {
             let ca = self.chains[ci_idx];
             self.chain_active
                 .retain(|&cj_idx| sweep_order(self.chains[cj_idx].right_v, ca.left_v).is_ge());
+            if self.chain_active.len() >= MAX_ACTIVE_CHAINS {
+                return Ok(false);
+            }
 
             for &cj_idx in &self.chain_active {
+                if budget == 0 {
+                    return Ok(false);
+                }
+                budget -= 1;
                 let cb = self.chains[cj_idx];
                 if ca.max_y < cb.min_y || cb.max_y < ca.min_y {
                     continue;
@@ -808,11 +820,64 @@ impl Checker {
         Ok(true)
     }
 
+    /// Exact fast certificate for a single simple outer ring or a MultiPolygon of pairwise
+    /// bbox-disjoint simple outer rings.
+    fn is_simple_by_chains(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
+        const MAX_DISJOINT_RINGS: usize = 64;
+        if shape.rings.is_empty()
+            || shape.rings.len() > MAX_DISJOINT_RINGS
+            || shape.rings.iter().any(|r| r.hole)
+        {
+            return Ok(false);
+        }
+        if shape.rings.len() == 1 {
+            let pts = shape.ring(&shape.rings[0]);
+            return Ok(is_strictly_convex_simple_ring(pts, cancel)?
+                || self.is_simple_ring_by_chains(pts, cancel)?);
+        }
+        // Check that all outer-ring bounding boxes are strictly pairwise disjoint.
+        let mut boxes = [[0.0_f64; 4]; MAX_DISJOINT_RINGS];
+        let count = shape.rings.len();
+        for (slot, ring) in boxes[..count].iter_mut().zip(&shape.rings) {
+            let pts = shape.ring(ring);
+            if pts.len() < 4 {
+                return Ok(false);
+            }
+            let (mut min_x, mut min_y, mut max_x, mut max_y) =
+                (pts[0].x, pts[0].y, pts[0].x, pts[0].y);
+            for p in &pts[1..] {
+                min_x = min_x.min(p.x);
+                min_y = min_y.min(p.y);
+                max_x = max_x.max(p.x);
+                max_y = max_y.max(p.y);
+            }
+            *slot = [min_x, min_y, max_x, max_y];
+        }
+        boxes[..count].sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        for i in 0..count {
+            let a = boxes[i];
+            for b in &boxes[i + 1..count] {
+                if b[0] > a[2] {
+                    break;
+                }
+                if a[1] <= b[3] && b[1] <= a[3] {
+                    return Ok(false);
+                }
+            }
+        }
+        for ring in &shape.rings {
+            let pts = shape.ring(ring);
+            if !is_strictly_convex_simple_ring(pts, cancel)?
+                && !self.is_simple_ring_by_chains(pts, cancel)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Find out whether the area is clear, except for a part that does not matter.
     pub fn check(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<Result<(), Fault>> {
-        if is_strictly_convex_simple(shape, cancel)? {
-            return Ok(Ok(()));
-        }
         if self.is_simple_by_chains(shape, cancel)? {
             return Ok(Ok(()));
         }
@@ -1654,6 +1719,66 @@ mod tests {
         assert!(
             certified >= 400 && rejected_cross >= 300,
             "expected rich mix of certified ({certified}) and crossing ({rejected_cross}) cases"
+        );
+
+        // 4. High-chain-count (>256 x-monotone chains) simple non-convex polygon MUST certify,
+        // while a self-crossing high-chain polygon MUST NOT certify and MUST fail check().
+        let n_hi = 1024usize;
+        let hi_simple_pts: Vec<[f64; 2]> = (0..n_hi)
+            .map(|i| {
+                let a = (i as f64) * std::f64::consts::TAU / (n_hi as f64);
+                let r = 100.0 * (1.0 + 0.05 * (180.0 * a).sin());
+                [r * a.cos(), r * a.sin()]
+            })
+            .collect();
+        let hi_simple = shape(json!([[hi_simple_pts]]));
+        assert!(checker.is_simple_by_chains(&hi_simple, &cancel).unwrap());
+        assert!(sweep_only(&hi_simple));
+
+        let mut hi_cross_pts = hi_simple_pts.clone();
+        hi_cross_pts.swap(100, 600);
+        let hi_cross = shape(json!([[hi_cross_pts]]));
+        assert!(!checker.is_simple_by_chains(&hi_cross, &cancel).unwrap());
+        assert!(!sweep_only(&hi_cross));
+        assert!(check(&hi_cross).is_err());
+
+        // 5. MultiPolygon with pairwise strictly disjoint simple parts MUST certify;
+        // overlapping or nested parts MUST NOT certify and MUST match Bentley-Ottmann.
+        let disjoint_mp = shape(json!([
+            [[
+                [0, 0],
+                [4, 0],
+                [4, 1],
+                [1, 1],
+                [1, 3],
+                [4, 3],
+                [4, 4],
+                [0, 4]
+            ]],
+            [[[10, 10], [14, 10], [14, 14], [10, 14]]],
+            [[[-8, -8], [-5, -8], [-5, -6], [-7, -6], [-7, -4], [-8, -4]]]
+        ]));
+        assert!(checker.is_simple_by_chains(&disjoint_mp, &cancel).unwrap());
+        assert!(sweep_only(&disjoint_mp));
+
+        let overlap_mp = shape(json!([
+            [[[0, 0], [4, 0], [4, 4], [0, 4]]],
+            [[[2, 2], [6, 2], [6, 6], [2, 6]]]
+        ]));
+        assert!(!checker.is_simple_by_chains(&overlap_mp, &cancel).unwrap());
+        assert_eq!(
+            check(&overlap_mp).unwrap_err().problem,
+            Problem::PartsOverlap
+        );
+
+        let nested_mp = shape(json!([
+            [[[0, 0], [10, 0], [10, 10], [0, 10]]],
+            [[[2, 2], [4, 2], [4, 4], [2, 4]]]
+        ]));
+        assert!(!checker.is_simple_by_chains(&nested_mp, &cancel).unwrap());
+        assert_eq!(
+            check(&nested_mp).unwrap_err().problem,
+            Problem::PartsOverlap
         );
     }
 }

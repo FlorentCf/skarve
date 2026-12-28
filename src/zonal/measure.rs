@@ -571,9 +571,14 @@ impl<'a> Batch<'a> {
                 }]
             };
         }
+        let is_local = self.engine.requests == 0;
         let bands = self.groups[0].len() as u64;
         let source = self.engine.query.source;
-        let tile_decode = (bands * self.tiling.tile_bytes(source) as u64).min(1 << 20);
+        let tile_decode = if is_local {
+            (bands * self.tiling.tile_bytes(source) as u64).min(1 << 20)
+        } else {
+            0
+        };
         let effort = |job: &Job| {
             let (window, corners) = if job.block == WHOLE {
                 let found = &self.survey.found[job.zone as usize];
@@ -590,23 +595,30 @@ impl<'a> Batch<'a> {
             4096 + 64 * u64::from(corners) + bands * pixels as u64
         };
         let block = |job: &Job| self.tiling.block_of(job.key);
-        let mut distinct_blocks = 0u64;
-        let mut prev_block = None;
-        for job in jobs {
-            let b = block(job);
-            if prev_block != Some(b) {
-                distinct_blocks += 1;
-                prev_block = Some(b);
+        let distinct_blocks = if is_local {
+            let mut count = 0u64;
+            let mut prev_block = None;
+            for job in jobs {
+                let b = block(job);
+                if prev_block != Some(b) {
+                    count += 1;
+                    prev_block = Some(b);
+                }
             }
-        }
+            count
+        } else {
+            0
+        };
         let per_group = jobs.iter().map(effort).sum::<u64>() + distinct_blocks * tile_decode;
         let total = per_group * self.groups.len() as u64;
         let wanted = (self.engine.threads * TASKS_PER_THREAD) as u64;
         let enough = if self.engine.requests > 0 && self.groups.len() > 1 {
             let spatial_tasks = self.engine.workers.div_ceil(self.groups.len()).max(1) as u64;
             (per_group / spatial_tasks).max(1 << 22)
-        } else {
+        } else if is_local {
             (total / wanted).clamp(1 << 18, 1 << 24)
+        } else {
+            (total / wanted).clamp(1 << 20, 1 << 24)
         };
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
@@ -619,10 +631,11 @@ impl<'a> Batch<'a> {
             let can_end = self.keeps_chunks || block_end;
             if (sum >= enough && can_end) || next.is_none() {
                 let range = first..i + 1;
-                let split_block = (range.start > 0
-                    && block(&jobs[range.start - 1]) == block(&jobs[range.start]))
-                    || (range.end < jobs.len()
-                        && block(&jobs[range.end]) == block(&jobs[range.end - 1]));
+                let split_block = is_local
+                    && ((range.start > 0
+                        && block(&jobs[range.start - 1]) == block(&jobs[range.start]))
+                        || (range.end < jobs.len()
+                            && block(&jobs[range.end]) == block(&jobs[range.end - 1])));
                 tasks.extend((0..self.groups.len()).map(|group| Task {
                     jobs: range.clone(),
                     group,
@@ -631,7 +644,7 @@ impl<'a> Batch<'a> {
                 (first, sum) = (i + 1, 0);
             }
         }
-        if !self.shares_chunks && tile_decode < (256 << 10) {
+        if !self.shares_chunks && (!is_local || tile_decode < (256 << 10)) {
             return tasks;
         }
         // Start with different chunks, so that the workers do not wait for the same one.

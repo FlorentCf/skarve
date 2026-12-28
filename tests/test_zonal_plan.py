@@ -351,3 +351,33 @@ def test_zonal_plan_direct_dispatch_tight_non_native_and_edge_geometries(tmp_pat
         with pytest.raises((skarve.RequestError, skarve.EngineError)):
             skarve.zonal_stats(plan, arr, ["sum"], transform=(0.0, 1.0, 0.1, 16.0, 0.1, -1.0), raster_crs=crs, output="numpy")
 
+        # Nonfinite pixels (NaN, ±Inf) and all-NaN layers count as missing in zonal_stats (docs/zonal-stats.md)
+        # and must recompute valid denominators bit-identically to fresh zonal_stats (zero stale validity).
+        for bad_val in (np.nan, np.inf, -np.inf):
+            bad_arr = arr.copy()
+            bad_arr[8, 8] = bad_val
+            ref_bad = skarve.zonal_stats(zones, bad_arr, ["count", "sum", "mean", "median"], transform=tr, raster_crs=crs, crs=crs, output="numpy")
+            got_bad = skarve.zonal_stats(plan, bad_arr, ["count", "sum", "mean", "median"], transform=tr, raster_crs=crs, output="numpy")
+            _assert_numpy_bit_exact(got_bad, ref_bad)
+            assert got_bad["count"][0] == pytest.approx(ref["count"][0] - 1.0, rel=1e-12)
+        all_nan = np.full_like(arr, np.nan)
+        ref_all_nan = skarve.zonal_stats(zones, all_nan, ["count", "sum", "mean", "median"], transform=tr, raster_crs=crs, crs=crs, output="numpy")
+        got_all_nan = skarve.zonal_stats(plan, all_nan, ["count", "sum", "mean", "median"], transform=tr, raster_crs=crs, output="numpy")
+        _assert_numpy_bit_exact(got_all_nan, ref_all_nan)
+        assert np.all(got_all_nan["count"] == 0.0)
+        assert np.all(np.isnan(got_all_nan["mean"]))
+
+    # Reordered features preserve exact feature IDs and per-zone values bit-for-bit
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {"type": "Feature", "properties": {"fid": f"z{i}"}, "geometry": g}
+            for i, g in enumerate(zones)
+        ],
+    }
+    fc_rev = {"type": "FeatureCollection", "features": list(reversed(fc["features"]))}
+    with skarve.prepare_zones(fc_rev, tif, crs=crs, include=["fid"]) as rev_plan:
+        got_rev = skarve.zonal_stats(rev_plan, tif, ["count", "sum", "median"], output="numpy")
+        ref_rev = skarve.zonal_stats(fc_rev, tif, ["count", "sum", "median"], crs=crs, include=["fid"], output="numpy")
+        _assert_numpy_bit_exact(got_rev, ref_rev)
+        assert list(got_rev["fid"]) == ["z3", "z2", "z1", "z0"]
