@@ -174,6 +174,36 @@ impl Skarve {
             .zonal_stats(request, wkb_zones, &self.cancellation.0)
     }
 
+    /// Compile and register a reusable polygon coverage stencil bound to a pixel grid.
+    pub fn prepare_zones(
+        &mut self,
+        request: Value,
+        wkb_zones: Option<(&[u8], &[i64])>,
+    ) -> Result<Value> {
+        self.session
+            .prepare_zones(request, wkb_zones, &self.cancellation.0)
+    }
+
+    /// Evaluate statistics against open rasters using a previously prepared coverage stencil.
+    pub fn zonal_stats_plan(&mut self, request: Value) -> Result<crate::session::ZonalResult> {
+        self.session.zonal_stats_plan(request, &self.cancellation.0)
+    }
+
+    /// Persist a prepared coverage stencil to a BLAKE3-checksummed `SKZP` file.
+    pub fn save_zonal_plan(&mut self, plan: &str, path: impl AsRef<str>) -> Result<Value> {
+        self.request(json!({"op": "save_zonal_plan", "plan": plan, "path": path.as_ref()}))
+    }
+
+    /// Load and validate a persisted `SKZP` coverage stencil into this engine session.
+    pub fn load_zonal_plan(&mut self, id: &str, path: impl AsRef<str>) -> Result<Value> {
+        self.request(json!({"op": "load_zonal_plan", "id": id, "path": path.as_ref()}))
+    }
+
+    /// Release a prepared coverage stencil and free its retained memory.
+    pub fn close_zonal_plan(&mut self, plan: &str) -> Result<Value> {
+        self.call(json!({"op": "close_zonal_plan", "plan": plan}), true)
+    }
+
     /// Execute a shared-scan batch `cleave` job and return compact columnar JSON arrays.
     pub fn cleave_columns(&mut self, job: Value) -> Result<Value> {
         self.request(json!({"op": "cleave_columns", "job": job}))

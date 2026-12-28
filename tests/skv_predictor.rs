@@ -687,7 +687,16 @@ fn old_missing_field_and_predictor_flags_fail_closed_on_mismatch_or_corruption()
     let dir = tempfile::tempdir().unwrap();
     let source = TypedFixture::new(1, 1, &[RawScalarType::Float64], true);
     let old = dir.path().join("old.skv");
-    skv::compile(&source, old.to_str().unwrap(), &Default::default(), &cancel).unwrap();
+    skv::compile(
+        &source,
+        old.to_str().unwrap(),
+        &CompileOptions {
+            predictor: "none".into(),
+            ..Default::default()
+        },
+        &cancel,
+    )
+    .unwrap();
     let oldbytes = std::fs::read(&old).unwrap();
     assert!(header(&oldbytes).get("predictor").is_none());
     assert_eq!(skv::verify(&spec(&old), &cancel).unwrap()["verified"], true);

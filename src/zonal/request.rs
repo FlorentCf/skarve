@@ -204,6 +204,354 @@ pub(crate) fn run(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GridInput {
+    width: usize,
+    height: usize,
+    transform: [f64; 6],
+    crs: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrepareRequest<'a> {
+    id: String,
+    /// Open raster whose grid and native tile size define the plan (mutually exclusive with `grid`).
+    #[serde(default)]
+    raster: Option<String>,
+    /// Explicit target grid when preparing without an open source.
+    #[serde(default)]
+    grid: Option<GridInput>,
+    /// Optional explicit tile size `[width, height]`.
+    #[serde(default)]
+    tile_size: Option<[usize; 2]>,
+    /// CRS of the zones. Defaults to the grid CRS if omitted.
+    #[serde(default)]
+    crs: Option<String>,
+    #[serde(default)]
+    reproject: bool,
+    #[serde(default)]
+    invalid: Invalid,
+    #[serde(default)]
+    threads: Option<usize>,
+    /// GeoJSON geometries, unless passed as an Arrow WKB array.
+    #[serde(borrow, default)]
+    zones: Option<Vec<&'a RawValue>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanMeasureRequest {
+    plan: String,
+    rasters: Vec<RequestedRaster>,
+    #[serde(default)]
+    bands: Option<RequestedBands>,
+    #[serde(default)]
+    raster_crs: Option<String>,
+    statistics: Vec<String>,
+    #[serde(default)]
+    weights: Option<RequestedWeights>,
+    #[serde(default)]
+    nodata: Vec<f64>,
+    #[serde(default)]
+    threads: Option<usize>,
+    #[serde(default)]
+    include: Vec<String>,
+}
+
+/// Compile a reusable [`ZonalPlan`](super::plan::ZonalPlan) and register it in `session`.
+pub(crate) fn prepare_plan(
+    session: &mut Session,
+    request: &str,
+    zones: Option<&dyn Zones>,
+    cancel: &AtomicBool,
+) -> Result<serde_json::Value> {
+    use super::{
+        plan::{PlanBuildOptions, ZonalPlan},
+        tiling::Tiling,
+    };
+    let req: PrepareRequest<'_> = serde_json::from_str(request).map_err(|error| {
+        let error = anyhow::Error::new(error);
+        Refused(error.context("invalid prepare_zones request"))
+    })?;
+    session.admit_zonal_plan(&req.id).map_err(Refused)?;
+    let (grid, default_tile) = match (&req.raster, &req.grid) {
+        (Some(source_id), None) => {
+            let source = session.shared_reader(source_id).map_err(Refused)?;
+            let tiling = Tiling::new(source.as_ref());
+            (source.metadata().grid.clone(), tiling.tile)
+        }
+        (None, Some(g)) => {
+            let grid = crate::model::Grid {
+                width: g.width,
+                height: g.height,
+                transform: g.transform,
+                crs: g.crs.clone(),
+            };
+            let tile = [512.min(grid.width.max(1)), 512.min(grid.height.max(1))];
+            (grid, tile)
+        }
+        _ => bail!(Refused(anyhow!(
+            "prepare_zones needs exactly one of `raster` or `grid`"
+        ))),
+    };
+    let tile_size = req.tile_size.unwrap_or(default_tile);
+    let zones_crs = req.crs.clone().unwrap_or_else(|| grid.crs.clone());
+    let max_bytes = session.available();
+    let plan = match (zones, &req.zones) {
+        (Some(z), None) => ZonalPlan::build(PlanBuildOptions {
+            grid,
+            tile_size,
+            zones: z,
+            crs: &zones_crs,
+            reproject: req.reproject,
+            invalid: req.invalid,
+            threads: req.threads,
+            max_bytes,
+            cancel,
+        })?,
+        (None, Some(texts)) => {
+            let threads = parallel::effective_threads(req.threads);
+            let texts: Vec<_> = texts.iter().map(|t| unless_null(t)).collect();
+            let outlines = Outlines::from_texts(&texts, threads, cancel)?;
+            ZonalPlan::build(PlanBuildOptions {
+                grid,
+                tile_size,
+                zones: &outlines,
+                crs: &zones_crs,
+                reproject: req.reproject,
+                invalid: req.invalid,
+                threads: req.threads,
+                max_bytes,
+                cancel,
+            })?
+        }
+        _ => bail!(Refused(anyhow!(
+            "prepare_zones needs zones, either as an Arrow array or in the request"
+        ))),
+    };
+    let info = plan.info(&req.id);
+    session.insert_zonal_plan(req.id, plan)?;
+    Ok(info)
+}
+
+/// Evaluate statistics against one or more open rasters using a pre-compiled [`ZonalPlan`].
+pub(crate) fn run_plan(session: &Session, request: &str, cancel: &AtomicBool) -> Result<Answer> {
+    use super::Weighting;
+    use crate::{
+        alignment::Fit,
+        source::SharedSource,
+        stack_source::{Placed as StackPlaced, StackSource},
+    };
+    use std::sync::Arc;
+
+    let req: PlanMeasureRequest = serde_json::from_str(request).map_err(|error| {
+        let error = anyhow::Error::new(error);
+        Refused(error.context("invalid zonal_stats_plan request"))
+    })?;
+    let plan = session.zonal_plan(&req.plan).map_err(Refused)?;
+    let synthetic = Request {
+        rasters: req.rasters,
+        bands: req.bands,
+        crs: Some(plan.zones_crs.clone()),
+        raster_crs: req.raster_crs,
+        statistics: req.statistics,
+        weights: req.weights,
+        nodata: req.nodata,
+        reproject: plan.reproject,
+        invalid: plan.invalid_policy,
+        threads: req.threads,
+        zones: None,
+        include: req.include,
+    };
+    let prepared = Prepared::new(session, &synthetic).map_err(Refused)?;
+
+    // Strictly verify every raster (and optional external weights raster) matches `plan.grid`.
+    for (i, chosen) in prepared.rasters.iter().enumerate() {
+        let label = if prepared.has_names {
+            format!("raster {}", chosen.name)
+        } else {
+            "the raster".to_owned()
+        };
+        plan.check_grid(&chosen.raster.metadata().grid, &label)
+            .map_err(Refused)?;
+        let _ = i;
+    }
+    if let Weights::Other(ref weights_raster, _) = prepared.weights {
+        plan.check_grid(&weights_raster.metadata().grid, "the weights raster")
+            .map_err(Refused)?;
+    }
+
+    let mut all_columns = Vec::new();
+    let mut touching = vec![plan.touching; prepared.rasters.len()];
+    let mut run_group = |rasters_idx: &[usize],
+                         weighting: Weighting,
+                         extra_weights: Option<(&Arc<SharedSource>, usize)>|
+     -> Result<()> {
+        let (source, bands, origins): (Arc<SharedSource>, Vec<usize>, Vec<[usize; 2]>) =
+            if rasters_idx.len() == 1 && extra_weights.is_none() {
+                let r_idx = rasters_idx[0];
+                let chosen = &prepared.rasters[r_idx];
+                let origins = (0..chosen.bands.len()).map(|b| [r_idx, b]).collect();
+                (Arc::clone(&chosen.raster), chosen.bands.clone(), origins)
+            } else {
+                let mut placed: Vec<StackPlaced> = rasters_idx
+                    .iter()
+                    .map(|&r_idx| StackPlaced {
+                        raster: Arc::clone(&prepared.rasters[r_idx].raster),
+                        fits: vec![Fit::SAME],
+                        takes_nodata: true,
+                    })
+                    .collect();
+                let mut bands = Vec::new();
+                let mut origins = Vec::new();
+                let mut before = 0usize;
+                for &r_idx in rasters_idx {
+                    let chosen = &prepared.rasters[r_idx];
+                    bands.extend(chosen.bands.iter().map(|&b| before + b));
+                    origins.extend((0..chosen.bands.len()).map(|b| [r_idx, b]));
+                    before += chosen.raster.metadata().bands.len();
+                }
+                if let Some((w_src, _)) = extra_weights {
+                    placed.push(StackPlaced {
+                        raster: Arc::clone(w_src),
+                        fits: vec![Fit::SAME],
+                        takes_nodata: false,
+                    });
+                }
+                let stack = StackSource::on_grid(plan.grid.clone(), placed)?;
+                (Arc::new(stack), bands, origins)
+            };
+        let actual_weighting = match (weighting, extra_weights) {
+            (_, Some((_, w_band))) => {
+                let w_offset: usize = rasters_idx
+                    .iter()
+                    .map(|&r_idx| prepared.rasters[r_idx].raster.metadata().bands.len())
+                    .sum();
+                Weighting::Band {
+                    band: w_offset + w_band,
+                    pixels: 1,
+                }
+            }
+            (w, None) => w,
+        };
+        let table = plan.measure_source(
+            source.as_ref(),
+            bands,
+            actual_weighting,
+            synthetic.nodata.clone(),
+            prepared.statistics.clone(),
+            synthetic.threads,
+            LIMITS,
+            cancel,
+        )?;
+        for col in table.columns {
+            let [raster, band] = origins[col.band];
+            all_columns.push(Column {
+                raster,
+                band,
+                statistic: col.statistic,
+                class: col.class,
+                values: col.values,
+            });
+        }
+        for &r_idx in rasters_idx {
+            touching[r_idx] = table.touching;
+        }
+        Ok(())
+    };
+
+    match &prepared.weights {
+        Weights::Own(band) => {
+            for r_idx in 0..prepared.rasters.len() {
+                run_group(
+                    &[r_idx],
+                    Weighting::Band {
+                        band: *band,
+                        pixels: 1,
+                    },
+                    None,
+                )?;
+            }
+        }
+        Weights::Area => {
+            let all_idx: Vec<usize> = (0..prepared.rasters.len()).collect();
+            run_group(&all_idx, Weighting::Area, None)?;
+        }
+        Weights::Other(w_src, w_band) => {
+            let any_weighted = prepared.statistics.iter().any(|s| s.is_weighted());
+            let all_idx: Vec<usize> = (0..prepared.rasters.len()).collect();
+            if any_weighted {
+                run_group(&all_idx, Weighting::None, Some((w_src, *w_band)))?;
+            } else {
+                run_group(&all_idx, Weighting::None, None)?;
+            }
+        }
+        Weights::None => {
+            let all_idx: Vec<usize> = (0..prepared.rasters.len()).collect();
+            run_group(&all_idx, Weighting::None, None)?;
+        }
+    }
+
+    all_columns.sort_by_key(|c| [c.raster, c.band, c.statistic]);
+    let names: Vec<String> = all_columns
+        .iter()
+        .map(|column| prepared.name(&synthetic, column))
+        .collect();
+    check_names(&names, &synthetic.include).map_err(Refused)?;
+
+    let mut plan_warnings = Vec::new();
+    if !plan.invalid.is_empty() {
+        let what = match plan.invalid.len() {
+            1 => "1 zone is not valid and has no values".to_owned(),
+            n => format!("{n} zones are not valid and have no values"),
+        };
+        let mut texts: Vec<String> = plan
+            .faults
+            .iter()
+            .map(|(z, msg)| format!("zone {z}: {msg}"))
+            .collect();
+        let known: HashSet<usize> = plan.faults.iter().map(|(z, _)| *z).collect();
+        if plan.invalid.len() > known.len() {
+            texts.push(format!("and {} more", plan.invalid.len() - known.len()));
+        }
+        plan_warnings.push(format!("{what}; {}", texts.join("; ")));
+    }
+    if plan.total_zones > plan.invalid.len() {
+        if plan.total_zones == plan.empty + plan.invalid.len() {
+            plan_warnings.push("the zones have no outlines, so there is nothing to measure".into());
+        } else if plan.touching == 0 {
+            let all_idx: Vec<usize> = (0..prepared.rasters.len()).collect();
+            let the_raster = if all_idx.len() == 1 {
+                "raster is"
+            } else {
+                "rasters are"
+            };
+            plan_warnings.push(format!(
+                "no zone touches {}. The zones are in {}, and the {the_raster} in {}",
+                prepared.named(&all_idx),
+                title(&plan.zones_crs),
+                title(&plan.grid.crs)
+            ));
+        }
+        let is_weighted = prepared.statistics.iter().any(|s| s.is_weighted());
+        if !matches!(prepared.weights, Weights::None) && !is_weighted {
+            plan_warnings.push("no statistic uses the weights, as weighted_mean does".into());
+        }
+    }
+
+    let values = all_columns.into_iter().map(|c| c.values);
+    Ok(Answer {
+        zones: plan.total_zones,
+        columns: names.into_iter().zip(values).collect(),
+        touching: touching.into_iter().max().unwrap_or(0),
+        invalid: plan.invalid.len(),
+        faults: plan.faults.clone(),
+        warnings: plan_warnings,
+    })
+}
+
 /// What a request asks for.
 struct Prepared {
     rasters: Vec<Chosen>,

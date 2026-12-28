@@ -13,6 +13,7 @@ mod large;
 mod measure;
 pub(crate) mod opening;
 mod pixels;
+pub(crate) mod plan;
 mod rasters;
 pub(crate) mod request;
 mod statistics;

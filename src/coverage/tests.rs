@@ -194,12 +194,14 @@ fn a_tiny_zone_has_its_pixel_and_no_others() {
             "{size}: {fraction}"
         );
     }
-    // Edges that rounding has moved beyond the edge of a pixel (within each axis's own blur) do
+    // Edges that rounding has moved beyond the edge of a pixel (within 4 ULPs along each axis) do
     // not touch the next one; northing blur does not mask a larger easting offset.
-    let zone = zone_of([3. - 5e-10, 4., 5., 5. + 1e-9]);
+    // At x = 500_000 with step 0.5, 1 ULP = 2^-34 m = 1.16415e-10 px, so 4 ULPs = 4.6566e-10 px.
+    let zone = zone_of([3. - 4e-10, 4., 5., 5. + 1e-9]);
     let found = scan(&zone, &grid, zone.window, &mut Scratch::default());
     assert_eq!(found, Pixels::from([((4, 3), 1.), ((4, 4), 1.)]));
-    let wider_east = zone_of([3. - 5e-9, 4., 5., 5. + 1e-9]);
+    // 6e-10 px = 5 ULPs in world coordinates (> 4 ULPs) must stay visible in column 2.
+    let wider_east = zone_of([3. - 6e-10, 4., 5., 5. + 1e-9]);
     let found_east = scan(
         &wider_east,
         &grid,
@@ -446,6 +448,299 @@ fn symmetric_diamonds_have_bit_identical_quadrant_fractions() {
                     Some(&f),
                     "w={w} h={h} ({r},{c}) HV-mirror"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn rect_fast_path_matches_general_scanline_bit_for_bit() {
+    let cancel = AtomicBool::new(false);
+    let mut scratch = Scratch::default();
+    let grids = [
+        Grid {
+            width: 64,
+            height: 64,
+            transform: [0., 1., 0., 64., 0., -1.],
+            crs: "EPSG:3857".into(),
+        },
+        Grid {
+            width: 64,
+            height: 64,
+            transform: [4_000_000., 10., 0., 5_600_640., 0., -10.],
+            crs: "EPSG:32631".into(),
+        },
+    ];
+    let mut state = 0x5EED_CAFE_1234_5678_u64;
+    let mut next_f64 = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 11) as f64) / ((1u64 << 53) as f64)
+    };
+    for grid in &grids {
+        let [ox, dx, _, oy, _, dy] = grid.transform;
+        for case in 0..250 {
+            let (px0, py0, px1, py1) = match case {
+                0 => (4.0, 5.0, 12.0, 15.0),
+                1 => (4.25, 5.75, 4.85, 6.45),
+                2 => (4.25, 5.0, 4.85, 11.0),
+                3 => (4.0, 5.25, 11.0, 5.85),
+                4 => (4.0 + 1e-9, 5.0, 12.0 + 1e-10, 15.0 - 1e-9),
+                _ => {
+                    let a = next_f64() * 58.0;
+                    let b = next_f64() * 58.0;
+                    let w = 0.05 + next_f64() * 20.0;
+                    let h = 0.05 + next_f64() * 20.0;
+                    (a, b, (a + w).min(63.9), (b + h).min(63.9))
+                }
+            };
+            let wx0 = ox + px0 * dx;
+            let wx1 = ox + px1 * dx;
+            let wy0 = oy + py1 * dy;
+            let wy1 = oy + py0 * dy;
+            let ring = rectangle(wx0, wy0, wx1, wy1);
+            let mut fast_zone = Zone::default();
+            fast_zone.world.push_ring(ring.iter().copied(), 0, false);
+            fast_zone.place(grid, usize::MAX, &cancel).unwrap();
+            assert!(
+                fast_zone.rect.is_some(),
+                "case {case} expected rect fast-path"
+            );
+
+            let mut general_zone = Zone::default();
+            general_zone.world.push_ring(ring.into_iter(), 0, false);
+            general_zone.place(grid, usize::MAX, &cancel).unwrap();
+            general_zone.rect = None;
+
+            for win in [
+                fast_zone.window,
+                [
+                    fast_zone.window[0] + 1,
+                    fast_zone.window[1] + 1,
+                    fast_zone.window[2].saturating_sub(1),
+                    fast_zone.window[3].saturating_sub(1),
+                ],
+            ] {
+                if win[0] >= win[2] || win[1] >= win[3] {
+                    continue;
+                }
+                let mut fast_out = Covered::default();
+                let mut gen_out = Covered::default();
+                fast_zone
+                    .scan(grid, win, &mut scratch, &mut fast_out, usize::MAX, &cancel)
+                    .unwrap();
+                general_zone
+                    .scan(grid, win, &mut scratch, &mut gen_out, usize::MAX, &cancel)
+                    .unwrap();
+                let fast_spans: Vec<_> = fast_out
+                    .spans
+                    .iter()
+                    .map(|s| (s.row, s.start, s.end))
+                    .collect();
+                let gen_spans: Vec<_> = gen_out
+                    .spans
+                    .iter()
+                    .map(|s| (s.row, s.start, s.end))
+                    .collect();
+                assert_eq!(fast_spans, gen_spans, "case {case} spans mismatch");
+                let fast_cells: Vec<_> = fast_out
+                    .cells
+                    .iter()
+                    .map(|c| (c.row, c.col, c.fraction.to_bits()))
+                    .collect();
+                let gen_cells: Vec<_> = gen_out
+                    .cells
+                    .iter()
+                    .map(|c| (c.row, c.col, c.fraction.to_bits()))
+                    .collect();
+                assert_eq!(fast_cells, gen_cells, "case {case} cells mismatch");
+            }
+        }
+    }
+}
+
+#[test]
+fn fma_scan_matches_software_scan_bit_for_bit() {
+    let cancel = AtomicBool::new(false);
+    let grids = [
+        Grid {
+            width: 32,
+            height: 32,
+            transform: [0.0, 1.0, 0.0, 32.0, 0.0, -1.0],
+            crs: "EPSG:3857".to_owned(),
+        },
+        Grid {
+            width: 64,
+            height: 64,
+            transform: [4_000_000.0, 10.0, 0.0, 5_000_640.0, 0.0, -10.0],
+            crs: "EPSG:3857".to_owned(),
+        },
+        Grid {
+            width: 64,
+            height: 64,
+            transform: [
+                29.0,
+                0.0008333333333333334,
+                0.0,
+                -1.0,
+                0.0,
+                -0.0008333333333333334,
+            ],
+            crs: "EPSG:4326".to_owned(),
+        },
+    ];
+    let mut state = 0x55AA_1234_9876_FEDC_u64;
+    let mut next_f64 = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 11) as f64) / ((1u64 << 53) as f64)
+    };
+    let mut scratch = Scratch::default();
+    for grid in &grids {
+        let [ox, dx, _, oy, _, dy] = grid.transform;
+        let to_world = |px: f64, py: f64| Coord {
+            x: ox + px * dx,
+            y: oy + py * dy,
+        };
+        // Exact-tie diamond + 24 slanted hexagons/polygons with holes.
+        let mut shapes: Vec<(Vec<Coord<f64>>, Option<Vec<Coord<f64>>>)> = vec![(
+            vec![
+                to_world(6.0, 8.0),
+                to_world(8.0, 3.0),
+                to_world(10.0, 8.0),
+                to_world(8.0, 13.0),
+                to_world(6.0, 8.0),
+            ],
+            None,
+        )];
+        for _ in 0..24 {
+            let cx = 6.0 + next_f64() * 20.0;
+            let cy = 6.0 + next_f64() * 20.0;
+            let r = 1.5 + next_f64() * 6.0;
+            let sides = 5 + ((next_f64() * 7.0) as usize).min(6);
+            let rot = next_f64() * std::f64::consts::TAU;
+            let mut outer = Vec::with_capacity(sides + 1);
+            let mut inner = Vec::with_capacity(sides + 1);
+            for k in 0..sides {
+                let a = rot + (k as f64) * std::f64::consts::TAU / (sides as f64);
+                let rr = r * (0.7 + 0.3 * next_f64());
+                outer.push(to_world(cx + rr * a.cos(), cy + rr * a.sin()));
+                inner.push(to_world(
+                    cx + (0.35 * rr) * a.cos(),
+                    cy + (0.35 * rr) * a.sin(),
+                ));
+            }
+            outer.push(outer[0]);
+            inner.reverse();
+            inner.push(inner[0]);
+            shapes.push((outer, Some(inner)));
+        }
+        for (idx, (outer, hole)) in shapes.into_iter().enumerate() {
+            let mut zone = Zone::default();
+            zone.world.push_ring(outer.into_iter(), 0, false);
+            if let Some(h) = hole {
+                zone.world.push_ring(h.into_iter(), 0, true);
+            }
+            zone.place(grid, usize::MAX, &cancel).unwrap();
+            let w = zone.window;
+            let left = (w[0] as i64 - zone.origin[0]) as f64;
+            let right = (w[2] as i64 - zone.origin[0]) as f64;
+            let first = (w[1] as i64 - zone.origin[1]) as f64;
+            let mut out_sw = Covered::default();
+            zone.scan_loop::<false>(
+                w,
+                left,
+                right,
+                first,
+                &mut scratch,
+                &mut out_sw,
+                usize::MAX,
+                &cancel,
+            )
+            .unwrap();
+            let mut out_dispatch = Covered::default();
+            zone.scan(
+                grid,
+                w,
+                &mut scratch,
+                &mut out_dispatch,
+                usize::MAX,
+                &cancel,
+            )
+            .unwrap();
+            let sw_spans: Vec<_> = out_sw
+                .spans
+                .iter()
+                .map(|s| (s.row, s.start, s.end))
+                .collect();
+            let dp_spans: Vec<_> = out_dispatch
+                .spans
+                .iter()
+                .map(|s| (s.row, s.start, s.end))
+                .collect();
+            assert_eq!(sw_spans, dp_spans, "shape {idx} spans differ");
+            let sw_cells: Vec<_> = out_sw
+                .cells
+                .iter()
+                .map(|c| (c.row, c.col, c.fraction.to_bits()))
+                .collect();
+            let dp_cells: Vec<_> = out_dispatch
+                .cells
+                .iter()
+                .map(|c| (c.row, c.col, c.fraction.to_bits()))
+                .collect();
+            assert_eq!(sw_cells, dp_cells, "shape {idx} cells differ");
+        }
+    }
+}
+
+/// Regression test for PR #20 #8158430691: docs/NUMERICS.md promises dropped coverage is at most
+/// 4 coordinate ULPs per edge through the pixel. At x = 4,000,000 m (1 ULP = 2^-31 m) with unit
+/// cells and dy = 0.5, k <= 4 ULPs into column 6 snap to the pixel boundary while k >= 5 ULPs
+/// (including k = 5 and Astra's k = 22) must preserve exact positive coverage (k * 2^-32).
+#[test]
+fn positive_coverage_matches_four_ulp_contract() {
+    let cancel = AtomicBool::new(false);
+    let grid = Grid {
+        width: 16,
+        height: 16,
+        transform: [4_000_000., 1., 0., 4_000_016., 0., -1.],
+        crs: "EPSG:3857".into(),
+    };
+    let ulp = f64::from_bits(4_000_006.0_f64.to_bits() + 1) - 4_000_006.0;
+    assert_eq!(ulp, 2.0_f64.powi(-31));
+    let mut scratch = Scratch::default();
+    let mut prev = 0.0_f64;
+    for k in 0..=32 {
+        let x1 = 4_000_006.0 + (k as f64) * ulp;
+        let ring = rectangle(4_000_004.0, 4_000_005.0, x1, 4_000_005.5);
+        for use_rect in [true, false] {
+            let mut zone = Zone::default();
+            zone.world.push_ring(ring.iter().copied(), 0, false);
+            zone.place(&grid, usize::MAX, &cancel).unwrap();
+            if !use_rect {
+                zone.rect = None;
+            }
+            let found = scan(&zone, &grid, zone.window, &mut scratch);
+            // Row 10 corresponds to y in [4_000_005, 4_000_006]; col 6 is x in [4_000_006, 4_000_007].
+            let frac = found.get(&(10, 6)).copied().unwrap_or(0.0);
+            if k <= 4 {
+                assert_eq!(
+                    frac, 0.0,
+                    "k={k} (<=4 ULPs, use_rect={use_rect}) should snap to boundary"
+                );
+            } else {
+                let expected = (k as f64) * ulp * 0.5;
+                assert!(
+                    frac > 0.0 && (frac - expected).abs() <= 1e-15 * expected.max(1e-30),
+                    "k={k} (>4 ULPs, use_rect={use_rect}): got {frac:e}, expected {expected:e}"
+                );
+            }
+            if use_rect {
+                assert!(frac >= prev, "k={k}: non-monotone {frac:e} < {prev:e}");
+                prev = frac;
             }
         }
     }

@@ -14,6 +14,7 @@ batch interfaces. They do not copy raster values or create a second backend API.
 | `cleave(job, …)` | `batch_pages()` / `batchPages()` | Bounded shared batch pages |
 | `inspect()` | `inspect()` | Source/index metadata |
 | `close()` | `close()` | Release owned resources |
+| `prepare_zones(zones, raster)` / `prepareZones(...)` | `ZonalPlan`, `load_zones_plan()` / `loadZonesPlan()` | Reusable compiled polygon coverage stencil (`SKZP` v1) bound to an exact raster grid |
 | `bulk_reduce()` / `bulkReduce()` | unchanged | Advanced selected typed buffers |
 
 Python `carve(zone, *, bands=None, metrics=None, backend=None, crs=None, **options)`

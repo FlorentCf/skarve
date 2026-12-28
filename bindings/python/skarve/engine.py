@@ -6,11 +6,9 @@ JSON registration and serialization/copy costs remain explicit.
 """
 from __future__ import annotations
 
-import base64
 import ctypes
 import json
 import os
-from pathlib import Path
 import sys
 import threading
 import time
@@ -38,18 +36,25 @@ def _native_library_name():
     return "libraster_engine.so"
 
 
-def resolve_library(library=None):
+def _resolve_library_path(library=None):
     selected = library or os.environ.get("SKARVE_LIBRARY") or os.environ.get("RASTER_ENGINE_LIB")
     if selected:
-        return Path(selected)
+        return os.fspath(selected)
     lib_name = _native_library_name()
-    installed = Path(__file__).resolve().parent / "_native" / lib_name
-    if installed.is_file():
+    here = os.path.dirname(os.path.realpath(__file__))
+    installed = os.path.join(here, "_native", lib_name)
+    if os.path.isfile(installed):
         return installed
-    checkout = Path(__file__).resolve().parents[3] / "target" / "release" / lib_name
-    if checkout.is_file():
+    checkout = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(here))), "target", "release", lib_name)
+    if os.path.isfile(checkout):
         return checkout
     raise EngineError("Skarve native core was not found. Build or install the native package. " + RUNTIME_HELP)
+
+
+def resolve_library(library=None):
+    from pathlib import Path
+
+    return Path(_resolve_library_path(library))
 
 
 _LOADED_LIBS: dict[str, ctypes.CDLL] = {}
@@ -169,8 +174,8 @@ class ArrowCResult:
 
 
 def load_library(library=None):
-    path = resolve_library(library)
-    key = str(path.resolve()) if path.exists() else str(path)
+    path = _resolve_library_path(library)
+    key = os.path.realpath(path) if os.path.exists(path) else path
     cached = _LOADED_LIBS.get(key)
     if cached is not None:
         return cached
@@ -179,7 +184,7 @@ def load_library(library=None):
         if cached is not None:
             return cached
         try:
-            lib = ctypes.CDLL(str(path))
+            lib = ctypes.CDLL(path)
         except OSError as error:
             if sys.platform == "win32":
                 # Python 3.8+ restricts default DLL search on Windows and excludes PATH;
@@ -595,7 +600,7 @@ class Engine:
 
     def open_source(self, spec, *, id="source"):
         """Register a file/HTTPS/scientific source and return an owned reader handle."""
-        if isinstance(spec, (str, Path)):
+        if isinstance(spec, (str, os.PathLike)):
             spec = {"location": str(spec)}
         return Source(self, id, self.register_source(spec, id=id))
 
@@ -835,7 +840,7 @@ class Engine:
         if source is not None:
             req["source"] = source
         else:
-            req["spec"] = {"location": str(spec)} if isinstance(spec, (str, Path)) else spec
+            req["spec"] = {"location": str(spec)} if isinstance(spec, (str, os.PathLike)) else spec
         return self.call(req)
 
     def merge_partials(self, partials):
@@ -1080,14 +1085,14 @@ class Engine:
 
     def verify_skv(self, source):
         """Read and validate every SKV payload under the declared source budgets."""
-        if isinstance(source, (str, Path)):
+        if isinstance(source, (str, os.PathLike)):
             source = {"location": str(source), "format": "skv"}
         else:
             source = {"format": "skv", **source}
         return self.call(dict(op="verify_skv", spec=source))
 
     async def verify_skv_async(self, source):
-        if isinstance(source, (str, Path)):
+        if isinstance(source, (str, os.PathLike)):
             source = {"location": str(source), "format": "skv"}
         else:
             source = {"format": "skv", **source}
@@ -1153,9 +1158,13 @@ def _normalize_geometry(geometry):
     if isinstance(geometry, dict) or geometry is None:
         return geometry
     if isinstance(geometry, (bytes, bytearray, memoryview)):
+        import base64
+
         return {"type": "WKB", "base64": base64.b64encode(geometry).decode("ascii")}
     wkb = getattr(geometry, "wkb", None)
     if isinstance(wkb, (bytes, bytearray, memoryview)):
+        import base64
+
         return {"type": "WKB", "base64": base64.b64encode(wkb).decode("ascii")}
     geo = getattr(geometry, "__geo_interface__", None)
     if isinstance(geo, dict):

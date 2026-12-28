@@ -7,12 +7,10 @@ import errno
 import itertools
 import json
 import os
-from datetime import date, datetime
 
 from skarve import projection
-from skarve.common import BUCKETS, SERVERS, is_installed, need, suffix_of, warn
+from skarve.common import BUCKETS, SERVERS, is_installed, need, run_cancellable, suffix_of, warn
 from skarve.engine import ArrowCResult, Engine, EngineError, _ArrowArray, _ArrowSchema
-from skarve.reader import Server
 
 PARQUET_SUFFIXES = {".parquet", ".geoparquet", ".pq"}
 # Files that the engine reads itself.
@@ -357,7 +355,7 @@ def _read_own_file(path, layer, include, form, threads, values=True):
     outlines = _ArrowArray(), _ArrowSchema()
     with contextlib.closing(Engine()) as engine:
         ask = lambda: engine._ask("re_read_zones", request, *map(ctypes.addressof, outlines))
-        found = Server().run(engine, ask)
+        found = run_cancellable(engine, ask)
     zones = Zones(
         wkb=Outlines(*outlines, found),
         crs=found["crs"] or found["implied_crs"],
@@ -374,6 +372,8 @@ def _typed(column):
     values, kind = column["values"], column.get("kind")
     if kind is None:
         return values
+    from datetime import date, datetime
+
     # Up to Python 3.10, Z is not known.
     read = date.fromisoformat if kind == "date" else lambda text: datetime.fromisoformat(text.replace("Z", "+00:00"))
     try:

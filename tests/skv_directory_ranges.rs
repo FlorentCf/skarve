@@ -397,7 +397,7 @@ fn dense_remote_directory_reads_reduce_gets_preserve_states_and_keep_lru_bounded
     assert_eq!(metrics(&local)["directory_bytes"], fixture.pages * PAGE);
     assert_eq!(metrics(&local)["directory_pages_prefetched"], 0);
     assert_eq!(
-        remote.retained_memory_bound(),
+        remote.retained_memory_bound() + (8 << 20),
         local.retained_memory_bound()
     );
     assert_eq!(

@@ -759,3 +759,50 @@ withFixture('features with undefined or null geometry count as empty zones', asy
   ]);
 });
 
+withFixture('prepareZones builds reusable ZonalPlan with bit-exact parity, disk save/load, and fail-closed grid checks', async (fx) => {
+  const { prepareZones, loadZonesPlan } = await import('./index.mjs');
+  const plan = await prepareZones(fx.zonesFc, fx.valTif, { crs: CRS, include: ['name'], tileSize: [4, 4] });
+  try {
+    assert.equal(plan.rows, fx.zonesFc.features.length);
+    assert(plan.retainedBytes > 0);
+    const stats = ['count', 'sum', 'mean', 'min', 'max', 'median'];
+    const expected = await zonalStats(fx.zonesFc, fx.valTif, stats, { crs: CRS, include: ['name'] });
+    const got1 = await plan.zonalStats(fx.valTif, stats, { threads: 1 });
+    const got2 = await plan.zonalStats(fx.valTif, stats, { threads: 2 });
+    const gotDirect = await plan.engine.zonalStats(plan, fx.valTif, stats, { threads: 1 });
+    assert.deepEqual(got1, expected);
+    assert.deepEqual(got2, expected);
+    assert.deepEqual(gotDirect, expected);
+
+    // Save and reload SKZP plan from disk
+    const planFile = path.join(fx.dir, 'stencil.skzp');
+    const saved = await plan.save(planFile);
+    assert(saved.bytes > 40);
+    const reloaded = await loadZonesPlan(planFile);
+    try {
+      const fromDisk = await reloaded.zonalStats(fx.valTif, stats);
+      const expectedNoInclude = await zonalStats(fx.zonesFc, fx.valTif, stats, { crs: CRS });
+      assert.deepEqual(fromDisk, expectedNoInclude);
+    } finally {
+      await reloaded.close();
+    }
+
+    // Shifted grid must fail closed
+    const shifted = path.join(fx.dir, 'shifted.tif');
+    writeGeoTiff(shifted, {
+      width: 10, height: 10,
+      bands: [new Float32Array(100).fill(1)],
+      transform: [500000.5, 10, 0, 5000100, 0, -10],
+      epsg: 32631,
+    });
+    await assert.rejects(
+      plan.zonalStats(shifted, ['sum']),
+      /match prepared zones/i,
+    );
+  } finally {
+    await plan.close();
+  }
+  await assert.rejects(plan.zonalStats(fx.valTif, ['sum']), /closed/i);
+});
+
+

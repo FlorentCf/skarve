@@ -88,10 +88,11 @@
       "deflate"
     ],
     "predictors": [
+      "auto",
       "none",
       "byte_delta_v1"
     ],
-    "predictor_default": "none",
+    "predictor_default": "auto",
     "updates": "Explicit immutable full rebuild; no overwrite or in-place mutation",
     "specification": "skv-format-v0.md",
     "installed_workflows": "skv.md",

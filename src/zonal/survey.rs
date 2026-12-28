@@ -74,10 +74,12 @@ impl Found {
 pub(super) struct Survey {
     /// Index of the first zone.
     pub first: usize,
+    /// Zones grouped together per parallel survey chunk.
+    zones_per_group: usize,
     pub found: Vec<Found>,
     /// Shrunk placed zones kept in memory when within [`PLACED_BYTES`].
     pub placed: Vec<Option<Arc<Zone>>>,
-    /// For every group of [`ZONES_PER_CHECK`] zones those that were changed.
+    /// For every group of `zones_per_group` zones those that were changed.
     changed: Vec<Shapes>,
     /// What is wrong with the first zones that are not valid.
     pub faults: Vec<(usize, String)>,
@@ -248,7 +250,7 @@ impl<'a> Reader<'a> {
         let world = &mut self.zone.world;
         if !survey.found[position].changed {
             query.zones.read(index, world, query.cancel)?;
-        } else if !survey.changed[position / ZONES_PER_CHECK].get(index, world) {
+        } else if !survey.changed[position / survey.zones_per_group].get(index, world) {
             self.read(index..index + 1)?;
             swap(&mut self.zone.world, &mut self.shapes[0]);
         }
@@ -291,16 +293,21 @@ impl Engine<'_> {
     pub(super) fn survey(&self, first: usize, count: usize) -> Result<Survey> {
         let (cancel, bytes, placed_bytes) =
             (self.query.cancel, AtomicUsize::new(0), AtomicUsize::new(0));
+        let zones_per_group = if count == 0 {
+            1
+        } else {
+            (count / (self.threads * 4).max(1)).clamp(1, ZONES_PER_CHECK)
+        };
         let groups = parallel::map_with(
             self.threads,
-            count.div_ceil(ZONES_PER_CHECK),
+            count.div_ceil(zones_per_group),
             cancel,
             || Reader::new(self),
             |reader, group| {
-                let begin = group * ZONES_PER_CHECK;
-                let end = (begin + ZONES_PER_CHECK).min(count);
-                let mut all = Vec::with_capacity(ZONES_PER_CHECK);
-                let mut placed = Vec::with_capacity(ZONES_PER_CHECK);
+                let begin = group * zones_per_group;
+                let end = (begin + zones_per_group).min(count);
+                let mut all = Vec::with_capacity(end - begin);
+                let mut placed = Vec::with_capacity(end - begin);
                 let (mut changed, mut faults) = (Shapes::default(), Vec::new());
                 while begin + all.len() < end {
                     let next = first + begin + all.len();
@@ -320,7 +327,6 @@ impl Engine<'_> {
                             }
                         }
                         let kept_zone = if found.state == Placed::Ready
-                            && found.corners >= 32
                             && placed_bytes.load(Ordering::Relaxed) < PLACED_BYTES
                         {
                             let mut z = std::mem::take(&mut reader.zone);
@@ -345,6 +351,7 @@ impl Engine<'_> {
         )?;
         let mut survey = Survey {
             first,
+            zones_per_group,
             found: Vec::with_capacity(count),
             placed: Vec::with_capacity(count),
             changed: Vec::with_capacity(groups.len()),

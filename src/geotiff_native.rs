@@ -302,21 +302,29 @@ impl TiffLayout {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TiffLzwEntry {
+    /// First up to 8 decoded bytes in little-endian order (`inline as u8` is the first byte).
+    inline: u64,
     off: u32,
     len: u16,
-    first: u8,
-    _pad: u8,
+    _pad: u16,
 }
 
 thread_local! {
-    static TL_LZW_TABLE: RefCell<Box<[TiffLzwEntry; 4096]>> = RefCell::new(Box::new(
-        [TiffLzwEntry {
-            off: 0,
-            len: 0,
-            first: 0,
-            _pad: 0,
-        }; 4096],
-    ));
+    static TL_LZW_TABLE: RefCell<Box<[TiffLzwEntry; 4096]>> = RefCell::new({
+        let mut tbl = Box::new(
+            [TiffLzwEntry {
+                inline: 0,
+                off: 0,
+                len: 0,
+                _pad: 0,
+            }; 4096],
+        );
+        for (i, slot) in tbl[..256].iter_mut().enumerate() {
+            slot.inline = i as u64;
+            slot.len = 1;
+        }
+        tbl
+    });
 }
 
 fn decompress_lzw_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
@@ -351,136 +359,151 @@ fn decompress_lzw_with_table(
     let mut has_prev = false;
     let mut prev_off: u32 = 0;
     let mut prev_len: u16 = 0;
-    let mut prev_first: u8 = 0;
+    let mut prev_inline: u64 = 0;
 
-    while out_pos + 16 <= dst_len && in_pos + 8 <= src.len() {
-        if bits_in_buf < 12 {
-            let w = u64::from_be_bytes(src[in_pos..in_pos + 8].try_into().unwrap()) >> 16;
-            bit_buf |= w << (16 - bits_in_buf);
-            bits_in_buf += 48;
-            in_pos += 6;
-        }
-        let code = (bit_buf >> (64 - code_size)) as u16;
-        bit_buf <<= code_size;
-        bits_in_buf -= code_size;
-
-        if code < CLEAR {
-            let b = code as u8;
-            dst[out_pos] = b;
-            let cur_off = out_pos as u32;
-            out_pos += 1;
-            if has_prev && next_code < 4096 {
-                table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
-                    off: prev_off,
-                    len: prev_len + 1,
-                    first: prev_first,
-                    _pad: 0,
-                };
-                next_code += 1;
-                if next_code == switch_at && code_size < 12 {
-                    code_size += 1;
-                    switch_at = (1u16 << code_size) - 1;
-                }
+    'outer: while out_pos + 16 <= dst_len && in_pos + 8 <= src.len() {
+        if !has_prev {
+            if bits_in_buf < 12 {
+                let w = u64::from_be_bytes(src[in_pos..in_pos + 8].try_into().unwrap()) >> 16;
+                bit_buf |= w << (16 - bits_in_buf);
+                bits_in_buf += 48;
+                in_pos += 6;
             }
-            has_prev = true;
-            prev_off = cur_off;
-            prev_len = 1;
-            prev_first = b;
-            continue;
-        }
-
-        if code < next_code {
+            let code = (bit_buf >> (64 - code_size)) as u16;
+            bit_buf <<= code_size;
+            bits_in_buf -= code_size;
             if code == CLEAR {
                 code_size = 9;
                 next_code = 258;
                 switch_at = 511;
-                has_prev = false;
                 continue;
             }
             if code == EOI {
                 return Ok(out_pos);
             }
-            if !has_prev {
+            if code >= CLEAR {
                 bail!("GeoTIFF LZW decode failed: invalid initial code {code}");
             }
-            let entry = table[(code & 0x0FFF) as usize];
-            let len = entry.len as usize;
-            let cur_off = out_pos as u32;
-            let cur_first = entry.first;
-            if len <= 8 {
-                let src_off = (entry.off as usize).min(dst_len - 8);
-                let chunk: [u8; 8] = dst[src_off..src_off + 8].try_into().unwrap();
-                dst[out_pos..out_pos + 8].copy_from_slice(&chunk);
-                out_pos += len;
-            } else if len <= 16 {
-                let src_off = (entry.off as usize).min(dst_len - 16);
-                let chunk: [u8; 16] = dst[src_off..src_off + 16].try_into().unwrap();
-                dst[out_pos..out_pos + 16].copy_from_slice(&chunk);
-                out_pos += len;
-            } else {
-                let src_off = entry.off as usize;
-                let copy_len = len.min(dst_len - out_pos);
-                dst.copy_within(src_off..src_off + copy_len, out_pos);
-                out_pos += copy_len;
-            }
-            if next_code < 4096 {
-                table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
-                    off: prev_off,
-                    len: prev_len + 1,
-                    first: prev_first,
-                    _pad: 0,
-                };
-                next_code += 1;
-                if next_code == switch_at && code_size < 12 {
-                    code_size += 1;
-                    switch_at = (1u16 << code_size) - 1;
-                }
-            }
-            prev_off = cur_off;
-            prev_len = entry.len;
-            prev_first = cur_first;
+            let b = code as u8;
+            dst[out_pos] = b;
+            prev_off = out_pos as u32;
+            prev_len = 1;
+            prev_inline = b as u64;
+            has_prev = true;
+            out_pos += 1;
             continue;
         }
 
-        if code == CLEAR {
-            code_size = 9;
-            next_code = 258;
-            switch_at = 511;
-            has_prev = false;
-            continue;
+        // Steady-state hot loop: `has_prev == true` is invariant.
+        // Table entries 0..256 hold literals with `len == 1`; entries 256/257 hold `len == 0`.
+        while out_pos + 16 <= dst_len && in_pos + 8 <= src.len() {
+            if bits_in_buf < 12 {
+                let w = u64::from_be_bytes(src[in_pos..in_pos + 8].try_into().unwrap()) >> 16;
+                bit_buf |= w << (16 - bits_in_buf);
+                bits_in_buf += 48;
+                in_pos += 6;
+            }
+            let code = (bit_buf >> (64 - code_size)) as u16;
+            bit_buf <<= code_size;
+            bits_in_buf -= code_size;
+
+            if code < next_code {
+                let entry = table[(code & 0x0FFF) as usize];
+                let len = entry.len as usize;
+                if len == 0 {
+                    if code == CLEAR {
+                        code_size = 9;
+                        next_code = 258;
+                        switch_at = 511;
+                        has_prev = false;
+                        continue 'outer;
+                    }
+                    return Ok(out_pos);
+                }
+                let cur_off = out_pos as u32;
+                let cur_inline = entry.inline;
+                if len <= 8 {
+                    dst[out_pos..out_pos + 8].copy_from_slice(&cur_inline.to_le_bytes());
+                    out_pos += len;
+                } else if len <= 16 {
+                    let src_off = (entry.off as usize + 8).min(dst_len - 8);
+                    let hi: [u8; 8] = dst[src_off..src_off + 8].try_into().unwrap();
+                    dst[out_pos..out_pos + 8].copy_from_slice(&cur_inline.to_le_bytes());
+                    dst[out_pos + 8..out_pos + 16].copy_from_slice(&hi);
+                    out_pos += len;
+                } else {
+                    let src_off = entry.off as usize;
+                    let copy_len = len.min(dst_len - out_pos);
+                    dst.copy_within(src_off..src_off + copy_len, out_pos);
+                    out_pos += copy_len;
+                }
+                if next_code < 4096 {
+                    let cur_first = cur_inline as u8;
+                    let new_inline = if prev_len < 8 {
+                        prev_inline | ((cur_first as u64) << (prev_len << 3))
+                    } else {
+                        prev_inline
+                    };
+                    table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                        inline: new_inline,
+                        off: prev_off,
+                        len: prev_len + 1,
+                        _pad: 0,
+                    };
+                    next_code += 1;
+                    if next_code == switch_at && code_size < 12 {
+                        code_size += 1;
+                        switch_at = (1u16 << code_size) - 1;
+                    }
+                }
+                prev_off = cur_off;
+                prev_len = entry.len;
+                prev_inline = cur_inline;
+                continue;
+            }
+
+            if code != next_code || next_code >= 4096 {
+                bail!("GeoTIFF LZW decode failed: invalid code {code}");
+            }
+            let cur_off = out_pos as u32;
+            let plen = prev_len as usize;
+            let cur_first = prev_inline as u8;
+            let cur_len = prev_len + 1;
+            let new_inline = if prev_len < 8 {
+                prev_inline | ((cur_first as u64) << (prev_len << 3))
+            } else {
+                prev_inline
+            };
+            if cur_len <= 8 {
+                dst[out_pos..out_pos + 8].copy_from_slice(&new_inline.to_le_bytes());
+                out_pos += cur_len as usize;
+            } else {
+                let poff = prev_off as usize;
+                let avail = dst_len - out_pos;
+                if avail > plen {
+                    dst.copy_within(poff..poff + plen, out_pos);
+                    dst[out_pos + plen] = cur_first;
+                    out_pos += plen + 1;
+                } else {
+                    dst.copy_within(poff..poff + avail, out_pos);
+                    out_pos += avail;
+                }
+            }
+            table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                inline: new_inline,
+                off: prev_off,
+                len: cur_len,
+                _pad: 0,
+            };
+            next_code += 1;
+            if next_code == switch_at && code_size < 12 {
+                code_size += 1;
+                switch_at = (1u16 << code_size) - 1;
+            }
+            prev_off = cur_off;
+            prev_len = cur_len;
+            prev_inline = new_inline;
         }
-        if code == EOI {
-            return Ok(out_pos);
-        }
-        if !has_prev || code != next_code || next_code >= 4096 {
-            bail!("GeoTIFF LZW decode failed: invalid code {code}");
-        }
-        let cur_off = out_pos as u32;
-        let plen = prev_len as usize;
-        let poff = prev_off as usize;
-        let cur_len = prev_len + 1;
-        let avail = dst_len - out_pos;
-        if avail > plen {
-            dst.copy_within(poff..poff + plen, out_pos);
-            dst[out_pos + plen] = prev_first;
-            out_pos += plen + 1;
-        } else {
-            dst.copy_within(poff..poff + avail, out_pos);
-            out_pos += avail;
-        }
-        table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
-            off: prev_off,
-            len: cur_len,
-            first: prev_first,
-            _pad: 0,
-        };
-        next_code += 1;
-        if next_code == switch_at && code_size < 12 {
-            code_size += 1;
-            switch_at = (1u16 << code_size) - 1;
-        }
-        prev_off = cur_off;
-        prev_len = cur_len;
     }
 
     while out_pos < dst_len {
@@ -530,7 +553,7 @@ fn decompress_lzw_with_table(
             dst[out_pos] = b;
             prev_off = out_pos as u32;
             prev_len = 1;
-            prev_first = b;
+            prev_inline = b as u64;
             has_prev = true;
             out_pos += 1;
             continue;
@@ -538,52 +561,71 @@ fn decompress_lzw_with_table(
 
         let cur_off = out_pos as u32;
         let cur_len: u16;
-        let cur_first: u8;
+        let cur_inline: u64;
 
         if code < CLEAR {
             let b = code as u8;
             dst[out_pos] = b;
             cur_len = 1;
-            cur_first = b;
+            cur_inline = b as u64;
             out_pos += 1;
         } else if code < next_code {
             let entry = table[(code & 0x0FFF) as usize];
             let len = entry.len as usize;
-            let src_off = entry.off as usize;
-            cur_first = entry.first;
+            cur_inline = entry.inline;
             cur_len = entry.len;
-            if out_pos + 16 <= dst_len && len <= 16 {
-                let chunk: [u8; 16] = dst[src_off..src_off + 16].try_into().unwrap();
-                dst[out_pos..out_pos + 16].copy_from_slice(&chunk);
-                out_pos += len;
+            let avail = dst_len - out_pos;
+            let copy_len = len.min(avail);
+            if len <= 8 {
+                dst[out_pos..out_pos + copy_len]
+                    .copy_from_slice(&cur_inline.to_le_bytes()[..copy_len]);
+                out_pos += copy_len;
             } else {
-                let copy_len = len.min(dst_len - out_pos);
+                let src_off = entry.off as usize;
                 dst.copy_within(src_off..src_off + copy_len, out_pos);
                 out_pos += copy_len;
             }
         } else if code == next_code && next_code < 4096 {
             let plen = prev_len as usize;
-            let poff = prev_off as usize;
-            cur_first = prev_first;
+            let cur_first = prev_inline as u8;
             cur_len = prev_len + 1;
-            let avail = dst_len - out_pos;
-            if avail > plen {
-                dst.copy_within(poff..poff + plen, out_pos);
-                dst[out_pos + plen] = prev_first;
-                out_pos += plen + 1;
+            cur_inline = if prev_len < 8 {
+                prev_inline | ((cur_first as u64) << (prev_len << 3))
             } else {
-                dst.copy_within(poff..poff + avail, out_pos);
-                out_pos += avail;
+                prev_inline
+            };
+            let avail = dst_len - out_pos;
+            if cur_len <= 8 {
+                let copy_len = (cur_len as usize).min(avail);
+                dst[out_pos..out_pos + copy_len]
+                    .copy_from_slice(&cur_inline.to_le_bytes()[..copy_len]);
+                out_pos += copy_len;
+            } else {
+                let poff = prev_off as usize;
+                if avail > plen {
+                    dst.copy_within(poff..poff + plen, out_pos);
+                    dst[out_pos + plen] = cur_first;
+                    out_pos += plen + 1;
+                } else {
+                    dst.copy_within(poff..poff + avail, out_pos);
+                    out_pos += avail;
+                }
             }
         } else {
             bail!("GeoTIFF LZW decode failed: invalid code {code}");
         }
 
         if next_code < 4096 {
+            let cur_first = cur_inline as u8;
+            let new_inline = if prev_len < 8 {
+                prev_inline | ((cur_first as u64) << (prev_len << 3))
+            } else {
+                prev_inline
+            };
             table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                inline: new_inline,
                 off: prev_off,
                 len: prev_len + 1,
-                first: prev_first,
                 _pad: 0,
             };
             next_code += 1;
@@ -595,7 +637,7 @@ fn decompress_lzw_with_table(
 
         prev_off = cur_off;
         prev_len = cur_len;
-        prev_first = cur_first;
+        prev_inline = cur_inline;
     }
     Ok(out_pos)
 }
@@ -881,6 +923,347 @@ pub(crate) fn unshuffle_2_planes(b0: &[u8], b1: &[u8], dst: &mut [u8]) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn prefix_sum_and_unshuffle_4_row_ssse3(
+    r0: &[u8],
+    r1: &[u8],
+    r2: &[u8],
+    r3: &[u8],
+    dst: &mut [u8],
+) {
+    use std::arch::x86_64::*;
+    let width = r0.len();
+    let bcast15 = _mm_set1_epi8(15);
+    let mut c0 = _mm_setzero_si128();
+    let mut c1 = _mm_setzero_si128();
+    let mut c2 = _mm_setzero_si128();
+    let mut c3 = _mm_setzero_si128();
+    let dptr = dst.as_mut_ptr();
+    let mut k = 0usize;
+    while k + 16 <= width {
+        let mut v0 = unsafe { _mm_loadu_si128(r0.as_ptr().add(k).cast()) };
+        let mut v1 = unsafe { _mm_loadu_si128(r1.as_ptr().add(k).cast()) };
+        let mut v2 = unsafe { _mm_loadu_si128(r2.as_ptr().add(k).cast()) };
+        let mut v3 = unsafe { _mm_loadu_si128(r3.as_ptr().add(k).cast()) };
+
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<1>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<1>(v1));
+        v2 = _mm_add_epi8(v2, _mm_slli_si128::<1>(v2));
+        v3 = _mm_add_epi8(v3, _mm_slli_si128::<1>(v3));
+
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<2>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<2>(v1));
+        v2 = _mm_add_epi8(v2, _mm_slli_si128::<2>(v2));
+        v3 = _mm_add_epi8(v3, _mm_slli_si128::<2>(v3));
+
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<4>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<4>(v1));
+        v2 = _mm_add_epi8(v2, _mm_slli_si128::<4>(v2));
+        v3 = _mm_add_epi8(v3, _mm_slli_si128::<4>(v3));
+
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<8>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<8>(v1));
+        v2 = _mm_add_epi8(v2, _mm_slli_si128::<8>(v2));
+        v3 = _mm_add_epi8(v3, _mm_slli_si128::<8>(v3));
+
+        v0 = _mm_add_epi8(v0, c0);
+        v1 = _mm_add_epi8(v1, c1);
+        v2 = _mm_add_epi8(v2, c2);
+        v3 = _mm_add_epi8(v3, c3);
+
+        c0 = _mm_shuffle_epi8(v0, bcast15);
+        c1 = _mm_shuffle_epi8(v1, bcast15);
+        c2 = _mm_shuffle_epi8(v2, bcast15);
+        c3 = _mm_shuffle_epi8(v3, bcast15);
+
+        let lo01 = _mm_unpacklo_epi8(v0, v1);
+        let hi01 = _mm_unpackhi_epi8(v0, v1);
+        let lo23 = _mm_unpacklo_epi8(v2, v3);
+        let hi23 = _mm_unpackhi_epi8(v2, v3);
+        let out0 = _mm_unpacklo_epi16(lo01, lo23);
+        let out1 = _mm_unpackhi_epi16(lo01, lo23);
+        let out2 = _mm_unpacklo_epi16(hi01, hi23);
+        let out3 = _mm_unpackhi_epi16(hi01, hi23);
+        let base = k * 4;
+        unsafe {
+            _mm_storeu_si128(dptr.add(base).cast(), out0);
+            _mm_storeu_si128(dptr.add(base + 16).cast(), out1);
+            _mm_storeu_si128(dptr.add(base + 32).cast(), out2);
+            _mm_storeu_si128(dptr.add(base + 48).cast(), out3);
+        }
+        k += 16;
+    }
+    if k < width {
+        let (mut a0, mut a1, mut a2, mut a3) = if k > 0 {
+            let p = (k - 1) * 4;
+            (dst[p], dst[p + 1], dst[p + 2], dst[p + 3])
+        } else {
+            (0, 0, 0, 0)
+        };
+        while k < width {
+            a0 = a0.wrapping_add(r0[k]);
+            a1 = a1.wrapping_add(r1[k]);
+            a2 = a2.wrapping_add(r2[k]);
+            a3 = a3.wrapping_add(r3[k]);
+            let base = k * 4;
+            dst[base] = a0;
+            dst[base + 1] = a1;
+            dst[base + 2] = a2;
+            dst[base + 3] = a3;
+            k += 1;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn prefix_sum_and_unshuffle_2_row_ssse3(r0: &[u8], r1: &[u8], dst: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let width = r0.len();
+    let bcast15 = _mm_set1_epi8(15);
+    let mut c0 = _mm_setzero_si128();
+    let mut c1 = _mm_setzero_si128();
+    let dptr = dst.as_mut_ptr();
+    let mut k = 0usize;
+    while k + 16 <= width {
+        let mut v0 = unsafe { _mm_loadu_si128(r0.as_ptr().add(k).cast()) };
+        let mut v1 = unsafe { _mm_loadu_si128(r1.as_ptr().add(k).cast()) };
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<1>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<1>(v1));
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<2>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<2>(v1));
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<4>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<4>(v1));
+        v0 = _mm_add_epi8(v0, _mm_slli_si128::<8>(v0));
+        v1 = _mm_add_epi8(v1, _mm_slli_si128::<8>(v1));
+        v0 = _mm_add_epi8(v0, c0);
+        v1 = _mm_add_epi8(v1, c1);
+        c0 = _mm_shuffle_epi8(v0, bcast15);
+        c1 = _mm_shuffle_epi8(v1, bcast15);
+        let out0 = _mm_unpacklo_epi8(v0, v1);
+        let out1 = _mm_unpackhi_epi8(v0, v1);
+        let base = k * 2;
+        unsafe {
+            _mm_storeu_si128(dptr.add(base).cast(), out0);
+            _mm_storeu_si128(dptr.add(base + 16).cast(), out1);
+        }
+        k += 16;
+    }
+    if k < width {
+        let (mut a0, mut a1) = if k > 0 {
+            let p = (k - 1) * 2;
+            (dst[p], dst[p + 1])
+        } else {
+            (0, 0)
+        };
+        while k < width {
+            a0 = a0.wrapping_add(r0[k]);
+            a1 = a1.wrapping_add(r1[k]);
+            let base = k * 2;
+            dst[base] = a0;
+            dst[base + 1] = a1;
+            k += 1;
+        }
+    }
+}
+
+/// Fused single-pass row-wise byte prefix sum + 4-plane interleave for SKV `byte_delta_v1` decode.
+#[inline]
+pub(crate) fn prefix_sum_and_unshuffle_4_planes(
+    p0: &[u8],
+    p1: &[u8],
+    p2: &[u8],
+    p3: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) {
+    let cells = width * height;
+    debug_assert_eq!(p0.len(), cells);
+    debug_assert_eq!(p1.len(), cells);
+    debug_assert_eq!(p2.len(), cells);
+    debug_assert_eq!(p3.len(), cells);
+    debug_assert!(dst.len() >= cells * 4);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if width >= 16 && is_x86_feature_detected!("ssse3") {
+            for row in 0..height {
+                let s = row * width;
+                let d = s * 4;
+                unsafe {
+                    prefix_sum_and_unshuffle_4_row_ssse3(
+                        &p0[s..s + width],
+                        &p1[s..s + width],
+                        &p2[s..s + width],
+                        &p3[s..s + width],
+                        &mut dst[d..d + width * 4],
+                    );
+                }
+            }
+            return;
+        }
+    }
+    for row in 0..height {
+        let s = row * width;
+        let (mut a0, mut a1, mut a2, mut a3) = (0u8, 0u8, 0u8, 0u8);
+        for col in 0..width {
+            let idx = s + col;
+            a0 = a0.wrapping_add(p0[idx]);
+            a1 = a1.wrapping_add(p1[idx]);
+            a2 = a2.wrapping_add(p2[idx]);
+            a3 = a3.wrapping_add(p3[idx]);
+            let base = idx * 4;
+            dst[base] = a0;
+            dst[base + 1] = a1;
+            dst[base + 2] = a2;
+            dst[base + 3] = a3;
+        }
+    }
+}
+
+/// Fused single-pass row-wise byte prefix sum + 2-plane interleave for SKV `byte_delta_v1` decode.
+#[inline]
+pub(crate) fn prefix_sum_and_unshuffle_2_planes(
+    p0: &[u8],
+    p1: &[u8],
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) {
+    let cells = width * height;
+    debug_assert_eq!(p0.len(), cells);
+    debug_assert_eq!(p1.len(), cells);
+    debug_assert!(dst.len() >= cells * 2);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if width >= 16 && is_x86_feature_detected!("ssse3") {
+            for row in 0..height {
+                let s = row * width;
+                let d = s * 2;
+                unsafe {
+                    prefix_sum_and_unshuffle_2_row_ssse3(
+                        &p0[s..s + width],
+                        &p1[s..s + width],
+                        &mut dst[d..d + width * 2],
+                    );
+                }
+            }
+            return;
+        }
+    }
+    for row in 0..height {
+        let s = row * width;
+        let (mut a0, mut a1) = (0u8, 0u8);
+        for col in 0..width {
+            let idx = s + col;
+            a0 = a0.wrapping_add(p0[idx]);
+            a1 = a1.wrapping_add(p1[idx]);
+            let base = idx * 2;
+            dst[base] = a0;
+            dst[base + 1] = a1;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn prefix_sum_u16_stride1_sse2(row: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let len = row.len() & !1;
+    let ptr = row.as_mut_ptr();
+    let mut carry = _mm_setzero_si128();
+    let mut i = 0usize;
+    while i + 16 <= len {
+        let mut v = unsafe { _mm_loadu_si128(ptr.add(i).cast()) };
+        v = _mm_add_epi16(v, _mm_slli_si128::<2>(v));
+        v = _mm_add_epi16(v, _mm_slli_si128::<4>(v));
+        v = _mm_add_epi16(v, _mm_slli_si128::<8>(v));
+        v = _mm_add_epi16(v, carry);
+        unsafe { _mm_storeu_si128(ptr.add(i).cast(), v) };
+        let hi = _mm_shufflehi_epi16::<0xFF>(v);
+        carry = _mm_shuffle_epi32::<0xFF>(hi);
+        i += 16;
+    }
+    if i < len {
+        let mut acc = if i >= 2 {
+            u16::from_le_bytes([row[i - 2], row[i - 1]])
+        } else {
+            0u16
+        };
+        for chunk in row[i..len].chunks_exact_mut(2) {
+            acc = acc.wrapping_add(u16::from_le_bytes([chunk[0], chunk[1]]));
+            let b = acc.to_le_bytes();
+            chunk[0] = b[0];
+            chunk[1] = b[1];
+        }
+    }
+}
+
+#[inline]
+fn prefix_sum_u16_stride1(row: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if row.len() >= 16 {
+            unsafe { prefix_sum_u16_stride1_sse2(row) };
+            return;
+        }
+    }
+    let mut acc = 0u16;
+    for chunk in row.chunks_exact_mut(2) {
+        acc = acc.wrapping_add(u16::from_le_bytes([chunk[0], chunk[1]]));
+        let b = acc.to_le_bytes();
+        chunk[0] = b[0];
+        chunk[1] = b[1];
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn prefix_sum_u32_stride1_sse2(row: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let len = row.len() & !3;
+    let ptr = row.as_mut_ptr();
+    let mut carry = _mm_setzero_si128();
+    let mut i = 0usize;
+    while i + 16 <= len {
+        let mut v = unsafe { _mm_loadu_si128(ptr.add(i).cast()) };
+        v = _mm_add_epi32(v, _mm_slli_si128::<4>(v));
+        v = _mm_add_epi32(v, _mm_slli_si128::<8>(v));
+        v = _mm_add_epi32(v, carry);
+        unsafe { _mm_storeu_si128(ptr.add(i).cast(), v) };
+        carry = _mm_shuffle_epi32::<0xFF>(v);
+        i += 16;
+    }
+    if i < len {
+        let mut acc = if i >= 4 {
+            u32::from_le_bytes(row[i - 4..i].try_into().unwrap())
+        } else {
+            0u32
+        };
+        for chunk in row[i..len].chunks_exact_mut(4) {
+            acc = acc.wrapping_add(u32::from_le_bytes(chunk.try_into().unwrap()));
+            chunk.copy_from_slice(&acc.to_le_bytes());
+        }
+    }
+}
+
+#[inline]
+fn prefix_sum_u32_stride1(row: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if row.len() >= 16 {
+            unsafe { prefix_sum_u32_stride1_sse2(row) };
+            return;
+        }
+    }
+    let mut acc = 0u32;
+    for chunk in row.chunks_exact_mut(4) {
+        acc = acc.wrapping_add(u32::from_le_bytes(chunk.try_into().unwrap()));
+        chunk.copy_from_slice(&acc.to_le_bytes());
+    }
+}
+
 /// Turn rows of a chunk into little-endian numbers that follow each other.
 fn undo_predictor_and_endian_rows(
     buf: &mut Vec<u8>,
@@ -927,15 +1310,21 @@ fn undo_predictor_and_endian_rows(
                 if layout.endian == Endian::Big {
                     swap_endian_inplace(&mut buf[r_lo * row_bytes..r_hi * row_bytes], 2);
                 }
-                let stride = spp * 2;
-                for r in r_lo..r_hi {
-                    let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
-                    for i in (stride..row_bytes).step_by(2) {
-                        let prev = u16::from_le_bytes([row[i - stride], row[i - stride + 1]]);
-                        let cur = u16::from_le_bytes([row[i], row[i + 1]]);
-                        let sum = cur.wrapping_add(prev).to_le_bytes();
-                        row[i] = sum[0];
-                        row[i + 1] = sum[1];
+                if spp == 1 {
+                    for r in r_lo..r_hi {
+                        prefix_sum_u16_stride1(&mut buf[r * row_bytes..(r + 1) * row_bytes]);
+                    }
+                } else {
+                    let stride = spp * 2;
+                    for r in r_lo..r_hi {
+                        let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
+                        for i in (stride..row_bytes).step_by(2) {
+                            let prev = u16::from_le_bytes([row[i - stride], row[i - stride + 1]]);
+                            let cur = u16::from_le_bytes([row[i], row[i + 1]]);
+                            let sum = cur.wrapping_add(prev).to_le_bytes();
+                            row[i] = sum[0];
+                            row[i + 1] = sum[1];
+                        }
                     }
                 }
             }
@@ -943,19 +1332,26 @@ fn undo_predictor_and_endian_rows(
                 if layout.endian == Endian::Big {
                     swap_endian_inplace(&mut buf[r_lo * row_bytes..r_hi * row_bytes], 4);
                 }
-                let stride = spp * 4;
-                for r in r_lo..r_hi {
-                    let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
-                    for i in (stride..row_bytes).step_by(4) {
-                        let prev = u32::from_le_bytes([
-                            row[i - stride],
-                            row[i - stride + 1],
-                            row[i - stride + 2],
-                            row[i - stride + 3],
-                        ]);
-                        let cur = u32::from_le_bytes([row[i], row[i + 1], row[i + 2], row[i + 3]]);
-                        let sum = cur.wrapping_add(prev).to_le_bytes();
-                        row[i..i + 4].copy_from_slice(&sum);
+                if spp == 1 {
+                    for r in r_lo..r_hi {
+                        prefix_sum_u32_stride1(&mut buf[r * row_bytes..(r + 1) * row_bytes]);
+                    }
+                } else {
+                    let stride = spp * 4;
+                    for r in r_lo..r_hi {
+                        let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
+                        for i in (stride..row_bytes).step_by(4) {
+                            let prev = u32::from_le_bytes([
+                                row[i - stride],
+                                row[i - stride + 1],
+                                row[i - stride + 2],
+                                row[i - stride + 3],
+                            ]);
+                            let cur =
+                                u32::from_le_bytes([row[i], row[i + 1], row[i + 2], row[i + 3]]);
+                            let sum = cur.wrapping_add(prev).to_le_bytes();
+                            row[i..i + 4].copy_from_slice(&sum);
+                        }
                     }
                 }
             }
@@ -978,9 +1374,7 @@ fn undo_predictor_and_endian_rows(
             _ => bail!("unsupported predictor byte width {bps}"),
         },
         Predictor::FloatingPoint => {
-            if scratch.len() < buf.len() {
-                scratch.resize(buf.len(), 0);
-            }
+            scratch.resize(buf.len(), 0);
             let samples = width * spp;
             for r in r_lo..r_hi {
                 let row = &mut buf[r * row_bytes..(r + 1) * row_bytes];
@@ -2896,7 +3290,6 @@ impl NativeGeoTiff {
                 }
                 let decode_rows = if !can_partial
                     || cache.has(key)
-                    || !cache.in_flight.is_empty()
                     || req_rows.saturating_mul(4) >= total_rows.saturating_mul(3)
                 {
                     total_rows
@@ -2932,14 +3325,19 @@ impl NativeGeoTiff {
             )
         };
 
+        let alloc_bytes = if decode_rows < total_rows && image.layout.packed.is_none() {
+            decode_rows * image.layout.row_bytes()
+        } else {
+            expected
+        };
         let mut out = TL_DECODE_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             let mut buf = std::mem::take(&mut scratch.0);
-            if buf.capacity() >= expected && buf.capacity() <= expected.saturating_mul(2) {
-                buf.resize(expected, 0);
+            if buf.capacity() >= alloc_bytes && buf.capacity() <= expected.saturating_mul(2) {
+                buf.resize(alloc_bytes, 0);
                 buf
             } else {
-                vec![0u8; expected]
+                vec![0u8; alloc_bytes]
             }
         });
         let did_io = TL_DECODE_SCRATCH.with(|cell| {
@@ -4391,7 +4789,9 @@ impl WindowSource for NativeGeoTiff {
                     did_io = io;
                     decoded_len = tile_arc.len();
                     let t1 = Instant::now();
-                    let view = self.make_view(&tile_arc, phys_band, rows);
+                    let row_bytes = self.layout.row_bytes().max(1);
+                    let valid_rows = (tile_arc.len() / row_bytes).min(rows);
+                    let view = self.make_view(&tile_arc, phys_band, valid_rows);
                     reduce_typed_tile_into(
                         &mut acc,
                         &view,
@@ -5552,5 +5952,36 @@ mod tests {
         });
         assert_eq!(io_count.load(Ordering::SeqCst), 1);
         assert_eq!(hit_count.load(Ordering::SeqCst), threads - 1);
+    }
+
+    #[test]
+    fn simd_horizontal_prefix_sums_match_scalar() {
+        for count in [0usize, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 65, 513] {
+            let mut u16_simd = vec![0u8; count * 2];
+            for (i, b) in u16_simd.iter_mut().enumerate() {
+                *b = ((i.wrapping_mul(131).wrapping_add(17)) & 0xFF) as u8;
+            }
+            let mut u16_scalar = u16_simd.clone();
+            prefix_sum_u16_stride1(&mut u16_simd);
+            let mut acc16 = 0u16;
+            for c in u16_scalar.chunks_exact_mut(2) {
+                acc16 = acc16.wrapping_add(u16::from_le_bytes([c[0], c[1]]));
+                c.copy_from_slice(&acc16.to_le_bytes());
+            }
+            assert_eq!(u16_simd, u16_scalar, "u16 count={count}");
+
+            let mut u32_simd = vec![0u8; count * 4];
+            for (i, b) in u32_simd.iter_mut().enumerate() {
+                *b = ((i.wrapping_mul(197).wrapping_add(41)) & 0xFF) as u8;
+            }
+            let mut u32_scalar = u32_simd.clone();
+            prefix_sum_u32_stride1(&mut u32_simd);
+            let mut acc32 = 0u32;
+            for c in u32_scalar.chunks_exact_mut(4) {
+                acc32 = acc32.wrapping_add(u32::from_le_bytes(c.try_into().unwrap()));
+                c.copy_from_slice(&acc32.to_le_bytes());
+            }
+            assert_eq!(u32_simd, u32_scalar, "u32 count={count}");
+        }
     }
 }

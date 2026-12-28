@@ -65,12 +65,15 @@ apply to SKV as to other readers.
 
 ## Optional encoding and summaries
 
-`chunk_edge` accepts64/128/256, `band_group`1..64, `codec` `none`/`deflate`, and
-`compression_level`0..9. `predictor` is `none` by default; the optional
-`byte_delta_v1` preserves every sample bit while applying byte-plane horizontal
-differencing before compression. It changes storage representation, not values.
-Use `--predictor byte_delta_v1` in the CLI, or pass the same option to `compile`.
-Performance and storage depend on the dataset; this option is measured separately.
+`chunk_edge` accepts 64/128/256, `band_group` 1..64, `codec` `none`/`deflate`, and
+`compression_level` 0..9. `predictor` defaults to `auto`, which deterministically
+selects `byte_delta_v1` for deflated rasters where every band has scalar width ≥ 2 bytes
+(16/32/64-bit integers and floats) and `none` for 1-byte (`Byte`/`Int8`) or uncompressed
+(`codec="none"`) rasters. Explicit `--predictor none` or `--predictor byte_delta_v1`
+overrides are always respected verbatim. `byte_delta_v1` preserves every sample bit while
+applying byte-plane horizontal differencing before compression; the concrete resolved
+`predictor`, `chunk_edge`, `payload_layout`, and `band_group` are recorded in both the SKV
+header and the compilation receipt.
 
 `payload_layout="band"` remains the default: each band's tile has its own
 compressed payload. The optional `row_group_v1` layout places rows from a

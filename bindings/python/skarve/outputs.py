@@ -1,15 +1,11 @@
 """Results in all forms, and written to files."""
 from __future__ import annotations
 
-import csv
 import ctypes
 import importlib
 import json
 import os
-from datetime import date, datetime
-from pathlib import Path
 
-from skarve import projection
 from skarve.common import need
 from skarve.engine import _ArrowArray, _ArrowSchema
 
@@ -39,6 +35,8 @@ class Output:
         if isinstance(wanted, str) and wanted in KINDS:
             self.kind = wanted
         else:
+            from pathlib import Path
+
             self.path = Path(wanted) if isinstance(wanted, (str, os.PathLike)) else Path()
             self.kind = FILES.get(self.path.suffix.lower())
             if self.kind is None:
@@ -67,6 +65,8 @@ class Output:
     def _write(self, found, zones):
         path, suffix = self.path, self.path.suffix.lower()
         if suffix == ".csv":
+            import csv
+
             with open(path, "w", encoding="utf-8", newline="") as file:
                 writer = csv.writer(file, lineterminator="\n")
                 writer.writerow(found)
@@ -94,6 +94,8 @@ class Output:
 
 
 def _plain(value):
+    from datetime import datetime
+
     if isinstance(value, datetime) and not value.microsecond % 1000 and not getattr(value, "nanosecond", 0):
         # The same text as from the engine.
         text = value.isoformat(timespec="milliseconds" if value.microsecond else "seconds")
@@ -156,6 +158,8 @@ def _statistics(result):
 
 def _to_list(values):
     """The values of a column of the zones, with `None` for missing ones."""
+    if type(values) is list:
+        return values
     if hasattr(values, "to_pylist"):
         return values.to_pylist()
     if hasattr(values, "notna"):
@@ -166,7 +170,8 @@ def _to_list(values):
 def _columns(result, zones):
     columns = {name: _to_list(values) for name, values in zones.columns.items()}
     for name, values in _statistics(result):
-        columns[name] = [None if value != value else value for value in values]
+        raw = values[:]
+        columns[name] = [None if value != value else value for value in raw]
     return columns
 
 
@@ -174,10 +179,13 @@ def _records(result, zones):
     columns = _columns(result, zones)
     if not columns:
         return [{} for _ in range(result.rows)]
-    return [dict(zip(columns, row)) for row in zip(*columns.values())]
+    keys = tuple(columns)
+    return [dict(zip(keys, row)) for row in zip(*columns.values())]
 
 
 def _geojson(result, zones):
+    from skarve import projection
+
     features = [
         {"type": "Feature", "geometry": geometry, "properties": row}
         for geometry, row in zip(zones.to_geojson(), _records(result, zones), strict=True)
@@ -194,7 +202,14 @@ def _geojson(result, zones):
 
 def _with_dates(values):
     """The same values, but dates as in NumPy, because pandas does not take them for dates otherwise."""
-    if type(values) is not list or type(next((v for v in values if v is not None), None)) is not date:
+    if type(values) is not list:
+        return values
+    first = next((v for v in values if v is not None), None)
+    if first is None or type(first).__name__ != "date":
+        return values
+    from datetime import date
+
+    if type(first) is not date:
         return values
     import numpy as np
 
@@ -247,6 +262,7 @@ def _pandas(result, zones, module="pandas"):
 
 def _geopandas(result, zones):
     import numpy as np
+    from skarve import projection
 
     crs = None if zones.crs is None else projection.known(zones.crs)
     # Without their own index, as above.

@@ -25,6 +25,7 @@ pub struct Session {
     exactextract_jobs: HashMap<String, crate::exactextract_job::Job>,
     job_provenance: HashMap<String, Value>,
     retained_indexes: HashMap<String, RegisteredIndex>,
+    zonal_plans: HashMap<String, Arc<crate::zonal::plan::ZonalPlan>>,
 }
 struct RegisteredIndex {
     source: String,
@@ -98,6 +99,70 @@ impl Session {
         let reader = self.readers.get(id);
         reader.ok_or_else(|| anyhow::anyhow!("unknown reader source"))
     }
+    pub(crate) fn admit_zonal_plan(&self, id: &str) -> Result<()> {
+        ensure!(
+            !id.is_empty() && id.len() <= 1024,
+            "plan id must be 1..=1024 bytes"
+        );
+        ensure!(
+            !self.zonal_plans.contains_key(id),
+            "there is already a prepared zones plan with the id {id}"
+        );
+        ensure!(
+            self.zonal_plans.len() < MOST_READERS,
+            "at most {MOST_READERS} prepared zones plans can be open at the same time"
+        );
+        ensure!(
+            self.available() >= 65_536,
+            "prepared zones memory budget exceeded"
+        );
+        Ok(())
+    }
+    pub(crate) fn insert_zonal_plan(
+        &mut self,
+        id: String,
+        plan: crate::zonal::plan::ZonalPlan,
+    ) -> Result<()> {
+        self.admit_zonal_plan(&id)?;
+        let need = plan.bytes.saturating_add(65_536);
+        ensure!(
+            need <= self.available(),
+            "prepared zones memory budget exceeded"
+        );
+        self.zonal_plans.insert(id, Arc::new(plan));
+        Ok(())
+    }
+    pub(crate) fn zonal_plan(&self, id: &str) -> Result<Arc<crate::zonal::plan::ZonalPlan>> {
+        self.zonal_plans
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("unknown prepared zones plan"))
+    }
+    /// Compile and register a reusable polygon coverage stencil bound to a pixel grid.
+    pub fn prepare_zones(
+        &mut self,
+        request: Value,
+        wkb_zones: Option<(&[u8], &[i64])>,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        use crate::zonal::{Offsets, WkbArray, Zones, request::prepare_plan};
+        let zones = wkb_zones.map(|(data, ends)| WkbArray::new(data, Offsets::Large(ends), None));
+        let zones = zones.transpose()?;
+        let zones = zones.as_ref().map(|zones| zones as &dyn Zones);
+        prepare_plan(self, &request.to_string(), zones, cancel)
+    }
+    /// Evaluate statistics against open rasters using a previously prepared coverage stencil.
+    pub fn zonal_stats_plan(&self, request: Value, cancel: &AtomicBool) -> Result<ZonalResult> {
+        let answer = crate::zonal::request::run_plan(self, &request.to_string(), cancel)?;
+        Ok(ZonalResult {
+            columns: answer.columns,
+            rows: answer.zones,
+            touching: answer.touching,
+            invalid: answer.invalid,
+            faults: answer.faults,
+            warnings: answer.warnings,
+        })
+    }
     /// Execute a multi-zone `zonal_stats` query directly on registered sources, optionally reading
     /// zones from a contiguous WKB byte buffer + `i64` offsets array (empty slice = missing zone).
     pub fn zonal_stats(
@@ -142,6 +207,11 @@ impl Session {
                 .values()
                 .map(crate::exactextract_job::Job::reservation)
                 .sum::<usize>()
+            + self
+                .zonal_plans
+                .values()
+                .map(|plan| plan.bytes)
+                .sum::<usize>()
             + self.job_provenance.len() * 65536
             + self.retained_indexes.len()
                 * (crate::persistent::PersistedIndex::RETAINED_BYTES + 65536)
@@ -150,7 +220,8 @@ impl Session {
                 + self.plans.len()
                 + self.indexes.len()
                 + self.hierarchies.len()
-                + self.cumulative.len())
+                + self.cumulative.len()
+                + self.zonal_plans.len())
                 * 65_536
     }
     pub(crate) fn available(&self) -> usize {
@@ -589,6 +660,9 @@ impl Session {
                 "backend",
             ],
             "open_rasters" => &["op", "rasters", "weights", "crs", "raster_crs"],
+            "zonal_plan_info" | "close_zonal_plan" => &["op", "plan"],
+            "save_zonal_plan" => &["op", "plan", "path"],
+            "load_zonal_plan" => &["op", "id", "path"],
             _ => bail!("unknown operation"),
         };
         ensure!(
@@ -1010,6 +1084,38 @@ impl Session {
                     "unknown reader source"
                 );
                 Ok(json!({"closed":true}))
+            }
+            "zonal_plan_info" => {
+                let id = text(&v, "plan")?;
+                let plan = self.zonal_plan(id)?;
+                Ok(plan.info(id))
+            }
+            "close_zonal_plan" => {
+                ensure!(
+                    self.zonal_plans.remove(text(&v, "plan")?).is_some(),
+                    "unknown prepared zones plan"
+                );
+                Ok(json!({"closed": true}))
+            }
+            "save_zonal_plan" => {
+                let id = text(&v, "plan")?;
+                let path = text(&v, "path")?;
+                let plan = self.zonal_plan(id)?;
+                let (bytes, blake3, write_ms) = plan.save_to_path(std::path::Path::new(path))?;
+                Ok(json!({"bytes": bytes, "blake3": blake3, "write_ms": write_ms}))
+            }
+            "load_zonal_plan" => {
+                let id = text(&v, "id")?.to_owned();
+                let path = text(&v, "path")?;
+                self.admit_zonal_plan(&id)?;
+                let plan = crate::zonal::plan::ZonalPlan::load_from_path(
+                    std::path::Path::new(path),
+                    self.available(),
+                    cancel,
+                )?;
+                let info = plan.info(&id);
+                self.insert_zonal_plan(id, plan)?;
+                Ok(info)
             }
             "prepare_source" => {
                 ensure!(

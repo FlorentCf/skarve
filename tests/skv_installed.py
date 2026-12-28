@@ -80,8 +80,9 @@ def main():
                 if backends["exactextract"]:
                     exactextract_references[name] = source.carve(zone=zone, metrics=METRICS, backend="exactextract")["bands"]
             built = source.compile(compiled, chunk_edge=64, band_group=4)
-            assert built["predictor"] == "none", "the default predictor must remain unchanged"
+            assert built["predictor"] == "byte_delta_v1", "auto predictor selects byte_delta_v1 on multi-byte deflated rasters"
             assert built["payload_layout"] == "band", "independent-band payloads remain the default"
+            assert built["chunk_edge"] == 64 and built["band_group"] == 4
             ordered_reference = source.sum_selected(ordered_request, numerical_policy="ordered_nonnegative_sum_v1")["rows"]
             for result, band in zip(ordered_reference[0]["bands"], ordered_request["bands"]):
                 expected = 0.

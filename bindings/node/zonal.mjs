@@ -394,6 +394,14 @@ function* toText(suffix, count, record, names, collection) {
 
 /** What `RasterEngine.zonalStats` does. */
 export async function zonalStats(engine, zones, raster, stats, options) {
+  if (zones instanceof ZonalPlan) {
+    if (zones.engine !== engine) throw new RangeError('the ZonalPlan belongs to another Skarve object');
+    const { crs, reproject, invalid, include, layer, ...planOptions } = options ?? {};
+    if (crs !== undefined || reproject !== undefined || invalid !== undefined || include !== undefined || layer !== undefined) {
+      throw new RangeError('crs, reproject, invalid, include, and layer are fixed when prepareZones() builds a ZonalPlan');
+    }
+    return zones.zonalStats(raster, stats, planOptions);
+  }
   const {
     bands, weights, weightsBand, nodata = [], crs, rasterCrs, reproject = false, invalid = 'error',
     include = [], layer, output = 'records', threads, signal, ...others
@@ -488,3 +496,196 @@ export async function zonalStats(engine, zones, raster, stats, options) {
     await engine._closeReaders(opened);
   }
 }
+
+let planSequence = 0;
+const newPlanId = () => `__skarve_plan_${++planSequence}`;
+
+async function measurePlan(engine, request, signal) {
+  const table = newArrow();
+  try {
+    const text = JSON.stringify(request);
+    const info = await engine._run((api, handle, done) => {
+      api.zonalStatsPlan ??= api.lib.func('void *re_zonal_stats_plan(void *session, const char *request, void *array, void *schema)');
+      api.zonalStatsPlan.async(handle, text, table.array, table.schema, done);
+    }, { signal });
+    return { info, columns: readColumns(table.array, table.schema) };
+  } finally {
+    table.free();
+  }
+}
+
+/** Reusable compiled polygon coverage stencil bound to an exact pixel grid. */
+export class ZonalPlan {
+  #engine; #id; #info; #columns; #crs; #ownsEngine; #closed = false;
+  constructor(engine, id, info, columns, crs, ownsEngine = false) {
+    this.#engine = engine;
+    this.#id = id;
+    this.#info = info;
+    this.#columns = columns;
+    this.#crs = crs;
+    this.#ownsEngine = ownsEngine;
+  }
+  get id() { return this.#id; }
+  get info() { return { ...this.#info }; }
+  get grid() { return { ...this.#info.grid }; }
+  get tileSize() { return [...this.#info.tile_size]; }
+  get retainedBytes() { return this.#info.retained_bytes; }
+  get buildMs() { return this.#info.build_ms; }
+  get rows() { return this.#info.rows; }
+  get touching() { return this.#info.touching; }
+  get engine() { return this.#engine; }
+  get closed() { return this.#closed; }
+  assertOpen() {
+    if (this.#closed) throw new RasterEngineError('This ZonalPlan is closed; prepare or load a new plan before use.', 'CLOSED_HANDLE');
+  }
+  async zonalStats(raster, stats = ['count', 'min', 'max', 'mean'], options = {}) {
+    this.assertOpen();
+    const {
+      bands, weights, weightsBand, nodata = [], rasterCrs, output = 'records', threads, signal, ...others
+    } = options ?? {};
+    for (const name of Object.keys(others)) throw new TypeError(`ZonalPlan.zonalStats has no option ${name}`);
+    this.#engine._assertReady(signal);
+    const target = parseOutput(output);
+    if (target.kind === 'geojson') {
+      throw new TypeError('output="geojson" is not supported on ZonalPlan; use "records", "columns", or a table file');
+    }
+    const hasWeightsRaster = isWeightsRaster(weights);
+    if (weightsBand !== undefined && !hasWeightsRaster) {
+      throw new RangeError('weightsBand is for weights from another raster; `weights` can itself be a number');
+    }
+    const own = engineOf(raster, weights);
+    if (own && own !== this.#engine) throw new RangeError('the source belongs to another Skarve object');
+    const missing = (isList(nodata) ? [...nodata] : [nodata]).map(value => {
+      if (typeof value !== 'number') throw new TypeError(`nodata cannot be ${textOf(value)}`);
+      return value;
+    });
+    const numbers = value => (isList(value) ? Array.from(value) : value);
+
+    const opened = [];
+    try {
+      const rasters = await open(this.#engine, {
+        raster, weights: hasWeightsRaster ? weights : null, rasterCrs, zonesCrs: this.#crs ?? undefined, signal,
+      }, opened);
+      const { info, columns } = await measurePlan(this.#engine, {
+        plan: this.#id,
+        rasters: rasters.rasters,
+        bands: isObject(bands) && !isList(bands)
+          ? Object.fromEntries(Object.entries(bands).map(([name, some]) => [name, numbers(some)]))
+          : numbers(bands),
+        raster_crs: rasterCrs,
+        statistics: typeof stats === 'string' ? stats.split(/[\s,]+/).filter(Boolean) : Array.from(stats),
+        weights: hasWeightsRaster ? { source: rasters.weightsId, band: weightsBand } : weights,
+        nodata: missing.filter(Number.isFinite),
+        threads,
+        include: Object.keys(this.#columns),
+      }, signal);
+      for (const warning of [...rasters.warnings, ...info.warnings]) {
+        process.emitWarning(warning, 'SkarveWarning');
+      }
+      const all = { ...this.#columns, ...Object.fromEntries(columns) }, names = Object.keys(all);
+      if (target.kind === 'columns') {
+        const { rows, touching, invalid, faults } = info;
+        return { rows, columns: all, touching, invalid, faults };
+      }
+      const record = i => {
+        const row = {};
+        for (const name of names) row[name] = plain(all[name][i]);
+        return row;
+      };
+      if (target.path) {
+        await writeFile(target.path, toText(target.suffix, info.rows, record, names, {}));
+        return target.path;
+      }
+      return Array.from({ length: info.rows }, (_, i) => record(i));
+    } finally {
+      await this.#engine._closeReaders(opened);
+    }
+  }
+  async save(path, options = {}) {
+    this.assertOpen();
+    return this.#engine.request({ op: 'save_zonal_plan', plan: this.#id, path: pathOf(path) }, options);
+  }
+  async close() {
+    if (this.#closed) return;
+    this.#closed = true;
+    try { await this.#engine.request({ op: 'close_zonal_plan', plan: this.#id }); } catch {}
+    if (this.#ownsEngine) await this.#engine.close();
+  }
+  async [Symbol.asyncDispose]() { await this.close(); }
+}
+
+/** Compile a reusable `ZonalPlan` on `engine`. */
+export async function prepareZones(engine, zones, raster, options = {}, ownsEngine = false) {
+  const {
+    crs, rasterCrs, reproject = false, invalid = 'error', include = [], layer, tileSize, threads, signal, ...others
+  } = options ?? {};
+  for (const name of Object.keys(others)) throw new TypeError(`prepareZones has no option ${name}`);
+  engine._assertReady(signal);
+  if (isRaster(zones) && !isRaster(raster)) {
+    throw new TypeError('the zones come first and then the raster: prepareZones(zones, raster)');
+  }
+  const own = engineOf(raster, null);
+  if (own && own !== engine) throw new RangeError('the source belongs to another Skarve object');
+  const wanted = include === true || (typeof include === 'string' ? [include] : [...(include || [])]);
+  if (!isPath(zones) && layer !== undefined && layer !== null) {
+    throw new TypeError('layer needs the path of a file with zones');
+  }
+  const found = isPath(zones)
+    ? await readFile(engine, pathOf(zones), wanted, { layer, withOutlines: false, threads, signal })
+    : await readZones(engine, zones, wanted, signal);
+  const opened = [];
+  try {
+    if (crs !== undefined && crs !== null) {
+      if (found.saysItsCrs) {
+        const { same } = await engine.request({ op: 'compare_crs', from: found.crs, to: crs }, { signal });
+        if (!same) throw new RangeError(`the zones are in ${found.crs}, and not in ${crs}`);
+      }
+      found.crs = crs;
+    }
+    const zonesCrs = found.crs ?? undefined;
+    const rasters = await open(engine, { raster, weights: null, rasterCrs, zonesCrs, signal }, opened);
+    if (rasters.rasters.length !== 1) throw new RangeError('prepareZones expects a single reference raster');
+    found.given ??= toArrow(found.outlines);
+    const toJson = zone => (zone instanceof Uint8Array ? { type: 'WKB', base64: Buffer.from(zone).toString('base64') } : zone);
+    const planId = newPlanId();
+    const request = JSON.stringify({
+      id: planId,
+      raster: rasters.rasters[0].source,
+      tile_size: tileSize ?? undefined,
+      crs: zonesCrs,
+      reproject,
+      invalid,
+      threads,
+      zones: found.given ? undefined : found.outlines.map(toJson),
+    });
+    const info = await engine._run((api, handle, done) => {
+      api.prepareZones ??= api.lib.func('void *re_prepare_zones(void *session, const char *request, uint64_t zones_array, uint64_t zones_schema)');
+      api.prepareZones.async(handle, request, found.given?.array ?? 0n, found.given?.schema ?? 0n, done);
+    }, { signal });
+    for (const warning of [...found.warnings, ...rasters.warnings]) {
+      process.emitWarning(warning, 'SkarveWarning');
+    }
+    return new ZonalPlan(engine, planId, info, found.columns, found.crs ?? rasters.crs, ownsEngine);
+  } catch (error) {
+    if (ownsEngine) await engine.close();
+    throw error;
+  } finally {
+    found.given?.free();
+    await engine._closeReaders(opened);
+  }
+}
+
+/** Load and validate a persisted `SKZP` file on `engine`. */
+export async function loadZonesPlan(engine, path, options = {}, ownsEngine = false) {
+  const { signal, ...others } = options ?? {};
+  for (const name of Object.keys(others)) throw new TypeError(`loadZonesPlan has no option ${name}`);
+  const planId = newPlanId();
+  try {
+    const info = await engine.request({ op: 'load_zonal_plan', id: planId, path: pathOf(path) }, { signal });
+    return new ZonalPlan(engine, planId, info, {}, info.grid.crs === LOCAL_CRS ? null : info.grid.crs, ownsEngine);
+  } catch (error) {
+    if (ownsEngine) await engine.close();
+    throw error;
+  }
+}
+

@@ -76,6 +76,26 @@ impl Tiling {
         }
     }
 
+    pub fn from_grid_and_tile(size: [usize; 2], tile: [usize; 2]) -> Self {
+        let tile = [
+            tile[0].clamp(1, size[0].max(1)),
+            tile[1].clamp(1, size[1].max(1)),
+        ];
+        Self {
+            size,
+            tile,
+            shift: 0,
+            native: false,
+        }
+    }
+
+    pub fn for_source(mut self, source: &SharedSource) -> Self {
+        self.native = source
+            .scan_tile_grid()
+            .is_some_and(|(w, h)| [w, h] == self.tile);
+        self
+    }
+
     /// Choose the size of the blocks for zones whose windows have this many pixels in total. A
     /// block has up to `most` pixels, or one tile.
     ///
@@ -166,14 +186,41 @@ impl Tiling {
         most.saturating_mul(bands)
     }
 
+    /// Raster window `[x, y, width, height]` and tile-relative `[col, row]` origin of the views
+    /// produced by [`Self::read`] when `tight` is set.
+    pub fn read_window(&self, tile: u64, part: Bounds, tight: bool) -> ([usize; 4], [usize; 2]) {
+        let (tx, ty) = tile_at(tile);
+        if self.native || !tight || part.is_empty() {
+            return (self.window((tx, ty)), [0, 0]);
+        }
+        let [x, y, width, height] = part.window();
+        (
+            [tx * self.tile[0] + x, ty * self.tile[1] + y, width, height],
+            [x, y],
+        )
+    }
+
+    /// Raster window that should be prefetched for a subsequent [`Self::read`] with the same `tight`.
+    pub fn prefetch_window(&self, tile: u64, part: Bounds, tight: bool) -> [usize; 4] {
+        if self.native || tight {
+            self.part(tile, part)
+        } else {
+            self.window(tile_at(tile))
+        }
+    }
+
     /// Read one tile and pass the wanted bands to `visit`. Only the pixels in a part of the tile
     /// have to be right, and those with one of the values in `nodata` are missing.
+    ///
+    /// When `tight` is `true` and the tiling is not native to `source`, reads only the tight `part`
+    /// sub-window returned by [`Self::read_window`].
     #[allow(clippy::too_many_arguments)]
     pub fn read(
         &self,
         source: &SharedSource,
         tile: u64,
         part: Bounds,
+        tight: bool,
         bands: &[usize],
         nodata: &[f64],
         cancel: &AtomicBool,
@@ -189,7 +236,19 @@ impl Tiling {
         {
             return Ok(());
         }
-        let window = self.window((tx, ty));
+        let (window, _) = self.read_window(tile, part, tight);
+        if !self.native
+            && source
+                .scan_native_window(
+                    Wanted { window, bands },
+                    TILE_BYTES,
+                    cancel,
+                    &mut crate::typed_reduce::hiding(nodata, visit),
+                )?
+                .is_some()
+        {
+            return Ok(());
+        }
         let (mut raster, _) =
             read_checked_window(source, Wanted { window, bands }, TILE_BYTES, cancel)?;
         visit(&raster_views(
@@ -203,7 +262,7 @@ impl Tiling {
     /// Column, row, width and height of what is read if a part of a tile is needed.
     pub fn part(&self, tile: u64, part: Bounds) -> [usize; 4] {
         let (tx, ty) = tile_at(tile);
-        if !self.native {
+        if part.is_empty() {
             return self.window((tx, ty));
         }
         let [x, y, width, height] = part.window();

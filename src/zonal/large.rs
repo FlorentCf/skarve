@@ -74,7 +74,7 @@ impl quantile_select::Tiles for Tiles<'_> {
         let window = |tile: usize| {
             let (pixels, piece) = self.piece(tile);
             let part = pixels.bounds(std::slice::from_ref(piece));
-            self.tiling.part(piece.tile, part)
+            self.tiling.prefetch_window(piece.tile, part, false)
         };
         let parts: Vec<Wanted<'_>> = (reads.iter().zip(&bands))
             .map(|(&(tile, _), bands)| Wanted {
@@ -108,6 +108,7 @@ impl quantile_select::Tiles for Tiles<'_> {
                     view,
                     weights,
                     tile_origin,
+                    [0, 0],
                     spans,
                     cells,
                     &mut memory,
@@ -119,7 +120,7 @@ impl quantile_select::Tiles for Tiles<'_> {
         };
         let place = (piece.tile, pixels.bounds(std::slice::from_ref(piece)));
         let ready = &mut || Ok(());
-        (self.engine).read_tile(&self.tiling, place, &groups, ready, &mut each)
+        (self.engine).read_tile(&self.tiling, place, false, &groups, ready, &mut each)
     }
 }
 

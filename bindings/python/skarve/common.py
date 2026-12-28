@@ -5,8 +5,9 @@ import contextlib
 import importlib
 import os
 import sys
+import threading
+import time
 import warnings
-from pathlib import PurePath
 
 
 # How the addresses of files begin that the engine gets from a server.
@@ -45,7 +46,16 @@ def is_installed(module):
 def suffix_of(path):
     """The suffix of a file, with small letters. Its path can also be an address."""
     path = str(path)
-    return PurePath(path.split("?")[0] if path.startswith(SERVERS) else path).suffix.lower()
+    if path.startswith(SERVERS):
+        path = path.split("?", 1)[0]
+    if os.name == "nt":
+        path = path.replace("\\", "/")
+    path = path.rstrip("/")
+    name = path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    if dot <= 0 or dot == len(name) - 1:
+        return ""
+    return name[dot:].lower()
 
 
 def warn(message):
@@ -55,3 +65,70 @@ def warn(message):
     while frame.f_back and os.path.dirname(frame.f_code.co_filename) in ours:
         frame, level = frame.f_back, level + 1
     warnings.warn(message, stacklevel=level)
+
+
+class _CallWorker:
+    """Single reusable daemon thread so main-thread native calls stay Ctrl-C cancellable without per-call thread spawns."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._has_work = threading.Event()
+        self._done = threading.Event()
+        self._work = None
+        self._result = None
+        self._error = None
+        self._thread = threading.Thread(target=self._loop, name="skarve-call", daemon=True)
+        self._thread.start()
+
+    def _loop(self):
+        while True:
+            self._has_work.wait()
+            self._has_work.clear()
+            work = self._work
+            self._work = None
+            try:
+                self._result, self._error = work(), None
+            except BaseException as error:
+                self._result, self._error = None, error
+            self._done.set()
+
+    def run(self, engine, work):
+        with self._lock:
+            self._done.clear()
+            self._work = work
+            self._has_work.set()
+            try:
+                # Poll briefly so Windows and Linux both deliver KeyboardInterrupt promptly.
+                while not self._done.wait(0.1):
+                    pass
+            except BaseException:
+                while not self._done.is_set():
+                    with contextlib.suppress(KeyboardInterrupt):
+                        engine.cancel()
+                        self._done.wait(0.02)
+                self._result = self._error = None
+                raise
+            result, error = self._result, self._error
+            self._result = self._error = None
+            if error is not None:
+                raise error
+            return result
+
+
+_WORKERS_LOCK = threading.Lock()
+_WORKERS: dict[int, _CallWorker] = {}
+
+
+def run_cancellable(engine, work):
+    """Run `work()` with Ctrl-C cancellation on the main thread, without spawning a thread per call."""
+    if threading.current_thread() is not threading.main_thread():
+        return work()
+    pid = os.getpid()
+    worker = _WORKERS.get(pid)
+    if worker is None:
+        with _WORKERS_LOCK:
+            worker = _WORKERS.get(pid)
+            if worker is None:
+                worker = _CallWorker()
+                _WORKERS[pid] = worker
+    return worker.run(engine, work)

@@ -224,6 +224,25 @@ char *re_zonal_stats(
     struct ArrowSchema *out_schema
 );
 
+/* Compile a reusable polygon coverage stencil bound to a target pixel grid and register it in
+ * handle's session under request_json["id"]. Manage registered plans via re_call ops
+ * "zonal_plan_info", "save_zonal_plan", "load_zonal_plan", and "close_zonal_plan". */
+char *re_prepare_zones(
+    struct Handle *handle,
+    const char *request_json,
+    const struct ArrowArray *zones_array,
+    const struct ArrowSchema *zones_schema
+);
+
+/* Evaluate statistics against one or more open rasters with an identical pixel grid using a
+ * previously prepared coverage stencil. */
+char *re_zonal_stats_plan(
+    struct Handle *handle,
+    const char *request_json,
+    struct ArrowArray *out_array,
+    struct ArrowSchema *out_schema
+);
+
 /* Read the zones of a file for re_zonal_stats. request_json is
  *   {"path": "counties.geojson", "include": ["name"]}
  * with these options:

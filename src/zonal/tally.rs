@@ -68,6 +68,8 @@ pub(super) type Values = Vec<(f64, Sum)>;
 pub(super) struct Memory {
     values: Values,
     by_value: ByValue,
+    shifted_spans: Vec<Span>,
+    shifted_cells: Vec<Cell>,
 }
 
 /// Global `(row, col)` grid coordinates of the minimum and maximum valid covered pixels.
@@ -188,6 +190,9 @@ impl State {
     }
 
     /// Add the pixels of a zone in one tile.
+    ///
+    /// `view_shift` is the `[col, row]` offset of `view`'s `(0, 0)` corner inside the tile (always
+    /// `[0, 0]` for native tiles, and the tight sub-window origin for non-native tight reads).
     #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
@@ -195,15 +200,38 @@ impl State {
         view: &TypedBandView<'_>,
         weights: Weights<'_>,
         tile_origin: [usize; 2],
+        view_shift: [usize; 2],
         spans: &[Span],
         cells: &[Cell],
         memory: &mut Memory,
         cancel: &AtomicBool,
     ) -> Result<()> {
+        let (spans, cells, view_origin) = if view_shift == [0, 0] {
+            (spans, cells, tile_origin)
+        } else {
+            let [sx, sy] = view_shift;
+            memory.shifted_spans.clear();
+            memory.shifted_spans.extend(spans.iter().map(|s| Span {
+                row: s.row - sy,
+                start: s.start - sx,
+                end: s.end - sx,
+            }));
+            memory.shifted_cells.clear();
+            memory.shifted_cells.extend(cells.iter().map(|c| Cell {
+                row: c.row - sy,
+                col: c.col - sx,
+                fraction: c.fraction,
+            }));
+            (
+                memory.shifted_spans.as_slice(),
+                memory.shifted_cells.as_slice(),
+                [tile_origin[0] + sx, tile_origin[1] + sy],
+            )
+        };
         let in_recipe = weights.chosen.filter(|_| needs.weighs_in_recipe);
         reduce_typed_tile_into(&mut self.acc, view, spans, cells, in_recipe, cancel)?;
         if let Some(extrema) = &mut self.extrema {
-            extrema.add(view, tile_origin, spans, cells, cancel)?;
+            extrema.add(view, view_origin, spans, cells, cancel)?;
         }
         if let Some(chosen) = weights.chosen.filter(|_| needs.weights) {
             let sums = weigh(view, chosen, spans, cells, needs.weighted, cancel)?;

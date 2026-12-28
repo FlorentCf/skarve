@@ -2167,6 +2167,228 @@ fn keep_numbers(values: &mut [f64]) -> usize {
 
 /// Reduce a tile's interior full-weight `spans` and boundary fractional `cells` directly
 /// from a borrowed raw typed band buffer into an existing `Acc` with zero full-tile copies.
+#[allow(clippy::too_many_arguments)]
+fn reduce_cells_simple(
+    acc: &mut Acc,
+    view: &TypedBandView<'_>,
+    cells: &[Cell],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let want_sum = acc.recipe.sum;
+    let want_min = acc.recipe.min;
+    let want_max = acc.recipe.max;
+    let mut sum = acc.sum;
+    let mut valid = acc.valid;
+    let mut count = acc.count;
+    let mut min_v = acc.min;
+    let mut max_v = acc.max;
+
+    macro_rules! feed {
+        ($v:expr, $frac:expr) => {{
+            let v: f64 = $v;
+            let f: f64 = $frac;
+            if want_sum {
+                sum.add(v * f);
+            }
+            valid.add(f);
+            count += 1;
+            if want_min && v < min_v {
+                min_v = v;
+            }
+            if want_max && v > max_v {
+                max_v = v;
+            }
+        }};
+    }
+
+    if view.is_contiguous() && view.is_identity_affine() {
+        let width = view.width;
+        let samples = view.samples_le;
+        let mask = view.mask;
+        let nodata = view.nodata;
+        match view.scalar_type {
+            RawScalarType::Float32 => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                if let Some(m) = mask {
+                    for (n, c) in cells.iter().enumerate() {
+                        if n & 4095 == 0 {
+                            check_cancel(cancel)?;
+                        }
+                        let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                        if m[idx] == 0 {
+                            continue;
+                        }
+                        let off = idx * 4;
+                        let v = f64::from(f32::from_le_bytes([
+                            samples[off],
+                            samples[off + 1],
+                            samples[off + 2],
+                            samples[off + 3],
+                        ]));
+                        if v.is_finite() && (!has_nd || v != nd) {
+                            feed!(v, c.fraction);
+                        }
+                    }
+                } else {
+                    for (n, c) in cells.iter().enumerate() {
+                        if n & 4095 == 0 {
+                            check_cancel(cancel)?;
+                        }
+                        let off = ((c.row + row_offset) * width + (c.col + col_offset)) * 4;
+                        let v = f64::from(f32::from_le_bytes([
+                            samples[off],
+                            samples[off + 1],
+                            samples[off + 2],
+                            samples[off + 3],
+                        ]));
+                        if v.is_finite() && (!has_nd || v != nd) {
+                            feed!(v, c.fraction);
+                        }
+                    }
+                }
+            }
+            RawScalarType::Float64 => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                if let Some(m) = mask {
+                    for (n, c) in cells.iter().enumerate() {
+                        if n & 4095 == 0 {
+                            check_cancel(cancel)?;
+                        }
+                        let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                        if m[idx] == 0 {
+                            continue;
+                        }
+                        let off = idx * 8;
+                        let v = f64::from_le_bytes(samples[off..off + 8].try_into().unwrap());
+                        if v.is_finite() && (!has_nd || v != nd) {
+                            feed!(v, c.fraction);
+                        }
+                    }
+                } else {
+                    for (n, c) in cells.iter().enumerate() {
+                        if n & 4095 == 0 {
+                            check_cancel(cancel)?;
+                        }
+                        let off = ((c.row + row_offset) * width + (c.col + col_offset)) * 8;
+                        let v = f64::from_le_bytes(samples[off..off + 8].try_into().unwrap());
+                        if v.is_finite() && (!has_nd || v != nd) {
+                            feed!(v, c.fraction);
+                        }
+                    }
+                }
+            }
+            RawScalarType::Byte => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                for (n, c) in cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                    if mask.is_some_and(|m| m[idx] == 0) {
+                        continue;
+                    }
+                    let v = f64::from(samples[idx]);
+                    if !has_nd || v != nd {
+                        feed!(v, c.fraction);
+                    }
+                }
+            }
+            RawScalarType::Int16 => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                for (n, c) in cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                    if mask.is_some_and(|m| m[idx] == 0) {
+                        continue;
+                    }
+                    let off = idx * 2;
+                    let v = f64::from(i16::from_le_bytes([samples[off], samples[off + 1]]));
+                    if !has_nd || v != nd {
+                        feed!(v, c.fraction);
+                    }
+                }
+            }
+            RawScalarType::UInt16 => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                for (n, c) in cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                    if mask.is_some_and(|m| m[idx] == 0) {
+                        continue;
+                    }
+                    let off = idx * 2;
+                    let v = f64::from(u16::from_le_bytes([samples[off], samples[off + 1]]));
+                    if !has_nd || v != nd {
+                        feed!(v, c.fraction);
+                    }
+                }
+            }
+            RawScalarType::Int32 => {
+                let has_nd = nodata.is_some_and(f64::is_finite);
+                let nd = nodata.unwrap_or(f64::NAN);
+                for (n, c) in cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let idx = (c.row + row_offset) * width + (c.col + col_offset);
+                    if mask.is_some_and(|m| m[idx] == 0) {
+                        continue;
+                    }
+                    let off = idx * 4;
+                    let v = f64::from(i32::from_le_bytes([
+                        samples[off],
+                        samples[off + 1],
+                        samples[off + 2],
+                        samples[off + 3],
+                    ]));
+                    if !has_nd || v != nd {
+                        feed!(v, c.fraction);
+                    }
+                }
+            }
+            _ => {
+                for (n, c) in cells.iter().enumerate() {
+                    if n & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let (v, ok) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
+                    if ok {
+                        feed!(v, c.fraction);
+                    }
+                }
+            }
+        }
+    } else {
+        for (n, c) in cells.iter().enumerate() {
+            if n & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            let (v, ok) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
+            if ok {
+                feed!(v, c.fraction);
+            }
+        }
+    }
+
+    acc.sum = sum;
+    acc.valid = valid;
+    acc.count = count;
+    acc.min = min_v;
+    acc.max = max_v;
+    Ok(())
+}
+
 pub(crate) fn reduce_typed_tile_into(
     acc: &mut Acc,
     view: &TypedBandView<'_>,
@@ -2197,13 +2419,8 @@ pub(crate) fn reduce_typed_tile_into_offset(
     };
     if acc.recipe.simple {
         reduce_spans(acc, view, spans, row_offset, col_offset, cancel)?;
-        for (n, c) in cells.iter().enumerate() {
-            if n & 4095 == 0 {
-                check_cancel(cancel)?;
-            }
-            if let Some(v) = cell_value(c) {
-                acc.add_valid_sample(v, c.fraction, None);
-            }
+        if !cells.is_empty() {
+            reduce_cells_simple(acc, view, cells, row_offset, col_offset, cancel)?;
         }
         return Ok(());
     }

@@ -1,19 +1,14 @@
 """Coordinate reference systems (CRS), with the help of pyproj if it is installed."""
 from __future__ import annotations
 
-import array
 import ctypes
 import functools
 import os
-import re
 import threading
 import warnings
 
 from skarve.common import need
 
-_AUTHORITY_RE = re.compile(r"^(EPSG|ESRI):([0-9]+)$", re.IGNORECASE)
-_URN_RE = re.compile(r"^urn:ogc:def:crs:(EPSG|ESRI):[^:]*:([0-9]+)$", re.IGNORECASE)
-_URN_CRS84_RE = re.compile(r"^urn:ogc:def:crs:OGC:[^:]*:CRS84$", re.IGNORECASE)
 _LON_LAT_CODES = frozenset({"EPSG:4326", "OGC:CRS84", "CRS84"})
 
 
@@ -31,13 +26,23 @@ def _fast_code(crs):
         return "LOCAL"
     if upper == "CRS84":
         return "CRS84"
-    if upper == "OGC:CRS84" or _URN_CRS84_RE.match(s):
+    if upper == "OGC:CRS84":
         return "OGC:CRS84"
     if upper == "WGS84":
         return "EPSG:4326"
-    m = _AUTHORITY_RE.match(s) or _URN_RE.match(s)
-    if m:
-        return f"{m.group(1).upper()}:{m.group(2)}"
+    if upper.startswith(("EPSG:", "ESRI:")):
+        code = upper[5:]
+        if code and code.isascii() and code.isdigit():
+            return f"{upper[:4]}:{code}"
+        return None
+    if upper.startswith("URN:OGC:DEF:CRS:"):
+        parts = upper.split(":")
+        if len(parts) == 7:
+            auth, code = parts[4], parts[6]
+            if auth == "OGC" and code == "CRS84":
+                return "OGC:CRS84"
+            if auth in ("EPSG", "ESRI") and code and code.isascii() and code.isdigit():
+                return f"{auth}:{code}"
     return None
 
 
@@ -205,6 +210,8 @@ def _move(from_crs, to_crs, points):
     if way is None:
         return SAME
     if points.count:
+        import array
+
         size = 8 * points.count
         given = [array.array("d", ctypes.string_at(address, size)) for address in (points.x, points.y)]
         for address, moved in zip((points.x, points.y), way.transform(*given), strict=True):

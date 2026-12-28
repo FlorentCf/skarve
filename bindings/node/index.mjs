@@ -3,9 +3,16 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { prepareBulk, bulkMemoryStats } from './bulk.mjs';
 import { RasterEngineError, nativeApi, resolveLibrary } from './library.mjs';
-import { engineOf, zonalStats as measureZones } from './zonal.mjs';
+import {
+  engineOf,
+  zonalStats as measureZones,
+  prepareZones as compileZonesPlan,
+  loadZonesPlan as readZonesPlan,
+  ZonalPlan,
+} from './zonal.mjs';
 export { BULK_ABI_VERSION, BULK_LIMITS, bulkMemoryStats } from './bulk.mjs';
 export { RasterEngineError } from './library.mjs';
+export { ZonalPlan };
 
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 4;
@@ -493,6 +500,14 @@ export class RasterEngine {
   async zonalStats(zones, raster, stats = DEFAULT_STATISTICS, options = {}) {
     return measureZones(this, zones, raster, stats, options);
   }
+  /** Compile a reusable coverage stencil bound to a reference raster's pixel grid. */
+  async prepareZones(zones, raster, options = {}) {
+    return compileZonesPlan(this, zones, raster, options, false);
+  }
+  /** Load and validate a persisted `SKZP` coverage stencil into this engine session. */
+  async loadZonesPlan(path, options = {}) {
+    return readZonesPlan(this, path, options, false);
+  }
   configureFileCache(bytes, options) { return this.request({ op: 'configure_file_cache', bytes }, options); }
   measureRegisteredFile(source, geometry, options = {}) {
     const { signal, ...nativeOptions } = options;
@@ -584,6 +599,7 @@ export class Source {
 /** Statistics of the pixels in every zone, with a session of its own unless a raster is open already. */
 export async function zonalStats(zones, raster, stats = DEFAULT_STATISTICS, options = {}) {
   const { library, ...others } = options ?? {}, { signal } = others;
+  if (zones instanceof ZonalPlan) return zones.engine.zonalStats(zones, raster, stats, others);
   const open = engineOf(raster, others.weights);
   if (open) return open.zonalStats(zones, raster, stats, others);
   while (liveSessions >= MAX_SESSIONS && ownSessions > 0 && !signal?.aborted) {
@@ -603,6 +619,22 @@ export async function zonalStats(zones, raster, stats = DEFAULT_STATISTICS, opti
     for (const wake of waitingCalls) wake();
     waitingCalls.clear();
   }
+}
+
+/** Compile a reusable `ZonalPlan`, borrowing the source's session or owning a dedicated one. */
+export async function prepareZones(zones, raster, options = {}) {
+  const { library, ...others } = options ?? {};
+  const open = engineOf(raster, null);
+  if (open) return compileZonesPlan(open, zones, raster, others, false);
+  const engine = new RasterEngine({ library });
+  return compileZonesPlan(engine, zones, raster, others, true);
+}
+
+/** Load and validate a persisted `SKZP` `ZonalPlan` file. */
+export async function loadZonesPlan(path, options = {}) {
+  const { library, ...others } = options ?? {};
+  const engine = new RasterEngine({ library });
+  return readZonesPlan(engine, path, others, true);
 }
 
 /** Files that lie side by side, as one raster. Where several of them have a pixel, the first one

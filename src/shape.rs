@@ -12,9 +12,21 @@ use std::{borrow::Cow, sync::atomic::AtomicBool};
 
 /// Farthest a corner may lie from the first pixel, in pixels.
 const MAX_PIXEL_COORDINATE: f64 = 1e9;
-/// Rounding error allowed for in a coordinate, relative to its size. A corner that a GIS has
-/// computed as `origin + column * size` is at most this far from the edge of that pixel.
-const ROUNDING: f64 = 4. * f64::EPSILON;
+/// Rounding error allowed for in a coordinate, in units in the last place (ULPs). A corner that a
+/// GIS has computed as `origin + column * size` is at most this many ULPs from the edge of that
+/// pixel.
+const ROUNDING_ULPS: f64 = 4.;
+
+/// One unit in the last place of `v` (`0.0` for zero or non-finite values).
+#[inline]
+fn ulp(v: f64) -> f64 {
+    let a = v.abs();
+    if a == 0. || !a.is_finite() {
+        0.
+    } else {
+        a.next_up() - a
+    }
+}
 /// Collections inside collections, inside collections, and so on.
 pub(crate) const MAX_COLLECTION_DEPTH: usize = 16;
 
@@ -609,11 +621,12 @@ impl Shape {
             let x = lo.x.abs().max(hi.x.abs()).max(t[0].abs());
             let y = lo.y.abs().max(hi.y.abs()).max(t[3].abs());
             let det = grid.determinant().abs();
+            let (ux, uy) = (ulp(x), ulp(y));
             return Ok(Place {
                 origin: [0, 0],
                 blur: [
-                    ROUNDING * (t[5].abs() * x + t[2].abs() * y) / det,
-                    ROUNDING * (t[4].abs() * x + t[1].abs() * y) / det,
+                    ROUNDING_ULPS * (t[5].abs() * ux + t[2].abs() * uy) / det,
+                    ROUNDING_ULPS * (t[4].abs() * ux + t[1].abs() * uy) / det,
                 ],
             });
         }
@@ -664,11 +677,12 @@ impl Axis {
         let start = origin + offset;
         let moved = start - origin;
         let sum_error = (origin - (start - moved)) + (offset - moved);
+        let mag = lo.abs().max(hi.abs()).max(origin.abs());
         Some(Self {
             first: first as i64,
             start: [start, sum_error + product_error],
             step,
-            blur: ROUNDING * lo.abs().max(hi.abs()).max(origin.abs()) / step.abs(),
+            blur: ROUNDING_ULPS * ulp(mag) / step.abs(),
         })
     }
 

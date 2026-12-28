@@ -24,7 +24,7 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve carve-partial SOURCE GEOMETRY.json|GEOMETRY.wkb --crs EPSG:4326 [--reproject] [--allow-rotated] [--shard-window x,y,w,h] [--dataset-id NAME] [--bands 0,1] [--metrics sum,mean,min,max]\n\
   skarve merge-partials PARTIAL1.json [PARTIAL2.json ...]\n\
   skarve ward SOURCE INDEX [--tile-edge 64] [--boundary-source original]\n\
-  skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
+  skarve compile SOURCE --output DATA.skv [--chunk-edge 256] [--band-group 4] [--codec deflate] [--predictor auto|none|byte_delta_v1] [--payload-layout band|row_group_v1] [--no-summaries]\n\
   skarve verify-skv SOURCE\n\
   skarve sum-selected SOURCE SELECTIONS.json --numerical-policy ordered_nonnegative_sum_v1\n\
   skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy ordered_nonnegative_sum_v1 [--access-class CLASS]\n\

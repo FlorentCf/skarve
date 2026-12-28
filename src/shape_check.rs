@@ -134,6 +134,35 @@ impl Edge {
         above(self.left, self.right, p)
     }
 
+    /// Exact sign of [`Self::side`] when `self.left.x <= p.x <= self.right.x` is known.
+    /// Avoids calling `orient2d` whenever `p` matches an endpoint or lies strictly outside the
+    /// edge's vertical span.
+    #[inline]
+    fn side_sign(&self, p: Coord<f64>) -> f64 {
+        if self.left.x == self.right.x {
+            return self.left.x - p.x;
+        }
+        if self.left.y == self.right.y {
+            return p.y - self.left.y;
+        }
+        if p == self.left || p == self.right {
+            return 0.;
+        }
+        let (lo_y, hi_y) = if self.left.y < self.right.y {
+            (self.left.y, self.right.y)
+        } else {
+            (self.right.y, self.left.y)
+        };
+        if p.y > hi_y {
+            return 1.;
+        }
+        if p.y < lo_y {
+            return -1.;
+        }
+        let c = |q: Coord<f64>| robust::Coord { x: q.x, y: q.y };
+        orient2d(c(self.left), c(self.right), c(p))
+    }
+
     /// Whether the gap is enclosed by exactly one part or by none.
     #[inline]
     fn is_clear(&self) -> bool {
@@ -145,9 +174,9 @@ impl Edge {
     #[inline]
     fn crosses(&self, upper: &Edge) -> bool {
         match sweep_order(self.right, upper.right) {
-            Ordering::Less => upper.side(self.right) > 0.,
+            Ordering::Less => upper.side_sign(self.right) > 0.,
             Ordering::Equal => false,
-            Ordering::Greater => self.side(upper.right) < 0.,
+            Ordering::Greater => self.side_sign(upper.right) < 0.,
         }
     }
 
@@ -292,27 +321,55 @@ fn mark(part: u32) -> u64 {
 #[derive(Default)]
 struct Line {
     chunks: Vec<Vec<Edge>>,
+    spare: Vec<Vec<Edge>>,
 }
 
 type Place = (usize, usize);
-const CHUNK: usize = 128;
+const CHUNK: usize = 32;
 
 impl Line {
-    /// Place of the first edge for which `below` is false.
-    fn find(&self, mut below: impl FnMut(&Edge) -> bool) -> Place {
-        let c = self
-            .chunks
-            .partition_point(|chunk| below(chunk.last().expect("no chunk is empty")));
-        match self.chunks.get(c) {
-            Some(chunk) => (c, chunk.partition_point(below)),
-            None => (c, 0),
+    fn clear(&mut self) {
+        for mut chunk in self.chunks.drain(..) {
+            chunk.clear();
+            if self.spare.len() < 8 {
+                self.spare.push(chunk);
+            }
         }
     }
 
+    fn alloc_chunk(&mut self, min_cap: usize) -> Vec<Edge> {
+        if let Some(mut buf) = self.spare.pop() {
+            buf.clear();
+            buf.reserve(min_cap);
+            buf
+        } else {
+            Vec::with_capacity(min_cap.max(CHUNK))
+        }
+    }
+
+    /// Place of the first edge for which `below` is false.
+    #[inline]
+    fn find(&self, mut below: impl FnMut(&Edge) -> bool) -> Place {
+        match self.chunks.as_slice() {
+            [] => (0, 0),
+            [only] => (0, only.partition_point(below)),
+            chunks => {
+                let c =
+                    chunks.partition_point(|chunk| below(chunk.last().expect("no chunk is empty")));
+                match chunks.get(c) {
+                    Some(chunk) => (c, chunk.partition_point(below)),
+                    None => (c, 0),
+                }
+            }
+        }
+    }
+
+    #[inline]
     fn get(&self, (c, i): Place) -> Option<&Edge> {
         self.chunks.get(c)?.get(i)
     }
 
+    #[inline]
     fn next(&self, (c, i): Place) -> Place {
         if i + 1 < self.chunks[c].len() {
             (c, i + 1)
@@ -321,6 +378,7 @@ impl Line {
         }
     }
 
+    #[inline]
     fn before(&self, (c, i): Place) -> Option<Place> {
         if i > 0 {
             Some((c, i - 1))
@@ -341,7 +399,10 @@ impl Line {
                 self.chunks[c].splice(i..i + old, new.iter().copied());
                 while self.chunks[c].len() > CHUNK {
                     let half = self.chunks[c].len() / 2;
-                    let rest = self.chunks[c].split_off(half.min(CHUNK));
+                    let split = half.min(CHUNK);
+                    let mut rest = self.alloc_chunk(self.chunks[c].len() - split);
+                    rest.extend_from_slice(&self.chunks[c][split..]);
+                    self.chunks[c].truncate(split);
                     c += 1;
                     self.chunks.insert(c, rest);
                 }
@@ -357,7 +418,11 @@ impl Line {
             chunk.drain(i..i + n);
             old -= n;
             if chunk.is_empty() {
-                self.chunks.remove(c);
+                let mut empty = self.chunks.remove(c);
+                empty.clear();
+                if self.spare.len() < 8 {
+                    self.spare.push(empty);
+                }
                 i = 0;
             }
         }
@@ -367,18 +432,35 @@ impl Line {
         if c == self.chunks.len() {
             match self.chunks.last() {
                 Some(last) => (c, i) = (c - 1, last.len()),
-                None => self.chunks.push(Vec::with_capacity(new.len())),
+                None => {
+                    let buf = self.alloc_chunk(new.len());
+                    self.chunks.push(buf);
+                }
             }
         }
         self.chunks[c].splice(i..i, new.iter().copied());
         // One corner can start more edges than a chunk should hold.
         while self.chunks[c].len() > CHUNK {
             let half = self.chunks[c].len() / 2;
-            let rest = self.chunks[c].split_off(half.min(CHUNK));
+            let split = half.min(CHUNK);
+            let mut rest = self.alloc_chunk(self.chunks[c].len() - split);
+            rest.extend_from_slice(&self.chunks[c][split..]);
+            self.chunks[c].truncate(split);
             c += 1;
             self.chunks.insert(c, rest);
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MonoChain {
+    start_k: usize,
+    len: usize,
+    forward: bool,
+    left_v: Coord<f64>,
+    right_v: Coord<f64>,
+    min_y: f64,
+    max_y: f64,
 }
 
 /// Checks zones one after the other, reusing its memory.
@@ -395,9 +477,103 @@ pub(crate) struct Checker {
     visits: Vec<u32>,
     /// Rings that touch or cross themselves.
     touching: Vec<u32>,
-    /// Area that is not clear so far, and how much is allowed.
+    /// Area that is not clear so far, the shape's area, and the lazily computed allowance.
     unclear: f64,
-    limit: f64,
+    area: f64,
+    limit: Option<f64>,
+    /// Reusable scratch for [`Checker::is_simple_by_chains`].
+    chains: Vec<MonoChain>,
+    chain_order: Vec<usize>,
+    chain_active: Vec<usize>,
+}
+
+/// Returns `true` if segments `[a0, a1]` and `[b0, b1]` share any point (crossing, touch, or
+/// collinear overlap), where `a0 < a1` and `b0 < b1` in `sweep_order`.
+#[inline]
+fn segments_intersect_or_touch(
+    a0: Coord<f64>,
+    a1: Coord<f64>,
+    b0: Coord<f64>,
+    b1: Coord<f64>,
+) -> bool {
+    if a1.x < b0.x || b1.x < a0.x {
+        return false;
+    }
+    let (a_lo_y, a_hi_y) = if a0.y < a1.y {
+        (a0.y, a1.y)
+    } else {
+        (a1.y, a0.y)
+    };
+    let (b_lo_y, b_hi_y) = if b0.y < b1.y {
+        (b0.y, b1.y)
+    } else {
+        (b1.y, b0.y)
+    };
+    if a_hi_y < b_lo_y || b_hi_y < a_lo_y {
+        return false;
+    }
+    let c = |p: Coord<f64>| robust::Coord { x: p.x, y: p.y };
+    let o1 = orient2d(c(a0), c(a1), c(b0));
+    let o2 = orient2d(c(a0), c(a1), c(b1));
+    if (o1 > 0.0 && o2 > 0.0) || (o1 < 0.0 && o2 < 0.0) {
+        return false;
+    }
+    let o3 = orient2d(c(b0), c(b1), c(a0));
+    let o4 = orient2d(c(b0), c(b1), c(a1));
+    if (o3 > 0.0 && o4 > 0.0) || (o3 < 0.0 && o4 < 0.0) {
+        return false;
+    }
+    true
+}
+
+/// Exact O(n) certificate for a single strictly convex simple ring (winding ±1, zero crossings or
+/// self-touches): every corner turns strictly in the same direction (`orient2d != 0`) AND the
+/// cycle has exactly 2 `sweep_order` direction reversals (which rules out multi-winding stars).
+fn is_strictly_convex_simple(shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
+    if shape.rings.len() != 1 || shape.rings[0].hole {
+        return Ok(false);
+    }
+    let pts = shape.ring(&shape.rings[0]);
+    if pts.len() < 4 || pts[0] != *pts.last().unwrap() {
+        return Ok(false);
+    }
+    let m = pts.len() - 1;
+    let c = |p: Coord<f64>| robust::Coord { x: p.x, y: p.y };
+    let mut sign = 0.0_f64;
+    let mut reversals = 0u32;
+    let mut prev_dir = sweep_order(pts[m - 1], pts[0]);
+    if prev_dir == Ordering::Equal {
+        return Ok(false);
+    }
+    for i in 0..m {
+        if i & 4095 == 0 {
+            check_cancel(cancel)?;
+        }
+        let prev = pts[if i == 0 { m - 1 } else { i - 1 }];
+        let cur = pts[i];
+        let next = pts[i + 1];
+        let dir = sweep_order(cur, next);
+        if dir == Ordering::Equal {
+            return Ok(false);
+        }
+        if dir != prev_dir {
+            reversals += 1;
+            if reversals > 2 {
+                return Ok(false);
+            }
+            prev_dir = dir;
+        }
+        let turn = orient2d(c(prev), c(cur), c(next));
+        if turn == 0.0 || !turn.is_finite() {
+            return Ok(false);
+        }
+        if sign == 0.0 {
+            sign = turn;
+        } else if (turn > 0.0) != (sign > 0.0) {
+            return Ok(false);
+        }
+    }
+    Ok(reversals == 2)
 }
 
 impl Checker {
@@ -406,10 +582,243 @@ impl Checker {
         points.saturating_mul(size_of::<Corner>() + size_of::<Edge>())
     }
 
+    /// Exact monotone-chain Jordan curve certificate for any simple single outer ring.
+    ///
+    /// Decomposes the ring into maximal strictly `sweep_order`-monotone chains (`K` chains), checks
+    /// non-collinearity at all `K` chain junctions, and sweeps only the `K` chains with two-pointer
+    /// overlap checks + y-bbox filtering. Whenever any crossing, self-touch, collinear foldback,
+    /// repeated vertex, or excessive chain overlap occurs, returns `Ok(false)` so the full
+    /// Bentley-Ottmann sweep handles it with bit-identical fault/tolerance semantics.
+    fn is_simple_by_chains(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
+        const MAX_CHAINS: usize = 256;
+        if shape.rings.len() != 1 || shape.rings[0].hole {
+            return Ok(false);
+        }
+        let pts = shape.ring(&shape.rings[0]);
+        if pts.len() < 4 || pts[0] != *pts.last().unwrap() {
+            return Ok(false);
+        }
+        let m = pts.len() - 1;
+        // Find a junction vertex where the sweep_order edge direction reverses.
+        let last_ord = sweep_order(pts[m - 1], pts[0]);
+        if last_ord == Ordering::Equal {
+            return Ok(false);
+        }
+        let mut prev_fwd = last_ord.is_lt();
+        let mut start_v = None;
+        for i in 0..m {
+            let ord = sweep_order(pts[i], pts[i + 1]);
+            if ord == Ordering::Equal {
+                return Ok(false);
+            }
+            let fwd = ord.is_lt();
+            if fwd != prev_fwd {
+                start_v = Some(i);
+                break;
+            }
+            prev_fwd = fwd;
+        }
+        let Some(start_v) = start_v else {
+            return Ok(false);
+        };
+
+        let v_at = |step: usize| -> Coord<f64> {
+            let idx = start_v + step;
+            pts[if idx < m { idx } else { idx - m }]
+        };
+        let chain_edge = |c: &MonoChain, j: usize| -> (Coord<f64>, Coord<f64>) {
+            if c.forward {
+                (v_at(c.start_k + j), v_at(c.start_k + j + 1))
+            } else {
+                (v_at(c.start_k + c.len - j), v_at(c.start_k + c.len - j - 1))
+            }
+        };
+
+        self.chains.clear();
+        let mut cur_start = 0usize;
+        let first_ord = sweep_order(v_at(0), v_at(1));
+        if first_ord == Ordering::Equal {
+            return Ok(false);
+        }
+        let mut cur_fwd = first_ord.is_lt();
+        let p0 = v_at(0);
+        let p1 = v_at(1);
+        let mut min_y = p0.y.min(p1.y);
+        let mut max_y = p0.y.max(p1.y);
+
+        for k in 1..m {
+            if k & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            let a = v_at(k);
+            let b = v_at(k + 1);
+            let ord = sweep_order(a, b);
+            if ord == Ordering::Equal {
+                return Ok(false);
+            }
+            let fwd = ord.is_lt();
+            if fwd != cur_fwd {
+                let len = k - cur_start;
+                let (left_v, right_v) = if cur_fwd {
+                    (v_at(cur_start), a)
+                } else {
+                    (a, v_at(cur_start))
+                };
+                self.chains.push(MonoChain {
+                    start_k: cur_start,
+                    len,
+                    forward: cur_fwd,
+                    left_v,
+                    right_v,
+                    min_y,
+                    max_y,
+                });
+                if self.chains.len() >= MAX_CHAINS {
+                    return Ok(false);
+                }
+                cur_start = k;
+                cur_fwd = fwd;
+                min_y = a.y.min(b.y);
+                max_y = a.y.max(b.y);
+            } else {
+                min_y = min_y.min(b.y);
+                max_y = max_y.max(b.y);
+            }
+        }
+        let len = m - cur_start;
+        let end_v = v_at(0);
+        let (left_v, right_v) = if cur_fwd {
+            (v_at(cur_start), end_v)
+        } else {
+            (end_v, v_at(cur_start))
+        };
+        self.chains.push(MonoChain {
+            start_k: cur_start,
+            len,
+            forward: cur_fwd,
+            left_v,
+            right_v,
+            min_y,
+            max_y,
+        });
+
+        let num_chains = self.chains.len();
+        if num_chains < 2 || num_chains > MAX_CHAINS {
+            return Ok(false);
+        }
+
+        // Check that adjacent chains do not fold back collinearly at their shared junction vertex.
+        let rc = |p: Coord<f64>| robust::Coord { x: p.x, y: p.y };
+        for i in 0..num_chains {
+            let ci = self.chains[i];
+            let next = self.chains[if i + 1 < num_chains { i + 1 } else { 0 }];
+            let (v, u1, u2) = if ci.forward {
+                let (a0, a1) = chain_edge(&ci, ci.len - 1);
+                let (b0, _) = chain_edge(&next, next.len - 1);
+                (a1, a0, b0)
+            } else {
+                let (a0, a1) = chain_edge(&ci, 0);
+                let (_, b1) = chain_edge(&next, 0);
+                (a0, a1, b1)
+            };
+            let turn = orient2d(rc(v), rc(u1), rc(u2));
+            if turn == 0.0 || !turn.is_finite() {
+                return Ok(false);
+            }
+        }
+
+        self.chain_order.clear();
+        self.chain_order.extend(0..num_chains);
+        self.chain_order
+            .sort_unstable_by(|&i, &j| sweep_order(self.chains[i].left_v, self.chains[j].left_v));
+
+        self.chain_active.clear();
+        let mut budget = m.saturating_mul(16).max(64);
+
+        for idx in 0..num_chains {
+            let ci_idx = self.chain_order[idx];
+            let ca = self.chains[ci_idx];
+            self.chain_active
+                .retain(|&cj_idx| sweep_order(self.chains[cj_idx].right_v, ca.left_v).is_ge());
+
+            for &cj_idx in &self.chain_active {
+                let cb = self.chains[cj_idx];
+                if ca.max_y < cb.min_y || cb.max_y < ca.min_y {
+                    continue;
+                }
+                let mut share_left = false;
+                let mut share_right = false;
+                if (ci_idx + 1) % num_chains == cj_idx {
+                    if ca.forward {
+                        share_right = true;
+                    } else {
+                        share_left = true;
+                    }
+                }
+                if (cj_idx + 1) % num_chains == ci_idx {
+                    if cb.forward {
+                        share_right = true;
+                    } else {
+                        share_left = true;
+                    }
+                }
+
+                // Binary search the first edge of `cb` reaching `ca.left_v` in `sweep_order`.
+                let (mut lo, mut hi) = (0usize, cb.len);
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    if sweep_order(chain_edge(&cb, mid).1, ca.left_v).is_lt() {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let (mut ia, mut ib) = (0usize, lo);
+                while ia < ca.len && ib < cb.len {
+                    if budget == 0 {
+                        return Ok(false);
+                    }
+                    budget -= 1;
+                    if budget & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let (a0, a1) = chain_edge(&ca, ia);
+                    let (b0, b1) = chain_edge(&cb, ib);
+                    if sweep_order(ca.right_v, b0).is_lt() || sweep_order(cb.right_v, a0).is_lt() {
+                        break;
+                    }
+                    let skip_junction = (share_left && ia == 0 && ib == 0)
+                        || (share_right && ia + 1 == ca.len && ib + 1 == cb.len);
+                    if !skip_junction
+                        && sweep_order(a0, b1).is_le()
+                        && sweep_order(b0, a1).is_le()
+                        && segments_intersect_or_touch(a0, a1, b0, b1)
+                    {
+                        return Ok(false);
+                    }
+                    if sweep_order(a1, b1).is_le() {
+                        ia += 1;
+                    } else {
+                        ib += 1;
+                    }
+                }
+            }
+            self.chain_active.push(ci_idx);
+        }
+        Ok(true)
+    }
+
     /// Find out whether the area is clear, except for a part that does not matter.
     pub fn check(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<Result<(), Fault>> {
+        if is_strictly_convex_simple(shape, cancel)? {
+            return Ok(Ok(()));
+        }
+        if self.is_simple_by_chains(shape, cancel)? {
+            return Ok(Ok(()));
+        }
         let area = self.start(shape, cancel)?;
-        self.limit = area.max(0.) * NEGLIGIBLE + resolution(shape);
+        self.area = area;
+        self.limit = None;
         if let Some(fault) = self.sweep(shape, cancel)? {
             return Ok(Err(fault));
         }
@@ -436,7 +845,7 @@ impl Checker {
         check_cancel(cancel)?;
         self.rings.clear();
         self.corners.clear();
-        self.line.chunks.clear();
+        self.line.clear();
         self.crossings.clear();
         self.unit = None;
         self.touching.clear();
@@ -501,9 +910,9 @@ impl Checker {
         at: Coord<f64>,
         next: &mut usize,
     ) -> Option<(Place, Coord<f64>)> {
-        let place = self.line.find(|e| e.side(at) > 0.);
-        let old = self.take_group(place, |e| e.side(at) == 0.);
-        let stuck = self.close_gaps(place, old, at.x);
+        let place = self.line.find(|e| e.side_sign(at) > 0.);
+        let old = self.take_group(place, |e| e.side_sign(at) == 0.);
+        let stuck = self.close_gaps(shape, place, old, at.x);
         if stuck.is_some() {
             return stuck;
         }
@@ -562,7 +971,7 @@ impl Checker {
         let unit = self.unit.expect("known since the first crossing");
         let place = self.line.find(|e| at.side(e, unit).is_gt());
         let old = self.take_group(place, |e| at.side(e, unit).is_eq());
-        let stuck = self.close_gaps(place, old, at.near.x);
+        let stuck = self.close_gaps(shape, place, old, at.near.x);
         if stuck.is_some() {
             return stuck;
         }
@@ -588,13 +997,20 @@ impl Checker {
     /// Add up the area of the gaps that end at `x` and are not clear. Returns the largest of them
     /// if that is too much.
     #[inline]
-    fn close_gaps(&mut self, place: Place, old: usize, x: f64) -> Option<(Place, Coord<f64>)> {
+    fn close_gaps(
+        &mut self,
+        shape: &Shape,
+        place: Place,
+        old: usize,
+        x: f64,
+    ) -> Option<(Place, Coord<f64>)> {
         let below = self.line.before(place);
         let is_clear = |p: Place| self.line.get(p).is_none_or(Edge::is_clear);
         if below.is_none_or(is_clear) && self.group.iter().all(Edge::is_clear) {
             return None;
         }
         self.add_unclear(
+            shape,
             below.unwrap_or(place),
             old + usize::from(below.is_some()),
             x,
@@ -602,7 +1018,16 @@ impl Checker {
     }
 
     #[cold]
-    fn add_unclear(&mut self, from: Place, count: usize, x: f64) -> Option<(Place, Coord<f64>)> {
+    fn add_unclear(
+        &mut self,
+        shape: &Shape,
+        from: Place,
+        count: usize,
+        x: f64,
+    ) -> Option<(Place, Coord<f64>)> {
+        let limit = *self
+            .limit
+            .get_or_insert_with(|| self.area.max(0.) * NEGLIGIBLE + resolution(shape));
         let mut largest = (0., None);
         let mut place = from;
         for _ in 0..count {
@@ -618,7 +1043,7 @@ impl Checker {
             }
             place = next;
         }
-        largest.1.filter(|_| self.unclear > self.limit)
+        largest.1.filter(|_| self.unclear > limit)
     }
 
     /// Replace the `old` edges from `place` on by the group, whose order is now that to the right
@@ -1082,5 +1507,153 @@ mod tests {
             }
         }
         assert!(accepted > 200 && refused > 200, "{accepted} {refused}");
+    }
+
+    #[test]
+    fn strictly_convex_fast_path_rejects_stars_and_accepts_convex_rings() {
+        let cancel = idle();
+        // CCW & CW rectangles and regular 32-gon must hit the O(n) convex fast-path.
+        let rect_ccw = shape(json!([[[[0, 0], [4, 0], [4, 3], [0, 3]]]]));
+        assert!(is_strictly_convex_simple(&rect_ccw, &cancel).unwrap());
+        assert!(check(&rect_ccw).is_ok());
+
+        let rect_cw = shape(json!([[[[0, 0], [0, 3], [4, 3], [4, 0]]]]));
+        assert!(is_strictly_convex_simple(&rect_cw, &cancel).unwrap());
+        assert!(check(&rect_cw).is_ok());
+
+        let ngon: Vec<[f64; 2]> = (0..32)
+            .map(|i| {
+                let a = (i as f64) * std::f64::consts::TAU / 32.0;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        let circle = shape(json!([[ngon]]));
+        assert!(is_strictly_convex_simple(&circle, &cancel).unwrap());
+        assert!(check(&circle).is_ok());
+
+        // Pentagram (winding 2) has consistent strict orient2d turn sign at all 5 vertices,
+        // so it MUST be rejected by the sweep_order reversal count and caught as CrossesItself.
+        let star: Vec<[f64; 2]> = (0..5)
+            .map(|i| {
+                let a = ((i * 2) as f64) * std::f64::consts::TAU / 5.0;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        let pentagram = shape(json!([[star]]));
+        assert!(!is_strictly_convex_simple(&pentagram, &cancel).unwrap());
+        assert_eq!(
+            check(&pentagram).unwrap_err().problem,
+            Problem::CrossesItself
+        );
+    }
+
+    #[test]
+    fn monotone_chain_certificate_matches_bentley_ottmann_exhaustively() {
+        let cancel = idle();
+        let mut checker = Checker::default();
+        let mut ref_checker = Checker::default();
+        let mut sweep_only = |s: &Shape| -> bool {
+            ref_checker.area = ref_checker.start(s, &cancel).unwrap();
+            ref_checker.limit = None;
+            ref_checker.sweep(s, &cancel).unwrap().is_none()
+        };
+
+        // 1. Non-convex simple polygons MUST be certified true (C-shape, U-shape, spiral, comb).
+        let c_shape = shape(json!([[[
+            [0, 0],
+            [4, 0],
+            [4, 1],
+            [1, 1],
+            [1, 3],
+            [4, 3],
+            [4, 4],
+            [0, 4]
+        ]]]));
+        assert!(!is_strictly_convex_simple(&c_shape, &cancel).unwrap());
+        assert!(checker.is_simple_by_chains(&c_shape, &cancel).unwrap());
+        assert!(sweep_only(&c_shape));
+
+        // Vertical-edge simple staircase.
+        let stair = shape(json!([[[
+            [0, 0],
+            [2, 0],
+            [2, 1],
+            [4, 1],
+            [4, 2],
+            [2, 2],
+            [2, 3],
+            [0, 3]
+        ]]]));
+        assert!(checker.is_simple_by_chains(&stair, &cancel).unwrap());
+        assert!(sweep_only(&stair));
+
+        // 2. Self-crossing, figure-8, bow-tie, pinch, spike, collinear foldback MUST NOT certify.
+        let bowtie = shape(json!([[[[0, 0], [4, 4], [4, 0], [0, 4]]]]));
+        assert!(!checker.is_simple_by_chains(&bowtie, &cancel).unwrap());
+        assert!(!sweep_only(&bowtie));
+
+        let pinch = shape(json!([[[[0, 0], [2, 2], [4, 0], [4, 4], [2, 2], [0, 4]]]]));
+        assert!(!checker.is_simple_by_chains(&pinch, &cancel).unwrap());
+
+        let spike = shape(json!([[[[0, 0], [4, 0], [2, 0], [4, 4], [0, 4]]]]));
+        assert!(!checker.is_simple_by_chains(&spike, &cancel).unwrap());
+
+        let vertical_cross = shape(json!([[[[0, 0], [2, 0], [2, 4], [1, 2], [3, 2], [0, 4]]]]));
+        assert!(
+            !checker
+                .is_simple_by_chains(&vertical_cross, &cancel)
+                .unwrap()
+        );
+        assert!(!sweep_only(&vertical_cross));
+
+        // 3. 1,000 randomized single-ring polygons (mix of simple non-convex & self-crossing):
+        // whenever is_simple_by_chains returns true, Bentley-Ottmann MUST agree 100%.
+        let mut seed = 0x51a7_c0de_1234_5678_u64;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut certified = 0usize;
+        let mut rejected_cross = 0usize;
+        for case in 0..1000 {
+            let n = 4 + (next_u64() % 24) as usize;
+            let mut pts = Vec::with_capacity(n + 1);
+            if case % 2 == 0 {
+                // Star-shaped non-convex simple polygon (monotone-ish with wavy radius).
+                for i in 0..n {
+                    let angle = (i as f64) * std::f64::consts::TAU / (n as f64);
+                    let r = 1.0 + ((next_u64() % 100) as f64) * 0.05;
+                    pts.push([
+                        (r * angle.cos() * 100.0).round() / 100.0,
+                        (r * angle.sin() * 100.0).round() / 100.0,
+                    ]);
+                }
+            } else {
+                // Random unconstrained vertex walk (frequently self-crossing).
+                for _ in 0..n {
+                    let x = ((next_u64() % 9) as i64 - 4) as f64;
+                    let y = ((next_u64() % 9) as i64 - 4) as f64;
+                    pts.push([x, y]);
+                }
+            }
+            let s = shape(json!([[pts]]));
+            let fast = checker.is_simple_by_chains(&s, &cancel).unwrap();
+            let exact = sweep_only(&s);
+            if fast {
+                assert!(
+                    exact,
+                    "monotone-chain certificate false positive on case {case}: {s:?}"
+                );
+                certified += 1;
+            } else if !exact {
+                rejected_cross += 1;
+            }
+        }
+        assert!(
+            certified >= 400 && rejected_cross >= 300,
+            "expected rich mix of certified ({certified}) and crossing ({rejected_cross}) cases"
+        );
     }
 }

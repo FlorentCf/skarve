@@ -1,7 +1,6 @@
 """Statistics of the pixels in many zones, with one call."""
 from __future__ import annotations
 
-import array
 import contextlib
 import ctypes
 import itertools
@@ -116,6 +115,24 @@ def zonal_stats(
     threads
         Number of threads. All cores by default.
     """
+    if isinstance(zones, ZonalPlan):
+        if crs is not None or reproject or invalid != "error" or include is not None or layer is not None:
+            raise ValueError(
+                "crs, reproject, invalid, include, and layer are fixed when prepare_zones() builds a ZonalPlan"
+            )
+        return zones.zonal_stats(
+            raster,
+            stats,
+            bands=bands,
+            weights=weights,
+            weights_band=weights_band,
+            weights_transform=weights_transform,
+            nodata=nodata,
+            output=output,
+            transform=transform,
+            raster_crs=raster_crs,
+            threads=threads,
+        )
     output = Output(output)
     if is_raster(zones) and not is_raster(raster):
         raise TypeError("the zones come first and then the raster: zonal_stats(zones, raster, stats)")
@@ -155,7 +172,7 @@ def zonal_stats(
             "threads": threads,
             "include": [str(name) for name in zones.columns],
         }
-        result = rasters.server.run(rasters.engine, lambda: _ask(rasters, request, zones))
+        result = rasters.run_engine(lambda: _ask(rasters, request, zones))
     for warning in [*rasters.warnings, *result.info["warnings"]]:
         warn(warning)
     if zones.crs is None and rasters.all[0].grid["crs"] != LOCAL_CRS:
@@ -180,6 +197,8 @@ _NOTHING = _ARROW_RELEASE_CB(lambda _: None)
 
 def _wkb_array(items):
     """An Arrow array of WKB."""
+    import array
+
     missing, present = items.count(None), None
     if missing:
         present = (ctypes.c_uint8 * ((len(items) + 7) // 8))()
@@ -222,10 +241,326 @@ def _ask(rasters, request, zones):
     try:
         info = rasters.engine._ask("re_zonal_stats", request, *pointers, *map(ctypes.addressof, table))
     except EngineError as error:
-        if rasters.server.error is not None:
+        if rasters._server is not None and rasters._server.error is not None:
             # What Python raised while it read the raster says more.
-            raise rasters.server.error from None
+            raise rasters._server.error from None
         if "needs pyproj, which is not installed" in str(error):
             raise ImportError(str(error)) from None
         raise
     return ArrowCResult(*table, info)
+
+
+class ZonalPlan:
+    """Reusable compiled polygon coverage stencil bound to an exact pixel grid.
+
+    Created with :func:`prepare_zones` or :func:`load_zones_plan`. Calling :meth:`zonal_stats`
+    reuses the pre-validated, pre-scanned, tile-grouped fractional weights across arbitrary
+    rasters, bands, masks, NoData values, and statistics on the exact same pixel grid.
+    """
+
+    def __init__(self, engine, plan_id, info, zones, *, owns_engine=False):
+        self._engine = engine
+        self._id = plan_id
+        self._info = info
+        self._zones = zones
+        self._owns_engine = owns_engine
+        self._closed = False
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def info(self):
+        return dict(self._info)
+
+    @property
+    def grid(self):
+        return dict(self._info["grid"])
+
+    @property
+    def tile_size(self):
+        return tuple(self._info["tile_size"])
+
+    @property
+    def retained_bytes(self):
+        return int(self._info["retained_bytes"])
+
+    @property
+    def build_ms(self):
+        return float(self._info["build_ms"])
+
+    @property
+    def rows(self):
+        return int(self._info["rows"])
+
+    @property
+    def touching(self):
+        return int(self._info["touching"])
+
+    @property
+    def engine(self):
+        return self._engine
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def _ensure_open(self):
+        if self._closed:
+            raise EngineError("This ZonalPlan is closed; prepare or load a new plan before use.")
+
+    def zonal_stats(
+        self,
+        raster,
+        stats=("count", "min", "max", "mean"),
+        *,
+        bands=None,
+        weights=None,
+        weights_band=None,
+        weights_transform=None,
+        nodata=None,
+        output="pandas",
+        transform=None,
+        raster_crs=None,
+        threads=None,
+    ):
+        """Evaluate statistics on `raster` using this pre-compiled coverage stencil."""
+        self._ensure_open()
+        output = Output(output)
+        stats = stats.replace(",", " ").split() if isinstance(stats, str) else list(stats)
+        nodata = [] if nodata is None else list(nodata) if hasattr(nodata, "__iter__") else [nodata]
+        has_weights_raster = is_weights_raster(weights)
+        if weights_band is not None and not has_weights_raster:
+            raise ValueError(
+                "weights_band is for weights from another raster; `weights` can itself be a number"
+            )
+        if output.kind == "geojson" and self._zones.geojson is None:
+            raise ValueError(
+                "output='geojson' on a ZonalPlan requires prepare_zones(..., geometries='geojson')"
+            )
+        if output.kind == "geopandas" and self._zones.wkb is None and self._zones.geojson is None:
+            raise ValueError(
+                "output='geopandas' on a ZonalPlan requires zones geometries (not available on a disk-loaded plan)"
+            )
+
+        rasters = Rasters(
+            raster_crs=raster_crs,
+            zones_crs=self._info.get("zones_crs") or self._info["grid"]["crs"],
+            missing=nodata,
+            threads=threads,
+            engine=self._engine,
+        )
+        with contextlib.closing(rasters):
+            rasters.open(raster, transform, weights if has_weights_raster else None, weights_transform)
+            if has_weights_raster:
+                band = None if weights_band is None else operator.index(weights_band)
+                weights_req = {"source": rasters.weights.id, "band": band}
+            elif weights is not None and weights != "area":
+                weights_req = operator.index(weights)
+            else:
+                weights_req = weights
+            request = {
+                "plan": self._id,
+                "rasters": rasters.request(),
+                "bands": _numbers(bands),
+                "raster_crs": rasters.raster_crs,
+                "statistics": stats,
+                "weights": weights_req,
+                "nodata": [value for value in map(float, nodata) if value - value == 0],
+                "threads": threads,
+                "include": [str(name) for name in self._zones.columns],
+            }
+            table = _ArrowArray(), _ArrowSchema()
+            try:
+                info = rasters.run_engine(
+                    lambda: self._engine._ask(
+                        "re_zonal_stats_plan", request, *map(ctypes.addressof, table)
+                    )
+                )
+            except EngineError as error:
+                if rasters._server is not None and rasters._server.error is not None:
+                    raise rasters._server.error from None
+                raise
+            result = ArrowCResult(*table, info)
+        for warning in [*rasters.warnings, *result.info["warnings"]]:
+            warn(warning)
+        return output.make(result, self._zones)
+
+    def save(self, path):
+        """Persist this compiled plan to a BLAKE3-checksummed `SKZP` file."""
+        import os
+
+        self._ensure_open()
+        return self._engine.call(
+            {"op": "save_zonal_plan", "plan": self._id, "path": os.fspath(path)}
+        )
+
+    @classmethod
+    def load(cls, path, *, engine=None):
+        """Load and validate a persisted `SKZP` plan file."""
+        return load_zones_plan(path, engine=engine)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        with contextlib.suppress(EngineError):
+            self._engine.call({"op": "close_zonal_plan", "plan": self._id})
+        if self._owns_engine:
+            with contextlib.suppress(EngineError):
+                self._engine.close()
+
+    def __enter__(self):
+        self._ensure_open()
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+_PLAN_SEQUENCE = itertools.count(1)
+
+
+class _EmptyZonesMeta:
+    """Minimal zones metadata holder for plans loaded from disk."""
+
+    def __init__(self, crs):
+        self.columns = {}
+        self.crs = crs
+        self.wkb = None
+        self.geojson = None
+        self.index = None
+
+
+def prepare_zones(
+    zones,
+    raster,
+    *,
+    crs=None,
+    reproject=False,
+    invalid="error",
+    include=None,
+    layer=None,
+    transform=None,
+    raster_crs=None,
+    tile_size=None,
+    geometries="short",
+    threads=None,
+    engine=None,
+):
+    """Compile a reusable :class:`ZonalPlan` binding `zones` to the exact pixel grid of `raster`.
+
+    Use `with prepare_zones(zones, raster) as plan:` and call `plan.zonal_stats(other_raster, ...)`
+    for any number of layers on the same pixel grid without re-reading, re-validating, or
+    re-scanning the polygons.
+    """
+    from skarve.engine import Engine
+
+    if is_raster(zones) and not is_raster(raster):
+        raise TypeError("the zones come first and then the raster: prepare_zones(zones, raster)")
+    if include is None or include is False:
+        include = []
+    elif include is not True:
+        include = [include] if isinstance(include, str) else list(include)
+    if geometries not in ("short", "wkb", "geojson"):
+        raise ValueError("geometries must be 'short', 'wkb', or 'geojson'")
+    if tile_size is not None:
+        tile_size = [operator.index(tile_size[0]), operator.index(tile_size[1])]
+
+    zones_obj = read_zones(zones, layer, include, form=geometries, threads=threads)
+    if crs is not None:
+        zones_obj.set_crs(crs)
+
+    from skarve.engine import Source
+
+    owns_engine = False
+    if engine is None:
+        if isinstance(raster, Source):
+            raster._ensure_open()
+            engine = raster.engine
+        else:
+            engine = Engine()
+            owns_engine = True
+
+    plan_id = f"__skarve_plan_{next(_PLAN_SEQUENCE)}"
+    try:
+        rasters = Rasters(
+            raster_crs=raster_crs,
+            zones_crs=zones_obj.crs,
+            missing=[],
+            threads=threads,
+            engine=engine,
+        )
+        with contextlib.closing(rasters):
+            rasters.open(raster, transform)
+            if len(rasters.all) != 1:
+                raise ValueError("prepare_zones expects a single reference raster")
+            ref = rasters.all[0]
+            request = {
+                "id": plan_id,
+                "raster": ref.id,
+                "tile_size": tile_size,
+                "crs": rasters.zones_crs,
+                "reproject": bool(reproject),
+                "invalid": invalid,
+                "threads": threads,
+            }
+            given = None
+            if zones_obj.wkb is None:
+                request["zones"] = zones_obj.geojson
+            elif isinstance(zones_obj.wkb, Outlines):
+                given = zones_obj.wkb
+            elif hasattr(zones_obj.wkb, "_export_to_c"):
+                given = ArrowCResult(_ArrowArray(), _ArrowSchema(), {})
+                zones_obj.wkb._export_to_c(given.array_address, given.schema_address)
+            else:
+                given = _wkb_array(zones_obj.wkb)
+            pointers = (given.array_address, given.schema_address) if given else (None, None)
+            try:
+                info = rasters.run_engine(
+                    lambda: engine._ask("re_prepare_zones", request, *pointers)
+                )
+            except EngineError as error:
+                if "needs pyproj, which is not installed" in str(error):
+                    raise ImportError(str(error)) from None
+                raise
+            if zones_obj.crs is None and ref.grid["crs"] != LOCAL_CRS:
+                zones_obj.crs = ref.grid["crs"]
+        for warning in rasters.warnings:
+            warn(warning)
+        return ZonalPlan(engine, plan_id, info, zones_obj, owns_engine=owns_engine)
+    except BaseException:
+        if owns_engine:
+            with contextlib.suppress(EngineError):
+                engine.close()
+        raise
+
+
+def load_zones_plan(path, *, engine=None):
+    """Load and validate a persisted `SKZP` :class:`ZonalPlan` file."""
+    import os
+    from skarve.engine import Engine
+
+    owns_engine = False
+    if engine is None:
+        engine = Engine()
+        owns_engine = True
+    plan_id = f"__skarve_plan_{next(_PLAN_SEQUENCE)}"
+    try:
+        info = engine.call({"op": "load_zonal_plan", "id": plan_id, "path": os.fspath(path)})
+        crs = info["grid"]["crs"]
+        zones_meta = _EmptyZonesMeta(None if crs == LOCAL_CRS else crs)
+        return ZonalPlan(engine, plan_id, info, zones_meta, owns_engine=owns_engine)
+    except BaseException:
+        if owns_engine:
+            with contextlib.suppress(EngineError):
+                engine.close()
+        raise
+

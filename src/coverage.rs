@@ -114,29 +114,51 @@ pub(crate) struct Edge {
     pub b: Coord<f64>,
     /// 1 if the zone lies to the left of the edge, -1 if it lies to the right.
     pub side: f64,
+    /// Precomputed 106-bit `(b.x - a.x) / (b.y - a.y)`, odd under both horizontal and vertical
+    /// reflections (zero for horizontal or vertical edges).
+    slope: Dd,
 }
 
 impl Edge {
+    #[inline]
+    fn new(a: Coord<f64>, b: Coord<f64>, side: f64) -> Self {
+        let slope = if a.x == b.x || a.y == b.y || (a.y * 2.).floor() == (b.y * 2.).floor() {
+            Dd::ZERO
+        } else {
+            Dd::sub_f64(b.x, a.x) / Dd::sub_f64(b.y, a.y)
+        };
+        Self { a, b, side, slope }
+    }
+
     /// Column at which the edge passes a row between those of its ends.
     #[inline]
     pub fn at(&self, y: f64) -> f64 {
-        self.at_dd(y).to_f64()
+        if self.a.x == self.b.x {
+            return self.a.x;
+        }
+        self.at_dd_mode::<false>(y).to_f64()
     }
 
-    /// Symmetric 106-bit interpolation from the nearer row endpoint so vertical reflections
-    /// evaluate identical operands.
-    #[inline]
-    fn at_dd(&self, y: f64) -> Dd {
+    /// Symmetric 106-bit interpolation from the nearer row endpoint so vertical and horizontal
+    /// reflections evaluate identical operands.
+    #[inline(always)]
+    fn at_dd_mode<const FMA: bool>(&self, y: f64) -> Dd {
+        if self.a.x == self.b.x || y == self.a.y {
+            return Dd::from(self.a.x);
+        }
+        if y == self.b.y {
+            return Dd::from(self.b.x);
+        }
         let da = Dd::sub_f64(y, self.a.y);
         let db = Dd::sub_f64(self.b.y, y);
-        let dy = Dd::sub_f64(self.b.y, self.a.y);
+        let slope = if self.slope.0 != 0. {
+            self.slope
+        } else {
+            Dd::sub_f64(self.b.x, self.a.x).div_mode::<FMA>(Dd::sub_f64(self.b.y, self.a.y))
+        };
         match da.cmp(db) {
-            std::cmp::Ordering::Less => {
-                Dd::from(self.a.x) + (da * Dd::sub_f64(self.b.x, self.a.x)) / dy
-            }
-            std::cmp::Ordering::Greater => {
-                Dd::from(self.b.x) + (db * Dd::sub_f64(self.a.x, self.b.x)) / dy
-            }
+            std::cmp::Ordering::Less => da.mul_mode::<FMA>(slope).add_f64(self.a.x),
+            std::cmp::Ordering::Greater => (-db.mul_mode::<FMA>(slope)).add_f64(self.b.x),
             std::cmp::Ordering::Equal => (Dd::from(self.a.x) + Dd::from(self.b.x)).half(),
         }
     }
@@ -169,6 +191,9 @@ pub(crate) struct Zone {
     pub expected: Expected,
     /// Whether the zone is so small or thin that rounding would change its result.
     pub exact: bool,
+    /// When the zone is a single non-exact axis-aligned rectangle `[x0, y0, x1, y1]` in local
+    /// pixel coordinates, enables exact analytical scanning with zero scanline overhead.
+    rect: Option<[f64; 4]>,
 }
 
 /// What the fractions of all pixels of a zone must add up to.
@@ -181,6 +206,22 @@ pub(crate) struct Expected {
 }
 
 impl Expected {
+    pub fn parts(self) -> [f64; 3] {
+        [self.area, self.least, self.most]
+    }
+
+    pub fn from_parts(parts: [f64; 3]) -> Result<Self> {
+        ensure!(
+            parts.iter().all(|v| v.is_finite()) && parts[0] >= 0. && parts[1] <= parts[2],
+            "invalid expected coverage range"
+        );
+        Ok(Self {
+            area: parts[0],
+            least: parts[1],
+            most: parts[2],
+        })
+    }
+
     pub fn allows(&self, selected: f64) -> bool {
         (self.least..=self.most).contains(&selected)
     }
@@ -230,6 +271,7 @@ impl Zone {
         self.edges.clear();
         self.reach.clear();
         (self.area, self.slack, self.exact) = (0., 0., false);
+        self.rect = None;
         self.expected = Expected::default();
         self.window = [0; 4];
         let Some((lo, hi)) = self.pixels.bounds() else {
@@ -271,22 +313,37 @@ impl Zone {
                     continue;
                 }
                 let down = a.y <= b.y;
-                self.edges.push(Edge {
-                    a: if down { a } else { b },
-                    b: if down { b } else { a },
-                    side: if zone_is_left == down { 1. } else { -1. },
-                });
+                self.edges.push(Edge::new(
+                    if down { a } else { b },
+                    if down { b } else { a },
+                    if zone_is_left == down { 1. } else { -1. },
+                ));
             }
         }
         self.area = area.value();
         ensure!(self.area.is_finite(), "nonfinite polygon area");
         // The order of equal edges must not depend on where a ring starts.
         self.edges.sort_unstable_by(|e, f| {
-            (e.a.y.total_cmp(&f.a.y))
-                .then_with(|| e.a.x.total_cmp(&f.a.x))
-                .then_with(|| e.b.y.total_cmp(&f.b.y))
-                .then_with(|| e.b.x.total_cmp(&f.b.x))
-                .then_with(|| e.side.total_cmp(&f.side))
+            use std::cmp::Ordering;
+            if e.a.y < f.a.y {
+                Ordering::Less
+            } else if e.a.y > f.a.y {
+                Ordering::Greater
+            } else if e.a.x < f.a.x {
+                Ordering::Less
+            } else if e.a.x > f.a.x {
+                Ordering::Greater
+            } else if e.b.y < f.b.y {
+                Ordering::Less
+            } else if e.b.y > f.b.y {
+                Ordering::Greater
+            } else if e.b.x < f.b.x {
+                Ordering::Less
+            } else if e.b.x > f.b.x {
+                Ordering::Greater
+            } else {
+                e.side.total_cmp(&f.side)
+            }
         });
         let mut reach = f64::NEG_INFINITY;
         self.reach.extend(self.edges.iter().map(|e| {
@@ -301,6 +358,30 @@ impl Zone {
         // A strip that is hardly wider than what its coordinates can tell apart would lose the
         // pixels whose part could be a rounding error.
         self.exact = self.area < (1e8 * rounding).max(1e4 * edge_blur);
+        if !self.exact
+            && self.area > 0.
+            && self.pixels.rings.len() == 1
+            && !self.pixels.rings[0].hole
+            && !self.pixels.rings[0].copy
+            && lo.x < hi.x
+            && lo.y < hi.y
+        {
+            let pts = self.pixels.ring(&self.pixels.rings[0]);
+            if pts.len() == 5 && pts[0] == pts[4] {
+                let h0 = pts[0].y == pts[1].y;
+                let alternating = (pts[1].x == pts[2].x) == h0
+                    && (pts[2].y == pts[3].y) == h0
+                    && (pts[3].x == pts[4].x) == h0;
+                let on_bounds = alternating
+                    && pts.windows(2).all(|e| {
+                        (e[0].x == e[1].x && (e[0].x == lo.x || e[0].x == hi.x))
+                            || (e[0].y == e[1].y && (e[0].y == lo.y || e[0].y == hi.y))
+                    });
+                if on_bounds {
+                    self.rect = Some([lo.x, lo.y, hi.x, hi.y]);
+                }
+            }
+        }
         let wider = i64::from(self.exact);
         let clip = |v: f64, origin: i64, more: i64, size: usize| {
             (v as i64 + origin + more).clamp(0, size as i64) as usize
@@ -380,6 +461,12 @@ impl Zone {
         }
         let all = w[0] / size[0]..(w[2] - 1) / size[0] + 1;
         let rows = w[1] / size[1]..(w[3] - 1) / size[1] + 1;
+        if self.rect.is_some() {
+            for row in rows {
+                each(row, all.clone());
+            }
+            return;
+        }
         if self.exact {
             let mut ranges: Vec<[f64; 2]> = (self.pixels.rings.iter())
                 .filter_map(|ring| {
@@ -415,7 +502,7 @@ impl Zone {
                 }
                 next += 1;
             }
-            scratch.cut_edges(top, bottom, left, right);
+            scratch.cut_edges_mode::<false>(top, bottom, left, right);
             // A block without edges lies inside the zone if its middle row does.
             ranges.clear();
             ranges.extend_from_slice(&scratch.touched);
@@ -473,17 +560,60 @@ impl Zone {
         }
         let left = (w[0] as i64 - self.origin[0]) as f64;
         let right = (w[2] as i64 - self.origin[0]) as f64;
-        let mut row = w[1];
-        let first = (row as i64 - self.origin[1]) as f64;
+        let first = (w[1] as i64 - self.origin[1]) as f64;
         if self.exact {
             let end = (w[3] as i64 - self.origin[1]) as f64;
             crate::precise::check_work(&self.edges, [left, first, right, end])?;
             return crate::precise::scan(grid, &self.world, w, out, limit, cancel);
         }
+        if let Some(rect) = self.rect {
+            return self.scan_rect(rect, w, left, right, out, limit, cancel);
+        }
+        #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+        if std::arch::is_x86_feature_detected!("fma") {
+            // SAFETY: FMA support was verified at runtime above.
+            return unsafe { self.scan_fma(w, left, right, first, scratch, out, limit, cancel) };
+        }
+        self.scan_loop::<false>(w, left, right, first, scratch, out, limit, cancel)
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    #[target_feature(enable = "fma")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn scan_fma(
+        &self,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.scan_loop::<true>(w, left, right, first, scratch, out, limit, cancel)
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_loop<const FMA: bool>(
+        &self,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut row = w[1];
         let mut next = self.reach.partition_point(|&reach| reach <= first);
         scratch.active.clear();
         while row < w[3] {
-            check_cancel(cancel)?;
+            if (row - w[1]) & 63 == 0 {
+                check_cancel(cancel)?;
+            }
             let top = (row as i64 - self.origin[1]) as f64;
             scratch.active.retain(|e| e.b.y > top);
             while let Some(edge) = self.edges.get(next).filter(|e| e.a.y < top + 1.) {
@@ -500,21 +630,234 @@ impl Zone {
                 row = (edge.a.y.floor() as i64 + self.origin[1]) as usize;
                 continue;
             }
-            scratch.cut_edges(top, top + 1., left, right);
+            scratch.cut_edges_mode::<FMA>(top, top + 1., left, right);
             let slots = scratch.touched.iter().map(|t| t[1] - t[0]).sum::<f64>() as usize;
             ensure!(
                 out.len() + slots + scratch.crossings.len() < limit,
                 "coverage plan budget exceeded"
             );
-            self.add_cells(row, scratch, &mut out.cells, cancel)?;
+            self.add_cells_mode::<FMA>(row, scratch, &mut out.cells, cancel)?;
             self.add_spans(row, left, right, scratch, &mut out.spans);
             row += 1;
         }
         Ok(())
     }
 
+    /// Exact analytical coverage for an axis-aligned rectangle `[rx0, ry0, rx1, ry1]` in local
+    /// pixel coordinates, matching the general scanline's 106-bit fractions and `doubt` clamping.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_rect(
+        &self,
+        [rx0, ry0, rx1, ry1]: [f64; 4],
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let top_w = (w[1] as i64 - self.origin[1]) as f64;
+        let bot_w = (w[3] as i64 - self.origin[1]) as f64;
+        let x0 = rx0.max(left);
+        let x1 = rx1.min(right);
+        let y0 = ry0.max(top_w);
+        let y1 = ry1.min(bot_w);
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(());
+        }
+        let r0 = (y0.floor() as i64 + self.origin[1]) as usize;
+        let r1 = (y1.ceil() as i64 + self.origin[1]) as usize;
+        let c0_local = x0.floor();
+        let c1_local = x1.ceil();
+        let c_full_lo = x0.ceil();
+        let c_full_hi = x1.floor();
+        let col_of = |x: f64| (x as i64 + self.origin[0]) as usize;
+
+        let single_col = c0_local + 1. >= c1_local && (x0 > c0_local || x1 < c0_local + 1.);
+        let has_left = !single_col && x0 > c0_local;
+        let has_right = !single_col && x1 > c_full_hi && c_full_hi >= c_full_lo;
+        let full_cols = if c_full_lo < c_full_hi {
+            (c_full_hi - c_full_lo) as usize
+        } else {
+            0
+        };
+        let full_start_col = col_of(c_full_lo);
+        let full_end_col = full_start_col + full_cols;
+        let left_col = col_of(c0_local);
+        let right_col = col_of(c_full_hi);
+
+        let w_single_dd = if single_col {
+            Dd::sub_f64(x1, x0)
+        } else {
+            Dd::ZERO
+        };
+        let w_left_dd = if has_left {
+            Dd::sub_f64(c0_local + 1., x0)
+        } else {
+            Dd::ZERO
+        };
+        let w_right_dd = if has_right {
+            Dd::sub_f64(x1, c_full_hi)
+        } else {
+            Dd::ZERO
+        };
+
+        // Count vertical edges strictly inside each boundary column so `doubt` matches `add_cells`.
+        let v_edges_in = |cx: f64| -> f64 {
+            let mut n = 0.;
+            if rx0 > cx && rx0 < cx + 1. {
+                n += 1.;
+            }
+            if rx1 > cx && rx1 < cx + 1. {
+                n += 1.;
+            }
+            n
+        };
+        let v_single = if single_col { v_edges_in(c0_local) } else { 0. };
+        let v_left = if has_left { v_edges_in(c0_local) } else { 0. };
+        let v_right = if has_right { v_edges_in(c_full_hi) } else { 0. };
+
+        let push_cell = |cells: &mut Vec<Cell>,
+                         row: usize,
+                         col: usize,
+                         fraction: f64,
+                         doubt: f64|
+         -> Result<()> {
+            if fraction > doubt {
+                ensure!(
+                    fraction <= 1. + self.slack,
+                    "coverage arithmetic outside tolerance: {fraction}"
+                );
+                cells.push(Cell {
+                    row,
+                    col,
+                    fraction: if fraction < 1. - doubt { fraction } else { 1. },
+                });
+            } else {
+                ensure!(
+                    fraction >= -doubt - self.slack,
+                    "coverage arithmetic outside tolerance: {fraction}"
+                );
+            }
+            Ok(())
+        };
+
+        let blur_x = self.blur[0];
+        let blur_y = self.blur[1];
+        for row in r0..r1 {
+            if (row - r0) & 255 == 0 {
+                check_cancel(cancel)?;
+            }
+            let y = (row as i64 - self.origin[1]) as f64;
+            let row_lo = y0.max(y);
+            let row_hi = y1.min(y + 1.);
+            let full_row = row_lo == y && row_hi == y + 1.;
+            let row_slots = if full_row {
+                usize::from(single_col)
+                    + usize::from(has_left)
+                    + usize::from(has_right)
+                    + usize::from(full_cols > 0)
+            } else {
+                (c1_local - c0_local) as usize
+            };
+            ensure!(
+                out.len() + row_slots < limit,
+                "coverage plan budget exceeded"
+            );
+            if full_row {
+                if single_col {
+                    let frac = w_single_dd.to_f64();
+                    let doubt = if v_single > 0. {
+                        v_single * blur_x
+                    } else {
+                        blur_y
+                    };
+                    push_cell(&mut out.cells, row, left_col, frac, doubt)?;
+                } else {
+                    if has_left {
+                        let frac = w_left_dd.to_f64();
+                        let doubt = if v_left > 0. { v_left * blur_x } else { blur_y };
+                        push_cell(&mut out.cells, row, left_col, frac, doubt)?;
+                    }
+                    if full_cols > 0 {
+                        out.spans.push(Span {
+                            row,
+                            start: full_start_col,
+                            end: full_end_col,
+                        });
+                    }
+                    if has_right {
+                        let frac = w_right_dd.to_f64();
+                        let doubt = if v_right > 0. {
+                            v_right * blur_x
+                        } else {
+                            blur_y
+                        };
+                        push_cell(&mut out.cells, row, right_col, frac, doubt)?;
+                    }
+                }
+            } else {
+                let hy_dd = Dd::sub_f64(row_hi, row_lo);
+                let hy = hy_dd.to_f64();
+                if single_col {
+                    let frac = (w_single_dd * hy_dd).to_f64();
+                    let doubt = if v_single > 0. {
+                        v_single * blur_x * hy
+                    } else {
+                        blur_y
+                    };
+                    push_cell(&mut out.cells, row, left_col, frac, doubt)?;
+                } else {
+                    if has_left {
+                        let frac = (w_left_dd * hy_dd).to_f64();
+                        let doubt = if v_left > 0. {
+                            v_left * blur_x * hy
+                        } else {
+                            blur_y
+                        };
+                        push_cell(&mut out.cells, row, left_col, frac, doubt)?;
+                    }
+                    if full_cols > 0 {
+                        let doubt = blur_y;
+                        if hy > doubt {
+                            ensure!(
+                                hy <= 1. + self.slack,
+                                "coverage arithmetic outside tolerance: {hy}"
+                            );
+                            let clamped = if hy < 1. - doubt { hy } else { 1. };
+                            out.cells.reserve(full_cols);
+                            for col in full_start_col..full_end_col {
+                                out.cells.push(Cell {
+                                    row,
+                                    col,
+                                    fraction: clamped,
+                                });
+                            }
+                        } else {
+                            ensure!(
+                                hy >= -doubt - self.slack,
+                                "coverage arithmetic outside tolerance: {hy}"
+                            );
+                        }
+                    }
+                    if has_right {
+                        let frac = (w_right_dd * hy_dd).to_f64();
+                        let doubt = if v_right > 0. {
+                            v_right * blur_x * hy
+                        } else {
+                            blur_y
+                        };
+                        push_cell(&mut out.cells, row, right_col, frac, doubt)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Add the pixels that edges pass through.
-    fn add_cells(
+    #[inline(always)]
+    fn add_cells_mode<const FMA: bool>(
         &self,
         row: usize,
         scratch: &mut Scratch,
@@ -530,14 +873,16 @@ impl Zone {
         } = scratch;
         through.clear();
         let mut next = 0;
+        let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
         for &[from, to] in touched.iter() {
             let mut x = from;
             while x < to {
                 if x % 1024. == 0. {
                     check_cancel(cancel)?;
                 }
+                let x1 = x + 1.;
                 let x_dd = Dd::from(x);
-                let x1_dd = Dd::from(x + 1.);
+                let x1_dd = Dd::from(x1);
                 through.retain(|p| p.right > x_dd);
                 while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
                     if piece.right > x_dd {
@@ -545,33 +890,100 @@ impl Zone {
                     }
                     next += 1;
                 }
-                let mut sum = right_of[next];
-                for piece in through.iter() {
-                    if piece.height.0 < 0. {
-                        sum = sum + piece.height;
-                    }
-                }
-                for piece in through.iter() {
-                    let part = if piece.height.0 >= 0. {
-                        piece.height * part_before(piece.left - x_dd, piece.right - x_dd)
-                    } else {
-                        (-piece.height) * part_before(x1_dd - piece.right, x1_dd - piece.left)
-                    };
-                    sum = sum + part;
-                }
-                let fraction = sum.to_f64();
-                // The area that rounding the corners can have moved into this pixel, or out of it.
-                let doubt = 3.
-                    * if through.is_empty() {
-                        self.blur[1]
-                    } else {
-                        let mut d = 0.;
-                        for piece in through.iter() {
-                            let (dx, dy) = piece.axes_in_pixel(x);
-                            d += self.blur[0] * dy + self.blur[1] * dx;
+                let sum = if through.len() == 1 {
+                    let piece = through[0];
+                    let base = right_of[next];
+                    if piece.left >= x_dd && piece.right <= x1_dd {
+                        // Common case: single edge segment wholly inside this pixel column.
+                        let unit = piece.height.1 == 0. && piece.height.0.abs() == 1.;
+                        if piece.height.0 >= 0. {
+                            let part = if piece.left == piece.right {
+                                piece.left.add_f64(-x)
+                            } else {
+                                (piece.left.add_f64(-x) + piece.right.add_f64(-x)).half()
+                            };
+                            let term = if unit {
+                                part
+                            } else {
+                                piece.height.mul_mode::<FMA>(part)
+                            };
+                            base.add_fast(term)
+                        } else {
+                            let part = if piece.left == piece.right {
+                                (-piece.left).add_f64(x1)
+                            } else {
+                                ((-piece.right).add_f64(x1) + (-piece.left).add_f64(x1)).half()
+                            };
+                            let term = if unit {
+                                part
+                            } else {
+                                (-piece.height).mul_mode::<FMA>(part)
+                            };
+                            base.add_fast(piece.height).add_fast(term)
                         }
-                        d
-                    };
+                    } else if piece.height.0 >= 0. {
+                        let part = part_before_inv_mode::<FMA>(
+                            piece.left.add_f64(-x),
+                            piece.right.add_f64(-x),
+                            piece.inv_span,
+                        );
+                        base.add_fast(piece.height.mul_mode::<FMA>(part))
+                    } else {
+                        let part = part_before_inv_mode::<FMA>(
+                            (-piece.right).add_f64(x1),
+                            (-piece.left).add_f64(x1),
+                            piece.inv_span,
+                        );
+                        base.add_fast(piece.height)
+                            .add_fast((-piece.height).mul_mode::<FMA>(part))
+                    }
+                } else {
+                    let mut sum = right_of[next];
+                    for piece in through.iter() {
+                        if piece.height.0 < 0. {
+                            sum = sum.add_fast(piece.height);
+                        }
+                    }
+                    for piece in through.iter() {
+                        let part = if piece.height.0 >= 0. {
+                            piece.height.mul_mode::<FMA>(part_before_inv_mode::<FMA>(
+                                piece.left.add_f64(-x),
+                                piece.right.add_f64(-x),
+                                piece.inv_span,
+                            ))
+                        } else {
+                            (-piece.height).mul_mode::<FMA>(part_before_inv_mode::<FMA>(
+                                (-piece.right).add_f64(x1),
+                                (-piece.left).add_f64(x1),
+                                piece.inv_span,
+                            ))
+                        };
+                        sum = sum.add_fast(part);
+                    }
+                    sum
+                };
+                let fraction = sum.to_f64();
+                // The area that rounding the corners can have moved into this pixel, or out of it:
+                // at most 4 coordinate ULPs per edge through the pixel (see docs/NUMERICS.md).
+                let doubt = if !has_blur {
+                    0.
+                } else if through.is_empty() {
+                    self.blur[1]
+                } else {
+                    let mut d = 0.;
+                    for piece in through.iter() {
+                        let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
+                            (
+                                (piece.right.to_f64() - piece.left.to_f64()).max(0.),
+                                piece.height.to_f64().abs(),
+                            )
+                        } else {
+                            piece.axes_in_pixel(x)
+                        };
+                        d += self.blur[0] * dy + self.blur[1] * dx;
+                    }
+                    d
+                };
                 if fraction > doubt {
                     ensure!(
                         fraction <= 1. + self.slack,
@@ -645,53 +1057,104 @@ impl Dd {
     const ZERO: Self = Self(0., 0.);
     const ONE: Self = Self(1., 0.);
 
-    #[inline]
+    #[inline(always)]
     fn norm(hi: f64, lo: f64) -> Self {
         let (s, e) = crate::rounding::two_sum(hi, lo);
         Self(s + 0., e + 0.)
     }
 
-    #[inline]
+    #[inline(always)]
     fn from(v: f64) -> Self {
         Self(v + 0., 0.)
     }
 
-    #[inline]
+    #[inline(always)]
     fn sub_f64(a: f64, b: f64) -> Self {
         Self::norm(a, -b)
     }
 
-    #[inline]
+    /// Exact 106-bit sum of `self` and a single `f64`, bit-identical to `self + Dd::from(rhs)`.
+    #[inline(always)]
+    fn add_f64(self, rhs: f64) -> Self {
+        let (s, e) = crate::rounding::two_sum(self.0, rhs);
+        let (hi, lo) = crate::rounding::two_sum(s, e + self.1);
+        Self(hi + 0., lo + 0.)
+    }
+
+    /// Bit-exact addition taking single-component fast paths when either operand has `lo == 0`.
+    #[inline(always)]
+    fn add_fast(self, rhs: Self) -> Self {
+        if self.1 == 0. {
+            if self.0 == 0. {
+                rhs
+            } else {
+                rhs.add_f64(self.0)
+            }
+        } else if rhs.1 == 0. {
+            if rhs.0 == 0. {
+                self
+            } else {
+                self.add_f64(rhs.0)
+            }
+        } else {
+            self + rhs
+        }
+    }
+
+    #[inline(always)]
+    fn mul_f64_mode<const FMA: bool>(self, rhs: f64) -> Self {
+        let (p, e) = two_prod_mode::<FMA>(self.0, rhs);
+        Self::norm(p, e + self.1 * rhs)
+    }
+
+    #[inline(always)]
+    fn mul_mode<const FMA: bool>(self, rhs: Self) -> Self {
+        let (p, e) = two_prod_mode::<FMA>(self.0, rhs.0);
+        Self::norm(p, e + (self.0 * rhs.1 + self.1 * rhs.0))
+    }
+
+    #[inline(always)]
+    fn div_mode<const FMA: bool>(self, rhs: Self) -> Self {
+        let q1 = self.0 / rhs.0;
+        let r = self - rhs.mul_f64_mode::<FMA>(q1);
+        let q2 = r.0 / rhs.0;
+        let r = r - rhs.mul_f64_mode::<FMA>(q2);
+        let q3 = r.0 / rhs.0;
+        let (s, e) = crate::rounding::two_sum(q1, q2);
+        Self::norm(s, e + q3)
+    }
+
+    #[inline(always)]
     fn half(self) -> Self {
         Self(self.0 * 0.5 + 0., self.1 * 0.5 + 0.)
     }
 
-    #[inline]
+    #[inline(always)]
     fn scale_sign(self, sign: f64) -> Self {
         if sign < 0. { -self } else { self }
     }
 
-    #[inline]
+    #[inline(always)]
     fn to_f64(self) -> f64 {
         self.0
     }
 
-    #[inline]
+    #[inline(always)]
     fn cmp(self, other: Self) -> std::cmp::Ordering {
         (self.0.total_cmp(&other.0)).then_with(|| self.1.total_cmp(&other.1))
     }
 
-    #[inline]
+    #[inline(always)]
     fn max(self, other: Self) -> Self {
         if self.cmp(other).is_ge() { self } else { other }
     }
 
-    #[inline]
+    #[inline(always)]
     fn min(self, other: Self) -> Self {
         if self.cmp(other).is_le() { self } else { other }
     }
 
-    #[inline]
+    #[inline(always)]
     fn floor(self) -> f64 {
         let f = self.0.floor();
         if f == self.0 && self.1 < 0. {
@@ -701,7 +1164,7 @@ impl Dd {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn ceil(self) -> f64 {
         let c = self.0.ceil();
         if c == self.0 && self.1 > 0. {
@@ -713,7 +1176,7 @@ impl Dd {
 }
 
 impl PartialOrd for Dd {
-    #[inline]
+    #[inline(always)]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(*other))
     }
@@ -721,7 +1184,7 @@ impl PartialOrd for Dd {
 
 impl std::ops::Neg for Dd {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn neg(self) -> Self {
         Self(-self.0 + 0., -self.1 + 0.)
     }
@@ -729,7 +1192,7 @@ impl std::ops::Neg for Dd {
 
 impl std::ops::Add for Dd {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn add(self, rhs: Self) -> Self {
         let (s, e) = crate::rounding::two_sum(self.0, rhs.0);
         let (t, f) = crate::rounding::two_sum(self.1, rhs.1);
@@ -740,19 +1203,18 @@ impl std::ops::Add for Dd {
 
 impl std::ops::Sub for Dd {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn sub(self, rhs: Self) -> Self {
         self + (-rhs)
     }
 }
 
-#[inline]
-fn two_prod(a: f64, b: f64) -> (f64, f64) {
+#[inline(always)]
+fn two_prod_mode<const FMA: bool>(a: f64, b: f64) -> (f64, f64) {
     let p = a * b;
-    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
-    let err = a.mul_add(b, -p);
-    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
-    let err = {
+    let err = if FMA || cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        a.mul_add(b, -p)
+    } else {
         const SPLIT: f64 = 134_217_729.0;
         let ca = a * SPLIT;
         let cb = b * SPLIT;
@@ -767,40 +1229,48 @@ fn two_prod(a: f64, b: f64) -> (f64, f64) {
 
 impl std::ops::Mul for Dd {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn mul(self, rhs: Self) -> Self {
-        let (p, e) = two_prod(self.0, rhs.0);
-        Self::norm(p, e + (self.0 * rhs.1 + self.1 * rhs.0))
+        self.mul_mode::<false>(rhs)
     }
 }
 
 impl std::ops::Div for Dd {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn div(self, rhs: Self) -> Self {
-        let q1 = self.0 / rhs.0;
-        let r = self - Self::from(q1) * rhs;
-        let q2 = r.0 / rhs.0;
-        let r = r - Self::from(q2) * rhs;
-        let q3 = r.0 / rhs.0;
-        let (s, e) = crate::rounding::two_sum(q1, q2);
-        Self::norm(s, e + q3)
+        self.div_mode::<false>(rhs)
     }
 }
 
-/// Average fraction of `[0, 1]` lying before a segment spanning `[a, b]` (`a <= b`).
-#[inline]
-fn part_before(a: Dd, b: Dd) -> Dd {
+/// Average fraction of `[0, 1]` lying before a segment spanning `[a, b]` (`a <= b`), using
+/// precomputed `inv_span = 1 / (b - a)` when the piece spans multiple pixel columns.
+#[inline(always)]
+fn part_before_inv_mode<const FMA: bool>(a: Dd, b: Dd, inv_span: Dd) -> Dd {
     if a >= Dd::ZERO && b <= Dd::ONE {
         return (a + b).half();
     }
+    if a <= Dd::ZERO && b >= Dd::ONE {
+        let num = b.add_f64(-0.5);
+        return if inv_span.0 != 0. {
+            num.mul_mode::<FMA>(inv_span)
+        } else {
+            num.div_mode::<FMA>(b - a)
+        };
+    }
     let from = a.max(Dd::ZERO);
     let to = b.min(Dd::ONE);
-    let span = b - a;
-    if span.0 == 0. {
-        return from;
+    let num = ((from + to).half().mul_mode::<FMA>(to - from)) + (b - to);
+    if inv_span.0 != 0. {
+        num.mul_mode::<FMA>(inv_span)
+    } else {
+        let span = b - a;
+        if span.0 == 0. {
+            from
+        } else {
+            num.div_mode::<FMA>(span)
+        }
     }
-    (((from + to).half() * (to - from)) + (b - to)) / span
 }
 
 /// Pixels that a zone covers: runs of whole pixels, and single pixels with their covered part.
@@ -841,6 +1311,8 @@ struct Piece {
     right: Dd,
     /// Height of the piece, negative if the zone lies to its right.
     height: Dd,
+    /// Precomputed `1 / (right - left)` when the piece crosses multiple pixel columns, else 0.
+    inv_span: Dd,
 }
 
 impl Piece {
@@ -880,7 +1352,8 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     /// Cut all active edges to the rows from `top` to `bottom`.
-    fn cut_edges(&mut self, top: f64, bottom: f64, left: f64, right: f64) {
+    #[inline(always)]
+    fn cut_edges_mode<const FMA: bool>(&mut self, top: f64, bottom: f64, left: f64, right: f64) {
         self.pieces.clear();
         self.touched.clear();
         self.crossings.clear();
@@ -890,23 +1363,74 @@ impl Scratch {
         let right_dd = Dd::from(right);
         let mut beyond = Dd::ZERO;
         for edge in &self.active {
+            if edge.a.y == edge.b.y {
+                let (lo_x, hi_x) = if edge.a.x <= edge.b.x {
+                    (edge.a.x, edge.b.x)
+                } else {
+                    (edge.b.x, edge.a.x)
+                };
+                let (first, end) = (lo_x.floor().max(left), hi_x.ceil().min(right));
+                if first < end {
+                    self.touched.push([first, end]);
+                }
+                continue;
+            }
+            if edge.a.x == edge.b.x {
+                let x = edge.a.x;
+                let from = edge.a.y.max(top);
+                let to = edge.b.y.min(bottom);
+                let (first, end) = (x.floor().max(left), x.ceil().min(right));
+                if first < end {
+                    self.touched.push([first, end]);
+                }
+                if edge.a.y <= middle && middle < edge.b.y {
+                    if x <= left {
+                        self.enclosed -= edge.side;
+                    } else if x < right {
+                        self.crossings.push((x, edge.side));
+                    }
+                }
+                let height = Dd::sub_f64(to, from).scale_sign(edge.side);
+                if height.0 != 0. {
+                    let x_dd = Dd::from(x);
+                    if x_dd > left_dd {
+                        if x_dd >= right_dd {
+                            beyond = beyond.add_fast(height);
+                        } else {
+                            self.pieces.push(Piece {
+                                left: x_dd,
+                                right: x_dd,
+                                height,
+                                inv_span: Dd::ZERO,
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             let (u, from) = if edge.a.y >= top {
                 (Dd::from(edge.a.x), edge.a.y)
             } else {
-                (edge.at_dd(top), top)
+                (edge.at_dd_mode::<FMA>(top), top)
             };
             let (v, to) = if edge.b.y <= bottom {
                 (Dd::from(edge.b.x), edge.b.y)
             } else {
-                (edge.at_dd(bottom), bottom)
+                (edge.at_dd_mode::<FMA>(bottom), bottom)
             };
             let (lo, hi) = if u.cmp(v).is_le() { (u, v) } else { (v, u) };
-            let (first, end) = (lo.floor().max(left), hi.ceil().min(right));
+            let (lo_fl, hi_cl) = (lo.floor(), hi.ceil());
+            let (first, end) = (lo_fl.max(left), hi_cl.min(right));
             if first < end {
                 self.touched.push([first, end]);
             }
             if edge.a.y <= middle && middle < edge.b.y {
-                let x = edge.at(middle);
+                let x = if edge.a.y <= top && edge.b.y >= bottom {
+                    let (s, e) = crate::rounding::two_sum(u.0, v.0);
+                    ((s + (e + (u.1 + v.1))) * 0.5) + 0.
+                } else {
+                    edge.at_dd_mode::<FMA>(middle).to_f64()
+                };
                 if x <= left {
                     self.enclosed -= edge.side;
                 } else if x < right {
@@ -916,35 +1440,83 @@ impl Scratch {
             let height = Dd::sub_f64(to, from).scale_sign(edge.side);
             if height.0 != 0. && hi > left_dd {
                 if lo >= right_dd {
-                    beyond = beyond + height;
+                    beyond = beyond.add_fast(height);
                 } else {
+                    let inv_span = if hi_cl > lo_fl + 1. {
+                        let span = hi - lo;
+                        if span.0 > 0. {
+                            Dd::ONE.div_mode::<FMA>(span)
+                        } else {
+                            Dd::ZERO
+                        }
+                    } else {
+                        Dd::ZERO
+                    };
                     self.pieces.push(Piece {
                         left: lo,
                         right: hi,
                         height,
+                        inv_span,
                     });
                 }
             }
         }
         join(&mut self.touched);
-        self.crossings
-            .sort_unstable_by(|a, b| (a.0.total_cmp(&b.0)).then_with(|| a.1.total_cmp(&b.1)));
+        match self.crossings.len() {
+            0 | 1 => {}
+            2 => {
+                let a = self.crossings[0];
+                let b = self.crossings[1];
+                if (a.0.total_cmp(&b.0))
+                    .then_with(|| a.1.total_cmp(&b.1))
+                    .is_gt()
+                {
+                    self.crossings.swap(0, 1);
+                }
+            }
+            _ => self
+                .crossings
+                .sort_unstable_by(|a, b| (a.0.total_cmp(&b.0)).then_with(|| a.1.total_cmp(&b.1))),
+        }
         self.right_of.clear();
         if self.touched.is_empty() {
             return;
         }
-        self.pieces.sort_by(|a, b| a.left.cmp(b.left));
+        match self.pieces.len() {
+            0 | 1 => {}
+            2 => {
+                if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
+                    self.pieces.swap(0, 1);
+                }
+            }
+            _ => self.pieces.sort_by(|a, b| a.left.cmp(b.left)),
+        }
         self.right_of.resize(self.pieces.len() + 1, beyond);
         for (i, piece) in self.pieces.iter().enumerate().rev() {
-            self.right_of[i] = self.right_of[i + 1] + piece.height;
+            self.right_of[i] = self.right_of[i + 1].add_fast(piece.height);
         }
     }
 }
 
 /// Sort ranges and join those that touch.
 fn join(ranges: &mut Vec<[f64; 2]>) {
-    if ranges.len() < 2 {
-        return;
+    match ranges.len() {
+        0 | 1 => return,
+        2 => {
+            let (mut a, mut b) = (ranges[0], ranges[1]);
+            if a[0].total_cmp(&b[0]).is_gt() {
+                std::mem::swap(&mut a, &mut b);
+            }
+            if b[0] <= a[1] {
+                ranges[0] = [a[0], a[1].max(b[1])];
+                ranges.truncate(1);
+            } else {
+                ranges[0] = a;
+                ranges[1] = b;
+            }
+            return;
+        }
+        _ => {}
     }
     ranges.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
     ranges.dedup_by(|next, last| {

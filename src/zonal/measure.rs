@@ -198,7 +198,10 @@ impl Engine<'_> {
                 tasks.len(),
                 self.query.cancel,
                 || Worker::new(&batch, workers),
-                |worker, i| worker.run(&jobs[tasks[i].jobs.clone()], tasks[i].group),
+                |worker, i| {
+                    let task = &tasks[i];
+                    worker.run(&jobs[task.jobs.clone()], task.group, task.split_block)
+                },
             )?;
         }
         Ok(())
@@ -239,6 +242,7 @@ impl Engine<'_> {
         &self,
         tiling: &Tiling,
         (tile, part): (u64, Bounds),
+        tight: bool,
         groups: &[Group],
         ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut Visit<'_>,
@@ -246,11 +250,17 @@ impl Engine<'_> {
         if groups.is_empty() {
             return Ok(());
         }
-        let window = tiling.window(tile_at(tile));
+        let (window, view_shift) = tiling.read_window(tile, part, tight);
+        let ground_part = if view_shift == [0, 0] {
+            part.0
+        } else {
+            [0, 0, window[2], window[3]]
+        };
         let mut read = |areas: Option<&TypedBandView<'_>>| {
             self.read_bands(
                 tiling,
                 (tile, part),
+                tight,
                 groups,
                 ready,
                 &mut |band, view, stored| {
@@ -265,7 +275,7 @@ impl Engine<'_> {
         let Some(ground) = &self.ground else {
             return read(None);
         };
-        ground.with(window, part.0, self.query.cancel, |areas| {
+        ground.with(window, ground_part, self.query.cancel, |areas| {
             read(Some(&TypedBandView::of(areas, None, window[2], window[3])))
         })
     }
@@ -275,6 +285,7 @@ impl Engine<'_> {
         &self,
         tiling: &Tiling,
         (tile, part): (u64, Bounds),
+        tight: bool,
         groups: &[Group],
         ready: &mut dyn FnMut() -> Result<()>,
         visit: &mut dyn FnMut(usize, &TypedBandView<'_>, Option<&TypedBandView<'_>>) -> Result<()>,
@@ -306,6 +317,7 @@ impl Engine<'_> {
                 query.source,
                 tile,
                 part,
+                tight,
                 &group.bands,
                 &query.nodata,
                 query.cancel,
@@ -427,6 +439,9 @@ struct Task {
     jobs: Range<usize>,
     /// Position in [`Batch::groups`].
     group: usize,
+    /// True when another task also reads from the same spatial block, so local readers should
+    /// decode full strips once into cache rather than issuing partial-then-full strip decodes.
+    split_block: bool,
 }
 
 /// Zones that are measured together, for some of the bands.
@@ -552,10 +567,13 @@ impl<'a> Batch<'a> {
                 vec![Task {
                     jobs: 0..jobs.len(),
                     group: 0,
+                    split_block: false,
                 }]
             };
         }
         let bands = self.groups[0].len() as u64;
+        let source = self.engine.query.source;
+        let tile_decode = (bands * self.tiling.tile_bytes(source) as u64).min(1 << 20);
         let effort = |job: &Job| {
             let (window, corners) = if job.block == WHOLE {
                 let found = &self.survey.found[job.zone as usize];
@@ -571,30 +589,49 @@ impl<'a> Batch<'a> {
             let pixels = window[2].saturating_sub(window[0]) * window[3].saturating_sub(window[1]);
             4096 + 64 * u64::from(corners) + bands * pixels as u64
         };
-        let per_group = jobs.iter().map(effort).sum::<u64>();
+        let block = |job: &Job| self.tiling.block_of(job.key);
+        let mut distinct_blocks = 0u64;
+        let mut prev_block = None;
+        for job in jobs {
+            let b = block(job);
+            if prev_block != Some(b) {
+                distinct_blocks += 1;
+                prev_block = Some(b);
+            }
+        }
+        let per_group = jobs.iter().map(effort).sum::<u64>() + distinct_blocks * tile_decode;
         let total = per_group * self.groups.len() as u64;
         let wanted = (self.engine.threads * TASKS_PER_THREAD) as u64;
         let enough = if self.engine.requests > 0 && self.groups.len() > 1 {
             let spatial_tasks = self.engine.workers.div_ceil(self.groups.len()).max(1) as u64;
             (per_group / spatial_tasks).max(1 << 22)
         } else {
-            (total / wanted).clamp(1 << 20, 1 << 24)
+            (total / wanted).clamp(1 << 18, 1 << 24)
         };
-        let block = |job: &Job| self.tiling.block_of(job.key);
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
             sum += effort(job);
             let next = jobs.get(i + 1);
-            let can_end = self.keeps_chunks || next.is_none_or(|next| block(next) != block(job));
+            let block_end = next.is_none_or(|next| block(next) != block(job));
+            if block_end {
+                sum += tile_decode;
+            }
+            let can_end = self.keeps_chunks || block_end;
             if (sum >= enough && can_end) || next.is_none() {
+                let range = first..i + 1;
+                let split_block = (range.start > 0
+                    && block(&jobs[range.start - 1]) == block(&jobs[range.start]))
+                    || (range.end < jobs.len()
+                        && block(&jobs[range.end]) == block(&jobs[range.end - 1]));
                 tasks.extend((0..self.groups.len()).map(|group| Task {
-                    jobs: first..i + 1,
+                    jobs: range.clone(),
                     group,
+                    split_block,
                 }));
                 (first, sum) = (i + 1, 0);
             }
         }
-        if !self.shares_chunks {
+        if !self.shares_chunks && tile_decode < (256 << 10) {
             return tasks;
         }
         // Start with different chunks, so that the workers do not wait for the same one.
@@ -635,6 +672,21 @@ impl<'a> Batch<'a> {
     }
 }
 
+/// True iff `(spans, cells)` covers every single pixel of a `tw × th` tile with fraction 1.0.
+#[inline]
+pub(super) fn covers_full_tile(
+    spans: &[crate::coverage::Span],
+    cells: &[crate::coverage::Cell],
+    tw: usize,
+    th: usize,
+) -> bool {
+    if !cells.is_empty() || spans.is_empty() {
+        return false;
+    }
+    let covered: usize = spans.iter().map(|s| s.end - s.start).sum();
+    covered == tw * th
+}
+
 /// A job whose pixels were found, but not read yet.
 struct Open {
     job: Job,
@@ -652,6 +704,7 @@ struct Worker<'a> {
     workers: usize,
     supply: Supply<'a>,
     group: usize,
+    split_block: bool,
     reader: Reader<'a>,
     /// An own copy.
     needs: Needs,
@@ -675,6 +728,7 @@ impl<'a> Worker<'a> {
             workers,
             supply: Supply::new(batch.engine, workers),
             group: 0,
+            split_block: false,
             reader: Reader::new(batch.engine)?,
             needs: batch.engine.needs.copy(),
             scratch: Scratch::default(),
@@ -689,8 +743,9 @@ impl<'a> Worker<'a> {
     }
 
     /// Work on jobs for one group of bands.
-    fn run(&mut self, jobs: &[Job], group: usize) -> Result<()> {
+    fn run(&mut self, jobs: &[Job], group: usize, split_block: bool) -> Result<()> {
         self.group = group;
+        self.split_block = split_block;
         let batch = self.batch;
         let bands = batch.groups[group].len() as u64;
         let (engine, tiling) = (batch.engine, &batch.tiling);
@@ -764,33 +819,172 @@ impl<'a> Worker<'a> {
         self.states.clear();
         (self.states).resize_with(pieces.len() * bands, || Some(State::new(needs)));
         let groups = engine.groups(&batch.tiling, raster_bands);
-        // What is read, in this order: each group of each tile.
-        let tiles = pieces.chunk_by(|a, b| a.tile == b.tile);
-        let tiles: Vec<(&[Piece], Bounds)> = tiles
-            .map(|pieces| (pieces, self.pixels.bounds(pieces)))
-            .collect();
-        let part = |i: usize| {
-            let (pieces, part) = tiles[i / groups.len()];
+
+        // Eligible queries on sources with stored leaf summaries (e.g. SKV) satisfy any full-tile
+        // piece from the precomputed leaf summary without touching or prefetching raw tile data.
+        let summary_provider = (needs.recipe.simple
+            && !needs.any_areas()
+            && !needs.any_weights()
+            && !needs.extrema_coords
+            && engine.query.nodata.is_empty())
+        .then(|| engine.query.source.stored_summaries())
+        .flatten()
+        .filter(|provider| {
+            let layout = provider.summary_layout();
+            [layout.tile_edge, layout.tile_edge] == batch.tiling.tile && !layout.levels.is_empty()
+        });
+        let summary_nx = summary_provider.map_or(0, |p| p.summary_layout().levels[0].0);
+
+        let mut is_full = if summary_provider.is_some() {
+            Vec::with_capacity(pieces.len())
+        } else {
+            Vec::new()
+        };
+        let mut summary_nodes = Vec::new();
+        struct TilePlan<'p> {
+            pieces: &'p [Piece],
+            offset: usize,
+            part: Bounds,
+            has_full: bool,
+            has_partial: bool,
+            summary_node: usize,
+        }
+        let mut tile_plans = Vec::new();
+        let mut raw_tiles: Vec<(u64, Bounds)> = Vec::new();
+        let mut offset = 0usize;
+        for tile_pieces in pieces.chunk_by(|a, b| a.tile == b.tile) {
+            let tile_key_val = tile_pieces[0].tile;
+            let (tx, ty) = tile_at(tile_key_val);
+            let tile_window = batch.tiling.window((tx, ty));
+            if summary_provider.is_some() {
+                let mut has_full = false;
+                let mut partial_bounds = Bounds::NOTHING;
+                for piece in tile_pieces {
+                    let (spans, cells) = self.pixels.of(piece);
+                    let full = covers_full_tile(spans, cells, tile_window[2], tile_window[3]);
+                    is_full.push(full);
+                    if full {
+                        has_full = true;
+                    } else {
+                        Pixels::merge_bounds(&mut partial_bounds, self.pixels.piece_bounds(piece));
+                    }
+                }
+                let has_partial = !partial_bounds.is_empty();
+                let summary_node = ty * summary_nx + tx;
+                if has_full {
+                    summary_nodes.push(summary_node);
+                }
+                if has_partial {
+                    raw_tiles.push((tile_key_val, partial_bounds));
+                }
+                tile_plans.push(TilePlan {
+                    pieces: tile_pieces,
+                    offset,
+                    part: partial_bounds,
+                    has_full,
+                    has_partial,
+                    summary_node,
+                });
+            } else {
+                let part = self.pixels.bounds(tile_pieces);
+                raw_tiles.push((tile_key_val, part));
+                tile_plans.push(TilePlan {
+                    pieces: tile_pieces,
+                    offset,
+                    part,
+                    has_full: false,
+                    has_partial: true,
+                    summary_node: 0,
+                });
+            }
+            offset += tile_pieces.len();
+        }
+
+        if let Some(provider) = summary_provider
+            && engine.requests > 0
+            && !summary_nodes.is_empty()
+        {
+            for chunk in raster_bands.chunks(20) {
+                provider.prefetch_summary_nodes(&summary_nodes, chunk, engine.query.cancel)?;
+            }
+        }
+
+        let part_wanted = |i: usize| {
+            let (tile, part) = raw_tiles[i / groups.len()];
             Wanted {
-                window: batch.tiling.part(pieces[0].tile, part),
+                window: batch.tiling.part(tile, part),
                 bands: &groups[i % groups.len()].bands,
             }
         };
-        let (mut next, parts) = (0, tiles.len() * groups.len());
+        let (mut next, parts) = (0, raw_tiles.len() * groups.len());
         let mut ready = || {
             next += 1;
-            self.supply.get((next - 1..parts).map(part))
+            self.supply.get((next - 1..parts).map(part_wanted))
         };
         let mut states = &mut self.states[..];
-        for &(pieces, part) in &tiles {
-            let (these, others) = states.split_at_mut(pieces.len() * bands);
+        let mut summaries = Vec::new();
+        for plan in &tile_plans {
+            let (these, others) = states.split_at_mut(plan.pieces.len() * bands);
             states = others;
-            let place = (pieces[0].tile, part);
-            let tile_window = batch.tiling.window(tile_at(place.0));
+            let full_flags = if summary_provider.is_some() {
+                Some(&is_full[plan.offset..plan.offset + plan.pieces.len()])
+            } else {
+                None
+            };
+            if plan.has_full
+                && let Some(provider) = summary_provider
+            {
+                summaries.clear();
+                for chunk in raster_bands.chunks(20) {
+                    summaries.extend(provider.read_summary(
+                        plan.summary_node,
+                        chunk,
+                        engine.query.cancel,
+                    )?);
+                }
+                ensure!(
+                    summaries.len() == bands,
+                    "source returned incompatible summary band count"
+                );
+                let flags = full_flags.expect("summary flags set when has_full");
+                for (&full, piece_states) in flags.iter().zip(these.chunks_mut(bands)) {
+                    if !full {
+                        continue;
+                    }
+                    for (slot, summary) in piece_states.iter_mut().zip(&summaries) {
+                        let state = slot.as_mut().context("a state was used twice")?;
+                        state.acc.merge_summary(
+                            summary.sum,
+                            summary.valid_count,
+                            summary.min,
+                            summary.max,
+                        );
+                    }
+                }
+            }
+            if !plan.has_partial {
+                continue;
+            }
+            let tile_key_val = plan.pieces[0].tile;
+            let tile_window = batch.tiling.window(tile_at(tile_key_val));
             let tile_origin = [tile_window[0], tile_window[1]];
+            let read_part = if self.split_block && engine.requests == 0 && engine.ground.is_none() {
+                Bounds([plan.part.0[0], 0, plan.part.0[2], tile_window[3]])
+            } else {
+                plan.part
+            };
+            let (_, view_shift) = batch.tiling.read_window(tile_key_val, read_part, true);
+            let place = (tile_key_val, read_part);
             let mut each = |band: usize, view: &TypedBandView<'_>, weights: Weights<'_>| {
-                for (piece, states) in pieces.iter().zip(these.chunks_mut(bands)) {
-                    let state = states[band].as_mut().context("a state was used twice")?;
+                for (pi, (piece, piece_states)) in
+                    plan.pieces.iter().zip(these.chunks_mut(bands)).enumerate()
+                {
+                    if full_flags.is_some_and(|flags| flags[pi]) {
+                        continue;
+                    }
+                    let state = piece_states[band]
+                        .as_mut()
+                        .context("a state was used twice")?;
                     let (spans, cells) = self.pixels.of(piece);
                     let cancel = engine.query.cancel;
                     state.add(
@@ -798,6 +992,7 @@ impl<'a> Worker<'a> {
                         view,
                         weights,
                         tile_origin,
+                        view_shift,
                         spans,
                         cells,
                         memory,
@@ -806,7 +1001,7 @@ impl<'a> Worker<'a> {
                 }
                 Ok(())
             };
-            engine.read_tile(&batch.tiling, place, &groups, &mut ready, &mut each)?;
+            engine.read_tile(&batch.tiling, place, true, &groups, &mut ready, &mut each)?;
         }
 
         for (i, piece) in pieces.iter().enumerate() {

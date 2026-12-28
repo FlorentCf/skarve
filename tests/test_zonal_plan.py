@@ -1,0 +1,353 @@
+"""Tests for reusable compiled polygon stencils (prepare_zones / ZonalPlan / load_zones_plan)
+and the 4-ULP positive-support boundary contract across Direct, SKV, and ZonalPlan."""
+import math
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import skarve
+
+
+def _write_uncompressed_geotiff(path: Path, arr: np.ndarray, transform, epsg: int, nodata=None):
+    """Minimal pure-Python GeoTIFF writer (zero GDAL dependency, portable across all OSes)."""
+    if arr.ndim == 2:
+        bands = [arr]
+    else:
+        bands = [arr[i] for i in range(arr.shape[0])]
+    h, w = bands[0].shape
+    nb = len(bands)
+    dt = bands[0].dtype
+    if dt == np.float32:
+        bps, sf = 32, 3
+    elif dt == np.int16:
+        bps, sf = 16, 2
+    else:
+        raise ValueError(dt)
+    interleaved = np.stack(bands, axis=-1).astype(dt.newbyteorder("<"), copy=False)
+    pixel_bytes = interleaved.tobytes()
+
+    scale_x = abs(float(transform[1]))
+    scale_y = abs(float(transform[5]))
+    tie = struct.pack("<6d", 0.0, 0.0, 0.0, float(transform[0]), float(transform[3]), 0.0)
+    scale = struct.pack("<3d", scale_x, scale_y, 0.0)
+    model_type = 2 if epsg == 4326 else 1
+    crs_key = 2048 if epsg == 4326 else 3072
+    geokeys = struct.pack("<16H", 1, 1, 0, 3, 1024, 0, 1, model_type, 1025, 0, 1, 1, crs_key, 0, 1, epsg)
+    bps_blob = struct.pack(f"<{nb}H", *([bps] * nb))
+    sf_blob = struct.pack(f"<{nb}H", *([sf] * nb))
+
+    cursor = 8 + len(pixel_bytes)
+    extras = []
+
+    def alloc(blob: bytes) -> int:
+        nonlocal cursor
+        if cursor & 1:
+            cursor += 1
+        off = cursor
+        extras.append((off, blob))
+        cursor += len(blob)
+        return off
+
+    scale_off = alloc(scale)
+    tie_off = alloc(tie)
+    gk_off = alloc(geokeys)
+    bps_val = alloc(bps_blob) if nb > 2 else int.from_bytes(bps_blob.ljust(4, b"\0"), "little")
+    sf_val = alloc(sf_blob) if nb > 2 else int.from_bytes(sf_blob.ljust(4, b"\0"), "little")
+    entries = [
+        (256, 4, 1, w),
+        (257, 4, 1, h),
+        (258, 3, nb, bps_val),
+        (259, 3, 1, 1),
+        (262, 3, 1, 1),
+        (273, 4, 1, 8),
+        (277, 3, 1, nb),
+        (278, 4, 1, h),
+        (279, 4, 1, len(pixel_bytes)),
+        (284, 3, 1, 1),
+        (339, 3, nb, sf_val),
+        (33550, 12, 3, scale_off),
+        (33922, 12, 6, tie_off),
+        (34735, 3, 16, gk_off),
+    ]
+    if nodata is not None:
+        nd_bytes = f"{nodata}\0".encode("ascii")
+        nd_val = alloc(nd_bytes) if len(nd_bytes) > 4 else int.from_bytes(nd_bytes.ljust(4, b"\0"), "little")
+        entries.append((42113, 2, len(nd_bytes), nd_val))
+    entries.sort(key=lambda e: e[0])
+
+    if cursor & 1:
+        cursor += 1
+    ifd_off = cursor
+    out = bytearray(ifd_off + 2 + len(entries) * 12 + 4)
+    out[0:8] = struct.pack("<2sHI", b"II", 42, ifd_off)
+    out[8 : 8 + len(pixel_bytes)] = pixel_bytes
+    for off, blob in extras:
+        out[off : off + len(blob)] = blob
+    struct.pack_into("<H", out, ifd_off, len(entries))
+    pos = ifd_off + 2
+    for tag, typ, cnt, val in entries:
+        struct.pack_into("<HHII", out, pos, tag, typ, cnt, val)
+        pos += 12
+    struct.pack_into("<I", out, pos, 0)
+    path.write_bytes(out)
+
+
+def _assert_numpy_bit_exact(a: dict, b: dict):
+    assert list(a.keys()) == list(b.keys())
+    for k in a:
+        x = np.asarray(a[k])
+        y = np.asarray(b[k])
+        assert x.shape == y.shape, k
+        if np.issubdtype(x.dtype, np.floating):
+            assert np.array_equal(np.isnan(x), np.isnan(y)), f"nan mismatch on {k}"
+            m = ~np.isnan(x)
+            assert np.array_equal(x[m].view(np.uint64), y[m].view(np.uint64)), f"bit mismatch on {k}"
+        else:
+            assert np.array_equal(x, y), f"mismatch on {k}"
+
+
+def test_prepare_zones_parity_skv_changing_layers_and_disk_roundtrip(tmp_path):
+    tr = (1000.0, 1.0, 0.0, 2032.0, 0.0, -1.0)
+    crs = "EPSG:3857"
+    rng = np.random.default_rng(42)
+    layer1 = rng.integers(0, 30, size=(32, 32)).astype(np.float32)
+    layer2 = rng.uniform(-50.0, 100.0, size=(32, 32)).astype(np.float32)
+    layer2[::3, ::4] = -9999.0
+    weights_arr = rng.uniform(0.5, 5.0, size=(32, 32)).astype(np.float32)
+    all_nd = np.full((32, 32), -9999.0, dtype=np.float32)
+
+    tif1 = tmp_path / "layer1.tif"
+    tif2 = tmp_path / "layer2.tif"
+    wtif = tmp_path / "weights.tif"
+    skv1 = tmp_path / "layer1.skv"
+    _write_uncompressed_geotiff(tif1, layer1, tr, 3857, nodata=-9999)
+    _write_uncompressed_geotiff(tif2, layer2, tr, 3857, nodata=-9999)
+    _write_uncompressed_geotiff(wtif, weights_arr, tr, 3857, nodata=-9999)
+    with skarve.Skarve() as eng:
+        with eng.infuse(str(tif1)) as src:
+            src.compile(str(skv1))
+
+    features = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "rect"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[1002.2, 2002.3], [1022.7, 2002.3], [1022.7, 2021.8], [1002.2, 2021.8], [1002.2, 2002.3]]],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "holed"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [[1004.0, 2004.0], [1028.0, 2004.0], [1028.0, 2028.0], [1004.0, 2028.0], [1004.0, 2004.0]],
+                        [[1010.0, 2010.0], [1010.0, 2018.0], [1018.0, 2018.0], [1018.0, 2010.0], [1010.0, 2010.0]],
+                    ],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "diamond"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[1006.0, 2008.0], [1008.0, 2003.0], [1010.0, 2008.0], [1008.0, 2013.0], [1006.0, 2008.0]]],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "empty"},
+                "geometry": None,
+            },
+        ],
+    }
+
+    stats = ["count", "sum", "mean", "min", "max", "std", "median", "p25", "p75", "majority", "weighted_mean"]
+    with skarve.prepare_zones(features, tif1, crs=crs, include=["zone_id"]) as plan:
+        assert plan.rows == 4
+        assert plan.touching == 3
+        assert plan.retained_bytes > 0
+        assert plan.build_ms >= 0.0
+
+        # Parity across GeoTIFF, SKV, NumPy array, all-NoData array, multi-raster dict, and threads 1 vs 2
+        for target, extra in [
+            (tif1, {"weights": wtif}),
+            (skv1, {"weights": wtif}),
+            (tif2, {"weights": wtif, "nodata": [0.0]}),
+            (all_nd, {"transform": tr, "raster_crs": crs, "nodata": -9999.0, "weights": "area"}),
+        ]:
+            ref = skarve.zonal_stats(
+                features, target, stats, crs=crs, include=["zone_id"], output="numpy", threads=1, **extra
+            )
+            for th in (1, 2):
+                got = plan.zonal_stats(target, stats, output="numpy", threads=th, **extra)
+                _assert_numpy_bit_exact(got, ref)
+
+        # Multi-raster dict
+        ref_multi = skarve.zonal_stats(
+            features, {"a": tif1, "b": tif2}, ["count", "sum", "mean"], crs=crs, include=["zone_id"], output="numpy"
+        )
+        got_multi = plan.zonal_stats({"a": tif1, "b": tif2}, ["count", "sum", "mean"], output="numpy")
+        _assert_numpy_bit_exact(got_multi, ref_multi)
+
+        # Save, reload, and verify corruption fails closed
+        plan_path = tmp_path / "zones.skzp"
+        saved = plan.save(plan_path)
+        assert saved["bytes"] > 40
+        assert len(saved["blake3"]) == 64
+
+        with skarve.load_zones_plan(plan_path) as reloaded:
+            got_disk = reloaded.zonal_stats(tif2, ["count", "sum", "mean", "median"], output="numpy")
+            ref_disk = skarve.zonal_stats(features, tif2, ["count", "sum", "mean", "median"], crs=crs, output="numpy")
+            _assert_numpy_bit_exact(got_disk, ref_disk)
+
+        bad_path = tmp_path / "corrupt.skzp"
+        blob = bytearray(plan_path.read_bytes())
+        blob[-1] ^= 0xFF
+        bad_path.write_bytes(blob)
+        with pytest.raises(skarve.EngineError, match="checksum mismatch"):
+            skarve.load_zones_plan(bad_path)
+
+    # Closed plan must refuse further queries
+    with pytest.raises(skarve.EngineError, match="closed"):
+        plan.zonal_stats(tif1, ["sum"], output="numpy")
+
+
+def test_prepare_zones_rejects_incompatible_grids(tmp_path):
+    tr = (0.0, 1.0, 0.0, 16.0, 0.0, -1.0)
+    arr = np.ones((16, 16), dtype=np.float32)
+    zones = [{"type": "Polygon", "coordinates": [[[2.0, 2.0], [10.0, 2.0], [10.0, 10.0], [2.0, 10.0], [2.0, 2.0]]]}]
+
+    with skarve.prepare_zones(zones, arr, transform=tr, raster_crs="EPSG:3857", crs="EPSG:3857") as plan:
+        # Half-pixel shift rejected
+        with pytest.raises((skarve.RequestError, skarve.EngineError), match="match prepared zones"):
+            plan.zonal_stats(arr, ["sum"], transform=(0.5, 1.0, 0.0, 16.0, 0.0, -1.0), raster_crs="EPSG:3857", output="numpy")
+        # Dimension mismatch rejected
+        with pytest.raises((skarve.RequestError, skarve.EngineError), match="match prepared zones"):
+            plan.zonal_stats(np.ones((15, 16), dtype=np.float32), ["sum"], transform=tr, raster_crs="EPSG:3857", output="numpy")
+        # CRS mismatch rejected
+        with pytest.raises((skarve.RequestError, skarve.EngineError), match="match prepared zones"):
+            plan.zonal_stats(arr, ["sum"], transform=tr, raster_crs="EPSG:4326", output="numpy")
+
+
+def test_four_ulp_positive_support_direct_skv_and_plan(tmp_path):
+    """PR #20 #8158430691: at x = 4,000,000 m (1 ULP = 2^-31 m), k <= 4 ULPs snap to pixel
+    boundary while k >= 5 ULPs (including k=5 and k=22) preserve exact positive coverage across
+    Direct GeoTIFF, SKV, and ZonalPlan."""
+    tr = (4_000_000.0, 1.0, 0.0, 4_000_016.0, 0.0, -1.0)
+    data = np.full((16, 16), -32768, dtype=np.int16)
+    data[10, 6] = 8192
+    tif = tmp_path / "probe.tif"
+    skv = tmp_path / "probe.skv"
+    _write_uncompressed_geotiff(tif, data, tr, 3857, nodata=-32768)
+    with skarve.Skarve() as eng:
+        with eng.infuse(str(tif)) as src:
+            src.compile(str(skv))
+
+    ulp = math.ldexp(1.0, -31)
+    steps = [0, 4, 5, 22, 23]
+    zones = [
+        {
+            "type": "Polygon",
+            "coordinates": [[
+                [4_000_004.0, 4_000_005.0],
+                [4_000_006.0 + k * ulp, 4_000_005.0],
+                [4_000_006.0 + k * ulp, 4_000_005.5],
+                [4_000_004.0, 4_000_005.5],
+                [4_000_004.0, 4_000_005.0],
+            ]],
+        }
+        for k in steps
+    ]
+    stats = ["count", "min", "max", "mean", "median"]
+    res_dir = skarve.zonal_stats(zones, tif, stats, crs="EPSG:3857", output="numpy")
+    res_skv = skarve.zonal_stats(zones, skv, stats, crs="EPSG:3857", output="numpy")
+    with skarve.prepare_zones(zones, tif, crs="EPSG:3857") as plan:
+        res_plan_dir = plan.zonal_stats(tif, stats, output="numpy")
+        res_plan_skv = plan.zonal_stats(skv, stats, output="numpy")
+
+    _assert_numpy_bit_exact(res_dir, res_skv)
+    _assert_numpy_bit_exact(res_dir, res_plan_dir)
+    _assert_numpy_bit_exact(res_dir, res_plan_skv)
+
+    for idx, k in enumerate(steps):
+        if k <= 4:
+            assert res_dir["count"][idx] == 0.0
+            assert np.isnan(res_dir["max"][idx])
+            assert np.isnan(res_dir["median"][idx])
+        else:
+            assert res_dir["count"][idx] == pytest.approx(k * ulp * 0.5, rel=1e-12)
+            assert res_dir["min"][idx] == 8192.0
+            assert res_dir["max"][idx] == 8192.0
+            assert res_dir["mean"][idx] == 8192.0
+            assert res_dir["median"][idx] == 8192.0
+
+
+def test_zonal_plan_direct_dispatch_tight_non_native_and_edge_geometries(tmp_path):
+    """Covers Astra PR #20 #8158553125 acceptance cases: direct zonal_stats(plan, ...),
+    tight non-native tile reads (including extrema coords, area, weights), rotated rejection,
+    multipart, overlapping, subpixel, zero-area contact, and exact diamond 4-quadrant tie."""
+    tr = (0.0, 1.0, 0.0, 16.0, 0.0, -1.0)
+    crs = "EPSG:3857"
+    # 4-quadrant values around diamond center (8, 8) to test exact 4-quadrant tie symmetry
+    arr = np.zeros((16, 16), dtype=np.float32)
+    for r in range(16):
+        for c in range(16):
+            arr[r, c] = (10.0 if c < 8 else 20.0) + (0.0 if r < 8 else 20.0)
+    tif = tmp_path / "sym.tif"
+    skv = tmp_path / "sym.skv"
+    _write_uncompressed_geotiff(tif, arr, tr, 3857)
+    with skarve.Skarve() as eng:
+        with eng.infuse(str(tif)) as src:
+            rec = src.compile(str(skv), chunk_edge=64)
+            assert rec["predictor"] == "byte_delta_v1"
+
+    zones = [
+        # Exact 4-quadrant symmetric diamond (PR #20 #8114769802)
+        {"type": "Polygon", "coordinates": [[[6.0, 8.0], [8.0, 3.0], [10.0, 8.0], [8.0, 13.0], [6.0, 8.0]]]},
+        # Multipart overlapping with diamond
+        {
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[1.25, 1.25], [4.75, 1.25], [4.75, 4.75], [1.25, 4.75], [1.25, 1.25]]],
+                [[[7.0, 7.0], [9.5, 7.0], [9.5, 9.5], [7.0, 9.5], [7.0, 7.0]]],
+            ],
+        },
+        # Subpixel sliver inside cell (row=12, col=11)
+        {"type": "Polygon", "coordinates": [[[11.1, 3.1], [11.100001, 3.1], [11.100001, 3.6], [11.1, 3.6], [11.1, 3.1]]]},
+        # Zero-area boundary contact along x=8.0
+        {"type": "Polygon", "coordinates": [[[5.0, 10.0], [8.0, 10.0], [8.0, 12.0], [5.0, 12.0], [5.0, 10.0]]]},
+    ]
+    stats = ["count", "sum", "mean", "min", "max", "min_center_x", "min_center_y", "max_center_x", "max_center_y", "p25", "median", "p75", "majority", "area", "weighted_mean"]
+    ref = skarve.zonal_stats(zones, tif, stats, crs=crs, weights="area", output="numpy", threads=1)
+
+    # Use explicit tile_size=[8, 8] to force non-native tight sub-window reads on tif, skv, and NumPy!
+    with skarve.prepare_zones(zones, tif, crs=crs, tile_size=(8, 8)) as plan:
+        # Passing ZonalPlan directly to skarve.zonal_stats(...)
+        for target, extra in [
+            (tif, {"weights": "area"}),
+            (skv, {"weights": "area"}),
+            (arr, {"transform": tr, "raster_crs": crs, "weights": "area"}),
+        ]:
+            for th in (1, 2):
+                got = skarve.zonal_stats(plan, target, stats, output="numpy", threads=th, **extra)
+                _assert_numpy_bit_exact(got, ref)
+                # Verify exact 4-quadrant inverted-CDF tie on diamond: p25=10, median=20, p75=30, majority=10
+                assert got["p25"][0] == 10.0
+                assert got["median"][0] == 20.0
+                assert got["p75"][0] == 30.0
+                assert got["majority"][0] == 10.0
+
+        # Passing build-time options with ZonalPlan must fail closed
+        with pytest.raises(ValueError, match="prepare_zones"):
+            skarve.zonal_stats(plan, tif, ["sum"], reproject=True, output="numpy")
+
+        # Rotated grid must be rejected
+        with pytest.raises((skarve.RequestError, skarve.EngineError)):
+            skarve.zonal_stats(plan, arr, ["sum"], transform=(0.0, 1.0, 0.1, 16.0, 0.1, -1.0), raster_crs=crs, output="numpy")
+

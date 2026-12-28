@@ -4,11 +4,10 @@ from __future__ import annotations
 import contextlib
 import math
 import os
-import re
 import sys
 
-from skarve import data_arrays, projection, reader
-from skarve.common import BUCKETS, SERVERS, need, suffix_of
+from skarve import projection
+from skarve.common import BUCKETS, SERVERS, need, run_cancellable, suffix_of
 from skarve.engine import Engine, EngineError, RequestError, Source
 from skarve.zones import LONGITUDE_LATITUDE
 
@@ -59,7 +58,7 @@ def is_weights_raster(weights):
         return False
     if isinstance(weights, bool):
         raise TypeError("weights cannot be a bool")
-    if isinstance(weights, str) and re.fullmatch(r"\w+", weights) and not os.path.exists(weights):
+    if isinstance(weights, str) and weights and all(c.isalnum() or c == "_" for c in weights) and not os.path.exists(weights):
         raise RequestError(f'weights are the number of a band, or "area", or another raster, and not {weights!r}')
     return not hasattr(weights, "__index__") or getattr(weights, "ndim", 0) > 0
 
@@ -102,14 +101,15 @@ class Raster:
 class Rasters:
     """The rasters of one call, in one engine. What was not open before is closed at the end."""
 
-    def __init__(self, *, raster_crs, zones_crs, missing, threads):
+    def __init__(self, *, raster_crs, zones_crs, missing, threads, engine=None):
         # As text, or `None` if the caller does not name them.
         self.raster_crs = None if raster_crs is None else projection.text(raster_crs)
         self.zones_crs = None if zones_crs is None else projection.text(zones_crs)
         # Values that mark missing pixels, besides those that a raster itself names.
         self.missing = missing
-        self.server = reader.Server(threads)
-        self.engine, self.is_own_engine = None, False
+        self._threads = threads
+        self._server = None
+        self.engine, self.is_own_engine = engine, False
         self.all, self.weights = [], None
         # Whether there can be several, so that names of columns begin with that of the raster.
         self.have_names = False
@@ -117,6 +117,19 @@ class Rasters:
         self.warnings = []
         # Sources that were not open before.
         self._opened = []
+
+    @property
+    def server(self):
+        if self._server is None:
+            from skarve import reader
+
+            self._server = reader.Server(self._threads)
+        return self._server
+
+    def run_engine(self, work):
+        if self._server is not None:
+            return self._server.run(self.engine, work)
+        return run_cancellable(self.engine, work)
 
     def open(self, raster, transform=None, weights=None, weights_transform=None):
         """Open the rasters of a call, and the one with the weights if there is one."""
@@ -157,13 +170,16 @@ class Rasters:
             for id in self._opened:
                 with contextlib.suppress(EngineError):
                     self.engine.close_source(id)
-        self.server.close()
+        if self._server is not None:
+            self._server.close()
 
     def _choose_engine(self):
         sources = [raster.source for raster in (*self.all, self.weights) if raster and raster.source]
         for source in sources:
             source._ensure_open()
         engines = {id(source.engine): source.engine for source in sources}
+        if self.engine is not None:
+            engines[id(self.engine)] = self.engine
         if len(engines) > 1:
             raise ValueError("the sources of one call have to belong to the same Skarve object")
         self.engine = next(iter(engines.values()), None)
@@ -188,7 +204,7 @@ class Rasters:
                    "crs": self.zones_crs, "raster_crs": self.raster_crs}
         # Before the work, which can be interrupted. To close what was not opened does no harm.
         self._opened += [asked["id"] for asked in (*wanted, *wanted_weights) if "spec" in asked]
-        answer = self.server.run(self.engine, lambda: self.engine.call(request))
+        answer = self.run_engine(lambda: self.engine.call(request))
         self.warnings += answer["warnings"]
         answers = [*answer["rasters"], answer["weights"]]
         for raster, asked, found in zip([*rasters, *weights], [*wanted, *wanted_weights], answers):
@@ -255,6 +271,8 @@ class Rasters:
         if hasattr(raster, "data_vars"):
             raise _choose_one(raster)
         if _is_data_array(raster):
+            from skarve import data_arrays
+
             name = name or raster.name and str(raster.name)
             found = data_arrays.file_of(raster)
             if found:
@@ -283,6 +301,8 @@ class Rasters:
 def _all_of(raster):
     """The rasters of a call with their names, if they have any, and whether there can be several."""
     if hasattr(raster, "data_vars"):
+        from skarve import data_arrays
+
         found = data_arrays.rasters_of(raster)
         if not found:
             raise _choose_one(raster)
@@ -309,9 +329,15 @@ def _find_file(name, dataset, bands, assumed_crs, missing):
     is_file = dataset.mode == "r" and type(dataset).__name__ == "DatasetReader" and (
         location.startswith((*SERVERS, *BUCKETS)) or os.path.isfile(location)
     )
+    if "/vsimem/" in location:
+        clean_location = None
+    elif location.startswith("WarpedVRT(") and location.endswith(")"):
+        clean_location = location[10:-1]
+    else:
+        clean_location = location
     return Raster(
         name,
-        location=None if "/vsimem/" in location else re.sub(r"^WarpedVRT\((.*)\)$", r"\1", location),
+        location=clean_location,
         spec={"location": location, "bands": bands} if is_file else None,
         is_right=lambda found: _is_the_same(dataset, bands, found),
         read=lambda _: _from_dataset(dataset, assumed_crs, missing, None, bands),
@@ -339,6 +365,8 @@ def _geotransform(transform):
 
 
 def _from_array(values, transform, crs, missing):
+    from skarve import reader
+
     np, transform = need("numpy", "an array"), _geotransform(transform)
     if hasattr(values, "dask"):
         return reader.from_variable(values, transform, crs, missing=missing)
@@ -347,6 +375,8 @@ def _from_array(values, transform, crs, missing):
 
 
 def _open_with_rasterio(spec, error):
+    import re
+
     location = str(spec.get("location", ""))
     # A name such as netcdf:file.nc:variable, but not a path on another drive of Windows.
     has_driver = re.match(r"\w{2,}:(?!//)", location) or location.startswith("/vsi")
@@ -376,6 +406,8 @@ def _open_with_rasterio(spec, error):
 
 def _from_dataset(dataset, assumed_crs, missing, crs=None, bands=None, server=None):
     """A dataset of rasterio that rasterio has to read. With a server, that closes it."""
+    from skarve import reader
+
     if crs is None and dataset.crs:
         crs = dataset.crs.to_string()
     if crs is None:

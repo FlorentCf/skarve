@@ -394,6 +394,66 @@ pub unsafe extern "C" fn re_zonal_stats(
     unsafe { answer(handle, request_json, work) }
 }
 
+/// Compile a reusable polygon coverage stencil bound to a target pixel grid and register it in
+/// `handle`'s session under `request_json["id"]`. Returns a JSON envelope describing the plan
+/// (row counts, tile counts, retained memory, and build timing) that must be freed with
+/// `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, and `request_json` a valid NUL-terminated UTF-8
+/// string. `zones_array` and `zones_schema` must both be null, or point to a valid Arrow array of
+/// type binary or large_binary that does not change during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_prepare_zones(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    zones_array: *const arrow_abi::ArrowArray,
+    zones_schema: *const arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let work = |session: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        anyhow::ensure!(
+            zones_array.is_null() == zones_schema.is_null(),
+            "zones_array and zones_schema must both be null or both be non-null"
+        );
+        let zones = if zones_array.is_null() {
+            None
+        } else {
+            Some(unsafe { arrow_abi::borrow_wkb_array(zones_array, zones_schema) }?)
+        };
+        let zones = zones.as_ref().map(|zones| zones as &dyn zonal::Zones);
+        let info = zonal::request::prepare_plan(session, request, zones, cancel)?;
+        Ok(info.to_string())
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
+/// Compute statistics using a previously prepared coverage stencil (`re_prepare_zones` or
+/// `load_zonal_plan`) against one or more open rasters with an identical pixel grid. Exports the
+/// columnar Arrow struct array to `out_array`/`out_schema` and returns a JSON envelope that must
+/// be freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle, `request_json` a valid NUL-terminated UTF-8 string,
+/// and `out_array`/`out_schema` writable structures.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_zonal_stats_plan(
+    handle: *mut Handle,
+    request_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let work = |session: &mut session::Session, request: &str, cancel: &AtomicBool| {
+        let answer = zonal::request::run_plan(session, request, cancel)?;
+        arrow_abi::export_columns(answer.columns, answer.zones, out_array, out_schema)?;
+        Ok(serde_json::json!({
+            "rows": answer.zones, "touching": answer.touching, "invalid": answer.invalid,
+            "faults": answer.faults, "warnings": answer.warnings,
+        })
+        .to_string())
+    };
+    unsafe { answer(handle, request_json, work) }
+}
+
 /// Read the zones of a file, for `re_zonal_stats`. `request_json` says which file and what else is
 /// wanted of it. The result is an Arrow array of type large_binary with an outline for each zone.
 /// Returns a JSON envelope with their properties that must be freed with `re_free_string`.
