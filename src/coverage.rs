@@ -120,7 +120,25 @@ impl Edge {
     /// Column at which the edge passes a row between those of its ends.
     #[inline]
     pub fn at(&self, y: f64) -> f64 {
-        self.a.x + (y - self.a.y) * (self.b.x - self.a.x) / (self.b.y - self.a.y)
+        self.at_dd(y).to_f64()
+    }
+
+    /// Symmetric 106-bit interpolation from the nearer row endpoint so vertical reflections
+    /// evaluate identical operands.
+    #[inline]
+    fn at_dd(&self, y: f64) -> Dd {
+        let da = Dd::sub_f64(y, self.a.y);
+        let db = Dd::sub_f64(self.b.y, y);
+        let dy = Dd::sub_f64(self.b.y, self.a.y);
+        match da.cmp(db) {
+            std::cmp::Ordering::Less => {
+                Dd::from(self.a.x) + (da * Dd::sub_f64(self.b.x, self.a.x)) / dy
+            }
+            std::cmp::Ordering::Greater => {
+                Dd::from(self.b.x) + (db * Dd::sub_f64(self.a.x, self.b.x)) / dy
+            }
+            std::cmp::Ordering::Equal => (Dd::from(self.a.x) + Dd::from(self.b.x)).half(),
+        }
     }
 }
 
@@ -143,8 +161,8 @@ pub(crate) struct Zone {
     pub area: f64,
     /// Columns and rows of the raster that the zone can touch: `[x0, y0, x1, y1]`.
     pub window: [usize; 4],
-    /// How far rounding can have moved a corner, in pixels.
-    blur: f64,
+    /// How far rounding can have moved a corner along columns and rows, in pixels.
+    pub(crate) blur: [f64; 2],
     /// How far the fractions of a pixel may be outside 0 to 1, because parts overlap slightly.
     slack: f64,
     /// What the fractions of all pixels must add up to.
@@ -223,7 +241,7 @@ impl Zone {
         let last = [first[0] + grid.width as f64, first[1] + grid.height as f64];
         let mut near = None;
         self.edges.reserve(self.pixels.points.len());
-        let (mut area, mut length) = (Sum::default(), 0.);
+        let (mut area, mut length, mut edge_blur) = (Sum::default(), 0., 0.);
         for ring in &self.pixels.rings {
             let points = self.pixels.ring(ring);
             let signed = signed_area(points);
@@ -246,7 +264,9 @@ impl Zone {
             let zone_is_left = (signed > 0.) != ring.hole;
             for edge in points.windows(2) {
                 let (a, b) = (edge[0], edge[1]);
-                length += (b.x - a.x).abs() + (b.y - a.y).abs();
+                let (dx, dy) = ((b.x - a.x).abs(), (b.y - a.y).abs());
+                length += dx + dy;
+                edge_blur += self.blur[0] * dy + self.blur[1] * dx;
                 if !is_near {
                     continue;
                 }
@@ -274,13 +294,13 @@ impl Zone {
             reach
         }));
 
-        // Rounding moves every edge by up to about one unit in the last place of the largest
-        // coordinate. That must not change the area by more than a hundred millionth.
+        // Rounding moves every edge in local pixel space by up to about one unit in the last place
+        // of the largest local coordinate. That must not change the area by more than 1e-8.
         let extent = hi.x.max(hi.y).max(-lo.x).max(-lo.y).max(1.);
-        let rounding = 2. * f64::EPSILON * extent + place.moved;
+        let rounding = 2. * f64::EPSILON * extent * length;
         // A strip that is hardly wider than what its coordinates can tell apart would lose the
         // pixels whose part could be a rounding error.
-        self.exact = self.area < (1e8 * rounding).max(1e4 * self.blur) * length;
+        self.exact = self.area < (1e8 * rounding).max(1e4 * edge_blur);
         let wider = i64::from(self.exact);
         let clip = |v: f64, origin: i64, more: i64, size: usize| {
             (v as i64 + origin + more).clamp(0, size as i64) as usize
@@ -303,11 +323,12 @@ impl Zone {
             ensure!(self.area > 0., "invalid polygon: it has no area");
         }
         // What `Checker` accepts, in pixels.
+        let max_blur = self.blur[0].max(self.blur[1]);
         self.slack =
-            2. * crate::shape_check::NEGLIGIBLE * self.area + self.blur * (length + 8.) + 1e-9;
+            2. * crate::shape_check::NEGLIGIBLE * self.area + edge_blur + 8. * max_blur + 1e-9;
         let more = 1e-8 + self.area * 1e-10 + self.slack;
         // Pixels whose part of the zone could be a rounding error are left out.
-        let less = more + 4. * self.blur * (length + self.edges.len() as f64);
+        let less = more + 4. * (edge_blur + max_blur * self.edges.len() as f64);
         self.expected = Expected {
             area: self.area,
             least: if inside { self.area - less } else { 0. },
@@ -318,10 +339,20 @@ impl Zone {
 
     /// Free what only [`place`](Self::place) needs.
     pub fn shrink(&mut self) {
-        self.pixels = Shape::default();
         if !self.exact {
+            self.pixels = Shape::default();
             self.world = Shape::default();
         }
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + std::mem::size_of_val(&self.edges[..])
+            + std::mem::size_of_val(&self.reach[..])
+            + std::mem::size_of_val(&self.world.points[..])
+            + std::mem::size_of_val(&self.world.rings[..])
+            + std::mem::size_of_val(&self.pixels.points[..])
+            + std::mem::size_of_val(&self.pixels.rings[..])
     }
 
     pub fn vertices(&self) -> usize {
@@ -505,25 +536,42 @@ impl Zone {
                 if x % 1024. == 0. {
                     check_cancel(cancel)?;
                 }
-                through.retain(|p| p.right > x);
-                while let Some(piece) = pieces.get(next).filter(|p| p.left < x + 1.) {
-                    if piece.right > x {
+                let x_dd = Dd::from(x);
+                let x1_dd = Dd::from(x + 1.);
+                through.retain(|p| p.right > x_dd);
+                while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
+                    if piece.right > x_dd {
                         through.push(*piece);
                     }
                     next += 1;
                 }
                 let mut sum = right_of[next];
                 for piece in through.iter() {
-                    sum.add(piece.height * piece.left_part(x));
+                    if piece.height.0 < 0. {
+                        sum = sum + piece.height;
+                    }
                 }
-                let fraction = sum.value();
+                for piece in through.iter() {
+                    let part = if piece.height.0 >= 0. {
+                        piece.height * part_before(piece.left - x_dd, piece.right - x_dd)
+                    } else {
+                        (-piece.height) * part_before(x1_dd - piece.right, x1_dd - piece.left)
+                    };
+                    sum = sum + part;
+                }
+                let fraction = sum.to_f64();
                 // The area that rounding the corners can have moved into this pixel, or out of it.
-                let mut doubt = self.blur * (through.len() + 2) as f64;
-                if fraction <= doubt || fraction >= 1. - doubt {
-                    // Short edges move less. Otherwise a tiny zone would have no pixel at all.
-                    let length: f64 = through.iter().map(|piece| piece.length(x)).sum();
-                    doubt = doubt.min(3. * self.blur * length);
-                }
+                let doubt = 3.
+                    * if through.is_empty() {
+                        self.blur[1]
+                    } else {
+                        let mut d = 0.;
+                        for piece in through.iter() {
+                            let (dx, dy) = piece.axes_in_pixel(x);
+                            d += self.blur[0] * dy + self.blur[1] * dx;
+                        }
+                        d
+                    };
                 if fraction > doubt {
                     ensure!(
                         fraction <= 1. + self.slack,
@@ -589,6 +637,172 @@ impl Zone {
     }
 }
 
+/// Normalized 106-bit double-double (`hi + lo`, with `|lo| <= 0.5 ulp(hi)` and canonical `+0.0`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Dd(f64, f64);
+
+impl Dd {
+    const ZERO: Self = Self(0., 0.);
+    const ONE: Self = Self(1., 0.);
+
+    #[inline]
+    fn norm(hi: f64, lo: f64) -> Self {
+        let (s, e) = crate::rounding::two_sum(hi, lo);
+        Self(s + 0., e + 0.)
+    }
+
+    #[inline]
+    fn from(v: f64) -> Self {
+        Self(v + 0., 0.)
+    }
+
+    #[inline]
+    fn sub_f64(a: f64, b: f64) -> Self {
+        Self::norm(a, -b)
+    }
+
+    #[inline]
+    fn half(self) -> Self {
+        Self(self.0 * 0.5 + 0., self.1 * 0.5 + 0.)
+    }
+
+    #[inline]
+    fn scale_sign(self, sign: f64) -> Self {
+        if sign < 0. { -self } else { self }
+    }
+
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self.0
+    }
+
+    #[inline]
+    fn cmp(self, other: Self) -> std::cmp::Ordering {
+        (self.0.total_cmp(&other.0)).then_with(|| self.1.total_cmp(&other.1))
+    }
+
+    #[inline]
+    fn max(self, other: Self) -> Self {
+        if self.cmp(other).is_ge() { self } else { other }
+    }
+
+    #[inline]
+    fn min(self, other: Self) -> Self {
+        if self.cmp(other).is_le() { self } else { other }
+    }
+
+    #[inline]
+    fn floor(self) -> f64 {
+        let f = self.0.floor();
+        if f == self.0 && self.1 < 0. {
+            f - 1.
+        } else {
+            f
+        }
+    }
+
+    #[inline]
+    fn ceil(self) -> f64 {
+        let c = self.0.ceil();
+        if c == self.0 && self.1 > 0. {
+            c + 1.
+        } else {
+            c
+        }
+    }
+}
+
+impl PartialOrd for Dd {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(*other))
+    }
+}
+
+impl std::ops::Neg for Dd {
+    type Output = Self;
+    #[inline]
+    fn neg(self) -> Self {
+        Self(-self.0 + 0., -self.1 + 0.)
+    }
+}
+
+impl std::ops::Add for Dd {
+    type Output = Self;
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        let (s, e) = crate::rounding::two_sum(self.0, rhs.0);
+        let (t, f) = crate::rounding::two_sum(self.1, rhs.1);
+        let (hi, m) = crate::rounding::two_sum(s, e + t);
+        Self::norm(hi, m + f)
+    }
+}
+
+impl std::ops::Sub for Dd {
+    type Output = Self;
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        self + (-rhs)
+    }
+}
+
+#[inline]
+fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    let err = a.mul_add(b, -p);
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    let err = {
+        const SPLIT: f64 = 134_217_729.0;
+        let ca = a * SPLIT;
+        let cb = b * SPLIT;
+        let a_hi = ca - (ca - a);
+        let a_lo = a - a_hi;
+        let b_hi = cb - (cb - b);
+        let b_lo = b - b_hi;
+        ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+    };
+    (p, err)
+}
+
+impl std::ops::Mul for Dd {
+    type Output = Self;
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        let (p, e) = two_prod(self.0, rhs.0);
+        Self::norm(p, e + (self.0 * rhs.1 + self.1 * rhs.0))
+    }
+}
+
+impl std::ops::Div for Dd {
+    type Output = Self;
+    #[inline]
+    fn div(self, rhs: Self) -> Self {
+        let q1 = self.0 / rhs.0;
+        let r = self - Self::from(q1) * rhs;
+        let q2 = r.0 / rhs.0;
+        let r = r - Self::from(q2) * rhs;
+        let q3 = r.0 / rhs.0;
+        let (s, e) = crate::rounding::two_sum(q1, q2);
+        Self::norm(s, e + q3)
+    }
+}
+
+/// Average fraction of `[0, 1]` lying before a segment spanning `[a, b]` (`a <= b`).
+#[inline]
+fn part_before(a: Dd, b: Dd) -> Dd {
+    if a >= Dd::ZERO && b <= Dd::ONE {
+        return (a + b).half();
+    }
+    let from = a.max(Dd::ZERO);
+    let to = b.min(Dd::ONE);
+    let span = b - a;
+    if span.0 == 0. {
+        return from;
+    }
+    (((from + to).half() * (to - from)) + (b - to)) / span
+}
+
 /// Pixels that a zone covers: runs of whole pixels, and single pixels with their covered part.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Covered {
@@ -623,29 +837,25 @@ impl Covered {
 /// The piece of an edge inside the current row.
 #[derive(Clone, Copy, Debug)]
 struct Piece {
-    left: f64,
-    right: f64,
+    left: Dd,
+    right: Dd,
     /// Height of the piece, negative if the zone lies to its right.
-    height: f64,
+    height: Dd,
 }
 
 impl Piece {
-    /// Width and height together of its part in the pixel at column `x`, which it touches.
-    fn length(&self, x: f64) -> f64 {
-        let width = self.right.min(x + 1.) - self.left.max(x);
-        let share = width / (self.right - self.left);
-        width + self.height.abs() * if share.is_finite() { share } else { 1. }
-    }
-
-    /// The part of the pixel at column `x`, which this piece touches, that lies to its left.
+    /// Horizontal and vertical spans `(dx, dy)` of this piece inside pixel column `x`.
     #[inline]
-    fn left_part(&self, x: f64) -> f64 {
-        let (a, b) = (self.left - x, self.right - x);
-        if a >= 0. && b <= 1. {
-            return (a + b) * 0.5;
-        }
-        let (from, to) = (a.max(0.), b.min(1.));
-        ((from + to) * 0.5 * (to - from) + (b - to)) / (b - a)
+    fn axes_in_pixel(&self, x: f64) -> (f64, f64) {
+        let (left, right) = (self.left.to_f64(), self.right.to_f64());
+        let width = (right.min(x + 1.) - left.max(x)).max(0.);
+        let span = right - left;
+        let share = if span > 0. {
+            (width / span).min(1.)
+        } else {
+            1.
+        };
+        (width, self.height.to_f64().abs() * share)
     }
 }
 
@@ -657,7 +867,7 @@ pub(crate) struct Scratch {
     /// Their pieces inside the row, from left to right.
     pieces: Vec<Piece>,
     /// For each piece the height of it and all pieces after it.
-    right_of: Vec<Sum>,
+    right_of: Vec<Dd>,
     /// Pieces that touch the current pixel.
     through: Vec<Piece>,
     /// Pixels that edges pass through: `[from, to)`, in order.
@@ -676,19 +886,21 @@ impl Scratch {
         self.crossings.clear();
         self.enclosed = 0.;
         let middle = (top + bottom) * 0.5;
-        let mut beyond = Sum::default();
+        let left_dd = Dd::from(left);
+        let right_dd = Dd::from(right);
+        let mut beyond = Dd::ZERO;
         for edge in &self.active {
             let (u, from) = if edge.a.y >= top {
-                (edge.a.x, edge.a.y)
+                (Dd::from(edge.a.x), edge.a.y)
             } else {
-                (edge.at(top), top)
+                (edge.at_dd(top), top)
             };
             let (v, to) = if edge.b.y <= bottom {
-                (edge.b.x, edge.b.y)
+                (Dd::from(edge.b.x), edge.b.y)
             } else {
-                (edge.at(bottom), bottom)
+                (edge.at_dd(bottom), bottom)
             };
-            let (lo, hi) = (u.min(v), u.max(v));
+            let (lo, hi) = if u.cmp(v).is_le() { (u, v) } else { (v, u) };
             let (first, end) = (lo.floor().max(left), hi.ceil().min(right));
             if first < end {
                 self.touched.push([first, end]);
@@ -701,10 +913,10 @@ impl Scratch {
                     self.crossings.push((x, edge.side));
                 }
             }
-            let height = (to - from) * edge.side;
-            if height != 0. && hi > left {
-                if lo >= right {
-                    beyond.add(height);
+            let height = Dd::sub_f64(to, from).scale_sign(edge.side);
+            if height.0 != 0. && hi > left_dd {
+                if lo >= right_dd {
+                    beyond = beyond + height;
                 } else {
                     self.pieces.push(Piece {
                         left: lo,
@@ -721,12 +933,10 @@ impl Scratch {
         if self.touched.is_empty() {
             return;
         }
-        self.pieces.sort_by(|a, b| a.left.total_cmp(&b.left));
+        self.pieces.sort_by(|a, b| a.left.cmp(b.left));
         self.right_of.resize(self.pieces.len() + 1, beyond);
         for (i, piece) in self.pieces.iter().enumerate().rev() {
-            let mut sum = self.right_of[i + 1];
-            sum.add(piece.height);
-            self.right_of[i] = sum;
+            self.right_of[i] = self.right_of[i + 1] + piece.height;
         }
     }
 }
@@ -901,7 +1111,7 @@ fn clip_every_pixel(
                 fraction >= -zone.slack && fraction <= 1. + zone.slack,
                 "coverage arithmetic outside tolerance: {fraction}"
             );
-            if fraction > zone.blur * 4. {
+            if fraction > zone.blur[0].max(zone.blur[1]) * 4. {
                 out.cells.push(Cell {
                     row,
                     col,

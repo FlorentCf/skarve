@@ -13,7 +13,10 @@ use anyhow::{Error, Result, bail, ensure};
 use std::{
     mem::{size_of_val, swap},
     ops::Range,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 /// Zones that a worker checks before it takes the next ones.
@@ -22,6 +25,8 @@ const ZONES_PER_CHECK: usize = 256;
 const CORNERS_AT_ONCE: usize = 1 << 15;
 /// Memory for zones that were reprojected or repaired, so that this need not be repeated.
 const KEPT_BYTES: usize = 256 << 20;
+/// Memory for already-placed zones kept from `survey` into `measure` to avoid re-placing.
+const PLACED_BYTES: usize = 64 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Placed {
@@ -70,6 +75,8 @@ pub(super) struct Survey {
     /// Index of the first zone.
     pub first: usize,
     pub found: Vec<Found>,
+    /// Shrunk placed zones kept in memory when within [`PLACED_BYTES`].
+    pub placed: Vec<Option<Arc<Zone>>>,
     /// For every group of [`ZONES_PER_CHECK`] zones those that were changed.
     changed: Vec<Shapes>,
     /// What is wrong with the first zones that are not valid.
@@ -282,7 +289,8 @@ impl<'a> Reader<'a> {
 impl Engine<'_> {
     /// Read and check some zones, and find out where they are.
     pub(super) fn survey(&self, first: usize, count: usize) -> Result<Survey> {
-        let (cancel, bytes) = (self.query.cancel, AtomicUsize::new(0));
+        let (cancel, bytes, placed_bytes) =
+            (self.query.cancel, AtomicUsize::new(0), AtomicUsize::new(0));
         let groups = parallel::map_with(
             self.threads,
             count.div_ceil(ZONES_PER_CHECK),
@@ -292,6 +300,7 @@ impl Engine<'_> {
                 let begin = group * ZONES_PER_CHECK;
                 let end = (begin + ZONES_PER_CHECK).min(count);
                 let mut all = Vec::with_capacity(ZONES_PER_CHECK);
+                let mut placed = Vec::with_capacity(ZONES_PER_CHECK);
                 let (mut changed, mut faults) = (Shapes::default(), Vec::new());
                 while begin + all.len() < end {
                     let next = first + begin + all.len();
@@ -310,20 +319,40 @@ impl Engine<'_> {
                                 changed.add(index, shape);
                             }
                         }
+                        let kept_zone = if found.state == Placed::Ready
+                            && found.corners >= 32
+                            && placed_bytes.load(Ordering::Relaxed) < PLACED_BYTES
+                        {
+                            let mut z = std::mem::take(&mut reader.zone);
+                            z.shrink();
+                            let z_bytes = z.retained_bytes();
+                            if placed_bytes.fetch_add(z_bytes, Ordering::Relaxed) + z_bytes
+                                <= PLACED_BYTES
+                            {
+                                Some(Arc::new(z))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        placed.push(kept_zone);
                         all.push(found);
                     }
                 }
-                Ok((all, changed, faults))
+                Ok((all, placed, changed, faults))
             },
         )?;
         let mut survey = Survey {
             first,
             found: Vec::with_capacity(count),
+            placed: Vec::with_capacity(count),
             changed: Vec::with_capacity(groups.len()),
             faults: Vec::new(),
         };
-        for (found, changed, faults) in groups {
+        for (found, placed, changed, faults) in groups {
             survey.found.extend(found);
+            survey.placed.extend(placed);
             survey.changed.push(changed);
             survey.faults.extend(faults);
             survey.faults.truncate(NAMED_FAULTS);

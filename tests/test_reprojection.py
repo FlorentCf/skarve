@@ -261,3 +261,21 @@ print(json.dumps(zonal_stats([zone], sys.argv[1], "mean", crs=4314, reproject=Tr
         assert found.returncode == 0, found.stderr
         # Without the grid, the way is a turn and a shift in space.
         assert json.loads(found.stdout)[0] == pytest.approx(10.05 + east, abs=1e-6 if east else 0.002)
+
+
+def test_standard_crs_queries_do_not_import_pyproj(tmp_path):
+    raster = write(tmp_path / "dem.tif", "EPSG:4326", 0, 10, 0.1, 32, 32)
+    zones_path = tmp_path / "zones.gpkg"
+    gpd.GeoDataFrame({"zone_id": ["a"]}, geometry=[shapely.box(1, 2, 3, 4)], crs="EPSG:4326").to_file(zones_path)
+    script = """
+import sys
+import skarve
+assert "pyproj" not in sys.modules
+rows = skarve.zonal_stats(sys.argv[1], sys.argv[2], ["sum"], output="records", include=["zone_id"], threads=1)
+assert len(rows) == 1 and rows[0]["zone_id"] == "a"
+assert "pyproj" not in sys.modules
+"""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}
+    found = subprocess.run([sys.executable, "-c", script, str(zones_path), str(raster)], capture_output=True, text=True, env=env, timeout=60)
+    assert found.returncode == 0, found.stderr
+

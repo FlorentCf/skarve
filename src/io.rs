@@ -1,6 +1,6 @@
 //! Native-resolution GeoTIFF access and bounded HTTP range transport.
 use crate::{
-    downloads::{Bytes, Downloads, STACK_BYTES, join},
+    downloads::{Bytes, Downloads, STACK_BYTES, join_avoiding, merge_ranges},
     http::{Account, MAX_CONCURRENCY, Server, Task, Version, check_budget},
     model::{Raster, check_cancel},
     parallel::Permits,
@@ -25,19 +25,19 @@ use std::net::TcpListener;
 use std::net::TcpStream;
 #[cfg(feature = "gdal")]
 use std::sync::atomic::AtomicU64;
+#[cfg(any(test, feature = "gdal"))]
+use std::thread::JoinHandle;
 use std::{
     fs,
     hash::Hash,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
-#[cfg(any(test, feature = "gdal"))]
-use std::{thread::JoinHandle, time::Duration};
 
 #[path = "geotiff_native.rs"]
 pub(crate) mod geotiff_native;
@@ -166,6 +166,10 @@ pub struct RangeSource {
     max_concurrency: usize,
     /// For the requests of several threads at the same time.
     permits: Arc<Permits>,
+    next_download_batch: u64,
+    claimed_ranges: Vec<(u64, Bytes)>,
+    in_flight_ranges: Vec<(u64, Bytes)>,
+    in_flight_notify: Arc<Condvar>,
 }
 impl Account for Mutex<RangeSource> {
     fn change(&self, change: &mut dyn FnMut(&mut RemoteMetrics)) {
@@ -424,6 +428,10 @@ impl RangeSource {
                 verified_query: false,
                 max_concurrency,
                 permits: Arc::new(Permits::new(max_concurrency)),
+                next_download_batch: 0,
+                claimed_ranges: Vec::new(),
+                in_flight_ranges: Vec::new(),
+                in_flight_notify: Arc::new(Condvar::new()),
             },
             registered_prefix,
         ))
@@ -469,6 +477,15 @@ impl RangeSource {
             .cache_peak_bytes
             .max(self.metrics.cache_resident_bytes);
     }
+    fn is_covered_by_cacheable_inflight(&self, offset: u64, length: u64) -> bool {
+        let cap = self.metrics.cache_capacity_bytes as u64;
+        self.in_flight_ranges.iter().any(|&(_, (begin, size))| {
+            size.saturating_add(128) <= cap
+                && begin <= offset
+                && offset - begin <= size
+                && length <= size - (offset - begin)
+        })
+    }
     /// Get parts of the file, which stay in `downloads` as long as the result exists. Several
     /// threads can do this at the same time, and each with several requests. `place` says where a
     /// part is. Up to `gap` bytes between two of them are downloaded with them.
@@ -480,66 +497,181 @@ impl RangeSource {
         gap: u64,
         cancel: &AtomicBool,
     ) -> Result<Held> {
+        struct BatchGuard<'a> {
+            source: &'a Mutex<RangeSource>,
+            batch_id: u64,
+            notify: Arc<Condvar>,
+        }
+        impl Drop for BatchGuard<'_> {
+            fn drop(&mut self) {
+                let mut src = lock_source(self.source);
+                src.claimed_ranges.retain(|&(id, _)| id != self.batch_id);
+                let before = src.in_flight_ranges.len();
+                src.in_flight_ranges.retain(|&(id, _)| id != self.batch_id);
+                let woke = src.in_flight_ranges.len() != before;
+                drop(src);
+                if woke {
+                    self.notify.notify_all();
+                }
+            }
+        }
+
         let mut held = Held::new();
-        let (server, url, version, own_cancel) = {
-            let mut source = lock_source(source);
-            source.check_valid()?;
-            let mut outside = false;
-            wanted.retain(|key| {
-                let (offset, length) = place(key);
-                let end = offset.checked_add(length);
-                outside |= end.is_none_or(|end| end > source.length);
-                let Some((data, first)) = source.cached(offset, length) else {
-                    return true;
-                };
-                downloads.put(&[(key.clone(), first..first + length as usize)], &data);
-                held.push(data);
-                false
-            });
-            ensure!(!outside, "HTTP range lies outside source");
-            (
-                Arc::clone(&source.server),
-                source.url.clone(),
-                source.version.clone(),
-                Arc::clone(&source.cancel),
-            )
-        };
-        let plan = |missing: Vec<K>| {
-            let parts = missing.into_iter().map(|key| (place(&key), key)).collect();
-            let orders = join(parts, gap, server.limits.max_range_bytes);
-            let mut source = lock_source(source);
-            source.use_logical_reads(orders.len() as u64)?;
-            if orders.len() > 1 {
-                source.metrics.parallel_batches += 1;
-                source.metrics.parallel_requests += orders.len() as u64;
-            }
-            source.metrics.cache_misses += orders.len() as u64;
-            Ok(orders)
-        };
-        let send = |&(offset, length): &Bytes, failed: &AtomicBool| {
-            lock_source(source).check_valid()?;
-            let task = Task {
-                account: source,
-                stops: &[&own_cancel, cancel, failed],
-            };
-            let result = server.read(&url, &version, offset, length, &task);
-            let mut source = lock_source(source);
-            match result {
-                Ok(bytes) => {
-                    let bytes = Arc::new(bytes);
-                    source.keep(offset, Arc::clone(&bytes));
-                    Ok(bytes)
-                }
-                Err(error) => {
-                    if !failed.load(Ordering::Acquire) {
-                        source.invalidate(&error);
+        loop {
+            let mut wait_for_inflight: Vec<K> = Vec::new();
+            let (server, url, version, own_cancel, batch_id, notify) = {
+                let mut src = lock_source(source);
+                src.check_valid()?;
+                let batch_id = src.next_download_batch;
+                src.next_download_batch = src.next_download_batch.wrapping_add(1);
+                let notify = Arc::clone(&src.in_flight_notify);
+                let mut outside = false;
+                let mut to_claim: Vec<Bytes> = Vec::new();
+                wanted.retain(|key| {
+                    let (offset, length) = place(key);
+                    let end = offset.checked_add(length);
+                    outside |= end.is_none_or(|end| end > src.length);
+                    if let Some((data, first)) = src.cached(offset, length) {
+                        downloads.put(&[(key.clone(), first..first + length as usize)], &data);
+                        held.push(data);
+                        return false;
                     }
-                    Err(error)
+                    if src.is_covered_by_cacheable_inflight(offset, length) {
+                        wait_for_inflight.push(key.clone());
+                        return false;
+                    }
+                    to_claim.push((offset, length));
+                    true
+                });
+                if outside {
+                    bail!("HTTP range lies outside source");
+                }
+                for range in to_claim {
+                    src.claimed_ranges.push((batch_id, range));
+                }
+                (
+                    Arc::clone(&src.server),
+                    src.url.clone(),
+                    src.version.clone(),
+                    Arc::clone(&src.cancel),
+                    batch_id,
+                    notify,
+                )
+            };
+            let guard = BatchGuard {
+                source,
+                batch_id,
+                notify: Arc::clone(&notify),
+            };
+            if !wanted.is_empty() {
+                let plan = |missing: Vec<K>| {
+                    let parts: Vec<(Bytes, K)> =
+                        missing.into_iter().map(|key| (place(&key), key)).collect();
+                    let mut src = lock_source(source);
+                    let mut raw_occupied = Vec::with_capacity(
+                        src.cache.len() + src.in_flight_ranges.len() + src.claimed_ranges.len(),
+                    );
+                    raw_occupied.extend(src.cache.iter().map(|&(range, _)| range));
+                    raw_occupied.extend(src.in_flight_ranges.iter().map(|&(_, range)| range));
+                    raw_occupied.extend(
+                        src.claimed_ranges
+                            .iter()
+                            .filter(|&&(id, _)| id != batch_id)
+                            .map(|&(_, range)| range),
+                    );
+                    let occupied = merge_ranges(raw_occupied);
+                    let orders =
+                        join_avoiding(parts, gap, server.limits.max_range_bytes, &occupied);
+                    src.use_logical_reads(orders.len() as u64)?;
+                    if orders.len() > 1 {
+                        src.metrics.parallel_batches += 1;
+                        src.metrics.parallel_requests += orders.len() as u64;
+                    }
+                    src.metrics.cache_misses += orders.len() as u64;
+                    src.claimed_ranges.retain(|&(id, _)| id != batch_id);
+                    for order in &orders {
+                        src.in_flight_ranges.push((batch_id, order.request));
+                    }
+                    Ok(orders)
+                };
+                let send = |&(offset, length): &Bytes, failed: &AtomicBool| {
+                    lock_source(source).check_valid()?;
+                    let task = Task {
+                        account: source,
+                        stops: &[&own_cancel, cancel, failed],
+                    };
+                    let result = server.read(&url, &version, offset, length, &task);
+                    let mut src = lock_source(source);
+                    if let Some(pos) = src
+                        .in_flight_ranges
+                        .iter()
+                        .position(|&(id, range)| id == batch_id && range == (offset, length))
+                    {
+                        src.in_flight_ranges.swap_remove(pos);
+                    }
+                    match result {
+                        Ok(bytes) => {
+                            let bytes = Arc::new(bytes);
+                            src.keep(offset, Arc::clone(&bytes));
+                            drop(src);
+                            notify.notify_all();
+                            Ok(bytes)
+                        }
+                        Err(error) => {
+                            if !failed.load(Ordering::Acquire) {
+                                src.invalidate(&error);
+                            }
+                            drop(src);
+                            notify.notify_all();
+                            Err(error)
+                        }
+                    }
+                };
+                held.extend(downloads.get(wanted, cancel, plan, send)?);
+            }
+            drop(guard);
+
+            if wait_for_inflight.is_empty() {
+                return Ok(held);
+            }
+            let mut fallback_wanted: Vec<K> = Vec::new();
+            while !wait_for_inflight.is_empty() {
+                check_cancel(cancel)?;
+                check_cancel(&own_cancel)?;
+                wait_for_inflight.retain(|key| {
+                    if let Some((answer, _)) = downloads.find(key) {
+                        held.push(answer);
+                        return false;
+                    }
+                    true
+                });
+                if wait_for_inflight.is_empty() {
+                    break;
+                }
+                let mut src = lock_source(source);
+                src.check_valid()?;
+                wait_for_inflight.retain(|key| {
+                    let (offset, length) = place(key);
+                    if let Some((data, first)) = src.cached(offset, length) {
+                        downloads.put(&[(key.clone(), first..first + length as usize)], &data);
+                        held.push(data);
+                        return false;
+                    }
+                    if src.is_covered_by_cacheable_inflight(offset, length) {
+                        return true;
+                    }
+                    fallback_wanted.push(key.clone());
+                    false
+                });
+                if !wait_for_inflight.is_empty() {
+                    let _ = notify.wait_timeout(src, Duration::from_millis(50));
                 }
             }
-        };
-        held.extend(downloads.get(wanted, cancel, plan, send)?);
-        Ok(held)
+            if fallback_wanted.is_empty() {
+                return Ok(held);
+            }
+            wanted = fallback_wanted;
+        }
     }
     /// A part of the file that the cache has in one piece, and where it begins there.
     fn cached(&mut self, offset: u64, length: u64) -> Option<(Arc<Vec<u8>>, usize)> {
@@ -2268,6 +2400,10 @@ mod range_prefetch_tests {
             verified_query: false,
             max_concurrency: env_http_concurrency(),
             permits: Arc::new(Permits::new(1)),
+            next_download_batch: 0,
+            claimed_ranges: Vec::new(),
+            in_flight_ranges: Vec::new(),
+            in_flight_notify: Arc::new(Condvar::new()),
         }
     }
 

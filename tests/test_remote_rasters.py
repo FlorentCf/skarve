@@ -602,3 +602,104 @@ def test_a_proxy_without_encryption(folder):
         assert {headers["host"] for _, _, headers in server.requests} == {"raster.invalid"}
         # No proxy can reach this computer by its own name.
         assert mean_in_another_process(f"{server.url}/dem.tif", http_proxy="http://127.0.0.1:9") == expected
+
+
+def test_band_planar_coalescing_avoids_duplicate_bytes_and_excess_gets(tmp_path):
+    from shapely.geometry import Point, Polygon
+
+    def range_stats(server):
+        gets = []
+        for cmd, _, hdrs in server.requests:
+            if cmd == "GET" and "range" in hdrs:
+                m = re.fullmatch(r"bytes=(\d+)-(\d+)", hdrs["range"])
+                if m:
+                    gets.append((int(m.group(1)), int(m.group(2)) + 1))
+        union = []
+        for a, b in sorted(gets):
+            if union and a <= union[-1][1]:
+                union[-1][1] = max(union[-1][1], b)
+            else:
+                union.append([a, b])
+        total = sum(b - a for a, b in gets)
+        uniq = sum(b - a for a, b in union)
+        return len(gets), total - uniq
+
+    rng = np.random.default_rng(7)
+    tr = Affine(30, 0, 500_000, 0, -30, 6_000_000)
+
+    # 1. 4-band 32x32 band-planar GeoTIFF with coalesce_gap_bytes=256 KiB across one and multiple zones.
+    frag = tmp_path / "frag.tif"
+    data4 = rng.integers(100, 4000, (4, 1024, 1024), dtype="uint16")
+    with rasterio.open(
+        frag, "w", driver="GTiff", width=1024, height=1024, count=4,
+        crs=CRS, transform=tr, dtype="uint16", tiled=True,
+        blockxsize=32, blockysize=32, compress="deflate", predictor=2, interleave="band",
+    ) as dst:
+        dst.write(data4)
+    patch = Polygon([
+        (500_000 + 30 * px, 6_000_000 - 30 * py) for px, py in [
+            (91.2, 403.7), (453.3, 91.25), (879.9, 859.4),
+            (800.5, 960.3), (416.7, 895.7), (273.7, 950.7),
+        ]
+    ])
+    sub_zones = [
+        box(503_000 + 3500 * ix, 5_973_000 + 3500 * iy, 505_800 + 3500 * ix, 5_975_800 + 3500 * iy)
+        for ix in range(4) for iy in range(4)
+    ]
+
+    # 2. 20-band 256x256 band-planar GeoTIFF without gap coalescing.
+    stress = tmp_path / "stress.tif"
+    data20 = rng.integers(100, 9000, (20, 2048, 2048), dtype="uint16")
+    with rasterio.open(
+        stress, "w", driver="GTiff", width=2048, height=2048, count=20,
+        crs=CRS, transform=tr, dtype="uint16", tiled=True,
+        blockxsize=256, blockysize=256, compress="deflate", predictor=2, interleave="band",
+    ) as dst:
+        dst.write(data20)
+    circle = Point(500_000 + 30 * 1050.5, 6_000_000 - 30 * 1010.25).buffer(14_000, quad_segs=64)
+
+    table_http = dict(
+        allow_http=True, max_requests=4096, max_download_bytes=128 << 20, timeout_seconds=30,
+        max_concurrency=16, max_range_bytes=8 << 20, cache_bytes=16 << 20,
+        metadata_prefetch_bytes=65536, fused_open=True, redirects=5, require_strong_etag=False,
+    )
+    gap256_http = dict(table_http, coalesce_gap_bytes=256 << 10)
+
+    expected_frag = zonal_stats([patch], str(frag), ["sum"], output="records")
+    expected_subs = zonal_stats(sub_zones, str(frag), ["sum"], output="records")
+    expected_stress = zonal_stats([circle], str(stress), ["sum"], output="records")
+
+    with Server(tmp_path) as srv:
+        # Single-polygon and 16-zone queries with 256 KiB gap coalescing must not re-download overlapping ranges.
+        frag_gap_spec = dict(location=f"{srv.url}/frag.tif", http=gap256_http)
+        srv.requests.clear()
+        got_frag = zonal_stats([patch], frag_gap_spec, ["sum"], output="records", threads=1)
+        assert got_frag == expected_frag
+        gets_gap, dup_gap = range_stats(srv)
+        assert dup_gap == 0
+        assert gets_gap <= 24
+
+        srv.requests.clear()
+        got_subs = zonal_stats(sub_zones, frag_gap_spec, ["sum"], output="records", threads=2)
+        assert got_subs == expected_subs
+        _, dup_subs = range_stats(srv)
+        assert dup_subs == 0
+
+        # 20-band band-planar table query must coalesce adjacent spatial tiles within each band like carve.
+        stress_spec = dict(location=f"{srv.url}/stress.tif", http=table_http)
+        srv.requests.clear()
+        with Skarve() as sk, sk.infuse(stress_spec) as r:
+            carve_res = r.carve(circle, crs=CRS, metrics=["sum"])
+        carve_gets, carve_dup = range_stats(srv)
+        assert carve_dup == 0
+
+        srv.requests.clear()
+        got_stress = zonal_stats([circle], stress_spec, ["sum"], output="records", threads=1)
+        assert got_stress == expected_stress
+        assert [got_stress[0][f"band_{i + 1}_sum"] for i in range(20)] == [
+            b["fractional_sum"] for b in carve_res["bands"]
+        ]
+        zonal_gets, zonal_dup = range_stats(srv)
+        assert zonal_dup == 0
+        assert zonal_gets <= carve_gets + 4
+

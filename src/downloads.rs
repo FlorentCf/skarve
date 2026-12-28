@@ -33,9 +33,41 @@ pub(crate) struct Order<K, R> {
     pub parts: Vec<(K, Range<usize>)>,
 }
 
+/// Merge byte ranges into disjoint intervals sorted by start offset.
+pub(crate) fn merge_ranges(mut ranges: Vec<Bytes>) -> Vec<Bytes> {
+    ranges.sort_unstable_by_key(|&(off, _)| off);
+    let mut merged: Vec<Bytes> = Vec::with_capacity(ranges.len());
+    for (off, len) in ranges {
+        if len == 0 {
+            continue;
+        }
+        let end = off.saturating_add(len);
+        if let Some(last) = merged.last_mut() {
+            let last_end = last.0.saturating_add(last.1);
+            if off <= last_end {
+                last.1 = end.max(last_end) - last.0;
+                continue;
+            }
+        }
+        merged.push((off, len));
+    }
+    merged
+}
+
 /// Ask for parts of a file with few requests. One can bring at most `most` bytes, or one part, and
 /// up to `gap` bytes between two parts that nobody needs.
-pub(crate) fn join<K>(mut parts: Vec<(Bytes, K)>, gap: u64, most: u64) -> Vec<Order<K, Bytes>> {
+pub(crate) fn join<K>(parts: Vec<(Bytes, K)>, gap: u64, most: u64) -> Vec<Order<K, Bytes>> {
+    join_avoiding(parts, gap, most, &[])
+}
+
+/// Like [`join`], without bridging gaps across `occupied` disjoint sorted byte ranges that are
+/// already cached, in flight, or claimed by another concurrent batch.
+pub(crate) fn join_avoiding<K>(
+    mut parts: Vec<(Bytes, K)>,
+    gap: u64,
+    most: u64,
+    occupied: &[Bytes],
+) -> Vec<Order<K, Bytes>> {
     parts.sort_by_key(|(bytes, _)| *bytes);
     let mut orders: Vec<Order<K, Bytes>> = Vec::new();
     for ((offset, length), key) in parts {
@@ -43,7 +75,15 @@ pub(crate) fn join<K>(mut parts: Vec<(Bytes, K)>, gap: u64, most: u64) -> Vec<Or
         if let Some(Order { request, parts }) = orders.last_mut() {
             let (first, before) = (request.0, request.0 + request.1);
             let after = end.max(before);
-            if offset <= before.saturating_add(gap) && after - first <= most {
+            let crosses_occupied = offset > before && !occupied.is_empty() && {
+                let idx = occupied.partition_point(|&(occ_off, occ_len)| {
+                    occ_off.saturating_add(occ_len) <= before
+                });
+                occupied
+                    .get(idx)
+                    .is_some_and(|&(occ_off, _)| occ_off < offset)
+            };
+            if !crosses_occupied && offset <= before.saturating_add(gap) && after - first <= most {
                 request.1 = after - first;
                 parts.push((key, (offset - first) as usize..(end - first) as usize));
                 continue;
@@ -468,5 +508,21 @@ mod tests {
         assert!(permits.take_spare().is_some());
         let nothing = at_once(&permits, 0, &NEVER, |i, _| Ok(i)).unwrap();
         assert!(nothing.is_empty());
+    }
+
+    #[test]
+    fn join_avoiding_never_bridges_occupied_ranges() {
+        let occupied = merge_ranges(vec![(0, 65536), (100_000, 4_000), (98_000, 3_000)]);
+        assert_eq!(occupied, vec![(0, 65536), (98_000, 6_000)]);
+        let parts = vec![
+            ((70_000, 2_000), 1usize),
+            ((80_000, 2_000), 2usize),
+            ((110_000, 2_000), 3usize),
+            ((120_000, 2_000), 4usize),
+        ];
+        let orders = join_avoiding(parts, 256 << 10, 8 << 20, &occupied);
+        assert_eq!(orders.len(), 2);
+        assert_eq!(orders[0].request, (70_000, 12_000));
+        assert_eq!(orders[1].request, (110_000, 12_000));
     }
 }

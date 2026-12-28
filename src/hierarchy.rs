@@ -41,7 +41,8 @@ impl GeometryPredicate {
         // into an interior node. geo's segment predicate uses robust orientation.
         let ends = zone.edges.iter().flat_map(|e| [e.a, e.b]);
         let magnitude = ends.fold(1_f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
-        let guard = 16. * f64::EPSILON * magnitude + 1e-12;
+        let guard =
+            (16. * f64::EPSILON * magnitude + 1e-12).max(2. * zone.blur[0].max(zone.blur[1]));
         Ok(Self {
             grid: grid.clone(),
             zone,

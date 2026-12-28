@@ -76,9 +76,15 @@ impl std::fmt::Display for Fault {
 }
 
 /// Twice the signed area of the triangle: positive if `p` lies above the edge from `a` to `b`,
-/// where `a` is left of `b`. The sign is exact.
+/// where `a` is left of `b` (or below `b` when vertical). The sign is exact.
 #[inline]
 fn above(a: Coord<f64>, b: Coord<f64>, p: Coord<f64>) -> f64 {
+    if a.y == b.y {
+        return p.y - a.y;
+    }
+    if a.x == b.x {
+        return a.x - p.x;
+    }
     let c = |p: Coord<f64>| robust::Coord { x: p.x, y: p.y };
     orient2d(c(a), c(b), c(p))
 }
@@ -326,9 +332,21 @@ impl Line {
 
     /// Replace the `old` edges from `at` on by `new`.
     fn replace(&mut self, (mut c, mut i): Place, mut old: usize, new: &[Edge]) {
-        if old == new.len() && self.chunks.get(c).is_some_and(|k| i + old <= k.len()) {
-            self.chunks[c][i..i + old].copy_from_slice(new);
-            return;
+        if self.chunks.get(c).is_some_and(|k| i + old <= k.len()) {
+            if old == new.len() {
+                self.chunks[c][i..i + old].copy_from_slice(new);
+                return;
+            }
+            if !new.is_empty() || old < self.chunks[c].len() {
+                self.chunks[c].splice(i..i + old, new.iter().copied());
+                while self.chunks[c].len() > CHUNK {
+                    let half = self.chunks[c].len() / 2;
+                    let rest = self.chunks[c].split_off(half.min(CHUNK));
+                    c += 1;
+                    self.chunks.insert(c, rest);
+                }
+                return;
+            }
         }
         while old > 0 {
             if i == self.chunks[c].len() {

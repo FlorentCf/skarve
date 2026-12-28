@@ -194,10 +194,19 @@ fn a_tiny_zone_has_its_pixel_and_no_others() {
             "{size}: {fraction}"
         );
     }
-    // Edges that rounding has moved beyond the edge of a pixel do not touch the next one.
-    let zone = zone_of([3. - 1e-9, 4., 5., 5. + 1e-9]);
+    // Edges that rounding has moved beyond the edge of a pixel (within each axis's own blur) do
+    // not touch the next one; northing blur does not mask a larger easting offset.
+    let zone = zone_of([3. - 5e-10, 4., 5., 5. + 1e-9]);
     let found = scan(&zone, &grid, zone.window, &mut Scratch::default());
     assert_eq!(found, Pixels::from([((4, 3), 1.), ((4, 4), 1.)]));
+    let wider_east = zone_of([3. - 5e-9, 4., 5., 5. + 1e-9]);
+    let found_east = scan(
+        &wider_east,
+        &grid,
+        wider_east.window,
+        &mut Scratch::default(),
+    );
+    assert!(found_east.contains_key(&(4, 2)));
 }
 
 #[test]
@@ -292,6 +301,14 @@ fn fast_coverage_agrees_with_exact_coverage() {
         let mut clipped = Covered::default();
         clip_every_pixel(&zone, &mut clipped, usize::MAX, &cancel).unwrap();
         let clipped = pixels(&clipped);
+        let max_blur = zone.blur[0].max(zone.blur[1]);
+        let mut perimeter_blur = 0.;
+        for ring in &zone.pixels.rings {
+            for edge in zone.pixels.ring(ring).windows(2) {
+                let (dx, dy) = ((edge[1].x - edge[0].x).abs(), (edge[1].y - edge[0].y).abs());
+                perimeter_blur += zone.blur[0] * dy + zone.blur[1] * dx;
+            }
+        }
         (zone.exact, zone.window) = (true, all);
         let truth = scan(&zone, &grid, all, &mut scratch);
         let area = crate::precise::area(&grid, &zone.world, &cancel).unwrap();
@@ -305,7 +322,7 @@ fn fast_coverage_agrees_with_exact_coverage() {
                 .filter(|e| e.a.y <= y + 1. && e.b.y >= y)
                 .filter(|e| e.a.x.min(e.b.x) <= x + 1. && e.a.x.max(e.b.x) >= x)
                 .count();
-            let limit = 2. * zone.blur.max(f64::EPSILON) * (through + 2) as f64;
+            let limit = 2. * max_blur.max(f64::EPSILON) * (through + 2) as f64;
             let expected = truth.get(key).unwrap_or(&none);
             for found in [&fast, &clipped] {
                 let difference = (found.get(key).unwrap_or(&none) - expected).abs();
@@ -316,12 +333,120 @@ fn fast_coverage_agrees_with_exact_coverage() {
                 );
             }
         }
-        let difference = (zone.area - area).abs() / area;
-        assert!(difference <= 1e-8, "zone {number}: {difference:e}");
+        let difference = (zone.area - area).abs();
+        assert!(
+            difference <= 1e-8 * area + perimeter_blur,
+            "zone {number}: {difference:e} of {area}"
+        );
         let total: f64 = fast.values().sum();
         assert!(zone.allows(total), "zone {number}: {total} of {area}");
     }
     println!("{compared} zones compared, {exact} used exact arithmetic");
     println!("worst fraction: {worst:.2} of what is allowed");
     assert!(compared > 100 && exact > 0);
+}
+
+#[test]
+fn outward_edge_expansion_is_monotone_and_axis_independent() {
+    let cancel = AtomicBool::new(false);
+    let mut scratch = Scratch::default();
+    let step = 2.0_f64.powi(-31);
+    for shift in [0., 4_000_000.] {
+        let grid = Grid {
+            width: 16,
+            height: 16,
+            transform: [shift, 1., 0., shift + 16., 0., -1.],
+            crs: "EPSG:3857".into(),
+        };
+        for east in [true, false] {
+            let mut prev = Pixels::new();
+            for k in 0..=40 {
+                let d = k as f64 * step;
+                let (x1, y1) = if east {
+                    (shift + 5. + d, shift + 5.)
+                } else {
+                    (shift + 5., shift + 5. + d)
+                };
+                let mut zone = Zone::default();
+                zone.world.push_ring(
+                    rectangle(shift + 4., shift + 4., x1, y1).into_iter(),
+                    0,
+                    false,
+                );
+                zone.place(&grid, usize::MAX, &cancel).unwrap();
+                let cur = scan(&zone, &grid, zone.window, &mut scratch);
+                for (&cell, &old) in &prev {
+                    let now = *cur.get(&cell).unwrap_or(&0.);
+                    assert!(
+                        now >= old,
+                        "shift={shift} east={east} step={k}: cell {cell:?} shrank {old} -> {now}"
+                    );
+                }
+                prev = cur;
+            }
+        }
+    }
+    // Changing northing alone must not change easting's first positive-contact step.
+    let step_utm = 2.0_f64.powi(-34);
+    let mut first_step = |northing: f64| {
+        let grid = Grid {
+            width: 16,
+            height: 16,
+            transform: [500_000., 10., 0., northing + 160., 0., -10.],
+            crs: "EPSG:32631".into(),
+        };
+        (0..=300)
+            .find(|&k| {
+                let end = 500_060. + k as f64 * step_utm;
+                let mut zone = Zone::default();
+                zone.world.push_ring(
+                    rectangle(500_040., northing + 40., end, northing + 45.).into_iter(),
+                    0,
+                    false,
+                );
+                zone.place(&grid, usize::MAX, &cancel).unwrap();
+                scan(&zone, &grid, zone.window, &mut scratch).len() > 2
+            })
+            .unwrap()
+    };
+    assert_eq!(first_step(0.), first_step(5_600_000.));
+}
+
+#[test]
+fn symmetric_diamonds_have_bit_identical_quadrant_fractions() {
+    let cancel = AtomicBool::new(false);
+    let mut scratch = Scratch::default();
+    let grid = Grid {
+        width: 16,
+        height: 16,
+        transform: [0., 1., 0., 16., 0., -1.],
+        crs: "EPSG:3857".into(),
+    };
+    for w in 1..=7 {
+        for h in 1..=7 {
+            let (wf, hf) = (w as f64, h as f64);
+            let ring = closed(&[(8. - wf, 8.), (8., 8. - hf), (8. + wf, 8.), (8., 8. + hf)]);
+            let mut zone = Zone::default();
+            zone.world.push_ring(ring.into_iter(), 0, false);
+            zone.place(&grid, usize::MAX, &cancel).unwrap();
+            let found = scan(&zone, &grid, zone.window, &mut scratch);
+            for (&(r, c), &f) in &found {
+                assert_eq!(
+                    found.get(&(r, 15 - c)),
+                    Some(&f),
+                    "w={w} h={h} ({r},{c}) H-mirror"
+                );
+                assert_eq!(
+                    found.get(&(15 - r, c)),
+                    Some(&f),
+                    "w={w} h={h} ({r},{c}) V-mirror"
+                );
+                assert_eq!(
+                    found.get(&(15 - r, 15 - c)),
+                    Some(&f),
+                    "w={w} h={h} ({r},{c}) HV-mirror"
+                );
+            }
+        }
+    }
 }

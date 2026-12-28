@@ -408,20 +408,31 @@ pub(super) fn finish(
         Ok(found.values[index].unwrap_or(f64::NAN))
     };
     let variety = more.classes.len() as f64;
+    let class_majority = more.class_majority.unwrap_or(f64::NAN);
+    let class_minority = more.class_minority.unwrap_or(f64::NAN);
+    // Normalized 106-bit `(hi, lo)` comparison before dividing by `weight_pixels` preserves exact
+    // lowest-value tie breaking when multi-cell class weights round to the same 53-bit binary64.
+    let weighted_extreme = |larger: fn((f64, f64), (f64, f64)) -> bool| {
+        let mut best: Option<(f64, (f64, f64))> = None;
+        for &(value, sum) in &lists.weights {
+            let [a, b] = sum.parts();
+            let norm = crate::rounding::two_sum(a, b);
+            if norm.0 > 0. || (norm.0 == 0. && norm.1 > 0.) {
+                if best.is_none_or(|(_, prev)| larger(norm, prev)) {
+                    best = Some((value + 0., norm));
+                }
+            }
+        }
+        best.map_or(f64::NAN, |(v, _)| v)
+    };
+    fn cmp_dd(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
+        (a.0.total_cmp(&b.0)).then_with(|| a.1.total_cmp(&b.1))
+    }
+    let weighted_majority = weighted_extreme(|next, best| cmp_dd(next, best).is_gt());
+    let weighted_minority = weighted_extreme(|next, best| cmp_dd(next, best).is_lt());
     let mut classes = classes(more.classes, lists.areas, lists.weights);
     let weights_of_classes = classes.iter_mut().map(|class| &mut class.weight);
     weights_of_classes.for_each(|weight| *weight /= weight_pixels);
-    // The first of several equal ones, and so the lowest value. Values that nothing belongs to are
-    // left out.
-    let extreme = |size: fn(&Class) -> f64, larger: fn(f64, f64) -> bool| {
-        let sizes = classes.iter().map(|class| (class.value, size(class)));
-        let best = sizes.filter(|class| class.1 > 0.).reduce(|best, next| {
-            if larger(next.1, best.1) { next } else { best }
-        });
-        best.map_or(f64::NAN, |best| best.0)
-    };
-    let (more_than, less_than): (fn(f64, f64) -> bool, fn(f64, f64) -> bool) =
-        (|next, best| next > best, |next, best| next < best);
     for (value, statistic) in out.iter_mut().zip(statistics) {
         *value = match *statistic {
             Statistic::Count => valid,
@@ -442,8 +453,8 @@ pub(super) fn finish(
             Statistic::Stdev => or_nan(more.stddev),
             Statistic::Variation => or_nan(more.stddev) / (sum / valid),
             Statistic::Quantile(p) => quantile(&more.quantiles, p)?,
-            Statistic::Majority => extreme(|class| class.count, more_than),
-            Statistic::Minority => extreme(|class| class.count, less_than),
+            Statistic::Majority => class_majority,
+            Statistic::Minority => class_minority,
             Statistic::Variety => variety,
             Statistic::ClassShare
             | Statistic::ClassCount
@@ -457,8 +468,8 @@ pub(super) fn finish(
             Statistic::WeightedStdev => or_nan(more.weighted_stddev),
             Statistic::WeightedVariation => or_nan(more.weighted_stddev) / (weighted / weights),
             Statistic::WeightedQuantile(p) => quantile(&more.weighted_quantiles, p)?,
-            Statistic::WeightedMajority => extreme(|class| class.weight, more_than),
-            Statistic::WeightedMinority => extreme(|class| class.weight, less_than),
+            Statistic::WeightedMajority => weighted_majority,
+            Statistic::WeightedMinority => weighted_minority,
         };
     }
     Ok(classes)

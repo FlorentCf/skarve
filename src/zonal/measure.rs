@@ -378,12 +378,12 @@ struct Merged {
 }
 
 impl Divided {
-    fn new(position: u32, zone: Zone, blocks: usize) -> Self {
+    fn new(position: u32, zone: Arc<Zone>, blocks: usize) -> Self {
         Self {
             position,
             blocks: blocks as u32,
             expected: zone.expected,
-            zone: Mutex::new(Some(Arc::new(zone))),
+            zone: Mutex::new(Some(zone)),
             merged: Vec::new(),
             left: AtomicUsize::new(0),
         }
@@ -471,10 +471,16 @@ impl<'a> Batch<'a> {
             engine.query.cancel,
             || Ok((Reader::new(engine)?, Scratch::default())),
             |(reader, scratch), i| {
-                reader.read_again(survey, divided[i] as usize)?;
-                let mut zone = std::mem::take(&mut reader.zone);
-                let blocks = tiling.blocks_of(&mut zone, scratch);
-                zone.shrink();
+                let pos = divided[i] as usize;
+                let zone = if let Some(cached) = survey.placed.get(pos).and_then(Option::as_ref) {
+                    Arc::clone(cached)
+                } else {
+                    reader.read_again(survey, pos)?;
+                    let mut zone = std::mem::take(&mut reader.zone);
+                    zone.shrink();
+                    Arc::new(zone)
+                };
+                let blocks = tiling.blocks_of(&zone, scratch);
                 Ok((Divided::new(divided[i], zone, blocks.len()), blocks))
             },
         )?;
@@ -503,7 +509,11 @@ impl<'a> Batch<'a> {
         let most_groups = bands.len().div_ceil(together);
         let blocks = jobs.chunk_by(|a, b| tiling.block_of(a.key) == tiling.block_of(b.key));
         let wanted = (engine.threads * TASKS_PER_THREAD).div_ceil(blocks.count().max(1));
-        let groups = wanted.clamp(1, most_groups);
+        let groups = if engine.requests > 0 && most_groups > 1 {
+            most_groups
+        } else {
+            wanted.clamp(1, most_groups)
+        };
         let size = most_groups.div_ceil(groups) * together;
         let groups: Vec<Range<usize>> = (bands.clone().step_by(size))
             .map(|first| first..(first + size).min(bands.end))
@@ -535,6 +545,16 @@ impl<'a> Batch<'a> {
 
     /// Put neighbors together, until that is a sizable piece of work.
     fn tasks(&self, jobs: &[Job]) -> Vec<Task> {
+        if self.engine.workers <= 1 && self.groups.len() <= 1 {
+            return if jobs.is_empty() {
+                Vec::new()
+            } else {
+                vec![Task {
+                    jobs: 0..jobs.len(),
+                    group: 0,
+                }]
+            };
+        }
         let bands = self.groups[0].len() as u64;
         let effort = |job: &Job| {
             let (window, corners) = if job.block == WHOLE {
@@ -551,9 +571,15 @@ impl<'a> Batch<'a> {
             let pixels = window[2].saturating_sub(window[0]) * window[3].saturating_sub(window[1]);
             4096 + 64 * u64::from(corners) + bands * pixels as u64
         };
-        let total = jobs.iter().map(effort).sum::<u64>() * self.groups.len() as u64;
+        let per_group = jobs.iter().map(effort).sum::<u64>();
+        let total = per_group * self.groups.len() as u64;
         let wanted = (self.engine.threads * TASKS_PER_THREAD) as u64;
-        let enough = (total / wanted).clamp(1 << 20, 1 << 24);
+        let enough = if self.engine.requests > 0 && self.groups.len() > 1 {
+            let spatial_tasks = self.engine.workers.div_ceil(self.groups.len()).max(1) as u64;
+            (per_group / spatial_tasks).max(1 << 22)
+        } else {
+            (total / wanted).clamp(1 << 20, 1 << 24)
+        };
         let block = |job: &Job| self.tiling.block_of(job.key);
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
@@ -678,8 +704,17 @@ impl<'a> Worker<'a> {
             self.covered.cells.clear();
             let shared;
             let (zone, window) = if job.block == WHOLE {
-                self.reader.read_again(batch.survey, job.zone as usize)?;
-                (&self.reader.zone, self.reader.zone.window)
+                if let Some(cached) = batch
+                    .survey
+                    .placed
+                    .get(job.zone as usize)
+                    .and_then(Option::as_deref)
+                {
+                    (cached, cached.window)
+                } else {
+                    self.reader.read_again(batch.survey, job.zone as usize)?;
+                    (&self.reader.zone, self.reader.zone.window)
+                }
             } else {
                 shared = lock(&batch.zones[job.zone as usize].zone).clone();
                 let zone = shared.as_deref().context("a zone was dropped too early")?;

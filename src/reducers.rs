@@ -725,6 +725,10 @@ pub struct ReducerResult {
     /// Every distinct value in ascending order, with its area.
     #[serde(skip)]
     pub(crate) classes: Vec<(f64, f64)>,
+    #[serde(skip)]
+    pub(crate) class_majority: Option<f64>,
+    #[serde(skip)]
+    pub(crate) class_minority: Option<f64>,
 }
 
 /// Values in `(above, through]` that pruning reduced to a count.
@@ -1566,12 +1570,35 @@ impl Reducers {
             check_cancel(cancel)?;
             if self.recipe.classes {
                 let same = |a: &Sample, b: &Sample| a.value == b.value;
-                let area = |samples: &[Sample]| {
-                    let mut area = Sum::default();
-                    samples.iter().for_each(|s| area.add(s.coverage));
-                    (samples[0].value, area.value())
-                };
-                out.classes = self.samples.chunk_by(same).map(area).collect();
+                let mut best_maj: Option<BigUint> = None;
+                let mut best_min: Option<BigUint> = None;
+                for samples in self.samples.chunk_by(same) {
+                    let value = samples[0].value + 0.;
+                    let mut mass = CoverageMass::default();
+                    for s in samples {
+                        if s.coverage >= 1.0
+                            && s.coverage.fract() == 0.0
+                            && s.coverage <= (u64::MAX as f64)
+                        {
+                            mass.add_count(s.coverage as u64)?;
+                        } else {
+                            mass.add(s.coverage)?;
+                        }
+                    }
+                    let units = mass.total_units_2m1074()?;
+                    let area = CoverageMass::value_from_units(&units)?;
+                    out.classes.push((value, area));
+                    if !units.is_zero() {
+                        if best_maj.as_ref().is_none_or(|b| units > *b) {
+                            best_maj = Some(units.clone());
+                            out.class_majority = Some(value);
+                        }
+                        if best_min.as_ref().is_none_or(|b| units < *b) {
+                            best_min = Some(units);
+                            out.class_minority = Some(value);
+                        }
+                    }
+                }
             }
             for weighted in [false, true] {
                 let (median_name, quantile_name) = if weighted {

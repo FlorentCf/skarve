@@ -32,13 +32,13 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs::File,
     io::Read,
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::AtomicBool},
-    time::Instant,
+    sync::{Arc, Condvar, Mutex, atomic::AtomicBool},
+    time::{Duration, Instant},
 };
 
 const TAG_NEW_SUBFILE_TYPE: u16 = 254;
@@ -299,33 +299,305 @@ impl TiffLayout {
 // Compression that no library handles for all files
 // ============================================================================
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TiffLzwEntry {
+    off: u32,
+    len: u16,
+    first: u8,
+    _pad: u8,
+}
+
+thread_local! {
+    static TL_LZW_TABLE: RefCell<Box<[TiffLzwEntry; 4096]>> = RefCell::new(Box::new(
+        [TiffLzwEntry {
+            off: 0,
+            len: 0,
+            first: 0,
+            _pad: 0,
+        }; 4096],
+    ));
+}
+
 fn decompress_lzw_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
-    let mut decoder = weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
-    let mut in_pos = 0usize;
-    let mut out_pos = 0usize;
-    loop {
-        let res = decoder.decode_bytes(&src[in_pos..], &mut dst[out_pos..]);
-        in_pos += res.consumed_in;
-        out_pos += res.consumed_out;
-        match res.status {
-            Ok(weezl::LzwStatus::Done) => return Ok(out_pos),
-            Ok(weezl::LzwStatus::Ok) => {
-                if out_pos == dst.len() {
-                    return Ok(out_pos);
-                }
-                if res.consumed_in == 0 && res.consumed_out == 0 {
-                    bail!("GeoTIFF LZW decoder made no progress");
-                }
-            }
-            Ok(weezl::LzwStatus::NoProgress) => {
-                if out_pos == dst.len() {
-                    return Ok(out_pos);
-                }
-                bail!("GeoTIFF LZW stream truncated");
-            }
-            Err(e) => bail!("GeoTIFF LZW decode failed: {e}"),
-        }
+    TL_LZW_TABLE.with(|cell| decompress_lzw_with_table(src, dst, &mut cell.borrow_mut()))
+}
+
+fn decompress_lzw_with_table(
+    src: &[u8],
+    dst: &mut [u8],
+    table: &mut [TiffLzwEntry; 4096],
+) -> Result<usize> {
+    const CLEAR: u16 = 256;
+    const EOI: u16 = 257;
+
+    let dst_len = dst.len();
+    if dst_len == 0 {
+        return Ok(0);
     }
+    ensure!(
+        dst_len <= u32::MAX as usize,
+        "GeoTIFF LZW chunk exceeds 4 GiB"
+    );
+
+    let mut bit_buf: u64 = 0;
+    let mut bits_in_buf: u32 = 0;
+    let mut in_pos: usize = 0;
+    let mut out_pos: usize = 0;
+
+    let mut code_size: u32 = 9;
+    let mut next_code: u16 = 258;
+    let mut switch_at: u16 = 511;
+    let mut has_prev = false;
+    let mut prev_off: u32 = 0;
+    let mut prev_len: u16 = 0;
+    let mut prev_first: u8 = 0;
+
+    while out_pos + 16 <= dst_len && in_pos + 8 <= src.len() {
+        if bits_in_buf < 12 {
+            let w = u64::from_be_bytes(src[in_pos..in_pos + 8].try_into().unwrap()) >> 16;
+            bit_buf |= w << (16 - bits_in_buf);
+            bits_in_buf += 48;
+            in_pos += 6;
+        }
+        let code = (bit_buf >> (64 - code_size)) as u16;
+        bit_buf <<= code_size;
+        bits_in_buf -= code_size;
+
+        if code < CLEAR {
+            let b = code as u8;
+            dst[out_pos] = b;
+            let cur_off = out_pos as u32;
+            out_pos += 1;
+            if has_prev && next_code < 4096 {
+                table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                    off: prev_off,
+                    len: prev_len + 1,
+                    first: prev_first,
+                    _pad: 0,
+                };
+                next_code += 1;
+                if next_code == switch_at && code_size < 12 {
+                    code_size += 1;
+                    switch_at = (1u16 << code_size) - 1;
+                }
+            }
+            has_prev = true;
+            prev_off = cur_off;
+            prev_len = 1;
+            prev_first = b;
+            continue;
+        }
+
+        if code < next_code {
+            if code == CLEAR {
+                code_size = 9;
+                next_code = 258;
+                switch_at = 511;
+                has_prev = false;
+                continue;
+            }
+            if code == EOI {
+                return Ok(out_pos);
+            }
+            if !has_prev {
+                bail!("GeoTIFF LZW decode failed: invalid initial code {code}");
+            }
+            let entry = table[(code & 0x0FFF) as usize];
+            let len = entry.len as usize;
+            let cur_off = out_pos as u32;
+            let cur_first = entry.first;
+            if len <= 8 {
+                let src_off = (entry.off as usize).min(dst_len - 8);
+                let chunk: [u8; 8] = dst[src_off..src_off + 8].try_into().unwrap();
+                dst[out_pos..out_pos + 8].copy_from_slice(&chunk);
+                out_pos += len;
+            } else if len <= 16 {
+                let src_off = (entry.off as usize).min(dst_len - 16);
+                let chunk: [u8; 16] = dst[src_off..src_off + 16].try_into().unwrap();
+                dst[out_pos..out_pos + 16].copy_from_slice(&chunk);
+                out_pos += len;
+            } else {
+                let src_off = entry.off as usize;
+                let copy_len = len.min(dst_len - out_pos);
+                dst.copy_within(src_off..src_off + copy_len, out_pos);
+                out_pos += copy_len;
+            }
+            if next_code < 4096 {
+                table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                    off: prev_off,
+                    len: prev_len + 1,
+                    first: prev_first,
+                    _pad: 0,
+                };
+                next_code += 1;
+                if next_code == switch_at && code_size < 12 {
+                    code_size += 1;
+                    switch_at = (1u16 << code_size) - 1;
+                }
+            }
+            prev_off = cur_off;
+            prev_len = entry.len;
+            prev_first = cur_first;
+            continue;
+        }
+
+        if code == CLEAR {
+            code_size = 9;
+            next_code = 258;
+            switch_at = 511;
+            has_prev = false;
+            continue;
+        }
+        if code == EOI {
+            return Ok(out_pos);
+        }
+        if !has_prev || code != next_code || next_code >= 4096 {
+            bail!("GeoTIFF LZW decode failed: invalid code {code}");
+        }
+        let cur_off = out_pos as u32;
+        let plen = prev_len as usize;
+        let poff = prev_off as usize;
+        let cur_len = prev_len + 1;
+        let avail = dst_len - out_pos;
+        if avail > plen {
+            dst.copy_within(poff..poff + plen, out_pos);
+            dst[out_pos + plen] = prev_first;
+            out_pos += plen + 1;
+        } else {
+            dst.copy_within(poff..poff + avail, out_pos);
+            out_pos += avail;
+        }
+        table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+            off: prev_off,
+            len: cur_len,
+            first: prev_first,
+            _pad: 0,
+        };
+        next_code += 1;
+        if next_code == switch_at && code_size < 12 {
+            code_size += 1;
+            switch_at = (1u16 << code_size) - 1;
+        }
+        prev_off = cur_off;
+        prev_len = cur_len;
+    }
+
+    while out_pos < dst_len {
+        if bits_in_buf <= 32 {
+            if in_pos + 4 <= src.len() {
+                let w = u32::from_be_bytes([
+                    src[in_pos],
+                    src[in_pos + 1],
+                    src[in_pos + 2],
+                    src[in_pos + 3],
+                ]) as u64;
+                bit_buf |= w << (32 - bits_in_buf);
+                bits_in_buf += 32;
+                in_pos += 4;
+            } else {
+                while in_pos < src.len() {
+                    bit_buf |= (src[in_pos] as u64) << (56 - bits_in_buf);
+                    bits_in_buf += 8;
+                    in_pos += 1;
+                }
+            }
+        }
+        if bits_in_buf < code_size {
+            bail!("GeoTIFF LZW stream truncated");
+        }
+        let code = (bit_buf >> (64 - code_size)) as u16;
+        bit_buf <<= code_size;
+        bits_in_buf -= code_size;
+
+        if code == CLEAR {
+            code_size = 9;
+            next_code = 258;
+            switch_at = 511;
+            has_prev = false;
+            continue;
+        }
+        if code == EOI {
+            return Ok(out_pos);
+        }
+
+        if !has_prev {
+            ensure!(
+                code < CLEAR,
+                "GeoTIFF LZW decode failed: invalid initial code {code}"
+            );
+            let b = code as u8;
+            dst[out_pos] = b;
+            prev_off = out_pos as u32;
+            prev_len = 1;
+            prev_first = b;
+            has_prev = true;
+            out_pos += 1;
+            continue;
+        }
+
+        let cur_off = out_pos as u32;
+        let cur_len: u16;
+        let cur_first: u8;
+
+        if code < CLEAR {
+            let b = code as u8;
+            dst[out_pos] = b;
+            cur_len = 1;
+            cur_first = b;
+            out_pos += 1;
+        } else if code < next_code {
+            let entry = table[(code & 0x0FFF) as usize];
+            let len = entry.len as usize;
+            let src_off = entry.off as usize;
+            cur_first = entry.first;
+            cur_len = entry.len;
+            if out_pos + 16 <= dst_len && len <= 16 {
+                let chunk: [u8; 16] = dst[src_off..src_off + 16].try_into().unwrap();
+                dst[out_pos..out_pos + 16].copy_from_slice(&chunk);
+                out_pos += len;
+            } else {
+                let copy_len = len.min(dst_len - out_pos);
+                dst.copy_within(src_off..src_off + copy_len, out_pos);
+                out_pos += copy_len;
+            }
+        } else if code == next_code && next_code < 4096 {
+            let plen = prev_len as usize;
+            let poff = prev_off as usize;
+            cur_first = prev_first;
+            cur_len = prev_len + 1;
+            let avail = dst_len - out_pos;
+            if avail > plen {
+                dst.copy_within(poff..poff + plen, out_pos);
+                dst[out_pos + plen] = prev_first;
+                out_pos += plen + 1;
+            } else {
+                dst.copy_within(poff..poff + avail, out_pos);
+                out_pos += avail;
+            }
+        } else {
+            bail!("GeoTIFF LZW decode failed: invalid code {code}");
+        }
+
+        if next_code < 4096 {
+            table[(next_code & 0x0FFF) as usize] = TiffLzwEntry {
+                off: prev_off,
+                len: prev_len + 1,
+                first: prev_first,
+                _pad: 0,
+            };
+            next_code += 1;
+            if next_code == switch_at && code_size < 12 {
+                code_size += 1;
+                switch_at = (1u16 << code_size) - 1;
+            }
+        }
+
+        prev_off = cur_off;
+        prev_len = cur_len;
+        prev_first = cur_first;
+    }
+    Ok(out_pos)
 }
 
 fn decompress_packbits_into(src: &[u8], dst: &mut [u8]) -> Result<usize> {
@@ -1797,43 +2069,55 @@ fn external_mask(
 
 #[derive(Default)]
 struct CompactTileCache {
-    entries: VecDeque<(usize, Arc<Vec<u8>>)>,
+    /// `(key, valid_rows, decoded_bytes)`
+    entries: VecDeque<(usize, usize, Arc<Vec<u8>>)>,
     resident_bytes: usize,
+    /// Chunks currently being decoded by a worker thread: `key -> target_valid_rows`.
+    in_flight: HashMap<usize, usize>,
 }
 
 impl CompactTileCache {
     const MAX_ENTRIES: usize = 1024;
 
     fn has(&self, key: usize) -> bool {
-        self.entries.iter().any(|(k, _)| *k == key)
+        self.entries.iter().any(|(k, _, _)| *k == key)
     }
 
-    fn get(&mut self, key: usize) -> Option<Arc<Vec<u8>>> {
-        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
+    fn get_at_least(&mut self, key: usize, min_rows: usize) -> Option<Arc<Vec<u8>>> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|(k, valid_rows, _)| *k == key && *valid_rows >= min_rows)?;
         let entry = self.entries.remove(pos).unwrap();
-        let val = Arc::clone(&entry.1);
+        let val = Arc::clone(&entry.2);
         self.entries.push_back(entry);
         Some(val)
     }
 
-    fn insert(&mut self, key: usize, data: Arc<Vec<u8>>, limit: usize) -> Option<Vec<u8>> {
+    fn insert(
+        &mut self,
+        key: usize,
+        valid_rows: usize,
+        data: Arc<Vec<u8>>,
+        limit: usize,
+    ) -> Option<Vec<u8>> {
         let charge = data.len().saturating_add(64);
         if limit == 0 || charge > limit {
             return None;
         }
         let mut recycled = None;
-        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
+        if let Some(pos) = self.entries.iter().position(|(k, _, _)| *k == key) {
             let old = self.entries.remove(pos).unwrap();
-            self.resident_bytes = self.resident_bytes.saturating_sub(old.1.len() + 64);
-            if let Ok(v) = Arc::try_unwrap(old.1) {
+            self.resident_bytes = self.resident_bytes.saturating_sub(old.2.len() + 64);
+            if let Ok(v) = Arc::try_unwrap(old.2) {
                 recycled = Some(v);
             }
         }
         while self.resident_bytes + charge > limit || self.entries.len() >= Self::MAX_ENTRIES {
             if let Some(old) = self.entries.pop_front() {
-                self.resident_bytes = self.resident_bytes.saturating_sub(old.1.len() + 64);
+                self.resident_bytes = self.resident_bytes.saturating_sub(old.2.len() + 64);
                 if recycled.is_none() {
-                    if let Ok(v) = Arc::try_unwrap(old.1) {
+                    if let Ok(v) = Arc::try_unwrap(old.2) {
                         recycled = Some(v);
                     }
                 }
@@ -1842,7 +2126,7 @@ impl CompactTileCache {
             }
         }
         self.resident_bytes += charge;
-        self.entries.push_back((key, data));
+        self.entries.push_back((key, valid_rows, data));
         recycled
     }
 }
@@ -1917,6 +2201,12 @@ impl Image<'_> {
         };
         if layout.compression == Compression::None {
             decoded[rows.start * row_bytes..rows.end * row_bytes].copy_from_slice(stored);
+        } else if matches!(layout.compression, Compression::Lzw | Compression::PackBits) {
+            decompress(
+                stored,
+                &mut decoded[..rows.end * row_bytes],
+                layout.compression,
+            )?;
         } else {
             decompress(stored, decoded, layout.compression)?;
         }
@@ -1954,6 +2244,7 @@ pub(crate) struct NativeGeoTiff {
     is_cog_ghost: bool,
     tile_cache_cap: usize,
     tile_cache: Mutex<CompactTileCache>,
+    tile_cache_notify: Condvar,
     shared_chunks: SharedChunks,
     /// If it was joined with others, what it counts for the chunks that they keep together.
     kept_with_others: Option<usize>,
@@ -2383,6 +2674,7 @@ impl NativeGeoTiff {
             is_cog_ghost: parsed.is_cog_ghost,
             tile_cache_cap,
             tile_cache: Mutex::new(CompactTileCache::default()),
+            tile_cache_notify: Condvar::new(),
             shared_chunks: SharedChunks::default(),
             kept_with_others: None,
             fused_open: is_remote && spec.http.fused_open,
@@ -2492,6 +2784,23 @@ impl NativeGeoTiff {
         self.read_or_cache_chunk_with_probe(self.image(), chunk_idx, cache_limit, true, cancel)
     }
 
+    fn read_or_cache_chunk_rows(
+        &self,
+        chunk_idx: usize,
+        req_rows: usize,
+        cache_limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Arc<Vec<u8>>, bool, bool)> {
+        self.read_or_cache_chunk_rows_with_probe(
+            self.image(),
+            chunk_idx,
+            req_rows,
+            cache_limit,
+            true,
+            cancel,
+        )
+    }
+
     fn read_or_cache_chunk_with_probe(
         &self,
         image: Image<'_>,
@@ -2500,17 +2809,51 @@ impl NativeGeoTiff {
         probe_cache: bool,
         cancel: &AtomicBool,
     ) -> Result<(Arc<Vec<u8>>, bool, bool)> {
-        let effective_cache = cache_limit.min(self.tile_cache_cap);
-        let key = image.first_key + chunk_idx;
-        if probe_cache && effective_cache > 0 {
-            if let Some(hit) = self.tile_cache.lock().unwrap().get(key) {
-                return Ok((hit, true, false));
+        let [_, ty, _] = image.layout.place(chunk_idx);
+        let total_rows = image.layout.chunk_rows(ty);
+        self.read_or_cache_chunk_rows_with_probe(
+            image,
+            chunk_idx,
+            total_rows,
+            cache_limit,
+            probe_cache,
+            cancel,
+        )
+    }
+
+    fn read_or_cache_chunk_rows_with_probe(
+        &self,
+        image: Image<'_>,
+        chunk_idx: usize,
+        req_rows: usize,
+        cache_limit: usize,
+        probe_cache: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(Arc<Vec<u8>>, bool, bool)> {
+        struct InFlightGuard<'a> {
+            cache: &'a Mutex<CompactTileCache>,
+            notify: &'a Condvar,
+            key: usize,
+            active: bool,
+        }
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    self.cache.lock().unwrap().in_flight.remove(&self.key);
+                    self.notify.notify_all();
+                }
             }
         }
+
+        let effective_cache = cache_limit.min(self.tile_cache_cap);
+        let key = image.first_key + chunk_idx;
         let [_, ty, _] = image.layout.place(chunk_idx);
-        let rows = 0..image.layout.chunk_rows(ty);
+        let total_rows = image.layout.chunk_rows(ty);
+        let req_rows = req_rows.clamp(usize::from(total_rows > 0), total_rows);
         let expected = image.layout.expected_decoded_bytes(ty);
+
         if self.shared_chunks.are_shared(expected) {
+            let rows = 0..total_rows;
             let (chunk, read) = self.shared_chunks.get([key, 0, 0], expected, cancel, || {
                 let mut out = vec![0; expected];
                 let (mut stored, mut scratch) = (Vec::new(), Vec::new());
@@ -2527,6 +2870,68 @@ impl NativeGeoTiff {
             })?;
             return Ok((chunk, !read, read));
         }
+
+        let can_partial = matches!(self.backend, NativeBackend::Local { .. })
+            && matches!(
+                image.layout.compression,
+                Compression::Lzw | Compression::PackBits | Compression::None
+            );
+
+        let (decode_rows, mut guard) = if effective_cache > 0 {
+            let mut cache = self.tile_cache.lock().unwrap();
+            loop {
+                check_cancel(cancel)?;
+                if (probe_cache || cache.has(key))
+                    && let Some(hit) = cache.get_at_least(key, req_rows)
+                {
+                    return Ok((hit, true, false));
+                }
+                if cache.in_flight.contains_key(&key) {
+                    let (next_cache, _) = self
+                        .tile_cache_notify
+                        .wait_timeout(cache, Duration::from_millis(50))
+                        .unwrap();
+                    cache = next_cache;
+                    continue;
+                }
+                let decode_rows = if !can_partial
+                    || cache.has(key)
+                    || !cache.in_flight.is_empty()
+                    || req_rows.saturating_mul(4) >= total_rows.saturating_mul(3)
+                {
+                    total_rows
+                } else {
+                    req_rows
+                };
+                cache.in_flight.insert(key, decode_rows);
+                break (
+                    decode_rows,
+                    InFlightGuard {
+                        cache: &self.tile_cache,
+                        notify: &self.tile_cache_notify,
+                        key,
+                        active: true,
+                    },
+                );
+            }
+        } else {
+            let decode_rows =
+                if can_partial && req_rows.saturating_mul(4) < total_rows.saturating_mul(3) {
+                    req_rows
+                } else {
+                    total_rows
+                };
+            (
+                decode_rows,
+                InFlightGuard {
+                    cache: &self.tile_cache,
+                    notify: &self.tile_cache_notify,
+                    key,
+                    active: false,
+                },
+            )
+        };
+
         let mut out = TL_DECODE_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             let mut buf = std::mem::take(&mut scratch.0);
@@ -2539,16 +2944,25 @@ impl NativeGeoTiff {
         });
         let did_io = TL_DECODE_SCRATCH.with(|cell| {
             let (_, stored, scratch) = &mut *cell.borrow_mut();
-            self.decode_chunk(image, chunk_idx, rows, &mut out, stored, scratch, cancel)
+            self.decode_chunk(
+                image,
+                chunk_idx,
+                0..decode_rows,
+                &mut out,
+                stored,
+                scratch,
+                cancel,
+            )
         })?;
         let arc = Arc::new(out);
         if effective_cache > 0 {
-            if let Some(evicted) =
-                self.tile_cache
-                    .lock()
-                    .unwrap()
-                    .insert(key, Arc::clone(&arc), effective_cache)
-            {
+            let mut cache = self.tile_cache.lock().unwrap();
+            let evicted = cache.insert(key, decode_rows, Arc::clone(&arc), effective_cache);
+            cache.in_flight.remove(&key);
+            guard.active = false;
+            drop(cache);
+            self.tile_cache_notify.notify_all();
+            if let Some(evicted) = evicted {
                 TL_DECODE_SCRATCH.with(|cell| {
                     cell.borrow_mut().0 = evicted;
                 });
@@ -2836,7 +3250,7 @@ impl NativeGeoTiff {
         let read = |band: usize| {
             let chunk = layout.tile_index(band, ty, tx);
             let limit = (16 << 20).min(max_bytes);
-            let (data, _, read) = self.read_or_cache_chunk(chunk, limit, cancel)?;
+            let (data, _, read) = self.read_or_cache_chunk_rows(chunk, rows.end, limit, cancel)?;
             Ok((data, read))
         };
         let chunks: Vec<(Arc<Vec<u8>>, bool)> = match layout.planar {
@@ -3837,11 +4251,14 @@ impl WindowSource for NativeGeoTiff {
                         cache
                             .entries
                             .iter()
-                            .map(|(key, _)| *key)
+                            .map(|(key, _, _)| *key)
                             .collect::<BTreeSet<_>>()
                     });
                     for task in tasks {
                         check_cancel(cancel)?;
+                        let rows = self.layout.chunk_rows(task.tile_y);
+                        let (_, row_hi) = selection_row_bounds(&task.spans, &task.cells, rows);
+                        let req_rows = row_hi.max(usize::from(rows > 0));
                         for &band in bands {
                             let key = self.layout.tile_index(
                                 self.mapping[band],
@@ -3849,7 +4266,7 @@ impl WindowSource for NativeGeoTiff {
                                 task.tile_x,
                             );
                             if keys.as_ref().is_none_or(|keys| keys.contains(&key))
-                                && let Some(hit) = cache.get(key)
+                                && let Some(hit) = cache.get_at_least(key, req_rows)
                             {
                                 pre_cached.insert(key, hit);
                             }
@@ -3958,10 +4375,13 @@ impl WindowSource for NativeGeoTiff {
                         agg_ms = t1.elapsed().as_secs_f64() * 1000.0;
                     }
                 } else {
+                    let (_, row_hi) = selection_row_bounds(&task.spans, &task.cells, rows);
+                    let req_rows = row_hi.max(usize::from(rows > 0));
                     let t0 = Instant::now();
-                    let (tile_arc, h, io) = self.read_or_cache_chunk_with_probe(
+                    let (tile_arc, h, io) = self.read_or_cache_chunk_rows_with_probe(
                         self.image(),
                         cidx,
+                        req_rows,
                         compact_cache_limit,
                         false,
                         cancel,
@@ -4284,8 +4704,22 @@ impl WindowSource for NativeGeoTiff {
         let visitor = &mut hiding(nodata, visitor);
         let (layout, rows) = (&self.layout, self.layout.scan_rows());
         let (ty, first) = (tile_y * rows / layout.tile_h, tile_y * rows % layout.tile_h);
-        let rows = first..(first + rows).min(layout.chunk_rows(ty));
-        self.visit_rows([tile_x, ty], rows, wanted.bands, max_bytes, cancel, visitor)
+        let max_end = (first + rows).min(layout.chunk_rows(ty));
+        let wanted_end = if wanted.window[3] > 0 {
+            (wanted.window[1] + wanted.window[3])
+                .saturating_sub(ty * layout.tile_h)
+                .clamp((first + 1).min(max_end), max_end)
+        } else {
+            max_end
+        };
+        self.visit_rows(
+            [tile_x, ty],
+            first..wanted_end,
+            wanted.bands,
+            max_bytes,
+            cancel,
+            visitor,
+        )
     }
 
     fn reduce_native_batch_tiles(
@@ -4976,5 +5410,147 @@ mod tests {
             }
             assert_eq!(actual2, expected2, "unshuffle_2_planes mismatch at n={n}");
         }
+    }
+
+    #[test]
+    fn tiff_lzw_table_decoder_matches_weezl_and_partial_stops() {
+        let mut payloads: Vec<Vec<u8>> = vec![
+            vec![0u8; 32_768],
+            (0..32_768).map(|i| ((i / 7) & 0xFF) as u8).collect(),
+            (0..40_000)
+                .map(|i| (i * 17 + (i >> 3) * 31) as u8)
+                .collect(),
+        ];
+        // High-entropy stream forcing multiple 4096-entry table fills and CLEAR resets.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut noisy = Vec::with_capacity(96_000);
+        for _ in 0..96_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            noisy.push(state as u8);
+        }
+        payloads.push(noisy);
+
+        for (idx, raw) in payloads.iter().enumerate() {
+            let mut enc = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
+            let encoded = enc.encode(raw).unwrap();
+
+            let mut weezl_out = vec![0u8; raw.len()];
+            let mut dec = weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
+            let (mut wi, mut wo) = (0usize, 0usize);
+            loop {
+                let res = dec.decode_bytes(&encoded[wi..], &mut weezl_out[wo..]);
+                wi += res.consumed_in;
+                wo += res.consumed_out;
+                match res.status.expect("weezl status") {
+                    weezl::LzwStatus::Done => break,
+                    weezl::LzwStatus::Ok if wo == weezl_out.len() => break,
+                    weezl::LzwStatus::Ok => {}
+                    weezl::LzwStatus::NoProgress => panic!("weezl stalled on case {idx}"),
+                }
+            }
+            assert_eq!(wo, raw.len());
+            assert_eq!(weezl_out, *raw);
+
+            let mut actual = vec![0xCDu8; raw.len()];
+            let n = decompress_lzw_into(&encoded, &mut actual).unwrap();
+            assert_eq!(n, raw.len(), "length mismatch on case {idx}");
+            assert_eq!(actual, *raw, "byte mismatch on case {idx}");
+
+            for prefix in [0usize, 1, 2, 7, 15, 16, 17, 257, 511, 1024, 4097, 12_345] {
+                if prefix <= raw.len() {
+                    let mut part = vec![0xEFu8; prefix];
+                    let pn = decompress_lzw_into(&encoded, &mut part).unwrap();
+                    assert_eq!(pn, prefix);
+                    assert_eq!(
+                        part,
+                        &raw[..prefix],
+                        "prefix {prefix} mismatch on case {idx}"
+                    );
+                }
+            }
+
+            if encoded.len() > 8 {
+                let mut short = vec![0u8; raw.len()];
+                assert!(decompress_lzw_into(&encoded[..encoded.len() / 2], &mut short).is_err());
+            }
+        }
+
+        // Reject out-of-range initial code right after CLEAR (256 followed by 300 in 9-bit MSB:
+        // 0x100 << 15 | 0x12C << 6 = 0x80_4B_00).
+        let corrupt = [0x80u8, 0x4B, 0x00];
+        let mut dst = [0u8; 16];
+        assert!(decompress_lzw_into(&corrupt, &mut dst).is_err());
+    }
+
+    #[test]
+    fn concurrent_readers_share_single_flight_lzw_chunk_decode() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("single_flight.tif");
+        let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+        let ropts = RasterCreationOptions::from_iter(["COMPRESS=LZW", "PREDICTOR=2"]);
+        let (width, height) = (512usize, 512usize);
+        let mut ds = driver
+            .create_with_band_type_with_options::<f32, _>(&path, width, height, 1, &ropts)
+            .unwrap();
+        ds.set_geo_transform(&[0.0, 1.0, 0.0, 512.0, 0.0, -1.0])
+            .unwrap();
+        ds.set_spatial_ref(&SpatialRef::from_epsg(3857).unwrap())
+            .unwrap();
+        let vals: Vec<f32> = (0..width * height).map(|i| (i as f32) * 0.25).collect();
+        ds.rasterband(1)
+            .unwrap()
+            .write(
+                (0, 0),
+                (width, height),
+                &mut Buffer::new((width, height), vals),
+            )
+            .unwrap();
+        drop(ds);
+
+        let never = AtomicBool::new(false);
+        let spec: SourceSpec =
+            serde_json::from_value(json!({"location": path.to_string_lossy()})).unwrap();
+        let sig = fingerprint(&path).unwrap();
+        let reader = NativeGeoTiff::try_open_local(&spec, &path, &sig, "test", 0, 0.0, 0, &never)
+            .unwrap()
+            .expect("expected NativeGeoTiff to open LZW strip GeoTIFF");
+
+        let threads = 8usize;
+        let barrier = Barrier::new(threads);
+        let io_count = AtomicUsize::new(0);
+        let hit_count = AtomicUsize::new(0);
+        let total_rows = reader.layout.chunk_rows(0);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                handles.push(scope.spawn(|| {
+                    barrier.wait();
+                    let (buf, hit, did_io) = reader
+                        .read_or_cache_chunk_rows(0, total_rows, 16 << 20, &never)
+                        .unwrap();
+                    if did_io {
+                        io_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if hit {
+                        hit_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    buf
+                }));
+            }
+            let first = handles.remove(0).join().unwrap();
+            for h in handles {
+                let got = h.join().unwrap();
+                assert_eq!(got.as_slice(), first.as_slice());
+            }
+        });
+        assert_eq!(io_count.load(Ordering::SeqCst), 1);
+        assert_eq!(hit_count.load(Ordering::SeqCst), threads - 1);
     }
 }

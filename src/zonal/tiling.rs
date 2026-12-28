@@ -125,7 +125,7 @@ impl Tiling {
     }
 
     /// The blocks that a zone can touch, in the order of the curve.
-    pub fn blocks_of(&self, zone: &mut Zone, scratch: &mut Scratch) -> Vec<u64> {
+    pub fn blocks_of(&self, zone: &Zone, scratch: &mut Scratch) -> Vec<u64> {
         let mut blocks = Vec::new();
         zone.blocks(self.block(), scratch, |row, columns| {
             blocks.extend(columns.map(|column| tile_key(column, row)));

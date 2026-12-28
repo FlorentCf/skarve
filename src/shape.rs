@@ -35,10 +35,8 @@ pub(crate) struct Ring {
 pub(crate) struct Place {
     /// Column and row of the raster at which the pixel coordinates of the zone begin.
     pub origin: [i64; 2],
-    /// How far rounding can have moved a corner, in pixels.
-    pub blur: f64,
-    /// How far a corner was moved to the edge of a pixel, in pixels. Is at most `blur`.
-    pub moved: f64,
+    /// How far rounding can have moved a corner along columns and rows, in pixels.
+    pub blur: [f64; 2],
 }
 
 /// The rings of a zone, in input order. The outer ring of a part comes before its holes.
@@ -610,25 +608,24 @@ impl Shape {
             ensure!(near, too_far);
             let x = lo.x.abs().max(hi.x.abs()).max(t[0].abs());
             let y = lo.y.abs().max(hi.y.abs()).max(t[3].abs());
-            let scale = (t[5].abs() + t[4].abs()) * x + (t[2].abs() + t[1].abs()) * y;
+            let det = grid.determinant().abs();
             return Ok(Place {
                 origin: [0, 0],
-                blur: ROUNDING * scale / grid.determinant().abs(),
-                moved: 0.,
+                blur: [
+                    ROUNDING * (t[5].abs() * x + t[2].abs() * y) / det,
+                    ROUNDING * (t[4].abs() * x + t[1].abs() * y) / det,
+                ],
             });
         }
         let columns = Axis::new(t[0], t[1], lo.x, hi.x).context(too_far)?;
         let rows = Axis::new(t[3], t[5], lo.y, hi.y).context(too_far)?;
-        let mut moved = 0_f64;
-        out.points.extend(self.points.iter().map(|p| {
-            let ([x, dx], [y, dy]) = (columns.place(p.x), rows.place(p.y));
-            moved = moved.max(dx).max(dy);
-            Coord { x, y }
+        out.points.extend(self.points.iter().map(|p| Coord {
+            x: columns.place(p.x),
+            y: rows.place(p.y),
         }));
         Ok(Place {
             origin: [columns.first, rows.first],
-            blur: columns.blur.max(rows.blur),
-            moved,
+            blur: [columns.blur, rows.blur],
         })
     }
 }
@@ -675,16 +672,15 @@ impl Axis {
         })
     }
 
-    /// The coordinate in pixels, and how far it was moved to the edge of one.
+    /// The coordinate in pixels, snapped onto the edge of a pixel if within `blur`.
     #[inline]
-    fn place(&self, v: f64) -> [f64; 2] {
+    fn place(&self, v: f64) -> f64 {
         let pixel = ((v - self.start[0]) - self.start[1]) / self.step;
         let edge = (pixel + 0.5).floor();
-        let distance = (pixel - edge).abs();
-        if distance <= self.blur {
-            [edge, distance]
+        if (pixel - edge).abs() <= self.blur {
+            edge
         } else {
-            [pixel, 0.]
+            pixel
         }
     }
 }

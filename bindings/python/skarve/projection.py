@@ -5,10 +5,40 @@ import array
 import ctypes
 import functools
 import os
+import re
 import threading
 import warnings
 
 from skarve.common import need
+
+_AUTHORITY_RE = re.compile(r"^(EPSG|ESRI):([0-9]+)$", re.IGNORECASE)
+_URN_RE = re.compile(r"^urn:ogc:def:crs:(EPSG|ESRI):[^:]*:([0-9]+)$", re.IGNORECASE)
+_URN_CRS84_RE = re.compile(r"^urn:ogc:def:crs:OGC:[^:]*:CRS84$", re.IGNORECASE)
+_LON_LAT_CODES = frozenset({"EPSG:4326", "OGC:CRS84", "CRS84"})
+
+
+def _fast_code(crs):
+    """Canonical authority code without importing pyproj when `crs` is already a standard code or URN."""
+    if isinstance(crs, int) and not isinstance(crs, bool):
+        return f"EPSG:{crs}" if crs > 0 else None
+    if not isinstance(crs, str):
+        return None
+    s = crs.strip()
+    if not s:
+        return None
+    upper = s.upper()
+    if upper == "LOCAL":
+        return "LOCAL"
+    if upper == "CRS84":
+        return "CRS84"
+    if upper == "OGC:CRS84" or _URN_CRS84_RE.match(s):
+        return "OGC:CRS84"
+    if upper == "WGS84":
+        return "EPSG:4326"
+    m = _AUTHORITY_RE.match(s) or _URN_RE.match(s)
+    if m:
+        return f"{m.group(1).upper()}:{m.group(2)}"
+    return None
 
 
 class _Points(ctypes.Structure):
@@ -44,9 +74,14 @@ def known(crs):
 
 def text(crs):
     """The CRS as text for the engine: its code if that means the same, or else its definition."""
+    fast = _fast_code(crs)
+    if fast is not None:
+        return fast
+    if hasattr(crs, "to_authority") and hasattr(crs, "to_wkt"):
+        return _text(crs)
     found = known(crs)
     if found is None:
-        return f"EPSG:{crs}" if isinstance(crs, int) else str(crs)
+        return f"EPSG:{crs}" if isinstance(crs, int) and not isinstance(crs, bool) else str(crs)
     return _text(found)
 
 
@@ -71,6 +106,9 @@ def name(crs):
 
 def is_same(one, other):
     if one is other or str(one) == str(other):
+        return True
+    c1, c2 = _fast_code(one), _fast_code(other)
+    if c1 is not None and c2 is not None and (c1 == c2 or {c1, c2} <= _LON_LAT_CODES):
         return True
     one, other = known(one), known(other)
     if one is None or other is None:
