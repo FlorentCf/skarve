@@ -67,6 +67,13 @@ The [binding](https://github.com/FlorentCf/skarve/blob/d4207ab/bindings/python/s
 creates empty columns for a loaded plan. Passing a replacement include
 list at application is refused.
 
+This is a mismatch with the independent identity criterion. The candidate's
+[Python test](https://github.com/FlorentCf/skarve/blob/d4207abdd091f4b67aad7f8b9edd692af6289c0a/tests/test_zonal_plan.py#L199-L207)
+and [Node test](https://github.com/FlorentCf/skarve/blob/d4207abdd091f4b67aad7f8b9edd692af6289c0a/bindings/node/zonal.test.mjs#L777-L785)
+explicitly compare loaded plans with a fresh query that omits the included
+columns. They can pass on a positional file. The independent measurement
+here uses Python. The Node statement is from source inspection.
+
 Preserve ordered feature identity and included columns across serialization,
 or require a verified mapping and reject an equal-length swap. The measured
 disk adapter separately pays to save and verify that mapping. It does not
