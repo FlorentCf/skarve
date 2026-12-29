@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Skarve · Experimental evaluation</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<header>
+ <div class="wrap">
+  <div class="brand"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"><g stroke="#86dfb5" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M1 7 12 1l11 6-11 6Z"/><path d="m1 12 11 6 11-6M1 17l11 6 11-6"/></g></svg> Skarve <span>Independent evaluation</span></div>
+  <div class="revision">d4207ab <span>vs</span> 3071aa4</div>
+ </div>
+</header>
+<main class="wrap">
+ <section id="decision" aria-labelledby="gate">
+  <span class="hold">HOLD</span>
+  <div><h1 id="gate">Two release blockers</h1>
+   <p>Extending a rectangle over NoData can erase valid support at 5–8 ULPs. Saved plans lose the included feature IDs.</p></div>
+  <a href="https://github.com/FlorentCf/skarve/blob/codex/competitive-evaluation/benchmarks/competitive/v06/GATES.md" rel="noopener noreferrer" target="_blank">Gate evidence ↗</a>
+ </section>
+ <nav aria-label="Report views">
+  <button data-view="pairs" aria-pressed="true">Paired results</button>
+  <button data-view="long" aria-pressed="false">Repeated queries</button>
+  <button data-view="cost" aria-pressed="false">SKV payback</button>
+ </nav>
+ <noscript>JavaScript is required for filtering. The CSV and Markdown tables contain the same measurements.</noscript>
+ <section id="pairs" aria-label="Paired results">
+  <div class="titleline">
+   <h2>Paired results</h2>
+   <div class="buttons"><button id="reset">Reset</button><button class="action" id="csv">Save filtered CSV</button></div>
+  </div>
+  <div class="filters" id="filters">
+   <label>Study<select id="panel"></select></label>
+   <label>Rival group<select id="kind"></select></label>
+   <label>Target<select id="target"></select></label>
+   <label>CPUs<select id="cpus"></select></label>
+   <label>Clock<select id="clock"></select></label>
+   <label>Selection<select id="selection"></select></label>
+   <label>Horizon<select id="horizon"></select></label>
+   <label>Show<select id="focus"></select></label>
+   <label class="search">Workload or rival<input type="search" id="find" placeholder="e.g. admin or terrio" autocomplete="off"></label>
+   <label>Order<select id="order"></select></label>
+  </div>
+  <p id="method"></p>
+  <div id="kpis" aria-live="polite"></div>
+  <div class="notebook"><strong>Rival ÷ target</strong> is the median of paired ratios. Below 1 favors the rival. The two time columns are separate medians in milliseconds. Choose a ratio to inspect its bounds.</div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Scrollable comparison table">
+   <table><thead><tr><th>Study</th><th>Workload</th><th class="num">CPUs</th><th>Target</th><th>Rival</th><th>Clock</th><th class="num">Target ms</th><th class="num">Rival ms</th><th class="num">Rival ÷ target</th><th>Decision</th></tr></thead>
+   <tbody id="results"></tbody></table>
+  </div>
+  <div class="pager"><span id="range"></span><div class="buttons"><button id="back">Previous</button><button id="forward">Next</button></div></div>
+ </section>
+ <section id="long" aria-labelledby="longtitle" hidden>
+  <h2 id="longtitle">When does a plan pay off?</h2>
+  <p>Follow the same 416 Rwanda admin features on one TIFF for 1,024 requests. Each 13-round comparison includes setup and reopens the raster every time. This follow-up is separate from the four-call decisions.</p>
+  <div class="filters small"><label>CPUs<select id="longcpu"></select></label><label>Rival<select id="longrival"></select></label>
+  <label>Through call<input id="step" min="1" max="1024" value="4" type="number"></label></div>
+  <div id="longkpis" aria-live="polite"></div>
+  <div class="plot">
+   <h3>Cumulative time saved by the TIFF plan</h3>
+   <p>Above zero favors Skarve. Each point compares the two marginal medians. The log scale spaces doublings evenly.</p>
+   <svg id="trend" viewBox="0 0 900 315" role="img" aria-label="Time saved, in milliseconds, by request prefix"></svg>
+   <label class="drag">Move through the requests<input type="range" min="1" max="1024" id="scrub" value="4"></label>
+   <p id="crossing"></p>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Cumulative medians"><table><thead><tr><th>Through call</th><th class="num">Plan ms</th><th class="num">Rival ms</th><th class="num">Paired ratio</th><th>Over 5% slower</th></tr></thead><tbody id="prefixes"></tbody></table></div>
+ </section>
+ <section id="cost" aria-labelledby="costtitle" hidden>
+  <h2 id="costtitle">SKV payback</h2>
+  <p>Pay once for conversion, then repeat the same band selection on the unchanged raster. Totals use marginal medians. The first cheaper call is a model estimate. The fastest observed setting on this case is exploratory.</p>
+  <div class="filters small"><label>Workload<select id="costcase"></select></label><label>CPUs<select id="costcpu"></select></label>
+  <label>Selection<select id="costsel"></select></label><label>Queries<input id="quantity" min="1" max="1000000" type="number" value="10"></label></div>
+  <div id="costkpis" aria-live="polite"></div>
+  <p id="bands"></p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Total cost table">
+   <table><thead><tr><th>Setting</th><th>Predictor</th><th class="num">Edge</th><th class="num">MiB</th><th class="num">Build ms</th><th class="num">Query ms</th><th class="num">Total ms</th><th>Relative total</th><th class="num">First cheaper</th></tr></thead><tbody id="recipes"></tbody></table>
+  </div>
+ </section>
+ <dialog id="detail" aria-labelledby="detailtitle"><form method="dialog"><button class="right">Close</button></form>
+  <h2 id="detailtitle">Comparison details</h2><div id="info"></div>
+ </dialog>
+ <footer>All measurements are embedded. Hosted Ubuntu runners on public GitHub Actions. Only evidence links leave this file. <a href="https://github.com/FlorentCf/skarve/blob/codex/competitive-evaluation/benchmarks/competitive/v06/METHODS.md" rel="noopener noreferrer" target="_blank">Read the methods ↗</a></footer>
+</main>
+<script type="application/json" id="record">__DATA__</script>
+<script>__SCRIPT__</script>
+</body>
+</html>

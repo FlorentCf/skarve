@@ -40,7 +40,21 @@ has a source and review identity, an artifact digest and a measurement receipt.
 The readback runner checked the original GitHub archive. This analysis recovered
 the lossless record through job annotations and verified its hashes. It does
 not depend on direct workstation access to expiring artifact URLs. The 30-day
-GitHub archives are additional copies.
+GitHub archives are additional copies. [Early attempts](attempts/README.md)
+record the incomplete memory inspection, input download failure and damaged
+readback pages. The accepted long reuse copy has the same uncompressed digest
+and receipt as both incomplete copies of that one measurement.
+
+The [offline viewer](explore.html) embeds all supplemental and registered
+comparisons, the 1,024-request curves and the SKV payback model. Save the
+file and open it locally in a modern browser. Selecting a ratio displays
+the sample size, applicable interval, any conversion fees and the exact
+source run. The CSV button downloads the current filtered rows. The
+optional local integration test uses Node.js, Playwright and Chromium.
+
+```bash
+node v06/viewer/test.cjs
+```
 
 ## Collect another sample
 

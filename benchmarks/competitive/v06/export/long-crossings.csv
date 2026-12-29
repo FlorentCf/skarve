@@ -1,0 +1,11 @@
+panel,case,cpus,rival,run,clock,eligible,final_direction,final_ratio,final_rival_ms,final_target_ms,kind,loss_count,loss_ranges,lower_ranges,observed_first,observed_sustained,rival_build_ms,scope,selection,switches,target,target_build_ms
+horizon,admin,1,plan-disk,52419729107,total,True,equivalent,1.0167722677700874,1153.111888,1134.386636,internal,0,[],"[[1,1024]]",1,1,30.507121,pointwise,all,0,plan,30.745963
+horizon,admin,1,terrio-reducer,52419729107,total,True,loss,0.8208922871791163,930.777832,1134.386636,external,747,"[[278,1024]]","[[1,213]]",1,,82.17860099999999,pointwise,all,1,plan,30.745963
+horizon,admin,1,geohalo-ram,52419729107,total,True,win,1.144188848284776,1297.874532,1134.386636,external,0,[],"[[1,1024]]",1,1,58.261606,pointwise,all,0,plan,30.745963
+horizon,admin,1,extractrs-ram,52419729107,total,True,win,1.3518403010734605,1531.034855,1134.386636,external,13,"[[1,13]]","[[20,1024]]",20,20,22.408835,pointwise,all,1,plan,30.745963
+horizon,admin,1,geohalo-npz,52419729107,total,True,win,1.1446350373511447,1297.637895,1134.386636,external,0,[],"[[1,1024]]",1,1,58.198538,pointwise,all,0,plan,30.745963
+horizon,admin,4,plan-disk,52419729107,total,True,inconclusive,0.9996144159138056,1202.761289,1199.954287,internal,0,[],"[[1,919]]",1,,12.50649,pointwise,all,1,plan,12.380184
+horizon,admin,4,terrio-reducer,52419729107,total,True,loss,0.6937644217108414,834.142707,1199.954287,external,951,"[[74,1024]]","[[1,59]]",1,,34.001175,pointwise,all,1,plan,12.380184
+horizon,admin,4,geohalo-ram,52419729107,total,True,win,1.0899877842738483,1302.811715,1199.954287,external,0,[],"[[1,1024]]",1,1,58.688966,pointwise,all,0,plan,12.380184
+horizon,admin,4,extractrs-ram,52419729107,total,True,win,1.279073222640865,1533.537701,1199.954287,external,0,[],"[[1,1024]]",1,1,22.499466,pointwise,all,0,plan,12.380184
+horizon,admin,4,geohalo-npz,52419729107,total,True,win,1.0889062162961063,1298.475664,1199.954287,external,0,[],"[[1,1024]]",1,1,58.203336,pointwise,all,0,plan,12.380184

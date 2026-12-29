@@ -9,6 +9,7 @@ from contract import BASE, HEAD, HERE
 import design as d
 import depth_review
 import extent_review
+import explorer
 import gate_review
 import horizon_review
 import ledger
@@ -27,10 +28,49 @@ def output(path,data):
     path.write_text(data,encoding="utf-8")
 
 
+def legacy_counts(locked):
+    """Check pass denominators separately from invariance under repetition."""
+    affine=locked["affine"]
+    must(affine["rows"]==18144 and affine["observed"]==affine["valid"]==168 and
+         not any(affine[k] for k in ("failed","wrong","orientation","changed")),"Affine gate changed")
+    merges=locked["partitions"]["summary"]
+    must(len(merges)==2 and all(r["merged"]==r["compared"]==2880 and
+         r["omitted_incomplete"]==r["duplicate_rejected"]==120 and
+         not any(r[k] for k in ("wrong","differs","failed","order_changes","incomplete")) for r in merges),
+         "Partition gate changed")
+    images=locked["challenge"]["passes"]
+    must(len(images)==2 and all(not row["exceptions"] and row["codec"]["images"]==32 and
+         row["codec"]["samples"]==34987546 and row["codec"]["rows"]==6336 and row["codec"]["windows"]==320
+         and row["codec"]["table_differences"]==row["codec"]["window_differences"]==0 for row in images),
+         "Codec gate changed")
+    strips=locked["prefixes"]
+    must(strips["identical_image_bytes"] and not strips["changed"] and
+         len(strips["passes"])==2 and all(r["windows"]==216 and r["tables"]==72 for r in strips["passes"]),
+         "Strip prefix gate changed")
+    diagnostics=locked["probes"]
+    must(diagnostics["identical"] and len(diagnostics["passes"])==1,"Changed repeat")
+    first,=diagnostics["passes"]
+    ranks=first["ranks"]
+    must(diagnostics["findings"][0][1:]==[0,0] and ranks["table_rows"]==2352 and ranks["observed_rows"]==392
+         and not any(v for k,v in ranks.items() if k.endswith("_wrong"))
+         and not any(r["misses_over_4_ulp"] or r["losses"] for r in first["edges"].values())
+         and not any(r["missing_above_4_ulp"] or r["loses"] for grid in first["contacts"].values()
+                     for r in grid["first"].values()), "Legacy support, CLI or rank control changed")
+    http=first["pairs"]
+    shards=first["shards"]
+    measured=[r for r in shards["trials"] if r["reader"] in ("carve","zonal_stats")]
+    must(len(http)==25 and all(r["same_bytes"] and r["same_answer"] for r in http) and
+         sum(r["carve"]["gets"]!=r["table"]["gets"] for r in http)==13 and first["duplicates"]==9 and
+         shards["verified_operations"]==48 and len(measured)==4 and
+         all(r["gets"]==[8,0] and r["requests"]==[10,2] and r["completed"]==2 for r in measured),
+         "Remote-control findings changed")
+
+
 def correctness():
     data=dict(locked=gate_review.legacy(),original=gate_review.score(),depth=depth_review.score(),
               extent=extent_review.score(),metadata=metadata_review.score())
     first=data["original"]
+    legacy_counts(data["locked"])
     for key in ("ties","layers","contacts","stacks"):
         must(not first[key]["issues"],"Initial numeric control changed")
     must(not first["stacks"]["layout_errors"] and not first["stacks"]["refusal"] and
@@ -46,6 +86,35 @@ def correctness():
          all(not data["depth"][k]["issues"] for k in ("area","projection","multi")),"Supplement changed")
     return data,dict(verdict="HOLD",missing_identity=lost_ids,padding=padded,opposite_side=extended,
                      budget_parameter=first["identity"]["has_budget_parameter"])
+
+
+def write_reuse(dest,result):
+    """Report the independent specialist family even while other panels are outstanding."""
+    export=dest/"export"
+    groups=("fixed","arrivals","bundle")
+    cells=[r for p in ("fixed","arrivals") for r in result["panels"][p]["cells"]]
+    breaks=[r for r in result["crossovers"] if r["panel"] in groups]
+    must(len(cells)==316 and len(result["specialist"])==54,"Incomplete reuse evidence")
+    lead=("panel","case","selection","cpus","target","rival","engine","clock","horizon")
+    for title,items in (("reuse-cells",cells),("reuse-crossovers",breaks)):
+        output(export/(title+".csv"),ledger.csv_text(items,lead))
+    memory=retention_review.score()
+    output(export/"retention.csv",ledger.csv_text(memory,("panel","case","cpus","engine","eligible","kind")))
+    horizon,trajectory=horizon_review.score()
+    fields=("panel","case","cpus","rival","horizon","target_ms","rival_ms","ratio","pointwise",
+            "pointwise_direction","loss_over_5","run")
+    output(export/"long-crossings.csv",ledger.csv_text(horizon,fields))
+    output(export/"horizon.csv",ledger.csv_text(trajectory,fields))
+    output(export/"horizon-losses.csv",ledger.csv_text([r for r in trajectory if r["loss_over_5"]],fields))
+    must(len(trajectory)==10240 and all(r["eligible"] for r in memory) and
+         all(r["live_retained_bytes"]==0 for r in memory if r["engine"]=="terrio-reducer") and
+         all(r["retained_bytes"]==r["live_retained_bytes"] for r in memory if r["engine"]=="plan"),
+         "Missing memory controls or different retained-size findings")
+    output(dest/"RETENTION.md",tables.retention(memory))
+    output(dest/"SPECIALISTS.md",tables.specialist(result))
+    output(dest/"TRAJECTORIES.md",tables.trajectories(result))
+    output(dest/"LONG.md",tables.horizon(horizon))
+    return memory,trajectory
 
 
 def report(dest):
@@ -67,14 +136,7 @@ def report(dest):
     must(audit["losses"]==sum(r["loss_over_5"] for r in result["comparisons"]) and
          len(result["losses"])==sum(r["loss_over_5"] for r in targets.combined(result)),
          "Dropped qualifying pairs")
-    memory=retention_review.score()
-    output(export/"retention.csv",ledger.csv_text(memory,("panel","case","cpus","engine","eligible","kind")))
-    horizon,trajectory=horizon_review.score()
-    fields=("panel","case","cpus","rival","horizon","target_ms","rival_ms","ratio","pointwise",
-            "pointwise_direction","loss_over_5","run")
-    output(export/"long-crossings.csv",ledger.csv_text(horizon,fields))
-    output(export/"horizon.csv",ledger.csv_text(trajectory,fields))
-    output(export/"horizon-losses.csv",ledger.csv_text([r for r in trajectory if r["loss_over_5"]],fields))
+    memory,trajectory=write_reuse(dest,result)
     state=targets.summary(result)
     state.update(engine=HEAD,previous=BASE,gate=gates,independent_recount=audit,
                  original_memory=failed,retention=dict(total=len(memory),eligible=sum(r["eligible"] for r in memory)),
@@ -84,11 +146,9 @@ def report(dest):
     output(export/"summary.json",state)
     output(dest/"REGISTERED.md",tables.registered(result))
     output(dest/"PRIMARY.md",tables.primary(result))
-    output(dest/"SPECIALISTS.md",tables.specialist(result))
-    output(dest/"TRAJECTORIES.md",tables.trajectories(result))
-    output(dest/"LONG.md",tables.horizon(horizon))
     output(dest/"LAYOUTS.md",tables.layouts(result,additional))
     output(dest/"TARGETS.md",tables.loss_index(result,additional))
+    output(dest/"explore.html",explorer.render(result,trajectory))
     return state
 
 

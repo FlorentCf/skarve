@@ -150,8 +150,8 @@ def primary(report):
 def specialist(report):
     rows=report["specialist"]
     lines=["# Charging geometry construction",
-           "[54 specialist comparisons](export/specialist.csv) · [Full life cycle](export/cells.csv) · "
-           "[First and sustained crossings](export/crossovers.csv) · [Retention](export/retention.csv)",
+           "[54 specialist comparisons](export/specialist.csv) · [Setup and persistence](TRAJECTORIES.md) · "
+           "[Long reuse](LONG.md) · [Retention](RETENTION.md)",
            "The separately declared family compares the in-memory TIFF plan with three RAM operators. "
            "The endpoint includes building the operator and applying it four times. Each row has "
            "21 measured rounds if eligible. The simultaneous limits account for all 54 slots.",
@@ -175,8 +175,8 @@ def specialist(report):
 
 def trajectories(report):
     lines=["# Setup, reuse and persistence",
-           "[Specialist decisions](SPECIALISTS.md) · [Per-path costs](export/cells.csv) · "
-           "[Observed and modeled crossings](export/crossovers.csv) · [Fresh-process memory](export/retention.csv)",
+           "[Specialist decisions](SPECIALISTS.md) · [Per-path costs](export/reuse-cells.csv) · "
+           "[Observed and modeled crossings](export/reuse-crossovers.csv) · [Fresh-process memory](RETENTION.md)",
            "All times are medians in ms. The build, save, validation and load columns are charged "
            "in the first total. Later columns are cumulative. Blank charges mean the phase is absent "
            "or unavailable. They do not price a missing serialization API at zero. "
@@ -192,7 +192,7 @@ def trajectories(report):
             lines.append("All four rasters are available from the start. Only the total is comparable.")
         else:
             lines.append("The final increment includes output assembly and teardown. "
-                         "The [machine-readable table](export/cells.csv) also gives the three increments.")
+                         "The [machine-readable table](export/reuse-cells.csv) also gives the three increments.")
         for name in sorted({r["case"] for r in data}):
             costs=[]
             for r in sorted([a for a in data if a["case"]==name],key=lambda x:(x["cpus"],x["engine"])):
@@ -209,10 +209,65 @@ def trajectories(report):
     return "\n\n".join(lines)+"\n"
 
 
+def retention(rows):
+    lines=["# Memory and persistent bytes",
+           "[Every measurement in bytes](export/retention.csv) · [Raw observations](public/next-retention) · "
+           "[First attempts](attempts/README.md) · [Timed paths](TRAJECTORIES.md)",
+           "Each method starts a new process for each CPU budget and workload. The diagnostic "
+           "checks all four answers. It supplies no timings to the main study. Peak RSS includes "
+           "imports, validation, native libraries and returned results through the fourth call. "
+           "Private growth compares the first result with the state immediately before operator "
+           "construction. The before, prepared, first, fourth and released snapshots are in the CSV. "
+           "Some libraries defer construction into their first call. The released snapshot still "
+           "contains the outputs and can include allocator state.",
+           "## Ranges across fixed and changing inputs"]
+    def limits(items,key,*,mib=False):
+        x=[r[key] for r in items if r.get(key) is not None]
+        if not x:
+            return "—"
+        def display(a):
+            return number(a/1048576,2) if mib else f"{a:,}"
+        return display(min(x)) if min(x)==max(x) else display(min(x))+"–"+display(max(x))
+    data=[]
+    for engine in d.REUSE:
+        cohort=[r for r in rows if r["engine"]==engine]
+        ok=[r for r in cohort if r["eligible"]]
+        data.append([engine,f"{len(ok)}/{len(cohort)}",limits(ok,"live_retained_bytes"),
+                     limits(ok,"live_csr_bytes"),limits(ok,"file_bytes"),limits(ok,"side_bytes"),
+                     limits(ok,"first_minus_before_private",mib=True),limits(ok,"fourth_peak",mib=True)])
+    lines.extend([grid(["Engine","Valid","Counter B","CSR B","File B","Sidecar B","Private growth MiB",
+                        "Peak MiB"],data),
+                  "The Skarve counter covers the native plan. It excludes the external ID mapping. "
+                  "Terrio.ZonalReducer reported zero retained bytes after first use on every case. "
+                  "Its process still used memory. GeoHalo exposes the CSR data, indices and row "
+                  "pointers, a lower bound for its whole operator. The extractrs coverage cache "
+                  "exposes feature IDs and basin count without a public byte counter. A dash means "
+                  "the item was absent or unmeasured. Neither this Terrio reducer nor the extractrs "
+                  "cache exposes a native persistence method in the tested interface.",
+                  "## Largest retained plan by case",
+                  "Numbers below use the larger of the two CPU budgets for each metric. File and "
+                  "sidecar sizes are from a separate round trip. A disk plan here includes a "
+                  "checked ID sidecar because native SKZP loses identity. Its adapter imports an "
+                  "additional vector reader, which affects resident memory."])
+    sizes=[]
+    for panel,case in sorted({(r["panel"],r["case"]) for r in rows}):
+        def observed(method,field):
+            return max((r[field] for r in rows if (r["panel"],r["case"],r["engine"])==(panel,case,method)
+                        and r["eligible"]),default=None)
+        sizes.append([panel,case,observed("plan","live_retained_bytes"),observed("plan-disk","live_retained_bytes"),
+                      observed("plan-disk","file_bytes"),observed("plan-disk","side_bytes"),
+                      observed("geohalo-ram","live_csr_bytes"),observed("geohalo-npz","file_bytes"),
+                      observed("geohalo-npz","side_bytes")])
+    lines.append(grid(["Study","Case","RAM B","Reloaded B","SKZP B","ID sidecar B","CSR B","NPZ B",
+                       "Grid sidecar B"],sizes,text=(0,1)))
+    return "\n\n".join(lines)+"\n"
+
+
 def horizon(rows):
     lines=["# Actual break-even over 1,024 requests",
            "[Follow-up specification](HORIZON.md) · [Every interval and median](export/horizon.csv) · "
-           "[First, sustained and reversed leads](export/long-crossings.csv) · [Raw observations](public/next-horizon)",
+           "[All loss prefixes](export/horizon-losses.csv) · [Changes of lead](export/long-crossings.csv) · "
+           "[Raw observations](public/next-horizon)",
            "The same 416 admin zones and TIFF are queried with a new operator for every trajectory. "
            "One warm-up and 13 shuffled measured sequences per reader and CPU budget. The sequence "
            "includes creation and any disk round trip. The original source reopens on each call. "
@@ -223,16 +278,16 @@ def horizon(rows):
     body=[]
     for r in rows:
         if not r["eligible"]:
-            body.append([r["cpus"],r["rival"],"excluded"]+[None]*7)
+            body.append([r["cpus"],r["rival"],"excluded"]+[None]*8)
             continue
-        body.append([r["cpus"],r["rival"],r["observed_first"],r["observed_sustained"],r["switches"],
+        body.append([r["cpus"],r["rival"],r["observed_first"],r["observed_sustained"],ranges(r["lower_ranges"]),r["switches"],
                      number(r["final_target_ms"]),number(r["final_rival_ms"]),number(r["final_ratio"],5),
                      r["final_direction"],ranges(r["loss_ranges"])])
     lines.extend(["First and sustained are the first cheaper prefix and first cheaper prefix without a "
                   "later reversal through 1,024. The final interval decision is pointwise. The last column "
                   "lists all inclusive ranges at which Skarve was over 5% slower on the paired median.",
-                  grid(["CPUs","Rival","First","Sustained","Switches","Plan ms","Rival ms","Final ratio",
-                        "Final direction","Loss prefixes"],body,text=(1,8,9)),
+                  grid(["CPUs","Rival","First","Sustained","Plan leads","Switches","Plan ms","Rival ms","Final ratio",
+                        "Final direction","Loss prefixes"],body,text=(1,4,9,10)),
                   "These prefixes overlap. The original [54 decisions](SPECIALISTS.md) stay fixed at four calls. "
                   "Long-run ratios do not apply to a sequence of unknown future rasters."])
     return "\n\n".join(lines)+"\n"

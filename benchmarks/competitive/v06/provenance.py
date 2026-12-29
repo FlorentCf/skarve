@@ -78,6 +78,19 @@ def incomplete_memory():
                 review=read_json(folder/"review.json")["id"],adapter_errors=len(before),checked=len(good))
 
 
+def compare_readbacks(folder, attempts):
+    """Unusable annotations must still bind the same source, receipt and uncompressed bytes."""
+    source=read_json(folder/"source.json")
+    accepted=public_ledger.job_info(source,read_json(folder/"review.json"),HEAD)
+    for r in attempts:
+        old=read_json(HERE/f"attempts/{r}-review.json")
+        must(old["id"]==r and old["unusable_pages"],"Incomplete annotation history")
+        prior=public_ledger.job_info(source,old,HEAD)
+        must(all(accepted[k]==prior[k] for k in ("receipt","source","sha256","candidate","driver","study","records")),
+             "Different raw evidence on repeat readback")
+        git("merge-base","--is-ancestor",old["head_sha"],"HEAD")
+
+
 def audit(require_all=True):
     workflow=history()
     public=HERE/"public"
@@ -131,6 +144,7 @@ def audit(require_all=True):
     must(all(r["start"]>end for t,r in rows.items() if t in TIMED),"Timings before gate readback")
     if "next-horizon" in rows:
         must(rows["next-horizon"]["start"]>rows["next-fixed"]["review_end"],"Follow-up timing changed")
+        compare_readbacks(public/"next-horizon",[52421597788,52423273917])
     return list(rows.values())
 
 
