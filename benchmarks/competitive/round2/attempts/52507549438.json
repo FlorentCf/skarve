@@ -1,0 +1,139 @@
+{
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52507549438",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "345db25aa213caf7a3dfa7772b08805ff5e3f0d9",
+  "created_at": "2026-12-29T11:08:03Z",
+  "updated_at": "2026-12-29T11:18:10Z",
+  "run_attempt": 1,
+  "conclusion": "cancelled",
+  "id": 52507549438,
+  "path": ".github/workflows/benchmark-sota.yml",
+  "artifacts": [],
+  "jobs": [
+    {
+      "id": 162444794449,
+      "name": "study-review (0)",
+      "conclusion": "success",
+      "started_at": "2026-12-29T11:08:07Z",
+      "completed_at": "2026-12-29T11:08:19Z",
+      "notices": [
+        {
+          "title": "Locked study record",
+          "message": "{\"candidate\": \"23155a0104652c80d4603c5bdca6d126e077a106\", \"driver\": \"7349f303dfb433afc823023eed64f3224d66162f\", \"pages\": 53, \"part\": 0, \"parts\": 2, \"receipt\": \"7e3bb50f088722e83c153d3e345572111f4f97d02cc11ab7b0963f30dd4c750e\", \"records\": 0, \"sha256\": \"136585a9adfc0789121f846eb14974b2379d68bce6b13cd2c7070b820bae9abb\", \"source\": 52498969818, \"study\": \"next-arrivals\"}"
+        }
+      ]
+    },
+    {
+      "id": 162444794978,
+      "name": "study-review (1)",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-29T11:08:07Z",
+      "completed_at": "2026-12-29T11:18:09Z",
+      "notices": [],
+      "steps": [
+        {
+          "name": "Set up job",
+          "started_at": "2026-12-29T11:08:08Z",
+          "completed_at": "2026-12-29T11:08:09Z",
+          "conclusion": "success"
+        },
+        {
+          "name": "Require an immutable object and a bounded review",
+          "started_at": "2026-12-29T11:08:09Z",
+          "completed_at": "2026-12-29T11:08:09Z",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "started_at": "2026-12-29T11:08:09Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "cancelled"
+        },
+        {
+          "name": "Check the published artifact digest",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Check programs, data fields and complete record digests",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 1 through 9",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 10 through 18",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 19 through 27",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 28 through 36",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 37 through 45",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 46 through 54",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 55 through 63",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 64 through 72",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Publish reviewed JSON pages 73 through 81",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:07Z",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "started_at": "2026-12-29T11:18:07Z",
+          "completed_at": "2026-12-29T11:18:08Z",
+          "conclusion": "success"
+        }
+      ],
+      "errors": [
+        "The job has exceeded the maximum execution time of 10m0s",
+        "The operation was canceled."
+      ]
+    }
+  ],
+  "source_run": 52498969818,
+  "study": "next-arrivals"
+}

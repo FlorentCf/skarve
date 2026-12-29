@@ -54,6 +54,35 @@ def integrity():
     return workflow,h
 
 
+def review_attempts():
+    """Only one failed readback. Its completed worker saw the identical artifact."""
+    folder=rec.HERE/"attempts"
+    number=52507549438
+    must({p.name for p in folder.iterdir()}=={f"{number}.json"},"Unexpected attempt")
+    failed=read_json(folder/f"{number}.json")
+    group="next-arrivals"
+    root=rec.PUBLIC/group
+    review=read_json(root/"review.json")
+    source=read_json(root/"source.json")
+    must(failed["id"]==number and failed["conclusion"]=="cancelled" and failed["study"]==group and
+         failed["source_run"]==source["id"]==52498969818 and review["id"]==52509291640 and
+         failed["path"]==review["path"]==WORKFLOW and failed["head_sha"]==review["head_sha"] and
+         failed["head_branch"]==review["head_branch"]=="codex/competitive-evaluation" and
+         source["updated_at"]<failed["created_at"]<failed["updated_at"]<review["created_at"] and
+         not failed["artifacts"],"Different or unrecorded review")
+    done,missed=failed["jobs"]
+    must(done["conclusion"]=="success" and missed["conclusion"]=="cancelled" and
+         any("exceeded the maximum execution time of 10m0s" in e for e in missed["errors"]) and
+         missed["steps"][2]["name"].startswith("Run actions/checkout@") and
+         missed["steps"][2]["conclusion"]=="cancelled" and missed["steps"][3]["conclusion"]=="skipped",
+         "Unexpected review failure")
+    short,=done["notices"]
+    info=json.loads(short["message"])
+    redo=rec.public_ledger.job_info(source,review,rec.SHA)
+    must(info==dict(redo,part=0) and info["parts"]==2,"The retry did not read the identical artifact")
+    return [number]
+
+
 def check(*,partial=False):
     workflow,receipt=integrity()
     checked=set()
@@ -98,6 +127,8 @@ def check(*,partial=False):
         want=old_meta["binaries"]["libraster_engine.so"] if tag=="round-admin" else (
             old_meta["binaries"]["previous.so"] if tag.startswith("next-") else None)
         must(r["previous_sha256"]==want,"Unexpected control binary in "+tag)
+    if "next-arrivals" in rows:
+        review_attempts()
     end=max(rows[k]["review_end"] for k in rec.GATES)
     must(all(r["start"]>end for t,r in rows.items() if t in rec.TIMED),"Performance before gate readback")
     return list(rows.values())
