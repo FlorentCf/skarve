@@ -92,13 +92,15 @@ def registered(sha=HEAD, *, compare_git=True):
 def mark(method):
     if method.startswith("rc-"):
         return "previous"
-    if method in {"direct","auto","default",*d.PLANS,"plan-disk","skarve","skarve-skv",
+    if method in {"direct","auto","default","direct-cog","plan-cog",*d.PLANS,"plan-disk","skarve","skarve-skv",
                   "skarve-preload","skarve-preload-skv",*d.recipes("known",20)}:
         return "internal"
     return "external"
 
 
 def targets(group):
+    if group=="indexes":
+        return ("direct","auto","plan","plan-skv","direct-cog","plan-cog")
     if group in ("bundle","arrivals"):
         return ("direct","plan","plan-disk")
     if group=="fixed":
@@ -196,7 +198,7 @@ def compare(report):
         group,name,shape,cpu,target=key
         if target not in targets(group):
             continue
-        for other in audit.roster(group,report["sources"][name]["bands"]):
+        for other in audit.roster(group,name,report["sources"][name]["bands"]):
             if target==other:
                 continue
             peer=(*key[:-1],other)
@@ -293,7 +295,7 @@ def write_csv(dest,report):
 
 
 if __name__=="__main__":
-    panels=[k for k in (*d.CASES_BY_GROUP,"positions") if (HERE/"public"/("next-"+k)).is_dir()]
+    panels=[k for k in (*d.CASES_BY_GROUP,"positions","indexes") if (HERE/"public"/("next-"+k)).is_dir()]
     report=analyze(panels,include_registered=(HERE/"public/family").is_dir())
     for name,study_data in report["panels"].items():
         print(name,study_data["slots"],len(study_data["cells"]),Counter(r["eligible"] for r in study_data["cells"]))

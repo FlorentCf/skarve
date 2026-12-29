@@ -14,12 +14,16 @@ import metadata_review
 import design as d
 import gate_review
 import inference
+import frontier
 import ledger
 import targets
 import mask_review
+import indexes
 import positions
 import positional_worker
 import retention_review
+import smoke_review
+import tables
 
 class Scoring(unittest.TestCase):
     def test_denominators(self):
@@ -64,6 +68,45 @@ class Scoring(unittest.TestCase):
         self.assertEqual([b["masked"] for b in bands],[-2410415084,1976963252])
         self.assertEqual([b["unmasked"] for b in bands],[-2561065886.5,2100523595.5])
         self.assertEqual([b["float32"] for b in bands],[-2561065984,2100523648])
+
+    def test_derived_sources(self):
+        src={name:dict(source=d.CASES[name]["raster"],bands=1) for name in d.PRIMARY}
+        slots=list(audit.expected_rows("indexes",src))
+        self.assertEqual(len(slots),6720)
+        self.assertEqual(len({(k,row[2]) for k,row in slots}),len(slots))
+        jobs=list(audit.expected_builds("indexes",src))
+        self.assertEqual(len(jobs),102)
+        for key,row in slots:
+            group,name,shape,cpu,method=key
+            if method.endswith("-cog"):
+                self.assertIn(name,d.SUMS)
+                self.assertEqual(audit.build_key(src[name],name,cpu,method),(src[name]["source"],cpu,"cog"))
+            if method.startswith("numpy-"):
+                self.assertEqual(name,"boxes")
+        self.assertEqual([ledger.mark(k) for k in ("plan-cog","rc-direct-cog","gdal-raster-cog")],
+                         ["internal","previous","external"])
+
+    def test_price_windows(self):
+        cost=frontier.price
+        choices={"fast":cost(20,1),"medium":cost(8,3),"immediate":cost(0,7),
+                 "dominated":cost(1,8),"also-dominated":cost(30,1)}
+        self.assertEqual(frontier.ranges(choices),dict(fast=(7,None),medium=(3,5),immediate=(1,1),
+                         dominated=(None,None),**{"also-dominated":(None,None)}))
+        self.assertEqual(frontier.window(cost(0,.3),[cost(1,.2)]),(1,9))
+        self.assertEqual(frontier.window(cost(1,.2),[cost(0,.3)]),(11,None))
+        self.assertEqual(frontier.window(cost(1,1),[cost(1,1)]),(None,None))
+        self.assertEqual(frontier.ranges({"only":cost(1,1)}),{"only":(1,None)})
+
+    def test_windows_brute(self):
+        import random
+        rng=random.Random(741)
+        for _ in range(45):
+            pool={i:frontier.price(rng.randint(0,22),rng.randint(1,10)) for i in range(7)}
+            actual=frontier.ranges(pool)
+            for i,(fee,unit) in pool.items():
+                points=[n for n in range(1,26) if all(fee+n*unit < a+n*b for j,(a,b) in pool.items() if j!=i)]
+                want=((points[0],None if 25 in points else points[-1]) if points else (None,None))
+                self.assertEqual(actual[i],want)
 
     def test_schedules(self):
         for k,n in [(k,d.REUSE) for k in ("bundle","arrivals","fixed")]:
@@ -186,6 +229,17 @@ class Scoring(unittest.TestCase):
                 self.assertTrue(all(0<i<=n for i in ids))
         self.assertEqual(select(20,"spread"),[20,1,14,7])
 
+    def test_band64_tradeoff(self):
+        study=ledger.analyze(("belgium","unseen"),include_registered=False)
+        for panel,faster,slower in (("belgium","21 (21)","2 (1)"),("unseen","0 (0)","24 (24)")):
+            results={r[1]:r[2:] for r in tables.recipe_counts(study,panel)}
+            self.assertEqual(results["band64"][:3],[24,faster,slower])
+            self.assertEqual(results["Auto aliases"][0],48)
+            self.assertEqual(sum(r[0] for r in results.values()),192)
+            explicit=[r for r in targets.layout_choices(study)
+                      if r["panel"]==panel and r["clock"]=="query" and "band64" in r["faster_controls"]]
+            self.assertEqual(len(explicit),int(faster.split()[0]))
+
     def test_layout_costs(self):
         readings={k:0 for k in (*audit.METER,"logical_write")}
         prefix=("known","stack","last",4)
@@ -287,6 +341,19 @@ class Scoring(unittest.TestCase):
                ([False,True,True,False],[[2,3]])]
         for flag,expected in cases:
             self.assertEqual(horizon_review.runs(flag),expected)
+
+    def test_standalone(self):
+        trial=smoke_review.review()
+        self.assertEqual(trial["exit"],1)
+        checks={r["origin"]:r for r in trial["results"]}
+        self.assertEqual([checks[k]["numerical"] for k in (4000002,4194294)],[0,64])
+        self.assertTrue(all(r["rows"]==288 and r["missing"]==108 for r in checks.values()))
+        self.assertNotEqual(checks[4000002]["sha256"],checks[4194294]["sha256"])
+        spot=smoke_review.spot
+        self.assertEqual(len(spot.fixture(4194294)[0]),804)
+        self.assertEqual(spot.expected("mask-10-5")["count"],Fraction(5,2**32))
+        self.assertEqual(spot.expected("rank-10-4")["median"],7)
+        self.assertEqual(spot.expected("rank-10-5")["median"],8192)
 
     def test_locked_controls(self):
         locked=gate_review.legacy()

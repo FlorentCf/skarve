@@ -8,7 +8,7 @@ from evidence import must
 SOURCE=HERE/"viewer"
 
 
-def model(state,long_rows):
+def model(state,long_rows,windows=()):
     """Keep full numeric precision and only the fields used by the viewer."""
     records=[]
     for row in targets.combined(state):
@@ -34,11 +34,13 @@ def model(state,long_rows):
         seq[key].append([r[k] for k in ("target_ms","rival_ms","ratio","loss_over_5")])
     must(len(seq)>0 and all(len(v)==1024 for v in seq.values()),"Partial trajectory")
     must(len(setups)>0 and len(records)==len(state["comparisons"])+306,"Incomplete viewer")
-    return dict(pairs=records,layouts=setups,trajectory=seq,head=HEAD,base=BASE)
+    choices=[[r[k] for k in ("case","selection","cpus","engine","first","last")]
+             for r in windows if r["panel"]!="indexes" and r["first"]]
+    return dict(pairs=records,layouts=setups,trajectory=seq,windows=choices,head=HEAD,base=BASE)
 
 
-def render(state,rows):
-    data=model(state,rows)
+def render(state,rows,windows=()):
+    data=model(state,rows,windows)
     # The only dynamic HTML fragment is escaped JSON inside a non-executable script.
     serialized=encode(data).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     page=(SOURCE/"template.html").read_text()

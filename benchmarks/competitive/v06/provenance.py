@@ -17,7 +17,7 @@ PREFIX="benchmarks/competitive/"
 WORKFLOW=".github/workflows/benchmark-sota.yml"
 FIRST=(*ADVERSARIAL,"next-gate")
 TIMED=("family",*("next-"+p for p in d.CASES_BY_GROUP))
-OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors","next-positions")
+OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors","next-positions","next-indexes","next-smoke")
 EXPERIMENTS=(*FIRST,*TIMED,*OTHER)
 ALLOWED={"audit_decisions.py","study.py","public_study.sh","public_review.py","public_record.py",
          "data/manifest.json","README.md"}
@@ -152,6 +152,14 @@ def audit(require_all=True):
         must(rows["next-positions"]["start"]>rows["next-unseen"]["review_end"]
              and rows["next-positions"]["driver"]=="de673d0883e8c11afc73c499cac87f10d6d022ee",
              "Incorrect Cogzilla diagnostic order or code")
+    if "next-indexes" in rows:
+        must(rows["next-indexes"]["start"]>rows["next-primary"]["review_end"]
+             and rows["next-indexes"]["driver"]=="09c1e080169a9edb7d246a1f3742b2acdec01f7a",
+             "Incorrect file alternative order or code")
+    if "next-smoke" in rows:
+        must(rows["next-smoke"]["start"]>rows["next-extent"]["review_end"]
+             and rows["next-smoke"]["driver"]=="23f9559cff6cc825ee675044b8e827d72912b57a",
+             "Incorrect spot check order or driver")
     return list(rows.values())
 
 

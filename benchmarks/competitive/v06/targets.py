@@ -11,6 +11,10 @@ def priority(r):
     group, t, peer, name = (r[k] for k in ("panel","target","rival","case"))
     if r["clock"]=="all-in" and r.get("target_preparation_ms",0):
         return "raster conversion", "Separate the compiler and verification, then check sustained crossover"
+    if peer.endswith("-cog") and not t.endswith("-cog"):
+        return "tiled GeoTIFF","Check the retile bill and the same reader on the matching COG"
+    if peer in ("numpy-integral","prefix-map"):
+        return "prepared sums","Charge the table, check the crossing and rebuild when values change"
     if group=="startup":
         return "cold startup","Split launch, reader imports, first open and shutdown"
     if group in ("fixed","arrivals","bundle","horizon"):
@@ -105,7 +109,7 @@ def layout_choices(report):
 def versions(report):
     """Same-path, same-host head-to-head comparisons, keeping the raster bill visible."""
     for r in report["comparisons"]:
-        if (r["target"],r["rival"]) not in (("direct","rc-direct"),("auto","rc-skv")):
+        if (r["target"],r["rival"]) not in (("direct","rc-direct"),("auto","rc-skv"),("direct-cog","rc-direct-cog")):
             continue
         if r["clock"] not in ("unavailable","total","query","all-in","increment","reuse"):
             continue

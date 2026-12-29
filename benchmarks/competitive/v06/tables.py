@@ -7,7 +7,7 @@ import targets
 from evidence import must
 
 COLUMN_NAMES={"direct":"Direct","auto":"SKV","plan":"Plan","plan-skv":"Plan on SKV",
-              "plan-disk":"Disk plan","skarve":"Direct","skarve-skv":"SKV"}
+              "plan-disk":"Disk plan","direct-cog":"COG","plan-cog":"COG plan","skarve":"Direct","skarve-skv":"SKV"}
 SCORES=("win","loss","equivalent","inconclusive","excluded")
 HEADLINE=["Path","Wins","Losses","Equivalent","Uncertain","Excluded","Over 5% slower"]
 
@@ -304,10 +304,49 @@ def horizon(rows):
     return "\n\n".join(lines)+"\n"
 
 
+def recipe_counts(report,panel):
+    """Keep the seven explicit options separate and group the two auto aliases as controls."""
+    data=[r for r in report["layouts"] if r["panel"]==panel]
+    estimates={(r["case"],r["cpus"],r["selection"],r["rival"],r["clock"]):r
+               for r in report["comparisons"] if r["panel"]==panel and r["target"]=="auto"}
+    identity=("case","cpus","selection")
+    key=lambda r:tuple(r[k] for k in identity)
+    auto={key(r):r for r in data if r["engine"]=="auto"}
+    groups={}
+    same=("chunk_edge","predictor","payload_layout","band_group","codec")
+    for r in data:
+        name=r["engine"]
+        if name in ("auto","rc-skv"):
+            continue
+        ref=auto[key(r)]
+        must(ref["eligible"] and r["eligible"],"A measured layout is missing")
+        if all(r[k]==ref[k] for k in same):
+            name="Auto aliases"
+        rows=groups.setdefault(name,{"query":[],"all-in":[]})
+        for clock in rows:
+            row=estimates[(*key(r),r["engine"],clock)]
+            must(row["n"]==13,"Missing paired estimates")
+            rows[clock].append(row)
+    must(len(auto)==24 and sum(len(g["query"]) for g in groups.values())==192
+         and len(groups["Auto aliases"]["query"])==48,"Incorrect controls")
+
+    def counts(values):
+        faster=sum(r["loss_over_5"] for r in values)
+        slower=sum(r["ratio"]>1.05 for r in values)
+        above=sum(r["pointwise_direction"]=="win" for r in values)
+        below=sum(r["pointwise_direction"]=="loss" for r in values)
+        must(below<=faster and above<=slower and faster+slower<=len(values),"Reversed layout contrast")
+        return [f"{faster} ({below})",f"{slower} ({above})"]
+    for name in sorted(groups,key=lambda x:(x=="Auto aliases",x)):
+        query=groups[name]["query"]
+        yield [panel,name,len(query),*counts(query),*counts(groups[name]["all-in"])]
+
+
 def layouts(report,extra):
     lines=["# Automatic SKV layout and its alternatives",
            "[Every build](export/builds.csv) · [Per-selection cost and crossover](export/layouts.csv) · "
-           "[All fallback signals](export/fallbacks.csv) · [Per-reader measurements](export/cells.csv)",
+           "[All fallback signals](export/fallbacks.csv) · [Per-reader measurements](export/cells.csv) · "
+           "[Cheapest intervals](WINDOWS.md) · [Cogzilla recheck](COLUMNS.md)",
            "The default and explicit auto choices agree on the resolved layout. A new build and "
            "the third verified file are used for each setting. A build is charged once. "
            "All query and paid comparisons are within a selection, CPU budget and worker. The "
@@ -332,8 +371,23 @@ def layouts(report,extra):
                 continue
             builds.append([p,b["source"],b["cpus"],b["method"],b.get("predictor"),number(b.get("ms")),
                            b.get("bytes"),number(b.get("cpu_ms")),number(b.get("rss_mib"),1)])
+    sensitivity=[r for panel in d.BANDS if panel in report["panels"] for r in recipe_counts(report,panel)]
     lines.extend([grid(["Panel","Source","CPUs","Setting","Predictor","Build ms","Bytes","CPU ms","Peak MiB"],
                        builds,text=(0,1,3,4)),
+                  "## What would a single fallback change?",
+                  "Each row takes the same preselected setting across the whole panel. Faster and slower "
+                  "refer to that setting relative to auto. The first count uses the paired 5% margin "
+                  "in either direction. The count in parentheses also clears its pointwise interval. "
+                  "Paid includes one conversion and one request on both sides. A conversion appears in "
+                  "many rows because the same raster serves multiple workloads or selections. The counts "
+                  "describe settings. They cannot be treated as independent trials.",
+                  "The two matching recipes per case are the no-options default and the explicit "
+                  "256-pixel choice with the same predictor. Their own build and query timings form "
+                  "a separate control for variation with identical resolved layouts. Only distinct "
+                  "choices enter the other rows. A 256-pixel alternative may therefore cover fewer "
+                  "than 24 settings or be absent.",
+                  grid(["Panel","Choice","Settings","Query faster","Query slower","Paid faster","Paid slower"],
+                       sensitivity,text=(0,1)),
                   "## Query and payback by selection",
                   "First is the first integer query count where one auto conversion plus that many "
                   "queries costs less than Direct at marginal medians. A dash in that column on "
@@ -382,7 +436,7 @@ def loss_index(report,extra):
            "specialist endpoint is included in fixed and arrivals. The separate "
            "[long diagnostic](LONG.md) has its own complete prefix ledger."]
     panels=[]
-    for name in ["registered",*d.CASES_BY_GROUP,"bundle","positions"]:
+    for name in ["registered",*d.CASES_BY_GROUP,"bundle","positions","indexes"]:
         tests=[r for r in all_rows if r["panel"]==name and r["kind"]=="external"]
         if not tests:
             continue
@@ -404,16 +458,17 @@ def loss_index(report,extra):
                       "For the same-path order only, see [version pairs](export/versions.csv)."])
     lines.extend(["## One-shot and prepared settings",
                   "This table keeps the warm request or total clock, with the selected registered stage. "
-                  "It omits all-in sensitivity rows, prebuilt BURN weights and the separately enumerated "
+                  "It omits all-in sensitivity rows, prebuilt BURN weights, [converted alternatives](CONVERSIONS.md) and the separately enumerated "
                   "stack selections. Every excluded view can be inspected through the panel links above. "
                   "Fixed, bundle and sequential work use the final four-application endpoint, with the "
                   "later reuse clock shown separately for fixed plans. The last column is either a "
                   "formal decision or a descriptive pointwise direction marked by an asterisk."])
     show=[r for r in signals if r["kind"]=="external" and r["panel"] not in (*d.BANDS,"positions")
-          and r["rival"]!="burn-parquet-index" and r["clock"] in ("total","query","reuse")
+          and r["rival"] not in ("burn-parquet-index","numpy-integral","prefix-map")
+          and not r["rival"].endswith("-cog") and not r["target"].endswith("-cog") and r["clock"] in ("total","query","reuse")
           and (r["panel"] not in ("fixed","arrivals","bundle") or
                (r["target"] in ("plan","plan-disk","plan-skv") and r["horizon"] in (4,0)))]
-    for panel in ("registered","primary","coverage","sparse","startup","fixed","arrivals","bundle"):
+    for panel in ("registered","primary","coverage","sparse","indexes","startup","fixed","arrivals","bundle"):
         subset=sorted((r for r in show if r["panel"]==panel),
                       key=lambda x:(x["case"],x["cpus"],x["target"],x["clock"],x["ratio"]))
         if not subset:
@@ -424,4 +479,56 @@ def loss_index(report,extra):
         lines.extend(["### "+panel.capitalize(),
                       grid(["Workload","CPUs","Path","Clock","Rival","Target ms","Rival ms","Ratio","Evidence"],
                            data,text=(0,2,3,4,8))])
+    return "\n\n".join(lines)+"\n"
+
+
+def columns(result):
+    """Keep the original observations and the naming and one-band retries distinct."""
+    methods=("cogzilla-columns","cogzilla-per-band")
+    checks=result["panels"]["positions"]["cells"]
+    by={(r["case"],r["cpus"],r["engine"]):r for r in checks}
+    old={(r["case"],r["cpus"]):r for p in d.BANDS for r in result["panels"][p]["cells"]
+         if r["engine"]=="cogzilla" and r["selection"]=="spread"}
+    must(len(old)==18 and len(by)==144,"Incomplete nonconsecutive requests")
+    errors=[r for r in old.values() if not r["eligible"] and
+            "KeyError" in str(r["first_failure"])]
+    lines=["# Nonconsecutive Cogzilla selections",
+           "[Follow-up specification](POSITIONS.md) · [Raw follow-up](public/next-positions) · "
+           "[Answers and column names](export/cells.csv) · [All failures](ELIGIBILITY.md)",
+           f"The original adapter expected source-numbered multi-band columns. In {len(errors)} "
+           "of 18 original spread settings a missing column prevented verification. These remain "
+           "excluded. The follow-up reran all 18 selections with two configurations, both Skarve "
+           "objects and plans. All medians in the table come from this second worker alone. "
+           "The old column is only the eligibility status on the original worker.",
+           "The multi-band call tries complete source numbers first, then complete positional "
+           "numbers. The second method requests each band in order on one reader. Both paths "
+           "check IDs, order and all requested statistics. The observed calls, schema and naming "
+           "mode for each eligible result are in the cell export. A dash means no eligible median.",
+           "## Query medians in milliseconds"]
+    out=[]
+    for case,cpu in sorted(old):
+        def row(m):
+            return by[case,cpu,m]
+        def time(m):
+            return number(row(m).get("ms"))
+        out.append([case,cpu,",".join(map(str,row("direct")["bands"])),
+                    "pass" if old[case,cpu]["eligible"] else "excluded",time("direct"),time("auto"),
+                    time("plan"),time("plan-skv"),row(methods[0]).get("column_mode"),*map(time,methods)])
+    lines.append(grid(["Case","CPUs","Order","Old","Direct","Auto","Plan","Plan on SKV","Labels","Multi","Per band"],
+                      out,text=(0,2,3,8)))
+    records=[r for r in result["comparisons"] if r["panel"]=="positions" and r["kind"]=="external"]
+    counts=[]
+    for name in methods:
+        good=sum(c["eligible"] for c in checks if c["engine"]==name)
+        for t in ("direct","auto","plan","plan-skv"):
+            valid=[r for r in records if r["target"]==t and r["rival"]==name and r["n"]]
+            lost=[r for r in valid if r["loss_over_5"]]
+            must(len([r for r in valid if r["clock"]!="all-in"])==good,"Missing order comparison")
+            counts.append([name,t,good,sum(r["clock"]!="all-in" for r in lost),
+                           sum(r["clock"]=="all-in" for r in lost) if "skv" in t or t=="auto" else "—"])
+    lines.extend(["## External median signals",
+                  "The warm column counts paired rival-to-target medians below 20/21. The paid "
+                  "column additionally bills each SKV conversion once. A plan always includes setup.",
+                  grid(["Rival","Target","Eligible out of 18","Warm over 5%","Paid over 5%"],
+                       counts,text=(0,1))])
     return "\n\n".join(lines)+"\n"

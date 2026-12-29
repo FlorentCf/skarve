@@ -10,6 +10,39 @@ of [3071aa4](../RECHECK.md) and [63efb72](../AUDIT.md) stand.
 [stored answers](public/next-gate) · [scoring](gate_review.py) ·
 [locked checks](legacy_checks.py) · [verification steps](METHODS.md)
 
+## Reproduce both failures in one process
+
+The [small test](check_release.py) writes two 804-byte TIFFs with the
+[original fixture writer](../check_candidate.py). It uses the Skarve
+binding and the Python standard library. With the candidate binding and
+its native library installed, run this from the evaluation checkout root.
+
+```bash
+python -B benchmarks/competitive/v06/check_release.py
+```
+
+For a source build on Linux, set `PYTHONPATH` to the candidate’s
+`bindings/python` and `SKARVE_LIBRARY` to its compiled
+`target/release/libraster_engine.so`. Use `python -BS` to exclude site
+packages. The [public run](https://github.com/FlorentCf/skarve/actions/runs/52428452429)
+used this mode. The enclosing job saved the process exit code and results.
+The test itself returned **1** on d4207ab. The [readback](https://github.com/FlorentCf/skarve/actions/runs/52429733257)
+preserves [all returned rows](public/next-smoke/probes.json). Run
+`python -BS benchmarks/competitive/v06/smoke_review.py` to check the stored
+rows offline.
+
+| Left pixel boundary | Numerically wrong rows | Missing IDs after reload | Identical file after an ID swap |
+|---:|---:|---:|---|
+| 4,000,006 | 0 / 288 | 108 / 108 | yes |
+| 4,194,298 | 64 / 288 | 108 / 108 | yes |
+
+These are repeated checks of the same issues discussed below. The second
+test puts the far edge of the wide box beyond 2²². For each of the mask
+and rank rows, the four offsets from 5 through 8 fail in all eight tables,
+including two ID-swap tables that request only the sum. A passing run on a
+new object should return zero, preserve keys and distinguish the two files.
+Retain the full padding, sign, projection and tie checks as separate gates.
+
 ## Positive support and exact ties
 
 The translated unit-grid test uses a coordinate of 4,000,006 and a width

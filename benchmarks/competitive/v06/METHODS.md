@@ -103,6 +103,8 @@ observations for independently validated answers can still guide fixes.
 | `next-horizon` | Exploratory [long reuse](HORIZON.md) after the four-application results |
 | `next-factors` | [Cost controls](FACTORS.md) chosen after the long run, including a deliberately empty case |
 | `next-positions` | [Cogzilla band names](POSITIONS.md) after the unseen readback, retaining all original failures |
+| `next-indexes` | [Reader and storage alternatives](INDEXES.md) after the primary readback |
+| `next-smoke` | [Standalone release repro](check_release.py) on a fresh process with site packages disabled |
 
 See [the original protocol](../REPRODUCE.md) for the frozen inputs, compilers,
 reader locks, data acquisition and the historical drivers. No package or
@@ -135,7 +137,11 @@ The column recheck adds 2,016 slots for the spread selections only. Both
 Skarve objects and both plan paths are remeasured on its own host.
 The follow-up repeats each request with a single multi-band call and with
 one call per band. It cannot change the denominator or replace any answer
-in the original study. All follow-up contrasts are pointwise.
+in the original study. A second follow-up adds 6,720 slots for Rasterio,
+one- and two-dimensional integral tables and tiled GeoTIFFs. The conditional
+COG clocks use the same verified file. The paid clocks bill one conversion
+to every consumer, including both sides of a COG pair. All follow-up
+contrasts are pointwise.
 
 ## Interpret the clocks
 

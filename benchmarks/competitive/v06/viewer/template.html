@@ -74,6 +74,11 @@
   <div class="filters small"><label>Workload<select id="costcase"></select></label><label>CPUs<select id="costcpu"></select></label>
   <label>Selection<select id="costsel"></select></label><label>Queries<input id="quantity" min="1" max="1000000" type="number" value="10"></label></div>
   <div id="costkpis" aria-live="polite"></div>
+  <div class="price-range">
+   <h3>Lowest d4207ab cost by request count</h3>
+   <div id="steps" role="group" aria-label="Select first request in a price interval"></div>
+   <p>Choose an interval to try its first request. The model compares Direct with distinct layouts, using auto for aliases. The table keeps each measured copy and the RC as controls.</p>
+  </div>
   <p id="bands"></p>
   <div class="scroll" tabindex="0" role="region" aria-label="Total cost table">
    <table><thead><tr><th>Setting</th><th>Predictor</th><th class="num">Edge</th><th class="num">MiB</th><th class="num">Build ms</th><th class="num">Query ms</th><th class="num">Total ms</th><th>Relative total</th><th class="num">First cheaper</th></tr></thead><tbody id="recipes"></tbody></table>

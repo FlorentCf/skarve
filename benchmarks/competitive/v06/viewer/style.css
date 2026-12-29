@@ -48,6 +48,10 @@ label {display:block; color:#364e65; font-size:.84rem; font-weight:640; min-widt
 .loss,.bad {color:var(--red)}
 .win,.good {color:var(--green)}
 .equivalent {color:#304a85}
+.price-range {background:#fff; border:1px solid var(--line); padding:1rem 1.15rem; margin-bottom:1rem; border-radius:.52rem}
+#steps {display:flex; flex-wrap:wrap; gap:.55rem; margin:.6rem 0}
+#steps button[aria-pressed=true] {border-color:var(--deep); background:#e2f5ee; color:var(--deep)}
+.price-range p {max-width:106ch}
 .notebook,#bands {padding:.18rem 0 .74rem}
 .scroll {overflow:auto; background:white; border:1px solid var(--line); border-radius:.5rem}
 table {border-collapse:collapse; width:100%; font-size:.89rem; text-align:left; white-space:nowrap}

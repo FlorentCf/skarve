@@ -35,7 +35,7 @@ async function test(page) {
   await select("panel","versions");
   assert.ok(await page.isDisabled("#kind"));
   assert.equal(await page.inputValue("#kind"),"previous");
-  assert.ok((await items("#results td:nth-child(5)")).every(r => ["rc-direct","rc-skv"].includes(r)));
+  assert.ok((await items("#results td:nth-child(5)")).every(r => ["rc-direct","rc-skv","rc-direct-cog"].includes(r)));
   await select("panel","specialist");
   assert.deepEqual(await totals(),["54","53","1","0","0","0","1"]);
   await select("focus","flagged");
@@ -88,6 +88,18 @@ async function test(page) {
     }
   }
   await tab("cost");
+  const hasWindows = await page.evaluate(() => JSON.parse(document.getElementById("record").textContent).windows.length);
+  if (hasWindows) {
+    await select("costcase","brussels_20_three");
+    await select("costcpu","1");
+    await select("costsel","all");
+    assert.equal(await page.locator("#steps button").count(),2);
+    await page.locator("#steps button").nth(1).click();
+    assert.equal(await page.inputValue("#quantity"),"162");
+    assert.equal((await items("#costkpis strong"))[3],"band64");
+    await page.fill("#quantity","161");
+    assert.equal((await items("#costkpis strong"))[3],"direct");
+  }
   const types = await page.locator("#costcase option").count();
   assert.equal(types,9);
   for (let i=0;i<types;i++) {

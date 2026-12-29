@@ -9,7 +9,9 @@ import sys
 
 from contract import HEAD, BASE, HERE, TYPES, select, resolved
 import design as d
+import indexes
 import positions
+import pip_readers
 import positional_worker
 from gate_review import authenticate
 from agreement import CASES, FIELDS, ROOT, MANIFEST, REG, finite_number
@@ -20,7 +22,7 @@ import grid_reference
 import session_inputs
 
 HEX = re.compile(r"[0-9a-f]{64}")
-METHODS = {"plan","plan-skv","plan-disk"}
+METHODS = {"plan","plan-skv","plan-disk","plan-cog"}
 DISK = {"plan-disk","geohalo-npz"}
 COSTS = ("build_ms","serialize_ms","validation_ms","load_ms")
 EXTRA = ("native_build_ms","retained_bytes","file_bytes","side_bytes")
@@ -29,14 +31,22 @@ HORIZONS = {"fixed","arrivals"}
 
 
 def cases(panel):
+    if panel=="indexes":
+        return indexes.CASES
     return positions.CASES if panel=="positions" else d.CASES_BY_GROUP[panel]
 
 
-def roster(panel,n):
+def roster(panel,name,n):
+    if panel=="indexes":
+        return indexes.readers(name)
     return positions.READERS if panel=="positions" else d.readers(panel,n)
 
 
 def validate_sources(panel, meta, raw):
+    if panel=="indexes":
+        must(raw["panel"]==panel and raw["files"].keys()==set(indexes.FILES),"Wrong index roster")
+        validate_sources("primary",meta,dict(raw,panel="primary"))
+        return
     if panel=="positions":
         must(raw["panel"]==panel and set(raw["sources"])==set(positions.CASES)
              and raw["files"].keys()==set(positions.FILES), "Wrong recheck")
@@ -107,7 +117,8 @@ def expected_builds(panel, sources):
                 continue
             seen.add(key)
             for rep in range(1,d.BUILDS+1):
-                for pos,method in enumerate(d.order(panel,key,n,cpu,rep)):
+                order=indexes.order(key,cpu,rep) if panel=="indexes" else d.order(panel,key,n,cpu,rep)
+                for pos,method in enumerate(order):
                     yield (key,cpu,rep,pos,method),spec
 
 
@@ -121,11 +132,18 @@ def summarize_builds(panel, spec, raw_rows, operators):
     batches=defaultdict(list)
     for (planned,i),row in zip(expected_builds(panel,spec),raw_rows,strict=True):
         src,cpu,rep,pos,method=planned
-        opts=d.recipes(panel,i["bands"])[method]
+        recipes=indexes.recipes(src) if panel=="indexes" else d.recipes(panel,i["bands"])
+        opts=recipes[method]
         must(tuple(row[k] for k in ("source","cpus","rep","order","key"))==planned
              and row["options"]==opts,"Wrong build order or recipe")
         batches[src,cpu,method].append(row)
         if row["status"]!="ok":
+            continue
+        if method in {"cog",*indexes.PREPARED}:
+            must(panel=="indexes" and row["bytes"]>0 and HEX.fullmatch(row["sha256"]),
+                 "Unverified prepared alternative")
+            if method in indexes.PREPARED:
+                must(HEX.fullmatch(row["meta_sha256"]),"No index metadata")
             continue
         expect=resolved(i["dtype"],opts,previous=method=="rc-skv")
         fields=row["fields"]
@@ -161,12 +179,20 @@ def summarize_builds(panel, spec, raw_rows, operators):
                         ms=median(r["ms"] for r in batch), samples_ms=[r["ms"] for r in batch],
                         **{k:median_or_peak(batch,k) for k in ("rss_mib","cpu_ms","logical_read",
                                                                "physical_read","logical_write")})
+            if method in {"cog",*indexes.PREPARED}:
+                must(all(r["sha256"]==last["sha256"] and r.get("meta_sha256")==last.get("meta_sha256")
+                         for r in batch),"Unstable prepared input")
+                item.update(options=last["options"],meta_sha256=last.get("meta_sha256"))
             if "actual" in last:
                 ident=src,item["chunk_edge"]
                 expected=groups.setdefault(ident,last["fields"]["logical_digest"])
                 must(all(row["fields"]["logical_digest"]==expected for row in batch),
                      "Different logical data for the same source and tile width")
                 item["logical_digest"]=expected
+                for k in ("encoded_payload_bytes","physical_payloads","leaf_chunks"):
+                    must(all(row["fields"][k]==last["fields"][k]>0 for row in batch),
+                         "Unstable SKV payload layout")
+                    item[k]=last["fields"][k]
         summary[src,cpu,method]=item
     return summary
 
@@ -183,7 +209,7 @@ def expected_rows(panel,sources):
                     boundary=d.boundary(group)
                     for rep in range(count+1):
                         seed=f"{REG['seed']}/{workload}/{boundary}/{cpu}/{stage}/{rep}"
-                        order=list(roster(group,n))
+                        order=list(roster(group,name,n))
                         random.Random(seed).shuffle(order)
                         for pos,key in enumerate(order):
                             yield (group,name,shape,cpu,key), (workload,cpu,rep,pos,key,stage,count,boundary)
@@ -226,9 +252,11 @@ def validation(meta, panel, name, shape, cpu, method, spec, row):
         must(row["open_inputs_after"]==0 and row["assigned_cpus"]==meta["cpu_ids"][:cpu]
              and row["observed_cpus"] and set(row["observed_cpus"])<=set(row["assigned_cpus"]),
              "Unverified affinity or open files")
-        if method in {"direct","rc-direct",*METHODS,*d.recipes(panel,spec["bands"])}:
+        if method in {"direct","rc-direct","direct-cog","rc-direct-cog",*METHODS,*d.recipes(panel,spec["bands"])}:
             must(row.get("mapped")== (BASE if method.startswith("rc-") else HEAD),
                  "Inconsistent measured library")
+    if method in pip_readers.PIP:
+        must(pip_readers.inspect(row) is None,"Unverified Rasterio configuration")
     if method in positions.OTHERS:
         validate_schema(method,spec,shape,row)
     if method=="zonal-r":
@@ -250,6 +278,8 @@ def validation(meta, panel, name, shape, cpu, method, spec, row):
 
 
 def build_key(spec,name,cpu,method):
+    if method.endswith("-cog"):
+        return spec["source"],cpu,"cog"
     if method=="burn-parquet-index":
         return name,cpu,method
     key="auto" if method in ("plan-skv","skarve-preload-skv") else method
@@ -314,7 +344,7 @@ def check_study(panel):
 
 
 if __name__=="__main__":
-    for panel in sys.argv[1:] or (*d.CASES_BY_GROUP,"positions"):
+    for panel in sys.argv[1:] or (*d.CASES_BY_GROUP,"positions","indexes"):
         if not (HERE/"public"/("next-"+panel)).exists():
             continue
         report=check_study(panel)

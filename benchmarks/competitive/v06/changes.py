@@ -1,7 +1,6 @@
 """Line up decisions by workload and reader without treating hosts as paired."""
 from collections import Counter, defaultdict
 
-
 from contract import encode
 import design as d
 import ledger
@@ -102,6 +101,9 @@ def eligibility(result,items):
            "to agree. The planar adapter is checked on its own answers."]
     if "unseen" in result["panels"]:
         masks=mask_review.score()
+        failed=Counter(r["panel"] for r in items if r["panel"] in d.BANDS and r["engine"]=="cogzilla"
+                       and r["selection"]=="spread" and "KeyError" in str(r["reason"]))
+        reason=", ".join(f"{p} ({v})" for p,v in sorted(failed.items()))
         lines.extend(["### Int16 mask on the unseen stack",
             "The first mismatch on each affected request is the sum for the inner rectangle. "
             "An [integer reconstruction](mask_review.py) gives an area of 235,994 pixel equivalents "
@@ -117,7 +119,7 @@ def eligibility(result,items):
             "All 32 failed settings stay excluded.",
             "### Cogzilla selection adapter",
             "The first spread adapter assumed source-band column names for a nonconsecutive request. "
-            "A missing name prevented inspection of six results on the new stacks. "
+            f"Missing column names prevented verification in {sum(failed.values())} settings across {reason}. "
             "The [separate recheck](COLUMNS.md) tested both naming conventions and one band per "
             "call. The original failures are benchmark limitations and remain in this table."])
     details=defaultdict(list)

@@ -12,6 +12,7 @@ import depth_review
 import extent_review
 import explorer
 import factors_review
+import frontier
 import gate_review
 import horizon_review
 import ledger
@@ -19,6 +20,7 @@ import metadata_review
 import provenance
 import recount
 import retention_review
+import smoke_review
 import tables
 import targets
 from evidence import must
@@ -70,7 +72,7 @@ def legacy_counts(locked):
 
 def correctness():
     data=dict(locked=gate_review.legacy(),original=gate_review.score(),depth=depth_review.score(),
-              extent=extent_review.score(),metadata=metadata_review.score())
+              extent=extent_review.score(),metadata=metadata_review.score(),standalone=smoke_review.review())
     first=data["original"]
     legacy_counts(data["locked"])
     for key in ("ties","layers","contacts","stacks"):
@@ -86,6 +88,7 @@ def correctness():
     must(not data["metadata"]["issues"] and
          all(not data["extent"][k]["issues"] for k in extent_review.KINDS) and
          all(not data["depth"][k]["issues"] for k in ("area","projection","multi")),"Supplement changed")
+    must(not first["identity"]["has_budget_parameter"],"The per-call budget API changed")
     return data,dict(verdict="HOLD",missing_identity=lost_ids,padding=padded,opposite_side=extended,
                      budget_parameter=first["identity"]["has_budget_parameter"])
 
@@ -129,12 +132,12 @@ def report(dest):
     export.mkdir()
     output(export/"runs.csv",ledger.csv_text(records,("study","run","review","driver","cpu")))
     output(export/"gates.json",data)
-    result=ledger.analyze((*d.CASES_BY_GROUP,"positions"))
+    result=ledger.analyze((*d.CASES_BY_GROUP,"positions","indexes"))
     ledger.write_csv(export,result)
     additional=targets.write(export,result)
     audit=recount.check(export/"comparisons.csv")
     must(audit["specialist"]==54 and sum(result["panels"][k]["slots"] for k in d.CASES_BY_GROUP)==39120
-         and result["panels"]["positions"]["slots"]==2016,
+         and result["panels"]["positions"]["slots"]==2016 and result["panels"]["indexes"]["slots"]==6720,
          "Wrong timing denominator")
     must(audit["losses"]==sum(r["loss_over_5"] for r in result["comparisons"]) and
          len(result["losses"])==sum(r["loss_over_5"] for r in targets.combined(result)),
@@ -154,9 +157,16 @@ def report(dest):
     output(export/"summary.json",state)
     output(dest/"REGISTERED.md",tables.registered(result))
     output(dest/"PRIMARY.md",tables.primary(result))
+    windows=frontier.volumes(result)
+    must(len([r for r in windows if r["panel"] in d.BANDS])==72*8,"Missing layout option")
+    output(export/"windows.csv",ledger.csv_text(windows,(*frontier.KEY,"engine","build_ms","query_ms",
+                                                           "first","last","first_vs_auto","first_vs_direct")))
+    output(dest/"WINDOWS.md",frontier.layout_report(result,windows))
+    output(dest/"CONVERSIONS.md",frontier.conversion_report(result,windows))
+    output(dest/"COLUMNS.md",tables.columns(result))
     output(dest/"LAYOUTS.md",tables.layouts(result,additional))
     output(dest/"TARGETS.md",tables.loss_index(result,additional))
-    output(dest/"explore.html",explorer.render(result,trajectory))
+    output(dest/"explore.html",explorer.render(result,trajectory,windows))
     return state
 
 

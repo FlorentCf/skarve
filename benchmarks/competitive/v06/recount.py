@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parent
 LIMIT=Fraction(20,21)
 UPPER=1/LIMIT
 RIVALS=("geohalo-ram","extractrs-ram","terrio-reducer")
-SETS=("fixed","arrivals","primary","coverage","startup","sparse","known","unseen","belgium","positions")
+SETS=("fixed","arrivals","primary","coverage","startup","sparse","known","unseen","belgium","positions","indexes")
 STACKS=("known","unseen","belgium","positions")
 HORIZONS=("fixed","arrivals")
 
@@ -79,6 +79,8 @@ def readings(panel):
             continue
         src=name if engine=="burn-parquet-index" else detail["sources"][name]["source"]
         recipe="auto" if engine in ("plan-skv","skarve-preload-skv") else engine
+        if engine.endswith("-cog"):
+            recipe="cog"
         entry=fee[src,cpu,recipe]
         if None in entry:
             result[key]=None
@@ -161,6 +163,8 @@ def check(csv_file,panels=SETS):
                 paths.append("plan-disk")
             if group not in ("arrivals","bundle"):
                 paths+=["auto","plan-skv"]
+            if "direct-cog" in roster:
+                paths+=["direct-cog","plan-cog"]
             for target,rival in product(paths,roster):
                 if target==rival:
                     continue

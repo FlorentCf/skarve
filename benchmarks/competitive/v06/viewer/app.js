@@ -62,7 +62,7 @@ for (const tab of document.querySelectorAll("nav button")) {
 
 const panels = [
   ["registered","Registered 9"],["versions","Same-path vs RC"],["specialist","Four-call family"],["primary","Paired 9"],
-  ["coverage","Coverage"],["sparse","Sparse"],["startup","Cold start"],
+  ["coverage","Coverage"],["indexes","Readers and conversions"],["sparse","Sparse"],["startup","Cold start"],
   ["fixed","Fixed zones"],["arrivals","Sequential arrivals"],["bundle","Four-layer bundle"],
   ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],["positions","Cogzilla recheck"],
   ["*","All comparisons"]
@@ -77,7 +77,7 @@ function configure() {
   for (const key of selectKeys) {
     const list = unique(pairs.map(r => r[key]).filter(v => v != null));
     const labels = {skarve:"Registered Direct","skarve-skv":"Registered SKV",auto:"Auto SKV",
-                    direct:"Direct",plan:"TIFF plan","plan-skv":"SKV plan","plan-disk":"Disk plan"};
+                    direct:"Direct",plan:"TIFF plan","direct-cog":"Direct on COG","plan-cog":"Plan on COG","plan-skv":"SKV plan","plan-disk":"Disk plan"};
     const display = list.map(v => [v,key === "target" ? labels[v] ?? v : key === "horizon" && v === 0 ? "Later calls" : v]);
     choices(key,[["*",key === "selection" ? "Any selection" : "Any"],...display]);
   }
@@ -157,6 +157,7 @@ function refresh() {
   const eligible = r => {
     if (opts.panel === "versions") {
       if (!((r.target === "direct" && r.rival === "rc-direct") ||
+            (r.target === "direct-cog" && r.rival === "rc-direct-cog") ||
             (r.target === "auto" && r.rival === "rc-skv"))) return false;
     } else if (opts.panel === "specialist" ? r.scope !== "specialist" : opts.panel !== "*" && r.panel !== opts.panel) return false;
     for (const key of ["kind",...selectKeys]) if (opts[key] !== "*" && String(r[key]) !== opts[key]) return false;
@@ -300,10 +301,27 @@ function costs() {
   results.push(direct);
   results.sort((a,b) => a.total-b.total);
   const best = results[0], worst = results[results.length-1];
+  const windows = db.windows.filter(r => r[0] === rows[0][1] && r[1] === rows[0][2] && r[2] === rows[0][3])
+    .sort((a,b) => a[4]-b[4]);
+  const active = windows.find(r => n >= r[4] && (r[5] == null || n <= r[5]));
+  const lowest = results.find(r => r.engine === active?.[3]);
+  $("steps").replaceChildren(...windows.map(w => {
+    const [,,,method,lo,hi] = w;
+    const label = hi == null ? number(lo)+"+" : hi === lo ? number(lo) : number(lo)+"–"+number(hi);
+    const button = tag("button",label+"  ·  "+method);
+    button.setAttribute("aria-pressed",String(w === active));
+    button.disabled = lo > Number($("quantity").max);
+    button.onclick = () => {
+      $("quantity").value = lo;
+      costs();
+      $("steps").querySelector("button[aria-pressed=true]")?.focus({preventScroll:true});
+    };
+    return button;
+  }));
   kpis("costkpis",[
     ["Direct total ms",f(direct.total)],["Auto total ms",f(auto?.total)],
     ["Auto first cheaper",auto ? auto.first ?? "Never" : "Unavailable"],
-    ["Lowest total",best.engine],["Lowest total ms",f(best.total),"good"]
+    ["Lowest d4207ab",lowest?.engine ?? "Tie"],["Lowest total ms",f(lowest?.total),"good"]
   ]);
   $("bands").replaceChildren(document.createTextNode("Selected bands "+rows[0][14].join(", ")+". The shaded row marks explicit auto. First cheaper compares each setting with Direct. "),sourceLink(rows[0][15]));
   $("recipes").replaceChildren();
@@ -319,7 +337,7 @@ function costs() {
     const parent = tag("div",null,"track");
     const fill = tag("i");
     fill.style.width = (100*r.total/worst.total)+"%";
-    parent.title = f(r.total/best.total,3)+"× the lowest total";
+    parent.title = f(r.total/best.total,3)+"× the lowest measured control or layout total";
     parent.append(fill);
     bar.append(parent);
     cell(tr).append(bar);
