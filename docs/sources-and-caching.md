@@ -189,6 +189,7 @@ spec = {
 | `cache_bytes` | 4 MiB | 16 MiB | Memory for downloaded parts that may be needed again, up to 16 MiB |
 | `fused_open` | `false` | `true` | Whether to save the check that a file is still the same between opening it and the first query. It is checked with each download and after the query in any case. |
 | `metadata_prefetch_bytes` | 0 | 64 KiB | How much of a GeoTIFF file to get with the first request, up to 512 KiB. Most files have everything there that has to be known about them. |
+| `header_cache` (`header_cache_base64`, `header_cache_path`) | none | none | Checksummed, credential-free `SKHD` v1 metadata snapshot exported via `Source.export_header()` / `source.exportHeader()` for zero-RTT cold opens on remote GeoTIFF/COG and `.skv` sources. Presigned query parameters are stripped from the cache key; every payload GET still sends `If-Match` and the first query still verifies the version with a final `HEAD`. |
 
 Three things decide how long a query takes: how long the server needs for an answer, how many
 requests are sent at the same time, and how fast the connection is. `zonal_stats` knows which tiles
@@ -202,6 +203,35 @@ weights. Even a small cache can serve a much larger query this way. Repeating
 a query on the same handle can reuse decoded tiles while still checking the
 file version. A small `max_requests` can still rule out scattered tiles or
 many separate bands.
+
+### Zero-RTT cold opens with header caches (`SKHD` v1)
+
+Serverless workers and short-lived processes often open the same remote GeoTIFF/COG or `.skv`
+file on every cold start. Calling `export_header()` once saves a compact, BLAKE3-checksummed,
+credential-free `SKHD` v1 snapshot (TIFF IFD/GeoKeys/tile tables, or SKV bootstrap plus directory
+pages) that you can keep in memory, KV/Redis, or a `.skhd` file next to the worker:
+
+```python
+import skarve
+
+# Once (e.g. at warm-up or deploy time):
+with skarve.Skarve() as sk:
+    with sk.infuse({"location": "https://example.com/worldpop.tif", "http": {"fused_open": True}}) as src:
+        header = src.export_header()          # bytes (or pass a path to write a .skhd file)
+
+# On every cold worker — 0 HTTP requests during open:
+rows = skarve.zonal_stats(
+    zones,
+    {"location": "https://example.com/worldpop.tif", "http": {"header_cache": header}},
+    ["sum", "mean"],
+)
+```
+
+Query parameters and credentials are stripped from the canonical cache key, so rotating presigned
+URLs for the same object hit the same cached header without storing secrets. Every uncached
+payload `GET` still sends `If-Match` and the first query still verifies the remote object version
+(`HEAD`, or conditional `GET bytes=0-0` on signed query URLs), failing closed if the remote file
+changed.
 
 ### If something goes wrong
 

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RasterEngineError, Source } from './index.mjs';
+import { RasterEngineError, Source, normalizeSourceSpec } from './index.mjs';
 
 const LONGITUDE_LATITUDE = 'EPSG:4326';
 // What the engine calls a CRS that nobody knows. It equals only itself.
@@ -247,7 +247,7 @@ async function open(engine, { raster, weights, rasterCrs, zonesCrs, signal }, op
     // In a list of several rasters.
     if (Array.isArray(item)) return { id, spec: { locations: item.map(pathOf) } };
     if (!isSpecification(item)) throw new TypeError(`a raster cannot be ${textOf(item)}`);
-    return { id, spec: item };
+    return { id, spec: normalizeSourceSpec(item) };
   };
   const copy = async (descriptor, grid) => {
     const id = newId();

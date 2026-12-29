@@ -8,7 +8,7 @@ import sys
 
 from skarve import projection
 from skarve.common import BUCKETS, SERVERS, need, run_cancellable, suffix_of
-from skarve.engine import Engine, EngineError, RequestError, Source
+from skarve.engine import Engine, EngineError, RequestError, Source, _normalize_source_spec
 from skarve.zones import LONGITUDE_LATITUDE
 
 SUFFIXES = {".tif", ".tiff", ".vrt", ".nc", ".skv", ".zarr", ".img", ".jp2", ".asc"}
@@ -345,7 +345,8 @@ class Rasters:
             dataset = _open_with_rasterio(raster, error)
             return _from_dataset(dataset, assumed_crs, missing, raster.get("crs"), raster.get("bands"), self.server)
 
-        return Raster(name, spec=raster, read=read)
+        spec = _normalize_source_spec(raster)
+        return Raster(name, spec=spec, read=read)
 
 
 def _all_of(raster):

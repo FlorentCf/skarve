@@ -33,7 +33,7 @@ export interface MemoryBandDescriptor { values:RawScalarValues; mask?:Uint8Array
 export interface MemoryRasterDescriptor { width:number; height:number; transform:[number,number,number,number,number,number]; crs:string; bands:MemoryBandDescriptor[]; allowRotated?:boolean }
 /** One entry per zone, slice and band. `variance`, `stddev` and `median` are null unless requested; other statistics have no column and are refused. */
 export interface CleaveColumnsResult { rows:number; info:Record<string,unknown>; columns:{ zone_id:string[]; slice_id:string[]; band:number[]; status:string[]; fractional_sum:number[]; covered_cell_equivalents:number[]; selected_cell_equivalents:number[]; valid_cell_count:number[]; coverage_weighted_mean:(number|null)[]; min:(number|null)[]; max:(number|null)[]; variance:(number|null)[]; stddev:(number|null)[]; median:(number|null)[] } }
-export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'|'stack'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean;retries?:number;redirects?:number;require_strong_etag?:boolean} }
+export interface SourceSpec { location?:string; locations?:string[]; format?:'geotiff'|'netcdf'|'skv'|'zarr'|'mosaic'|'stack'; variable?:string; overview?:number; bands?:number[]; use_summaries?:boolean; allow_rotated?:boolean; crs?:string; longitude_shift?:-360|0|360; identity?:{sha256:string;byte_length:number;policy:'verify'|'trusted_manifest';etag?:string}; http?:{headers?:Record<string,string>;header_env?:Record<string,string>;max_requests?:number;max_download_bytes?:number;max_range_bytes?:number;timeout_seconds?:number;allow_http?:boolean;cache_bytes?:number;metadata_prefetch_bytes?:number;coalesce_gap_bytes?:number;small_read_page_bytes?:number;boundary_read_ahead?:boolean;max_concurrency?:number;fused_open?:boolean;retries?:number;redirects?:number;require_strong_etag?:boolean;header_cache?:Uint8Array|string|URL;headerCache?:Uint8Array|string|URL;header_cache_base64?:string;header_cache_path?:string} }
 /** A path such as `tiles/*.tif` stands for all files that match, which together are one raster, like `mosaic(files)`. */
 export type ZonalRasterSingle = string | URL | SourceSpec | Source | MemoryRasterDescriptor;
 /** One raster, or several of them in a list or by name. A list in a list holds the files of a mosaic. */
@@ -152,6 +152,8 @@ export class RasterEngine {
   infuse(source:SourceSpec|string,options?:CallOptions & {id?:string}):Promise<Source>;
   infuseBuffer(descriptor:MemoryRasterDescriptor,options?:CallOptions & {id?:string}):Promise<Source>;
   compileSource(source:string,output:string,options?:CompileOptions):Promise<Record<string,unknown>>;
+  exportHeader(source:string,options?:CallOptions & {maxBytes?:number;max_bytes?:number;includeDirectory?:boolean;include_directory?:boolean}):Promise<Buffer>;
+  exportHeader(source:string,path:string|URL,options?:CallOptions & {maxBytes?:number;max_bytes?:number;includeDirectory?:boolean;include_directory?:boolean}):Promise<Record<string,unknown>>;
   verifySkv(source:SourceSpec|string,options?:CallOptions):Promise<Record<string,unknown>>;
   closeReader(source:string,options?:CallOptions):Promise<any>;
   measureSource(source:string,geometry:Geometry,options:MeasureOptions & {crs:string;index?:string;index_handle?:string;expected_build_id?:string;read_memory_bytes?:number;forbidden_raw_tiles?:number[];joint_planner?:JointPlannerOptions}):Promise<MeasureResult>;
@@ -208,6 +210,8 @@ export class Source {
   prepare(index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;
   ward(index:string,options?:CallOptions & {tile_edge?:16|64|256;layout?:'band_major'|'cell_major'|'band_groups_4';summary_backend?:'flat'|'hierarchy';boundary_source?:'original'|'normalized'}):Promise<any>;
   compile(output:string,options?:CompileOptions):Promise<Record<string,unknown>>;
+  exportHeader(options?:CallOptions & {maxBytes?:number;max_bytes?:number;includeDirectory?:boolean;include_directory?:boolean}):Promise<Buffer>;
+  exportHeader(path:string|URL,options?:CallOptions & {maxBytes?:number;max_bytes?:number;includeDirectory?:boolean;include_directory?:boolean}):Promise<Record<string,unknown>>;
   close():Promise<void>;
 }
 export function zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsCallOptions & {output:'columns'}):Promise<ZonalColumnsResult>;

@@ -341,6 +341,107 @@ impl RangeSource {
         )?;
         Ok((source, prefix.context("missing registered prefix")?))
     }
+    /// Construct a `RangeSource` directly from a verified `SKHD` v1 header snapshot with zero
+    /// opening HTTP requests. Enforces exact canonical-location match, strong ETag (unless
+    /// `require_strong_etag: false`), optional manifest ETag match, and `cache_bytes` admission.
+    /// Every subsequent uncached payload GET still carries `If-Match: <etag>` and post-query
+    /// verification remains mandatory.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_from_header_cache(
+        location: &str,
+        limits: RemoteLimits,
+        cancel: Arc<AtomicBool>,
+        configured: &crate::source::HttpOptions,
+        snapshot: &crate::header_cache::HeaderSnapshot,
+        expected_etag: Option<&str>,
+        operation_cancel: &AtomicBool,
+    ) -> Result<Self> {
+        check_cancel(operation_cancel)?;
+        check_cancel(&cancel)?;
+        ensure!(
+            limits.max_requests >= 1
+                && limits.max_range_bytes > 0
+                && limits.max_download_bytes > 0
+                && limits.timeout_seconds > 0,
+            "remote budgets must be positive"
+        );
+        let server = Arc::new(Server::new(limits, Some(configured))?);
+        let url = server.address(location)?;
+        let canonical = crate::header_cache::canonical_cache_key(location)?;
+        ensure!(
+            canonical == snapshot.canonical_location,
+            "cached header location {:?} does not match requested source {:?}",
+            snapshot.canonical_location,
+            canonical
+        );
+        let version = Version {
+            length: snapshot.byte_length,
+            etag: snapshot.etag.clone(),
+            modified: snapshot.modified.clone(),
+        };
+        ensure!(
+            !configured.require_strong_etag || version.is_certain(),
+            "cached header requires a strong ETag (set http.require_strong_etag=false to allow weak validators)"
+        );
+        ensure!(
+            expected_etag.is_none_or(|expected| expected == version.etag),
+            "cached header ETag does not match manifest"
+        );
+        ensure!(
+            version.length > 0 && version.length <= i64::MAX as u64,
+            "invalid remote source length in cached header"
+        );
+        let cache_charge = snapshot.cache_charge_bytes();
+        ensure!(
+            cache_charge <= configured.cache_bytes,
+            "cached header ({cache_charge} bytes) exceeds http.cache_bytes ({}) budget",
+            configured.cache_bytes
+        );
+        ensure!(
+            snapshot.ranges.len() <= 2048,
+            "cached header range count exceeds HTTP cache limit"
+        );
+        let source_id = format!(
+            "http-{}-sha256:{:x}",
+            version.kind(),
+            Sha256::digest(version.digest_input(&url))
+        );
+        let max_concurrency = match configured.max_concurrency {
+            1 => env_http_concurrency(),
+            more => more,
+        };
+        let metrics = RemoteMetrics {
+            cache_capacity_bytes: configured.cache_bytes,
+            ..Default::default()
+        };
+        let mut source = Self {
+            server,
+            url,
+            length: version.length,
+            etag: version.etag.clone(),
+            source_id,
+            version,
+            metrics,
+            cancel,
+            cache: std::collections::VecDeque::new(),
+            logical_reads: 0,
+            invalidated: None,
+            verified_query: false,
+            max_concurrency,
+            permits: Arc::new(Permits::new(max_concurrency)),
+            next_download_batch: 0,
+            claimed_ranges: Vec::new(),
+            in_flight_ranges: Vec::new(),
+            in_flight_notify: Arc::new(Condvar::new()),
+        };
+        for (offset, bytes) in &snapshot.ranges {
+            source.seed_cached_range(*offset, bytes.clone());
+        }
+        Ok(source)
+    }
+    pub(crate) fn version(&self) -> &Version {
+        &self.version
+    }
     fn register_inner(
         url: &str,
         limits: RemoteLimits,

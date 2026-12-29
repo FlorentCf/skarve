@@ -30,17 +30,66 @@ function normalizeGeometry(geometry) {
   return geometry;
 }
 
-function normalizeJob(job) {
-  if (!job || !Array.isArray(job.zones)) return job;
-  let changed = false;
-  const zones = job.zones.map(zone => {
-    if (zone && zone.geometry instanceof Uint8Array) {
-      changed = true;
-      return { ...zone, geometry: normalizeGeometry(zone.geometry) };
+export function normalizeSourceSpec(spec) {
+  if (typeof spec === 'string') return { location: spec };
+  if (spec instanceof URL) return { location: spec.protocol === 'file:' ? fileURLToPath(spec) : spec.href };
+  if (!spec || typeof spec !== 'object') return spec;
+  const http = spec.http;
+  if (!http || typeof http !== 'object') return spec;
+  const hasSnake = Object.hasOwn(http, 'header_cache');
+  const hasCamel = Object.hasOwn(http, 'headerCache');
+  if (!hasSnake && !hasCamel) return spec;
+  if (hasSnake && hasCamel) {
+    throw new TypeError('Use http.header_cache or http.headerCache, not both');
+  }
+  const nextHttp = { ...http };
+  const headerCache = hasSnake ? nextHttp.header_cache : nextHttp.headerCache;
+  delete nextHttp.header_cache;
+  delete nextHttp.headerCache;
+  if (headerCache !== undefined && headerCache !== null) {
+    if (nextHttp.header_cache_base64 !== undefined || nextHttp.header_cache_path !== undefined) {
+      throw new TypeError('Specify at most one of http.header_cache, http.header_cache_base64, or http.header_cache_path');
     }
-    return zone;
-  });
-  return changed ? { ...job, zones } : job;
+    if (headerCache instanceof Uint8Array) {
+      nextHttp.header_cache_base64 = Buffer.from(headerCache.buffer, headerCache.byteOffset, headerCache.byteLength).toString('base64');
+    } else if (typeof headerCache === 'string') {
+      nextHttp.header_cache_path = headerCache;
+    } else if (headerCache instanceof URL) {
+      nextHttp.header_cache_path = headerCache.protocol === 'file:' ? fileURLToPath(headerCache) : headerCache.href;
+    } else {
+      throw new TypeError('http.header_cache must be a Uint8Array, Buffer, string, or URL');
+    }
+  }
+  return { ...spec, http: nextHttp };
+}
+
+function normalizeJob(job) {
+  if (!job || typeof job !== 'object') return job;
+  let changed = false;
+  let zones = job.zones;
+  if (Array.isArray(zones)) {
+    zones = zones.map(zone => {
+      if (zone && zone.geometry instanceof Uint8Array) {
+        changed = true;
+        return { ...zone, geometry: normalizeGeometry(zone.geometry) };
+      }
+      return zone;
+    });
+  }
+  let slices = job.slices;
+  if (Array.isArray(slices)) {
+    slices = slices.map(slice => {
+      if (slice && slice.spec && typeof slice.spec === 'object') {
+        const normalized = normalizeSourceSpec(slice.spec);
+        if (normalized !== slice.spec) {
+          changed = true;
+          return { ...slice, spec: normalized };
+        }
+      }
+      return slice;
+    });
+  }
+  return changed ? { ...job, zones, slices } : job;
 }
 
 /** Persistent native session. One active request per session; no hidden queue. */
@@ -238,9 +287,13 @@ export class RasterEngine {
     return this.request({ ...nativeOptions, op: 'measure_file', geometry: normalizeGeometry(geometry) }, { signal });
   }
   registerFile(id, path, options) { return this.request({ op: 'register_file', id, path }, options); }
-  async registerSource(id, spec, options) { const result = await this.request({ op: 'register_source', id, spec }, options); this.#readerMetadata.set(id, structuredClone(result.rawMetadata)); return result; }
+  async registerSource(id, spec, options) {
+    const result = await this.request({ op: 'register_source', id, spec: normalizeSourceSpec(spec) }, options);
+    this.#readerMetadata.set(id, structuredClone(result.rawMetadata));
+    return result;
+  }
   async openSource(spec, { id = 'source', signal } = {}) {
-    const metadata = await this.registerSource(id, typeof spec === 'string' ? { location: spec } : spec, { signal });
+    const metadata = await this.registerSource(id, normalizeSourceSpec(spec), { signal });
     return new Source(this, id, metadata);
   }
   infuse(source, { id, signal } = {}) {
@@ -401,8 +454,44 @@ export class RasterEngine {
     const { signal, ...nativeOptions } = options;
     return this.request({ op: 'compile_source', source, output, options: nativeOptions }, { signal });
   }
+  async exportHeader(source, pathOrOptions, maybeOptions) {
+    let path, opts;
+    if (typeof pathOrOptions === 'string' || pathOrOptions instanceof URL) {
+      path = pathOrOptions instanceof URL
+        ? (pathOrOptions.protocol === 'file:' ? fileURLToPath(pathOrOptions) : pathOrOptions.href)
+        : pathOrOptions;
+      opts = maybeOptions ?? {};
+    } else {
+      opts = pathOrOptions ?? {};
+      if (opts.path !== undefined && opts.path !== null) {
+        path = opts.path instanceof URL
+          ? (opts.path.protocol === 'file:' ? fileURLToPath(opts.path) : opts.path.href)
+          : opts.path;
+      }
+    }
+    const { signal, maxBytes, max_bytes, includeDirectory, include_directory } = opts;
+    const maxVal = maxBytes ?? max_bytes;
+    const includeDir = includeDirectory ?? include_directory ?? true;
+    if (typeof includeDir !== 'boolean') {
+      throw new TypeError('includeDirectory must be a boolean');
+    }
+    const req = { op: 'export_header', source, include_directory: includeDir };
+    if (path !== undefined) req.path = path;
+    if (maxVal !== undefined) {
+      if (!Number.isSafeInteger(maxVal) || maxVal <= 0) {
+        throw new RangeError('maxBytes must be a positive integer');
+      }
+      req.max_bytes = maxVal;
+    }
+    const result = await this.request(req, { signal });
+    if (path === undefined) {
+      return Buffer.from(result.header_base64, 'base64');
+    }
+    return result;
+  }
   verifySkv(source, options) {
-    const spec = typeof source === 'string' ? { location: source, format: 'skv' } : { format: 'skv', ...source };
+    const base = normalizeSourceSpec(source);
+    const spec = typeof base === 'object' && base !== null ? { format: 'skv', ...base } : base;
     return this.request({ op: 'verify_skv', spec }, options);
   }
   measureSource(source, geometry, options = {}) {
@@ -415,7 +504,7 @@ export class RasterEngine {
       if (Object.hasOwn(nativeOptions, 'statistics')) throw new TypeError('Use metrics or statistics, not both');
       nativeOptions.statistics = metrics;
     }
-    if (typeof nativeOptions.spec === 'string') nativeOptions.spec = { location: nativeOptions.spec };
+    if (nativeOptions.spec !== undefined) nativeOptions.spec = normalizeSourceSpec(nativeOptions.spec);
     return this.request({ ...nativeOptions, op: 'carve_partial', geometry: normalizeGeometry(geometry) }, { signal });
   }
   mergePartials(partials, options = {}) {
@@ -591,6 +680,7 @@ export class Source {
   prepare(index, options) { this.assertOpen(); return this.engine.prepareSource(this.id, index, options); }
   ward(index, options) { return this.prepare(index, options); }
   compile(output, options) { this.assertOpen(); return this.engine.compileSource(this.id, output, options); }
+  exportHeader(pathOrOptions, options) { this.assertOpen(); return this.engine.exportHeader(this.id, pathOrOptions, options); }
   openIndex(index, options) { this.assertOpen(); return this.engine.openIndex(this.id, index, options); }
   async close() { if (!this.closed) { await this.engine.closeReader(this.id); this.closed = true; } }
   async [Symbol.asyncDispose]() { await this.close(); }

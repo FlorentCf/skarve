@@ -380,6 +380,31 @@ class Source:
         return await self.engine.call_async(dict(
             op="compile_source", source=self.id, output=str(output), options=options))
 
+    def export_header(self, path=None, *, max_bytes=None, include_directory=True):
+        """Export a checksummed, credential-free SKHD v1 metadata header snapshot.
+
+        When ``path`` is omitted, returns the serialized ``bytes`` (suitable for
+        in-memory, Redis, or KV caches). When ``path`` is provided, writes the
+        ``.skhd`` file atomically and returns its metadata dict.
+        """
+        self._ensure_open()
+        return self.engine.export_header(
+            source=self.id,
+            path=path,
+            max_bytes=max_bytes,
+            include_directory=include_directory,
+        )
+
+    async def export_header_async(self, path=None, *, max_bytes=None, include_directory=True):
+        """Off-thread SKHD v1 metadata header snapshot export."""
+        self._ensure_open()
+        return await self.engine.export_header_async(
+            source=self.id,
+            path=path,
+            max_bytes=max_bytes,
+            include_directory=include_directory,
+        )
+
     def open_index(self, index, *, id="index", **options):
         self._ensure_open()
         return self.engine.open_index(index, source=self.id, id=id, **options)
@@ -622,7 +647,7 @@ class Engine:
         return self.call(dict(op="prepare_file", path=str(path), index=str(index), **options))
 
     def register_source(self, spec, *, id="source"):
-        return self.call(dict(op="register_source", id=id, spec=spec))
+        return self.call(dict(op="register_source", id=id, spec=_normalize_source_spec(spec)))
 
     def open_source(self, spec, *, id="source"):
         """Register a file/HTTPS/scientific source and return an owned reader handle."""
@@ -1023,7 +1048,7 @@ class Engine:
         if source is not None:
             req["source"] = source
         else:
-            req["spec"] = {"location": str(spec)} if isinstance(spec, (str, os.PathLike)) else spec
+            req["spec"] = {"location": str(spec)} if isinstance(spec, (str, os.PathLike)) else _normalize_source_spec(spec)
         return self.call(req)
 
     def merge_partials(self, partials):
@@ -1266,19 +1291,39 @@ class Engine:
     def compile_source(self, output, *, source="source", **options):
         return self.call(dict(op="compile_source", source=source, output=str(output), options=options))
 
+    def export_header(self, source="source", *, path=None, max_bytes=None, include_directory=True):
+        """Export an SKHD v1 metadata header snapshot for a registered remote source."""
+        request = _export_header_request(source, path, max_bytes, include_directory)
+        result = self.call(request)
+        if path is None:
+            import base64
+
+            return base64.b64decode(result["header_base64"])
+        return result
+
+    async def export_header_async(self, source="source", *, path=None, max_bytes=None, include_directory=True):
+        """Off-thread SKHD v1 metadata header snapshot export."""
+        request = _export_header_request(source, path, max_bytes, include_directory)
+        result = await self.call_async(request)
+        if path is None:
+            import base64
+
+            return base64.b64decode(result["header_base64"])
+        return result
+
     def verify_skv(self, source):
         """Read and validate every SKV payload under the declared source budgets."""
         if isinstance(source, (str, os.PathLike)):
             source = {"location": str(source), "format": "skv"}
         else:
-            source = {"format": "skv", **source}
+            source = _normalize_source_spec({"format": "skv", **source})
         return self.call(dict(op="verify_skv", spec=source))
 
     async def verify_skv_async(self, source):
         if isinstance(source, (str, os.PathLike)):
             source = {"location": str(source), "format": "skv"}
         else:
-            source = {"format": "skv", **source}
+            source = _normalize_source_spec({"format": "skv", **source})
         return await self.call_async(dict(op="verify_skv", spec=source))
 
     def batch_pages(self, job, *, id="batch", max_rows=128, checkpoint=None, checkpoint_interval=1):
@@ -1355,24 +1400,77 @@ def _normalize_geometry(geometry):
     return geometry
 
 
+def _normalize_source_spec(spec):
+    """Translate user-friendly ``http.header_cache`` (bytes or path) into native fields."""
+    if not isinstance(spec, dict):
+        return spec
+    http = spec.get("http")
+    if not isinstance(http, dict) or "header_cache" not in http:
+        return spec
+    http = dict(http)
+    header_cache = http.pop("header_cache")
+    if header_cache is not None:
+        if http.get("header_cache_base64") is not None or http.get("header_cache_path") is not None:
+            raise ValueError(
+                "specify at most one of http.header_cache, http.header_cache_base64, or http.header_cache_path"
+            )
+        if isinstance(header_cache, (bytes, bytearray, memoryview)):
+            import base64
+
+            http["header_cache_base64"] = base64.b64encode(bytes(header_cache)).decode("ascii")
+        elif isinstance(header_cache, (str, os.PathLike)):
+            http["header_cache_path"] = os.fspath(header_cache)
+        else:
+            raise TypeError("http.header_cache must be bytes or a file path")
+    return {**spec, "http": http}
+
+
+def _export_header_request(source, path, max_bytes, include_directory):
+    if not isinstance(include_directory, bool):
+        raise TypeError("include_directory must be a bool")
+    request = {"op": "export_header", "source": source, "include_directory": include_directory}
+    if path is not None:
+        request["path"] = os.fspath(path)
+    if max_bytes is not None:
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+            raise ValueError("max_bytes must be a positive integer")
+        request["max_bytes"] = max_bytes
+    return request
+
+
 def _normalize_job(job):
     if not isinstance(job, dict):
         return job
     zones = job.get("zones")
-    if not isinstance(zones, list):
-        return job
     normalized_zones = None
-    for idx, zone in enumerate(zones):
-        if isinstance(zone, dict) and "geometry" in zone:
-            geom = zone["geometry"]
-            norm = _normalize_geometry(geom)
-            if norm is not geom:
-                if normalized_zones is None:
-                    normalized_zones = list(zones)
-                normalized_zones[idx] = {**zone, "geometry": norm}
-    if normalized_zones is None:
+    if isinstance(zones, list):
+        for idx, zone in enumerate(zones):
+            if isinstance(zone, dict) and "geometry" in zone:
+                geom = zone["geometry"]
+                norm = _normalize_geometry(geom)
+                if norm is not geom:
+                    if normalized_zones is None:
+                        normalized_zones = list(zones)
+                    normalized_zones[idx] = {**zone, "geometry": norm}
+    slices = job.get("slices")
+    normalized_slices = None
+    if isinstance(slices, list):
+        for idx, sl in enumerate(slices):
+            if isinstance(sl, dict) and isinstance(sl.get("spec"), dict):
+                spec = sl["spec"]
+                norm = _normalize_source_spec(spec)
+                if norm is not spec:
+                    if normalized_slices is None:
+                        normalized_slices = list(slices)
+                    normalized_slices[idx] = {**sl, "spec": norm}
+    if normalized_zones is None and normalized_slices is None:
         return job
-    return {**job, "zones": normalized_zones}
+    out = dict(job)
+    if normalized_zones is not None:
+        out["zones"] = normalized_zones
+    if normalized_slices is not None:
+        out["slices"] = normalized_slices
+    return out
 
 
 def _carve_options(bands, metrics, backend, options):

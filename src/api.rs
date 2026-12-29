@@ -372,6 +372,50 @@ impl Source<'_> {
                                    "output":output.as_ref(), "options":options}))
     }
 
+    /// Export a checksummed, credential-free `SKHD` v1 metadata header snapshot as raw bytes
+    /// for zero-RTT cold opens on remote GeoTIFF/COG and SKV sources.
+    pub fn export_header(
+        &mut self,
+        max_bytes: Option<usize>,
+        include_directory: bool,
+    ) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        let mut req = json!({
+            "op": "export_header",
+            "source": self.id,
+            "include_directory": include_directory,
+        });
+        if let Some(limit) = max_bytes {
+            req["max_bytes"] = json!(limit);
+        }
+        let result = self.engine.request(req)?;
+        let b64 = result["header_base64"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing header_base64 in export_header response"))?;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|err| anyhow!("invalid base64 returned by export_header: {err}"))
+    }
+
+    /// Atomically write an `SKHD` v1 metadata header snapshot to disk and return its metadata.
+    pub fn export_header_to_path(
+        &mut self,
+        path: impl AsRef<str>,
+        max_bytes: Option<usize>,
+        include_directory: bool,
+    ) -> Result<Value> {
+        let mut req = json!({
+            "op": "export_header",
+            "source": self.id,
+            "path": path.as_ref(),
+            "include_directory": include_directory,
+        });
+        if let Some(limit) = max_bytes {
+            req["max_bytes"] = json!(limit);
+        }
+        self.engine.request(req)
+    }
+
     /// Close deterministically and report any native cleanup error.
     pub fn close(mut self) -> Result<()> {
         self.close_inner()

@@ -88,6 +88,7 @@ Key files by task:
 - **Files in buckets (`s3://`, `gs://`, `az://`): addresses, regions, and what to do if a server refuses**: `src/buckets.rs`. In `src/buckets/`, `aws.rs`, `google.rs` and `azure.rs` find settings and keys, `keys.rs` asks programs and servers for them, `signature.rs` signs, and `listing.rs` finds the files for a pattern. `tests/clouds.py` plays the servers of all clouds and checks signatures
 - **Many downloads at the same time, before they are needed**: `src/downloads.rs`, `src/zonal/supply.rs`
 - **Local & remote HTTP/COG VSI transport, `fused_open`, coalescing, cold-start prefetch, caching**: `src/io.rs`, `src/source_adapter.rs`, `src/source_vsi.rs`, `src/range_schedule.rs`, `src/tile_cache.rs`
+- **Checksummed, credential-free remote metadata header cache (`SKHD` v1, 0-RTT cold open for remote COG & SKV)**: `src/header_cache.rs`
 - **Polygon parsing (GeoJSON, WKB/EWKB) & opt-in CRS reprojection**: `src/shape.rs`, `src/geometry.rs`
 - **Exact check that the area of a polygon is clear, & its repair**: `src/shape_check.rs`
 - **Longitudes that mean the same place, such as −10 and 350**: `src/longitudes.rs`

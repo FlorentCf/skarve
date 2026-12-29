@@ -1040,3 +1040,655 @@ fn remote_skv_fused_open_and_single_wave_prefetch() {
         "mutated SKV ETag must fail closed: {failed}"
     );
 }
+
+#[test]
+fn header_cache_zero_rtt_cog_roundtrip_presigned_rotation_and_fail_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let cog_path = dir.path().join("multi16_cog.tif");
+    make_cog(&cog_path, 512, 512, 16, 128, false);
+    let srv = MockRangeServer::start(fs::read(&cog_path).unwrap(), false);
+    let cancel = AtomicBool::new(false);
+
+    let poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[60.5, 60.5], [310.25, 60.5], [310.25, 290.75], [60.5, 290.75], [60.5, 60.5]]]
+    });
+    let outside_poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[600.0, 600.0], [650.0, 600.0], [650.0, 650.0], [600.0, 650.0], [600.0, 600.0]]]
+    });
+    let stats = json!(["sum", "support", "mean", "min", "max", "median"]);
+
+    // 1. Cold baseline open using a presigned-style URL (with secret query token).
+    let url_a = format!(
+        "http://127.0.0.1:{}/multi16_cog.tif?sig_token=SIG-TOKEN-ALPHA-999&X-Amz-Expires=900",
+        srv.port
+    );
+    let mut sess1 = Session::default();
+    let open1: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "register_source",
+            "id": "cog1",
+            "spec": {
+                "location": url_a,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "fused_open": true,
+                    "metadata_prefetch_bytes": 16384
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open1["ok"], true, "{open1}");
+    let baseline_open_reqs = srv.drain();
+    assert!(
+        !baseline_open_reqs.is_empty(),
+        "baseline cold open must issue at least 1 metadata HTTP GET"
+    );
+    let expected: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "measure_source",
+            "source": "cog1",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": stats
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(expected["ok"], true, "{expected}");
+    let expected_source_id = expected["result"]["source_id"].as_str().unwrap().to_owned();
+    let _ = srv.drain();
+
+    // 2. Export SKHD v1 header snapshot inline (base64) and to disk (.skhd).
+    let exported_inline: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({"op": "export_header", "source": "cog1"}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(exported_inline["ok"], true, "{exported_inline}");
+    assert_eq!(exported_inline["result"]["format"], "geotiff");
+    let header_b64 = exported_inline["result"]["header_base64"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        !exported_inline["result"]["canonical_location"]
+            .as_str()
+            .unwrap()
+            .contains("SIG-TOKEN-ALPHA"),
+        "canonical location must strip query tokens: {exported_inline}"
+    );
+    use base64::Engine as _;
+    let raw_skhd = base64::engine::general_purpose::STANDARD
+        .decode(&header_b64)
+        .unwrap();
+    assert_eq!(&raw_skhd[..4], b"SKHD");
+    assert!(
+        !String::from_utf8_lossy(&raw_skhd).contains("SIG-TOKEN-ALPHA"),
+        "SKHD blob must never contain query credentials"
+    );
+
+    let skhd_path = dir.path().join("multi16.skhd");
+    let exported_file: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({"op": "export_header", "source": "cog1", "path": skhd_path}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(exported_file["ok"], true, "{exported_file}");
+    assert_eq!(fs::read(&skhd_path).unwrap(), raw_skhd);
+    let _ = srv.drain();
+
+    // 3. Reopen cold with the SAME URL -> 0 HTTP requests + identical source_id!
+    let mut sess_same = Session::default();
+    let open_same: Value = serde_json::from_str(&request(
+        &mut sess_same,
+        &json!({
+            "op": "register_source",
+            "id": "cog_same",
+            "spec": {
+                "location": url_a,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "header_cache_base64": header_b64
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_same["ok"], true, "{open_same}");
+    assert!(
+        srv.drain().is_empty(),
+        "header_cache open on same URL must make ZERO HTTP requests"
+    );
+    let actual_same: Value = serde_json::from_str(&request(
+        &mut sess_same,
+        &json!({
+            "op": "measure_source",
+            "source": "cog_same",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": stats
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual_same["ok"], true, "{actual_same}");
+    assert_eq!(
+        actual_same["result"]["source_id"].as_str().unwrap(),
+        expected_source_id,
+        "cached source_id must match cold source_id on identical URL"
+    );
+    assert_eq!(actual_same["result"]["bands"], expected["result"]["bands"]);
+    let _ = srv.drain();
+
+    // 4. Reopen cold in a fresh Session with a ROTATED presigned URL + inline header_cache_base64.
+    let url_b = format!(
+        "http://127.0.0.1:{}/multi16_cog.tif?sig_token=SIG-TOKEN-BETA-777&X-Amz-Expires=900",
+        srv.port
+    );
+    let mut sess2 = Session::default();
+    let open2: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "register_source",
+            "id": "cog_cached",
+            "spec": {
+                "location": url_b,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "header_cache_base64": header_b64
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open2["ok"], true, "{open2}");
+    let cached_open_reqs = srv.drain();
+    assert!(
+        cached_open_reqs.is_empty(),
+        "header_cache open must make ZERO HTTP requests, got: {cached_open_reqs:?}"
+    );
+
+    let actual: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "measure_source",
+            "source": "cog_cached",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": stats
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual["ok"], true, "{actual}");
+    assert_eq!(actual["result"]["bands"], expected["result"]["bands"]);
+    let query_reqs = srv.drain();
+    assert!(
+        query_reqs
+            .iter()
+            .filter(|r| r.method == "GET")
+            .all(|r| r.if_match.as_deref() == Some("\"etag-v1\"")),
+        "every payload GET must carry strong If-Match: {query_reqs:?}"
+    );
+    // Presigned query URLs verify via 1-byte conditional GET bytes=0-0 (safe for GET-only signatures).
+    assert!(
+        query_reqs
+            .iter()
+            .any(|r| r.method == "GET" && r.start == Some(0) && r.end == Some(0)),
+        "presigned URL post-query verification must issue conditional GET bytes=0-0: {query_reqs:?}"
+    );
+
+    // 5. Reopen cold from disk path (.skhd) on plain URL -> 0 open HTTP requests + HEAD verify.
+    let url_plain = format!("http://127.0.0.1:{}/multi16_cog.tif", srv.port);
+    let mut sess3 = Session::default();
+    let open3: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "cog_disk_cache",
+            "spec": {
+                "location": url_plain,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "header_cache_path": skhd_path
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open3["ok"], true, "{open3}");
+    assert!(
+        srv.drain().is_empty(),
+        "disk header_cache_path open must make 0 HTTP requests"
+    );
+    let actual_disk: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "measure_source",
+            "source": "cog_disk_cache",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": stats
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual_disk["ok"], true, "{actual_disk}");
+    assert_eq!(actual_disk["result"]["bands"], expected["result"]["bands"]);
+    let plain_reqs = srv.drain();
+    assert_eq!(
+        plain_reqs.iter().filter(|r| r.method == "HEAD").count(),
+        1,
+        "plain URL post-query verification must issue exactly 1 HEAD: {plain_reqs:?}"
+    );
+
+    // 5. Fail-closed checks: tampered blob, wrong path, mutually exclusive options, local export.
+    let mut tampered = raw_skhd.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x80;
+    let tampered_b64 = base64::engine::general_purpose::STANDARD.encode(&tampered);
+    let bad_tamper: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "bad1",
+            "spec": {
+                "location": url_b,
+                "http": {"allow_http": true, "header_cache_base64": tampered_b64}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(bad_tamper["ok"], false, "tampered SKHD must fail closed");
+    assert!(srv.drain().is_empty());
+
+    let bad_url: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "bad2",
+            "spec": {
+                "location": format!("http://127.0.0.1:{}/different_file.tif", srv.port),
+                "http": {"allow_http": true, "header_cache_base64": header_b64}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(bad_url["ok"], false, "wrong URL must fail closed");
+    assert!(srv.drain().is_empty());
+
+    let bad_both: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "bad3",
+            "spec": {
+                "location": url_b,
+                "http": {
+                    "allow_http": true,
+                    "header_cache_base64": header_b64,
+                    "header_cache_path": skhd_path
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        bad_both["ok"], false,
+        "setting both cache fields must fail closed"
+    );
+
+    let open_local: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({"op": "register_source", "id": "local_tif", "spec": {"location": cog_path}})
+            .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open_local["ok"], true);
+    let bad_local_export: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({"op": "export_header", "source": "local_tif"}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        bad_local_export["ok"], false,
+        "local file must refuse header_cache export"
+    );
+
+    // 6. Remote object mutation (ETag changes on server): BOTH empty-intersection AND overlapping
+    //    queries must fail closed!
+    srv.set_etag("\"etag-v2\"");
+    let mut sess4 = Session::default();
+    let open4: Value = serde_json::from_str(&request(
+        &mut sess4,
+        &json!({
+            "op": "register_source",
+            "id": "stale_empty",
+            "spec": {
+                "location": url_b,
+                "http": {"allow_http": true, "header_cache_base64": header_b64}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open4["ok"], true);
+    let empty_stale: Value = serde_json::from_str(&request(
+        &mut sess4,
+        &json!({
+            "op": "measure_source",
+            "source": "stale_empty",
+            "geometry": outside_poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        empty_stale["ok"], false,
+        "stale cached header must fail closed even on empty intersection via post-query HEAD: {empty_stale}"
+    );
+
+    let open5: Value = serde_json::from_str(&request(
+        &mut sess4,
+        &json!({
+            "op": "register_source",
+            "id": "stale_hit",
+            "spec": {
+                "location": url_b,
+                "http": {"allow_http": true, "header_cache_base64": header_b64}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open5["ok"], true);
+    let hit_stale: Value = serde_json::from_str(&request(
+        &mut sess4,
+        &json!({
+            "op": "measure_source",
+            "source": "stale_hit",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        hit_stale["ok"], false,
+        "stale cached header must fail closed with HTTP 412 on payload GET: {hit_stale}"
+    );
+}
+
+#[test]
+fn header_cache_zero_rtt_skv_with_directory_roundtrip_and_fail_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let tif_path = dir.path().join("skv_src.tif");
+    make_band_tiled_tiff(&tif_path, 1024, 1024, 1, 128);
+    let cancel = AtomicBool::new(false);
+    let local_tif = open_source(
+        &serde_json::from_value(json!({"location": tif_path})).unwrap(),
+        &cancel,
+    )
+    .unwrap();
+    let skv_path = dir.path().join("skv_cached.skv");
+    compile(
+        local_tif.as_ref(),
+        skv_path.to_str().unwrap(),
+        &CompileOptions {
+            chunk_edge: 64,
+            summaries: true,
+            codec: "deflate".into(),
+            compression_level: 3,
+            predictor: "byte_delta_v1".into(),
+            ..Default::default()
+        },
+        &cancel,
+    )
+    .unwrap();
+
+    let mut ring = Vec::with_capacity(65);
+    for i in 0..64 {
+        let th = (i as f64) * std::f64::consts::TAU / 64.0;
+        ring.push(vec![512.0 + 380.0 * th.cos(), 512.0 + 380.0 * th.sin()]);
+    }
+    ring.push(ring[0].clone());
+    let poly = json!({"type": "Polygon", "coordinates": [ring]});
+
+    let srv = MockRangeServer::start(fs::read(&skv_path).unwrap(), false);
+    let url = format!("http://127.0.0.1:{}/skv_cached.skv", srv.port);
+
+    // 1. Baseline cold fused_open SKV query.
+    let mut sess1 = Session::default();
+    let open1: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "register_source",
+            "id": "skv1",
+            "spec": {
+                "location": url,
+                "format": "skv",
+                "use_summaries": true,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "boundary_read_ahead": true,
+                    "fused_open": true,
+                    "max_concurrency": 8
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open1["ok"], true, "{open1}");
+    let baseline_open_gets = srv
+        .drain()
+        .into_iter()
+        .filter(|r| r.method == "GET")
+        .count();
+    assert_eq!(baseline_open_gets, 1, "fused_open SKV uses 1 bootstrap GET");
+
+    let expected: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "measure_source",
+            "source": "skv1",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(expected["ok"], true, "{expected}");
+    let baseline_query_gets = srv
+        .drain()
+        .into_iter()
+        .filter(|r| r.method == "GET")
+        .count();
+    let baseline_total_gets = baseline_open_gets + baseline_query_gets;
+
+    // 2. Export SKHD v1 header snapshot WITH directory pages included.
+    let exported: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({"op": "export_header", "source": "skv1", "include_directory": true}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(exported["ok"], true, "{exported}");
+    assert_eq!(exported["result"]["format"], "skv");
+    let header_b64 = exported["result"]["header_base64"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cached_prefix_bytes = exported["result"]["uncompressed_bytes"].as_u64().unwrap();
+    assert!(
+        cached_prefix_bytes > 16384,
+        "SKV export with include_directory=true must include directory pages beyond 16 KiB bootstrap: {exported}"
+    );
+    let _ = srv.drain();
+
+    // 3. Reopen cold in fresh Session using SKHD cache: 0 open HTTP requests + fewer query GETs!
+    let mut sess2 = Session::default();
+    let open2: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "register_source",
+            "id": "skv_cached",
+            "spec": {
+                "location": format!("{url}?sig_token=ROTATED-TOKEN"),
+                "format": "skv",
+                "use_summaries": true,
+                "http": {
+                    "allow_http": true,
+                    "cache_bytes": 8 << 20,
+                    "boundary_read_ahead": true,
+                    "max_concurrency": 8,
+                    "header_cache_base64": header_b64
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open2["ok"], true, "{open2}");
+    let cached_open_reqs = srv.drain();
+    assert!(
+        cached_open_reqs.is_empty(),
+        "header_cache SKV open must issue 0 HTTP requests: {cached_open_reqs:?}"
+    );
+
+    let actual: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "measure_source",
+            "source": "skv_cached",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "support", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual["ok"], true, "{actual}");
+    assert_eq!(actual["result"]["bands"], expected["result"]["bands"]);
+    let cached_query_reqs = srv.drain();
+    let cached_gets: Vec<_> = cached_query_reqs
+        .iter()
+        .filter(|r| r.method == "GET")
+        .collect();
+    let payload_gets: Vec<_> = cached_gets
+        .iter()
+        .copied()
+        .filter(|r| !(r.start == Some(0) && r.end == Some(0)))
+        .collect();
+    assert!(
+        payload_gets.len() < baseline_total_gets,
+        "cached SKV payload GETs ({}) must be strictly fewer than baseline open+query GETs ({baseline_total_gets})",
+        payload_gets.len()
+    );
+    assert!(
+        payload_gets
+            .iter()
+            .all(|r| r.start.unwrap_or(0) >= cached_prefix_bytes),
+        "cached SKV query must never re-fetch bootstrap or cached directory bytes (< {cached_prefix_bytes}): {payload_gets:?}"
+    );
+    assert!(
+        cached_gets
+            .iter()
+            .all(|r| r.if_match.as_deref() == Some("\"etag-v1\"")),
+        "every SKV GET must carry strong If-Match: {cached_gets:?}"
+    );
+    // Presigned query URL uses conditional 1-byte GET bytes=0-0 for post-query verification.
+    assert_eq!(
+        cached_gets
+            .iter()
+            .filter(|r| r.start == Some(0) && r.end == Some(0))
+            .count(),
+        1,
+        "first query after cached presigned SKV open must execute 1 conditional verify probe: {cached_query_reqs:?}"
+    );
+
+    // 4. Stale ETag must fail closed on cold cached SKV reopen.
+    srv.set_etag("\"etag-v2\"");
+    let mut sess3 = Session::default();
+    let open3: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "skv_stale",
+            "spec": {
+                "location": url,
+                "format": "skv",
+                "use_summaries": true,
+                "http": {
+                    "allow_http": true,
+                    "header_cache_base64": header_b64
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open3["ok"], true);
+    let failed: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "measure_source",
+            "source": "skv_stale",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        failed["ok"], false,
+        "stale cached SKV header must fail closed: {failed}"
+    );
+}

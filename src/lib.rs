@@ -46,6 +46,7 @@ pub mod geometry;
 mod geotiff_crs;
 mod geotiff_wkt;
 mod ground;
+pub mod header_cache;
 pub mod hierarchy;
 mod http;
 pub mod io;

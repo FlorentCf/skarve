@@ -127,7 +127,13 @@ fn complete(mut spec: Value, cancel: &AtomicBool) -> Result<SourceSpec> {
         let limits = ["max_range_bytes", "cache_bytes"];
         let has_room = (limits.iter()).all(|name| http[name].as_u64().unwrap_or(0) > FIRST_BYTES);
         let has_tiffs = ["geotiff", "mosaic", "stack"].contains(&&format[..]);
-        if has_tiffs && has_room && http.get("metadata_prefetch_bytes").is_none() {
+        let has_header_cache =
+            http.get("header_cache_base64").is_some() || http.get("header_cache_path").is_some();
+        if has_tiffs
+            && has_room
+            && !has_header_cache
+            && http.get("metadata_prefetch_bytes").is_none()
+        {
             http["metadata_prefetch_bytes"] = json!(FIRST_BYTES);
         }
         spec["http"] = http;

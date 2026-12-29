@@ -492,6 +492,85 @@ fn open(spec: &SourceSpec, itself: bool, cancel: &AtomicBool) -> Result<Box<Shar
             .identity
             .as_ref()
             .and_then(|identity| identity.etag.as_deref());
+        let cached_snapshot = spec.http.load_header_cache()?;
+        if let Some(snapshot) = cached_snapshot {
+            let source = RangeSource::register_from_header_cache(
+                &spec.location,
+                limits,
+                Arc::new(AtomicBool::new(false)),
+                &spec.http,
+                &snapshot,
+                expected_etag,
+                cancel,
+            )?;
+            check_cancel(cancel)?;
+            if let Some(identity) = &spec.identity {
+                ensure!(
+                    source.length == identity.byte_length,
+                    "remote content length does not match identity"
+                );
+                if let Some(etag) = &identity.etag {
+                    ensure!(
+                        &source.etag == etag,
+                        "remote validator does not match manifest"
+                    );
+                }
+                if identity.policy == VerificationPolicy::TrustedManifest {
+                    ensure!(
+                        identity.etag.is_some(),
+                        "trusted remote manifest requires its object-scoped ETag"
+                    );
+                }
+            }
+            if snapshot.format == crate::header_cache::HeaderFormat::Skv {
+                return Ok(Box::new(crate::skv::SkvSource::open_registered(
+                    spec, cancel, source,
+                )?));
+            }
+            metadata_prefix_seed_bytes = snapshot.total_range_bytes() as u64;
+            let id = source.source_id.clone();
+            let source = if spec.format == SourceFormat::Geotiff && itself {
+                let verification_ms = verification_started.elapsed().as_secs_f64() * 1000.;
+                match geotiff_native::NativeGeoTiff::try_open_remote(
+                    spec,
+                    source,
+                    &id,
+                    verified_bytes,
+                    verification_ms,
+                    format_probe_bytes,
+                    metadata_prefix_seed_bytes,
+                    cancel,
+                )? {
+                    Ok(native) => return Ok(Box::new(native)),
+                    Err(source) => source,
+                }
+            } else {
+                source
+            };
+            #[cfg(feature = "gdal")]
+            {
+                let registration =
+                    source_vsi::Registration::new(source, spec.http.small_read_page_bytes)?;
+                let path = registration.path.clone();
+                return open_gdal_fallback(
+                    spec,
+                    Some(registration),
+                    None,
+                    path,
+                    id,
+                    verified_bytes,
+                    verification_started.elapsed().as_secs_f64() * 1000.,
+                    format_probe_bytes,
+                    metadata_prefix_seed_bytes,
+                    cancel,
+                );
+            }
+            #[cfg(not(feature = "gdal"))]
+            {
+                drop(source);
+                bail!(ONLY_WITH_GDAL)
+            }
+        }
         let url_has_query = reqwest::Url::parse(&spec.location)
             .ok()
             .is_some_and(|url| url.query().is_some());

@@ -1254,12 +1254,32 @@ pub struct SkvSource {
     descriptor: Value,
     fused_open: bool,
     fresh_remote_open: AtomicBool,
+    remote_location: Option<String>,
 }
 impl SkvSource {
     pub fn open(spec: &SourceSpec, cancel: &AtomicBool) -> Result<Self> {
         check_cancel(cancel)?;
         crate::source::validate_source_spec(spec)?;
         if crate::http::is_url(&spec.location) {
+            if let Some(snapshot) = spec.http.load_header_cache()? {
+                ensure!(
+                    snapshot.format == crate::header_cache::HeaderFormat::Skv,
+                    "cached header format ({}) does not match SKV source",
+                    snapshot.format.as_str()
+                );
+                let source = RangeSource::register_from_header_cache(
+                    &spec.location,
+                    RemoteLimits::from(&spec.http),
+                    Arc::new(AtomicBool::new(false)),
+                    &spec.http,
+                    &snapshot,
+                    spec.identity
+                        .as_ref()
+                        .and_then(|identity| identity.etag.as_deref()),
+                    cancel,
+                )?;
+                return Self::open_registered(spec, cancel, source);
+            }
             let (source, prefix) = RangeSource::register_configured_prefix(
                 &spec.location,
                 RemoteLimits::from(&spec.http),
@@ -1482,6 +1502,10 @@ impl SkvSource {
         };
         let retained = base_retained.saturating_add(tile_cache_cap);
         state.intervals = Vec::with_capacity(interval_capacity);
+        let fused = is_remote && (spec.http.fused_open || spec.http.has_header_cache());
+        let remote_location = is_remote
+            .then(|| crate::header_cache::canonical_cache_key(&spec.location).ok())
+            .flatten();
         Ok(Self {
             header,
             metadata,
@@ -1498,8 +1522,9 @@ impl SkvSource {
             root_digest,
             retained,
             descriptor,
-            fused_open: is_remote && spec.http.fused_open,
-            fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
+            fused_open: fused,
+            fresh_remote_open: AtomicBool::new(fused),
+            remote_location,
         })
     }
     /// The file and what is known about it. Only one thread has it at a time, so a caller must not
@@ -2601,6 +2626,61 @@ impl WindowSource for SkvSource {
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
         let remote = self.remote()?;
         Some(remote.source().registered_identity())
+    }
+    fn export_header(
+        &self,
+        max_bytes: usize,
+        include_directory: bool,
+        cancel: &AtomicBool,
+    ) -> Result<crate::header_cache::HeaderSnapshot> {
+        let Some(remote) = self.remote() else {
+            anyhow::bail!("header cache export is only supported for remote SKV sources");
+        };
+        ensure!(
+            !self.invalidated.load(Ordering::Acquire),
+            "SKV source handle invalidated by an earlier failure"
+        );
+        let canonical_location = self
+            .remote_location
+            .clone()
+            .context("remote canonical location unavailable for SKV header export")?;
+        let max_bytes = max_bytes.min(crate::header_cache::MAX_HEADER_CACHE_BYTES);
+        ensure!(
+            max_bytes >= BOOTSTRAP,
+            "export max_bytes ({max_bytes}) is smaller than SKV bootstrap ({BOOTSTRAP} bytes)"
+        );
+        let mut end_offset = BOOTSTRAP as u64;
+        if include_directory {
+            let dir_end = self.header.data_offset()?;
+            let dir_total = dir_end.saturating_sub(BOOTSTRAP as u64);
+            let avail = (max_bytes - BOOTSTRAP) as u64;
+            let pages_fit = (dir_total.min(avail)) / PAGE as u64;
+            end_offset = BOOTSTRAP as u64 + pages_fit * PAGE as u64;
+        }
+        let mut src = remote.source();
+        src.check_valid()?;
+        let version = src.version().clone();
+        ensure!(
+            end_offset <= version.length,
+            "SKV header export range exceeds object length"
+        );
+        let mut data = Vec::with_capacity(end_offset as usize);
+        let max_req = src.max_range_bytes();
+        let mut cur = 0u64;
+        while cur < end_offset {
+            check_cancel(cancel)?;
+            let step = (end_offset - cur).min(max_req);
+            data.extend_from_slice(&src.read_range_cancellable(cur, step, cancel)?);
+            cur += step;
+        }
+        Ok(crate::header_cache::HeaderSnapshot {
+            format: crate::header_cache::HeaderFormat::Skv,
+            canonical_location,
+            byte_length: version.length,
+            etag: version.etag,
+            modified: version.modified,
+            ranges: vec![(0, data)],
+        })
     }
     fn join(&mut self, others: &crate::together::Together) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);

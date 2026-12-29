@@ -1444,6 +1444,7 @@ enum HeaderReader<'a> {
     Remote {
         source: &'a mut RangeSource,
         page_bytes: usize,
+        recorded: Vec<(u64, u64)>,
     },
 }
 
@@ -1467,7 +1468,14 @@ impl HeaderReader<'_> {
                 read_exact_at(file, offset, &mut buf)?;
                 Ok(buf)
             }
-            Self::Remote { source, page_bytes } => {
+            Self::Remote {
+                source,
+                page_bytes,
+                recorded,
+            } => {
+                if len > 0 {
+                    recorded.push((offset, len as u64));
+                }
                 if *page_bytes > 0 && len <= 4096 {
                     return source.read_small_page_range(offset, len as u64, *page_bytes);
                 }
@@ -2645,6 +2653,10 @@ pub(crate) struct NativeGeoTiff {
     fused_open: bool,
     fresh_remote_open: AtomicBool,
     coalesce_gap_bytes: usize,
+    /// Canonical credential-free remote location (when opened from HTTP/bucket), for SKHD export.
+    remote_location: Option<String>,
+    /// Coalesced metadata byte intervals read during `parse_geotiff_header`, for SKHD export.
+    header_ranges: Vec<(u64, u64)>,
 }
 
 thread_local! {
@@ -2881,6 +2893,8 @@ impl NativeGeoTiff {
             verification_ms,
             format_probe_bytes,
             0,
+            None,
+            Vec::new(),
         )
         .map(Some)
     }
@@ -2897,16 +2911,27 @@ impl NativeGeoTiff {
         metadata_prefix_seed_bytes: u64,
         cancel: &AtomicBool,
     ) -> Result<std::result::Result<Self, RangeSource>> {
-        let mut reader = HeaderReader::Remote {
-            source: &mut source,
-            page_bytes: spec.http.small_read_page_bytes,
+        let (parsed_res, recorded) = {
+            let mut reader = HeaderReader::Remote {
+                source: &mut source,
+                page_bytes: spec.http.small_read_page_bytes,
+                recorded: Vec::new(),
+            };
+            let parsed_res = parse_geotiff_header(&mut reader, spec, None, cancel);
+            let recorded = match reader {
+                HeaderReader::Remote { recorded, .. } => recorded,
+                HeaderReader::Local { .. } => Vec::new(),
+            };
+            (parsed_res, recorded)
         };
-        let parsed = match parse_geotiff_header(&mut reader, spec, None, cancel) {
+        let parsed = match parsed_res {
             Err(_) if cfg!(feature = "gdal") && !source.is_invalidated() => {
                 return Ok(Err(source));
             }
             parsed => parsed?,
         };
+        let header_ranges = crate::header_cache::coalesce_intervals(&recorded, 0);
+        let remote_location = crate::header_cache::canonical_cache_key(&spec.location).ok();
         Self::finish_open(
             spec,
             parsed,
@@ -2920,6 +2945,8 @@ impl NativeGeoTiff {
             verification_ms,
             format_probe_bytes,
             metadata_prefix_seed_bytes,
+            remote_location,
+            header_ranges,
         )
         .map(Ok)
     }
@@ -2934,6 +2961,8 @@ impl NativeGeoTiff {
         verification_ms: f64,
         format_probe_bytes: u64,
         metadata_prefix_seed_bytes: u64,
+        remote_location: Option<String>,
+        header_ranges: Vec<(u64, u64)>,
     ) -> Result<Self> {
         let count = parsed.layout.samples_per_pixel;
         let mapping: Vec<usize> = match &spec.bands {
@@ -3051,6 +3080,7 @@ impl NativeGeoTiff {
                 .saturating_sub(remote_in_base)
         };
         let is_remote = matches!(backend, NativeBackend::Remote { .. });
+        let fused = is_remote && (spec.http.fused_open || spec.http.has_header_cache());
         Ok(Self {
             backend,
             layout: parsed.layout,
@@ -3071,9 +3101,11 @@ impl NativeGeoTiff {
             tile_cache_notify: Condvar::new(),
             shared_chunks: SharedChunks::default(),
             kept_with_others: None,
-            fused_open: is_remote && spec.http.fused_open,
-            fresh_remote_open: AtomicBool::new(is_remote && spec.http.fused_open),
+            fused_open: fused,
+            fresh_remote_open: AtomicBool::new(fused),
             coalesce_gap_bytes: spec.http.coalesce_gap_bytes,
+            remote_location,
+            header_ranges,
         })
     }
 
@@ -4011,6 +4043,65 @@ impl WindowSource for NativeGeoTiff {
             }
             NativeBackend::Local { .. } => None,
         }
+    }
+
+    fn export_header(
+        &self,
+        max_bytes: usize,
+        _include_directory: bool,
+        cancel: &AtomicBool,
+    ) -> Result<crate::header_cache::HeaderSnapshot> {
+        let NativeBackend::Remote { source, .. } = &self.backend else {
+            bail!("header cache export is only supported for remote GeoTIFF/COG sources");
+        };
+        let canonical_location = self
+            .remote_location
+            .clone()
+            .context("remote canonical location unavailable for header export")?;
+        let mut src = source.lock().unwrap();
+        src.check_valid()?;
+        let version = src.version().clone();
+        ensure!(
+            !self.header_ranges.is_empty(),
+            "no TIFF metadata header ranges recorded for export"
+        );
+        let max_bytes = max_bytes.min(crate::header_cache::MAX_HEADER_CACHE_BYTES);
+        let total_needed: u64 = self
+            .header_ranges
+            .iter()
+            .try_fold(0u64, |acc, &(_, len)| acc.checked_add(len))
+            .context("header export size overflow")?;
+        ensure!(
+            total_needed <= max_bytes as u64,
+            "TIFF header ({total_needed} bytes) exceeds export max_bytes ({max_bytes})"
+        );
+        ensure!(
+            self.header_ranges.len() <= crate::header_cache::MAX_RANGES,
+            "TIFF header range count exceeds export limit"
+        );
+        let mut ranges = Vec::with_capacity(self.header_ranges.len());
+        let max_req = src.max_range_bytes();
+        for &(offset, len) in &self.header_ranges {
+            check_cancel(cancel)?;
+            let mut buf = Vec::with_capacity(len as usize);
+            let mut cur = offset;
+            let mut rem = len;
+            while rem > 0 {
+                let step = rem.min(max_req);
+                buf.extend_from_slice(&src.read_range_cancellable(cur, step, cancel)?);
+                cur += step;
+                rem -= step;
+            }
+            ranges.push((offset, buf));
+        }
+        Ok(crate::header_cache::HeaderSnapshot {
+            format: crate::header_cache::HeaderFormat::Geotiff,
+            canonical_location,
+            byte_length: version.length,
+            etag: version.etag,
+            modified: version.modified,
+            ranges,
+        })
     }
 
     fn access_layout(&self) -> Value {

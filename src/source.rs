@@ -401,6 +401,18 @@ pub trait WindowSource {
     fn registered_http_identity(&self) -> Option<crate::io::RemoteIdentity> {
         None
     }
+    /// Export a checksummed, credential-free `SKHD` v1 metadata header snapshot for zero-RTT cold
+    /// starts on remote GeoTIFF/COG and SKV sources.
+    fn export_header(
+        &self,
+        _max_bytes: usize,
+        _include_directory: bool,
+        _cancel: &AtomicBool,
+    ) -> Result<crate::header_cache::HeaderSnapshot> {
+        anyhow::bail!(
+            "header cache export is only supported for remote GeoTIFF/COG and SKV sources"
+        )
+    }
     /// Maximum bands in one transient raw or normalized source read. Ordinary
     /// readers retain20. An implementation may admit up to64 only when its
     /// reported read-buffer bound covers the complete returned window.
@@ -1217,6 +1229,35 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
                 && spec.http.small_read_page_bytes + 128 <= spec.http.cache_bytes),
         "small-read pages require HTTP TIFF and4-64KiB within existing range/cache budgets"
     );
+    ensure!(
+        !(spec.http.header_cache_base64.is_some() && spec.http.header_cache_path.is_some()),
+        "specify at most one of http.header_cache_base64 or http.header_cache_path"
+    );
+    if spec.http.has_header_cache() {
+        ensure!(
+            remote && matches!(spec.format, SourceFormat::Geotiff | SourceFormat::Skv),
+            "http header cache requires a remote GeoTIFF/COG or SKV source"
+        );
+        ensure!(
+            spec.identity
+                .as_ref()
+                .is_none_or(|id| id.policy != VerificationPolicy::Verify),
+            "http header cache cannot be combined with whole-file identity verification"
+        );
+        if let Some(b64) = &spec.http.header_cache_base64 {
+            let max_b64 = (crate::header_cache::MAX_HEADER_CACHE_BYTES / 3 + 1) * 4 + 16;
+            ensure!(
+                !b64.is_empty() && b64.len() <= max_b64,
+                "http.header_cache_base64 exceeds supported size limit"
+            );
+        }
+        if let Some(path) = &spec.http.header_cache_path {
+            ensure!(
+                !path.is_empty() && path.len() <= 4096,
+                "http.header_cache_path must be a non-empty path"
+            );
+        }
+    }
     if let Some(ids) = &spec.bands {
         ensure!(
             (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
@@ -1298,6 +1339,39 @@ pub struct HttpOptions {
     /// Refuse a file without a strong ETag. Otherwise, a weak one or the time of the last change
     /// has to stay the same, which may not tell two changes within a second apart.
     pub require_strong_etag: bool,
+    /// Optional inline base64-encoded `SKHD` v1 remote metadata header snapshot for zero-RTT open.
+    /// Still pins strong ETag + `If-Match` on every payload GET + mandatory post-query verify.
+    pub header_cache_base64: Option<String>,
+    /// Optional path to a persisted `SKHD` v1 `.skhd` metadata header snapshot for zero-RTT open.
+    pub header_cache_path: Option<String>,
+}
+impl HttpOptions {
+    pub fn has_header_cache(&self) -> bool {
+        self.header_cache_base64.is_some() || self.header_cache_path.is_some()
+    }
+
+    pub fn load_header_cache(&self) -> Result<Option<crate::header_cache::HeaderSnapshot>> {
+        if let Some(b64) = &self.header_cache_base64 {
+            use base64::Engine as _;
+            let max_b64 = (crate::header_cache::MAX_HEADER_CACHE_BYTES / 3 + 1) * 4 + 16;
+            ensure!(
+                !b64.is_empty() && b64.len() <= max_b64,
+                "http.header_cache_base64 exceeds supported size limit"
+            );
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|err| {
+                    anyhow::anyhow!("invalid base64 in http.header_cache_base64: {err}")
+                })?;
+            return Ok(Some(crate::header_cache::HeaderSnapshot::decode(&raw)?));
+        }
+        if let Some(path) = &self.header_cache_path {
+            return Ok(Some(crate::header_cache::HeaderSnapshot::load_from_path(
+                std::path::Path::new(path),
+            )?));
+        }
+        Ok(None)
+    }
 }
 impl Default for HttpOptions {
     fn default() -> Self {
@@ -1319,6 +1393,8 @@ impl Default for HttpOptions {
             retries: http::RETRIES,
             redirects: 0,
             require_strong_etag: true,
+            header_cache_base64: None,
+            header_cache_path: None,
         }
     }
 }

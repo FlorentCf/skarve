@@ -663,6 +663,7 @@ impl Session {
             "zonal_plan_info" | "close_zonal_plan" => &["op", "plan"],
             "save_zonal_plan" => &["op", "plan", "path"],
             "load_zonal_plan" => &["op", "id", "path", "max_bytes", "exact_integers"],
+            "export_header" => &["op", "source", "path", "max_bytes", "include_directory"],
             _ => bail!("unknown operation"),
         };
         ensure!(
@@ -671,7 +672,13 @@ impl Session {
                 .all(|k| k == "mode" || allowed.contains(&k.as_str()))),
             "unknown request field; unsupported options are not ignored"
         );
-        for flag in ["debug_cells", "use_index", "reproject", "exact_integers"] {
+        for flag in [
+            "debug_cells",
+            "use_index",
+            "reproject",
+            "exact_integers",
+            "include_directory",
+        ] {
             if let Some(value) = v.get(flag) {
                 ensure!(value.is_boolean(), "{flag} must be boolean");
             }
@@ -1130,6 +1137,71 @@ impl Session {
                 let info = plan.info_with_columns(&id, exact_integers)?;
                 self.insert_zonal_plan(id, plan)?;
                 Ok(info)
+            }
+            "export_header" => {
+                use base64::Engine as _;
+                let source_id = text(&v, "source")?;
+                let max_bytes: usize = match v.get("max_bytes") {
+                    None | Some(Value::Null) => crate::header_cache::DEFAULT_EXPORT_MAX_BYTES,
+                    Some(val) => {
+                        let n = val.as_u64().ok_or_else(|| {
+                            anyhow::anyhow!("max_bytes must be a positive integer")
+                        })?;
+                        ensure!(
+                            n > 0 && n <= crate::header_cache::MAX_HEADER_CACHE_BYTES as u64,
+                            "max_bytes must be within 1..={}",
+                            crate::header_cache::MAX_HEADER_CACHE_BYTES
+                        );
+                        n as usize
+                    }
+                };
+                let include_directory = v
+                    .get("include_directory")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let out_path = match v.get("path") {
+                    None | Some(Value::Null) => None,
+                    Some(val) => Some(
+                        val.as_str()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| anyhow::anyhow!("path must be a non-empty string"))?,
+                    ),
+                };
+                let source = self
+                    .readers
+                    .get(source_id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown reader source"))?;
+                let snapshot = source.export_header(max_bytes, include_directory, cancel)?;
+                let uncompressed_bytes = snapshot.total_range_bytes();
+                if let Some(path) = out_path {
+                    let (bytes, blake3) = snapshot.save_to_path(std::path::Path::new(path))?;
+                    Ok(json!({
+                        "path": path,
+                        "bytes": bytes,
+                        "uncompressed_bytes": uncompressed_bytes,
+                        "blake3": blake3,
+                        "format": snapshot.format.as_str(),
+                        "canonical_location": snapshot.canonical_location,
+                        "etag": snapshot.etag,
+                        "byte_length": snapshot.byte_length,
+                        "ranges": snapshot.ranges.len(),
+                    }))
+                } else {
+                    let encoded = snapshot.encode()?;
+                    let blake3 = blake3::hash(&encoded).to_hex().to_string();
+                    let header_base64 = base64::engine::general_purpose::STANDARD.encode(&encoded);
+                    Ok(json!({
+                        "header_base64": header_base64,
+                        "bytes": encoded.len(),
+                        "uncompressed_bytes": uncompressed_bytes,
+                        "blake3": blake3,
+                        "format": snapshot.format.as_str(),
+                        "canonical_location": snapshot.canonical_location,
+                        "etag": snapshot.etag,
+                        "byte_length": snapshot.byte_length,
+                        "ranges": snapshot.ranges.len(),
+                    }))
+                }
             }
             "prepare_source" => {
                 ensure!(
