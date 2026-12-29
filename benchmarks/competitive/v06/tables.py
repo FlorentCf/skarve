@@ -52,7 +52,8 @@ def registered(report):
     lines=["# Registered results on d4207ab",
            "[Selected decisions](export/registered-decisions.csv) · [Both stages](export/registered-stages.csv) · "
            "[Cells](export/registered-cells.csv) · [SKV payback](export/registered-costs.csv) · "
-           "[Eligibility](export/registered-claims.csv) · [Raw records](public/family)",
+           "[Claims](export/registered-claims.csv) · [Exclusions](ELIGIBILITY.md) · "
+           "[Decision changes](CHANGES.md) · [Raw records](public/family)",
            f"The primary family contains {len(rows)} external contrasts and {len(pairs)-len(rows)} internal "
            "SKV versus Direct controls. Each eligible metric comes from 21 paired rounds or the prespecified "
            "31-round confirmation. All intervals below use simultaneous limits. The over-5% column counts "
@@ -60,9 +61,11 @@ def registered(report):
            "## External settings",tabulate(rows,"target")]
     stage=sum(r["stage"]=="confirmation" for r in pairs)
     conflicts=sum(r["conflict"] for r in pairs)
+    other=[r for r in result["stages"] if not r["selected"] and r["loss_over_5"]]
     lines += [f"The confirmation rule selected {', '.join(sorted(blocks)) or 'no cases'} at four CPUs. "
               f"It supplied {stage} final contrasts. There were {conflicts} conflicts between established "
-              "stage decisions. Neither the stages nor the additional hosts have been pooled.",
+              "stage decisions. Each stage and host stays separate. "
+              f"Another {len(other)} over-5% observations in non-selected stages are shown below.",
               "The table below gives supported wins over eligible external settings. A check mark "
               "requires every eligible contrast to be a supported win without a replication conflict. "
               "The final column lists all rivals with a paired median under 20/21, including uncertain results."]
@@ -92,13 +95,21 @@ def registered(report):
     lines.append("Excluded external contrasts by setting were "+", ".join(f"{k} ({v})" for k,v in sorted(failed.items()))+
                  ". The unmodified terra definition remains ineligible. A reader refusal counts as an exclusion. "
                  "The planar terra control belongs to the separate paired extension.")
+    if other:
+        lines.extend(["## Over 5% slower in a non-selected stage",
+                      "These signals can overlap the selected results. They cannot change any decision.",
+                      grid(["Workload","CPUs","Target","Rival","Stage","Target ms","Rival ms","Ratio","Limits"],
+                           [[r["case"],r["cpus"],COLUMN_NAMES[r["target"]],r["rival"],r["stage"],
+                             number(r["target_ms"],5),number(r["rival_ms"],5),number(r["ratio"],6),
+                             span(r["simultaneous"])] for r in other],text=(0,2,3,4,8))])
     return "\n\n".join(lines)+"\n"
 
 
 def primary(report):
     lines=["# Same-host comparisons with 3071aa4",
            "[All version comparisons](export/versions.csv) · [All timed cells](export/cells.csv) · "
-           "[Build measurements](export/builds.csv) · [Ratios and exclusions](export/comparisons.csv)",
+           "[Build measurements](export/builds.csv) · [Ratios](export/comparisons.csv) · "
+           "[Reader exclusions](ELIGIBILITY.md)",
            "Each row uses one worker and one ordered workload, with both engines in the same shuffled "
            "rounds. Marginal medians are in milliseconds. Each × value is the median paired ratio "
            "of the old time to the new time. Values above one favor d4207ab. "
@@ -360,7 +371,10 @@ def loss_index(report,extra):
            "boundary and horizon. The cutoff is a median rival-to-target ratio below 20/21. "
            "Tables contain the marginal medians and the paired ratio at full recorded precision. "
            "A measured difference can be too uncertain to support a formal loss. "
-           "The explanations in the profile columns are hypotheses to test.",
+           "[Every registered stage](export/registered-stages.csv) also gives the non-selected "
+           "replications and their flags. The rows below count only the selected stage. "
+           "The profile columns are hypotheses to test. See the [admin and boxes cost controls](COSTS.md) "
+           "for evidence on decoding, geometry and reuse.",
            "## External rivals",
            "Open a panel name for all its qualifying rival rows. The eligible column counts comparisons, "
            "including separately priced alternatives where applicable. A cell holds the target, "

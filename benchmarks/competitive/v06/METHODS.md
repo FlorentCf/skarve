@@ -101,6 +101,7 @@ observations for independently validated answers can still guide fixes.
 | `next-belgium`, `next-known`, `next-unseen` | Three sets of stack cases with four selections and all layout controls |
 | `next-depth`, `next-metadata`, `next-extent`, `next-retention` | Supplemental adversarial and accounting checks |
 | `next-horizon` | Exploratory [long reuse](HORIZON.md) after the four-application results |
+| `next-factors` | [Cost controls](FACTORS.md) chosen after the long run, including a deliberately empty case |
 
 See [the original protocol](../REPRODUCE.md) for the frozen inputs, compilers,
 reader locks, data acquisition and the historical drivers. No package or
@@ -167,7 +168,9 @@ operator. Raster opening remains in the first application for those paths.
   raster or index conversion. **query** uses any requisite prebuilt artifact.
   **all-in** adds the same-host median of three independent builds to each
   respective side. Conversions were run in shuffled order and verified. The
-  third output is used, regardless of build speed. The interval for a priced
+  third output is used, regardless of build speed. The compiler clock includes
+  opening the source and compiling it. The separate SKV verification and
+  header inspection run off the clock. The interval for a priced
   ratio is conditional on the measured median build fees.
 * **fixed** reopens the same source four times. **arrivals** reads the four
   changing layers in order with no early access to later samples. Each

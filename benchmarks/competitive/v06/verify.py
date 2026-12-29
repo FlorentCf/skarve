@@ -7,9 +7,11 @@ import tempfile
 
 from contract import BASE, HEAD, HERE
 import design as d
+import changes
 import depth_review
 import extent_review
 import explorer
+import factors_review
 import gate_review
 import horizon_review
 import ledger
@@ -137,9 +139,14 @@ def report(dest):
          len(result["losses"])==sum(r["loss_over_5"] for r in targets.combined(result)),
          "Dropped qualifying pairs")
     memory,trajectory=write_reuse(dest,result)
+    factors=factors_review.score()
+    output(export/"factors.csv",ledger.csv_text(factors,("case","cpus","op","source","eligible","ms","cpu_ms")))
+    output(dest/"COSTS.md",factors_review.report(factors))
     state=targets.summary(result)
+    state.update(changes.write(dest,result))
     state.update(engine=HEAD,previous=BASE,gate=gates,independent_recount=audit,
                  original_memory=failed,retention=dict(total=len(memory),eligible=sum(r["eligible"] for r in memory)),
+                 cost_diagnostic=dict(cells=len(factors),eligible=sum(x["eligible"] for x in factors)),
                  extra_horizon=dict(prefixes=len(trajectory),losses=sum(r["loss_over_5"] for r in trajectory)),
                  confirmation=result["primary"]["blocks"],sweeps=dict(Counter(
                      r["target"] for r in result["primary"]["claims"] if r["all_eligible"])))

@@ -32,6 +32,10 @@ async function test(page) {
   assert.match(await page.textContent("#info"),/Exclusion/);
   await page.keyboard.press("Escape");
   await page.click("#reset");
+  await select("panel","versions");
+  assert.ok(await page.isDisabled("#kind"));
+  assert.equal(await page.inputValue("#kind"),"previous");
+  assert.ok((await items("#results td:nth-child(5)")).every(r => ["rc-direct","rc-skv"].includes(r)));
   await select("panel","specialist");
   assert.deepEqual(await totals(),["54","53","1","0","0","0","1"]);
   await select("focus","flagged");

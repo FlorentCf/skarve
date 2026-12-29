@@ -17,7 +17,7 @@ PREFIX="benchmarks/competitive/"
 WORKFLOW=".github/workflows/benchmark-sota.yml"
 FIRST=(*ADVERSARIAL,"next-gate")
 TIMED=("family",*("next-"+p for p in d.CASES_BY_GROUP))
-OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon")
+OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors")
 EXPERIMENTS=(*FIRST,*TIMED,*OTHER)
 ALLOWED={"audit_decisions.py","study.py","public_study.sh","public_review.py","public_record.py",
          "data/manifest.json","README.md"}
@@ -145,6 +145,9 @@ def audit(require_all=True):
     if "next-horizon" in rows:
         must(rows["next-horizon"]["start"]>rows["next-fixed"]["review_end"],"Follow-up timing changed")
         compare_readbacks(public/"next-horizon",[52421597788,52423273917])
+    if "next-factors" in rows:
+        must(rows["next-factors"]["start"]>max(rows[k]["review_end"] for k in ("next-coverage","next-horizon")),
+             "Wrong diagnostic order")
     return list(rows.values())
 
 

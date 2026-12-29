@@ -15,6 +15,8 @@ import design as d
 import gate_review
 import inference
 import ledger
+import targets
+import retention_review
 
 class Scoring(unittest.TestCase):
     def test_denominators(self):
@@ -74,6 +76,60 @@ class Scoring(unittest.TestCase):
         inconclusive=ledger.pair([10.]*21,[8.]*12+[12.]*9,family=True)
         self.assertEqual(inconclusive["verdict"],"inconclusive")
         self.assertTrue(inconclusive["loss_over_5"])
+
+    def test_explicit_control_excludes_aliases(self):
+        fixed=dict(panel="known",case="stack",selection="all",cpus=1,run=1234,bands=[1,2,3],eligible=True,
+                   logical_digest="abc",bytes=300,query_ms=2,build_ms=7,**resolved("float32",{}))
+        def candidate(engine,edge,query,paid):
+            return dict(fixed,engine=engine,chunk_edge=edge,auto_over_query=query,auto_over_paid=paid)
+        settings=[candidate("auto",256,1,1),candidate("default",256,1.3,1.3),
+                  candidate("delta256",256,1.2,1.2),candidate("rc-skv",256,1.7,1.7),
+                  candidate("delta128",128,1.1,.8),candidate("band64",64,1.05,1.5)]
+        query,paid=targets.layout_choices({"layouts":settings})
+        self.assertEqual(query["faster_controls"],["delta128"])
+        self.assertEqual(paid["faster_controls"],["band64"])
+        self.assertAlmostEqual(query["control_over_auto"],1/1.1)
+        self.assertEqual(paid["auto_ms"],9)
+        settings[1]["bytes"]+=1
+        with self.assertRaises(ValueError):
+            list(targets.layout_choices({"layouts":settings}))
+
+    def test_loss_flags_do_not_mix_clocks(self):
+        base=dict(panel="coverage",case="admin",cpus=1,selection="all",target="auto",
+                  rival="burnscars",horizon=1,kind="external",scope="pointwise")
+        query=dict(**base,clock="query",**ledger.pair([100.]*13,[95.1]*13))
+        priced=dict(**base,clock="all-in",**ledger.pair([140.]*13,[95.1]*13))
+        self.assertTrue(query["loss_over_5"])
+        self.assertNotEqual(targets.cell_key(query),targets.cell_key(priced))
+        a,b=targets.labels([query,priced])
+        self.assertFalse(a["elapsed_reduction_over_5"])
+        self.assertTrue(b["elapsed_reduction_over_5"])
+        report=dict(primary=None,comparisons=[query,priced])
+        self.assertEqual([r["losses_over_5"] for r in targets.outcomes(report)],[1,1])
+
+    def test_trajectory_results(self):
+        groups,rows=horizon_review.score()
+        self.assertEqual(len(rows),10240)
+        self.assertEqual(sum(r["loss_over_5"] for r in rows),1711)
+        lookup={(r["cpus"],r["rival"]):r for r in groups}
+        self.assertEqual(lookup[1,"extractrs-ram"]["observed_sustained"],20)
+        for cpu,end,first in [(1,213,278),(4,59,74)]:
+            trial=lookup[cpu,"terrio-reducer"]
+            self.assertEqual(trial["lower_ranges"],[[1,end]])
+            self.assertEqual(trial["loss_ranges"],[[first,1024]])
+            self.assertIsNone(trial["observed_sustained"])
+
+    def test_retention_sources(self):
+        rows=retention_review.score()
+        self.assertEqual(len(rows),108)
+        self.assertTrue(all(r["eligible"] for r in rows))
+        for r in rows:
+            if r["engine"] in ("plan","plan-disk"):
+                self.assertEqual(r["live_retained_bytes"],r["retained_bytes"])
+            if r["engine"] in ("plan-disk","geohalo-npz"):
+                self.assertGreater(r["side_bytes"],0)
+                self.assertGreater(r["file_bytes"],0)
+            self.assertGreaterEqual(r["fourth_peak"],r["before_peak"])
 
     def test_strict_costs(self):
         for a,b,p,q,first,last in [(12,2,1,2,12,12),(5,5,3,2,None,None),

@@ -1,6 +1,7 @@
 """Recompute every eligible contrast and all exclusions, including slower paths."""
 from collections import Counter
 from fractions import Fraction
+from math import isclose
 from statistics import median
 import csv
 import io
@@ -32,6 +33,34 @@ def csv_text(records, first=()):
     return output.getvalue()
 
 
+def check_stages(sha,blocks,stages,indexed,clocks,run):
+    """Audit the non-selected replication rows too. Keep them out of the selected ledger."""
+    for phase,budget,method,cases,n in [("primary",{1,4},"closed",set(d.PRIMARY),21),
+                                        ("confirmation",{4},"confirm",set(blocks),31)]:
+        rows=[r for r in stages if r["stage"]==phase]
+        must(len(rows)==len(budget)*len(cases)*17,"Missing stage rows")
+        if not cases:
+            continue
+        samples=audit_decisions.clocks(method,phase,cases,budget,n,sha)
+        for r in rows:
+            k=study.key(r)
+            exact=audit_decisions.decide(samples,*k,n)
+            must(exact["n"]==r["n"] and exact["verdict"]==r["verdict"],"Wrong stage conclusion")
+            r.update(selected=indexed[k]["stage"]==phase,run=run,
+                     kind="internal" if r["rival"]=="skarve" else "external",
+                     loss_over_5=bool(r["n"] and exact["ratio"]<Fraction(20,21)))
+            if not r["n"]:
+                continue
+            for side in ("target","rival"):
+                r[side+"_ms"]=clocks[r["series"],r["case"],r["cpus"],r[side]]["ms"]
+            must(isclose(float(exact["ratio"]),r["ratio"],rel_tol=1e-12) and
+                 all(isclose(float(a),b,rel_tol=1e-12) for field in ("simultaneous","pointwise")
+                     for a,b in zip(exact[field],r[field],strict=True)) and
+                 (not r["selected"] or r["loss_over_5"]==indexed[k]["loss_over_5"]),
+                 "Different paired median or interval")
+    must(len(stages)==306+17*len(blocks) and sum(r["selected"] for r in stages)==306,"Wrong selected stages")
+
+
 def registered(sha=HEAD, *, compare_git=True):
     path=HERE/"public/family" if sha==HEAD else HERE.parent/"data/recheck/public/family"
     original,*confirm=recheck.inputs(path,"family",sha,compare_git=compare_git)
@@ -53,8 +82,9 @@ def registered(sha=HEAD, *, compare_git=True):
         r.update(panel="registered",selection="all",clock="query",horizon=1,
                  run=original["run"],kind="internal" if r["rival"]=="skarve" else "external",
                  loss_over_5=bool(r["n"] and r["ratio"]<THRESHOLD),scope="registered")
-    return dict(decisions=decisions,claims=list(study.claims(decisions)),cells=cells,
-                stages=[r for stage in [original,*confirm] for r in stage["pairs"]],
+    stages=[r for stage in [original,*confirm] for r in stage["pairs"]]
+    check_stages(sha,original["confirmation"],stages,indexed,clocks,original["run"])
+    return dict(decisions=decisions,claims=list(study.claims(decisions)),cells=cells,stages=stages,
                 costs=[c for r in [original,*confirm] for c in r["costs"]],
                 blocks=original["confirmation"],run=original["run"])
 

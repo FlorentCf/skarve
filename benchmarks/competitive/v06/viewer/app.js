@@ -61,7 +61,7 @@ for (const tab of document.querySelectorAll("nav button")) {
 }
 
 const panels = [
-  ["registered","Registered 9"],["specialist","Four-call family"],["primary","Paired 9"],
+  ["registered","Registered 9"],["versions","Same-path vs RC"],["specialist","Four-call family"],["primary","Paired 9"],
   ["coverage","Coverage"],["sparse","Sparse"],["startup","Cold start"],
   ["fixed","Fixed zones"],["arrivals","Sequential arrivals"],["bundle","Four-layer bundle"],
   ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],
@@ -76,7 +76,9 @@ function configure() {
   choices("kind",groups);
   for (const key of selectKeys) {
     const list = unique(pairs.map(r => r[key]).filter(v => v != null));
-    const display = list.map(v => [v,key === "horizon" && v === 0 ? "Later calls" : v]);
+    const labels = {skarve:"Registered Direct","skarve-skv":"Registered SKV",auto:"Auto SKV",
+                    direct:"Direct",plan:"TIFF plan","plan-skv":"SKV plan","plan-disk":"Disk plan"};
+    const display = list.map(v => [v,key === "target" ? labels[v] ?? v : key === "horizon" && v === 0 ? "Later calls" : v]);
     choices(key,[["*",key === "selection" ? "Any selection" : "Any"],...display]);
   }
   choices("focus",[["*","All rows"],["flagged","Over 5% slower"],["loss","Loss interval"],
@@ -153,7 +155,10 @@ function refresh() {
   const opts = Object.fromEntries(Object.keys(initial).map(k => [k,$(k).value]));
   const search = opts.find.toLowerCase().trim().split(/\s+/);
   const eligible = r => {
-    if (opts.panel === "specialist" ? r.scope !== "specialist" : opts.panel !== "*" && r.panel !== opts.panel) return false;
+    if (opts.panel === "versions") {
+      if (!((r.target === "direct" && r.rival === "rc-direct") ||
+            (r.target === "auto" && r.rival === "rc-skv"))) return false;
+    } else if (opts.panel === "specialist" ? r.scope !== "specialist" : opts.panel !== "*" && r.panel !== opts.panel) return false;
     for (const key of ["kind",...selectKeys]) if (opts[key] !== "*" && String(r[key]) !== opts[key]) return false;
     if (opts.focus === "flagged" ? !r.loss_over_5 : opts.focus === "conflict" ? !r.conflict :
         opts.focus !== "*" && opts.focus !== r.direction) return false;
@@ -182,9 +187,17 @@ function refresh() {
 }
 function reset() {
   for (const [k,v] of Object.entries(initial)) $(k).value = v;
+  $("kind").disabled = false;
   refresh();
 }
-$("filters").oninput = refresh;
+$("filters").oninput = event => {
+  if (event.target.id === "panel") {
+    const versions = $("panel").value === "versions";
+    if (versions || $("kind").disabled) $("kind").value = versions ? "previous" : "external";
+    $("kind").disabled = versions;
+  }
+  refresh();
+};
 $("reset").onclick = reset;
 $("back").onclick = () => { page--; drawRows(); };
 $("forward").onclick = () => { page++; drawRows(); };
@@ -246,8 +259,7 @@ function trajectory() {
   const first = leads.indexOf(true)+1;
   const sustained = leads.lastIndexOf(false)+2;
   const changes = leads.filter((lead,i) => i>0 && lead !== leads[i-1]).length;
-  $("crossing").textContent = "The plan first leads on paired medians "+
-    (first ? "at call "+first : "at no observed call")+
+  $("crossing").textContent = (first ? "The plan first leads on paired medians at call "+first : "The plan never leads on paired medians")+
     (sustained <= rows.length ? " and stays ahead from call "+sustained+"." : ". It has no sustained lead through call 1,024.")+
     " The ordering changes "+number(changes)+" time"+(changes === 1 ? "" : "s")+
     ". The plan trails by over 5% on "+number(rows.filter(r => r[3]).length)+" of 1,024 prefixes.";
