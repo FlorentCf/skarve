@@ -14,6 +14,10 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    next-gate)
+        components=(py engine)
+        series=()
+        ;;
     commands)
         components+=(cli terrio-cli)
         reference=(three thirty retail hex drive admin boxes)
@@ -190,7 +194,11 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == versions ]]; then
+        if [[ $STUDY == next-* ]]; then
+            phase="build the frozen RC for paired control and backward reads"
+            test "$CANDIDATE" = d4207abdd091f4b67aad7f8b9edd692af6289c0a
+            CANDIDATE=3071aa403975049a5a64cbc714c989d969875615 bash "$root/env/install.sh" "$work/previous" engine
+        elif [[ $STUDY == versions ]]; then
             phase="build the original release object for the paired control"
             CANDIDATE=63efb72361b9f4abd6b102a4292ac45da09c148b bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == saga ]]; then
@@ -214,7 +222,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == next-gate || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -256,7 +264,11 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == probes ]]; then
+        if [[ $STUDY == next-* ]]; then
+            phase="independent experiment $STUDY"
+            PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+                "$py" -B "$root/v06/${STUDY#next-}.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == probes ]]; then
             phase="independent diagnostic probes"
             "$py" -B "$root/probe_suite.py" "$work" "$work/probes.json"
         elif [[ $STUDY == challenge ]]; then
