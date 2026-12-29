@@ -212,6 +212,18 @@ class Scoring(unittest.TestCase):
         self.assertEqual(len(overview),2)
         self.assertTrue(all(r["over_5"]==1 and r["loss"]==1 for r in overview))
 
+    def test_endpoint_loss_tables(self):
+        baseline=dict(panel="primary",target="direct",rival="prefix-direct",kind="external",clock="total",horizon=1)
+        change=lambda **kwargs:dict(baseline,**kwargs)
+        rows=[baseline,change(panel="arrivals",horizon=2),change(panel="bundle",horizon=4),
+              change(panel="indexes",rival="prefix-map",clock="query"),change(kind="previous"),
+              change(panel="sparse",rival="burn-parquet-index",clock="query"),
+              change(panel="startup",clock="all-in"),change(panel="known",rival="terrio"),
+              change(panel="fixed",clock="reuse",horizon=0,target="plan-disk")]
+        self.assertEqual(list(tables.endpoint_signals(rows)),[
+            ("main",rows[0]),("main",rows[2]),("prepared",rows[3]),("prepared",rows[5]),
+            ("stacks",rows[7]),("main",rows[8])])
+
     def test_external_readers(self):
         codes=set(d.REG["primary"]["comparators"])
         for panel in (*d.CASES_BY_GROUP,"bundle","blocks","indexes","positions"):

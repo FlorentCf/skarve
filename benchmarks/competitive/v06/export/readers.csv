@@ -1,0 +1,56 @@
+project,rival,panels,eligible,recipe,settings
+GDAL burn,burn-parquet,"[""sparse""]",14,Build a pixel intersection table and aggregate in the call.,14
+GDAL burn,burn-parquet-index,"[""sparse""]",14,Use a previously stored Parquet intersection table.,14
+burnscars,burnscars,"[""coverage""]",14,Rust coverage library in a common Python extension with identical window inputs.,14
+cbr,cbr,"[""coverage""]",14,"R bindings using the 0.3.1 Rust core, wk input and the common R sum reducer.",14
+Cogzilla,cogzilla,"[""belgium"",""known"",""primary"",""registered"",""startup"",""unseen""]",81,Native request with exact intersections and planar mean from sum and count.,111
+Cogzilla,cogzilla-blocks,"[""blocks""]",16,"Plan native block partitions, read each piece and combine selected bands.",16
+Cogzilla,cogzilla-cog,"[""indexes""]",14,Full-resolution extraction on the converted COG using a private context.,14
+Cogzilla,cogzilla-columns,"[""positions""]",16,Multi-band request. Resolve column names by source band or request position.,18
+Cogzilla,cogzilla-per-band,"[""positions""]",16,"Issue one request per band in order, preserving a single open reader.",18
+controlledburn,controlledburn,"[""coverage""]",14,R sparse fractional coverage and reduction.,14
+controlledburn-rs,controlledburn-033,"[""coverage""]",14,0.3.3 Rust coverage library in the same adapter with only the dependency version changed.,14
+controlledburn-rs,controlledburn-rs,"[""coverage""]",14,0.3.2 Rust coverage library with a common Python window and reduction.,14
+DuckDB Spatial,duck-spatial,"[""sparse""]",14,"Local geometric intersection SQL, independent of the Raster extension.",14
+exactextract Python,exact-feature,"[""arrivals"",""belgium"",""bundle"",""indexes"",""known"",""primary"",""registered"",""startup"",""unseen""]",137,Python API with GDAL inputs and feature-sequential traversal.,137
+exactextract Python,exact-feature-cog,"[""indexes""]",14,"Converted COG, feature traversal.",14
+exactextract Python,exact-raster,"[""arrivals"",""belgium"",""bundle"",""indexes"",""known"",""primary"",""registered"",""startup"",""unseen""]",129,Python API with GDAL inputs and raster-sequential traversal.,137
+exactextract Python,exact-raster-cog,"[""indexes""]",14,"Converted COG, raster traversal.",14
+exactcover,exactcover,"[""coverage""]",14,Rust coverage library in a common Python extension with identical window inputs.,14
+exactextractr,exactextractr,"[""arrivals"",""belgium"",""bundle"",""known"",""primary"",""registered"",""startup"",""unseen""]",111,R package 0.10.1 using compiled reductions.,119
+exactextractr,exactextractr-cog,"[""indexes""]",14,Converted COG. R package 0.10.1 using compiled reductions.,14
+extractrs,extractrs,"[""fixed"",""sparse""]",28,Build and apply a coverage cache inside the clock.,28
+extractrs,extractrs-ram,"[""arrivals"",""bundle"",""fixed""]",22,Reuse the coverage cache in memory.,22
+GDAL raster zonal-stats,gdal-feature,"[""arrivals"",""belgium"",""bundle"",""known"",""primary"",""registered"",""startup"",""unseen""]",119,Python API with GDAL inputs and feature-sequential traversal.,119
+GDAL raster zonal-stats,gdal-feature-cog,"[""indexes""]",14,"Converted COG, feature strategy.",14
+GDAL raster zonal-stats,gdal-feature-rows,"[""primary"",""startup""]",21,"GDAL Python, feature strategy, iterate output features instead of Arrow.",21
+GDAL raster zonal-stats,gdal-feature-rows-cog,"[""indexes""]",14,"Converted COG. GDAL Python, feature strategy, iterate output features instead of Arrow.",14
+GDAL raster zonal-stats,gdal-raster,"[""arrivals"",""belgium"",""bundle"",""known"",""primary"",""registered"",""startup"",""unseen""]",119,Python API with GDAL inputs and raster-sequential traversal.,119
+GDAL raster zonal-stats,gdal-raster-cog,"[""indexes""]",14,"Converted COG, raster strategy.",14
+GDAL raster zonal-stats,gdal-raster-rows,"[""primary"",""startup""]",21,"GDAL Python, raster strategy, iterate output features instead of Arrow.",21
+GDAL raster zonal-stats,gdal-raster-rows-cog,"[""indexes""]",14,"Converted COG. GDAL Python, raster strategy, iterate output features instead of Arrow.",14
+GeoHalo,geohalo,"[""fixed"",""sparse""]",28,Compute coverage and apply it to the input values inside the clock.,28
+GeoHalo,geohalo-npz,"[""arrivals"",""bundle"",""fixed""]",22,"Build, serialize, reload and verify the sparse operator, then apply.",22
+GeoHalo,geohalo-ram,"[""arrivals"",""bundle"",""fixed""]",22,Reuse the in-memory operator for the same zones and grid.,22
+GEOS GridIntersection,geos-grid,"[""sparse""]",14,Custom C++ grid intersection recipe with GDAL input.,14
+gridburn,gridburn,"[""coverage""]",14,R sparse grid weighting and reduction.,14
+Summed-area table,numpy-direct,"[""indexes""]",2,"Axis-aligned rectangles, form the integral image on demand.",2
+Summed-area table,numpy-integral,"[""indexes""]",2,"Axis-aligned rectangles, read a saved integral image.",2
+pixtract,pixtract,"[""sparse""]",14,Python wrapper with controlledburn coverage.,14
+Boundary integral,prefix-direct,"[""indexes""]",14,"Sum-only boundary integration, form row prefixes during the call.",14
+Boundary integral,prefix-direct-cog,"[""indexes""]",14,Read the converted COG and form row prefixes inside each request.,14
+Boundary integral,prefix-map,"[""indexes""]",14,Sum-only boundary integration on a mapped row-prefix file.,14
+exactextract Python,rio-arrow-feature,"[""indexes""]",18,"Rasterio and GeoPandas via pyogrio with Arrow, no osgeo bindings, feature traversal.",18
+exactextract Python,rio-arrow-raster,"[""indexes""]",18,"Rasterio and GeoPandas via pyogrio with Arrow, no osgeo bindings, raster traversal.",18
+exactextract Python,rio-fiona-feature,"[""indexes""]",18,"Rasterio and Fiona, no osgeo bindings, feature traversal.",18
+exactextract Python,rio-fiona-raster,"[""indexes""]",18,"Rasterio and Fiona, no osgeo bindings, raster traversal.",18
+exactextract Python,rio-pyogrio-feature,"[""indexes""]",18,"Rasterio and GeoPandas via pyogrio, no osgeo bindings, feature traversal.",18
+exactextract Python,rio-pyogrio-raster,"[""indexes""]",18,"Rasterio and GeoPandas via pyogrio, no osgeo bindings, raster traversal.",18
+terra,terra,"[""registered""]",0,terra 1.9-50 with the supplied CRS and exact cell area weights.,18
+terra,terra-grid,"[""belgium"",""known"",""primary"",""startup"",""unseen""]",85,terra 1.9-50 with a planar grid on aligned coordinates.,93
+terra,terra-grid-cog,"[""indexes""]",14,Converted COG. terra 1.9-50 with a planar grid on aligned coordinates.,14
+terra,terra-latest-grid,"[""coverage""]",14,terra 1.9-67 with a planar grid on already aligned input coordinates.,14
+Terrio,terrio,"[""arrivals"",""belgium"",""bundle"",""coverage"",""fixed"",""known"",""primary"",""registered"",""sparse"",""startup"",""unseen""]",153,Fractional zones with explicit band requests.,161
+Terrio,terrio-cog,"[""indexes""]",14,Fractional extraction on the converted COG.,14
+Terrio,terrio-reducer,"[""arrivals"",""bundle"",""fixed""]",22,Build ZonalReducer for the ordered zones and apply it to each raster.,22
+zonal for R,zonal-r,"[""arrivals"",""bundle""]",8,"Build exactextractr weights on the clock. Apply zone_by_weights to four building layers, jointly or in succession.",8

@@ -1,0 +1,223 @@
+{
+  "confirmation": [],
+  "cost_diagnostic": {
+    "cells": 36,
+    "eligible": 36
+  },
+  "decisions": {
+    "pointwise": {
+      "external": {
+        "cells_over5": 573,
+        "eligible": 13848,
+        "over5": 2699,
+        "status": {
+          "descriptive": 13848,
+          "excluded": 256
+        },
+        "total": 14104
+      },
+      "internal": {
+        "cells_over5": 1509,
+        "eligible": 11336,
+        "over5": 3995,
+        "status": {
+          "descriptive": 11336
+        },
+        "total": 11336
+      },
+      "previous": {
+        "cells_over5": 661,
+        "eligible": 3890,
+        "over5": 693,
+        "status": {
+          "descriptive": 3890
+        },
+        "total": 3890
+      }
+    },
+    "registered": {
+      "external": {
+        "cells_over5": 2,
+        "eligible": 248,
+        "over5": 2,
+        "status": {
+          "excluded": 40,
+          "inconclusive": 2,
+          "loss": 2,
+          "win": 244
+        },
+        "total": 288
+      },
+      "internal": {
+        "cells_over5": 2,
+        "eligible": 18,
+        "over5": 2,
+        "status": {
+          "equivalent": 1,
+          "inconclusive": 5,
+          "win": 12
+        },
+        "total": 18
+      },
+      "previous": {
+        "cells_over5": 0,
+        "eligible": 0,
+        "over5": 0,
+        "status": {},
+        "total": 0
+      }
+    },
+    "specialist": {
+      "external": {
+        "cells_over5": 1,
+        "eligible": 54,
+        "over5": 1,
+        "status": {
+          "loss": 1,
+          "win": 53
+        },
+        "total": 54
+      },
+      "internal": {
+        "cells_over5": 0,
+        "eligible": 0,
+        "over5": 0,
+        "status": {},
+        "total": 0
+      },
+      "previous": {
+        "cells_over5": 0,
+        "eligible": 0,
+        "over5": 0,
+        "status": {},
+        "total": 0
+      }
+    }
+  },
+  "engine": "d4207abdd091f4b67aad7f8b9edd692af6289c0a",
+  "excluded_settings": 84,
+  "external_configurations": 55,
+  "extra_horizon": {
+    "losses": 1711,
+    "prefixes": 10240
+  },
+  "gate": {
+    "budget_parameter": false,
+    "missing_identity": 24,
+    "opposite_side": 288,
+    "padding": 336,
+    "verdict": "HOLD"
+  },
+  "independent_recount": {
+    "eligible": 29128,
+    "excluded": 256,
+    "losses": 7388,
+    "specialist": 54
+  },
+  "original_memory": {
+    "adapter_errors": 36,
+    "checked": 72,
+    "download_failure": 52420291800,
+    "driver": "cabed79f00efea9ac93d2e3078827a160a49ea08",
+    "review": 52419984248,
+    "run": 52418431065,
+    "study": "next-retention"
+  },
+  "panels": {
+    "arrivals": {
+      "builds": 0,
+      "calls": 2160,
+      "cells": 120,
+      "eligible": 120,
+      "run": 52415788710
+    },
+    "belgium": {
+      "builds": 60,
+      "calls": 7392,
+      "cells": 528,
+      "eligible": 522,
+      "run": 52415772725
+    },
+    "blocks": {
+      "builds": 24,
+      "calls": 1568,
+      "cells": 112,
+      "eligible": 112,
+      "run": 52430969312
+    },
+    "coverage": {
+      "builds": 36,
+      "calls": 2940,
+      "cells": 210,
+      "eligible": 210,
+      "run": 52415783644
+    },
+    "fixed": {
+      "builds": 36,
+      "calls": 4312,
+      "cells": 196,
+      "eligible": 196,
+      "run": 52415793223
+    },
+    "indexes": {
+      "builds": 102,
+      "calls": 6720,
+      "cells": 480,
+      "eligible": 480,
+      "run": 52427589060
+    },
+    "known": {
+      "builds": 180,
+      "calls": 7392,
+      "cells": 528,
+      "eligible": 514,
+      "run": 52415777921
+    },
+    "positions": {
+      "builds": 84,
+      "calls": 2016,
+      "cells": 144,
+      "eligible": 140,
+      "run": 52426788351
+    },
+    "primary": {
+      "builds": 60,
+      "calls": 4032,
+      "cells": 288,
+      "eligible": 286,
+      "run": 52415767433
+    },
+    "sparse": {
+      "builds": 78,
+      "calls": 2744,
+      "cells": 196,
+      "eligible": 196,
+      "run": 52415797927
+    },
+    "startup": {
+      "builds": 6,
+      "calls": 756,
+      "cells": 54,
+      "eligible": 54,
+      "run": 52415807705
+    },
+    "unseen": {
+      "builds": 180,
+      "calls": 7392,
+      "cells": 528,
+      "eligible": 490,
+      "run": 52415802879
+    }
+  },
+  "previous": "3071aa403975049a5a64cbc714c989d969875615",
+  "reader_ledger_rows": 1193,
+  "retention": {
+    "eligible": 108,
+    "total": 108
+  },
+  "sweeps": {
+    "skarve": 17,
+    "skarve-skv": 17
+  },
+  "transitions": 306
+}

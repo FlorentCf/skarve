@@ -1,0 +1,1194 @@
+panel,scope,project,rival,target,clock,horizon,slots,eligible,win,loss,equivalent,inconclusive,excluded,over_5
+registered,registered,exactextract Python,exact-feature,skarve,query,1,18,18,18,0,0,0,0,0
+registered,registered,exactextract Python,exact-raster,skarve,query,1,18,18,18,0,0,0,0,0
+registered,registered,GDAL raster zonal-stats,gdal-feature,skarve,query,1,18,18,17,0,0,1,0,0
+registered,registered,GDAL raster zonal-stats,gdal-raster,skarve,query,1,18,18,17,1,0,0,0,1
+registered,registered,exactextractr,exactextractr,skarve,query,1,18,18,18,0,0,0,0,0
+registered,registered,terra,terra,skarve,query,1,18,0,0,0,0,0,18,0
+registered,registered,Terrio,terrio,skarve,query,1,18,18,18,0,0,0,0,0
+registered,registered,Cogzilla,cogzilla,skarve,query,1,18,16,16,0,0,0,2,0
+registered,registered,exactextract Python,exact-feature,skarve-skv,query,1,18,18,18,0,0,0,0,0
+registered,registered,exactextract Python,exact-raster,skarve-skv,query,1,18,18,18,0,0,0,0,0
+registered,registered,GDAL raster zonal-stats,gdal-feature,skarve-skv,query,1,18,18,17,0,0,1,0,0
+registered,registered,GDAL raster zonal-stats,gdal-raster,skarve-skv,query,1,18,18,17,1,0,0,0,1
+registered,registered,exactextractr,exactextractr,skarve-skv,query,1,18,18,18,0,0,0,0,0
+registered,registered,terra,terra,skarve-skv,query,1,18,0,0,0,0,0,18,0
+registered,registered,Terrio,terrio,skarve-skv,query,1,18,18,18,0,0,0,0,0
+registered,registered,Cogzilla,cogzilla,skarve-skv,query,1,18,16,16,0,0,0,2,0
+primary,pointwise,exactextract Python,exact-feature,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-raster,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,18,18,17,1,0,0,0,1
+primary,pointwise,exactextractr,exactextractr,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,terra,terra-grid,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,Terrio,terrio,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,Cogzilla,cogzilla,direct,total,1,16,16,16,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,direct,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-feature,plan,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-raster,plan,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,18,18,17,1,0,0,0,1
+primary,pointwise,exactextractr,exactextractr,plan,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,terra,terra-grid,plan,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,Terrio,terrio,plan,total,1,18,18,18,0,0,0,0,0
+primary,pointwise,Cogzilla,cogzilla,plan,total,1,16,16,16,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan,total,1,18,18,17,0,1,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan,total,1,18,18,17,0,1,0,0,0
+primary,pointwise,exactextract Python,exact-feature,plan-skv,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,18,18,5,13,0,0,0,13
+primary,pointwise,exactextract Python,exact-raster,plan-skv,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,18,18,4,13,0,1,0,13
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,query,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,all-in,1,18,18,1,16,1,0,0,16
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,query,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,all-in,1,18,18,1,16,1,0,0,16
+primary,pointwise,exactextractr,exactextractr,plan-skv,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextractr,exactextractr,plan-skv,all-in,1,18,18,8,8,0,2,0,8
+primary,pointwise,terra,terra-grid,plan-skv,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,terra,terra-grid,plan-skv,all-in,1,18,18,16,2,0,0,0,2
+primary,pointwise,Terrio,terrio,plan-skv,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,Terrio,terrio,plan-skv,all-in,1,18,18,2,16,0,0,0,16
+primary,pointwise,Cogzilla,cogzilla,plan-skv,query,1,16,16,16,0,0,0,0,0
+primary,pointwise,Cogzilla,cogzilla,plan-skv,all-in,1,16,16,9,7,0,0,0,7
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan-skv,query,1,18,18,17,0,1,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan-skv,all-in,1,18,18,3,15,0,0,0,15
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan-skv,query,1,18,18,17,0,1,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan-skv,all-in,1,18,18,3,14,0,1,0,14
+primary,pointwise,exactextract Python,exact-feature,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-feature,auto,all-in,1,18,18,5,13,0,0,0,13
+primary,pointwise,exactextract Python,exact-raster,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextract Python,exact-raster,auto,all-in,1,18,18,5,13,0,0,0,13
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,auto,query,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-feature,auto,all-in,1,18,18,1,16,1,0,0,16
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,auto,query,1,18,18,17,1,0,0,0,1
+primary,pointwise,GDAL raster zonal-stats,gdal-raster,auto,all-in,1,18,18,1,16,1,0,0,16
+primary,pointwise,exactextractr,exactextractr,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,exactextractr,exactextractr,auto,all-in,1,18,18,8,8,0,2,0,8
+primary,pointwise,terra,terra-grid,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,terra,terra-grid,auto,all-in,1,18,18,16,2,0,0,0,2
+primary,pointwise,Terrio,terrio,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,Terrio,terrio,auto,all-in,1,18,18,2,16,0,0,0,16
+primary,pointwise,Cogzilla,cogzilla,auto,query,1,16,16,16,0,0,0,0,0
+primary,pointwise,Cogzilla,cogzilla,auto,all-in,1,16,16,9,7,0,0,0,7
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,auto,query,1,18,18,18,0,0,0,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-feature-rows,auto,all-in,1,18,18,3,15,0,0,0,15
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,auto,query,1,18,18,17,0,0,1,0,0
+primary,pointwise,GDAL raster zonal-stats,gdal-raster-rows,auto,all-in,1,18,18,4,13,0,1,0,14
+primary,pointwise,Cogzilla,cogzilla,plan,unavailable,,2,0,0,0,0,0,2,0
+primary,pointwise,Cogzilla,cogzilla,direct,unavailable,,2,0,0,0,0,0,2,0
+primary,pointwise,Cogzilla,cogzilla,auto,unavailable,,2,0,0,0,0,0,2,0
+primary,pointwise,Cogzilla,cogzilla,plan-skv,unavailable,,2,0,0,0,0,0,2,0
+coverage,pointwise,controlledburn-rs,controlledburn-rs,plan-skv,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-rs,plan-skv,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,controlledburn-rs,controlledburn-033,plan-skv,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-033,plan-skv,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,burnscars,burnscars,plan-skv,query,1,14,14,12,1,0,1,0,1
+coverage,pointwise,burnscars,burnscars,plan-skv,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,exactcover,exactcover,plan-skv,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,exactcover,exactcover,plan-skv,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,controlledburn,controlledburn,plan-skv,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn,controlledburn,plan-skv,all-in,1,14,14,6,8,0,0,0,8
+coverage,pointwise,gridburn,gridburn,plan-skv,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,gridburn,gridburn,plan-skv,all-in,1,14,14,7,7,0,0,0,7
+coverage,pointwise,cbr,cbr,plan-skv,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,cbr,cbr,plan-skv,all-in,1,14,14,4,8,0,2,0,9
+coverage,pointwise,terra,terra-latest-grid,plan-skv,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,terra,terra-latest-grid,plan-skv,all-in,1,14,14,9,5,0,0,0,5
+coverage,pointwise,Terrio,terrio,plan-skv,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,Terrio,terrio,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+coverage,pointwise,controlledburn-rs,controlledburn-rs,direct,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-033,direct,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,burnscars,burnscars,direct,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,exactcover,exactcover,direct,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn,controlledburn,direct,total,1,14,14,13,0,0,1,0,0
+coverage,pointwise,gridburn,gridburn,direct,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,cbr,cbr,direct,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,terra,terra-latest-grid,direct,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,Terrio,terrio,direct,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,controlledburn-rs,controlledburn-rs,plan,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-033,plan,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,burnscars,burnscars,plan,total,1,14,14,12,1,0,1,0,1
+coverage,pointwise,exactcover,exactcover,plan,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn,controlledburn,plan,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,gridburn,gridburn,plan,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,cbr,cbr,plan,total,1,14,14,13,1,0,0,0,1
+coverage,pointwise,terra,terra-latest-grid,plan,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,Terrio,terrio,plan,total,1,14,14,14,0,0,0,0,0
+coverage,pointwise,controlledburn-rs,controlledburn-rs,auto,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-rs,auto,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,controlledburn-rs,controlledburn-033,auto,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,controlledburn-rs,controlledburn-033,auto,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,burnscars,burnscars,auto,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,burnscars,burnscars,auto,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,exactcover,exactcover,auto,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,exactcover,exactcover,auto,all-in,1,14,14,0,14,0,0,0,14
+coverage,pointwise,controlledburn,controlledburn,auto,query,1,14,14,13,0,0,1,0,0
+coverage,pointwise,controlledburn,controlledburn,auto,all-in,1,14,14,6,8,0,0,0,8
+coverage,pointwise,gridburn,gridburn,auto,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,gridburn,gridburn,auto,all-in,1,14,14,7,7,0,0,0,7
+coverage,pointwise,cbr,cbr,auto,query,1,14,14,13,1,0,0,0,1
+coverage,pointwise,cbr,cbr,auto,all-in,1,14,14,4,8,0,2,0,8
+coverage,pointwise,terra,terra-latest-grid,auto,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,terra,terra-latest-grid,auto,all-in,1,14,14,9,5,0,0,0,5
+coverage,pointwise,Terrio,terrio,auto,query,1,14,14,14,0,0,0,0,0
+coverage,pointwise,Terrio,terrio,auto,all-in,1,14,14,2,12,0,0,0,12
+sparse,pointwise,pixtract,pixtract,auto,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,pixtract,pixtract,auto,all-in,1,14,14,6,7,0,1,0,8
+sparse,pointwise,GeoHalo,geohalo,auto,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GeoHalo,geohalo,auto,all-in,1,14,14,7,7,0,0,0,7
+sparse,pointwise,extractrs,extractrs,auto,query,1,14,14,13,1,0,0,0,1
+sparse,pointwise,extractrs,extractrs,auto,all-in,1,14,14,2,11,0,1,0,12
+sparse,pointwise,GDAL burn,burn-parquet,auto,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GDAL burn,burn-parquet,auto,all-in,1,14,14,4,9,1,0,0,9
+sparse,pointwise,GDAL burn,burn-parquet-index,auto,query,1,14,14,12,2,0,0,0,2
+sparse,pointwise,GDAL burn,burn-parquet-index,auto,all-in,1,14,14,5,7,1,1,0,7
+sparse,pointwise,GEOS GridIntersection,geos-grid,auto,query,1,14,14,12,1,1,0,0,1
+sparse,pointwise,GEOS GridIntersection,geos-grid,auto,all-in,1,14,14,0,14,0,0,0,14
+sparse,pointwise,DuckDB Spatial,duck-spatial,auto,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,DuckDB Spatial,duck-spatial,auto,all-in,1,14,14,10,4,0,0,0,4
+sparse,pointwise,Terrio,terrio,auto,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,Terrio,terrio,auto,all-in,1,14,14,2,12,0,0,0,12
+sparse,pointwise,pixtract,pixtract,plan,total,1,14,14,13,0,0,1,0,0
+sparse,pointwise,GeoHalo,geohalo,plan,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,extractrs,extractrs,plan,total,1,14,14,13,1,0,0,0,1
+sparse,pointwise,GDAL burn,burn-parquet,plan,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GDAL burn,burn-parquet-index,plan,query,1,14,14,12,2,0,0,0,2
+sparse,pointwise,GDAL burn,burn-parquet-index,plan,all-in,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GEOS GridIntersection,geos-grid,plan,total,1,14,14,12,1,0,1,0,1
+sparse,pointwise,DuckDB Spatial,duck-spatial,plan,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,Terrio,terrio,plan,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,pixtract,pixtract,plan-skv,query,1,14,14,13,0,0,1,0,0
+sparse,pointwise,pixtract,pixtract,plan-skv,all-in,1,14,14,6,8,0,0,0,8
+sparse,pointwise,GeoHalo,geohalo,plan-skv,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GeoHalo,geohalo,plan-skv,all-in,1,14,14,7,7,0,0,0,7
+sparse,pointwise,extractrs,extractrs,plan-skv,query,1,14,14,13,1,0,0,0,1
+sparse,pointwise,extractrs,extractrs,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+sparse,pointwise,GDAL burn,burn-parquet,plan-skv,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GDAL burn,burn-parquet,plan-skv,all-in,1,14,14,4,9,0,1,0,9
+sparse,pointwise,GDAL burn,burn-parquet-index,plan-skv,query,1,14,14,12,2,0,0,0,2
+sparse,pointwise,GDAL burn,burn-parquet-index,plan-skv,all-in,1,14,14,5,7,1,1,0,8
+sparse,pointwise,GEOS GridIntersection,geos-grid,plan-skv,query,1,14,14,12,1,0,1,0,2
+sparse,pointwise,GEOS GridIntersection,geos-grid,plan-skv,all-in,1,14,14,0,14,0,0,0,14
+sparse,pointwise,DuckDB Spatial,duck-spatial,plan-skv,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,DuckDB Spatial,duck-spatial,plan-skv,all-in,1,14,14,10,4,0,0,0,4
+sparse,pointwise,Terrio,terrio,plan-skv,query,1,14,14,14,0,0,0,0,0
+sparse,pointwise,Terrio,terrio,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+sparse,pointwise,pixtract,pixtract,direct,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GeoHalo,geohalo,direct,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,extractrs,extractrs,direct,total,1,14,14,13,1,0,0,0,1
+sparse,pointwise,GDAL burn,burn-parquet,direct,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GDAL burn,burn-parquet-index,direct,query,1,14,14,12,2,0,0,0,2
+sparse,pointwise,GDAL burn,burn-parquet-index,direct,all-in,1,14,14,14,0,0,0,0,0
+sparse,pointwise,GEOS GridIntersection,geos-grid,direct,total,1,14,14,12,1,0,1,0,1
+sparse,pointwise,DuckDB Spatial,duck-spatial,direct,total,1,14,14,14,0,0,0,0,0
+sparse,pointwise,Terrio,terrio,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,all-in,2,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,all-in,3,14,14,2,11,0,1,0,11
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,all-in,4,14,14,5,9,0,0,0,9
+fixed,pointwise,Terrio,terrio-reducer,plan-skv,reuse,0,14,14,12,2,0,0,0,2
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,all-in,1,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,all-in,2,14,14,7,7,0,0,0,7
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,all-in,3,14,14,7,6,1,0,0,6
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,all-in,4,14,14,8,6,0,0,0,6
+fixed,pointwise,GeoHalo,geohalo-ram,plan-skv,reuse,0,14,14,12,1,1,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,query,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,query,2,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,query,3,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,query,4,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,all-in,2,14,14,3,10,0,1,0,10
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,all-in,3,14,14,6,8,0,0,0,8
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,all-in,4,14,14,6,7,1,0,0,7
+fixed,pointwise,extractrs,extractrs-ram,plan-skv,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,all-in,1,14,14,7,7,0,0,0,7
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,all-in,2,14,14,7,6,0,1,0,6
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,all-in,3,14,14,7,6,0,1,0,6
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,all-in,4,14,14,8,6,0,0,0,6
+fixed,pointwise,GeoHalo,geohalo-npz,plan-skv,reuse,0,14,14,12,0,1,1,0,1
+fixed,pointwise,Terrio,terrio,plan-skv,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio,plan-skv,all-in,2,14,14,4,10,0,0,0,10
+fixed,pointwise,Terrio,terrio,plan-skv,all-in,3,14,14,4,10,0,0,0,10
+fixed,pointwise,Terrio,terrio,plan-skv,all-in,4,14,14,5,6,1,2,0,6
+fixed,pointwise,Terrio,terrio,plan-skv,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-skv,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-skv,all-in,1,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo,plan-skv,all-in,2,14,14,8,6,0,0,0,6
+fixed,pointwise,GeoHalo,geohalo,plan-skv,all-in,3,14,14,9,3,1,1,0,3
+fixed,pointwise,GeoHalo,geohalo,plan-skv,all-in,4,14,14,11,2,0,1,0,2
+fixed,pointwise,GeoHalo,geohalo,plan-skv,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-skv,query,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,plan-skv,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-skv,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-skv,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,extractrs,extractrs,plan-skv,all-in,2,14,14,7,7,0,0,0,7
+fixed,pointwise,extractrs,extractrs,plan-skv,all-in,3,14,14,8,6,0,0,0,6
+fixed,pointwise,extractrs,extractrs,plan-skv,all-in,4,14,14,9,4,0,1,0,4
+fixed,pointwise,extractrs,extractrs,plan-skv,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,direct,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,direct,total,3,14,14,11,1,1,1,0,2
+fixed,pointwise,Terrio,terrio-reducer,direct,total,4,14,14,10,3,0,1,0,3
+fixed,pointwise,Terrio,terrio-reducer,direct,reuse,0,14,14,9,4,1,0,0,4
+fixed,pointwise,GeoHalo,geohalo-ram,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,direct,total,2,14,14,13,0,1,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,direct,total,3,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-ram,direct,total,4,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-ram,direct,reuse,0,14,14,10,2,1,1,0,2
+fixed,pointwise,extractrs,extractrs-ram,direct,total,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,direct,total,2,14,14,12,1,1,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,direct,total,3,14,14,12,2,0,0,0,2
+fixed,pointwise,extractrs,extractrs-ram,direct,total,4,14,14,12,2,0,0,0,2
+fixed,pointwise,extractrs,extractrs-ram,direct,reuse,0,14,14,12,2,0,0,0,2
+fixed,pointwise,GeoHalo,geohalo-npz,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,direct,total,2,14,14,13,0,0,1,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,direct,total,3,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-npz,direct,total,4,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-npz,direct,reuse,0,14,14,11,2,0,1,0,2
+fixed,pointwise,Terrio,terrio,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,direct,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,direct,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,direct,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,direct,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,direct,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,direct,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,direct,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,direct,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,direct,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,direct,total,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,direct,total,2,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,direct,total,3,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,direct,total,4,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,direct,reuse,0,14,14,13,1,0,0,0,1
+fixed,pointwise,Terrio,terrio-reducer,plan,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan,total,3,14,14,14,0,0,0,0,0
+fixed,specialist,Terrio,terrio-reducer,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan,reuse,0,14,14,11,2,0,1,0,2
+fixed,pointwise,GeoHalo,geohalo-ram,plan,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan,total,3,14,14,14,0,0,0,0,0
+fixed,specialist,GeoHalo,geohalo-ram,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs-ram,plan,total,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan,total,2,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan,total,3,14,14,13,1,0,0,0,1
+fixed,specialist,extractrs,extractrs-ram,plan,total,4,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan,total,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,plan,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-disk,total,1,14,14,12,1,0,1,0,2
+fixed,pointwise,Terrio,terrio-reducer,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,plan-disk,reuse,0,14,14,11,2,0,1,0,2
+fixed,pointwise,GeoHalo,geohalo-ram,plan-disk,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,plan-disk,reuse,0,14,14,13,0,0,1,0,0
+fixed,pointwise,extractrs,extractrs-ram,plan-disk,total,1,14,14,12,1,1,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-disk,total,2,14,14,12,1,0,1,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-disk,total,3,14,14,12,1,0,1,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-disk,total,4,14,14,12,1,0,1,0,1
+fixed,pointwise,extractrs,extractrs-ram,plan-disk,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-disk,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,plan-disk,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-disk,total,1,14,14,10,1,2,1,0,1
+fixed,pointwise,Terrio,terrio,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,plan-disk,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-disk,total,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,plan-disk,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-disk,total,1,14,14,12,1,1,0,0,1
+fixed,pointwise,extractrs,extractrs,plan-disk,total,2,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-disk,total,3,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-disk,total,4,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,plan-disk,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,auto,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,auto,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio-reducer,auto,query,3,14,14,12,0,0,2,0,1
+fixed,pointwise,Terrio,terrio-reducer,auto,query,4,14,14,12,2,0,0,0,2
+fixed,pointwise,Terrio,terrio-reducer,auto,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio-reducer,auto,all-in,2,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio-reducer,auto,all-in,3,14,14,0,13,1,0,0,13
+fixed,pointwise,Terrio,terrio-reducer,auto,all-in,4,14,14,1,11,0,2,0,11
+fixed,pointwise,Terrio,terrio-reducer,auto,reuse,0,14,14,10,2,1,1,0,2
+fixed,pointwise,GeoHalo,geohalo-ram,auto,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,auto,query,2,14,14,13,0,1,0,0,0
+fixed,pointwise,GeoHalo,geohalo-ram,auto,query,3,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-ram,auto,query,4,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-ram,auto,all-in,1,14,14,7,7,0,0,0,7
+fixed,pointwise,GeoHalo,geohalo-ram,auto,all-in,2,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo-ram,auto,all-in,3,14,14,6,8,0,0,0,8
+fixed,pointwise,GeoHalo,geohalo-ram,auto,all-in,4,14,14,6,7,1,0,0,7
+fixed,pointwise,GeoHalo,geohalo-ram,auto,reuse,0,14,14,12,2,0,0,0,2
+fixed,pointwise,extractrs,extractrs-ram,auto,query,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs-ram,auto,query,2,14,14,12,1,0,1,0,1
+fixed,pointwise,extractrs,extractrs-ram,auto,query,3,14,14,12,2,0,0,0,2
+fixed,pointwise,extractrs,extractrs-ram,auto,query,4,14,14,12,2,0,0,0,2
+fixed,pointwise,extractrs,extractrs-ram,auto,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,extractrs,extractrs-ram,auto,all-in,2,14,14,2,11,0,1,0,11
+fixed,pointwise,extractrs,extractrs-ram,auto,all-in,3,14,14,3,9,1,1,0,10
+fixed,pointwise,extractrs,extractrs-ram,auto,all-in,4,14,14,4,9,0,1,0,9
+fixed,pointwise,extractrs,extractrs-ram,auto,reuse,0,14,14,12,2,0,0,0,2
+fixed,pointwise,GeoHalo,geohalo-npz,auto,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,auto,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo-npz,auto,query,3,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-npz,auto,query,4,14,14,13,1,0,0,0,1
+fixed,pointwise,GeoHalo,geohalo-npz,auto,all-in,1,14,14,7,7,0,0,0,7
+fixed,pointwise,GeoHalo,geohalo-npz,auto,all-in,2,14,14,6,6,1,1,0,6
+fixed,pointwise,GeoHalo,geohalo-npz,auto,all-in,3,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo-npz,auto,all-in,4,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo-npz,auto,reuse,0,14,14,12,2,0,0,0,2
+fixed,pointwise,Terrio,terrio,auto,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,auto,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,auto,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,auto,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,Terrio,terrio,auto,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,Terrio,terrio,auto,all-in,2,14,14,4,10,0,0,0,10
+fixed,pointwise,Terrio,terrio,auto,all-in,3,14,14,4,10,0,0,0,10
+fixed,pointwise,Terrio,terrio,auto,all-in,4,14,14,5,9,0,0,0,9
+fixed,pointwise,Terrio,terrio,auto,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,auto,query,1,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,auto,query,2,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,auto,query,3,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,auto,query,4,14,14,14,0,0,0,0,0
+fixed,pointwise,GeoHalo,geohalo,auto,all-in,1,14,14,6,7,0,1,0,7
+fixed,pointwise,GeoHalo,geohalo,auto,all-in,2,14,14,8,6,0,0,0,6
+fixed,pointwise,GeoHalo,geohalo,auto,all-in,3,14,14,9,4,1,0,0,4
+fixed,pointwise,GeoHalo,geohalo,auto,all-in,4,14,14,11,3,0,0,0,3
+fixed,pointwise,GeoHalo,geohalo,auto,reuse,0,14,14,14,0,0,0,0,0
+fixed,pointwise,extractrs,extractrs,auto,query,1,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,auto,query,2,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,auto,query,3,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,auto,query,4,14,14,13,1,0,0,0,1
+fixed,pointwise,extractrs,extractrs,auto,all-in,1,14,14,2,12,0,0,0,12
+fixed,pointwise,extractrs,extractrs,auto,all-in,2,14,14,6,8,0,0,0,8
+fixed,pointwise,extractrs,extractrs,auto,all-in,3,14,14,6,7,1,0,0,7
+fixed,pointwise,extractrs,extractrs,auto,all-in,4,14,14,8,5,1,0,0,5
+fixed,pointwise,extractrs,extractrs,auto,reuse,0,14,14,13,1,0,0,0,1
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,total,1,4,4,2,1,1,0,0,1
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,total,2,4,4,2,1,0,1,0,1
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,total,3,4,4,3,1,0,0,0,1
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,total,4,4,4,3,0,1,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,total,1,4,4,3,0,0,1,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,total,1,4,4,2,1,0,1,0,1
+arrivals,pointwise,Terrio,terrio,plan-disk,total,2,4,4,3,0,1,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,total,1,4,4,2,1,0,1,0,1
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,total,2,4,4,3,0,0,1,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,total,1,4,4,3,0,0,1,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan-disk,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,specialist,Terrio,terrio-reducer,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,specialist,GeoHalo,geohalo-ram,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,specialist,extractrs,extractrs-ram,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,plan,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio-reducer,direct,increment,2,4,4,1,2,0,1,0,2
+arrivals,pointwise,Terrio,terrio-reducer,direct,increment,3,4,4,1,2,0,1,0,2
+arrivals,pointwise,Terrio,terrio-reducer,direct,increment,4,4,4,1,2,0,1,0,2
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-ram,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,extractrs,extractrs-ram,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GeoHalo,geohalo-npz,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,Terrio,terrio,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-feature,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextract Python,exact-raster,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-feature,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,GDAL raster zonal-stats,gdal-raster,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,exactextractr,exactextractr,direct,increment,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,total,1,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,total,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,total,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,total,4,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,increment,2,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,increment,3,4,4,4,0,0,0,0,0
+arrivals,pointwise,zonal for R,zonal-r,direct,increment,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio-reducer,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GeoHalo,geohalo-ram,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,extractrs,extractrs-ram,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GeoHalo,geohalo-npz,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextract Python,exact-feature,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextract Python,exact-raster,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextractr,exactextractr,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,zonal for R,zonal-r,plan,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio-reducer,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GeoHalo,geohalo-ram,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,extractrs,extractrs-ram,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GeoHalo,geohalo-npz,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextract Python,exact-feature,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextract Python,exact-raster,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextractr,exactextractr,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,zonal for R,zonal-r,direct,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio-reducer,plan-disk,total,4,4,4,2,0,1,1,0,1
+bundle,pointwise,GeoHalo,geohalo-ram,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,extractrs,extractrs-ram,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GeoHalo,geohalo-npz,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,Terrio,terrio,plan-disk,total,4,4,4,3,1,0,0,0,1
+bundle,pointwise,exactextract Python,exact-feature,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextract Python,exact-raster,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-feature,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,GDAL raster zonal-stats,gdal-raster,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,exactextractr,exactextractr,plan-disk,total,4,4,4,4,0,0,0,0,0
+bundle,pointwise,zonal for R,zonal-r,plan-disk,total,4,4,4,4,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-feature,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-raster,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextractr,exactextractr,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,Cogzilla,cogzilla,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,direct,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-feature,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-feature,auto,all-in,1,3,3,1,2,0,0,0,2
+startup,pointwise,exactextract Python,exact-raster,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-raster,auto,all-in,1,3,3,0,3,0,0,0,3
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,auto,all-in,1,3,3,0,2,1,0,0,2
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,auto,all-in,1,3,3,0,1,0,2,0,2
+startup,pointwise,exactextractr,exactextractr,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextractr,exactextractr,auto,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,auto,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,auto,all-in,1,3,3,0,3,0,0,0,3
+startup,pointwise,Cogzilla,cogzilla,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,Cogzilla,cogzilla,auto,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,auto,all-in,1,3,3,0,2,1,0,0,2
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,auto,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,auto,all-in,1,3,3,0,2,0,1,0,2
+startup,pointwise,exactextract Python,exact-feature,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-raster,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextractr,exactextractr,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,Cogzilla,cogzilla,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan,total,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-feature,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,3,3,1,2,0,0,0,2
+startup,pointwise,exactextract Python,exact-raster,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,3,3,0,3,0,0,0,3
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,all-in,1,3,3,0,2,1,0,0,2
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,all-in,1,3,3,0,1,0,2,0,2
+startup,pointwise,exactextractr,exactextractr,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,exactextractr,exactextractr,plan-skv,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,terra,terra-grid,plan-skv,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,Terrio,terrio,plan-skv,all-in,1,3,3,0,3,0,0,0,3
+startup,pointwise,Cogzilla,cogzilla,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,Cogzilla,cogzilla,plan-skv,all-in,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-feature-rows,plan-skv,all-in,1,3,3,0,2,1,0,0,2
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan-skv,query,1,3,3,3,0,0,0,0,0
+startup,pointwise,GDAL raster zonal-stats,gdal-raster-rows,plan-skv,all-in,1,3,3,0,2,0,1,0,2
+belgium,pointwise,exactextract Python,exact-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,exactextract Python,exact-raster,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,exactextractr,exactextractr,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextractr,exactextractr,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,terra,terra-grid,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,terra,terra-grid,plan-skv,all-in,1,24,24,12,12,0,0,0,12
+belgium,pointwise,Terrio,terrio,plan-skv,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,Terrio,terrio,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,Cogzilla,cogzilla,plan-skv,query,1,18,18,18,0,0,0,0,0
+belgium,pointwise,Cogzilla,cogzilla,plan-skv,all-in,1,18,18,0,18,0,0,0,18
+belgium,pointwise,exactextract Python,exact-feature,plan,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-raster,plan,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,24,24,23,0,1,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextractr,exactextractr,plan,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,terra,terra-grid,plan,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,Terrio,terrio,plan,total,1,24,24,23,0,0,1,0,1
+belgium,pointwise,Cogzilla,cogzilla,plan,total,1,18,18,18,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-feature,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-feature,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,exactextract Python,exact-raster,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-raster,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,exactextractr,exactextractr,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextractr,exactextractr,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,terra,terra-grid,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,terra,terra-grid,auto,all-in,1,24,24,12,12,0,0,0,12
+belgium,pointwise,Terrio,terrio,auto,query,1,24,24,24,0,0,0,0,0
+belgium,pointwise,Terrio,terrio,auto,all-in,1,24,24,0,24,0,0,0,24
+belgium,pointwise,Cogzilla,cogzilla,auto,query,1,18,18,18,0,0,0,0,0
+belgium,pointwise,Cogzilla,cogzilla,auto,all-in,1,18,18,0,18,0,0,0,18
+belgium,pointwise,exactextract Python,exact-feature,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextract Python,exact-raster,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,exactextractr,exactextractr,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,terra,terra-grid,direct,total,1,24,24,24,0,0,0,0,0
+belgium,pointwise,Terrio,terrio,direct,total,1,24,24,23,0,0,1,0,0
+belgium,pointwise,Cogzilla,cogzilla,direct,total,1,18,18,18,0,0,0,0,0
+belgium,pointwise,Cogzilla,cogzilla,direct,unavailable,,6,0,0,0,0,0,6,0
+belgium,pointwise,Cogzilla,cogzilla,auto,unavailable,,6,0,0,0,0,0,6,0
+belgium,pointwise,Cogzilla,cogzilla,plan,unavailable,,6,0,0,0,0,0,6,0
+belgium,pointwise,Cogzilla,cogzilla,plan-skv,unavailable,,6,0,0,0,0,0,6,0
+known,pointwise,exactextract Python,exact-feature,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-raster,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextractr,exactextractr,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,terra,terra-grid,plan,total,1,24,24,24,0,0,0,0,0
+known,pointwise,Terrio,terrio,plan,total,1,24,24,19,4,0,1,0,4
+known,pointwise,Cogzilla,cogzilla,plan,unavailable,,14,0,0,0,0,0,14,0
+known,pointwise,exactextract Python,exact-feature,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-feature,auto,all-in,1,24,24,2,19,0,3,0,22
+known,pointwise,exactextract Python,exact-raster,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-raster,auto,all-in,1,24,24,2,22,0,0,0,22
+known,pointwise,GDAL raster zonal-stats,gdal-feature,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-feature,auto,all-in,1,24,24,0,24,0,0,0,24
+known,pointwise,GDAL raster zonal-stats,gdal-raster,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-raster,auto,all-in,1,24,24,1,22,1,0,0,22
+known,pointwise,exactextractr,exactextractr,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextractr,exactextractr,auto,all-in,1,24,24,8,8,0,8,0,14
+known,pointwise,terra,terra-grid,auto,query,1,24,24,24,0,0,0,0,0
+known,pointwise,terra,terra-grid,auto,all-in,1,24,24,24,0,0,0,0,0
+known,pointwise,Terrio,terrio,auto,query,1,24,24,20,1,0,3,0,2
+known,pointwise,Terrio,terrio,auto,all-in,1,24,24,0,24,0,0,0,24
+known,pointwise,Cogzilla,cogzilla,auto,unavailable,,14,0,0,0,0,0,14,0
+known,pointwise,exactextract Python,exact-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,24,24,2,22,0,0,0,22
+known,pointwise,exactextract Python,exact-raster,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,24,24,2,22,0,0,0,22
+known,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+known,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,all-in,1,24,24,2,22,0,0,0,22
+known,pointwise,exactextractr,exactextractr,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextractr,exactextractr,plan-skv,all-in,1,24,24,8,8,0,8,0,14
+known,pointwise,terra,terra-grid,plan-skv,query,1,24,24,24,0,0,0,0,0
+known,pointwise,terra,terra-grid,plan-skv,all-in,1,24,24,24,0,0,0,0,0
+known,pointwise,Terrio,terrio,plan-skv,query,1,24,24,19,4,0,1,0,4
+known,pointwise,Terrio,terrio,plan-skv,all-in,1,24,24,0,24,0,0,0,24
+known,pointwise,Cogzilla,cogzilla,plan-skv,unavailable,,14,0,0,0,0,0,14,0
+known,pointwise,exactextract Python,exact-feature,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextract Python,exact-raster,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,exactextractr,exactextractr,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,terra,terra-grid,direct,total,1,24,24,24,0,0,0,0,0
+known,pointwise,Terrio,terrio,direct,total,1,24,24,20,1,0,3,0,2
+known,pointwise,Cogzilla,cogzilla,direct,unavailable,,14,0,0,0,0,0,14,0
+known,pointwise,Cogzilla,cogzilla,plan,total,1,10,10,10,0,0,0,0,0
+known,pointwise,Cogzilla,cogzilla,direct,total,1,10,10,10,0,0,0,0,0
+known,pointwise,Cogzilla,cogzilla,auto,query,1,10,10,10,0,0,0,0,0
+known,pointwise,Cogzilla,cogzilla,auto,all-in,1,10,10,6,4,0,0,0,4
+known,pointwise,Cogzilla,cogzilla,plan-skv,query,1,10,10,10,0,0,0,0,0
+known,pointwise,Cogzilla,cogzilla,plan-skv,all-in,1,10,10,6,4,0,0,0,4
+unseen,pointwise,exactextract Python,exact-feature,plan,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-raster,plan,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,plan,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,plan,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextractr,exactextractr,plan,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,terra,terra-grid,plan,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,plan,total,1,16,16,9,2,0,5,0,5
+unseen,pointwise,Cogzilla,cogzilla,plan,total,1,18,18,18,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,24,24,10,14,0,0,0,14
+unseen,pointwise,exactextract Python,exact-raster,plan-skv,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,16,16,6,10,0,0,0,10
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,plan-skv,all-in,1,24,24,2,22,0,0,0,22
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,plan-skv,all-in,1,24,24,1,22,0,1,0,22
+unseen,pointwise,exactextractr,exactextractr,plan-skv,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,exactextractr,exactextractr,plan-skv,all-in,1,16,16,8,6,0,2,0,7
+unseen,pointwise,terra,terra-grid,plan-skv,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,terra,terra-grid,plan-skv,all-in,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,plan-skv,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,plan-skv,all-in,1,16,16,0,16,0,0,0,16
+unseen,pointwise,Cogzilla,cogzilla,plan-skv,query,1,18,18,18,0,0,0,0,0
+unseen,pointwise,Cogzilla,cogzilla,plan-skv,all-in,1,18,18,15,2,0,1,0,2
+unseen,pointwise,exactextract Python,exact-feature,direct,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-raster,direct,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,direct,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,direct,total,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextractr,exactextractr,direct,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,terra,terra-grid,direct,total,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,direct,total,1,16,16,9,0,0,7,0,0
+unseen,pointwise,Cogzilla,cogzilla,direct,total,1,18,18,18,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-feature,auto,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-feature,auto,all-in,1,24,24,10,14,0,0,0,14
+unseen,pointwise,exactextract Python,exact-raster,auto,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,exactextract Python,exact-raster,auto,all-in,1,16,16,6,10,0,0,0,10
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,auto,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-feature,auto,all-in,1,24,24,2,22,0,0,0,22
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,auto,query,1,24,24,24,0,0,0,0,0
+unseen,pointwise,GDAL raster zonal-stats,gdal-raster,auto,all-in,1,24,24,1,22,1,0,0,22
+unseen,pointwise,exactextractr,exactextractr,auto,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,exactextractr,exactextractr,auto,all-in,1,16,16,8,6,0,2,0,7
+unseen,pointwise,terra,terra-grid,auto,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,terra,terra-grid,auto,all-in,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,auto,query,1,16,16,16,0,0,0,0,0
+unseen,pointwise,Terrio,terrio,auto,all-in,1,16,16,0,16,0,0,0,16
+unseen,pointwise,Cogzilla,cogzilla,auto,query,1,18,18,18,0,0,0,0,0
+unseen,pointwise,Cogzilla,cogzilla,auto,all-in,1,18,18,15,2,0,1,0,2
+unseen,pointwise,Cogzilla,cogzilla,plan,unavailable,,6,0,0,0,0,0,6,0
+unseen,pointwise,Cogzilla,cogzilla,direct,unavailable,,6,0,0,0,0,0,6,0
+unseen,pointwise,Cogzilla,cogzilla,auto,unavailable,,6,0,0,0,0,0,6,0
+unseen,pointwise,Cogzilla,cogzilla,plan-skv,unavailable,,6,0,0,0,0,0,6,0
+unseen,pointwise,exactextract Python,exact-raster,auto,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextractr,exactextractr,auto,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,terra,terra-grid,auto,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,Terrio,terrio,auto,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextract Python,exact-raster,plan,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextractr,exactextractr,plan,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,terra,terra-grid,plan,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,Terrio,terrio,plan,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextract Python,exact-raster,direct,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextractr,exactextractr,direct,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,terra,terra-grid,direct,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,Terrio,terrio,direct,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextract Python,exact-raster,plan-skv,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,exactextractr,exactextractr,plan-skv,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,terra,terra-grid,plan-skv,unavailable,,8,0,0,0,0,0,8,0
+unseen,pointwise,Terrio,terrio,plan-skv,unavailable,,8,0,0,0,0,0,8,0
+positions,pointwise,Cogzilla,cogzilla-columns,plan-skv,query,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-columns,plan-skv,all-in,1,16,16,7,9,0,0,0,9
+positions,pointwise,Cogzilla,cogzilla-per-band,plan-skv,query,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-per-band,plan-skv,all-in,1,16,16,10,6,0,0,0,6
+positions,pointwise,Cogzilla,cogzilla-columns,auto,query,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-columns,auto,all-in,1,16,16,7,9,0,0,0,9
+positions,pointwise,Cogzilla,cogzilla-per-band,auto,query,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-per-band,auto,all-in,1,16,16,10,6,0,0,0,6
+positions,pointwise,Cogzilla,cogzilla-columns,direct,total,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-per-band,direct,total,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-columns,plan,total,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-per-band,plan,total,1,16,16,16,0,0,0,0,0
+positions,pointwise,Cogzilla,cogzilla-columns,auto,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-per-band,auto,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-columns,direct,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-per-band,direct,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-columns,plan-skv,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-per-band,plan-skv,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-columns,plan,unavailable,,2,0,0,0,0,0,2,0
+positions,pointwise,Cogzilla,cogzilla-per-band,plan,unavailable,,2,0,0,0,0,0,2,0
+indexes,pointwise,exactextract Python,exact-feature,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature,plan-cog,all-in,1,14,14,6,8,0,0,0,8
+indexes,pointwise,exactextract Python,exact-raster,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,plan-cog,all-in,1,14,14,4,9,0,1,0,9
+indexes,pointwise,exactextract Python,rio-fiona-feature,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-fiona-raster,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-arrow-feature,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-arrow-raster,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,plan-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,Boundary integral,prefix-direct,plan-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct,plan-cog,all-in,1,14,14,2,12,0,0,0,12
+indexes,pointwise,Boundary integral,prefix-map,plan-cog,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,Boundary integral,prefix-map,plan-cog,all-in,1,14,14,2,10,2,0,0,10
+indexes,pointwise,exactextract Python,exact-feature-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,plan-cog,all-in,1,14,14,10,0,3,1,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,plan-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan-cog,query,1,14,14,12,1,0,1,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan-cog,all-in,1,14,14,8,1,4,1,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan-cog,all-in,1,14,14,13,1,0,0,0,1
+indexes,pointwise,exactextractr,exactextractr-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,plan-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,plan-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,plan-cog,all-in,1,14,14,10,0,3,1,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,plan-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,plan-cog,all-in,1,14,14,12,0,2,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan-cog,query,1,14,14,13,0,0,1,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan-cog,all-in,1,14,14,9,0,5,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan-cog,query,1,14,14,13,0,0,1,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan-cog,all-in,1,14,14,13,0,0,1,0,0
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan-cog,all-in,1,14,14,9,1,4,0,0,1
+indexes,pointwise,exactextract Python,exact-feature,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature,auto,all-in,1,18,18,5,12,0,1,0,13
+indexes,pointwise,exactextract Python,exact-raster,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,auto,all-in,1,18,18,5,13,0,0,0,13
+indexes,pointwise,exactextract Python,rio-fiona-feature,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,auto,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-fiona-raster,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,auto,all-in,1,18,18,7,10,1,0,0,10
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,auto,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,auto,all-in,1,18,18,7,9,2,0,0,9
+indexes,pointwise,exactextract Python,rio-arrow-feature,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,auto,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-arrow-raster,auto,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,auto,all-in,1,18,18,7,9,0,2,0,9
+indexes,pointwise,Boundary integral,prefix-direct,auto,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct,auto,all-in,1,14,14,2,12,0,0,0,12
+indexes,pointwise,Boundary integral,prefix-map,auto,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,Boundary integral,prefix-map,auto,all-in,1,14,14,2,11,0,1,0,11
+indexes,pointwise,exactextract Python,exact-feature-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,auto,all-in,1,14,14,7,6,1,0,0,6
+indexes,pointwise,exactextract Python,exact-raster-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,auto,all-in,1,14,14,7,6,1,0,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,auto,query,1,14,14,12,1,0,1,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,auto,all-in,1,14,14,6,6,1,1,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,auto,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,auto,all-in,1,14,14,8,1,4,1,0,2
+indexes,pointwise,exactextractr,exactextractr-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,auto,all-in,1,14,14,8,4,0,2,0,6
+indexes,pointwise,terra,terra-grid-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,auto,all-in,1,14,14,13,0,1,0,0,0
+indexes,pointwise,Terrio,terrio-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,auto,all-in,1,14,14,4,9,0,1,0,10
+indexes,pointwise,Cogzilla,cogzilla-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,auto,all-in,1,14,14,8,5,0,1,0,5
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,auto,all-in,1,14,14,7,6,1,0,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,auto,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,auto,all-in,1,14,14,7,2,4,1,0,2
+indexes,pointwise,Boundary integral,prefix-direct-cog,auto,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct-cog,auto,all-in,1,14,14,3,6,3,2,0,6
+indexes,pointwise,exactextract Python,exact-feature,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature,direct-cog,all-in,1,14,14,6,8,0,0,0,8
+indexes,pointwise,exactextract Python,exact-raster,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,direct-cog,all-in,1,14,14,4,8,1,1,0,9
+indexes,pointwise,exactextract Python,rio-fiona-feature,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-fiona-raster,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-arrow-feature,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,exactextract Python,rio-arrow-raster,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,direct-cog,all-in,1,14,14,7,7,0,0,0,7
+indexes,pointwise,Boundary integral,prefix-direct,direct-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct,direct-cog,all-in,1,14,14,2,12,0,0,0,12
+indexes,pointwise,Boundary integral,prefix-map,direct-cog,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,Boundary integral,prefix-map,direct-cog,all-in,1,14,14,3,10,0,1,0,11
+indexes,pointwise,exactextract Python,exact-feature-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,direct-cog,all-in,1,14,14,10,0,4,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,direct-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,direct-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,direct-cog,all-in,1,14,14,9,1,4,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,direct-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,direct-cog,all-in,1,14,14,13,1,0,0,0,1
+indexes,pointwise,exactextractr,exactextractr-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,direct-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,direct-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,direct-cog,all-in,1,14,14,11,0,3,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,direct-cog,all-in,1,14,14,12,0,2,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,direct-cog,all-in,1,14,14,10,0,4,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,direct-cog,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,direct-cog,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Boundary integral,prefix-direct-cog,direct-cog,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct-cog,direct-cog,all-in,1,14,14,9,1,4,0,0,1
+indexes,pointwise,exactextract Python,exact-feature,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,plan,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,Boundary integral,prefix-direct,plan,total,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-map,plan,query,1,14,14,3,10,0,1,0,10
+indexes,pointwise,Boundary integral,prefix-map,plan,all-in,1,14,14,13,0,1,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,plan,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,exactextract Python,exact-feature-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,plan,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan,query,1,14,14,6,6,1,1,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,plan,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,plan,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,plan,query,1,14,14,8,4,1,1,0,4
+indexes,pointwise,Terrio,terrio-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,plan,query,1,14,14,12,2,0,0,0,2
+indexes,pointwise,Cogzilla,cogzilla-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan,query,1,14,14,7,5,0,2,0,5
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan,query,1,14,14,13,0,0,1,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan,query,1,14,14,7,7,0,0,0,7
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature,plan-skv,all-in,1,18,18,5,13,0,0,0,13
+indexes,pointwise,exactextract Python,exact-raster,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,plan-skv,all-in,1,18,18,5,13,0,0,0,13
+indexes,pointwise,exactextract Python,rio-fiona-feature,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,plan-skv,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-fiona-raster,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,plan-skv,all-in,1,18,18,7,10,1,0,0,10
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,plan-skv,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,plan-skv,all-in,1,18,18,7,9,2,0,0,9
+indexes,pointwise,exactextract Python,rio-arrow-feature,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,plan-skv,all-in,1,18,18,9,9,0,0,0,9
+indexes,pointwise,exactextract Python,rio-arrow-raster,plan-skv,query,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,plan-skv,all-in,1,18,18,7,10,0,1,0,10
+indexes,pointwise,Boundary integral,prefix-direct,plan-skv,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+indexes,pointwise,Boundary integral,prefix-map,plan-skv,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,Boundary integral,prefix-map,plan-skv,all-in,1,14,14,2,12,0,0,0,12
+indexes,pointwise,exactextract Python,exact-feature-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,plan-skv,all-in,1,14,14,7,6,1,0,0,6
+indexes,pointwise,exactextract Python,exact-raster-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,plan-skv,all-in,1,14,14,6,6,1,1,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan-skv,query,1,14,14,12,1,0,1,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,plan-skv,all-in,1,14,14,5,7,2,0,0,7
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan-skv,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,plan-skv,all-in,1,14,14,7,1,5,1,0,2
+indexes,pointwise,exactextractr,exactextractr-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,plan-skv,all-in,1,14,14,8,4,0,2,0,6
+indexes,pointwise,terra,terra-grid-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,plan-skv,all-in,1,14,14,13,0,1,0,0,0
+indexes,pointwise,Terrio,terrio-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,plan-skv,all-in,1,14,14,4,10,0,0,0,10
+indexes,pointwise,Cogzilla,cogzilla-cog,plan-skv,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,plan-skv,all-in,1,14,14,8,5,1,0,0,5
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan-skv,query,1,14,14,13,0,1,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,plan-skv,all-in,1,14,14,7,6,1,0,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan-skv,query,1,14,14,13,0,0,1,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,plan-skv,all-in,1,14,14,7,2,4,1,0,2
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan-skv,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-direct-cog,plan-skv,all-in,1,14,14,3,6,5,0,0,6
+indexes,pointwise,exactextract Python,exact-feature,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-feature,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-fiona-raster,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-feature,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-pyogrio-raster,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-feature,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,exactextract Python,rio-arrow-raster,direct,total,1,18,18,18,0,0,0,0,0
+indexes,pointwise,Boundary integral,prefix-direct,direct,total,1,14,14,13,1,0,0,0,1
+indexes,pointwise,Boundary integral,prefix-map,direct,query,1,14,14,4,10,0,0,0,10
+indexes,pointwise,Boundary integral,prefix-map,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-feature-cog,direct,query,1,14,14,9,4,0,1,0,4
+indexes,pointwise,exactextract Python,exact-feature-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,direct,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextract Python,exact-raster-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,direct,query,1,14,14,8,6,0,0,0,6
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,direct,query,1,14,14,13,1,0,0,0,1
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,direct,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,exactextractr,exactextractr-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,direct,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,terra,terra-grid-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Terrio,terrio-cog,direct,query,1,14,14,9,4,1,0,0,4
+indexes,pointwise,Terrio,terrio-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Cogzilla,cogzilla-cog,direct,query,1,14,14,12,2,0,0,0,2
+indexes,pointwise,Cogzilla,cogzilla-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,direct,query,1,14,14,9,5,0,0,0,5
+indexes,pointwise,GDAL raster zonal-stats,gdal-feature-rows-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,direct,query,1,14,14,14,0,0,0,0,0
+indexes,pointwise,GDAL raster zonal-stats,gdal-raster-rows-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Boundary integral,prefix-direct-cog,direct,query,1,14,14,7,6,0,1,0,7
+indexes,pointwise,Boundary integral,prefix-direct-cog,direct,all-in,1,14,14,14,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,plan-cog,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,plan-cog,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-integral,plan-cog,query,1,2,2,1,0,0,1,0,0
+indexes,pointwise,Summed-area table,numpy-integral,plan-cog,all-in,1,2,2,1,0,1,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,auto,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,auto,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-integral,auto,query,1,2,2,1,0,0,1,0,0
+indexes,pointwise,Summed-area table,numpy-integral,auto,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-direct,plan-skv,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,plan-skv,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-integral,plan-skv,query,1,2,2,1,0,0,1,0,1
+indexes,pointwise,Summed-area table,numpy-integral,plan-skv,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-direct,plan,total,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-integral,plan,query,1,2,2,1,0,1,0,0,0
+indexes,pointwise,Summed-area table,numpy-integral,plan,all-in,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,direct,total,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-integral,direct,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-integral,direct,all-in,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,direct-cog,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-direct,direct-cog,all-in,1,2,2,1,1,0,0,0,1
+indexes,pointwise,Summed-area table,numpy-integral,direct-cog,query,1,2,2,2,0,0,0,0,0
+indexes,pointwise,Summed-area table,numpy-integral,direct-cog,all-in,1,2,2,1,0,1,0,0,0
+blocks,pointwise,Cogzilla,cogzilla-blocks,plan,total,1,16,16,16,0,0,0,0,0
+blocks,pointwise,Cogzilla,cogzilla-blocks,direct,total,1,16,16,16,0,0,0,0,0
+blocks,pointwise,Cogzilla,cogzilla-blocks,auto,query,1,16,16,16,0,0,0,0,0
+blocks,pointwise,Cogzilla,cogzilla-blocks,auto,all-in,1,16,16,1,15,0,0,0,15
+blocks,pointwise,Cogzilla,cogzilla-blocks,plan-skv,query,1,16,16,16,0,0,0,0,0
+blocks,pointwise,Cogzilla,cogzilla-blocks,plan-skv,all-in,1,16,16,1,15,0,0,0,15

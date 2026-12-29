@@ -1,5 +1,7 @@
 # Skarve competitive evaluation
 
+**Experimental `d4207ab` · [HOLD](v06/README.md)** · [Two reproducible failures](v06/GATES.md) · [Registered decisions](v06/REGISTERED.md) · [Losses over 5%](v06/TARGETS.md) · [Reproduce](v06/METHODS.md)
+
 **Replacement `3071aa4` · [HOLD](RECHECK.md)** · [All measured losses](RECHECK_LOSSES.md) · [Sprint targets over 5%](SPRINT.md) · [Reproduce](REPRODUCE.md#preserve-a-replacement-candidate-separately)
 
 ## Original candidate `63efb72`

@@ -487,6 +487,56 @@ def layouts(report,extra):
     return "\n\n".join(lines)+"\n"
 
 
+def endpoint_signals(rows):
+    """Partition all warm external loss signals at the requested endpoints, once each."""
+    for r in rows:
+        if r["kind"]!="external":
+            continue
+        group=r["panel"]
+        end=4 if group in ("fixed","arrivals","bundle") else 1
+        if r["clock"]=="reuse" and r["target"] in ("plan","plan-disk","plan-skv"):
+            yield "main",r
+        elif r["clock"] in ("total","query") and r["horizon"]==end:
+            if group in (*d.BANDS,"positions","blocks"):
+                yield "stacks",r
+            elif (r["rival"] in ("burn-parquet-index","numpy-integral","prefix-map")
+                  or r["rival"].endswith("-cog") or r["target"].endswith("-cog")):
+                yield "prepared",r
+            else:
+                yield "main",r
+
+
+def extra_losses(lines,selected,all_rows):
+    """Display the price of changing the input representation beside each warm loss."""
+    def key(r):
+        return tuple(r[k] for k in ("panel","case","selection","cpus","target","rival","horizon"))
+    paid={key(r):r for r in all_rows if r["kind"]=="external" and r["clock"]=="all-in"}
+    for family,title,explanation in [
+            ("stacks","Stack selections","The screen covers four selections and both Cogzilla follow-ups. "
+             "The plan clock includes preparation on its first and only use. "
+             "See [layout options](LAYOUTS.md) for all internal controls."),
+            ("prepared","Prepared files and value indexes",
+             "The mapped integral tables, [tiled inputs](CONVERSIONS.md) and BURN Parquet operator "
+             "all take work to create. The BURN operator stores polygon intersections on a particular "
+             "grid. An integral table also depends on the raster values.")]:
+        data=[]
+        for label,r in selected:
+            if label!=family:
+                continue
+            bill=paid.get(key(r))
+            must((bill is not None)==(r["clock"]=="query"),"Missing paired conversion price")
+            data.append([r["panel"],r["case"],r["cpus"],r["selection"],r["target"],r["rival"],
+                         number(r["target_ms"],6),number(r["rival_ms"],6),number(r["ratio"],6),
+                         r["pointwise_direction"],number(bill["ratio"],6) if bill else "—"])
+        if data:
+            lines.extend(["## "+title,explanation+" Each row is an external loss signal before "
+                          "conversion pricing. The last column gives the paired ratio after each "
+                          "side pays its own conversion once. A dash means neither reader requires "
+                          "a conversion. Directions use pointwise intervals on the original clock.",
+                          grid(["Panel","Workload","CPUs","Bands","Path","Rival","Target ms","Rival ms",
+                                "Ratio","Direction","Paid ratio"],sorted(data),text=(0,1,3,4,5,9))])
+
+
 def loss_index(report,extra):
     all_rows=targets.combined(report)
     signals=extra["losses"]
@@ -495,7 +545,7 @@ def loss_index(report,extra):
            "[All supplemental pairs](export/comparisons.csv) · [Registered decisions](export/registered-decisions.csv)",
            "Each signal has one run, workload, selection, CPU count, target, rival, accounting "
            "boundary and horizon. The cutoff is a median rival-to-target ratio below 20/21. "
-           "Tables contain the marginal medians and the paired ratio at full recorded precision. "
+           "CSV files contain the marginal medians and the paired ratio at full recorded precision. "
            "A measured difference can be too uncertain to support a formal loss. "
            "[Every registered stage](export/registered-stages.csv) also gives the non-selected "
            "replications and their flags. The rows below count only the selected stage. "
@@ -528,29 +578,30 @@ def loss_index(report,extra):
                       f"{len({targets.cell_key(r) for r in losses}):,} cells, with {link}. "
                       "Controls can have different preparation requirements. "
                       "For the same-path order only, see [version pairs](export/versions.csv)."])
-    lines.extend(["## One-shot and prepared settings",
-                  "This table keeps the warm request or total clock, with the selected registered stage. "
-                  "It omits all-in sensitivity rows, prebuilt BURN weights, [converted alternatives](CONVERSIONS.md) and the separately enumerated "
-                  "stack selections. Every excluded view can be inspected through the panel links above. "
-                  "Fixed, bundle and sequential work use the final four-application endpoint, with the "
-                  "later reuse clock shown separately for fixed plans. The last column is either a "
-                  "formal decision or a descriptive pointwise direction marked by an asterisk."])
-    show=[r for r in signals if r["kind"]=="external" and r["panel"] not in (*d.BANDS,"positions","blocks")
-          and r["rival"] not in ("burn-parquet-index","numpy-integral","prefix-map")
-          and not r["rival"].endswith("-cog") and not r["target"].endswith("-cog") and r["clock"] in ("total","query","reuse")
-          and (r["panel"] not in ("fixed","arrivals","bundle") or
-               (r["target"] in ("plan","plan-disk","plan-skv") and r["horizon"] in (4,0)))]
+    selected=list(endpoint_signals(signals))
+    show=[r for label,r in selected if label=="main"]
+    lines.extend(["## One-shot and four-call settings",
+                  "The detailed tables list every external loss signal on the query or total clock "
+                  "for a single request or the full four-call sequence. The registered comparison "
+                  "uses its selected stage. Additional rows cover steady reuse of a fixed plan. "
+                  "See the panel links above for earlier prefixes, incremental clocks and losses "
+                  "that appear only with conversion fees. Stack selections and prepared files have "
+                  "their own tables below. An asterisk marks a pointwise direction."])
+    displayed=0
     for panel in ("registered","primary","coverage","sparse","indexes","startup","fixed","arrivals","bundle"):
         subset=sorted((r for r in show if r["panel"]==panel),
                       key=lambda x:(x["case"],x["cpus"],x["target"],x["clock"],x["ratio"]))
         if not subset:
             continue
-        data=[[r["case"],r["cpus"],r["target"],r["clock"],r["rival"],number(r["target_ms"],5),
-               number(r["rival_ms"],5),number(r["ratio"],6),
+        displayed+=len(subset)
+        data=[[r["case"],r["cpus"],r["target"],r["clock"],r["rival"],number(r["target_ms"],6),
+               number(r["rival_ms"],6),number(r["ratio"],6),
                r["verdict"] if r["scope"]!="pointwise" else r["pointwise_direction"]+"*"] for r in subset]
         lines.extend(["### "+panel.capitalize(),
                       grid(["Workload","CPUs","Path","Clock","Rival","Target ms","Rival ms","Ratio","Evidence"],
                            data,text=(0,2,3,4,8))])
+    must(displayed==len(show),"Unlisted external signal")
+    extra_losses(lines,selected,all_rows)
     return "\n\n".join(lines)+"\n"
 
 

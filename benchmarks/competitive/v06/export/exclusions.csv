@@ -1,0 +1,85 @@
+panel,stage,case,selection,cpus,engine,reason,run,counts,planned,round,status
+registered,primary,three,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,three,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,thirty,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,thirty,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,drive,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,drive,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,admin,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,admin,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,coast,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,coast,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,boxes,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,boxes,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,retail,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,retail,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,hex,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,hex,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,landsat,all,4,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,landsat,all,4,cogzilla,"Round 0 · BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415586984,"{""unavailable"":21}",21,,failed
+registered,primary,landsat,all,1,terra,Ellipsoidal cell fraction,52415586984,"{""ok"":21}",21,,different definition
+registered,primary,landsat,all,1,cogzilla,"Round 0 · BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415586984,"{""unavailable"":21}",21,,failed
+primary,supplement,landsat,all,4,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415767433,"{""failed"":1,""unavailable"":13}",13,0,
+primary,supplement,landsat,all,1,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415767433,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_three,spread,4,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_thirty,spread,4,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_stores,spread,4,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_three,spread,1,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_thirty,spread,1,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+belgium,supplement,brussels_20_stores,spread,1,cogzilla,KeyError 'b20_sum',52415772725,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,all,4,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,last,4,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,first,4,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,spread,4,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,weather,spread,4,cogzilla,KeyError 'b20_count',52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,stack,all,4,cogzilla,"BadRequestError bbox request spans 720 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,stack,spread,4,cogzilla,KeyError 'b20_sum',52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,all,1,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,last,1,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,first,1,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,landsat,spread,1,cogzilla,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,weather,spread,1,cogzilla,KeyError 'b20_count',52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,stack,all,1,cogzilla,"BadRequestError bbox request spans 720 source blocks, exceeding limit (512)",52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+known,supplement,stack,spread,1,cogzilla,KeyError 'b20_sum',52415777921,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,byte,spread,4,cogzilla,KeyError 'b5_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,smooth,all,4,exactextractr,"[""inner"",0,""sum"",-2561065984,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,4,terra-grid,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,4,terrio,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,4,exact-raster,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,4,terra-grid,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,4,exactextractr,"[""inner"",0,""sum"",2100523648,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,4,terrio,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,4,exact-raster,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,4,exactextractr,"[""inner"",0,""sum"",-2561065984,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,4,terra-grid,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,4,exact-raster,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,4,terrio,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,4,exactextractr,"[""inner"",0,""sum"",2100523648,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,4,cogzilla,KeyError 'b9_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,smooth,spread,4,terra-grid,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,4,terrio,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,4,exact-raster,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,noise,spread,4,cogzilla,KeyError 'b7_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,byte,spread,1,cogzilla,KeyError 'b5_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,smooth,all,1,terrio,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,1,exact-raster,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,1,terra-grid,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,all,1,exactextractr,"[""inner"",0,""sum"",-2561065984,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,1,exactextractr,"[""inner"",0,""sum"",2100523648,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,1,exact-raster,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,1,terrio,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,last,1,terra-grid,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,1,exact-raster,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,1,exactextractr,"[""inner"",0,""sum"",-2561065984,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,1,terra-grid,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,first,1,terrio,"[""inner"",0,""sum"",-2561065886.5,-2410415084.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,1,terrio,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,1,exact-raster,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,1,exactextractr,"[""inner"",0,""sum"",2100523648,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,1,terra-grid,"[""inner"",0,""sum"",2100523595.5,1976963252.0]",52415802879,"{""invalid"":14}",13,0,
+unseen,supplement,smooth,spread,1,cogzilla,KeyError 'b9_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+unseen,supplement,noise,spread,1,cogzilla,KeyError 'b7_count',52415802879,"{""failed"":1,""unavailable"":13}",13,0,
+positions,supplement,landsat,spread,4,cogzilla-per-band,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52426788351,"{""failed"":1,""unavailable"":13}",13,0,
+positions,supplement,landsat,spread,4,cogzilla-columns,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52426788351,"{""failed"":1,""unavailable"":13}",13,0,
+positions,supplement,landsat,spread,1,cogzilla-columns,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52426788351,"{""failed"":1,""unavailable"":13}",13,0,
+positions,supplement,landsat,spread,1,cogzilla-per-band,"BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",52426788351,"{""failed"":1,""unavailable"":13}",13,0,
