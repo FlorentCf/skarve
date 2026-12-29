@@ -18,6 +18,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    next-factors)
+        components=(py engine)
+        series=()
+        reference=(admin boxes)
+        ;;
     next-primary|next-startup|next-belgium|next-known|next-unseen)
         components+=(r cogzilla)
         series=()
@@ -309,7 +314,7 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon ]]; then driver="${STUDY#next-}"; fi
+            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors ]]; then driver="${STUDY#next-}"; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then
