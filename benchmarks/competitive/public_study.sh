@@ -18,6 +18,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    next-positions)
+        components+=(cogzilla)
+        series=()
+        reference=(landsat weather stack)
+        ;;
     next-factors)
         components=(py engine)
         series=()
@@ -280,7 +285,7 @@ case "$1" in
         fi
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == bands || $STUDY == next-belgium ]]; then
+        if [[ $STUDY == bands || $STUDY == next-belgium || $STUDY == next-positions ]]; then
             phase="reproduce Belgium's two original rasters and three all-band references"
             base="$work/brussels"
             mkdir -p "$base"
@@ -314,7 +319,7 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors ]]; then driver="${STUDY#next-}"; fi
+            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors || $STUDY == next-positions ]]; then driver="${STUDY#next-}"; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then
