@@ -584,6 +584,10 @@ def columns(result):
     valid=[r for r in comparisons if r["n"] and r["clock"]!="all-in"]
     paid=[r for r in comparisons if r["n"] and r["clock"]=="all-in"]
     must(len(obs)==112 and len(counts)==16,"Missing partition controls")
+    must(len(valid)==64 and all(r["pointwise_direction"]=="win" for r in valid)
+         and len(paid)==32 and sum(r["pointwise_direction"]=="loss" for r in paid)==30
+         and {(r["case"],r["selection"],r["cpus"],r["target"]) for r in paid if not r["loss_over_5"]}
+             =={("landsat","all",4,t) for t in ("auto","plan-skv")},"Changed block cost results")
     lines.extend(["## Native block partitions",
                   "[Separate specification](BLOCKS.md) · [Raw observations](public/next-blocks) · "
                   "[Paired comparisons](export/comparisons.csv)",
@@ -599,5 +603,7 @@ def columns(result):
                   f"Partitioned Cogzilla cleared the 5% median margin against {sum(r['loss_over_5'] for r in valid)} "
                   f"of {len(valid)} eligible comparisons on these clocks and {sum(r['loss_over_5'] for r in paid)} "
                   f"of {len(paid)} when either SKV path is charged its conversion. "
-                  "The earlier refusals remain in the original records."])
+                  "Only the all-band four-CPU Landsat requests escaped this conversion penalty. "
+                  "All 64 comparisons before conversion pricing cleared the pointwise margin "
+                  "for Skarve. The earlier refusals remain in the original records."])
     return "\n\n".join(lines)+"\n"
