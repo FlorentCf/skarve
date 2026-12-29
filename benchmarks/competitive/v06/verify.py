@@ -129,11 +129,12 @@ def report(dest):
     export.mkdir()
     output(export/"runs.csv",ledger.csv_text(records,("study","run","review","driver","cpu")))
     output(export/"gates.json",data)
-    result=ledger.analyze(d.CASES_BY_GROUP)
+    result=ledger.analyze((*d.CASES_BY_GROUP,"positions"))
     ledger.write_csv(export,result)
     additional=targets.write(export,result)
     audit=recount.check(export/"comparisons.csv")
-    must(audit["specialist"]==54 and sum(x["slots"] for x in result["panels"].values())==39120,
+    must(audit["specialist"]==54 and sum(result["panels"][k]["slots"] for k in d.CASES_BY_GROUP)==39120
+         and result["panels"]["positions"]["slots"]==2016,
          "Wrong timing denominator")
     must(audit["losses"]==sum(r["loss_over_5"] for r in result["comparisons"]) and
          len(result["losses"])==sum(r["loss_over_5"] for r in targets.combined(result)),

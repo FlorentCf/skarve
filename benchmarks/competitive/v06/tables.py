@@ -382,7 +382,7 @@ def loss_index(report,extra):
            "specialist endpoint is included in fixed and arrivals. The separate "
            "[long diagnostic](LONG.md) has its own complete prefix ledger."]
     panels=[]
-    for name in ["registered",*d.CASES_BY_GROUP,"bundle"]:
+    for name in ["registered",*d.CASES_BY_GROUP,"bundle","positions"]:
         tests=[r for r in all_rows if r["panel"]==name and r["kind"]=="external"]
         if not tests:
             continue
@@ -409,7 +409,7 @@ def loss_index(report,extra):
                   "Fixed, bundle and sequential work use the final four-application endpoint, with the "
                   "later reuse clock shown separately for fixed plans. The last column is either a "
                   "formal decision or a descriptive pointwise direction marked by an asterisk."])
-    show=[r for r in signals if r["kind"]=="external" and r["panel"] not in d.BANDS
+    show=[r for r in signals if r["kind"]=="external" and r["panel"] not in (*d.BANDS,"positions")
           and r["rival"]!="burn-parquet-index" and r["clock"] in ("total","query","reuse")
           and (r["panel"] not in ("fixed","arrivals","bundle") or
                (r["target"] in ("plan","plan-disk","plan-skv") and r["horizon"] in (4,0)))]

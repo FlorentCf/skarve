@@ -16,6 +16,9 @@ import gate_review
 import inference
 import ledger
 import targets
+import mask_review
+import positions
+import positional_worker
 import retention_review
 
 class Scoring(unittest.TestCase):
@@ -30,6 +33,37 @@ class Scoring(unittest.TestCase):
         self.assertEqual(slots,dict(primary=4032,fixed=4312,arrivals=2160,coverage=2940,sparse=2744,
                                     startup=756,belgium=7392,known=7392,unseen=7392))
         self.assertEqual(sum(slots.values()),39120)
+
+    def test_recheck_schedule(self):
+        src={name:dict(bands=9) for name in positions.CASES}
+        slots=list(audit.expected_rows("positions",src))
+        self.assertEqual(len(slots),2016)
+        self.assertEqual(len({(k,row[2]) for k,row in slots}),len(slots))
+        self.assertEqual({k[-1] for k,row in slots},set(positions.READERS))
+        self.assertTrue(all(k[2]=="spread" and row[0]==k[1]+"-spread" for k,row in slots))
+
+    def test_columns(self):
+        bands=[5,1,4,2]
+        stats=["sum","count","mean"]
+        for numbers,mode in [(bands,"source"),([1,2,3,4],"position")]:
+            row={"id":7,**{f"b{i}_{field}":v for i in numbers for field,v in [("count",2),("sum",2*i)]}}
+            ids,cols,how,fields=positional_worker.evaluate([row],bands,stats)
+            self.assertEqual(ids,["7"])
+            self.assertEqual([x[0] for x in cols[2::3]],numbers)
+            self.assertEqual(how,mode)
+            self.assertEqual(fields,sorted(row))
+            audit.validate_schema("cogzilla-columns",dict(bands=5,fields=stats),"spread",
+                                  dict(output_names=fields,column_mode=how,api_calls=1))
+        with self.assertRaises(KeyError):
+            positional_worker.evaluate([{"id":"a","b1_sum":3}],bands,stats)
+        self.assertEqual(positional_worker.evaluate([{"id":"a","sum":0,"count":0}],[7],stats)[:3],
+                         (["a"],[[0],[0],[None]],"single"))
+
+    def test_mask_scalar(self):
+        bands=list(mask_review.values())
+        self.assertEqual([b["masked"] for b in bands],[-2410415084,1976963252])
+        self.assertEqual([b["unmasked"] for b in bands],[-2561065886.5,2100523595.5])
+        self.assertEqual([b["float32"] for b in bands],[-2561065984,2100523648])
 
     def test_schedules(self):
         for k,n in [(k,d.REUSE) for k in ("bundle","arrivals","fixed")]:

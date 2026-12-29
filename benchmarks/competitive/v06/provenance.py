@@ -17,7 +17,7 @@ PREFIX="benchmarks/competitive/"
 WORKFLOW=".github/workflows/benchmark-sota.yml"
 FIRST=(*ADVERSARIAL,"next-gate")
 TIMED=("family",*("next-"+p for p in d.CASES_BY_GROUP))
-OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors")
+OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors","next-positions")
 EXPERIMENTS=(*FIRST,*TIMED,*OTHER)
 ALLOWED={"audit_decisions.py","study.py","public_study.sh","public_review.py","public_record.py",
          "data/manifest.json","README.md"}
@@ -148,6 +148,10 @@ def audit(require_all=True):
     if "next-factors" in rows:
         must(rows["next-factors"]["start"]>max(rows[k]["review_end"] for k in ("next-coverage","next-horizon")),
              "Wrong diagnostic order")
+    if "next-positions" in rows:
+        must(rows["next-positions"]["start"]>rows["next-unseen"]["review_end"]
+             and rows["next-positions"]["driver"]=="de673d0883e8c11afc73c499cac87f10d6d022ee",
+             "Incorrect Cogzilla diagnostic order or code")
     return list(rows.values())
 
 

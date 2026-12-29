@@ -64,7 +64,7 @@ const panels = [
   ["registered","Registered 9"],["versions","Same-path vs RC"],["specialist","Four-call family"],["primary","Paired 9"],
   ["coverage","Coverage"],["sparse","Sparse"],["startup","Cold start"],
   ["fixed","Fixed zones"],["arrivals","Sequential arrivals"],["bundle","Four-layer bundle"],
-  ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],
+  ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],["positions","Cogzilla recheck"],
   ["*","All comparisons"]
 ];
 const groups = [["external","External readers"],["previous","Previous engine"],["internal","Internal controls"],["*","All groups"]];
@@ -123,7 +123,7 @@ function drawRows() {
     const tr = tag("tr");
     cell(tr,r.panel).append(tag("small",r.scope));
     const key = cell(tr,r.case);
-    if (["belgium","known","unseen"].includes(r.panel)) key.append(tag("small",r.selection));
+    if (["belgium","known","unseen","positions"].includes(r.panel)) key.append(tag("small",r.selection));
     cell(tr,r.cpus,"num");
     cell(tr,r.target);
     cell(tr,r.rival);

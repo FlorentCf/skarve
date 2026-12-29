@@ -19,7 +19,7 @@ def priority(r):
         if t=="plan-disk":
             return "persisted plan","Split ID validation, file write, reload and first application"
         return "fixed-polygon reuse","Compare stencil construction against each cumulative query"
-    if group in d.BANDS or name=="landsat":
+    if group in d.BANDS or group=="positions" or name=="landsat":
         if t.startswith("plan"):
             return "plan construction","Split stencil build from the selected-band reads"
         if t in ("auto","skarve-skv"):

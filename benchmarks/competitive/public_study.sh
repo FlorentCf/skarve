@@ -18,6 +18,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    next-indexes)
+        components+=(r cogzilla fiona)
+        series=()
+        reference=(three thirty drive admin coast boxes retail hex landsat)
+        ;;
     next-positions)
         components+=(cogzilla)
         series=()
@@ -304,7 +309,7 @@ case "$1" in
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
-        elif [[ $STUDY == family || $STUDY == next-primary || $STUDY == sessions ]]; then
+        elif [[ $STUDY == family || $STUDY == next-primary || $STUDY == next-indexes || $STUDY == sessions ]]; then
             phase="reproduce original RC input state"
             "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then
@@ -319,7 +324,7 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors || $STUDY == next-positions ]]; then driver="${STUDY#next-}"; fi
+            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors || $STUDY == next-positions || $STUDY == next-indexes ]]; then driver="${STUDY#next-}"; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from contract import encode
 import design as d
 import ledger
+import mask_review
 import study
 from evidence import must
 from tables import COLUMN_NAMES, SCORES, grid, number
@@ -99,6 +100,26 @@ def eligibility(result,items):
            "reason and status counts per setting. The two terra adapters implement different area "
            "definitions on a geographic grid. The original terra is excluded even when it happens "
            "to agree. The planar adapter is checked on its own answers."]
+    if "unseen" in result["panels"]:
+        masks=mask_review.score()
+        lines.extend(["### Int16 mask on the unseen stack",
+            "The first mismatch on each affected request is the sum for the inner rectangle. "
+            "An [integer reconstruction](mask_review.py) gives an area of 235,994 pixel equivalents "
+            "and a valid area of 222,112. The first requested band is 1 for all or first and 9 for "
+            "last or spread. Each of the 448 original answers from the four readers below, including "
+            "warm-ups, has the first discrepancy predicted by this table.",
+            grid(["First band","Correct with mask","All pixels","All pixels as Float32"],
+                 [[r[k] for k in ("band","masked","unmasked","float32")] for r in masks],text=()),
+            "The exact-raster, Terrio and terra-grid results agree with the all-pixels column. "
+            "The exactextractr result agrees with that sum rounded to Float32. This is consistent "
+            "with omitting the mask in these configurations. It does not identify which layer in "
+            "a reader or binding was responsible. The exact-feature and GDAL paths passed. "
+            "All 32 failed settings stay excluded.",
+            "### Cogzilla selection adapter",
+            "The first spread adapter assumed source-band column names for a nonconsecutive request. "
+            "A missing name prevented inspection of six results on the new stacks. "
+            "The [separate recheck](COLUMNS.md) tested both naming conventions and one band per "
+            "call. The original failures are benchmark limitations and remain in this table."])
     details=defaultdict(list)
     for r in items:
         details[r["panel"],r["stage"],r["engine"]].append(r)

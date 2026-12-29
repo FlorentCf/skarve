@@ -196,7 +196,7 @@ def compare(report):
         group,name,shape,cpu,target=key
         if target not in targets(group):
             continue
-        for other in d.readers(group,report["sources"][name]["bands"]):
+        for other in audit.roster(group,report["sources"][name]["bands"]):
             if target==other:
                 continue
             peer=(*key[:-1],other)
@@ -293,7 +293,7 @@ def write_csv(dest,report):
 
 
 if __name__=="__main__":
-    panels=[k for k in d.CASES_BY_GROUP if (HERE/"public"/("next-"+k)).is_dir()]
+    panels=[k for k in (*d.CASES_BY_GROUP,"positions") if (HERE/"public"/("next-"+k)).is_dir()]
     report=analyze(panels,include_registered=(HERE/"public/family").is_dir())
     for name,study_data in report["panels"].items():
         print(name,study_data["slots"],len(study_data["cells"]),Counter(r["eligible"] for r in study_data["cells"]))

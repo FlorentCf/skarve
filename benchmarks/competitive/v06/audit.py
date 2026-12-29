@@ -9,6 +9,8 @@ import sys
 
 from contract import HEAD, BASE, HERE, TYPES, select, resolved
 import design as d
+import positions
+import positional_worker
 from gate_review import authenticate
 from agreement import CASES, FIELDS, ROOT, MANIFEST, REG, finite_number
 from evidence import must, read_json
@@ -26,7 +28,30 @@ METER = ("cpu_ms","rss_mib","logical_read","physical_read","client_ms")
 HORIZONS = {"fixed","arrivals"}
 
 
+def cases(panel):
+    return positions.CASES if panel=="positions" else d.CASES_BY_GROUP[panel]
+
+
+def roster(panel,n):
+    return positions.READERS if panel=="positions" else d.readers(panel,n)
+
+
 def validate_sources(panel, meta, raw):
+    if panel=="positions":
+        must(raw["panel"]==panel and set(raw["sources"])==set(positions.CASES)
+             and raw["files"].keys()==set(positions.FILES), "Wrong recheck")
+        for group,names in d.BANDS.items():
+            subset={k:raw["sources"][k] for k in names}
+            validate_sources(group,meta,dict(raw,panel=group,sources=subset))
+            original=HERE/"public"/("next-"+group)/"probes.json"
+            if original.exists():
+                old=read_json(original)["sources"]
+                for key,source in subset.items():
+                    # GeoPackages can differ in SQLite timestamps. The geometry and
+                    # ordered feature IDs are independently checked in stacks.py.
+                    must(all(v==old[key][k] for k,v in source.items() if k!="zones"),
+                         "Divergent recheck source "+key)
+        return
     must(raw["panel"]==panel and set(raw["sources"])==set(d.CASES_BY_GROUP[panel]), "Study identity")
     refs = read_json(ROOT/"data/definitions/planar.json")
     ext = raw["extensions"]
@@ -75,7 +100,7 @@ def expected_builds(panel, sources):
         return
     for cpu in d.cpu_order(panel):
         seen=set()
-        for name in d.CASES_BY_GROUP[panel]:
+        for name in cases(panel):
             spec=sources[name]
             key,n=spec["source"],spec["bands"]
             if key in seen:
@@ -148,19 +173,19 @@ def summarize_builds(panel, spec, raw_rows, operators):
 
 def expected_rows(panel,sources):
     for cpu in d.cpu_order(panel):
-        for name in d.CASES_BY_GROUP[panel]:
+        for name in cases(panel):
             n=sources[name]["bands"]
             for group in d.jobs(panel):
-                for shape in d.shapes(panel):
-                    workload=d.label(group,name,shape)
+                for shape in ((positions.SHAPE,) if panel=="positions" else d.shapes(panel)):
+                    workload=f"{name}-{shape}" if panel=="positions" else d.label(group,name,shape)
                     stage=d.series(group)
                     count=d.reps(group)
                     boundary=d.boundary(group)
                     for rep in range(count+1):
                         seed=f"{REG['seed']}/{workload}/{boundary}/{cpu}/{stage}/{rep}"
-                        roster=list(d.readers(group,n))
-                        random.Random(seed).shuffle(roster)
-                        for pos,key in enumerate(roster):
+                        order=list(roster(group,n))
+                        random.Random(seed).shuffle(order)
+                        for pos,key in enumerate(order):
                             yield (group,name,shape,cpu,key), (workload,cpu,rep,pos,key,stage,count,boundary)
 
 
@@ -168,6 +193,16 @@ def clock(r,panel):
     if panel in HORIZONS:
         return changing.prefix_times(r)
     return [r["time_ms"]]
+
+
+def validate_schema(method,spec,shape,row):
+    selected=select(spec["bands"],shape)
+    grouped=method=="cogzilla-columns"
+    names=row["output_names"]
+    raw=[s for s in spec["fields"] if s!="mean"]
+    mode,keys=positional_worker.ordered_keys(selected if grouped else selected[:1],raw,set(names))
+    must(names==sorted(set(names)) and {"id",*keys}<=set(names) and row["column_mode"]==mode
+         and row["api_calls"]==(1 if grouped else len(selected)), "Unverified column ordering")
 
 
 def validation(meta, panel, name, shape, cpu, method, spec, row):
@@ -194,6 +229,8 @@ def validation(meta, panel, name, shape, cpu, method, spec, row):
         if method in {"direct","rc-direct",*METHODS,*d.recipes(panel,spec["bands"])}:
             must(row.get("mapped")== (BASE if method.startswith("rc-") else HEAD),
                  "Inconsistent measured library")
+    if method in positions.OTHERS:
+        validate_schema(method,spec,shape,row)
     if method=="zonal-r":
         must(changing.weight_receipt(row),"Incomplete zonal-r")
     through=clock(row,panel)
@@ -250,6 +287,11 @@ def check_study(panel):
         cell=dict(**group_id(key,meta["run"]),eligible=good,planned=d.reps(group),
                   statuses=dict(Counter(r["status"] for r in batch)),first_failure=failed.get(key),
                   bands=select(spec["bands"],shape),features=spec["count"])
+        if method in positions.OTHERS and "column_mode" in batch[0]:
+            fields=("column_mode","output_names","api_calls")
+            must(all(all(r[k]==batch[0][k] for k in fields) for r in batch if r.get("ok")),
+                 "Non-deterministic naming")
+            cell.update({k:batch[0][k] for k in fields})
         if good:
             rows=batch[1:]
             horizons=[clock(r,group) for r in rows]
@@ -272,7 +314,7 @@ def check_study(panel):
 
 
 if __name__=="__main__":
-    for panel in sys.argv[1:] or d.CASES_BY_GROUP:
+    for panel in sys.argv[1:] or (*d.CASES_BY_GROUP,"positions"):
         if not (HERE/"public"/("next-"+panel)).exists():
             continue
         report=check_study(panel)
