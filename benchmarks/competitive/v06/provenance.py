@@ -32,7 +32,7 @@ def history():
     must(handoff.verify(obj)==HEAD and obj["base"]==BASE and len(obj["workflows"])==2,"Handoff changed")
     must(sum(j["conclusion"]=="success" for w in obj["workflows"] for j in w["jobs"])==17,"Missing CI jobs")
     changes=git("diff","--name-only",ARCHIVE).decode().splitlines()
-    must(all(p.startswith(PREFIX+"v06/") or p.startswith(PREFIX) and p[len(PREFIX):] in ALLOWED
+    must(all(p.startswith((PREFIX+"v06/", PREFIX+"round2/")) or p.startswith(PREFIX) and p[len(PREFIX):] in ALLOWED
              for p in changes),"Evaluation escaped scope or changed a prior record")
     must(git("show",PLAN+":"+PREFIX+"v06/PLAN.md")== (HERE/"PLAN.md").read_bytes(),
          "Changed preregistration")

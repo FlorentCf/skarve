@@ -52,6 +52,19 @@ uses the resulting values. Require lossless integers end to end or a clear
 refusal before returning rows when the consumer cannot represent a key.
 Cover records, columns, and both signed and unsigned boundaries.
 
+## One-command witness
+
+Run `python -BS benchmarks/competitive/round2/check_keys.py` from the
+evaluation checkout to check the archived Node output. Exit 1 reproduces
+the collision. To test a different binding, supply the absolute path to
+its `bindings/node/index.mjs` as the sole argument, with Node dependencies
+installed and `SKARVE_LIBRARY` set to the matching library. The
+[driver](check_keys.py) restores the five original Python-written files
+from the public record into a temporary directory, including the decimal
+string control, and runs [the same Node queries](identity.mjs). No Python
+Skarve install is needed. Exit 0 requires all six exact key strings, sums
+and counts. An explicit refusal returns 2 for inspection.
+
 ## What passed
 
 * On Python, all six fixtures matched fresh, RAM, function load and class

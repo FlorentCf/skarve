@@ -68,6 +68,18 @@ bucketed and ordinary scans and the analogous general-edge path. Require
 that every 5–8 ULP case survives, with 0–4 still snapped, across signs,
 axis swaps, tile sizes and reader paths. Retain the prior rectangle gates.
 
+## Independent area check
+
+[Exact clipping](support_oracle.py) reads the georeference and the signed
+samples from each fixture TIFF. For all 432 geometries it clips the actual
+world-coordinate ring against each valid cell with rational arithmetic and
+uses the shoelace formula. In all 144 matched triples the flat edge, near
+step and far step give **identical valid area by value** before any
+rounding rule is applied. Applying the four-ULP convention to the
+full-width sliver then reproduces all analytic expectations including the
+lower median. Run `python -BS benchmarks/competitive/round2/support_oracle.py`
+from the evaluation checkout.
+
 ## Separate multi-block control
 
 The [orthogonal matrix](orthogonal.py) returned 132,480 correct feature
