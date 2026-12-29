@@ -92,8 +92,8 @@ These tests do not establish that every possible allocation is bounded.
   transform including a single ULP and half a pixel, rotation, reversal, width,
   height, CRS or fixed choices. The two explicitly reprojected polygons
   matched the independent PROJ and GEOS reference on 24 rows. Without
-  opt-in the mismatched CRS was rejected. All 18,144 original affine rows
-  passed on each run.
+  opt-in the mismatched CRS was rejected. The affine check passed 9,072
+  rows per pass, 18,144 across both passes.
 * A nonconstant WGS84 example checked 48 rows using independent 24-point
   quadrature of ellipsoidal pixel area and fractional coverage on two
   differently masked layers. Worst scaled error was below 4 × 10⁻¹⁶.
@@ -136,7 +136,8 @@ checks. GET counts differed for 13. No profile with an explicit gap setting
 reread a payload byte across the 20 tests. Nine other profiles showed
 small duplicate reads. Keep those transport costs visible. On the sharded
 source each Skarve path used 8 cold GETs and 0 repeat GETs, including under
-the cap, and all 48 operation answers matched. This is verified local
+the cap. Counting HEAD as well gives 10 and 2 requests. All 48 operation
+answers matched. This is verified local
 loopback behavior. It makes no claim about public Internet latency.
 See [policy](../open_policy.py), [shards](../shard_access.py) and
 [raw diagnostics](public/probes).

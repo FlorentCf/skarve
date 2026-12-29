@@ -110,7 +110,11 @@ def encode(tables,source,candidate,parts):
     meta = verify(tables,source,candidate)
     plain = json.dumps(tables,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
     must(len(plain)<=LIMIT,"Oversized trial set")
-    payload = base64.urlsafe_b64encode(lzma.compress(plain,preset=5)).decode()
+    # Two public readbacks dropped bytes on page 181 of the long trajectory
+    # diagnostic. Recompress its verified JSON archive for transport only.
+    # The uncompressed content and original measurement receipt must match.
+    preset = 6 if meta["study"]=="next-horizon" else 5
+    payload = base64.urlsafe_b64encode(lzma.compress(plain,preset=preset)).decode()
     pages = [payload[j:j+PART] for j in range(0,len(payload),PART)]
     must(len(pages)<=parts*PER_JOB,"Choose more review parts")
     summary = dict(source=source,candidate=candidate,driver=meta["driver"],study=meta["study"],

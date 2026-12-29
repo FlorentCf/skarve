@@ -1,5 +1,5 @@
 """Loss inventory and comparisons that preserve run, clock and eligibility boundaries."""
-from collections import Counter
+from collections import Counter, defaultdict
 
 import design as d
 from evidence import must

@@ -47,6 +47,17 @@ def history():
 
 def incomplete_memory():
     """Keep the original adapter failure and check it against that driver's Git tree."""
+    stopped=read_json(HERE/"attempts/52420291800.json")
+    notices=read_json(HERE/"attempts/52420291800-annotations.json")
+    must(stopped["id"]==52420291800 and stopped["head_branch"]=="codex/competitive-evaluation"
+         and stopped["path"]==WORKFLOW and stopped["conclusion"]=="failure" and not stopped["artifacts"]
+         and len(stopped["jobs"])==1 and stopped["jobs"][0]["name"]=="locked-study"
+         and sorted(item["message"] for item in notices)==[
+             "Failure during acquire registered inputs at public_study.sh line 268",
+             *(f"Retry {n} after HTTPError 503" for n in (1,2,3))],"Missing aborted download")
+    git("merge-base","--is-ancestor",stopped["head_sha"],"HEAD")
+    must(git("show",stopped["head_sha"]+":"+PREFIX+"v06/retention.py")==(HERE/"retention.py").read_bytes(),
+         "Changed diagnostic after input failure")
     folder=HERE/"attempts/52418431065"
     meta=public_ledger.validate(folder,HEAD)
     raw=read_json(folder/"probes.json")
@@ -63,7 +74,7 @@ def incomplete_memory():
     must(len(raw["results"])==108 and len(good)==72 and len(before)==36 and
          all(r["engine"].startswith("plan") and r["reason"]=="Cell is empty" for r in before),
          "Original inspection failures changed")
-    return dict(study=meta["study"],run=meta["run"],driver=meta["driver"],
+    return dict(study=meta["study"],run=meta["run"],driver=meta["driver"],download_failure=stopped["id"],
                 review=read_json(folder/"review.json")["id"],adapter_errors=len(before),checked=len(good))
 
 

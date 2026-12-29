@@ -1,0 +1,88 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-29T01:13:03Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "90235d54475da731aa6a2050954661e51269fcf6",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52423273917",
+  "id": 52423273917,
+  "jobs": [
+    {
+      "completed_at": "2026-12-29T01:13:24Z",
+      "conclusion": "success",
+      "id": 162164360482,
+      "name": "study-review (4)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"d4207abdd091f4b67aad7f8b9edd692af6289c0a\", \"driver\": \"f4a36fdb7600cd52ca7cdccb9d60a8cbe4674d3f\", \"pages\": 225, \"part\": 4, \"parts\": 5, \"receipt\": \"da93027c728f00f015bee91e8c5d7ba129477eff9d76f7f3563e218d493178b3\", \"records\": 0, \"sha256\": \"645aff4816ab873dea45e0c7e2f830a523f76cb10dd741191bb26b567971c7db\", \"source\": 52419729107, \"study\": \"next-horizon\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-29T01:13:08Z"
+    },
+    {
+      "completed_at": "2026-12-29T01:13:23Z",
+      "conclusion": "success",
+      "id": 162164360995,
+      "name": "study-review (2)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"d4207abdd091f4b67aad7f8b9edd692af6289c0a\", \"driver\": \"f4a36fdb7600cd52ca7cdccb9d60a8cbe4674d3f\", \"pages\": 225, \"part\": 2, \"parts\": 5, \"receipt\": \"da93027c728f00f015bee91e8c5d7ba129477eff9d76f7f3563e218d493178b3\", \"records\": 0, \"sha256\": \"645aff4816ab873dea45e0c7e2f830a523f76cb10dd741191bb26b567971c7db\", \"source\": 52419729107, \"study\": \"next-horizon\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-29T01:13:08Z"
+    },
+    {
+      "completed_at": "2026-12-29T01:13:26Z",
+      "conclusion": "success",
+      "id": 162164361002,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"d4207abdd091f4b67aad7f8b9edd692af6289c0a\", \"driver\": \"f4a36fdb7600cd52ca7cdccb9d60a8cbe4674d3f\", \"pages\": 225, \"part\": 0, \"parts\": 5, \"receipt\": \"da93027c728f00f015bee91e8c5d7ba129477eff9d76f7f3563e218d493178b3\", \"records\": 0, \"sha256\": \"645aff4816ab873dea45e0c7e2f830a523f76cb10dd741191bb26b567971c7db\", \"source\": 52419729107, \"study\": \"next-horizon\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-29T01:13:08Z"
+    },
+    {
+      "completed_at": "2026-12-29T01:13:27Z",
+      "conclusion": "success",
+      "id": 162164361059,
+      "name": "study-review (1)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"d4207abdd091f4b67aad7f8b9edd692af6289c0a\", \"driver\": \"f4a36fdb7600cd52ca7cdccb9d60a8cbe4674d3f\", \"pages\": 225, \"part\": 1, \"parts\": 5, \"receipt\": \"da93027c728f00f015bee91e8c5d7ba129477eff9d76f7f3563e218d493178b3\", \"records\": 0, \"sha256\": \"645aff4816ab873dea45e0c7e2f830a523f76cb10dd741191bb26b567971c7db\", \"source\": 52419729107, \"study\": \"next-horizon\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-29T01:13:08Z"
+    },
+    {
+      "completed_at": "2026-12-29T01:13:24Z",
+      "conclusion": "success",
+      "id": 162164361232,
+      "name": "study-review (3)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"d4207abdd091f4b67aad7f8b9edd692af6289c0a\", \"driver\": \"f4a36fdb7600cd52ca7cdccb9d60a8cbe4674d3f\", \"pages\": 225, \"part\": 3, \"parts\": 5, \"receipt\": \"da93027c728f00f015bee91e8c5d7ba129477eff9d76f7f3563e218d493178b3\", \"records\": 0, \"sha256\": \"645aff4816ab873dea45e0c7e2f830a523f76cb10dd741191bb26b567971c7db\", \"source\": 52419729107, \"study\": \"next-horizon\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-29T01:13:08Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "unusable_pages": [
+    {
+      "length": 73,
+      "non_base64url_characters": {
+        "*": 3
+      },
+      "page": 181
+    }
+  ],
+  "updated_at": "2026-12-29T01:13:28Z"
+}
