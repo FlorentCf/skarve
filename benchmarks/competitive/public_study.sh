@@ -23,7 +23,7 @@ case "${STUDY:?}" in
         series=()
         reference=(three thirty drive admin coast boxes retail hex landsat)
         ;;
-    next-positions)
+    next-positions|next-blocks)
         components+=(cogzilla)
         series=()
         reference=(landsat weather stack)
@@ -324,7 +324,10 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon || $STUDY == next-factors || $STUDY == next-positions || $STUDY == next-indexes ]]; then driver="${STUDY#next-}"; fi
+            case "$STUDY" in
+                next-gate|next-smoke|next-depth|next-extent|next-metadata|next-retention|next-horizon|next-factors|next-positions|next-indexes|next-blocks)
+                    driver="${STUDY#next-}" ;;
+            esac
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then
