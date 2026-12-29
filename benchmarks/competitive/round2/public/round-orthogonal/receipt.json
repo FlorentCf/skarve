@@ -1,0 +1,27 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "be146b72c6523483521e507640e2d40269febb6adbbd7abd3aff57018218e930",
+    "skarve": "499a918c28cf5a6718d40952b30db2f179f712c6e626a86ea9778e7fbccdc7a0"
+  },
+  "candidate": "23155a0104652c80d4603c5bdca6d126e077a106",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "616a552e0f43a1558dd6b2c62db306605287f3d7",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "0d2647495b97f9644ebc9e758733943ef24f43076fd427bef44160a1c6ee281e",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52497840649,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "round-orthogonal"
+}
