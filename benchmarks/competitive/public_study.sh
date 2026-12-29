@@ -14,6 +14,12 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    round-admin)
+        test "$CANDIDATE" = 23155a0104652c80d4603c5bdca6d126e077a106
+        components+=(coverage)
+        reference=(admin)
+        series=()
+        ;;
     round-identity|round-step|round-orthogonal)
         test "$CANDIDATE" = 23155a0104652c80d4603c5bdca6d126e077a106
         components=(py engine)
@@ -242,7 +248,12 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == next-* ]]; then
+        if [[ $STUDY == round-admin ]]; then
+            phase="build the previous experimental control"
+            CANDIDATE=d4207abdd091f4b67aad7f8b9edd692af6289c0a bash "$root/env/install.sh" "$work/previous" engine
+            "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
+                --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
+        elif [[ $STUDY == next-* ]]; then
             phase="build the frozen RC for paired control and backward reads"
             if [[ $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]; then
                 case "$STUDY" in
@@ -271,9 +282,9 @@ case "$1" in
         if [[ $STUDY == round-identity ]]; then
             phase="install the candidate's locked Node binding dependency"
             npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/engine/bindings/node"
-        elif [[ $STUDY == next-coverage ]]; then
-            phase="build the second Rust coverage revision and R binding"
-            bash "$root/env/cbr.sh" "$work"
+        elif [[ $STUDY == next-coverage || $STUDY == round-admin ]]; then
+            phase="build the second Rust coverage revision"
+            if [[ $STUDY == next-coverage ]]; then bash "$root/env/cbr.sh" "$work"; fi
             mkdir "$work/new-burn"
             PYO3_PYTHON="$py" PYO3_BUILD_EXTENSION_MODULE=1 CARGO_TARGET_DIR="$work/rival-target" \
                 cargo build --manifest-path "$root/coverage_current/Cargo.toml" --locked --release -j 3
@@ -324,7 +335,7 @@ case "$1" in
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
-        elif [[ $STUDY == family || $STUDY == next-primary || $STUDY == next-indexes || $STUDY == sessions ]]; then
+        elif [[ $STUDY == round-admin || $STUDY == family || $STUDY == next-primary || $STUDY == next-indexes || $STUDY == sessions ]]; then
             phase="reproduce original RC input state"
             "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then
@@ -336,7 +347,7 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal ]]; then
+        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == round-admin ]]; then
             phase="round two $STUDY"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/${STUDY#round-}.py" "$work" "$work/probes.json"
