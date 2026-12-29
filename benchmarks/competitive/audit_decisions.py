@@ -33,15 +33,17 @@ def location(revision):
     if revision in (ENGINE,EARLY):
         return HERE/("data/rc" if revision==ENGINE else "data")
     # Keep this reader independent of the study code, including freeze.py.
-    path=HERE/"data/recheck/freeze.json"
+    experimental=revision=="d4207abdd091f4b67aad7f8b9edd692af6289c0a"
+    path=HERE/("v06/handoff.json" if experimental else "data/recheck/freeze.json")
+    branch="exp/v0.6-dominant" if experimental else "rc/v0.5.0"
     require(path.is_file(),"Unknown evaluation object")
     receipt=json.loads(path.read_bytes())
     require(revision==receipt["branch_commit"]==receipt["engine"]["commit"]==receipt["handoff"]["commit"]
             and len(revision)==40 and all(c in "0123456789abcdef" for c in revision)
-            and receipt["branch"]=="rc/v0.5.0" and len(receipt["workflows"])==2 and
+            and receipt["branch"]==branch and len(receipt["workflows"])==2 and
             all(w["head_sha"]==revision and w["conclusion"]=="success" for w in receipt["workflows"]),
             "Inconsistent replacement identity")
-    return HERE/"data/recheck/public/family"
+    return HERE/("v06/public/family" if experimental else "data/recheck/public/family")
 
 
 def clocks(directory, stage, names, cpus, n, revision):

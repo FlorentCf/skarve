@@ -70,7 +70,10 @@ def key(row):
 
 def resolve(primary, repeat, *, candidate=CANDIDATE):
     """The only function that decides which stage may support a claim."""
-    if candidate not in PRODUCTS:
+    if candidate == "d4207abdd091f4b67aad7f8b9edd692af6289c0a":
+        from v06 import handoff
+        must(handoff.verify(read_json(handoff.PATH))==candidate, "Wrong experiment")
+    elif candidate not in PRODUCTS:
         from freeze import RECHECK, frozen
         must((RECHECK/"freeze.json").is_file() and candidate==frozen(),"Unverified replacement")
     p = {key(r):r for r in primary["pairs"]}

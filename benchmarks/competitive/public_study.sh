@@ -18,6 +18,29 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
+    next-primary|next-startup|next-belgium|next-known|next-unseen)
+        components+=(r cogzilla)
+        series=()
+        case "$STUDY" in
+            next-primary) reference=(three thirty drive admin coast boxes retail hex landsat) ;;
+            next-startup) reference=(three thirty retail) ;;
+            next-belgium|next-known) reference=(landsat weather stack) ;;
+        esac
+        ;;
+    next-coverage|next-sparse|next-fixed)
+        series=()
+        reference=(three thirty drive retail admin hex boxes)
+        case "$STUDY" in
+            next-coverage) components+=(r cli r-current coverage) ;;
+            next-sparse) components+=(operators planar) ;;
+            next-fixed) components=(py engine) ;;
+        esac
+        ;;
+    next-arrivals)
+        series=()
+        components+=(r)
+        # verify_inputs checks every frozen reference as well as the four new layers.
+        ;;
     commands)
         components+=(cli terrio-cli)
         reference=(three thirty retail hex drive admin boxes)
@@ -212,12 +235,22 @@ case "$1" in
                 fi
             done
             cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
-        elif [[ $STUDY == changing ]]; then
+        fi
+        if [[ $STUDY == next-coverage ]]; then
+            phase="build the second Rust coverage revision and R binding"
+            bash "$root/env/cbr.sh" "$work"
+            mkdir "$work/new-burn"
+            PYO3_PYTHON="$py" PYO3_BUILD_EXTENSION_MODULE=1 CARGO_TARGET_DIR="$work/rival-target" \
+                cargo build --manifest-path "$root/coverage_current/Cargo.toml" --locked --release -j 3
+            cp "$work/rival-target/release/libcoverage_trials.so" "$work/new-burn/coverage_trials.so"
+        elif [[ $STUDY == changing || $STUDY == next-arrivals || $STUDY == next-fixed ]]; then
             phase="install geometry reuse readers"
             "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
-            micromamba create -y -p "$work/zonal-env" --file "$root/env/zonal-linux-64.lock"
-            bash "$root/env/zonal.sh" "$work"
+            if [[ $STUDY != next-fixed ]]; then
+                micromamba create -y -p "$work/zonal-env" --file "$root/env/zonal-linux-64.lock"
+                bash "$root/env/zonal.sh" "$work"
+            fi
         fi
         df -h "$work"
         ;;
@@ -231,9 +264,13 @@ case "$1" in
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
+        if [[ $STUDY == next-unseen ]]; then
+            echo "Transfer grids and answers generated together on this worker"
+            exit 0
+        fi
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == bands ]]; then
+        if [[ $STUDY == bands || $STUDY == next-belgium ]]; then
             phase="reproduce Belgium's two original rasters and three all-band references"
             base="$work/brussels"
             mkdir -p "$base"
@@ -247,12 +284,12 @@ case "$1" in
             "$py" "$root/rank_oracle.py" --work "$work/frozen" --output "$work/ranks/ref" --manifest "$work/ranks/receipt.json"
             cmp "$root/data/definitions/percentiles.json" "$work/ranks/receipt.json"
             "$py" "$root/verify_inputs.py" --work "$work" --higher --percentiles
-        elif [[ $STUDY == changing ]]; then
+        elif [[ $STUDY == changing || $STUDY == next-arrivals ]]; then
             phase="four aligned grids and reference answers"
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
-        elif [[ $STUDY == family || $STUDY == sessions ]]; then
+        elif [[ $STUDY == family || $STUDY == next-primary || $STUDY == sessions ]]; then
             phase="reproduce original RC input state"
             "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then
@@ -266,8 +303,10 @@ case "$1" in
     measure)
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
+            driver=pairs
+            if [[ $STUDY == next-gate ]]; then driver=gate; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
-                "$py" -B "$root/v06/${STUDY#next-}.py" "$work" "$work/probes.json"
+                "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then
             phase="independent diagnostic probes"
             "$py" -B "$root/probe_suite.py" "$work" "$work/probes.json"

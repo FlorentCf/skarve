@@ -29,7 +29,9 @@ SPLITS = (1,2,3,4,5,6,8,12)
 LIMIT = 64 << 20
 DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
 
-EXPERIMENTS=("next-gate",)
+EXPERIMENTS=("next-gate","next-primary","next-fixed","next-arrivals","next-coverage","next-sparse",
+             "next-startup","next-belgium","next-known","next-unseen")
+
 
 def digest(b):
     return sha256(b).hexdigest()
