@@ -14,7 +14,7 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
-    next-gate|next-depth|next-metadata)
+    next-gate|next-depth|next-extent|next-metadata)
         components=(py engine)
         series=()
         ;;
@@ -259,7 +259,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -308,7 +308,7 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-metadata || $STUDY == next-retention ]]; then driver="${STUDY#next-}"; fi
+            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention ]]; then driver="${STUDY#next-}"; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then

@@ -29,7 +29,7 @@ SPLITS = (1,2,3,4,5,6,8,12)
 LIMIT = 64 << 20
 DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
 
-EXPERIMENTS=("next-gate","next-depth","next-metadata","next-primary","next-fixed","next-retention","next-arrivals","next-coverage","next-sparse",
+EXPERIMENTS=("next-gate","next-depth","next-extent","next-metadata","next-primary","next-fixed","next-retention","next-arrivals","next-coverage","next-sparse",
              "next-startup","next-belgium","next-known","next-unseen")
 
 
