@@ -14,7 +14,7 @@ test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
-    round-identity|round-orthogonal)
+    round-identity|round-step|round-orthogonal)
         test "$CANDIDATE" = 23155a0104652c80d4603c5bdca6d126e077a106
         components=(py engine)
         series=()
@@ -290,7 +290,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == round-identity || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -336,7 +336,7 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == round-identity || $STUDY == round-orthogonal ]]; then
+        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal ]]; then
             phase="round two $STUDY"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/${STUDY#round-}.py" "$work" "$work/probes.json"
