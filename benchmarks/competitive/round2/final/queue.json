@@ -1,0 +1,310 @@
+[
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T16:00:57Z",
+        "conclusion": "cancelled",
+        "id": 162610065365,
+        "name": "macos",
+        "started_at": "2026-12-29T15:45:55Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555880733,
+    "path": ".github/workflows/ci.yml",
+    "run_attempt": 1,
+    "updated_at": "2026-12-29T16:24:33Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T16:39:56Z",
+        "conclusion": "cancelled",
+        "id": 162635729489,
+        "name": "macos",
+        "started_at": "2026-12-29T16:24:54Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555880733,
+    "path": ".github/workflows/ci.yml",
+    "run_attempt": 2,
+    "updated_at": "2026-12-29T16:39:56Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T16:00:58Z",
+        "conclusion": "cancelled",
+        "id": 162610078685,
+        "name": "macos-arm64",
+        "started_at": "2026-12-29T15:45:56Z",
+        "steps": 0
+      },
+      {
+        "completed_at": "2026-12-29T16:10:21Z",
+        "conclusion": "skipped",
+        "id": 162626133628,
+        "name": "npm install on ${{ matrix.name }}",
+        "started_at": "2026-12-29T16:10:22Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555885335,
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 1,
+    "updated_at": "2026-12-29T16:10:22Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T16:31:49Z",
+        "conclusion": "cancelled",
+        "id": 162630401060,
+        "name": "macos-arm64",
+        "started_at": "2026-12-29T16:16:47Z",
+        "steps": 0
+      },
+      {
+        "completed_at": "2026-12-29T16:31:50Z",
+        "conclusion": "skipped",
+        "id": 162640192573,
+        "name": "npm install on ${{ matrix.name }}",
+        "started_at": "2026-12-29T16:31:50Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555885335,
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 2,
+    "updated_at": "2026-12-29T16:31:50Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T16:52:14Z",
+        "conclusion": "cancelled",
+        "id": 162643687976,
+        "name": "macos-arm64",
+        "started_at": "2026-12-29T16:37:12Z",
+        "steps": 0
+      },
+      {
+        "completed_at": "2026-12-29T16:52:14Z",
+        "conclusion": "skipped",
+        "id": 162653380495,
+        "name": "npm install on ${{ matrix.name }}",
+        "started_at": "2026-12-29T16:52:14Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555885335,
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 3,
+    "updated_at": "2026-12-29T16:52:15Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T19:18:53Z",
+        "conclusion": "cancelled",
+        "id": 162736456748,
+        "name": "npm install on macos-arm64",
+        "started_at": "2026-12-29T19:03:52Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555885335,
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 4,
+    "successful": [
+      {
+        "completed_at": "2026-12-29T19:03:51Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723188416,
+        "name": "macos-arm64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T16:10:21Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723190296,
+        "name": "macos-x86_64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T15:51:08Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723254626,
+        "name": "alpine-x86_64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T15:52:22Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723265422,
+        "name": "linux-x86_64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T15:52:15Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723282360,
+        "name": "alpine-arm64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T15:59:38Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723282935,
+        "name": "windows-x86_64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T15:46:31Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723289762,
+        "name": "npm package",
+        "run_attempt": 4,
+        "steps": 10
+      },
+      {
+        "completed_at": "2026-12-29T15:51:43Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162723290352,
+        "name": "linux-arm64",
+        "run_attempt": 4,
+        "steps": 16
+      },
+      {
+        "completed_at": "2026-12-29T19:04:25Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162736456702,
+        "name": "npm install on linux-x86_64",
+        "run_attempt": 4,
+        "steps": 11
+      },
+      {
+        "completed_at": "2026-12-29T19:04:43Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162736456755,
+        "name": "npm install on windows-x86_64",
+        "run_attempt": 4,
+        "steps": 11
+      },
+      {
+        "completed_at": "2026-12-29T19:15:20Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162736456797,
+        "name": "npm install on macos-x86_64",
+        "run_attempt": 4,
+        "steps": 11
+      },
+      {
+        "completed_at": "2026-12-29T19:04:24Z",
+        "conclusion": "success",
+        "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+        "id": 162736457020,
+        "name": "npm install on linux-arm64",
+        "run_attempt": 4,
+        "steps": 11
+      }
+    ],
+    "updated_at": "2026-12-29T19:18:54Z"
+  }
+]

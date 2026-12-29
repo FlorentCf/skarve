@@ -1,0 +1,349 @@
+{
+  "admin": {
+    "answer_counts": {
+      "7ceb6a2ebd570aec45d5dd3a77cf50d69a8fa2f8fb2be3e93a601c37536e38b8": 248,
+      "d525aad71c848dbb87202982a69ae7c92d4c13b20d19bd6c4a2341d328f7a870": 124
+    },
+    "conversions": {
+      "actual": {
+        "band_group": 4,
+        "chunk_edge": 256,
+        "codec": "deflate",
+        "payload_layout": "band",
+        "predictor": "byte_delta_v1",
+        "summaries_available": true
+      },
+      "bytes": 117938,
+      "fields": {
+        "bands": 1,
+        "byte_length": 117938,
+        "encoded_payload_bytes": 93314,
+        "leaf_chunks": 1,
+        "logical_digest": "e8aa15013806bf2c6cb4e9d5a6a773b444a034a8c83589d1d0658df109b47c22",
+        "physical_payloads": 1
+      },
+      "ms": {
+        "23155a0104652c80d4603c5bdca6d126e077a106": 5.667082,
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 5.701943
+      },
+      "samples": {
+        "23155a0104652c80d4603c5bdca6d126e077a106": [
+          5.667082,
+          5.260669,
+          5.814915999999999
+        ],
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": [
+          5.873593,
+          5.701943,
+          5.486282
+        ]
+      },
+      "sha256": {
+        "23155a0104652c80d4603c5bdca6d126e077a106": [
+          "0baf3695651fed3abc459787b418fbe0b2bf030be4c9600d6525c96958023fda",
+          "b00969bf197c41d9159550f8995f58214ba8fdaf3b61ccce0545d602e10aee83",
+          "9948a8d7ceec45881013b51337bf03254b76f84a9629f1e0446fbb2a4153aedc"
+        ],
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": [
+          "6217d3818378e84a83adb0a637dedc43e20d2a1a630e252f1319ad41da3c1c20",
+          "0e9b2482e1912d70943d3ae22ad304f70f7d52593d7304a2e5b9e7accf9ed289",
+          "5763fd7e6cba3bb4a4f05a5da735fa23d87067d0a616f6056bdc7520739a67ed"
+        ]
+      }
+    },
+    "fields": 309504,
+    "matches_archive": {
+      "auto": true,
+      "direct": true,
+      "plan": true
+    },
+    "max_scaled": 4.1087835464257405e-15,
+    "physical_reads": 0,
+    "plan": {
+      "23155a0104652c80d4603c5bdca6d126e077a106": {
+        "build_ms": 14.571909,
+        "bytes": 651703,
+        "cleanup_ms": 0.0342550000000017,
+        "through_ms": [
+          15.705212,
+          16.693671,
+          17.629885,
+          18.563721
+        ]
+      },
+      "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": {
+        "build_ms": 15.066435,
+        "bytes": 651703,
+        "cleanup_ms": 0.03428600000000159,
+        "through_ms": [
+          16.196741,
+          17.14813,
+          18.086415,
+          19.030139
+        ]
+      }
+    },
+    "plan_components": {
+      "construction": {
+        "candidate_ms": 15.066435,
+        "change_percent": 3.4952749862786847,
+        "delta_ms": 0.5133399999999995,
+        "previous_ms": 14.571909
+      },
+      "last_three": {
+        "candidate_ms": 2.859327999999998,
+        "change_percent": 0.016066499413835977,
+        "delta_ms": 0.00046500000000015973,
+        "previous_ms": 2.853139999999998
+      },
+      "native": {
+        "candidate_ms": 11.38323,
+        "change_percent": 1.7262028174192645,
+        "delta_ms": 0.19083400000000061,
+        "previous_ms": 11.226955
+      },
+      "rest": {
+        "candidate_ms": 3.978680999999998,
+        "change_percent": -0.2445584624602981,
+        "delta_ms": -0.00984799999999808,
+        "previous_ms": 3.9679769999999976
+      }
+    },
+    "ranks": [
+      21,
+      41
+    ],
+    "results": {
+      "auto": {
+        "candidate_ms": 15.242742999999999,
+        "change_lower": 0.7607895272083016,
+        "change_percent": 1.312593975379968,
+        "change_upper": 2.157255720261078,
+        "excludes_over_5": true,
+        "faster_pairs": 12,
+        "identical": 62,
+        "lower": 0.9788829906887052,
+        "order_medians": {
+          "23155a0104652c80d4603c5bdca6d126e077a106": 0.983174947112285,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.9924495477776812
+        },
+        "over_5": false,
+        "paired_cpu_percent": 1.2365709870929997,
+        "paired_delta_ms": 0.19980400000000031,
+        "previous_ms": 15.089106,
+        "ratio": 0.9870441183679598,
+        "upper": 0.9924495477776812,
+        "verdict": "equivalent"
+      },
+      "direct": {
+        "candidate_ms": 15.374637,
+        "change_lower": 1.0852031410485785,
+        "change_percent": 1.696809012163235,
+        "change_upper": 2.4227190200256565,
+        "excludes_over_5": true,
+        "faster_pairs": 12,
+        "identical": 62,
+        "lower": 0.9763458826009885,
+        "order_medians": {
+          "23155a0104652c80d4603c5bdca6d126e077a106": 0.9752768678782496,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.9900706617628547
+        },
+        "over_5": false,
+        "paired_cpu_percent": 1.8299132431305098,
+        "paired_delta_ms": 0.2559069999999988,
+        "previous_ms": 15.108557999999999,
+        "ratio": 0.9833150220872683,
+        "upper": 0.9892644708886389,
+        "verdict": "equivalent"
+      },
+      "plan": {
+        "candidate_ms": 19.063838,
+        "change_lower": 1.8601255694260725,
+        "change_percent": 2.5080202638376874,
+        "change_upper": 3.3010707841916043,
+        "excludes_over_5": true,
+        "faster_pairs": 6,
+        "identical": 62,
+        "lower": 0.9680441765111231,
+        "order_medians": {
+          "23155a0104652c80d4603c5bdca6d126e077a106": 0.9689644409876744,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.981720076653988
+        },
+        "over_5": false,
+        "paired_cpu_percent": 2.7102355255904875,
+        "paired_delta_ms": 0.46736199999999783,
+        "previous_ms": 18.595897,
+        "ratio": 0.9755334240444554,
+        "upper": 0.9817384323941537,
+        "verdict": "equivalent"
+      }
+    },
+    "slots": 372,
+    "source": 52590907206
+  },
+  "blocks": {
+    "queries": 360,
+    "rows": 132480,
+    "zones": 368
+  },
+  "candidate": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+  "ci_passed": 16,
+  "cli_builds": [
+    "933f395b06ab7957b0dcbb8d515ef4ef08d7d2556c3caeb26949152fc400c1c8",
+    "b1b975cf7219b07f5e1c70a0e9f10600aa2ec1022c6af4314f7a9dfad248445c"
+  ],
+  "controls": {
+    "area": 48,
+    "check_release": 576,
+    "contacts": 26100,
+    "east": 1800,
+    "identity": 48,
+    "int32": 20,
+    "int8": 20,
+    "layers": 1352,
+    "multi": 3240,
+    "north": 2100,
+    "projection": 24,
+    "rectangles": 7800,
+    "south": 1800,
+    "stacks": 1792,
+    "ties": 14112,
+    "uint16": 20,
+    "uint32": 20,
+    "west": 2100
+  },
+  "earlier_unassigned": [
+    162610065365,
+    162635729489,
+    162610078685,
+    162630401060,
+    162643687976,
+    162736456748
+  ],
+  "extra": {
+    "controls": {
+      "check_keys": 1,
+      "check_step": 1
+    },
+    "geometry": {
+      "checked": 15840,
+      "geometries": 720,
+      "issues": []
+    },
+    "mixed_sha256": "006830b6e955a32e297c762b21bbb3717c06af5a545a4e6ced2e8d9bb295c46f",
+    "nodes": [
+      {
+        "bigints": 11,
+        "exports": 23,
+        "files": 1,
+        "ids": 16,
+        "issues": [],
+        "js_tables": 14,
+        "python_reads": 6,
+        "refusals": 7,
+        "version": "v22.23.5"
+      },
+      {
+        "bigints": 11,
+        "exports": 23,
+        "files": 1,
+        "ids": 16,
+        "issues": [],
+        "js_tables": 14,
+        "python_reads": 6,
+        "refusals": 7,
+        "version": "v24.22.3"
+      }
+    ],
+    "source": 52588662398
+  },
+  "identity": {
+    "budget": {
+      "cap_node": 14,
+      "cap_python": 40
+    },
+    "ceiling": [
+      3132
+    ],
+    "collisions": [],
+    "damage": [
+      "attribute",
+      "checksum",
+      "last",
+      "session",
+      "version"
+    ],
+    "keys": [
+      "9007199254740992",
+      "9007199254740993",
+      "9223372036854775809",
+      "9223372036854775810",
+      "-9223372036854775808",
+      "18446744073709551615"
+    ],
+    "unique": 6
+  },
+  "issues": [
+    "Incomplete cross-platform validation"
+  ],
+  "library": "82106c4db3d661e5976d4e97fc181a730e388a65da7cb6604d1a4509baff2618",
+  "parent": "23155a0104652c80d4603c5bdca6d126e077a106",
+  "release": {
+    "checks": [
+      {
+        "attempt": 3,
+        "conclusion": "success",
+        "incomplete": [],
+        "missing": [],
+        "passed": 4,
+        "required": 4,
+        "run": 52555880733,
+        "unassigned": [],
+        "workflow": ".github/workflows/ci.yml"
+      },
+      {
+        "attempt": 5,
+        "conclusion": "failure",
+        "incomplete": [
+          162747800980
+        ],
+        "missing": [
+          "npm install on macos-arm64"
+        ],
+        "passed": 12,
+        "required": 13,
+        "run": 52555885335,
+        "unassigned": [
+          {
+            "completed_at": "2026-12-29T19:37:19Z",
+            "id": 162747800980,
+            "name": "npm install on macos-arm64"
+          }
+        ],
+        "workflow": ".github/workflows/build-wheels.yml"
+      }
+    ],
+    "ready": false
+  },
+  "review_count": 15,
+  "slower_over_5": [],
+  "steps": {
+    "checked": 9504,
+    "delta": {
+      "other_changes": 0,
+      "previous_errors": 528,
+      "repaired": 528,
+      "unchanged_correct": 8976
+    },
+    "exact_clips": 432,
+    "exit": 0,
+    "issues": [],
+    "source": 52588062207,
+    "stdout": [
+      "Step checks passed"
+    ],
+    "wrong": 0
+  },
+  "study_count": 15,
+  "verdict": "HOLD"
+}

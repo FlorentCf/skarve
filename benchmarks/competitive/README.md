@@ -1,5 +1,7 @@
 # Skarve competitive evaluation
 
+**Targeted fix `c49fa75` · [HOLD](round2/final/README.md)** · [Correctness](round2/final/README.md#both-blockers-cleared) · [Admin at one CPU](round2/final/README.md#rwanda-admin--one-cpu) · [Public jobs](round2/final/RUNS.md) · [Reproduce](round2/final/METHODS.md)
+
 **Experimental `23155a0` · [HOLD](round2/README.md)** · [Correctness gates](round2/GATES.md) · [Registered decisions](round2/REGISTERED.md) · [Four calls](round2/SPECIALISTS.md) · [Admin](round2/ADMIN.md) · [All losses](round2/LOSSES.md) · [Reproduce](round2/METHODS.md)
 
 **Experimental `d4207ab` · [HOLD](v06/README.md)** · [Two reproducible failures](v06/GATES.md) · [Registered decisions](v06/REGISTERED.md) · [Losses over 5%](v06/TARGETS.md) · [Reproduce](v06/METHODS.md)
