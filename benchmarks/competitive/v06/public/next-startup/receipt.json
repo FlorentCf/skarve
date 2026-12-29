@@ -1,0 +1,29 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "66b2af84292dc8fc4ca00a36802ae1bf0c8b8623ad33580ad9750628ffa28af9",
+    "previous.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "b43ee601d9e95be79f74685e4ab5f8dff655c0946c05a3007280f75acab09c59"
+  },
+  "candidate": "d4207abdd091f4b67aad7f8b9edd692af6289c0a",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+  "driver": "8c62f0be84d099c55555a1253566a36f6d09cd30",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "a6923301a2efda35bd41f51b1717df486a7300ccd57163043261e2f9176f144e",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52415807705,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "next-startup"
+}

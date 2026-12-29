@@ -36,7 +36,8 @@ case "${STUDY:?}" in
             next-fixed) components=(py engine) ;;
         esac
         ;;
-    next-retention)
+    next-retention|next-horizon)
+        if [[ $STUDY == next-horizon ]]; then reference=(admin); fi
         components=(py engine)
         series=()
         ;;
@@ -247,11 +248,11 @@ case "$1" in
             PYO3_PYTHON="$py" PYO3_BUILD_EXTENSION_MODULE=1 CARGO_TARGET_DIR="$work/rival-target" \
                 cargo build --manifest-path "$root/coverage_current/Cargo.toml" --locked --release -j 3
             cp "$work/rival-target/release/libcoverage_trials.so" "$work/new-burn/coverage_trials.so"
-        elif [[ $STUDY == changing || $STUDY == next-arrivals || $STUDY == next-fixed || $STUDY == next-retention ]]; then
+        elif [[ $STUDY == changing || $STUDY == next-arrivals || $STUDY == next-fixed || $STUDY == next-retention || $STUDY == next-horizon ]]; then
             phase="install geometry reuse readers"
             "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
-            if [[ $STUDY != next-fixed && $STUDY != next-retention ]]; then
+            if [[ $STUDY != next-fixed && $STUDY != next-retention && $STUDY != next-horizon ]]; then
                 micromamba create -y -p "$work/zonal-env" --file "$root/env/zonal-linux-64.lock"
                 bash "$root/env/zonal.sh" "$work"
             fi
@@ -308,7 +309,7 @@ case "$1" in
         if [[ $STUDY == next-* ]]; then
             phase="independent experiment $STUDY"
             driver=pairs
-            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention ]]; then driver="${STUDY#next-}"; fi
+            if [[ $STUDY == next-gate || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == next-retention || $STUDY == next-horizon ]]; then driver="${STUDY#next-}"; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then

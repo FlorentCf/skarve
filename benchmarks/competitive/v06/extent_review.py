@@ -88,7 +88,7 @@ def oracle(kind):
             row.update({f"band_{b+1}_{k}":v for k,v in desc.items()})
         samples.append(dict(samples=digest(struct.pack(f"<{w*h}{fmt}",*a)),mask=digest(bytes(mask))))
         bands.append(dict(scalarType=kind,nodataBits=f64(nd),maskFlags=8,scaleBits=f64(1),offsetBits=f64(0),
-                          originalBandIndex=b,description="",unit=""))
+                          originalBandIndex=b,description="",unit=None))
     return samples,bands,expected
 
 

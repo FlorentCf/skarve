@@ -36,9 +36,13 @@ def score():
         must("error" not in spec, "Missing input "+kind+" "+str(spec)[:220])
         h,w=(131,265) if kind=="scaled" else DIMS
         must(spec["shape"]==[n,h,w] and len(spec["raw"])==n,"Changed stack")
-        expected=[reference(kind,i) for i in range(n)]
-        must(spec["metadata"]==expected and len(spec["expected"])==2 and
+        rasterio=[reference(kind,i) for i in range(n)]
+        must(spec["metadata"]==rasterio and len(spec["expected"])==2 and
              all(len(r)==5*n+1 for r in spec["expected"]),"Unexpected independent metadata "+kind)
+        # metadata.build records missing Rasterio units as "". The raw reader
+        # represents absent optional units as null on both TIFF and SKV. Require
+        # that precise representation on both sides, including window descriptors.
+        expected=[dict(b,unit=b["unit"] or None) for b in rasterio]
         chosen={**options(n),"uncompressed":{"codec":"none","predictor":"auto"},
                 "override":{"codec":"none","predictor":"byte_delta_v1"},
                 "legacy":{},"legacy_delta":{"predictor":"byte_delta_v1"}}
@@ -72,7 +76,10 @@ def score():
                 must(entry["options"]==opts,"Changed compilation settings")
                 layout=resolved(dtype,opts,previous=old)
                 receipt=entry["receipt"]
-                check(data["layout"]=={k:receipt.get(k) for k in LAYOUT_KEYS}==layout,
+                # The RC receipt predates the two fields added at d4207ab. The
+                # resolved header read by the new binary must still match in full.
+                stamp=dict(layout,chunk_edge=None,band_group=None) if old else layout
+                check(data["layout"]==layout and {k:receipt[k] for k in LAYOUT_KEYS}==stamp,
                       "selected",[data["layout"],receipt,layout])
                 ceiling=layout["chunk_edge"]**2*WIDTH[dtype] if layout["predictor"]!="none" else 0
                 scratch=data["peaks"].get("predictor_scratch_peak_bytes")
