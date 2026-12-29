@@ -132,7 +132,7 @@ def check(csv_file,panels=SETS):
             key=(*prefix,target,rival,row["clock"],h)
             require(key not in actual,key)
             actual.add(key)
-            formal=group in HORIZONS and target=="plan" and rival in RIVALS and h==4
+            formal=group in HORIZONS and target=="plan" and rival in RIVALS and h==4 and row["clock"]=="total"
             require(row["scope"]==("specialist" if formal else "pointwise"),key)
             decisions["specialist"]+=int(formal)
             if left is None or right is None:

@@ -8,6 +8,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import audit
 from contract import BASE, HEAD, TYPES, select, resolved
 import depth_review
+import extent_review
+import horizon_review
+import metadata_review
 import design as d
 import gate_review
 import inference
@@ -163,6 +166,70 @@ class Scoring(unittest.TestCase):
                     self.assertEqual(raw["sum"],8192*int(k)*2**-32 if should else 0)
                     if "count" in raw:
                         self.assertEqual(raw["count"],int(k)*2**-32 if should else 0)
+
+    def test_isolated_far_endpoint(self):
+        data=extent_review.score()
+        for key in ("east","south"):
+            obs=data[key]
+            self.assertEqual(obs["rows"],1800)
+            self.assertEqual(len(obs["issues"]),12)
+            self.assertEqual(sum(r["wrong"] for r in obs["issues"].values()),144)
+            for name,onset in obs["onsets"].items():
+                long=name.startswith("10/")
+                self.assertEqual(onset,9 if long else 5)
+                self.assertEqual(obs["missed_above_four"][name],[5,6,7,8] if long else [])
+        for key in extent_review.KINDS:
+            self.assertFalse(data[key]["issues"])
+            self.assertEqual(data[key]["verified"],9)
+            self.assertEqual(data[key]["scalars"],500050)
+
+    def test_band_identity_and_limits(self):
+        s=metadata_review.score()
+        self.assertFalse(s["issues"])
+        self.assertEqual((s["verified"],s["legacy"],s["windows"],s["bands"]),(65,10,224,630))
+        self.assertEqual((s["limits"],s["scalars"]),(145,22855602))
+        self.assertEqual(s["peaks"]["read_predictor"],288768)
+        self.assertEqual(s["peaks"]["write_predictor"],288768)
+        self.assertEqual(s["peaks"]["write_memory_bound"],32<<20)
+
+    def test_ranges(self):
+        cases=[([],[]),([True],[[1,1]]),([False],[]),([True,False,True,True],[[1,1],[3,4]]),
+               ([False,True,True,False],[[2,3]])]
+        for flag,expected in cases:
+            self.assertEqual(horizon_review.runs(flag),expected)
+
+    def test_locked_controls(self):
+        locked=gate_review.legacy()
+        p=locked["probes"]
+        self.assertTrue(p["identical"])
+        for record in p["passes"]:
+            self.assertEqual(record["ranks"]["table_rows"],2352)
+            self.assertEqual(record["ranks"]["observed_rows"],392)
+            self.assertFalse(any(v for k,v in record["ranks"].items() if k.endswith("_wrong")))
+            self.assertTrue(all(not info["misses_over_4_ulp"] and not info["losses"]
+                                for info in record["edges"].values()))
+            self.assertTrue(all(not v["missing_above_4_ulp"] and not v["loses"]
+                                for info in record["contacts"].values() for v in info["first"].values()))
+            self.assertEqual(record["shards"]["verified_operations"],48)
+            self.assertTrue(all(t["gets"]==[8,0] for t in record["shards"]["trials"]
+                                if t["reader"] in ("carve","zonal_stats")))
+            self.assertEqual(len(record["pairs"]),25)
+            self.assertTrue(all(t["same_answer"] and t["same_bytes"] for t in record["pairs"]))
+        self.assertEqual([r[1] for r in p["findings"]],[0,0,32]+[0]*15+[13,0,0,48])
+        a=locked["affine"]
+        self.assertEqual((a["rows"],a["wrong"],a["orientation"],a["failed"]),(18144,0,0,0))
+        for r in locked["challenge"]["passes"]:
+            self.assertFalse(r["exceptions"])
+            self.assertEqual((r["codec"]["window_differences"],r["codec"]["table_differences"]),(0,0))
+            self.assertEqual(r["codec"]["samples"],34987546)
+            self.assertTrue(all(t["wrong_fields"]==0 for t in r["rank"].values()))
+        for r in locked["partitions"]["summary"]:
+            self.assertEqual((r["compared"],r["merged"]),(2880,2880))
+            self.assertEqual((r["wrong"],r["failed"],r["whole"]["wrong"],r["ranks"]["wrong"]),(0,0,0,0))
+        p=locked["prefixes"]
+        self.assertFalse(p["changed"])
+        self.assertTrue(p["identical_image_bytes"])
+        self.assertTrue(all(r["windows"]==216 and r["tables"]==72 for r in p["passes"]))
 
 if __name__=="__main__":
     unittest.main()
