@@ -239,7 +239,14 @@ case "$1" in
         done
         if [[ $STUDY == next-* ]]; then
             phase="build the frozen RC for paired control and backward reads"
-            test "$CANDIDATE" = d4207abdd091f4b67aad7f8b9edd692af6289c0a
+            if [[ $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]; then
+                case "$STUDY" in
+                    next-gate|next-smoke|next-depth|next-extent|next-metadata|next-fixed|next-arrivals) ;;
+                    *) exit 2 ;;
+                esac
+            else
+                test "$CANDIDATE" = d4207abdd091f4b67aad7f8b9edd692af6289c0a
+            fi
             CANDIDATE=3071aa403975049a5a64cbc714c989d969875615 bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == versions ]]; then
             phase="build the original release object for the paired control"
@@ -328,8 +335,12 @@ case "$1" in
                 next-gate|next-smoke|next-depth|next-extent|next-metadata|next-retention|next-horizon|next-factors|next-positions|next-indexes|next-blocks)
                     driver="${STUDY#next-}" ;;
             esac
+            entry=("$root/v06/$driver.py")
+            if [[ $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]; then
+                entry=("$root/round2/locked.py" "$driver")
+            fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
-                "$py" -B "$root/v06/$driver.py" "$work" "$work/probes.json"
+                "$py" -B "${entry[@]}" "$work" "$work/probes.json"
         elif [[ $STUDY == probes ]]; then
             phase="independent diagnostic probes"
             "$py" -B "$root/probe_suite.py" "$work" "$work/probes.json"
