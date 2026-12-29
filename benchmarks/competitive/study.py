@@ -70,7 +70,10 @@ def key(row):
 
 def resolve(primary, repeat, *, candidate=CANDIDATE):
     """The only function that decides which stage may support a claim."""
-    if candidate == "d4207abdd091f4b67aad7f8b9edd692af6289c0a":
+    if candidate == "23155a0104652c80d4603c5bdca6d126e077a106":
+        from round2 import handoff
+        must(handoff.verify(read_json(handoff.PATH))==candidate, "Wrong second experiment")
+    elif candidate == "d4207abdd091f4b67aad7f8b9edd692af6289c0a":
         from v06 import handoff
         must(handoff.verify(read_json(handoff.PATH))==candidate, "Wrong experiment")
     elif candidate not in PRODUCTS:
