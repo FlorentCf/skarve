@@ -50,3 +50,29 @@ cases must continue to pass.
 Run `python -BS v06/depth_review.py` from the competitive directory to
 rebuild the scores. The same run passed 3,240 multi-chunk rows, 24 projection
 rows and 48 WGS84 area-weighted rows, including changing masks and values.
+
+## A larger rectangle erases the maximum on the same raster
+
+The origin is only part of the issue. [A second control](extent.py) fixes the
+**entire raster** and changes the polygon side opposite the sliver. Use a
+16 × 16 north-up TIFF with lower left (4194294, 4000000), unit cells,
+EPSG:3857 and Int16 NoData −9999. In row 5 from the bottom, column 3 alone
+is valid with value 8192. For both rectangles set y = 4000005 to 4000005.5.
+Keep the left edge fixed at 4194298 − k × 2⁻³¹. Extend the right edge
+from 4194300 to 4194308. The only extra pixels are invalid.
+
+| Rectangle at k = 5 | Valid count | Sum | Mean, min, max and median |
+|---|---:|---:|---:|
+| Short | 5 × 2⁻³² | 0.0000095367431640625 | 8192 |
+| Extended | 0 | 0 | null |
+
+The correct masked answer is unchanged. With 8192, 8192, 7 in columns 3–5
+of the rank row, the extension changes the median from 8192 to 7. The
+positive-x and reflected negative-y cases both fail at k = 5, 6, 7, 8.
+All 24 table paths reproduce the failure, 288 wrong rows of 3,600.
+A change confined to the grid-origin term would leave this case exposed.
+Check the local endpoint and actual pixel boundary when deriving the tolerance.
+
+[Run](https://github.com/FlorentCf/skarve/actions/runs/52418930157) ·
+[readback](https://github.com/FlorentCf/skarve/actions/runs/52420186704) ·
+[raw answers](public/next-extent/probes.json) · [independent scorer](extent_review.py)
