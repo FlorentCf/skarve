@@ -15,6 +15,12 @@ final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    final-admin)
+        test "$CANDIDATE" = "$final_sha"
+        components=(py engine)
+        reference=(admin)
+        series=()
+        ;;
     final-transfer)
         test "$CANDIDATE" = "$final_sha"
         components=(py engine)
@@ -254,12 +260,14 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == final-transfer ]]; then
+        if [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
             phase="build the immediate parent for the same-worker control"
             CANDIDATE=23155a0104652c80d4603c5bdca6d126e077a106 bash "$root/env/install.sh" "$work/previous" engine
-            for src in "$work/engine" "$work/previous/engine"; do
-                npm ci --no-audit --no-fund --ignore-scripts --prefix "$src/bindings/node"
-            done
+            if [[ $STUDY == final-transfer ]]; then
+                for src in "$work/engine" "$work/previous/engine"; do
+                    npm ci --no-audit --no-fund --ignore-scripts --prefix "$src/bindings/node"
+                done
+            fi
         elif [[ $STUDY == round-admin ]]; then
             phase="build the previous experimental control"
             CANDIDATE=d4207abdd091f4b67aad7f8b9edd692af6289c0a bash "$root/env/install.sh" "$work/previous" engine
@@ -352,7 +360,7 @@ case "$1" in
             "$py" "$root/grid_reference.py" --work "$work/frozen" --grid "$work/changing" --receipt "$work/changing/grid.json"
             cmp "$root/data/definitions/grid.json" "$work/changing/grid.json"
             "$py" "$root/verify_inputs.py" --work "$work" --grid
-        elif [[ $STUDY == round-admin || $STUDY == family || $STUDY == next-primary || $STUDY == next-indexes || $STUDY == sessions ]]; then
+        elif [[ $STUDY == final-admin || $STUDY == round-admin || $STUDY == family || $STUDY == next-primary || $STUDY == next-indexes || $STUDY == sessions ]]; then
             phase="reproduce original RC input state"
             "$py" "$root/session_inputs.py" "$work/frozen"
         elif [[ $STUDY == formats ]]; then
@@ -364,7 +372,10 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == final-transfer ]]; then
+        if [[ $STUDY == final-admin ]]; then
+            phase="same-worker regression study on Rwanda admin"
+            "$py" -B "$root/round2/final/speed.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == final-transfer ]]; then
             phase="independent integer and slanted-edge controls"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/final/transfer.py" "$work" "$work/probes.json"

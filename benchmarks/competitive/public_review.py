@@ -30,7 +30,7 @@ LIMIT = 64 << 20
 # The RC indexes use this exact roster to check for missing workers.
 DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
 
-EXPERIMENTS=("final-transfer","round-admin","next-gate","next-depth","next-extent","next-metadata","next-primary","next-fixed","next-horizon","next-retention","next-arrivals","next-coverage","next-sparse",
+EXPERIMENTS=("final-admin","final-transfer","round-admin","next-gate","next-depth","next-extent","next-metadata","next-primary","next-fixed","next-horizon","next-retention","next-arrivals","next-coverage","next-sparse",
              "next-startup","next-belgium","next-known","next-unseen","next-factors","next-positions","next-indexes","next-smoke",
              "next-blocks")
 
