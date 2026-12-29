@@ -1,5 +1,6 @@
 """Offline regression tests of the scoring rules. No engines or input downloads."""
 from fractions import Fraction
+from collections import Counter
 from pathlib import Path
 import sys
 import unittest
@@ -8,6 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import audit
 import blocks
 import block_subsets
+import changes
 from contract import BASE, HEAD, TYPES, select, resolved
 import depth_review
 import extent_review
@@ -223,6 +225,26 @@ class Scoring(unittest.TestCase):
         self.assertEqual(readers.project("exact-feature"),"exactextract Python")
         self.assertEqual(readers.project("terrio-reducer"),"Terrio")
         self.assertEqual(readers.project("plan-skv"),"Skarve")
+
+    def test_registered_counts(self):
+        study=ledger.registered()
+        self.assertEqual(study["blocks"],[])
+        self.assertEqual(len(study["stages"]),306)
+        self.assertEqual(len(study["decisions"]),306)
+        self.assertEqual(len(study["claims"]),36)
+        self.assertEqual(Counter(c["target"] for c in study["claims"] if c["all_eligible"]),
+                         {"skarve":17,"skarve-skv":17})
+        rows=study["decisions"]
+        self.assertEqual(tables.counts([r for r in rows if r["kind"]=="internal"]),[12,0,1,5,0,2])
+        for key in ("skarve","skarve-skv"):
+            external=[r for r in rows if r["target"]==key and r["kind"]=="external"]
+            self.assertEqual(tables.counts(external),[122,1,0,1,20,1])
+            self.assertEqual({(r["case"],r["cpus"],r["rival"],r["verdict"]) for r in external
+                              if r["n"] and r["verdict"]!="win"},
+                             {("admin",1,"gdal-raster","loss"),("admin",1,"gdal-feature","inconclusive")})
+        delta=changes.transitions(ledger.registered(BASE),study)
+        self.assertEqual(Counter(r["current_verdict"] for r in delta if r["kind"]=="external"
+                                 and r["prior_verdict"]=="loss"),{"win":22,"loss":2,"inconclusive":2})
 
     def test_trajectory_results(self):
         groups,rows=horizon_review.score()

@@ -62,10 +62,13 @@ def registered(report):
     stage=sum(r["stage"]=="confirmation" for r in pairs)
     conflicts=sum(r["conflict"] for r in pairs)
     other=[r for r in result["stages"] if not r["selected"] and r["loss_over_5"]]
-    lines += [f"The confirmation rule selected {', '.join(sorted(blocks)) or 'no cases'} at four CPUs. "
-              f"It supplied {stage} final contrasts. There were {conflicts} conflicts between established "
-              "stage decisions. Each stage and host stays separate. "
-              f"Another {len(other)} over-5% observations in non-selected stages are shown below.",
+    note=(f"The confirmation rule selected {', '.join(sorted(blocks))} at four CPUs. "
+          f"It supplied {stage} final contrasts. There were {conflicts} conflicts between established "
+          "stage decisions." if blocks else
+          "No contrast triggered confirmation. All eligible decisions use the 21-round stage.")
+    if other:
+        note+=f" Another {len(other)} over-5% observations in non-selected stages are shown below."
+    lines += [note,
               "The table below gives supported wins over eligible external settings. A check mark "
               "requires every eligible contrast to be a supported win without a replication conflict. "
               "The final column lists all rivals with a paired median under 20/21, including uncertain results."]
@@ -81,20 +84,62 @@ def registered(report):
               "Times are marginal medians in ms. The ratio is the median of the rival time divided by "
               "the target time **in each round**. Values below one favor the rival. For an exact lookup "
               "use [the full ledger](export/registered-decisions.csv)."]
+    def show(issues):
+        lines.append(grid(["Workload","CPUs","Target","Rival","Target ms","Rival ms","Ratio","Limits","n","Verdict"],
+                          [[r["case"],r["cpus"],COLUMN_NAMES[r["target"]],r["rival"],number(r["target_ms"],6),
+                            number(r["rival_ms"],6),number(r["ratio"],8),span(r["simultaneous"]),r["n"],r["verdict"]]
+                           for r in issues],text=(0,2,3,7,9)))
     issues=sorted([r for r in rows if r["loss_over_5"]],key=lambda r:(d.PRIMARY.index(r["case"]),r["cpus"],r["target"],r["ratio"]))
     if issues:
-        lines.append(grid(["Workload","CPUs","Target","Rival","Target ms","Rival ms","Ratio","Limits","n","Verdict"],
-                          [[r["case"],r["cpus"],COLUMN_NAMES[r["target"]],r["rival"],number(r["target_ms"],5),
-                            number(r["rival_ms"],5),number(r["ratio"],6),span(r["simultaneous"]),r["n"],r["verdict"]]
-                           for r in issues],text=(0,2,3,7,9)))
+        show(issues)
     else:
         lines.append("No registered external median crossed the loss threshold.")
+    unsettled=[r for r in rows if r["verdict"]=="inconclusive" and not r["loss_over_5"]]
+    if unsettled:
+        lines.extend(["## Other inconclusive external results",
+                      "These rivals did not reach the 5% median threshold. Their intervals leave the "
+                      "size of the difference uncertain."])
+        show(unsettled)
     lines.append("## Internal SKV versus Direct")
-    lines.append(tabulate([r for r in pairs if r["kind"]=="internal"],"target"))
+    internal=[r for r in pairs if r["kind"]=="internal"]
+    lines.append(tabulate(internal,"target"))
+    other_signals=[r for r in internal if r["loss_over_5"]]
+    if other_signals:
+        lines.append("The following cases favor Direct by over 5% at the paired median. The rival "
+                     "key `skarve` is Direct on the same d4207ab build.")
+        show(other_signals)
     failed=Counter(r["rival"] for r in rows if not r["n"])
+    lines.append("## External exclusions")
     lines.append("Excluded external contrasts by setting were "+", ".join(f"{k} ({v})" for k,v in sorted(failed.items()))+
                  ". The unmodified terra definition remains ineligible. A reader refusal counts as an exclusion. "
                  "The planar terra control belongs to the separate paired extension.")
+    lines.extend(["## When does the SKV build pay back?",
+                  "Use the same 21-round stage for both alternatives. The model compares the "
+                  "median build plus repeated median SKV queries with repeated median calls "
+                  "to Direct or the eligible external setting with the smallest median. The "
+                  "reported external minimum is descriptive. Observed columns use the actual "
+                  "running difference through the 21 trials with one median build fee. Each "
+                  "entry is the first strictly cheaper request count. A dash means no crossing "
+                  "on that definition. A first crossing can reverse. The "
+                  "[cost file](export/registered-costs.csv) includes the three build prices and "
+                  "separate estimates from within-round savings."])
+    data=[]
+    for case,cpu in product(d.PRIMARY,(1,4)):
+        costs=[r for r in result["costs"] if r["stage"]=="primary" and r["case"]==case and r["cpus"]==cpu]
+        own,=[r for r in costs if r["alternative"]=="skarve"]
+        external,=[r for r in costs if r["alternative"]!="skarve"]
+        alternatives=[c for c in result["cells"] if c["stage"]=="primary" and
+                      c["case"]==case and c["cpus"]==cpu and c["eligible"]
+                      and c["engine"] in d.REG["primary"]["comparators"]]
+        must(own["observed_n"]==external["observed_n"]==21 and
+             own["build_ms"]==external["build_ms"] and own["indexed_ms"]==external["indexed_ms"] and
+             min(c["ms"] for c in alternatives)==external["direct_ms"],"Wrong marginal comparison")
+        data.append([case,cpu,number(own["build_ms"]),number(own["indexed_ms"]),number(own["direct_ms"]),
+                     own["first"],own["first_observed"],external["alternative"],number(external["direct_ms"]),
+                     external["first"],external["first_observed"]])
+    lines.append(grid(["Workload","CPUs","Build ms","SKV ms","Direct ms","Model vs Direct",
+                       "Observed vs Direct","Rival","Rival ms","Model vs rival","Observed vs rival"],
+                      data,text=(0,7)))
     if other:
         lines.extend(["## Over 5% slower in a non-selected stage",
                       "These signals can overlap the selected results. They cannot change any decision.",

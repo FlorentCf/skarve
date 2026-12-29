@@ -1,0 +1,49 @@
+{
+  "attempt": 1,
+  "auxiliary": "d574c21c8558cc3132520a4d4e5f9080df0d66f40e94ecebc573857bac8d6087",
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "66b2af84292dc8fc4ca00a36802ae1bf0c8b8623ad33580ad9750628ffa28af9",
+    "skarve": "b43ee601d9e95be79f74685e4ab5f8dff655c0946c05a3007280f75acab09c59"
+  },
+  "candidate": "d4207abdd091f4b67aad7f8b9edd692af6289c0a",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "driver": "d6ab090ccf4266450c2f9dda76361fd5eedc7373",
+  "files": {
+    "build/build-d4207ab": {
+      "host": "e0008e25344ce54e9893a3063886a3e7aead617d8b114c9cc8c175bbd3f0f7c6",
+      "records": 78,
+      "sha256": "e0c10a3e6e36d9c0e1cc9e7b61fc07d73ef6eb27b0fb1d82c80e7f85758eed08",
+      "tag": "compile"
+    },
+    "measured/closed-d4207ab": {
+      "host": "8c6e328e774f2392c925a96bc927ea3374aa31eba3a74ab20103449f05c17bfc",
+      "records": 3960,
+      "sha256": "c6946e3800ce305f2f0dfeace7a784b3edfee54532c3f112a95a659656b7acd4",
+      "tag": "primary"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "confirm": "08608369ad04b1e4c4cd68514303367d83e7591e",
+    "primary": "08608369ad04b1e4c4cd68514303367d83e7591e"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52415586984,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "primary",
+    "confirm"
+  ],
+  "study": "family"
+}
