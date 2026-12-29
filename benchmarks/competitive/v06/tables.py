@@ -53,7 +53,7 @@ def registered(report):
            "[Selected decisions](export/registered-decisions.csv) · [Both stages](export/registered-stages.csv) · "
            "[Cells](export/registered-cells.csv) · [SKV payback](export/registered-costs.csv) · "
            "[Claims](export/registered-claims.csv) · [Exclusions](ELIGIBILITY.md) · "
-           "[Decision changes](CHANGES.md) · [Raw records](public/family)",
+           "[Decision changes](CHANGES.md) · [Reader keys](ROSTER.md) · [Raw records](public/family)",
            f"The primary family contains {len(rows)} external contrasts and {len(pairs)-len(rows)} internal "
            "SKV versus Direct controls. Each eligible metric comes from 21 paired rounds or the prespecified "
            "31-round confirmation. All intervals below use simultaneous limits. The over-5% column counts "
@@ -103,6 +103,24 @@ def registered(report):
                              number(r["target_ms"],5),number(r["rival_ms"],5),number(r["ratio"],6),
                              span(r["simultaneous"])] for r in other],text=(0,2,3,4,8))])
     return "\n\n".join(lines)+"\n"
+
+
+def scaling(by):
+    """Describe two allocations on one worker. Never match rounds across CPU budgets."""
+    data=[]
+    methods=("rc-direct","direct","rc-skv","auto","plan","plan-skv")
+    for case in d.PRIMARY:
+        row=[case]
+        for method in methods:
+            small,large=(by[case,n,method] for n in (1,4))
+            must(small["run"]==large["run"] and small["panel"]==large["panel"]=="primary",
+                 "Unmatched CPU comparison")
+            if not (small["eligible"] and large["eligible"]):
+                row.append("—")
+                continue
+            row.append(f'{small["ms"]/large["ms"]:.2f}× ({large["cpu_ms"]/large["ms"]:.2f})')
+        data.append(row)
+    return grid(["Workload","RC Direct","Direct","RC SKV","Auto","Plan","Plan on SKV"],data)
 
 
 def primary(report):
@@ -155,6 +173,15 @@ def primary(report):
                      "smallest observed ratio is descriptive.")
         lines.append(grid(["Workload","CPUs","Path","ms","Rival","Rival ms","Ratio","Pointwise","Faster","Eligible"],
                           detailed,text=(0,2,4,7)))
+        if panel=="primary":
+            lines.extend(["### What changes with four CPUs?",
+                "Each multiplier is the median one-CPU wall time divided by the median four-CPU wall "
+                "time for that same method on this worker. In parentheses is the ratio of median "
+                "process CPU time to median wall time in the four-CPU setting. A value near 1 there "
+                "indicates about one CPU’s worth of work per second. The CPU blocks were measured "
+                "separately. These ratios of marginal medians describe scaling and have no paired "
+                "decision. Plan construction is charged. SKV conversion is outside this table.",
+                scaling(by)])
     return "\n\n".join(lines)+"\n"
 
 
@@ -436,7 +463,7 @@ def loss_index(report,extra):
            "specialist endpoint is included in fixed and arrivals. The separate "
            "[long diagnostic](LONG.md) has its own complete prefix ledger."]
     panels=[]
-    for name in ["registered",*d.CASES_BY_GROUP,"bundle","positions","indexes"]:
+    for name in ["registered",*d.CASES_BY_GROUP,"bundle","positions","indexes","blocks"]:
         tests=[r for r in all_rows if r["panel"]==name and r["kind"]=="external"]
         if not tests:
             continue
@@ -463,7 +490,7 @@ def loss_index(report,extra):
                   "Fixed, bundle and sequential work use the final four-application endpoint, with the "
                   "later reuse clock shown separately for fixed plans. The last column is either a "
                   "formal decision or a descriptive pointwise direction marked by an asterisk."])
-    show=[r for r in signals if r["kind"]=="external" and r["panel"] not in (*d.BANDS,"positions")
+    show=[r for r in signals if r["kind"]=="external" and r["panel"] not in (*d.BANDS,"positions","blocks")
           and r["rival"] not in ("burn-parquet-index","numpy-integral","prefix-map")
           and not r["rival"].endswith("-cog") and not r["target"].endswith("-cog") and r["clock"] in ("total","query","reuse")
           and (r["panel"] not in ("fixed","arrivals","bundle") or
@@ -492,7 +519,7 @@ def columns(result):
     must(len(old)==18 and len(by)==144,"Incomplete nonconsecutive requests")
     errors=[r for r in old.values() if not r["eligible"] and
             "KeyError" in str(r["first_failure"])]
-    lines=["# Nonconsecutive Cogzilla selections",
+    lines=["# Cogzilla band order and native block limits",
            "[Follow-up specification](POSITIONS.md) · [Raw follow-up](public/next-positions) · "
            "[Answers and column names](export/cells.csv) · [All failures](ELIGIBILITY.md)",
            f"The original adapter expected source-numbered multi-band columns. In {len(errors)} "
@@ -531,4 +558,33 @@ def columns(result):
                   "column additionally bills each SKV conversion once. A plan always includes setup.",
                   grid(["Rival","Target","Eligible out of 18","Warm over 5%","Paid over 5%"],
                        counts,text=(0,1))])
+    block=result["panels"]["blocks"]
+    obs={(r["case"],r["selection"],r["cpus"],r["engine"]):r for r in block["cells"]}
+    counts=[]
+    for case,shape,cpu in product(("landsat","stack"),d.shapes("known"),(1,4)):
+        base=case,shape,cpu
+        rival=obs[(*base,"cogzilla-blocks")]
+        times=[number(obs[(*base,m)].get("ms"))
+               for m in ("direct","auto","plan","plan-skv","cogzilla-blocks")]
+        counts.append([case,shape,cpu,rival.get("source_windows"),rival.get("api_calls"),*times])
+    comparisons=[r for r in result["comparisons"] if r["panel"]=="blocks" and r["kind"]=="external"]
+    valid=[r for r in comparisons if r["n"] and r["clock"]!="all-in"]
+    paid=[r for r in comparisons if r["n"] and r["clock"]=="all-in"]
+    must(len(obs)==112 and len(counts)==16,"Missing partition controls")
+    lines.extend(["## Native block partitions",
+                  "[Separate specification](BLOCKS.md) · [Raw observations](public/next-blocks) · "
+                  "[Paired comparisons](export/comparisons.csv)",
+                  "The original all-band requests span 1,060 interleaved strips on Landsat and "
+                  "720 band tiles on the stress image. Cogzilla can accept 512 per request. "
+                  "The partitioned control includes clipping where needed, serial calls and "
+                  "merging partial results. A single context serves each complete query. "
+                  "The two inputs and all selections are compared on a new worker. The table "
+                  "reports marginal ms on that worker. Both plans include construction. "
+                  "The SKVs are available at query time.",
+                  grid(["Case","Selection","CPUs","Pieces","Calls","Direct","Auto","Plan","Plan on SKV",
+                        "Cogzilla"],counts,text=(0,1)),
+                  f"Partitioned Cogzilla cleared the 5% median margin against {sum(r['loss_over_5'] for r in valid)} "
+                  f"of {len(valid)} eligible comparisons on these clocks and {sum(r['loss_over_5'] for r in paid)} "
+                  f"of {len(paid)} when either SKV path is charged its conversion. "
+                  "The earlier refusals remain in the original records."])
     return "\n\n".join(lines)+"\n"

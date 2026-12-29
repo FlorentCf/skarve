@@ -64,7 +64,8 @@ const panels = [
   ["registered","Registered 9"],["versions","Same-path vs RC"],["specialist","Four-call family"],["primary","Paired 9"],
   ["coverage","Coverage"],["indexes","Readers and conversions"],["sparse","Sparse"],["startup","Cold start"],
   ["fixed","Fixed zones"],["arrivals","Sequential arrivals"],["bundle","Four-layer bundle"],
-  ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],["positions","Cogzilla recheck"],
+  ["belgium","Belgian stacks"],["known","Known stacks"],["unseen","Unseen stacks"],["positions","Cogzilla columns"],
+  ["blocks","Cogzilla partitions"],
   ["*","All comparisons"]
 ];
 const groups = [["external","External readers"],["previous","Previous engine"],["internal","Internal controls"],["*","All groups"]];
@@ -93,6 +94,10 @@ function detail(r) {
   describe("Workload",r.case+" · "+r.selection+" · "+r.cpus+" CPU"+(r.cpus === 1 ? "" : "s"));
   describe("Panel",r.panel+" · "+r.kind+" · "+r.clock);
   describe("Target and rival",r.target+" vs "+r.rival);
+  if (db.readers[r.rival]) {
+    describe("Project",db.readers[r.rival].project);
+    describe("Method",db.readers[r.rival].recipe);
+  }
   describe("Horizon",r.horizon === 0 ? "Median of calls 2–4" : r.horizon);
   if (r.stage) describe("Selected stage",r.stage+(r.conflict ? " · conflicting repeat" : ""));
   if (r.n) {
@@ -123,7 +128,7 @@ function drawRows() {
     const tr = tag("tr");
     cell(tr,r.panel).append(tag("small",r.scope));
     const key = cell(tr,r.case);
-    if (["belgium","known","unseen","positions"].includes(r.panel)) key.append(tag("small",r.selection));
+    if (["belgium","known","unseen","positions","blocks"].includes(r.panel)) key.append(tag("small",r.selection));
     cell(tr,r.cpus,"num");
     cell(tr,r.target);
     cell(tr,r.rival);
@@ -163,7 +168,8 @@ function refresh() {
     for (const key of ["kind",...selectKeys]) if (opts[key] !== "*" && String(r[key]) !== opts[key]) return false;
     if (opts.focus === "flagged" ? !r.loss_over_5 : opts.focus === "conflict" ? !r.conflict :
         opts.focus !== "*" && opts.focus !== r.direction) return false;
-    const desc = (r.case+" "+r.rival).toLowerCase();
+    const alias = r.rival === "terrio-reducer" ? "Terrio.ZonalReducer" : "";
+    const desc = [r.case,r.rival,db.readers[r.rival]?.project,alias].join(" ").toLowerCase();
     return search.every(term => desc.includes(term));
   };
   filtered = pairs.filter(eligible);
@@ -204,8 +210,9 @@ $("back").onclick = () => { page--; drawRows(); };
 $("forward").onclick = () => { page++; drawRows(); };
 $("csv").onclick = () => {
   const quote = value => value == null ? "" : '"'+word(value).replaceAll('"','""')+'"';
-  const lines = filtered.map(r => columns.map(k => quote(r[k])).join(","));
-  const file = new Blob([[columns.join(","),...lines,""].join("\r\n")],{type:"text/csv;charset=utf-8"});
+  const keys = [...columns,"project"];
+  const lines = filtered.map(r => keys.map(k => quote(k==="project" ? db.readers[r.rival]?.project ?? "Skarve" : r[k])).join(","));
+  const file = new Blob([[keys.join(","),...lines,""].join("\r\n")],{type:"text/csv;charset=utf-8"});
   const link = tag("a");
   link.download = "skarve-d4207ab-"+$("panel").value.replace("*","all")+".csv";
   link.href = URL.createObjectURL(file);

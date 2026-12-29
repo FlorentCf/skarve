@@ -2,7 +2,7 @@
 
 [Schedule fixed before timing](PLAN.md) · [handoff](handoff.json) ·
 [original registration](../registration.json) · [prior decisions](../DECISIONS.md) ·
-[comparison code](ledger.py) · [independent recount](recount.py)
+[reader configurations](ROSTER.md) · [comparison code](ledger.py) · [independent recount](recount.py)
 
 ## Verify from the checked-in evidence
 
@@ -105,6 +105,7 @@ observations for independently validated answers can still guide fixes.
 | `next-positions` | [Cogzilla band names](POSITIONS.md) after the unseen readback, retaining all original failures |
 | `next-indexes` | [Reader and storage alternatives](INDEXES.md) after the primary readback |
 | `next-smoke` | [Standalone release repro](check_release.py) on a fresh process with site packages disabled |
+| `next-blocks` | [Native Cogzilla partitions](BLOCKS.md) on Landsat and the 20-band stress raster after the primary readback |
 
 See [the original protocol](../REPRODUCE.md) for the frozen inputs, compilers,
 reader locks, data acquisition and the historical drivers. No package or
@@ -140,8 +141,9 @@ one call per band. It cannot change the denominator or replace any answer
 in the original study. A second follow-up adds 6,720 slots for Rasterio,
 one- and two-dimensional integral tables and tiled GeoTIFFs. The conditional
 COG clocks use the same verified file. The paid clocks bill one conversion
-to every consumer, including both sides of a COG pair. All follow-up
-contrasts are pointwise.
+to every consumer, including both sides of a COG pair. A third follow-up
+adds 1,568 slots for the native Cogzilla partition control and repeats both
+versions and both plans on its worker. All follow-up contrasts are pointwise.
 
 ## Interpret the clocks
 

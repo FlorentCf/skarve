@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from contract import encode, HERE, HEAD, BASE
+from readers import guide
 import targets
 from evidence import must
 
@@ -36,7 +37,8 @@ def model(state,long_rows,windows=()):
     must(len(setups)>0 and len(records)==len(state["comparisons"])+306,"Incomplete viewer")
     choices=[[r[k] for k in ("case","selection","cpus","engine","first","last")]
              for r in windows if r["panel"]!="indexes" and r["first"]]
-    return dict(pairs=records,layouts=setups,trajectory=seq,windows=choices,head=HEAD,base=BASE)
+    labels={r["rival"]:guide()[r["rival"]] for r in targets.combined(state) if r["kind"]=="external"}
+    return dict(pairs=records,layouts=setups,trajectory=seq,windows=choices,readers=labels,head=HEAD,base=BASE)
 
 
 def render(state,rows,windows=()):

@@ -26,6 +26,12 @@ async function test(page) {
   await page.click("#forward");
   assert.equal(await page.textContent("#range"),"26–50 of 288");
   await page.click("#back");
+  await page.fill("#find","exactextract Python");
+  assert.equal(await page.textContent("#range"),"1–25 of 72");
+  await page.click(".ratio");
+  assert.match(await page.textContent("#info"),/exactextract Python/);
+  await page.keyboard.press("Escape");
+  await page.fill("#find","");
   await select("focus","excluded");
   await page.click(".ratio");
   assert.ok(await page.isVisible("dialog"));
@@ -38,6 +44,9 @@ async function test(page) {
   assert.ok((await items("#results td:nth-child(5)")).every(r => ["rc-direct","rc-skv","rc-direct-cog"].includes(r)));
   await select("panel","specialist");
   assert.deepEqual(await totals(),["54","53","1","0","0","0","1"]);
+  await page.fill("#find","Terrio.ZonalReducer");
+  assert.equal(await page.textContent("#range"),"1–18 of 18");
+  await page.fill("#find","");
   await select("focus","flagged");
   assert.equal(await page.locator("#results tr").count(),1);
   assert.match(await page.textContent("#results"),/extractrs-ram/);
@@ -53,6 +62,7 @@ async function test(page) {
     await csv.path()],{encoding:"utf8"}));
   assert.equal(rows.length,1);
   assert.equal(rows[0].case,"admin");
+  assert.equal(rows[0].project,"extractrs");
   assert.equal(rows[0].cpus,"1");
   assert.equal(rows[0].target_ms,"35.64151");
   assert.equal(rows[0].loss_over_5,"true");

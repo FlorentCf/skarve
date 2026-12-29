@@ -17,7 +17,7 @@ PREFIX="benchmarks/competitive/"
 WORKFLOW=".github/workflows/benchmark-sota.yml"
 FIRST=(*ADVERSARIAL,"next-gate")
 TIMED=("family",*("next-"+p for p in d.CASES_BY_GROUP))
-OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors","next-positions","next-indexes","next-smoke")
+OTHER=("next-depth","next-metadata","next-extent","next-retention","next-horizon","next-factors","next-positions","next-indexes","next-smoke","next-blocks")
 EXPERIMENTS=(*FIRST,*TIMED,*OTHER)
 ALLOWED={"audit_decisions.py","study.py","public_study.sh","public_review.py","public_record.py",
          "data/manifest.json","README.md"}
@@ -160,6 +160,10 @@ def audit(require_all=True):
         must(rows["next-smoke"]["start"]>rows["next-extent"]["review_end"]
              and rows["next-smoke"]["driver"]=="23f9559cff6cc825ee675044b8e827d72912b57a",
              "Incorrect spot check order or driver")
+    if "next-blocks" in rows:
+        must(rows["next-blocks"]["start"]>rows["next-primary"]["review_end"]
+             and rows["next-blocks"]["driver"]=="52a575a7aadd8850e9a44ec96a0696faee229961",
+             "Incorrect partition study order or driver")
     return list(rows.values())
 
 

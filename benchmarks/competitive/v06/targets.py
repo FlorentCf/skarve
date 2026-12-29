@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 
 import design as d
+import readers
 from evidence import must
 from ledger import csv_text, THRESHOLD
 
@@ -23,7 +24,7 @@ def priority(r):
         if t=="plan-disk":
             return "persisted plan","Split ID validation, file write, reload and first application"
         return "fixed-polygon reuse","Compare stencil construction against each cumulative query"
-    if group in d.BANDS or group=="positions" or name=="landsat":
+    if group in d.BANDS or group in ("positions","blocks") or name=="landsat":
         if t.startswith("plan"):
             return "plan construction","Split stencil build from the selected-band reads"
         if t in ("auto","skarve-skv"):
@@ -45,7 +46,7 @@ def priority(r):
 def labels(rows):
     for r in rows:
         kind,action=priority(r)
-        yield dict(**r,elapsed_reduction_over_5=r["ratio"]<.95,
+        yield dict(**r,project=readers.project(r["rival"]),elapsed_reduction_over_5=r["ratio"]<.95,
                    profile_first=kind,test=action,
                    median_time_gap_ms=r["target_ms"]-r["rival_ms"],
                    paired_slowdown_percent=(1/r["ratio"]-1)*100)
@@ -145,7 +146,7 @@ def write(dest,report):
     files={"outcomes":list(outcomes(report)),"versions":list(versions(report)),
            "fallbacks":list(layout_choices(report)),"losses":list(labels(report["losses"]))}
     # Small, individually browsable files in addition to the lossless combined download.
-    compact=(*first,"elapsed_reduction_over_5","target_preparation_ms","rival_preparation_ms",
+    compact=(*first,"project","elapsed_reduction_over_5","target_preparation_ms","rival_preparation_ms",
              "paired_slowdown_percent","test","stage","conflict")
     sections=defaultdict(list)
     for r in files["losses"]:

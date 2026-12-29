@@ -18,6 +18,7 @@ import horizon_review
 import ledger
 import metadata_review
 import provenance
+import readers
 import recount
 import retention_review
 import smoke_review
@@ -132,12 +133,13 @@ def report(dest):
     export.mkdir()
     output(export/"runs.csv",ledger.csv_text(records,("study","run","review","driver","cpu")))
     output(export/"gates.json",data)
-    result=ledger.analyze((*d.CASES_BY_GROUP,"positions","indexes"))
+    result=ledger.analyze((*d.CASES_BY_GROUP,"positions","indexes","blocks"))
     ledger.write_csv(export,result)
     additional=targets.write(export,result)
     audit=recount.check(export/"comparisons.csv")
     must(audit["specialist"]==54 and sum(result["panels"][k]["slots"] for k in d.CASES_BY_GROUP)==39120
-         and result["panels"]["positions"]["slots"]==2016 and result["panels"]["indexes"]["slots"]==6720,
+         and result["panels"]["positions"]["slots"]==2016 and result["panels"]["indexes"]["slots"]==6720
+         and result["panels"]["blocks"]["slots"]==1568 and result["panels"]["blocks"]["build_slots"]==24,
          "Wrong timing denominator")
     must(audit["losses"]==sum(r["loss_over_5"] for r in result["comparisons"]) and
          len(result["losses"])==sum(r["loss_over_5"] for r in targets.combined(result)),
@@ -148,6 +150,7 @@ def report(dest):
     output(dest/"COSTS.md",factors_review.report(factors))
     state=targets.summary(result)
     state.update(changes.write(dest,result))
+    state.update(readers.write(dest,result))
     state.update(engine=HEAD,previous=BASE,gate=gates,independent_recount=audit,
                  original_memory=failed,retention=dict(total=len(memory),eligible=sum(r["eligible"] for r in memory)),
                  cost_diagnostic=dict(cells=len(factors),eligible=sum(x["eligible"] for x in factors)),

@@ -9,6 +9,7 @@ import sys
 
 from contract import HEAD, BASE, HERE, TYPES, select, resolved
 import design as d
+import blocks
 import indexes
 import positions
 import pip_readers
@@ -31,12 +32,16 @@ HORIZONS = {"fixed","arrivals"}
 
 
 def cases(panel):
+    if panel=="blocks":
+        return blocks.CASES
     if panel=="indexes":
         return indexes.CASES
     return positions.CASES if panel=="positions" else d.CASES_BY_GROUP[panel]
 
 
 def roster(panel,name,n):
+    if panel=="blocks":
+        return blocks.READERS
     if panel=="indexes":
         return indexes.readers(name)
     return positions.READERS if panel=="positions" else d.readers(panel,n)
@@ -62,7 +67,15 @@ def validate_sources(panel, meta, raw):
                     must(all(v==old[key][k] for k,v in source.items() if k!="zones"),
                          "Divergent recheck source "+key)
         return
-    must(raw["panel"]==panel and set(raw["sources"])==set(d.CASES_BY_GROUP[panel]), "Study identity")
+    must(raw["panel"]==panel and set(raw["sources"])==set(cases(panel)), "Study identity")
+    if panel=="blocks":
+        must(raw["files"].keys()==set(blocks.FILES),"Wrong partition reader")
+        for earlier in ("next-known","next-positions"):
+            path=HERE/"public"/earlier/"probes.json"
+            if path.exists():
+                old=read_json(path)["sources"]
+                for name,spec in raw["sources"].items():
+                    must(all(v==old[name][k] for k,v in spec.items() if k!="zones"),"Different block source")
     refs = read_json(ROOT/"data/definitions/planar.json")
     ext = raw["extensions"]
     must(all(HEX.fullmatch(v) for v in ext.values()), "Unidentified library")
@@ -88,7 +101,7 @@ def validate_sources(panel, meta, raw):
                  and i["source"]==name+".tif" and i["crs"]=="EPSG:3857","Unknown transfer")
             continue
         base = d.GRIDS[name] if panel=="arrivals" else name
-        if panel in d.BANDS:
+        if panel in d.BANDS or panel=="blocks":
             case,grid,fields=band_probe.properties(name)
             answer=band_probe.references()[name]
         else:
@@ -202,8 +215,9 @@ def expected_rows(panel,sources):
         for name in cases(panel):
             n=sources[name]["bands"]
             for group in d.jobs(panel):
-                for shape in ((positions.SHAPE,) if panel=="positions" else d.shapes(panel)):
-                    workload=f"{name}-{shape}" if panel=="positions" else d.label(group,name,shape)
+                selections=(positions.SHAPE,) if panel=="positions" else d.shapes("known" if panel=="blocks" else panel)
+                for shape in selections:
+                    workload=f"{name}-{shape}" if panel in ("positions","blocks") else d.label(group,name,shape)
                     stage=d.series(group)
                     count=d.reps(group)
                     boundary=d.boundary(group)
@@ -229,6 +243,15 @@ def validate_schema(method,spec,shape,row):
     mode,keys=positional_worker.ordered_keys(selected if grouped else selected[:1],raw,set(names))
     must(names==sorted(set(names)) and {"id",*keys}<=set(names) and row["column_mode"]==mode
          and row["api_calls"]==(1 if grouped else len(selected)), "Unverified column ordering")
+
+
+def check_partition(name,n,shape,row):
+    # Landsat spans 1060 interleaved strips. The stress image needs 36 tiles per band.
+    windows=3 if name=="landsat" else 1
+    calls=2 if name=="stack" and shape=="all" else windows
+    must(row["source_windows"]==windows and row["zonal_calls"]==calls,"Unexpected block dispatch")
+    if shape!="all":
+        must(row["source_groups"]==[select(n,shape)]*windows,"Reordered or omitted band")
 
 
 def validation(meta, panel, name, shape, cpu, method, spec, row):
@@ -259,6 +282,8 @@ def validation(meta, panel, name, shape, cpu, method, spec, row):
         must(pip_readers.inspect(row) is None,"Unverified Rasterio configuration")
     if method in positions.OTHERS:
         validate_schema(method,spec,shape,row)
+    if method==blocks.METHOD:
+        check_partition(name,spec["bands"],shape,row)
     if method=="zonal-r":
         must(changing.weight_receipt(row),"Incomplete zonal-r")
     through=clock(row,panel)
@@ -324,6 +349,8 @@ def check_study(panel):
             cell.update({k:batch[0][k] for k in fields})
         if good:
             rows=batch[1:]
+            if method==blocks.METHOD:
+                cell.update(source_windows=rows[0]["source_windows"],api_calls=rows[0]["zonal_calls"])
             horizons=[clock(r,group) for r in rows]
             cost=build["ms"] if build else 0
             samples=list(zip(*horizons,strict=True))
@@ -344,7 +371,7 @@ def check_study(panel):
 
 
 if __name__=="__main__":
-    for panel in sys.argv[1:] or (*d.CASES_BY_GROUP,"positions","indexes"):
+    for panel in sys.argv[1:] or (*d.CASES_BY_GROUP,"positions","indexes","blocks"):
         if not (HERE/"public"/("next-"+panel)).exists():
             continue
         report=check_study(panel)

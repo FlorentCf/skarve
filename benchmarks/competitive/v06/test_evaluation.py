@@ -6,6 +6,8 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import audit
+import blocks
+import block_subsets
 from contract import BASE, HEAD, TYPES, select, resolved
 import depth_review
 import extent_review
@@ -22,6 +24,7 @@ import indexes
 import positions
 import positional_worker
 import retention_review
+import readers
 import smoke_review
 import tables
 
@@ -45,6 +48,25 @@ class Scoring(unittest.TestCase):
         self.assertEqual(len({(k,row[2]) for k,row in slots}),len(slots))
         self.assertEqual({k[-1] for k,row in slots},set(positions.READERS))
         self.assertTrue(all(k[2]=="spread" and row[0]==k[1]+"-spread" for k,row in slots))
+
+    def test_partition_schedule(self):
+        src={"landsat":dict(source="L",bands=4),"stack":dict(source="S",bands=20)}
+        slots=list(audit.expected_rows("blocks",src))
+        self.assertEqual(len(slots),1568)
+        self.assertEqual(len({(k,row[2]) for k,row in slots}),1568)
+        self.assertEqual({k[-1] for k,row in slots},set(blocks.READERS))
+        self.assertEqual(len(list(audit.expected_builds("blocks",src))),24)
+        self.assertTrue(all(row[0]==k[1]+"-"+k[2] for k,row in slots))
+
+    def test_partition_checks(self):
+        row={"b1_sum":123,"b2_sum":42,"b1_count":5,"b2_count":7}
+        self.assertEqual(list(block_subsets.values(row,[4,1],["count","sum"])),
+                         [(4,dict(count=5,sum=123)),(1,dict(count=7,sum=42))])
+        audit.check_partition("stack",20,"all",dict(zonal_calls=2,source_windows=1))
+        entry=dict(zonal_calls=3,source_windows=3,source_groups=[[4,1]]*3)
+        audit.check_partition("landsat",4,"spread",entry)
+        with self.assertRaises(ValueError):
+            audit.check_partition("landsat",4,"first",entry)
 
     def test_columns(self):
         bands=[5,1,4,2]
@@ -183,6 +205,24 @@ class Scoring(unittest.TestCase):
         self.assertTrue(b["elapsed_reduction_over_5"])
         report=dict(primary=None,comparisons=[query,priced])
         self.assertEqual([r["losses_over_5"] for r in targets.outcomes(report)],[1,1])
+        self.assertEqual(a["project"],"burnscars")
+        overview=list(readers.decisions([query,priced]))
+        self.assertEqual(len(overview),2)
+        self.assertTrue(all(r["over_5"]==1 and r["loss"]==1 for r in overview))
+
+    def test_external_readers(self):
+        codes=set(d.REG["primary"]["comparators"])
+        for panel in (*d.CASES_BY_GROUP,"bundle","blocks","indexes","positions"):
+            for name in audit.cases("arrivals" if panel=="bundle" else panel):
+                for code in audit.roster(panel,name,5):
+                    if ledger.mark(code)=="external":
+                        codes.add(code)
+        self.assertEqual(len(codes),55)
+        self.assertTrue(codes<=readers.guide().keys())
+        self.assertEqual(readers.project("terra-grid-cog"),"terra")
+        self.assertEqual(readers.project("exact-feature"),"exactextract Python")
+        self.assertEqual(readers.project("terrio-reducer"),"Terrio")
+        self.assertEqual(readers.project("plan-skv"),"Skarve")
 
     def test_trajectory_results(self):
         groups,rows=horizon_review.score()
