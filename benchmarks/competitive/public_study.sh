@@ -15,6 +15,11 @@ final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    final-transfer)
+        test "$CANDIDATE" = "$final_sha"
+        components=(py engine)
+        series=()
+        ;;
     round-admin)
         test "$CANDIDATE" = 23155a0104652c80d4603c5bdca6d126e077a106
         components+=(coverage)
@@ -249,7 +254,13 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == round-admin ]]; then
+        if [[ $STUDY == final-transfer ]]; then
+            phase="build the immediate parent for the same-worker control"
+            CANDIDATE=23155a0104652c80d4603c5bdca6d126e077a106 bash "$root/env/install.sh" "$work/previous" engine
+            for src in "$work/engine" "$work/previous/engine"; do
+                npm ci --no-audit --no-fund --ignore-scripts --prefix "$src/bindings/node"
+            done
+        elif [[ $STUDY == round-admin ]]; then
             phase="build the previous experimental control"
             CANDIDATE=d4207abdd091f4b67aad7f8b9edd692af6289c0a bash "$root/env/install.sh" "$work/previous" engine
             "$py" -m pip install --only-binary=:all: --require-hashes --no-deps \
@@ -307,7 +318,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -353,7 +364,11 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $CANDIDATE == "$final_sha" && ( $STUDY == round-* || $STUDY == next-* ) ]]; then
+        if [[ $STUDY == final-transfer ]]; then
+            phase="independent integer and slanted-edge controls"
+            PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+                "$py" -B "$root/round2/final/transfer.py" "$work" "$work/probes.json"
+        elif [[ $CANDIDATE == "$final_sha" && ( $STUDY == round-* || $STUDY == next-* ) ]]; then
             phase="repeat the independent controls on $STUDY"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/final/locked_final.py" "$STUDY" "$work" "$work/probes.json"
