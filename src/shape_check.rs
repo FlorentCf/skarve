@@ -463,6 +463,48 @@ struct MonoChain {
     max_y: f64,
 }
 
+/// One vertical edge of a strictly alternating orthogonal polygon, carrying both of its adjacent
+/// horizontal endpoints (H-end / H-start and rise sign). Each vertical edge covers two vertices,
+/// cutting sorted sweep events by 3x (`N/2` instead of `1.5N`) and eliminating separate vertex
+/// duplicate tracking.
+#[derive(Clone, Copy, Debug)]
+struct OrthoV {
+    x: f64,
+    y0: f64,
+    y1: f64,
+    ring: u32,
+    /// Bit 0: bot H-edge ends at `x`; bit 1: bot H-edge rise is `+1`;
+    /// bit 2: top H-edge ends at `x`; bit 3: top H-edge rise is `+1`.
+    flags: u32,
+}
+
+impl OrthoV {
+    #[inline(always)]
+    fn bot_end(self) -> bool {
+        self.flags & 1 != 0
+    }
+    #[inline(always)]
+    fn bot_rise(self) -> i32 {
+        if self.flags & 2 != 0 { 1 } else { -1 }
+    }
+    #[inline(always)]
+    fn top_end(self) -> bool {
+        self.flags & 4 != 0
+    }
+    #[inline(always)]
+    fn top_rise(self) -> i32 {
+        if self.flags & 8 != 0 { 1 } else { -1 }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OrthoActive {
+    y: f64,
+    ring: u32,
+    rise: i32,
+    mark: u64,
+}
+
 /// Checks zones one after the other, reusing its memory.
 #[derive(Default)]
 pub(crate) struct Checker {
@@ -485,6 +527,9 @@ pub(crate) struct Checker {
     chains: Vec<MonoChain>,
     chain_order: Vec<usize>,
     chain_active: Vec<usize>,
+    /// Reusable scratch for [`Checker::is_clear_orthogonal`].
+    ortho_vs: Vec<OrthoV>,
+    ortho_active: Vec<OrthoActive>,
 }
 
 /// Returns `true` if segments `[a0, a1]` and `[b0, b1]` share any point (crossing, touch, or
@@ -876,9 +921,377 @@ impl Checker {
         Ok(true)
     }
 
+    /// Exact fast certificate for strictly alternating axis-aligned (orthogonal) shapes, including
+    /// polygons with holes and MultiPolygons (such as polygonized raster regions).
+    ///
+    /// Because every corner of a strictly alternating orthogonal ring uses one horizontal ray and
+    /// one vertical ray, no crossings, edge overlaps, or same-ring vertex self-touches can escape
+    /// a single horizontal/vertical x-sweep, and every ring's winding orientation is determined
+    /// without floating-point arithmetic from its lexicographically minimum `(y, x)` corner.
+    /// Any non-orthogonal edge, overlap, crossing, self-touch, or unclear slab returns `Ok(false)`
+    /// so the general Bentley-Ottmann sweep handles it with identical fault and tolerance rules.
+    fn is_clear_orthogonal(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<bool> {
+        const MAX_ORTHO_ACTIVE: usize = 256;
+        if shape.rings.is_empty() {
+            return Ok(false);
+        }
+        // Quick rejection on the very first edge before clearing/reserving scratch so slanted
+        // polygons pay only two floating-point comparisons.
+        let first_pts = shape.ring(&shape.rings[0]);
+        if first_pts.len() < 5
+            || (first_pts[0].x != first_pts[1].x && first_pts[0].y != first_pts[1].y)
+        {
+            return Ok(false);
+        }
+
+        self.ortho_vs.clear();
+        self.ortho_active.clear();
+        self.ortho_vs.reserve(shape.points.len() / 2 + 1);
+
+        let single_outer = shape.rings.len() == 1 && !shape.rings[0].hole;
+        let mut steps = 0usize;
+
+        if single_outer {
+            let pts = first_pts;
+            if pts[0] != *pts.last().unwrap() {
+                return Ok(false);
+            }
+            let m = pts.len() - 1;
+            if m & 1 != 0 {
+                return Ok(false);
+            }
+            let first_horiz = pts[0].y == pts[1].y;
+            let first_v = usize::from(first_horiz);
+            let mut i = first_v;
+            while i < m {
+                steps += 1;
+                if steps & 4095 == 0 {
+                    check_cancel(cancel)?;
+                }
+                let a = pts[i];
+                let b = pts[i + 1];
+                let prev = pts[if i == 0 { m - 1 } else { i - 1 }];
+                let next_x = pts[if i + 1 == m { 1 } else { i + 2 }].x;
+                // Validate this vertical edge (a -> b) AND its preceding horizontal edge (prev -> a).
+                if !a.x.is_finite()
+                    || !a.y.is_finite()
+                    || !b.y.is_finite()
+                    || a.x != b.x
+                    || a.y == b.y
+                    || prev.y != a.y
+                    || prev.x == a.x
+                {
+                    return Ok(false);
+                }
+                let a_end = prev.x < a.x;
+                let b_end = next_x < b.x;
+                let x = a.x + 0.0;
+                let (y0, y1, flags) = if a.y < b.y {
+                    (
+                        a.y + 0.0,
+                        b.y + 0.0,
+                        u32::from(a_end) | (u32::from(b_end) << 2),
+                    )
+                } else {
+                    (
+                        b.y + 0.0,
+                        a.y + 0.0,
+                        u32::from(b_end) | (u32::from(a_end) << 2),
+                    )
+                };
+                self.ortho_vs.push(OrthoV {
+                    x,
+                    y0,
+                    y1,
+                    ring: 0,
+                    flags,
+                });
+                i += 2;
+            }
+        } else {
+            for (ring_idx, ring) in shape.rings.iter().enumerate() {
+                let pts = shape.ring(ring);
+                if pts.len() < 5 || pts[0] != *pts.last().unwrap() {
+                    return Ok(false);
+                }
+                let m = pts.len() - 1;
+                if m & 1 != 0 {
+                    return Ok(false);
+                }
+                let first_horiz = pts[0].y == pts[1].y;
+                let first_v = usize::from(first_horiz);
+                let mut min_idx = 0usize;
+                let mut min_p = pts[0];
+                if !min_p.x.is_finite() || !min_p.y.is_finite() {
+                    return Ok(false);
+                }
+                let mut i = first_v;
+                while i < m {
+                    steps += 1;
+                    if steps & 4095 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let a = pts[i];
+                    let b = pts[i + 1];
+                    let prev = pts[if i == 0 { m - 1 } else { i - 1 }];
+                    if !a.x.is_finite()
+                        || !a.y.is_finite()
+                        || !b.y.is_finite()
+                        || a.x != b.x
+                        || a.y == b.y
+                        || prev.y != a.y
+                        || prev.x == a.x
+                    {
+                        return Ok(false);
+                    }
+                    if a.y < min_p.y || (a.y == min_p.y && a.x < min_p.x) {
+                        min_idx = i;
+                        min_p = a;
+                    }
+                    if i + 1 < m && (b.y < min_p.y || (b.y == min_p.y && b.x < min_p.x)) {
+                        min_idx = i + 1;
+                        min_p = b;
+                    }
+                    i += 2;
+                }
+                let prev = pts[if min_idx == 0 { m - 1 } else { min_idx - 1 }];
+                let next = pts[min_idx + 1];
+                let ccw_sign = if next.y == min_p.y
+                    && next.x > min_p.x
+                    && prev.x == min_p.x
+                    && prev.y > min_p.y
+                {
+                    1_i8
+                } else if prev.y == min_p.y
+                    && prev.x > min_p.x
+                    && next.x == min_p.x
+                    && next.y > min_p.y
+                {
+                    -1_i8
+                } else {
+                    return Ok(false);
+                };
+                let ring_pos = (ccw_sign < 0) == ring.hole;
+                let r_u32 = ring_idx as u32;
+                let mut i = first_v;
+                while i < m {
+                    let a = pts[i];
+                    let b = pts[i + 1];
+                    let prev_x = pts[if i == 0 { m - 1 } else { i - 1 }].x;
+                    let next_x = pts[if i + 1 == m { 1 } else { i + 2 }].x;
+                    let a_end = prev_x < a.x;
+                    let a_pos = ring_pos == a_end;
+                    let b_end = next_x < b.x;
+                    let b_pos = ring_pos != b_end;
+                    let x = a.x + 0.0;
+                    let (y0, y1, flags) = if a.y < b.y {
+                        (
+                            a.y + 0.0,
+                            b.y + 0.0,
+                            u32::from(a_end)
+                                | (u32::from(a_pos) << 1)
+                                | (u32::from(b_end) << 2)
+                                | (u32::from(b_pos) << 3),
+                        )
+                    } else {
+                        (
+                            b.y + 0.0,
+                            a.y + 0.0,
+                            u32::from(b_end)
+                                | (u32::from(b_pos) << 1)
+                                | (u32::from(a_end) << 2)
+                                | (u32::from(a_pos) << 3),
+                        )
+                    };
+                    self.ortho_vs.push(OrthoV {
+                        x,
+                        y0,
+                        y1,
+                        ring: r_u32,
+                        flags,
+                    });
+                    i += 2;
+                }
+            }
+        }
+
+        #[inline(always)]
+        fn cmp_finite(a: f64, b: f64) -> Ordering {
+            if a < b {
+                Ordering::Less
+            } else if a > b {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+
+        self.ortho_vs.sort_unstable_by(|a, b| {
+            if a.x < b.x {
+                Ordering::Less
+            } else if a.x > b.x {
+                Ordering::Greater
+            } else if a.y0 < b.y0 {
+                Ordering::Less
+            } else if a.y0 > b.y0 {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        });
+
+        let n = self.ortho_vs.len();
+        let mut i = 0usize;
+        let mut sweep_steps = 0usize;
+        while i < n {
+            sweep_steps += 1;
+            if sweep_steps & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            let cur_x = self.ortho_vs[i].x;
+            let group_start = i;
+            i += 1;
+            while i < n && self.ortho_vs[i].x == cur_x {
+                i += 1;
+            }
+            let group_end = i;
+
+            // Phase 0: remove all horizontal edges ending at cur_x.
+            for idx in group_start..group_end {
+                let v = self.ortho_vs[idx];
+                if v.bot_end() {
+                    let Ok(pos) = self
+                        .ortho_active
+                        .binary_search_by(|h| cmp_finite(h.y, v.y0))
+                    else {
+                        return Ok(false);
+                    };
+                    if !single_outer {
+                        let act = self.ortho_active[pos];
+                        if act.ring != v.ring || act.rise != v.bot_rise() {
+                            return Ok(false);
+                        }
+                    }
+                    self.ortho_active.remove(pos);
+                }
+                if v.top_end() {
+                    let Ok(pos) = self
+                        .ortho_active
+                        .binary_search_by(|h| cmp_finite(h.y, v.y1))
+                    else {
+                        return Ok(false);
+                    };
+                    if !single_outer {
+                        let act = self.ortho_active[pos];
+                        if act.ring != v.ring || act.rise != v.top_rise() {
+                            return Ok(false);
+                        }
+                    }
+                    self.ortho_active.remove(pos);
+                }
+            }
+
+            // Phase 1: verify vertical edges at cur_x neither overlap, touch the same ring at a
+            // vertex, nor intersect/T-touch any strictly active horizontal edge (left_x < cur_x < right_x).
+            let mut prev_y1 = f64::NEG_INFINITY;
+            let mut prev_ring = u32::MAX;
+            for idx in group_start..group_end {
+                let v = self.ortho_vs[idx];
+                if idx > group_start && (prev_y1 > v.y0 || (prev_y1 == v.y0 && prev_ring == v.ring))
+                {
+                    return Ok(false);
+                }
+                let pos = self.ortho_active.partition_point(|h| h.y < v.y0);
+                if self.ortho_active.get(pos).is_some_and(|h| h.y <= v.y1) {
+                    return Ok(false);
+                }
+                prev_y1 = v.y1;
+                prev_ring = v.ring;
+            }
+
+            // Phase 2: insert all horizontal edges starting at cur_x, rejecting any collinear overlap.
+            for idx in group_start..group_end {
+                let v = self.ortho_vs[idx];
+                let part_mark = if single_outer {
+                    0
+                } else {
+                    mark(shape.rings[v.ring as usize].part)
+                };
+                if !v.bot_end() {
+                    match self
+                        .ortho_active
+                        .binary_search_by(|h| cmp_finite(h.y, v.y0))
+                    {
+                        Ok(_) => return Ok(false),
+                        Err(pos) => {
+                            if self.ortho_active.len() >= MAX_ORTHO_ACTIVE {
+                                return Ok(false);
+                            }
+                            self.ortho_active.insert(
+                                pos,
+                                OrthoActive {
+                                    y: v.y0,
+                                    ring: v.ring,
+                                    rise: v.bot_rise(),
+                                    mark: part_mark,
+                                },
+                            );
+                        }
+                    }
+                }
+                if !v.top_end() {
+                    match self
+                        .ortho_active
+                        .binary_search_by(|h| cmp_finite(h.y, v.y1))
+                    {
+                        Ok(_) => return Ok(false),
+                        Err(pos) => {
+                            if self.ortho_active.len() >= MAX_ORTHO_ACTIVE {
+                                return Ok(false);
+                            }
+                            self.ortho_active.insert(
+                                pos,
+                                OrthoActive {
+                                    y: v.y1,
+                                    ring: v.ring,
+                                    rise: v.top_rise(),
+                                    mark: part_mark,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Phase 3: for multi-ring shapes (holes / MultiPolygons), verify every vertical slab
+            // has clear enclosure. A single simple outer ring is already certified by Jordan's theorem.
+            if !single_outer {
+                let mut enclosed = 0_i32;
+                let mut marks = 0_u64;
+                let active_len = self.ortho_active.len();
+                for (idx, h) in self.ortho_active.iter().enumerate() {
+                    enclosed += h.rise;
+                    marks = if h.rise > 0 {
+                        marks.wrapping_add(h.mark)
+                    } else {
+                        marks.wrapping_sub(h.mark)
+                    };
+                    if idx + 1 < active_len && !(enclosed == 1 || (enclosed == 0 && marks == 0)) {
+                        return Ok(false);
+                    }
+                }
+                if enclosed != 0 || marks != 0 {
+                    return Ok(false);
+                }
+            }
+        }
+
+        Ok(self.ortho_active.is_empty())
+    }
+
     /// Find out whether the area is clear, except for a part that does not matter.
     pub fn check(&mut self, shape: &Shape, cancel: &AtomicBool) -> Result<Result<(), Fault>> {
-        if self.is_simple_by_chains(shape, cancel)? {
+        if self.is_clear_orthogonal(shape, cancel)? || self.is_simple_by_chains(shape, cancel)? {
             return Ok(Ok(()));
         }
         let area = self.start(shape, cancel)?;
@@ -1779,6 +2192,287 @@ mod tests {
         assert_eq!(
             check(&nested_mp).unwrap_err().problem,
             Problem::PartsOverlap
+        );
+    }
+
+    #[test]
+    fn orthogonal_fast_path_agrees_with_bentley_ottmann() {
+        let cancel = idle();
+        let mut checker = Checker::default();
+        let sweep_only = |s: &Shape| -> Result<(), Problem> {
+            let mut c = Checker::default();
+            c.area = c.start(s, &cancel).unwrap();
+            c.limit = None;
+            if let Some(f) = c.sweep(s, &cancel).unwrap() {
+                return Err(f.problem);
+            }
+            if s.rings.len() > 1 && !c.touching.is_empty() {
+                let mut rings = std::mem::take(&mut c.touching);
+                rings.sort_unstable();
+                rings.dedup();
+                let mut alone = Shape::default();
+                for ring in rings {
+                    alone.clear();
+                    let points = s.ring(&s.rings[ring as usize]);
+                    alone.push_ring(points.iter().copied(), 0, false);
+                    c.start(&alone, &cancel).unwrap();
+                    if let Some(f) = c.sweep(&alone, &cancel).unwrap() {
+                        return Err(f.problem);
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        // 1. Valid staircase polygon with multiple holes (including diagonally touching holes
+        //    and a hole touching a concave outer corner), plus a diagonally touching second part
+        //    and an island inside a hole.
+        let mut staircase_ring = Vec::new();
+        let steps = 40;
+        staircase_ring.push([0.0, 0.0]);
+        staircase_ring.push([(steps + 2) as f64, 0.0]);
+        staircase_ring.push([(steps + 2) as f64, 1.0]);
+        for k in (1..=steps).rev() {
+            staircase_ring.push([(k + 1) as f64, (steps - k + 1) as f64]);
+            staircase_ring.push([(k + 1) as f64, (steps - k + 2) as f64]);
+        }
+        staircase_ring.push([0.0, (steps + 1) as f64]);
+        let stair = shape(json!([[staircase_ring]]));
+        assert!(checker.is_clear_orthogonal(&stair, &cancel).unwrap());
+        assert!(sweep_only(&stair).is_ok());
+
+        // Same staircase reversed (CW) and with -0.0 coordinates.
+        let mut stair_cw = Shape::default();
+        let mut pts_cw: Vec<Coord<f64>> = stair.ring(&stair.rings[0]).to_vec();
+        pts_cw.reverse();
+        for p in &mut pts_cw {
+            if p.x == 0.0 {
+                p.x = -0.0;
+            }
+            if p.y == 0.0 {
+                p.y = -0.0;
+            }
+        }
+        stair_cw.push_ring(pts_cw, 0, false);
+        assert!(checker.is_clear_orthogonal(&stair_cw, &cancel).unwrap());
+        assert!(sweep_only(&stair_cw).is_ok());
+
+        // Complex MultiPolygon: outer L-shape with hole touching concave corner + two diagonally
+        // touching holes + island inside a hole + second part touching outer corner diagonally.
+        let rich = shape(json!([
+            [
+                // Outer part 0: large box with a step at (10, 10)
+                [[0, 0], [12, 0], [12, 10], [10, 10], [10, 12], [0, 12]],
+                // Hole touching concave corner (10, 10) from inside (SW quadrant)
+                [[9, 9], [9, 10], [10, 10], [10, 9]],
+                // Two diagonally touching holes at (4, 4)
+                [[2, 2], [2, 4], [4, 4], [4, 2]],
+                [[4, 4], [4, 6], [6, 6], [6, 4]],
+                // Large hole containing an island (part 1)
+                [[1, 7], [1, 11], [5, 11], [5, 7]]
+            ],
+            // Part 1: island strictly inside part 0's hole
+            [[[2, 8], [4, 8], [4, 10], [2, 10]]],
+            // Part 2: diagonally touching part 0 at (12, 10)
+            [[[12, 10], [14, 10], [14, 12], [12, 12]]]
+        ]));
+        assert!(checker.is_clear_orthogonal(&rich, &cancel).unwrap());
+        assert!(sweep_only(&rich).is_ok());
+
+        // 2. Invalid orthogonal shapes MUST return Ok(false) and match Bentley-Ottmann faults.
+        let invalid_cases: Vec<(Shape, Problem)> = vec![
+            // Self-crossing orthogonal loop
+            (
+                shape(json!([[[
+                    [0, 0],
+                    [4, 0],
+                    [4, 2],
+                    [2, 2],
+                    [2, -1],
+                    [3, -1],
+                    [3, 3],
+                    [0, 3]
+                ]]])),
+                Problem::CrossesItself,
+            ),
+            // Overlapping orthogonal parts
+            (
+                shape(json!([
+                    [[[0, 0], [4, 0], [4, 4], [0, 4]]],
+                    [[[2, 2], [6, 2], [6, 6], [2, 6]]]
+                ])),
+                Problem::PartsOverlap,
+            ),
+            // Nested orthogonal parts
+            (
+                shape(json!([
+                    [[[0, 0], [8, 0], [8, 8], [0, 8]]],
+                    [[[2, 2], [4, 2], [4, 4], [2, 4]]]
+                ])),
+                Problem::PartsOverlap,
+            ),
+            // Hole outside its outer ring (touching diagonally at (4, 4))
+            (
+                shape(json!([[
+                    [[0, 0], [4, 0], [4, 4], [0, 4]],
+                    [[4, 4], [4, 6], [6, 6], [6, 4]]
+                ]])),
+                Problem::HoleOutside,
+            ),
+            // Overlapping holes
+            (
+                shape(json!([[
+                    [[0, 0], [10, 0], [10, 10], [0, 10]],
+                    [[2, 2], [2, 6], [6, 6], [6, 2]],
+                    [[4, 4], [4, 8], [8, 8], [8, 4]]
+                ]])),
+                Problem::HolesOverlap,
+            ),
+            // Nested hole inside another hole of the same part
+            (
+                shape(json!([[
+                    [[0, 0], [10, 0], [10, 10], [0, 10]],
+                    [[1, 1], [1, 9], [9, 9], [9, 1]],
+                    [[3, 3], [3, 7], [7, 7], [7, 3]]
+                ]])),
+                Problem::HolesOverlap,
+            ),
+        ];
+        for (idx, (s, expected_problem)) in invalid_cases.iter().enumerate() {
+            assert!(
+                !checker.is_clear_orthogonal(s, &cancel).unwrap(),
+                "invalid orthogonal case {idx} must not certify"
+            );
+            assert_eq!(
+                sweep_only(s).unwrap_err(),
+                *expected_problem,
+                "Bentley-Ottmann fault mismatch on case {idx}"
+            );
+            assert_eq!(
+                check(s).unwrap_err().problem,
+                *expected_problem,
+                "check() fault mismatch on case {idx}"
+            );
+        }
+
+        // Single ring with a self-touching corner (figure-8 at (2, 2)) must NOT certify fast
+        // (falls back to Bentley-Ottmann).
+        let fig8_touch = shape(json!([[[
+            [0, 0],
+            [2, 0],
+            [2, 2],
+            [4, 2],
+            [4, 4],
+            [2, 4],
+            [2, 2],
+            [0, 2]
+        ]]]));
+        assert!(!checker.is_clear_orthogonal(&fig8_touch, &cancel).unwrap());
+        assert!(check(&fig8_touch).is_ok());
+
+        // Hole belonging to a different part (part 1 hole inside part 0 outer): must fail.
+        let mut wrong_part_hole = Shape::default();
+        wrong_part_hole.push_ring(
+            [
+                Coord { x: 0., y: 0. },
+                Coord { x: 10., y: 0. },
+                Coord { x: 10., y: 10. },
+                Coord { x: 0., y: 10. },
+                Coord { x: 0., y: 0. },
+            ],
+            0,
+            false,
+        );
+        wrong_part_hole.push_ring(
+            [
+                Coord { x: 2., y: 2. },
+                Coord { x: 2., y: 4. },
+                Coord { x: 4., y: 4. },
+                Coord { x: 4., y: 2. },
+                Coord { x: 2., y: 2. },
+            ],
+            1,
+            true,
+        );
+        assert!(
+            !checker
+                .is_clear_orthogonal(&wrong_part_hole, &cancel)
+                .unwrap()
+        );
+        assert_eq!(
+            check(&wrong_part_hole).unwrap_err().problem,
+            Problem::HoleOutside
+        );
+
+        // 3. Randomized differential test: 300 random axis-aligned boxes/L-shapes/holes/parts
+        //    verifying that whenever is_clear_orthogonal returns true, Bentley-Ottmann agrees 100%.
+        let mut state: u64 = 0x51a7_ca5e_900d_f00d;
+        let mut next_u32 = || -> u32 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 32) as u32
+        };
+        let mut certified = 0usize;
+        let mut rejected_invalid = 0usize;
+        for _ in 0..300 {
+            let mut s = Shape::default();
+            let parts = (next_u32() % 4 + 1) as u32;
+            for p in 0..parts {
+                let x0 = (next_u32() % 12) as f64;
+                let y0 = (next_u32() % 12) as f64;
+                let w = (next_u32() % 5 + 2) as f64;
+                let h = (next_u32() % 5 + 2) as f64;
+                let mut ring = vec![
+                    Coord { x: x0, y: y0 },
+                    Coord { x: x0 + w, y: y0 },
+                    Coord {
+                        x: x0 + w,
+                        y: y0 + h,
+                    },
+                    Coord { x: x0, y: y0 + h },
+                    Coord { x: x0, y: y0 },
+                ];
+                if next_u32() & 1 == 1 {
+                    ring.reverse();
+                }
+                s.push_ring(ring, p, false);
+                if next_u32() % 3 == 0 {
+                    let hx0 = x0 + (next_u32() % 3) as f64;
+                    let hy0 = y0 + (next_u32() % 3) as f64;
+                    let hw = (next_u32() % 3 + 1) as f64;
+                    let hh = (next_u32() % 3 + 1) as f64;
+                    let hole = vec![
+                        Coord { x: hx0, y: hy0 },
+                        Coord {
+                            x: hx0,
+                            y: hy0 + hh,
+                        },
+                        Coord {
+                            x: hx0 + hw,
+                            y: hy0 + hh,
+                        },
+                        Coord {
+                            x: hx0 + hw,
+                            y: hy0,
+                        },
+                        Coord { x: hx0, y: hy0 },
+                    ];
+                    s.push_ring(hole, p, true);
+                }
+            }
+            let fast = checker.is_clear_orthogonal(&s, &cancel).unwrap();
+            let ref_ok = sweep_only(&s).is_ok();
+            if fast {
+                assert!(ref_ok, "is_clear_orthogonal certified an invalid shape!");
+                certified += 1;
+            } else if !ref_ok {
+                rejected_invalid += 1;
+            }
+        }
+        assert!(
+            certified >= 40 && rejected_invalid >= 100,
+            "expected mix of certified ({certified}) and invalid ({rejected_invalid}) cases"
         );
     }
 }

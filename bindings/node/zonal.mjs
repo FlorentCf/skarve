@@ -533,6 +533,7 @@ export class ZonalPlan {
   get buildMs() { return this.#info.build_ms; }
   get rows() { return this.#info.rows; }
   get touching() { return this.#info.touching; }
+  get includedColumns() { return Object.keys(this.#columns); }
   get engine() { return this.#engine; }
   get closed() { return this.#closed; }
   assertOpen() {
@@ -614,12 +615,21 @@ export class ZonalPlan {
   async [Symbol.asyncDispose]() { await this.close(); }
 }
 
+function validateMaxBytes(maxBytes) {
+  if (maxBytes === undefined || maxBytes === null) return undefined;
+  if (typeof maxBytes !== 'number' || !Number.isInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError('maxBytes must be a non-negative integer');
+  }
+  return maxBytes;
+}
+
 /** Compile a reusable `ZonalPlan` on `engine`. */
 export async function prepareZones(engine, zones, raster, options = {}, ownsEngine = false) {
   const {
-    crs, rasterCrs, reproject = false, invalid = 'error', include = [], layer, tileSize, threads, signal, ...others
+    crs, rasterCrs, reproject = false, invalid = 'error', include = [], layer, tileSize, threads, maxBytes, signal, ...others
   } = options ?? {};
   for (const name of Object.keys(others)) throw new TypeError(`prepareZones has no option ${name}`);
+  const checkedMaxBytes = validateMaxBytes(maxBytes);
   engine._assertReady(signal);
   if (isRaster(zones) && !isRaster(raster)) {
     throw new TypeError('the zones come first and then the raster: prepareZones(zones, raster)');
@@ -648,6 +658,10 @@ export async function prepareZones(engine, zones, raster, options = {}, ownsEngi
     found.given ??= toArrow(found.outlines);
     const toJson = zone => (zone instanceof Uint8Array ? { type: 'WKB', base64: Buffer.from(zone).toString('base64') } : zone);
     const planId = newPlanId();
+    const persistedColumns = Object.entries(found.columns).map(([name, values]) => ({
+      name,
+      values: Array.from(values, v => (typeof v === 'number' && !Number.isFinite(v) ? null : v ?? null)),
+    }));
     const request = JSON.stringify({
       id: planId,
       raster: rasters.rasters[0].source,
@@ -656,6 +670,8 @@ export async function prepareZones(engine, zones, raster, options = {}, ownsEngi
       reproject,
       invalid,
       threads,
+      max_bytes: checkedMaxBytes,
+      columns: persistedColumns.length ? persistedColumns : undefined,
       zones: found.given ? undefined : found.outlines.map(toJson),
     });
     const info = await engine._run((api, handle, done) => {
@@ -677,12 +693,16 @@ export async function prepareZones(engine, zones, raster, options = {}, ownsEngi
 
 /** Load and validate a persisted `SKZP` file on `engine`. */
 export async function loadZonesPlan(engine, path, options = {}, ownsEngine = false) {
-  const { signal, ...others } = options ?? {};
+  const { maxBytes, signal, ...others } = options ?? {};
   for (const name of Object.keys(others)) throw new TypeError(`loadZonesPlan has no option ${name}`);
+  const checkedMaxBytes = validateMaxBytes(maxBytes);
   const planId = newPlanId();
   try {
-    const info = await engine.request({ op: 'load_zonal_plan', id: planId, path: pathOf(path) }, { signal });
-    return new ZonalPlan(engine, planId, info, {}, info.grid.crs === LOCAL_CRS ? null : info.grid.crs, ownsEngine);
+    const req = { op: 'load_zonal_plan', id: planId, path: pathOf(path) };
+    if (checkedMaxBytes !== undefined) req.max_bytes = checkedMaxBytes;
+    const { columns: rawColumns = [], ...info } = await engine.request(req, { signal });
+    const columns = Object.fromEntries(rawColumns.map(({ name, values }) => [name, values]));
+    return new ZonalPlan(engine, planId, info, columns, info.grid.crs === LOCAL_CRS ? null : info.grid.crs, ownsEngine);
   } catch (error) {
     if (ownsEngine) await engine.close();
     throw error;

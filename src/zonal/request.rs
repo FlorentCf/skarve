@@ -215,6 +215,16 @@ struct GridInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RequestedColumn<'a> {
+    name: String,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(borrow)]
+    values: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PrepareRequest<'a> {
     id: String,
     /// Open raster whose grid and native tile size define the plan (mutually exclusive with `grid`).
@@ -235,6 +245,12 @@ struct PrepareRequest<'a> {
     invalid: Invalid,
     #[serde(default)]
     threads: Option<usize>,
+    /// Optional per-call retained memory cap (clamped to session available budget).
+    #[serde(default)]
+    max_bytes: Option<usize>,
+    /// Ordered included feature-attribute columns persisted in the plan and `SKZP` file.
+    #[serde(borrow, default)]
+    columns: Vec<RequestedColumn<'a>>,
     /// GeoJSON geometries, unless passed as an Arrow WKB array.
     #[serde(borrow, default)]
     zones: Option<Vec<&'a RawValue>>,
@@ -268,7 +284,7 @@ pub(crate) fn prepare_plan(
     cancel: &AtomicBool,
 ) -> Result<serde_json::Value> {
     use super::{
-        plan::{PlanBuildOptions, ZonalPlan},
+        plan::{PlanBuildOptions, PlanColumn, ZonalPlan},
         tiling::Tiling,
     };
     let req: PrepareRequest<'_> = serde_json::from_str(request).map_err(|error| {
@@ -298,20 +314,44 @@ pub(crate) fn prepare_plan(
     };
     let tile_size = req.tile_size.unwrap_or(default_tile);
     let zones_crs = req.crs.clone().unwrap_or_else(|| grid.crs.clone());
-    let max_bytes = session.available();
+    let max_bytes = req
+        .max_bytes
+        .map_or(session.available(), |b| b.min(session.available()));
+    let encode_columns = |expected_rows: usize| -> Result<Vec<PlanColumn>> {
+        let mut out = Vec::with_capacity(req.columns.len());
+        let mut remaining = max_bytes;
+        for col in &req.columns {
+            let built = PlanColumn::from_json_raw(
+                col.name.clone(),
+                col.kind.clone(),
+                col.values,
+                expected_rows,
+                remaining,
+                cancel,
+            )?;
+            remaining = remaining.saturating_sub(built.retained_bytes());
+            out.push(built);
+        }
+        Ok(out)
+    };
     let plan = match (zones, &req.zones) {
-        (Some(z), None) => ZonalPlan::build(PlanBuildOptions {
-            grid,
-            tile_size,
-            zones: z,
-            crs: &zones_crs,
-            reproject: req.reproject,
-            invalid: req.invalid,
-            threads: req.threads,
-            max_bytes,
-            cancel,
-        })?,
+        (Some(z), None) => {
+            let columns = encode_columns(z.len())?;
+            ZonalPlan::build(PlanBuildOptions {
+                grid,
+                tile_size,
+                zones: z,
+                columns,
+                crs: &zones_crs,
+                reproject: req.reproject,
+                invalid: req.invalid,
+                threads: req.threads,
+                max_bytes,
+                cancel,
+            })?
+        }
         (None, Some(texts)) => {
+            let columns = encode_columns(texts.len())?;
             let threads = parallel::effective_threads(req.threads);
             let texts: Vec<_> = texts.iter().map(|t| unless_null(t)).collect();
             let outlines = Outlines::from_texts(&texts, threads, cancel)?;
@@ -319,6 +359,7 @@ pub(crate) fn prepare_plan(
                 grid,
                 tile_size,
                 zones: &outlines,
+                columns,
                 crs: &zones_crs,
                 reproject: req.reproject,
                 invalid: req.invalid,

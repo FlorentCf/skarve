@@ -48,16 +48,338 @@ use std::{
     time::Instant,
 };
 
-/// Magic header for serialized [`ZonalPlan`] files (`SKZP` v1).
+/// Magic header for serialized [`ZonalPlan`] files (`SKZP` v2).
 const MAGIC: &[u8; 4] = b"SKZP";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const HEADER_LEN: usize = 4 + 4 + 32;
+/// Most included feature-attribute columns stored in a single [`ZonalPlan`].
+const MAX_PLAN_COLUMNS: usize = 65_535;
 /// Most entries for the pixels of one zone during build.
 const MAX_ENTRIES: usize = 1 << 28;
 /// Corners batched together when reprojecting during build.
 const CORNERS_AT_ONCE: usize = 1 << 15;
 /// Zones checked per parallel work item ceiling.
 const ZONES_PER_GROUP: usize = 256;
+
+/// Canonical, BLAKE3-protected feature-attribute column persisted inside a [`ZonalPlan`].
+///
+/// Binary value stream (`data`) holds one tagged record per zone (exact length `total_zones`):
+/// - `0`: null
+/// - `1`: false
+/// - `2`: true
+/// - `3`: i64 (8 bytes LE)
+/// - `4`: u64 (8 bytes LE, values > `i64::MAX`)
+/// - `5`: finite f64 (8 bytes LE)
+/// - `6`: UTF-8 string (`u32` byte len + bytes)
+/// - `7`: canonical UTF-8 JSON for nested array/object (`u32` byte len + bytes)
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlanColumn {
+    pub name: String,
+    /// Optional semantic hint (`"date"` or `"datetime"`), matching `src/features/request.rs`.
+    pub kind: Option<String>,
+    pub data: Vec<u8>,
+}
+
+impl PlanColumn {
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(self.name.len())
+            .saturating_add(self.kind.as_ref().map_or(0, String::len))
+            .saturating_add(self.data.len())
+    }
+
+    /// Parse and canonically encode a JSON array of `expected_rows` values under `max_bytes`.
+    pub fn from_json_raw(
+        name: String,
+        kind: Option<String>,
+        raw_values: &serde_json::value::RawValue,
+        expected_rows: usize,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        ensure!(
+            name.len() <= MAX_PLAN_COLUMNS,
+            "included column name exceeds length limit"
+        );
+        if let Some(ref k) = kind {
+            ensure!(
+                matches!(k.as_str(), "date" | "datetime"),
+                "unsupported included column kind {k:?}"
+            );
+        }
+        let meta_bytes = size_of::<Self>()
+            .saturating_add(name.len())
+            .saturating_add(kind.as_ref().map_or(0, String::len));
+        ensure!(
+            meta_bytes <= max_bytes,
+            "prepared zones memory budget exceeded"
+        );
+        let data_budget = max_bytes - meta_bytes;
+        let mut data = Vec::with_capacity(expected_rows.min(data_budget));
+        let mut count = 0usize;
+        let mut de = serde_json::Deserializer::from_str(raw_values.get());
+        serde::de::DeserializeSeed::deserialize(
+            ColumnArraySeed {
+                out: &mut data,
+                count: &mut count,
+                expected_rows,
+                data_budget,
+                cancel,
+            },
+            &mut de,
+        )
+        .map_err(|err| anyhow!("invalid included column {name:?}: {err}"))?;
+        de.end()
+            .map_err(|err| anyhow!("invalid included column {name:?}: {err}"))?;
+        ensure!(
+            count == expected_rows,
+            "included column {name:?} has {count} values, expected {expected_rows}"
+        );
+        Ok(Self { name, kind, data })
+    }
+
+    /// Decode this column into the `{"name", "kind"?, "values": [...]}` JSON descriptor used by
+    /// `load_zonal_plan` (matching `re_read_zones`).
+    pub fn to_json_descriptor(&self, expected_rows: usize) -> Result<Value> {
+        let mut r = ReaderCursor::new(&self.data);
+        let mut values = Vec::with_capacity(expected_rows);
+        for _ in 0..expected_rows {
+            let val = match r.u8()? {
+                0 => Value::Null,
+                1 => Value::Bool(false),
+                2 => Value::Bool(true),
+                3 => Value::Number(i64::from_le_bytes(r.take(8)?.try_into().unwrap()).into()),
+                4 => Value::Number(u64::from_le_bytes(r.take(8)?.try_into().unwrap()).into()),
+                5 => {
+                    let f = r.f64()?;
+                    serde_json::Number::from_f64(f)
+                        .map(Value::Number)
+                        .ok_or_else(|| anyhow!("corrupt zonal plan: non-finite column float"))?
+                }
+                6 => {
+                    let len = r.u32()? as usize;
+                    let s = std::str::from_utf8(r.take(len)?)
+                        .map_err(|_| anyhow!("corrupt zonal plan: invalid UTF-8 in column"))?;
+                    Value::String(s.to_owned())
+                }
+                7 => {
+                    let len = r.u32()? as usize;
+                    let s = std::str::from_utf8(r.take(len)?)
+                        .map_err(|_| anyhow!("corrupt zonal plan: invalid UTF-8 JSON in column"))?;
+                    serde_json::from_str::<Value>(s)
+                        .map_err(|_| anyhow!("corrupt zonal plan: invalid nested JSON in column"))?
+                }
+                tag => bail!("corrupt zonal plan: unknown column value tag {tag}"),
+            };
+            values.push(val);
+        }
+        ensure!(
+            r.remaining() == 0,
+            "corrupt zonal plan: trailing bytes in column payload"
+        );
+        let mut obj = serde_json::Map::with_capacity(3);
+        obj.insert("name".into(), Value::String(self.name.clone()));
+        if let Some(ref kind) = self.kind {
+            obj.insert("kind".into(), Value::String(kind.clone()));
+        }
+        obj.insert("values".into(), Value::Array(values));
+        Ok(Value::Object(obj))
+    }
+
+    /// Strictly validate every record in a serialized column payload without allocating values.
+    fn validate_data(data: &[u8], expected_rows: usize, cancel: &AtomicBool) -> Result<()> {
+        let mut r = ReaderCursor::new(data);
+        for row in 0..expected_rows {
+            if row & 4095 == 0 {
+                check_cancel(cancel)?;
+            }
+            match r.u8()? {
+                0 | 1 | 2 => {}
+                3 | 4 => {
+                    let _ = r.take(8)?;
+                }
+                5 => {
+                    let f = r.f64()?;
+                    ensure!(
+                        f.is_finite(),
+                        "corrupt zonal plan: non-finite float in column"
+                    );
+                }
+                6 => {
+                    let len = r.u32()? as usize;
+                    let raw = r.take(len)?;
+                    std::str::from_utf8(raw)
+                        .map_err(|_| anyhow!("corrupt zonal plan: invalid UTF-8 in column"))?;
+                }
+                7 => {
+                    let len = r.u32()? as usize;
+                    let raw = r.take(len)?;
+                    let s = std::str::from_utf8(raw)
+                        .map_err(|_| anyhow!("corrupt zonal plan: invalid UTF-8 JSON in column"))?;
+                    serde_json::from_str::<serde::de::IgnoredAny>(s).map_err(|_| {
+                        anyhow!("corrupt zonal plan: invalid nested JSON in column")
+                    })?;
+                }
+                tag => bail!("corrupt zonal plan: unknown column value tag {tag}"),
+            }
+        }
+        ensure!(
+            r.remaining() == 0,
+            "corrupt zonal plan: trailing bytes in column payload"
+        );
+        Ok(())
+    }
+}
+
+struct ColumnArraySeed<'a> {
+    out: &'a mut Vec<u8>,
+    count: &'a mut usize,
+    expected_rows: usize,
+    data_budget: usize,
+    cancel: &'a AtomicBool,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for ColumnArraySeed<'_> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for ColumnArraySeed<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON array of column values")
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        use serde::de::Error;
+        while seq
+            .next_element_seed(ColumnElemSeed {
+                out: self.out,
+                data_budget: self.data_budget,
+            })?
+            .is_some()
+        {
+            *self.count += 1;
+            if *self.count > self.expected_rows {
+                return Err(A::Error::custom(format!(
+                    "too many values (expected {})",
+                    self.expected_rows
+                )));
+            }
+            if *self.count & 4095 == 0
+                && let Err(e) = check_cancel(self.cancel)
+            {
+                return Err(A::Error::custom(e));
+            }
+        }
+        Ok(())
+    }
+}
+
+struct ColumnElemSeed<'a> {
+    out: &'a mut Vec<u8>,
+    data_budget: usize,
+}
+
+impl ColumnElemSeed<'_> {
+    #[inline]
+    fn check_space<E: serde::de::Error>(&self, add: usize) -> Result<(), E> {
+        if self.out.len().saturating_add(add) > self.data_budget {
+            return Err(E::custom("prepared zones memory budget exceeded"));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for ColumnElemSeed<'_> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for ColumnElemSeed<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON column value")
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        self.check_space(1)?;
+        self.out.push(0);
+        Ok(())
+    }
+    fn visit_none<E: serde::de::Error>(self) -> Result<(), E> {
+        self.visit_unit()
+    }
+    fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<(), E> {
+        self.check_space(1)?;
+        self.out.push(if v { 2 } else { 1 });
+        Ok(())
+    }
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<(), E> {
+        self.check_space(9)?;
+        self.out.push(3);
+        self.out.extend_from_slice(&v.to_le_bytes());
+        Ok(())
+    }
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<(), E> {
+        self.check_space(9)?;
+        if let Ok(signed) = i64::try_from(v) {
+            self.out.push(3);
+            self.out.extend_from_slice(&signed.to_le_bytes());
+        } else {
+            self.out.push(4);
+            self.out.extend_from_slice(&v.to_le_bytes());
+        }
+        Ok(())
+    }
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<(), E> {
+        if v.is_finite() {
+            self.check_space(9)?;
+            self.out.push(5);
+            self.out.extend_from_slice(&v.to_le_bytes());
+        } else {
+            self.check_space(1)?;
+            self.out.push(0);
+        }
+        Ok(())
+    }
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<(), E> {
+        let len = u32::try_from(v.len()).map_err(|_| E::custom("column string too long"))?;
+        self.check_space(5usize.saturating_add(v.len()))?;
+        self.out.push(6);
+        self.out.extend_from_slice(&len.to_le_bytes());
+        self.out.extend_from_slice(v.as_bytes());
+        Ok(())
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
+        use serde::de::Error;
+        let val: Value =
+            serde::Deserialize::deserialize(serde::de::value::SeqAccessDeserializer::new(seq))?;
+        let text = serde_json::to_string(&val).map_err(A::Error::custom)?;
+        let len =
+            u32::try_from(text.len()).map_err(|_| A::Error::custom("nested JSON too long"))?;
+        self.check_space(5usize.saturating_add(text.len()))?;
+        self.out.push(7);
+        self.out.extend_from_slice(&len.to_le_bytes());
+        self.out.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
+        use serde::de::Error;
+        let val: Value =
+            serde::Deserialize::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+        let text = serde_json::to_string(&val).map_err(A::Error::custom)?;
+        let len =
+            u32::try_from(text.len()).map_err(|_| A::Error::custom("nested JSON too long"))?;
+        self.check_space(5usize.saturating_add(text.len()))?;
+        self.out.push(7);
+        self.out.extend_from_slice(&len.to_le_bytes());
+        self.out.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+}
 
 /// Placeholder [`Zones`] implementation carrying only `len` when [`Engine`] measures a [`ZonalPlan`].
 struct PlanZones(usize);
@@ -77,6 +399,7 @@ pub(crate) struct PlanBuildOptions<'a> {
     pub grid: Grid,
     pub tile_size: [usize; 2],
     pub zones: &'a dyn Zones,
+    pub columns: Vec<PlanColumn>,
     pub crs: &'a str,
     pub reproject: bool,
     pub invalid: Invalid,
@@ -124,6 +447,7 @@ pub(crate) struct ZonalPlan {
     pub(super) pixels: Pixels,
     pub(super) piece_full: Vec<bool>,
     pub(super) tiles: Vec<TileStencil>,
+    pub(crate) columns: Vec<PlanColumn>,
     pub bytes: usize,
     pub build_ms: f64,
 }
@@ -142,6 +466,20 @@ impl ZonalPlan {
             opts.tile_size[0] > 0 && opts.tile_size[1] > 0,
             "tile_size dimensions must be positive"
         );
+        ensure!(
+            opts.columns.len() <= MAX_PLAN_COLUMNS,
+            "too many included columns in prepared zones"
+        );
+        let mut seen_cols = HashSet::with_capacity(opts.columns.len());
+        let mut columns_bytes = 0usize;
+        for col in &opts.columns {
+            ensure!(
+                seen_cols.insert(col.name.as_str()),
+                "duplicate included column {:?}",
+                col.name
+            );
+            columns_bytes = columns_bytes.saturating_add(col.retained_bytes());
+        }
         let route = if super::moves(opts.crs, &opts.grid, opts.reproject)? {
             Route::new(opts.crs, &opts.grid)?.map(Arc::new)
         } else {
@@ -150,8 +488,13 @@ impl ZonalPlan {
         let tiling =
             Tiling::from_grid_and_tile([opts.grid.width, opts.grid.height], opts.tile_size);
         let total_zones = opts.zones.len();
-        let base_bytes = total_zones
-            .checked_mul(size_of::<PreparedZone>())
+        let base_bytes = size_of::<Self>()
+            .checked_add(
+                total_zones
+                    .checked_mul(size_of::<PreparedZone>())
+                    .ok_or_else(|| anyhow!("prepared zones memory budget exceeded"))?,
+            )
+            .and_then(|n| n.checked_add(columns_bytes))
             .ok_or_else(|| anyhow!("prepared zones memory budget exceeded"))?;
         ensure!(
             base_bytes <= opts.max_bytes,
@@ -294,7 +637,7 @@ impl ZonalPlan {
                             });
                             continue;
                         }
-                        if let Err(err) = zone.place(grid, ZONE_BYTES, cancel) {
+                        if let Err(err) = zone.place_for_scan(grid, ZONE_BYTES, cancel) {
                             check_cancel(cancel)?;
                             faults.push((index, format!("{err:#}")));
                             invalid.push(index);
@@ -460,7 +803,16 @@ impl ZonalPlan {
             }
         }
 
-        let bytes = Self::compute_bytes(&zones, &pixels, &piece_full, &tiles, &invalid, &faults);
+        let columns = opts.columns;
+        let bytes = Self::compute_bytes(
+            &zones,
+            &pixels,
+            &piece_full,
+            &tiles,
+            &invalid,
+            &faults,
+            &columns,
+        );
         ensure!(
             bytes <= opts.max_bytes,
             "prepared zones memory budget exceeded"
@@ -481,6 +833,7 @@ impl ZonalPlan {
             pixels,
             piece_full,
             tiles,
+            columns,
             bytes,
             build_ms: begin.elapsed().as_secs_f64() * 1000.0,
         })
@@ -493,6 +846,7 @@ impl ZonalPlan {
         tiles: &[TileStencil],
         invalid: &[usize],
         faults: &[(usize, String)],
+        columns: &[PlanColumn],
     ) -> usize {
         size_of::<Self>()
             .saturating_add(zones.len().saturating_mul(size_of::<PreparedZone>()))
@@ -504,6 +858,12 @@ impl ZonalPlan {
                 faults
                     .iter()
                     .map(|(_, s)| size_of::<(usize, String)>() + s.len())
+                    .sum::<usize>(),
+            )
+            .saturating_add(
+                columns
+                    .iter()
+                    .map(PlanColumn::retained_bytes)
                     .sum::<usize>(),
             )
     }
@@ -542,6 +902,7 @@ impl ZonalPlan {
 
     /// Machine-readable summary returned to bindings and callers.
     pub fn info(&self, id: &str) -> Value {
+        let included_columns: Vec<&str> = self.columns.iter().map(|c| c.name.as_str()).collect();
         json!({
             "id": id,
             "rows": self.total_zones,
@@ -555,6 +916,7 @@ impl ZonalPlan {
             "cells": self.pixels.cells_slice().len(),
             "retained_bytes": self.bytes,
             "build_ms": self.build_ms,
+            "included_columns": included_columns,
             "grid": {
                 "width": self.grid.width,
                 "height": self.grid.height,
@@ -570,6 +932,18 @@ impl ZonalPlan {
                 Invalid::Repair => "repair",
             },
         })
+    }
+
+    /// Machine-readable summary plus hydrated persisted included columns for `load_zonal_plan`.
+    pub fn info_with_columns(&self, id: &str) -> Result<Value> {
+        let mut info = self.info(id);
+        let cols: Vec<Value> = self
+            .columns
+            .iter()
+            .map(|c| c.to_json_descriptor(self.total_zones))
+            .collect::<Result<_>>()?;
+        info["columns"] = Value::Array(cols);
+        Ok(info)
     }
 
     /// Evaluate statistics on `source` using this pre-scanned stencil.
@@ -1348,12 +1722,29 @@ impl ZonalPlan {
             buf.push(u8::from(t.has_full) | (u8::from(t.has_partial) << 1));
         }
 
+        let col_count = u32::try_from(self.columns.len())
+            .map_err(|_| anyhow!("too many included columns to serialize"))?;
+        put_u32(&mut buf, col_count);
+        for col in &self.columns {
+            put_str(&mut buf, &col.name)?;
+            buf.push(match col.kind.as_deref() {
+                None => 0,
+                Some("date") => 1,
+                Some("datetime") => 2,
+                Some(k) => bail!("unsupported included column kind {k:?}"),
+            });
+            let data_len = u32::try_from(col.data.len())
+                .map_err(|_| anyhow!("included column payload too large to serialize"))?;
+            put_u32(&mut buf, data_len);
+            buf.extend_from_slice(&col.data);
+        }
+
         let hash = blake3::hash(&buf[HEADER_LEN..]);
         buf[8..40].copy_from_slice(hash.as_bytes());
         Ok(buf)
     }
 
-    /// Deserialize and strictly validate an `SKZP` v1 byte stream, enforcing `max_bytes` BEFORE
+    /// Deserialize and strictly validate an `SKZP` v2 byte stream, enforcing `max_bytes` BEFORE
     /// allocating payload vectors.
     pub fn from_bytes(bytes: &[u8], max_bytes: usize, cancel: &AtomicBool) -> Result<Self> {
         let begin = Instant::now();
@@ -1512,8 +1903,8 @@ impl ZonalPlan {
         let cells_len = r.u64()? as usize;
         let tiles_len = r.u64()? as usize;
 
-        // Pre-check exact retained memory AND exact remaining serialized byte length BEFORE allocation.
-        let est_bytes = size_of::<Self>()
+        // Pre-check exact retained memory AND minimum remaining serialized byte length BEFORE allocation.
+        let mut est_bytes = size_of::<Self>()
             .saturating_add(zones_mem)
             .saturating_add(pieces_len.saturating_mul(size_of::<Piece>() + 1))
             .saturating_add(spans_len.saturating_mul(size_of::<Span>()))
@@ -1529,9 +1920,10 @@ impl ZonalPlan {
             .and_then(|n| n.checked_add(spans_len.checked_mul(12)?))
             .and_then(|n| n.checked_add(cells_len.checked_mul(16)?))
             .and_then(|n| n.checked_add(tiles_len.checked_mul(49)?))
+            .and_then(|n| n.checked_add(4)) // trailing columns count u32
             .ok_or_else(|| anyhow!("corrupt zonal plan: size overflow"))?;
         ensure!(
-            r.remaining() == needed_payload,
+            r.remaining() >= needed_payload,
             "corrupt zonal plan: payload length mismatch"
         );
         check_cancel(cancel)?;
@@ -1696,8 +2088,8 @@ impl ZonalPlan {
             });
         }
         ensure!(
-            expected_piece_start == pieces_len && r.remaining() == 0,
-            "corrupt zonal plan: unconsumed pieces or trailing bytes"
+            expected_piece_start == pieces_len,
+            "corrupt zonal plan: unconsumed pieces"
         );
         for z in &zones {
             if z.tiles > 0 {
@@ -1710,8 +2102,63 @@ impl ZonalPlan {
             }
         }
 
+        let col_count = r.u32()? as usize;
+        ensure!(
+            col_count <= MAX_PLAN_COLUMNS,
+            "corrupt zonal plan: too many included columns"
+        );
+        let col_headers_mem = col_count
+            .checked_mul(size_of::<PlanColumn>())
+            .ok_or_else(|| anyhow!("prepared zones memory budget exceeded"))?;
+        ensure!(
+            est_bytes.saturating_add(col_headers_mem) <= max_bytes,
+            "prepared zones memory budget exceeded"
+        );
+        let mut columns = Vec::with_capacity(col_count);
+        let mut seen_names = HashSet::with_capacity(col_count);
+        for _ in 0..col_count {
+            check_cancel(cancel)?;
+            let name = r.string(MAX_PLAN_COLUMNS)?;
+            ensure!(
+                seen_names.insert(name.clone()),
+                "corrupt zonal plan: duplicate included column"
+            );
+            let kind = match r.u8()? {
+                0 => None,
+                1 => Some("date".to_owned()),
+                2 => Some("datetime".to_owned()),
+                v => bail!("corrupt zonal plan: invalid column kind {v}"),
+            };
+            let data_len = r.u32()? as usize;
+            let col_mem = size_of::<PlanColumn>()
+                .saturating_add(name.len())
+                .saturating_add(kind.as_ref().map_or(0, String::len))
+                .saturating_add(data_len);
+            est_bytes = est_bytes.saturating_add(col_mem);
+            ensure!(
+                est_bytes <= max_bytes,
+                "prepared zones memory budget exceeded"
+            );
+            let raw = r.take(data_len)?;
+            PlanColumn::validate_data(raw, total_zones, cancel)?;
+            columns.push(PlanColumn {
+                name,
+                kind,
+                data: raw.to_vec(),
+            });
+        }
+        ensure!(r.remaining() == 0, "corrupt zonal plan: trailing bytes");
+
         let pixels = Pixels::from_parts(pieces, spans, cells);
-        let retained = Self::compute_bytes(&zones, &pixels, &piece_full, &tiles, &invalid, &faults);
+        let retained = Self::compute_bytes(
+            &zones,
+            &pixels,
+            &piece_full,
+            &tiles,
+            &invalid,
+            &faults,
+            &columns,
+        );
         ensure!(
             retained <= max_bytes,
             "prepared zones memory budget exceeded"
@@ -1732,12 +2179,13 @@ impl ZonalPlan {
             pixels,
             piece_full,
             tiles,
+            columns,
             bytes: retained,
             build_ms: begin.elapsed().as_secs_f64() * 1000.0,
         })
     }
 
-    /// Write this plan atomically to `path` as a BLAKE3-checksummed `SKZP` v1 file.
+    /// Write this plan atomically to `path` as a BLAKE3-checksummed `SKZP` v2 file.
     pub fn save_to_path(&self, path: &Path) -> Result<(usize, String, f64)> {
         let begin = Instant::now();
         let data = self.to_bytes()?;
@@ -2310,5 +2758,131 @@ mod tests {
             .zonal_stats_plan(json!({"plan": "p_disk", "rasters": [{"source": "ok"}], "statistics": ["sum", "mean"]}), &cancel)
             .unwrap();
         assert_columns_bit_exact(&r1.columns, &r2.columns);
+    }
+
+    #[test]
+    fn zonal_plan_persists_included_columns_and_enforces_max_bytes() {
+        let cancel = AtomicBool::new(false);
+        let grid = Grid {
+            width: 16,
+            height: 16,
+            transform: [0.0, 1.0, 0.0, 16.0, 0.0, -1.0],
+            crs: "EPSG:3857".into(),
+        };
+        let vals = vec![2.0_f32; 16 * 16];
+        let mut session = Session::default();
+        session
+            .register_memory_source(
+                "ok".into(),
+                make_f32_source(grid, vec![(vals, None, None, 1.0, 0.0)]),
+            )
+            .unwrap();
+        let zones = json!([
+            {"type": "Polygon", "coordinates": [[[1.0, 1.0], [5.0, 1.0], [5.0, 5.0], [1.0, 5.0], [1.0, 1.0]]]},
+            {"type": "Polygon", "coordinates": [[[6.0, 6.0], [12.0, 6.0], [12.0, 12.0], [6.0, 12.0], [6.0, 6.0]]]},
+            null
+        ]);
+        // Per-call max_bytes = 1 must fail closed without registering the plan.
+        let err = session
+            .prepare_zones(
+                json!({
+                    "id": "p_tiny",
+                    "raster": "ok",
+                    "zones": zones,
+                    "max_bytes": 1,
+                    "columns": [{"name": "zone_id", "values": ["outer", "hole", "empty"]}]
+                }),
+                None,
+                &cancel,
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("memory budget exceeded"),
+            "unexpected error: {err}"
+        );
+        assert!(session.zonal_plan("p_tiny").is_err());
+
+        // Swapping IDs on identical geometries must produce distinct SKZP bytes and checksums.
+        let cols_a = json!([
+            {"name": "zone_id", "values": ["outer", "hole", "empty"]},
+            {"name": "rank", "values": [1, -42, null]},
+            {"name": "flag", "values": [true, false, null]},
+            {"name": "day", "kind": "date", "values": ["2026-01-02", null, "2026-12-28"]},
+            {"name": "meta", "values": [{"k": [1, 2]}, 3.25, null]}
+        ]);
+        let cols_b = json!([
+            {"name": "zone_id", "values": ["hole", "outer", "empty"]},
+            {"name": "rank", "values": [1, -42, null]},
+            {"name": "flag", "values": [true, false, null]},
+            {"name": "day", "kind": "date", "values": ["2026-01-02", null, "2026-12-28"]},
+            {"name": "meta", "values": [{"k": [1, 2]}, 3.25, null]}
+        ]);
+        let info_a = session
+            .prepare_zones(
+                json!({"id": "p_a", "raster": "ok", "zones": zones, "columns": cols_a}),
+                None,
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(
+            info_a["included_columns"],
+            json!(["zone_id", "rank", "flag", "day", "meta"])
+        );
+        session
+            .prepare_zones(
+                json!({"id": "p_b", "raster": "ok", "zones": zones, "columns": cols_b}),
+                None,
+                &cancel,
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("a.skzp");
+        let path_b = dir.path().join("b.skzp");
+        let saved_a = session
+            .call(
+                json!({"op": "save_zonal_plan", "plan": "p_a", "path": path_a.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+        let saved_b = session
+            .call(
+                json!({"op": "save_zonal_plan", "plan": "p_b", "path": path_b.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+        assert_ne!(saved_a["blake3"], saved_b["blake3"]);
+        assert_ne!(
+            std::fs::read(&path_a).unwrap(),
+            std::fs::read(&path_b).unwrap()
+        );
+
+        // Per-call max_bytes on load_zonal_plan must reject before allocating.
+        let load_err = session
+            .call(
+                json!({"op": "load_zonal_plan", "id": "p_over", "path": path_a.to_str().unwrap(), "max_bytes": 1}),
+                &cancel,
+            )
+            .unwrap_err();
+        assert!(
+            load_err.to_string().contains("memory budget"),
+            "unexpected load error: {load_err}"
+        );
+        assert!(session.zonal_plan("p_over").is_err());
+
+        // Disk reload hydrates exact ordered columns and kinds.
+        let loaded_a = session
+            .call(
+                json!({"op": "load_zonal_plan", "id": "p_a_disk", "path": path_a.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(loaded_a["columns"], cols_a);
+        let loaded_b = session
+            .call(
+                json!({"op": "load_zonal_plan", "id": "p_b_disk", "path": path_b.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(loaded_b["columns"], cols_b);
     }
 }

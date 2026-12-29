@@ -223,6 +223,7 @@ export interface PrepareZonesOptions extends CallOptions {
   layer?: string;
   tileSize?: [number,number];
   threads?: number;
+  maxBytes?: number;
   library?: string;
 }
 export class ZonalPlan {
@@ -234,6 +235,7 @@ export class ZonalPlan {
   readonly buildMs: number;
   readonly rows: number;
   readonly touching: number;
+  readonly includedColumns: string[];
   readonly closed: boolean;
   zonalStats(raster:ZonalRasterInput,stats?:string|string[],options?:Omit<ZonalStatsOptions,'crs'|'reproject'|'invalid'|'include'|'layer'> & {output:'columns'}):Promise<ZonalColumnsResult>;
   zonalStats(raster:ZonalRasterInput,stats?:string|string[],options?:Omit<ZonalStatsOptions,'crs'|'reproject'|'invalid'|'include'|'layer'> & {output?:'records'}):Promise<Record<string,unknown>[]>;
@@ -242,7 +244,7 @@ export class ZonalPlan {
   close():Promise<void>;
 }
 export function prepareZones(zones:ZonalZonesInput,raster:ZonalRasterInput,options?:PrepareZonesOptions):Promise<ZonalPlan>;
-export function loadZonesPlan(path:string|URL,options?:CallOptions & {library?:string}):Promise<ZonalPlan>;
+export function loadZonesPlan(path:string|URL,options?:CallOptions & {maxBytes?:number;library?:string}):Promise<ZonalPlan>;
 /** Files that lie side by side, as one raster. Where several have a pixel, the first counts in which it is not missing. */
 export function mosaic(files:string|URL|Iterable<string|URL>,options?:Omit<SourceSpec,'location'|'locations'>):SourceSpec;
 export { RasterEngine as Skarve, RasterEngine as Engine, RasterEngineError as SkarveError };

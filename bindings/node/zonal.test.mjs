@@ -774,18 +774,50 @@ withFixture('prepareZones builds reusable ZonalPlan with bit-exact parity, disk 
     assert.deepEqual(got2, expected);
     assert.deepEqual(gotDirect, expected);
 
-    // Save and reload SKZP plan from disk
+    // Save and reload SKZP plan from disk — included columns must round-trip natively.
     const planFile = path.join(fx.dir, 'stencil.skzp');
     const saved = await plan.save(planFile);
     assert(saved.bytes > 40);
     const reloaded = await loadZonesPlan(planFile);
     try {
+      assert.deepEqual(reloaded.includedColumns, ['name']);
       const fromDisk = await reloaded.zonalStats(fx.valTif, stats);
-      const expectedNoInclude = await zonalStats(fx.zonesFc, fx.valTif, stats, { crs: CRS });
-      assert.deepEqual(fromDisk, expectedNoInclude);
+      assert.deepEqual(fromDisk, expected);
     } finally {
       await reloaded.close();
     }
+
+    // Swapping IDs on identical geometries must produce distinct SKZP files and preserved IDs.
+    const swappedFc = structuredClone(fx.zonesFc);
+    [swappedFc.features[0].properties.name, swappedFc.features[1].properties.name] = [
+      swappedFc.features[1].properties.name,
+      swappedFc.features[0].properties.name,
+    ];
+    const swappedPlan = await prepareZones(swappedFc, fx.valTif, { crs: CRS, include: ['name'], tileSize: [4, 4] });
+    try {
+      const swappedFile = path.join(fx.dir, 'swapped.skzp');
+      const savedSwapped = await swappedPlan.save(swappedFile);
+      assert.notEqual(savedSwapped.blake3, saved.blake3);
+      const reloadedSwapped = await loadZonesPlan(swappedFile);
+      try {
+        const expectedSwapped = await zonalStats(swappedFc, fx.valTif, stats, { crs: CRS, include: ['name'] });
+        assert.deepEqual(await reloadedSwapped.zonalStats(fx.valTif, stats), expectedSwapped);
+      } finally {
+        await reloadedSwapped.close();
+      }
+    } finally {
+      await swappedPlan.close();
+    }
+
+    // maxBytes cap fails closed on both prepareZones and loadZonesPlan.
+    await assert.rejects(
+      prepareZones(fx.zonesFc, fx.valTif, { crs: CRS, include: ['name'], maxBytes: 1 }),
+      /memory budget/i,
+    );
+    await assert.rejects(
+      loadZonesPlan(planFile, { maxBytes: 1 }),
+      /memory budget/i,
+    );
 
     // Shifted grid must fail closed
     const shifted = path.join(fx.dir, 'shifted.tif');

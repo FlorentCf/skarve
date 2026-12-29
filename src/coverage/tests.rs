@@ -745,3 +745,406 @@ fn positive_coverage_matches_four_ulp_contract() {
         }
     }
 }
+
+/// Blocker A regression (Astra v06 PADDING.md / depth.py + extent.py):
+/// 1. Adding empty leading rows or columns whose origin crosses 2^22 must not change positive
+///    support at a corner that stayed below 2^22 (k = 0..4 snap, k = 5..24 strictly positive).
+/// 2. Extending the opposite side of a polygon across 2^22 on a fixed raster must not change
+///    positive support at the fixed sliver corner (both axis-aligned rect and general scanline,
+///    positive and negative coordinates, x and y axes).
+#[test]
+fn positive_support_is_invariant_under_padding_and_far_endpoint_across_power_of_two() {
+    let cancel = AtomicBool::new(false);
+    let mut scratch = Scratch::default();
+    let edge = (1u64 << 22) as f64 - 6.0; // 4,194,298.0 (< 2^22)
+    let base = edge - 6.0; // 4,194,292.0
+    let step = f64::from_bits(edge.to_bits() + 1) - edge;
+    assert_eq!(step, 2.0_f64.powi(-31));
+
+    // Counterexample 1: empty padding north (positive y) and west (negative x) crossing 2^22.
+    for orientation in ["north", "west"] {
+        let grids = if orientation == "north" {
+            [
+                Grid {
+                    width: 16,
+                    height: 8,
+                    transform: [4_000_000., 1., 0., base + 8., 0., -1.],
+                    crs: "EPSG:3857".into(),
+                },
+                Grid {
+                    width: 16,
+                    height: 16,
+                    transform: [4_000_000., 1., 0., base + 16., 0., -1.],
+                    crs: "EPSG:3857".into(),
+                },
+            ]
+        } else {
+            [
+                Grid {
+                    width: 8,
+                    height: 16,
+                    transform: [-base - 8., 1., 0., 4_000_016., 0., -1.],
+                    crs: "EPSG:3857".into(),
+                },
+                Grid {
+                    width: 16,
+                    height: 16,
+                    transform: [-base - 16., 1., 0., 4_000_016., 0., -1.],
+                    crs: "EPSG:3857".into(),
+                },
+            ]
+        };
+        for k in 0..=24 {
+            let end = edge + (k as f64) * step;
+            let ring = if orientation == "north" {
+                rectangle(4_000_005., base + 4., 4_000_005.5, end)
+            } else {
+                rectangle(-end, 4_000_005., -base - 4., 4_000_005.5)
+            };
+            for use_rect in [true, false] {
+                let mut results = Vec::new();
+                for (g_idx, grid) in grids.iter().enumerate() {
+                    let mut zone = Zone::default();
+                    zone.world.push_ring(ring.iter().copied(), 0, false);
+                    zone.place(grid, usize::MAX, &cancel).unwrap();
+                    if !use_rect {
+                        zone.rect = None;
+                    }
+                    let found = scan(&zone, grid, zone.window, &mut scratch);
+                    // World cell containing the sliver:
+                    let (row, col) = if orientation == "north" {
+                        // y in [edge, edge + 1], x in [4000005, 4000006]
+                        let r = if g_idx == 0 { 1 } else { 9 };
+                        (r, 5)
+                    } else {
+                        // x in [-edge - 1, -edge], y in [4000005, 4000006]
+                        let c = if g_idx == 0 { 1 } else { 9 };
+                        (10, c)
+                    };
+                    results.push(found.get(&(row, col)).copied().unwrap_or(0.0));
+                }
+                assert_eq!(
+                    results[0].to_bits(),
+                    results[1].to_bits(),
+                    "padding mismatch orientation={orientation} k={k} use_rect={use_rect}: {:?}",
+                    results
+                );
+                if k <= 4 {
+                    assert_eq!(results[0], 0.0, "orientation={orientation} k={k}");
+                } else {
+                    let expected = (k as f64) * step * 0.5;
+                    assert!(
+                        results[0] > 0.0 && (results[0] - expected).abs() <= 1e-15 * expected,
+                        "orientation={orientation} k={k} use_rect={use_rect}: got {:e}, expected {:e}",
+                        results[0],
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    // Counterexample 2: fixed raster, extending opposite box side across 2^22 (east & south).
+    for axis in ["east", "south"] {
+        let grid = if axis == "east" {
+            Grid {
+                width: 16,
+                height: 16,
+                transform: [edge - 4., 1., 0., 4_000_016., 0., -1.],
+                crs: "EPSG:3857".into(),
+            }
+        } else {
+            Grid {
+                width: 16,
+                height: 16,
+                transform: [4_000_000., 1., 0., -edge + 4., 0., -1.],
+                crs: "EPSG:3857".into(),
+            }
+        };
+        for k in 0..=24 {
+            let lo = edge - (k as f64) * step;
+            for mode in 0..3 {
+                let mut fracs = Vec::new();
+                for extent in [2.0_f64, 10.0_f64] {
+                    let ring = if axis == "east" {
+                        rectangle(lo, 4_000_005., edge + extent, 4_000_005.5)
+                    } else {
+                        rectangle(4_000_005., -edge - extent, 4_000_005.5, -lo)
+                    };
+                    let mut zone = Zone::default();
+                    zone.world.push_ring(ring.iter().copied(), 0, false);
+                    zone.place(&grid, usize::MAX, &cancel).unwrap();
+                    if mode >= 1 {
+                        zone.rect = None;
+                    }
+                    if mode == 2 {
+                        zone.all_orthogonal = false;
+                    }
+                    let found = scan(&zone, &grid, zone.window, &mut scratch);
+                    let cell = if axis == "east" { (10, 3) } else { (3, 5) };
+                    fracs.push(found.get(&cell).copied().unwrap_or(0.0));
+                }
+                assert_eq!(
+                    fracs[0].to_bits(),
+                    fracs[1].to_bits(),
+                    "far-endpoint mismatch axis={axis} k={k} mode={mode}: {:?}",
+                    fracs
+                );
+                if k <= 4 {
+                    assert_eq!(fracs[0], 0.0, "axis={axis} k={k} mode={mode}");
+                } else {
+                    let expected = (k as f64) * step * 0.5;
+                    assert!(
+                        fracs[0] > 0.0 && (fracs[0] - expected).abs() <= 1e-15 * expected,
+                        "axis={axis} k={k} mode={mode}: got {:e}, expected {:e}",
+                        fracs[0],
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn orthogonal_scan_matches_general_scan_exactly() {
+    let cancel = AtomicBool::new(false);
+    let mut scratch = Scratch::default();
+    let grids = [
+        Grid {
+            width: 32,
+            height: 32,
+            transform: [0.0, 1.0, 0.0, 32.0, 0.0, -1.0],
+            crs: "EPSG:3857".to_owned(),
+        },
+        Grid {
+            width: 32,
+            height: 32,
+            transform: [4_194_294.0, 1.0, 0.0, 4_194_326.0, 0.0, -1.0],
+            crs: "EPSG:3857".to_owned(),
+        },
+        Grid {
+            width: 32,
+            height: 32,
+            transform: [
+                29.0,
+                0.008333333333333333,
+                0.0,
+                -1.0,
+                0.0,
+                -0.008333333333333333,
+            ],
+            crs: "EPSG:4326".to_owned(),
+        },
+    ];
+
+    for (g_idx, grid) in grids.iter().enumerate() {
+        let [ox, dx, _, oy, _, dy] = grid.transform;
+        let to_world = |px: f64, py: f64| Coord {
+            x: ox + px * dx,
+            y: oy + py * dy,
+        };
+
+        // 1. Dense sub-pixel staircase (10 steps per pixel!) with an interior hole, exact
+        //    integer-boundary edges, and a second disjoint part.
+        let mut stair = Vec::new();
+        stair.push(to_world(2.0, 2.0));
+        stair.push(to_world(14.3, 2.0));
+        for k in 0..80 {
+            let x = 14.3 - (k as f64) * 0.1;
+            let y0 = 3.0 + (k as f64) * 0.1;
+            let y1 = 3.0 + ((k + 1) as f64) * 0.1;
+            if k == 0 {
+                stair.push(to_world(x, y1));
+            } else {
+                stair.push(to_world(x, y0));
+                stair.push(to_world(x, y1));
+            }
+        }
+        stair.push(to_world(2.0, 3.0 + 80.0 * 0.1));
+        stair.push(to_world(2.0, 2.0));
+
+        // Hole inside the staircase with a sub-pixel notch and integer-aligned sides.
+        let hole = vec![
+            to_world(4.0, 4.0),
+            to_world(4.0, 6.4),
+            to_world(5.7, 6.4),
+            to_world(5.7, 5.2),
+            to_world(6.0, 5.2),
+            to_world(6.0, 4.0),
+            to_world(4.0, 4.0),
+        ];
+
+        // Second part clipped partially outside the raster and crossing window boundaries.
+        let part2 = vec![
+            to_world(20.25, 18.0),
+            to_world(34.5, 18.0),
+            to_world(34.5, 22.75),
+            to_world(24.0, 22.75),
+            to_world(24.0, 20.5),
+            to_world(20.25, 20.5),
+            to_world(20.25, 18.0),
+        ];
+
+        let mut zone = Zone::default();
+        zone.world.push_ring(stair.clone(), 0, false);
+        zone.world.push_ring(hole.clone(), 0, true);
+        zone.world.push_ring(part2.clone(), 1, false);
+        zone.place(grid, usize::MAX, &cancel).unwrap();
+        assert!(zone.all_orthogonal, "grid {g_idx} should be orthogonal");
+        assert!(zone.rect.is_none());
+
+        let mut zone_csr = Zone::default();
+        zone_csr.world.push_ring(stair, 0, false);
+        zone_csr.world.push_ring(hole, 0, true);
+        zone_csr.world.push_ring(part2, 1, false);
+        zone_csr.place_for_scan(grid, usize::MAX, &cancel).unwrap();
+        assert!(
+            zone_csr.ortho.is_some(),
+            "grid {g_idx} should build OrthoBuckets"
+        );
+        assert!(
+            zone_csr.edges.is_empty(),
+            "CSR ortho zone should not build Edge vec"
+        );
+
+        // Verify multi-block Zone::blocks parity between CSR OrthoBuckets and general Edge blocks.
+        let mut csr_blocks = Vec::new();
+        zone_csr.blocks([8, 8], &mut scratch, |row, cols| {
+            csr_blocks.push((row, cols))
+        });
+        let mut edge_blocks = Vec::new();
+        zone.blocks([8, 8], &mut scratch, |row, cols| {
+            edge_blocks.push((row, cols))
+        });
+        assert_eq!(
+            csr_blocks, edge_blocks,
+            "grid {g_idx} multi-block blocks() mismatch"
+        );
+
+        // Test both full window and several clipped sub-windows!
+        let windows = [
+            zone.window,
+            [3, 3, 12, 10],
+            [5, 2, 15, 12],
+            [20, 17, 32, 24],
+            [0, 0, 32, 32],
+        ];
+        for (w_idx, win) in windows.into_iter().enumerate() {
+            let mut fast_out = Covered::default();
+            zone.scan(grid, win, &mut scratch, &mut fast_out, usize::MAX, &cancel)
+                .unwrap();
+
+            let mut csr_out = Covered::default();
+            zone_csr
+                .scan(grid, win, &mut scratch, &mut csr_out, usize::MAX, &cancel)
+                .unwrap();
+
+            let mut gen_out = Covered::default();
+            let w = [
+                win[0].max(zone.window[0]),
+                win[1].max(zone.window[1]),
+                win[2].min(zone.window[2]),
+                win[3].min(zone.window[3]),
+            ];
+            if w[0] < w[2] && w[1] < w[3] {
+                let left = (w[0] as i64 - zone.origin[0]) as f64;
+                let right = (w[2] as i64 - zone.origin[0]) as f64;
+                let first = (w[1] as i64 - zone.origin[1]) as f64;
+                zone.scan_loop::<false>(
+                    w,
+                    left,
+                    right,
+                    first,
+                    &mut scratch,
+                    &mut gen_out,
+                    usize::MAX,
+                    &cancel,
+                )
+                .unwrap();
+            }
+
+            let gen_spans: Vec<_> = gen_out
+                .spans
+                .iter()
+                .map(|s| (s.row, s.start, s.end))
+                .collect();
+            let gen_cells: Vec<_> = gen_out
+                .cells
+                .iter()
+                .map(|c| (c.row, c.col, c.fraction))
+                .collect();
+
+            for (label, got) in [("edges_ortho", &fast_out), ("csr_ortho", &csr_out)] {
+                let got_spans: Vec<_> = got.spans.iter().map(|s| (s.row, s.start, s.end)).collect();
+                assert_eq!(
+                    got_spans, gen_spans,
+                    "grid {g_idx} window {w_idx} {label} spans mismatch"
+                );
+                let got_cells: Vec<_> = got
+                    .cells
+                    .iter()
+                    .map(|c| (c.row, c.col, c.fraction))
+                    .collect();
+                assert_eq!(
+                    got_cells.len(),
+                    gen_cells.len(),
+                    "grid {g_idx} window {w_idx} {label} cell count mismatch"
+                );
+                for (fc, gc) in got_cells.iter().zip(&gen_cells) {
+                    assert_eq!(
+                        (fc.0, fc.1),
+                        (gc.0, gc.1),
+                        "grid {g_idx} window {w_idx} {label} cell coord mismatch"
+                    );
+                    assert!(
+                        (fc.2 - gc.2).abs() <= 4.0 * f64::EPSILON,
+                        "grid {g_idx} window {w_idx} {label} cell ({},{}) fraction mismatch: fast={} gen={}",
+                        fc.0,
+                        fc.1,
+                        fc.2,
+                        gc.2
+                    );
+                }
+            }
+        }
+    }
+
+    // Regression: an integer-aligned orthogonal polygon with a 1-row-tall shelf that does not
+    // cross a multi-row block's midpoint must still report every block it covers.
+    let int_grid = Grid {
+        width: 32,
+        height: 32,
+        transform: [0.0, 1.0, 0.0, 32.0, 0.0, -1.0],
+        crs: "EPSG:3857".to_owned(),
+    };
+    let shelf = vec![
+        Coord { x: 0.0, y: 20.0 },
+        Coord { x: 16.0, y: 20.0 },
+        Coord { x: 16.0, y: 21.0 },
+        Coord { x: 4.0, y: 21.0 },
+        Coord { x: 4.0, y: 28.0 },
+        Coord { x: 0.0, y: 28.0 },
+        Coord { x: 0.0, y: 20.0 },
+    ];
+    let mut z_edge = Zone::default();
+    z_edge.world.push_ring(shelf.clone(), 0, false);
+    z_edge.place(&int_grid, usize::MAX, &cancel).unwrap();
+    let mut z_csr = Zone::default();
+    z_csr.world.push_ring(shelf, 0, false);
+    z_csr
+        .place_for_scan(&int_grid, usize::MAX, &cancel)
+        .unwrap();
+    assert!(z_csr.ortho.is_some());
+    for block_edge in [2, 3, 4, 8] {
+        let mut eb = Vec::new();
+        z_edge.blocks([block_edge, block_edge], &mut scratch, |r, c| {
+            eb.push((r, c))
+        });
+        let mut cb = Vec::new();
+        z_csr.blocks([block_edge, block_edge], &mut scratch, |r, c| {
+            cb.push((r, c))
+        });
+        assert_eq!(cb, eb, "integer shelf blocks({block_edge}) mismatch");
+    }
+}

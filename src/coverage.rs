@@ -9,7 +9,7 @@
 use crate::{
     longitudes::Longitudes,
     model::*,
-    shape::{Shape, bounds, signed_area},
+    shape::{LocalBlur, Shape, bounds, fast_ceil, fast_floor, signed_area},
     shape_check::Checker,
 };
 use anyhow::{Result, bail, ensure};
@@ -167,6 +167,38 @@ impl Edge {
 /// Memory for a zone with 3 million corners. No JSON request can hold more.
 pub(crate) const ZONE_BYTES: usize = 1 << 30;
 
+/// Compact vertical edge for O(N) row-bucketed orthogonal scanning.
+#[derive(Clone, Copy, Debug)]
+struct OrthoVert {
+    x: f64,
+    y0: f64,
+    y1: f64,
+    side: f64,
+}
+
+/// O(N) row-bucketed (CSR) representation of an axis-aligned polygon clipped to `window`,
+/// bypassing 56-byte `Edge` construction and `O(N log N)` edge sorting in [`Zone::place_for_scan`].
+#[derive(Debug, Default)]
+struct OrthoBuckets {
+    window: [usize; 4],
+    v_starts: Vec<u32>,
+    verts: Vec<OrthoVert>,
+    h_starts: Vec<u32>,
+    horiz: Vec<[u16; 2]>,
+    /// Populated only when `!local_blur.is_uniform()`, parallel to `horiz`.
+    horiz_y: Vec<f64>,
+}
+
+impl OrthoBuckets {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.v_starts[..])
+            + std::mem::size_of_val(&self.verts[..])
+            + std::mem::size_of_val(&self.h_starts[..])
+            + std::mem::size_of_val(&self.horiz[..])
+            + std::mem::size_of_val(&self.horiz_y[..])
+    }
+}
+
 /// A zone on the pixel grid of a raster.
 #[derive(Debug, Default)]
 pub(crate) struct Zone {
@@ -183,8 +215,10 @@ pub(crate) struct Zone {
     pub area: f64,
     /// Columns and rows of the raster that the zone can touch: `[x0, y0, x1, y1]`.
     pub window: [usize; 4],
-    /// How far rounding can have moved a corner along columns and rows, in pixels.
+    /// Upper bound on how far rounding can have moved a corner along columns and rows, in pixels.
     pub(crate) blur: [f64; 2],
+    /// Coordinate-local rounding blur model for pixel-level doubt.
+    local_blur: LocalBlur,
     /// How far the fractions of a pixel may be outside 0 to 1, because parts overlap slightly.
     slack: f64,
     /// What the fractions of all pixels must add up to.
@@ -194,6 +228,12 @@ pub(crate) struct Zone {
     /// When the zone is a single non-exact axis-aligned rectangle `[x0, y0, x1, y1]` in local
     /// pixel coordinates, enables exact analytical scanning with zero scanline overhead.
     rect: Option<[f64; 4]>,
+    /// True when every near edge is strictly horizontal or vertical in pixel space.
+    all_orthogonal: bool,
+    /// Optional O(N) CSR row-bucketed orthogonal edges (populated by `place_for_scan`).
+    ortho: Option<OrthoBuckets>,
+    /// Reusable scratch buffer holding per-ring `(is_near, zone_is_left)` during `place_with_edges`.
+    ring_meta: Vec<(bool, bool)>,
 }
 
 /// What the fractions of all pixels of a zone must add up to.
@@ -263,39 +303,104 @@ impl Zone {
         Ok(zone)
     }
 
-    /// Compute everything that follows from `world`.
+    #[inline(always)]
+    fn local_blur_at(&self, local_x: f64, local_y: f64) -> [f64; 2] {
+        match self.local_blur {
+            LocalBlur::None => [0., 0.],
+            LocalBlur::Aligned([bx, by]) => [bx.at_local(local_x), by.at_local(local_y)],
+            LocalBlur::Rotated(rot) => rot.at_local(local_x, local_y),
+        }
+    }
+
+    /// Compute everything that follows from `world`, always populating sorted `edges` (required
+    /// by [`crate::hierarchy::EdgeBox`]).
     pub fn place(&mut self, grid: &Grid, max_bytes: usize, cancel: &AtomicBool) -> Result<()> {
+        self.place_with_edges(grid, max_bytes, true, cancel)
+    }
+
+    /// Like [`Self::place`], for callers that only invoke [`Self::scan`] and [`Self::blocks`]
+    /// (never [`crate::hierarchy::EdgeBox`]), allowing rectangles and axis-aligned polygons to
+    /// bypass 56-byte `Edge` construction and `O(N log N)` edge sorting via O(N) row buckets.
+    pub fn place_for_scan(
+        &mut self,
+        grid: &Grid,
+        max_bytes: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.place_with_edges(grid, max_bytes, false, cancel)
+    }
+
+    fn place_with_edges(
+        &mut self,
+        grid: &Grid,
+        max_bytes: usize,
+        keep_edges: bool,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
         check_cancel(cancel)?;
         let place = self.world.to_pixels(grid, &mut self.pixels)?;
-        (self.origin, self.blur) = (place.origin, place.blur);
+        (self.origin, self.blur, self.local_blur) = (place.origin, place.blur, place.local_blur);
         self.edges.clear();
         self.reach.clear();
+        // Keep any existing OrthoBuckets allocation on `self.ortho` for reuse below, clearing its
+        // logical contents first.
+        let mut reused_ortho = self.ortho.take();
         (self.area, self.slack, self.exact) = (0., 0., false);
         self.rect = None;
+        self.all_orthogonal = false;
         self.expected = Expected::default();
         self.window = [0; 4];
-        let Some((lo, hi)) = self.pixels.bounds() else {
+        if self.pixels.points.is_empty() {
             return Ok(());
-        };
+        }
 
         // The corners of the raster, and those of all rings that come near it.
         let first = self.origin.map(|origin| -origin as f64);
         let last = [first[0] + grid.width as f64, first[1] + grid.height as f64];
-        let mut near = None;
-        self.edges.reserve(self.pixels.points.len());
+        let (mut lo_all_x, mut lo_all_y) = (f64::INFINITY, f64::INFINITY);
+        let (mut hi_all_x, mut hi_all_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let (mut near_lo_x, mut near_lo_y) = (f64::INFINITY, f64::INFINITY);
+        let (mut near_hi_x, mut near_hi_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut has_near = false;
         let (mut area, mut length, mut edge_blur) = (Sum::default(), 0., 0.);
+        let mut all_orthogonal = true;
+        let mut near_edge_count = 0usize;
+        self.ring_meta.clear();
+        self.ring_meta.reserve(self.pixels.rings.len());
+
+        // Single fused pass over every ring: computes exact signed area, per-ring and global
+        // bounds, perimeter length, rounding edge_blur, and orthogonality in one sweep.
         for ring in &self.pixels.rings {
             let points = self.pixels.ring(ring);
-            let signed = signed_area(points);
-            let (lo, hi) = bounds(points.iter().copied());
-            let is_near = hi.x >= first[0] - 1.
-                && hi.y >= first[1] - 1.
-                && lo.x <= last[0] + 1.
-                && lo.y <= last[1] + 1.;
-            if is_near {
-                let (from, to) = near.unwrap_or((lo, hi));
-                near = Some(bounds([from, to, lo, hi]));
+            let Some(&p0) = points.first() else {
+                self.ring_meta.push((false, false));
+                continue;
+            };
+            let (mut r_lo_x, mut r_lo_y) = (p0.x, p0.y);
+            let (mut r_hi_x, mut r_hi_y) = (p0.x, p0.y);
+            let mut ring_sum = Sum::default();
+            let mut ring_ortho = true;
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                r_lo_x = r_lo_x.min(b.x);
+                r_lo_y = r_lo_y.min(b.y);
+                r_hi_x = r_hi_x.max(b.x);
+                r_hi_y = r_hi_y.max(b.y);
+                let (ax, ay) = (a.x - p0.x, a.y - p0.y);
+                let (bx, by) = (b.x - p0.x, b.y - p0.y);
+                ring_sum.add(ax * by - bx * ay);
+                let (dx, dy) = ((b.x - a.x).abs(), (b.y - a.y).abs());
+                length += dx + dy;
+                edge_blur += self.blur[0] * dy + self.blur[1] * dx;
+                if a.x != b.x && a.y != b.y {
+                    ring_ortho = false;
+                }
             }
+            lo_all_x = lo_all_x.min(r_lo_x);
+            lo_all_y = lo_all_y.min(r_lo_y);
+            hi_all_x = hi_all_x.max(r_hi_x);
+            hi_all_y = hi_all_y.max(r_hi_y);
+            let signed = ring_sum.value() * 0.5;
             if !ring.copy {
                 area.add(if ring.hole {
                     -signed.abs()
@@ -303,53 +408,34 @@ impl Zone {
                     signed.abs()
                 });
             }
-            let zone_is_left = (signed > 0.) != ring.hole;
-            for edge in points.windows(2) {
-                let (a, b) = (edge[0], edge[1]);
-                let (dx, dy) = ((b.x - a.x).abs(), (b.y - a.y).abs());
-                length += dx + dy;
-                edge_blur += self.blur[0] * dy + self.blur[1] * dx;
-                if !is_near {
-                    continue;
-                }
-                let down = a.y <= b.y;
-                self.edges.push(Edge::new(
-                    if down { a } else { b },
-                    if down { b } else { a },
-                    if zone_is_left == down { 1. } else { -1. },
-                ));
+            let is_near = r_hi_x >= first[0] - 1.
+                && r_hi_y >= first[1] - 1.
+                && r_lo_x <= last[0] + 1.
+                && r_lo_y <= last[1] + 1.;
+            if is_near {
+                has_near = true;
+                near_lo_x = near_lo_x.min(r_lo_x);
+                near_lo_y = near_lo_y.min(r_lo_y);
+                near_hi_x = near_hi_x.max(r_hi_x);
+                near_hi_y = near_hi_y.max(r_hi_y);
+                all_orthogonal &= ring_ortho;
+                near_edge_count += points.len().saturating_sub(1);
             }
+            let zone_is_left = (signed > 0.) != ring.hole;
+            self.ring_meta.push((is_near, zone_is_left));
         }
+
+        let lo = Coord {
+            x: lo_all_x,
+            y: lo_all_y,
+        };
+        let hi = Coord {
+            x: hi_all_x,
+            y: hi_all_y,
+        };
+        self.all_orthogonal = all_orthogonal && near_edge_count > 0;
         self.area = area.value();
         ensure!(self.area.is_finite(), "nonfinite polygon area");
-        // The order of equal edges must not depend on where a ring starts.
-        self.edges.sort_unstable_by(|e, f| {
-            use std::cmp::Ordering;
-            if e.a.y < f.a.y {
-                Ordering::Less
-            } else if e.a.y > f.a.y {
-                Ordering::Greater
-            } else if e.a.x < f.a.x {
-                Ordering::Less
-            } else if e.a.x > f.a.x {
-                Ordering::Greater
-            } else if e.b.y < f.b.y {
-                Ordering::Less
-            } else if e.b.y > f.b.y {
-                Ordering::Greater
-            } else if e.b.x < f.b.x {
-                Ordering::Less
-            } else if e.b.x > f.b.x {
-                Ordering::Greater
-            } else {
-                e.side.total_cmp(&f.side)
-            }
-        });
-        let mut reach = f64::NEG_INFINITY;
-        self.reach.extend(self.edges.iter().map(|e| {
-            reach = reach.max(e.b.y);
-            reach
-        }));
 
         // Rounding moves every edge in local pixel space by up to about one unit in the last place
         // of the largest local coordinate. That must not change the area by more than 1e-8.
@@ -386,12 +472,12 @@ impl Zone {
         let clip = |v: f64, origin: i64, more: i64, size: usize| {
             (v as i64 + origin + more).clamp(0, size as i64) as usize
         };
-        if let Some((from, to)) = near {
+        if has_near {
             self.window = [
-                clip(from.x.floor(), self.origin[0], -wider, grid.width),
-                clip(from.y.floor(), self.origin[1], -wider, grid.height),
-                clip(to.x.ceil(), self.origin[0], wider, grid.width),
-                clip(to.y.ceil(), self.origin[1], wider, grid.height),
+                clip(fast_floor(near_lo_x), self.origin[0], -wider, grid.width),
+                clip(fast_floor(near_lo_y), self.origin[1], -wider, grid.height),
+                clip(fast_ceil(near_hi_x), self.origin[0], wider, grid.width),
+                clip(fast_ceil(near_hi_y), self.origin[1], wider, grid.height),
             ];
         }
         let inside = lo.x >= first[0] && lo.y >= first[1] && hi.x <= last[0] && hi.y <= last[1];
@@ -409,13 +495,226 @@ impl Zone {
             2. * crate::shape_check::NEGLIGIBLE * self.area + edge_blur + 8. * max_blur + 1e-9;
         let more = 1e-8 + self.area * 1e-10 + self.slack;
         // Pixels whose part of the zone could be a rounding error are left out.
-        let less = more + 4. * (edge_blur + max_blur * self.edges.len() as f64);
+        let less = more + 4. * (edge_blur + max_blur * near_edge_count as f64);
         self.expected = Expected {
             area: self.area,
             least: if inside { self.area - less } else { 0. },
             most: self.area + more,
         };
+
+        let w = self.window;
+        let non_empty_window = w[0] < w[2] && w[1] < w[3];
+        if !keep_edges && !self.exact && (!non_empty_window || self.rect.is_some()) {
+            // Outside the raster or exact rectangle: neither `scan` nor `blocks` reads `edges`.
+            return Ok(());
+        }
+
+        const MAX_ORTHO_CSR_WIDTH: usize = 512;
+        const MAX_ORTHO_CSR_HEIGHT: usize = 4096;
+        if !keep_edges
+            && !self.exact
+            && self.rect.is_none()
+            && self.all_orthogonal
+            && non_empty_window
+            && w[2] - w[0] <= MAX_ORTHO_CSR_WIDTH
+            && w[3] - w[1] <= MAX_ORTHO_CSR_HEIGHT
+        {
+            let mut buckets = reused_ortho.take().unwrap_or_default();
+            self.fill_ortho_buckets(&mut buckets);
+            self.ortho = Some(buckets);
+            return Ok(());
+        }
+
+        if near_edge_count > 0 {
+            self.edges.reserve(near_edge_count);
+            for (ring, &(is_near, zone_is_left)) in self.pixels.rings.iter().zip(&self.ring_meta) {
+                if !is_near {
+                    continue;
+                }
+                for edge in self.pixels.ring(ring).windows(2) {
+                    let (a, b) = (edge[0], edge[1]);
+                    let down = a.y <= b.y;
+                    self.edges.push(Edge::new(
+                        if down { a } else { b },
+                        if down { b } else { a },
+                        if zone_is_left == down { 1. } else { -1. },
+                    ));
+                }
+            }
+            // The order of equal edges must not depend on where a ring starts.
+            self.edges.sort_unstable_by(|e, f| {
+                use std::cmp::Ordering;
+                if e.a.y < f.a.y {
+                    Ordering::Less
+                } else if e.a.y > f.a.y {
+                    Ordering::Greater
+                } else if e.a.x < f.a.x {
+                    Ordering::Less
+                } else if e.a.x > f.a.x {
+                    Ordering::Greater
+                } else if e.b.y < f.b.y {
+                    Ordering::Less
+                } else if e.b.y > f.b.y {
+                    Ordering::Greater
+                } else if e.b.x < f.b.x {
+                    Ordering::Less
+                } else if e.b.x > f.b.x {
+                    Ordering::Greater
+                } else {
+                    e.side.total_cmp(&f.side)
+                }
+            });
+            let mut reach = f64::NEG_INFINITY;
+            self.reach.extend(self.edges.iter().map(|e| {
+                reach = reach.max(e.b.y);
+                reach
+            }));
+        }
         Ok(())
+    }
+
+    /// Bucket axis-aligned near edges into O(N) CSR row lists clipped to `self.window`.
+    fn fill_ortho_buckets(&self, out: &mut OrthoBuckets) {
+        let w = self.window;
+        let height = w[3] - w[1];
+        let left = (w[0] as i64 - self.origin[0]) as f64;
+        let right = (w[2] as i64 - self.origin[0]) as f64;
+        let first_y = (w[1] as i64 - self.origin[1]) as f64;
+        let last_y = (w[3] as i64 - self.origin[1]) as f64;
+        let track_hy = !self.local_blur.is_uniform();
+
+        out.window = w;
+        out.v_starts.clear();
+        out.v_starts.resize(height + 1, 0);
+        out.h_starts.clear();
+        out.h_starts.resize(height + 1, 0);
+
+        // Pass 1: count vertical and horizontal edges per starting pixel row.
+        for (ring, &(is_near, _)) in self.pixels.rings.iter().zip(&self.ring_meta) {
+            if !is_near {
+                continue;
+            }
+            for edge in self.pixels.ring(ring).windows(2) {
+                let (a, b) = (edge[0], edge[1]);
+                if a.y == b.y {
+                    if a.y <= first_y || a.y >= last_y {
+                        continue;
+                    }
+                    let ry = fast_floor(a.y);
+                    if a.y == ry {
+                        continue;
+                    }
+                    let (lo_x, hi_x) = if a.x <= b.x { (a.x, b.x) } else { (b.x, a.x) };
+                    let fx = fast_floor(lo_x).max(left);
+                    let ex = fast_ceil(hi_x).min(right);
+                    if fx < ex {
+                        let r = (ry as i64 + self.origin[1] - w[1] as i64) as usize;
+                        out.h_starts[r + 1] += 1;
+                    }
+                } else {
+                    let (y0, y1) = if a.y <= b.y { (a.y, b.y) } else { (b.y, a.y) };
+                    if y1 <= first_y || y0 >= last_y {
+                        continue;
+                    }
+                    let r0 = if y0 <= first_y {
+                        0
+                    } else {
+                        (fast_floor(y0) as i64 + self.origin[1] - w[1] as i64) as usize
+                    };
+                    out.v_starts[r0 + 1] += 1;
+                }
+            }
+        }
+
+        // Exclusive prefix sums.
+        for r in 0..height {
+            out.v_starts[r + 1] += out.v_starts[r];
+            out.h_starts[r + 1] += out.h_starts[r];
+        }
+        let total_v = out.v_starts[height] as usize;
+        let total_h = out.h_starts[height] as usize;
+
+        out.verts.clear();
+        out.verts.resize(
+            total_v,
+            OrthoVert {
+                x: 0.,
+                y0: 0.,
+                y1: 0.,
+                side: 0.,
+            },
+        );
+        out.horiz.clear();
+        out.horiz.resize(total_h, [0, 0]);
+        out.horiz_y.clear();
+        if track_hy {
+            out.horiz_y.resize(total_h, 0.);
+        }
+
+        // Scatter cursor per row (stack-backed for the common `height <= 64` case).
+        let mut stack_v = [0u32; 64];
+        let mut stack_h = [0u32; 64];
+        let mut heap_v = Vec::new();
+        let mut heap_h = Vec::new();
+        let (v_cur, h_cur): (&mut [u32], &mut [u32]) = if height <= 64 {
+            stack_v[..height].copy_from_slice(&out.v_starts[..height]);
+            stack_h[..height].copy_from_slice(&out.h_starts[..height]);
+            (&mut stack_v[..height], &mut stack_h[..height])
+        } else {
+            heap_v.extend_from_slice(&out.v_starts[..height]);
+            heap_h.extend_from_slice(&out.h_starts[..height]);
+            (&mut heap_v[..], &mut heap_h[..])
+        };
+
+        // Pass 2: scatter edges directly into their row buckets in O(N).
+        for (ring, &(is_near, zone_is_left)) in self.pixels.rings.iter().zip(&self.ring_meta) {
+            if !is_near {
+                continue;
+            }
+            for edge in self.pixels.ring(ring).windows(2) {
+                let (a, b) = (edge[0], edge[1]);
+                if a.y == b.y {
+                    if a.y <= first_y || a.y >= last_y {
+                        continue;
+                    }
+                    let ry = fast_floor(a.y);
+                    if a.y == ry {
+                        continue;
+                    }
+                    let (lo_x, hi_x) = if a.x <= b.x { (a.x, b.x) } else { (b.x, a.x) };
+                    let fx = fast_floor(lo_x).max(left);
+                    let ex = fast_ceil(hi_x).min(right);
+                    if fx < ex {
+                        let r = (ry as i64 + self.origin[1] - w[1] as i64) as usize;
+                        let dst = h_cur[r] as usize;
+                        h_cur[r] += 1;
+                        out.horiz[dst] = [(fx - left) as u16, (ex - left) as u16];
+                        if track_hy {
+                            out.horiz_y[dst] = a.y;
+                        }
+                    }
+                } else {
+                    let down = a.y <= b.y;
+                    let (y0, y1) = if down { (a.y, b.y) } else { (b.y, a.y) };
+                    if y1 <= first_y || y0 >= last_y {
+                        continue;
+                    }
+                    let r0 = if y0 <= first_y {
+                        0
+                    } else {
+                        (fast_floor(y0) as i64 + self.origin[1] - w[1] as i64) as usize
+                    };
+                    let dst = v_cur[r0] as usize;
+                    v_cur[r0] += 1;
+                    out.verts[dst] = OrthoVert {
+                        x: a.x,
+                        y0,
+                        y1,
+                        side: if zone_is_left == down { 1. } else { -1. },
+                    };
+                }
+            }
+        }
     }
 
     /// Free what only [`place`](Self::place) needs.
@@ -423,13 +722,55 @@ impl Zone {
         if !self.exact {
             self.pixels = Shape::default();
             self.world = Shape::default();
+            self.ring_meta = Vec::new();
         }
+    }
+
+    /// Move out the placed scan data (equivalent to `std::mem::take(self)` followed by
+    /// [`shrink`](Self::shrink)), preserving `world`, `pixels`, and `ring_meta` heap capacities
+    /// on `self` when `!self.exact`.
+    pub fn take_placed(&mut self) -> Self {
+        if self.exact {
+            return std::mem::take(self);
+        }
+        let placed = Self {
+            world: Shape::default(),
+            pixels: Shape::default(),
+            origin: self.origin,
+            edges: std::mem::take(&mut self.edges),
+            reach: std::mem::take(&mut self.reach),
+            area: self.area,
+            window: self.window,
+            blur: self.blur,
+            local_blur: self.local_blur,
+            slack: self.slack,
+            expected: self.expected,
+            exact: false,
+            rect: self.rect,
+            all_orthogonal: self.all_orthogonal,
+            ortho: self.ortho.take(),
+            ring_meta: Vec::new(),
+        };
+        self.world.clear();
+        self.pixels.clear();
+        self.ring_meta.clear();
+        self.origin = [0; 2];
+        self.area = 0.;
+        self.window = [0; 4];
+        self.blur = [0.; 2];
+        self.local_blur = LocalBlur::None;
+        self.slack = 0.;
+        self.expected = Expected::default();
+        self.rect = None;
+        self.all_orthogonal = false;
+        placed
     }
 
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + std::mem::size_of_val(&self.edges[..])
             + std::mem::size_of_val(&self.reach[..])
+            + self.ortho.as_ref().map_or(0, OrthoBuckets::retained_bytes)
             + std::mem::size_of_val(&self.world.points[..])
             + std::mem::size_of_val(&self.world.rings[..])
             + std::mem::size_of_val(&self.pixels.points[..])
@@ -461,9 +802,87 @@ impl Zone {
         }
         let all = w[0] / size[0]..(w[2] - 1) / size[0] + 1;
         let rows = w[1] / size[1]..(w[3] - 1) / size[1] + 1;
-        if self.rect.is_some() {
+        if self.rect.is_some() || (all.len() == 1 && rows.len() == 1) {
             for row in rows {
                 each(row, all.clone());
+            }
+            return;
+        }
+        if let Some(ortho) = &self.ortho {
+            let x_of = |column: usize| (column as i64 - self.origin[0]) as f64;
+            let y_of = |row: usize| (row as i64 - self.origin[1]) as f64;
+            let (left, right) = (x_of(w[0]), x_of(w[2]));
+            scratch.active_verts.clear();
+            let mut ranges = Vec::new();
+            for row in rows {
+                let r_start = (row * size[1]).max(w[1]) - ortho.window[1];
+                let r_end = ((row + 1) * size[1]).min(w[3]) - ortho.window[1];
+                ranges.clear();
+                for r in r_start..r_end {
+                    let row_top = y_of(r + ortho.window[1]);
+                    let before = scratch.active_verts.len();
+                    scratch.active_verts.retain(|v| v.y1 > row_top);
+                    let removed = scratch.active_verts.len() != before;
+                    let v_from = ortho.v_starts[r] as usize;
+                    let v_to = ortho.v_starts[r + 1] as usize;
+                    let mut added = false;
+                    for &v in &ortho.verts[v_from..v_to] {
+                        if v.y1 > row_top {
+                            scratch.active_verts.push(v);
+                            added = true;
+                        }
+                    }
+                    let h_from = ortho.h_starts[r] as usize;
+                    let h_to = ortho.h_starts[r + 1] as usize;
+                    for &[hc0, hc1] in &ortho.horiz[h_from..h_to] {
+                        ranges.push([left + f64::from(hc0), left + f64::from(hc1)]);
+                    }
+                    if r == r_start || removed || added {
+                        let middle = row_top + 0.5;
+                        scratch.crossings.clear();
+                        let mut enclosed = 0.0_f64;
+                        for v in &scratch.active_verts {
+                            let fx = fast_floor(v.x).max(left);
+                            let ex = fast_ceil(v.x).min(right);
+                            if fx < ex {
+                                ranges.push([fx, ex]);
+                            }
+                            if v.y0 <= middle && middle < v.y1 {
+                                if v.x <= left {
+                                    enclosed -= v.side;
+                                } else if v.x < right {
+                                    scratch.crossings.push((v.x, v.side));
+                                }
+                            }
+                        }
+                        scratch.crossings.sort_unstable_by(|a, b| {
+                            a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+                        });
+                        let mut start = left;
+                        for &(x, side) in scratch.crossings.iter().chain([&(right, f64::INFINITY)])
+                        {
+                            let was_inside = enclosed > 0.;
+                            enclosed -= side;
+                            if was_inside && enclosed <= 0. {
+                                ranges.push([start, x]);
+                            } else if !was_inside && enclosed > 0. {
+                                start = x;
+                            }
+                        }
+                    }
+                }
+                join(&mut ranges);
+                let mut done = all.start;
+                for &[from, to] in &ranges {
+                    let from = (fast_floor(from - 1e-6).max(left)) as i64 + self.origin[0];
+                    let to = (fast_ceil(to + 1e-6).min(right)) as i64 + self.origin[0];
+                    let columns =
+                        (from as usize / size[0]).max(done)..(to as usize).div_ceil(size[0]);
+                    if !columns.is_empty() {
+                        done = columns.end;
+                        each(row, columns);
+                    }
+                }
             }
             return;
         }
@@ -569,12 +988,544 @@ impl Zone {
         if let Some(rect) = self.rect {
             return self.scan_rect(rect, w, left, right, out, limit, cancel);
         }
+        if let Some(ortho) = &self.ortho {
+            #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+            if std::arch::is_x86_feature_detected!("fma") {
+                // SAFETY: FMA support was verified at runtime above.
+                return unsafe {
+                    self.scan_ortho_csr_fma(
+                        ortho, w, left, right, first, scratch, out, limit, cancel,
+                    )
+                };
+            }
+            return self.scan_ortho_csr_loop::<false>(
+                ortho, w, left, right, first, scratch, out, limit, cancel,
+            );
+        }
+        const MAX_ORTHO_WIDTH: usize = 512;
+        if self.all_orthogonal && w[2] - w[0] <= MAX_ORTHO_WIDTH {
+            #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+            if std::arch::is_x86_feature_detected!("fma") {
+                // SAFETY: FMA support was verified at runtime above.
+                return unsafe {
+                    self.scan_orthogonal_fma(w, left, right, first, scratch, out, limit, cancel)
+                };
+            }
+            return self
+                .scan_orthogonal_loop::<false>(w, left, right, first, scratch, out, limit, cancel);
+        }
         #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
         if std::arch::is_x86_feature_detected!("fma") {
             // SAFETY: FMA support was verified at runtime above.
             return unsafe { self.scan_fma(w, left, right, first, scratch, out, limit, cancel) };
         }
         self.scan_loop::<false>(w, left, right, first, scratch, out, limit, cancel)
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn apply_ortho_vert<const FMA: bool>(
+        &self,
+        v: OrthoVert,
+        top: f64,
+        bottom: f64,
+        middle: f64,
+        left: f64,
+        right: f64,
+        has_blur: bool,
+        uniform: bool,
+        cols: &mut [OrthoCol],
+        enclosed: &mut f64,
+        beyond_h: &mut Dd,
+    ) {
+        let x = v.x;
+        let from = v.y0.max(top);
+        let to = v.y1.min(bottom);
+        let height = Dd::sub_f64(to, from).scale_sign(v.side);
+        let crosses_mid = v.y0 <= middle && middle < v.y1;
+        if x <= left {
+            if crosses_mid {
+                *enclosed -= v.side;
+            }
+        } else if x >= right {
+            if height.0 != 0. {
+                *beyond_h = beyond_h.add_fast(height);
+            }
+        } else {
+            let c_f = fast_floor(x);
+            let c = (c_f - left) as usize;
+            let col = &mut cols[c];
+            if x == c_f {
+                if crosses_mid {
+                    col.mid_border += v.side;
+                }
+                if height.0 != 0. {
+                    col.border_h = col.border_h.add_fast(height);
+                }
+            } else {
+                if crosses_mid {
+                    col.mid_in += v.side;
+                }
+                if height.0 != 0. {
+                    col.has_vert = true;
+                    col.in_h = col.in_h.add_fast(height);
+                    let unit = height.1 == 0. && height.0.abs() == 1.;
+                    let contrib = if height.0 >= 0. {
+                        let part = Dd::from(x).add_f64(-c_f);
+                        if unit {
+                            part
+                        } else {
+                            height.mul_mode::<FMA>(part)
+                        }
+                    } else {
+                        let part = Dd::from(-x).add_f64(c_f + 1.);
+                        let term = if unit {
+                            part
+                        } else {
+                            (-height).mul_mode::<FMA>(part)
+                        };
+                        height.add_fast(term)
+                    };
+                    col.in_area = col.in_area.add_fast(contrib);
+                    if has_blur {
+                        let dy = height.to_f64().abs();
+                        col.dy_blur += if uniform {
+                            dy
+                        } else {
+                            self.local_blur_at(x, top + 0.5)[0] * dy
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn emit_ortho_row(
+        &self,
+        row: usize,
+        w: [usize; 4],
+        left: f64,
+        top: f64,
+        has_blur: bool,
+        uniform: bool,
+        enclosed: f64,
+        beyond_h: Dd,
+        horiz_y: [f64; 2],
+        cols: &[OrthoCol],
+        ro: &mut [Dd],
+        out: &mut Covered,
+        limit: usize,
+    ) -> Result<()> {
+        let width = cols.len();
+        let mut suffix = beyond_h;
+        for c in (0..width).rev() {
+            ro[c] = suffix;
+            let col = &cols[c];
+            if col.has_vert {
+                suffix = suffix.add_fast(col.in_h);
+            }
+            if col.border_h.0 != 0. {
+                suffix = suffix.add_fast(col.border_h);
+            }
+        }
+
+        let mut horiz_depth = 0_i32;
+        let mut cur_enclosed = enclosed;
+        let mut span_start: Option<usize> = None;
+        for c in 0..width {
+            let col = &cols[c];
+            horiz_depth += col.horiz_diff;
+            cur_enclosed -= col.mid_border;
+            let is_touched = col.has_vert || horiz_depth > 0;
+            if is_touched {
+                if let Some(start) = span_start.take() {
+                    ensure!(out.len() + 1 < limit, "coverage plan budget exceeded");
+                    out.spans.push(Span {
+                        row,
+                        start,
+                        end: w[0] + c,
+                    });
+                }
+                let sum = if col.has_vert {
+                    ro[c].add_fast(col.in_area)
+                } else {
+                    ro[c]
+                };
+                let fraction = sum.to_f64();
+                let doubt = if !has_blur {
+                    0.
+                } else if col.has_vert {
+                    if uniform {
+                        self.blur[0] * col.dy_blur
+                    } else {
+                        col.dy_blur
+                    }
+                } else if uniform {
+                    self.blur[1]
+                } else if horiz_y[0] <= horiz_y[1] {
+                    let x_mid = left + c as f64 + 0.5;
+                    self.local_blur_at(x_mid, horiz_y[0])[1]
+                        .max(self.local_blur_at(x_mid, horiz_y[1])[1])
+                } else {
+                    self.local_blur_at(left + c as f64 + 0.5, top + 0.5)[1]
+                };
+                if fraction > doubt {
+                    ensure!(
+                        fraction <= 1. + self.slack,
+                        "coverage arithmetic outside tolerance: {fraction}"
+                    );
+                    ensure!(out.len() + 1 < limit, "coverage plan budget exceeded");
+                    out.cells.push(Cell {
+                        row,
+                        col: w[0] + c,
+                        fraction: if fraction < 1. - doubt { fraction } else { 1. },
+                    });
+                } else {
+                    ensure!(
+                        fraction >= -doubt - self.slack,
+                        "coverage arithmetic outside tolerance: {fraction}"
+                    );
+                }
+            } else if cur_enclosed > 0. {
+                if span_start.is_none() {
+                    span_start = Some(w[0] + c);
+                }
+            } else if let Some(start) = span_start.take() {
+                ensure!(out.len() + 1 < limit, "coverage plan budget exceeded");
+                out.spans.push(Span {
+                    row,
+                    start,
+                    end: w[0] + c,
+                });
+            }
+            cur_enclosed -= col.mid_in;
+        }
+        if let Some(start) = span_start {
+            ensure!(out.len() + 1 < limit, "coverage plan budget exceeded");
+            out.spans.push(Span {
+                row,
+                start,
+                end: w[2],
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    #[target_feature(enable = "fma")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn scan_ortho_csr_fma(
+        &self,
+        ortho: &OrthoBuckets,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.scan_ortho_csr_loop::<true>(ortho, w, left, right, first, scratch, out, limit, cancel)
+    }
+
+    /// Exact O(N) CSR-bucketed scanline for axis-aligned polygons built via [`Self::place_for_scan`].
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_ortho_csr_loop<const FMA: bool>(
+        &self,
+        ortho: &OrthoBuckets,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let width = w[2] - w[0];
+        let col_off = w[0] - ortho.window[0];
+        let row_base = ortho.window[1];
+        let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
+        let uniform = self.local_blur.is_uniform();
+        let track_hy = !ortho.horiz_y.is_empty();
+
+        let Scratch {
+            active_verts,
+            ortho_cols,
+            right_of,
+            ..
+        } = scratch;
+        active_verts.clear();
+        if ortho_cols.len() < width {
+            ortho_cols.resize(width, OrthoCol::default());
+        }
+        if right_of.len() < width {
+            right_of.resize(width, Dd::ZERO);
+        }
+        let cols = &mut ortho_cols[..width];
+        let ro = &mut right_of[..width];
+
+        // When scanning a sub-window starting below `ortho.window[1]`, seed `active_verts` with
+        // any vertical edges from earlier buckets that extend into `w[1]`.
+        let start_r = w[1] - row_base;
+        if start_r > 0 {
+            let pre_end = ortho.v_starts[start_r] as usize;
+            for &v in &ortho.verts[..pre_end] {
+                if v.y1 > first {
+                    active_verts.push(v);
+                }
+            }
+        }
+
+        for row in w[1]..w[3] {
+            if (row - w[1]) & 63 == 0 {
+                check_cancel(cancel)?;
+            }
+            let r = row - row_base;
+            let top = (row as i64 - self.origin[1]) as f64;
+            let bottom = top + 1.;
+            let middle = top + 0.5;
+            active_verts.retain(|v| v.y1 > top);
+            let v_from = ortho.v_starts[r] as usize;
+            let v_to = ortho.v_starts[r + 1] as usize;
+            let h_from = ortho.h_starts[r] as usize;
+            let h_to = ortho.h_starts[r + 1] as usize;
+            if active_verts.is_empty() && v_from == v_to && h_from == h_to {
+                continue;
+            }
+
+            cols.fill(OrthoCol::default());
+            let mut enclosed = 0.0_f64;
+            let mut beyond_h = Dd::ZERO;
+            let mut horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
+
+            if !track_hy {
+                for &[hc0, hc1] in &ortho.horiz[h_from..h_to] {
+                    let c0 = (hc0 as usize).saturating_sub(col_off);
+                    let c1 = (hc1 as usize).saturating_sub(col_off).min(width);
+                    if c0 < c1 {
+                        cols[c0].horiz_diff += 1;
+                        if c1 < width {
+                            cols[c1].horiz_diff -= 1;
+                        }
+                    }
+                }
+            } else {
+                for (&[hc0, hc1], &hy) in ortho.horiz[h_from..h_to]
+                    .iter()
+                    .zip(&ortho.horiz_y[h_from..h_to])
+                {
+                    let c0 = (hc0 as usize).saturating_sub(col_off);
+                    let c1 = (hc1 as usize).saturating_sub(col_off).min(width);
+                    if c0 < c1 {
+                        cols[c0].horiz_diff += 1;
+                        if c1 < width {
+                            cols[c1].horiz_diff -= 1;
+                        }
+                        horiz_y[0] = horiz_y[0].min(hy);
+                        horiz_y[1] = horiz_y[1].max(hy);
+                    }
+                }
+            }
+
+            for &v in active_verts.iter() {
+                self.apply_ortho_vert::<FMA>(
+                    v,
+                    top,
+                    bottom,
+                    middle,
+                    left,
+                    right,
+                    has_blur,
+                    uniform,
+                    cols,
+                    &mut enclosed,
+                    &mut beyond_h,
+                );
+            }
+            for &v in &ortho.verts[v_from..v_to] {
+                if v.y1 > top {
+                    self.apply_ortho_vert::<FMA>(
+                        v,
+                        top,
+                        bottom,
+                        middle,
+                        left,
+                        right,
+                        has_blur,
+                        uniform,
+                        cols,
+                        &mut enclosed,
+                        &mut beyond_h,
+                    );
+                    if v.y1 > bottom {
+                        active_verts.push(v);
+                    }
+                }
+            }
+
+            self.emit_ortho_row(
+                row, w, left, top, has_blur, uniform, enclosed, beyond_h, horiz_y, cols, ro, out,
+                limit,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    #[target_feature(enable = "fma")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn scan_orthogonal_fma(
+        &self,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        self.scan_orthogonal_loop::<true>(w, left, right, first, scratch, out, limit, cancel)
+    }
+
+    /// Exact single-pass bucketed scanline for axis-aligned (orthogonal) polygons on windows up to
+    /// 512 pixels wide when `edges` were retained (e.g. [`Self::place`]).
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_orthogonal_loop<const FMA: bool>(
+        &self,
+        w: [usize; 4],
+        left: f64,
+        right: f64,
+        first: f64,
+        scratch: &mut Scratch,
+        out: &mut Covered,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let width = w[2] - w[0];
+        let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
+        let uniform = self.local_blur.is_uniform();
+        let mut row = w[1];
+        let mut next = self.reach.partition_point(|&reach| reach <= first);
+        let Scratch {
+            active,
+            ortho_cols,
+            right_of,
+            ..
+        } = scratch;
+        active.clear();
+        if ortho_cols.len() < width {
+            ortho_cols.resize(width, OrthoCol::default());
+        }
+        if right_of.len() < width {
+            right_of.resize(width, Dd::ZERO);
+        }
+        let cols = &mut ortho_cols[..width];
+        let ro = &mut right_of[..width];
+
+        while row < w[3] {
+            if (row - w[1]) & 63 == 0 {
+                check_cancel(cancel)?;
+            }
+            let top = (row as i64 - self.origin[1]) as f64;
+            let bottom = top + 1.;
+            let middle = top + 0.5;
+            active.retain(|e| e.b.y > top);
+            if active.is_empty() && self.edges.get(next).is_none_or(|e| e.a.y >= bottom) {
+                let Some(edge) = self.edges.get(next) else {
+                    break;
+                };
+                row = (fast_floor(edge.a.y) as i64 + self.origin[1]) as usize;
+                continue;
+            }
+
+            cols.fill(OrthoCol::default());
+            let mut enclosed = 0.0_f64;
+            let mut beyond_h = Dd::ZERO;
+            let mut horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
+
+            for edge in active.iter() {
+                self.apply_ortho_vert::<FMA>(
+                    OrthoVert {
+                        x: edge.a.x,
+                        y0: edge.a.y,
+                        y1: edge.b.y,
+                        side: edge.side,
+                    },
+                    top,
+                    bottom,
+                    middle,
+                    left,
+                    right,
+                    has_blur,
+                    uniform,
+                    cols,
+                    &mut enclosed,
+                    &mut beyond_h,
+                );
+            }
+            while let Some(edge) = self.edges.get(next).filter(|e| e.a.y < bottom) {
+                next += 1;
+                if edge.b.y > top {
+                    if edge.a.y == edge.b.y {
+                        let (lo_x, hi_x) = if edge.a.x <= edge.b.x {
+                            (edge.a.x, edge.b.x)
+                        } else {
+                            (edge.b.x, edge.a.x)
+                        };
+                        let (first_x, end_x) =
+                            (fast_floor(lo_x).max(left), fast_ceil(hi_x).min(right));
+                        if first_x < end_x {
+                            let c0 = (first_x - left) as usize;
+                            let c1 = (end_x - left) as usize;
+                            cols[c0].horiz_diff += 1;
+                            if c1 < width {
+                                cols[c1].horiz_diff -= 1;
+                            }
+                            if edge.a.y > top && edge.a.y < bottom {
+                                horiz_y[0] = horiz_y[0].min(edge.a.y);
+                                horiz_y[1] = horiz_y[1].max(edge.a.y);
+                            }
+                        }
+                    } else {
+                        self.apply_ortho_vert::<FMA>(
+                            OrthoVert {
+                                x: edge.a.x,
+                                y0: edge.a.y,
+                                y1: edge.b.y,
+                                side: edge.side,
+                            },
+                            top,
+                            bottom,
+                            middle,
+                            left,
+                            right,
+                            has_blur,
+                            uniform,
+                            cols,
+                            &mut enclosed,
+                            &mut beyond_h,
+                        );
+                        if edge.b.y > bottom {
+                            active.push(*edge);
+                        }
+                    }
+                }
+            }
+
+            self.emit_ortho_row(
+                row, w, left, top, has_blur, uniform, enclosed, beyond_h, horiz_y, cols, ro, out,
+                limit,
+            )?;
+            row += 1;
+        }
+        Ok(())
     }
 
     #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
@@ -702,20 +1653,35 @@ impl Zone {
             Dd::ZERO
         };
 
-        // Count vertical edges strictly inside each boundary column so `doubt` matches `add_cells`.
-        let v_edges_in = |cx: f64| -> f64 {
-            let mut n = 0.;
+        // Sum local x-blur for vertical edges strictly inside each boundary column so `doubt`
+        // matches `add_cells_mode` bit-for-bit.
+        let v_blur_in = |cx: f64, py: f64| -> f64 {
+            let mut d = 0.;
             if rx0 > cx && rx0 < cx + 1. {
-                n += 1.;
+                d += self.local_blur_at(rx0, py)[0];
             }
             if rx1 > cx && rx1 < cx + 1. {
-                n += 1.;
+                d += self.local_blur_at(rx1, py)[0];
             }
-            n
+            d
         };
-        let v_single = if single_col { v_edges_in(c0_local) } else { 0. };
-        let v_left = if has_left { v_edges_in(c0_local) } else { 0. };
-        let v_right = if has_right { v_edges_in(c_full_hi) } else { 0. };
+        let uniform = self.local_blur.is_uniform();
+        let rotated_varying = !uniform && matches!(self.local_blur, LocalBlur::Rotated(_));
+        let v_single_const = if single_col && !rotated_varying {
+            v_blur_in(c0_local, 0.)
+        } else {
+            0.
+        };
+        let v_left_const = if has_left && !rotated_varying {
+            v_blur_in(c0_local, 0.)
+        } else {
+            0.
+        };
+        let v_right_const = if has_right && !rotated_varying {
+            v_blur_in(c_full_hi, 0.)
+        } else {
+            0.
+        };
 
         let push_cell = |cells: &mut Vec<Cell>,
                          row: usize,
@@ -742,8 +1708,6 @@ impl Zone {
             Ok(())
         };
 
-        let blur_x = self.blur[0];
-        let blur_y = self.blur[1];
         for row in r0..r1 {
             if (row - r0) & 255 == 0 {
                 check_cancel(cancel)?;
@@ -764,19 +1728,63 @@ impl Zone {
                 out.len() + row_slots < limit,
                 "coverage plan budget exceeded"
             );
+            let v_single = if single_col {
+                if rotated_varying {
+                    v_blur_in(c0_local, y + 0.5)
+                } else {
+                    v_single_const
+                }
+            } else {
+                0.
+            };
+            let v_left = if has_left {
+                if rotated_varying {
+                    v_blur_in(c0_local, y + 0.5)
+                } else {
+                    v_left_const
+                }
+            } else {
+                0.
+            };
+            let v_right = if has_right {
+                if rotated_varying {
+                    v_blur_in(c_full_hi, y + 0.5)
+                } else {
+                    v_right_const
+                }
+            } else {
+                0.
+            };
+            let row_blur_y = |px: f64| -> f64 {
+                if uniform {
+                    self.blur[1]
+                } else if full_row {
+                    self.local_blur_at(px, y + 0.5)[1]
+                } else if row_lo > y && row_hi < y + 1. {
+                    self.local_blur_at(px, row_lo)[1].max(self.local_blur_at(px, row_hi)[1])
+                } else if row_lo > y {
+                    self.local_blur_at(px, row_lo)[1]
+                } else {
+                    self.local_blur_at(px, row_hi)[1]
+                }
+            };
             if full_row {
                 if single_col {
                     let frac = w_single_dd.to_f64();
                     let doubt = if v_single > 0. {
-                        v_single * blur_x
+                        v_single
                     } else {
-                        blur_y
+                        row_blur_y(c0_local + 0.5)
                     };
                     push_cell(&mut out.cells, row, left_col, frac, doubt)?;
                 } else {
                     if has_left {
                         let frac = w_left_dd.to_f64();
-                        let doubt = if v_left > 0. { v_left * blur_x } else { blur_y };
+                        let doubt = if v_left > 0. {
+                            v_left
+                        } else {
+                            row_blur_y(c0_local + 0.5)
+                        };
                         push_cell(&mut out.cells, row, left_col, frac, doubt)?;
                     }
                     if full_cols > 0 {
@@ -789,9 +1797,9 @@ impl Zone {
                     if has_right {
                         let frac = w_right_dd.to_f64();
                         let doubt = if v_right > 0. {
-                            v_right * blur_x
+                            v_right
                         } else {
-                            blur_y
+                            row_blur_y(c_full_hi + 0.5)
                         };
                         push_cell(&mut out.cells, row, right_col, frac, doubt)?;
                     }
@@ -802,50 +1810,60 @@ impl Zone {
                 if single_col {
                     let frac = (w_single_dd * hy_dd).to_f64();
                     let doubt = if v_single > 0. {
-                        v_single * blur_x * hy
+                        v_single * hy
                     } else {
-                        blur_y
+                        row_blur_y(c0_local + 0.5)
                     };
                     push_cell(&mut out.cells, row, left_col, frac, doubt)?;
                 } else {
                     if has_left {
                         let frac = (w_left_dd * hy_dd).to_f64();
                         let doubt = if v_left > 0. {
-                            v_left * blur_x * hy
+                            v_left * hy
                         } else {
-                            blur_y
+                            row_blur_y(c0_local + 0.5)
                         };
                         push_cell(&mut out.cells, row, left_col, frac, doubt)?;
                     }
                     if full_cols > 0 {
-                        let doubt = blur_y;
-                        if hy > doubt {
-                            ensure!(
-                                hy <= 1. + self.slack,
-                                "coverage arithmetic outside tolerance: {hy}"
-                            );
-                            let clamped = if hy < 1. - doubt { hy } else { 1. };
+                        if rotated_varying {
                             out.cells.reserve(full_cols);
-                            for col in full_start_col..full_end_col {
-                                out.cells.push(Cell {
-                                    row,
-                                    col,
-                                    fraction: clamped,
-                                });
+                            for offset in 0..full_cols {
+                                let col = full_start_col + offset;
+                                let px = c_full_lo + offset as f64 + 0.5;
+                                let doubt = row_blur_y(px);
+                                push_cell(&mut out.cells, row, col, hy, doubt)?;
                             }
                         } else {
-                            ensure!(
-                                hy >= -doubt - self.slack,
-                                "coverage arithmetic outside tolerance: {hy}"
-                            );
+                            let doubt = row_blur_y(c_full_lo + 0.5);
+                            if hy > doubt {
+                                ensure!(
+                                    hy <= 1. + self.slack,
+                                    "coverage arithmetic outside tolerance: {hy}"
+                                );
+                                let clamped = if hy < 1. - doubt { hy } else { 1. };
+                                out.cells.reserve(full_cols);
+                                for col in full_start_col..full_end_col {
+                                    out.cells.push(Cell {
+                                        row,
+                                        col,
+                                        fraction: clamped,
+                                    });
+                                }
+                            } else {
+                                ensure!(
+                                    hy >= -doubt - self.slack,
+                                    "coverage arithmetic outside tolerance: {hy}"
+                                );
+                            }
                         }
                     }
                     if has_right {
                         let frac = (w_right_dd * hy_dd).to_f64();
                         let doubt = if v_right > 0. {
-                            v_right * blur_x * hy
+                            v_right * hy
                         } else {
-                            blur_y
+                            row_blur_y(c_full_hi + 0.5)
                         };
                         push_cell(&mut out.cells, row, right_col, frac, doubt)?;
                     }
@@ -869,11 +1887,14 @@ impl Zone {
             pieces,
             right_of,
             through,
+            horiz_y,
             ..
         } = scratch;
         through.clear();
         let mut next = 0;
         let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
+        let uniform = self.local_blur.is_uniform();
+        let y = (row as i64 - self.origin[1]) as f64;
         for &[from, to] in touched.iter() {
             let mut x = from;
             while x < to {
@@ -945,7 +1966,32 @@ impl Zone {
                         }
                     }
                     for piece in through.iter() {
-                        let part = if piece.height.0 >= 0. {
+                        let unit = piece.height.1 == 0. && piece.height.0.abs() == 1.;
+                        let part = if piece.left >= x_dd && piece.right <= x1_dd {
+                            if piece.height.0 >= 0. {
+                                let p = if piece.left == piece.right {
+                                    piece.left.add_f64(-x)
+                                } else {
+                                    (piece.left.add_f64(-x) + piece.right.add_f64(-x)).half()
+                                };
+                                if unit {
+                                    p
+                                } else {
+                                    piece.height.mul_mode::<FMA>(p)
+                                }
+                            } else {
+                                let p = if piece.left == piece.right {
+                                    (-piece.left).add_f64(x1)
+                                } else {
+                                    ((-piece.right).add_f64(x1) + (-piece.left).add_f64(x1)).half()
+                                };
+                                if unit {
+                                    p
+                                } else {
+                                    (-piece.height).mul_mode::<FMA>(p)
+                                }
+                            }
+                        } else if piece.height.0 >= 0. {
                             piece.height.mul_mode::<FMA>(part_before_inv_mode::<FMA>(
                                 piece.left.add_f64(-x),
                                 piece.right.add_f64(-x),
@@ -968,8 +2014,15 @@ impl Zone {
                 let doubt = if !has_blur {
                     0.
                 } else if through.is_empty() {
-                    self.blur[1]
-                } else {
+                    if uniform {
+                        self.blur[1]
+                    } else if horiz_y[0] <= horiz_y[1] {
+                        self.local_blur_at(x + 0.5, horiz_y[0])[1]
+                            .max(self.local_blur_at(x + 0.5, horiz_y[1])[1])
+                    } else {
+                        self.local_blur_at(x + 0.5, y + 0.5)[1]
+                    }
+                } else if uniform {
                     let mut d = 0.;
                     for piece in through.iter() {
                         let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
@@ -981,6 +2034,22 @@ impl Zone {
                             piece.axes_in_pixel(x)
                         };
                         d += self.blur[0] * dy + self.blur[1] * dx;
+                    }
+                    d
+                } else {
+                    let mut d = 0.;
+                    for piece in through.iter() {
+                        let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
+                            (
+                                (piece.right.to_f64() - piece.left.to_f64()).max(0.),
+                                piece.height.to_f64().abs(),
+                            )
+                        } else {
+                            piece.axes_in_pixel(x)
+                        };
+                        let px = (piece.left.to_f64().max(x) + piece.right.to_f64().min(x1)) * 0.5;
+                        let [lbx, lby] = self.local_blur_at(px, y + 0.5);
+                        d += lbx * dy + lby * dx;
                     }
                     d
                 };
@@ -1331,6 +2400,27 @@ impl Piece {
     }
 }
 
+/// Per-column accumulator for [`Zone::scan_orthogonal_loop`].
+#[derive(Clone, Copy, Debug, Default)]
+struct OrthoCol {
+    /// Sum of `height` for vertical pieces on the exact left border `x = left + c`.
+    border_h: Dd,
+    /// Sum of `height` for vertical pieces strictly inside `(left + c, left + c + 1)`.
+    in_h: Dd,
+    /// Sum of vertical-piece fractional contributions strictly inside col `c`.
+    in_area: Dd,
+    /// Sum of vertical-edge blur weights (`|dy|` if uniform, else `lbx * |dy|`) inside col `c`.
+    dy_blur: f64,
+    /// Sum of `side` for vertical edges crossing row midpoint at exact left border `x = left + c`.
+    mid_border: f64,
+    /// Sum of `side` for vertical edges crossing row midpoint strictly inside `(left + c, left + c + 1)`.
+    mid_in: f64,
+    /// Horizontal-edge coverage difference (`+1` at `c0`, `-1` at `c1`).
+    horiz_diff: i32,
+    /// Whether any vertical piece lies strictly inside col `c`.
+    has_vert: bool,
+}
+
 /// Memory that is reused from row to row and from zone to zone.
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
@@ -1348,6 +2438,12 @@ pub(crate) struct Scratch {
     crossings: Vec<(f64, f64)>,
     /// How many parts are around the middle of the row at the left end of the window.
     enclosed: f64,
+    /// Min/max local y of active horizontal edges inside `(top, bottom)` for non-uniform blur.
+    horiz_y: [f64; 2],
+    /// Reusable per-column accumulators for [`Zone::scan_orthogonal_loop`] and [`Zone::scan_ortho_csr_loop`].
+    ortho_cols: Vec<OrthoCol>,
+    /// Reusable active vertical edges for [`Zone::scan_ortho_csr_loop`] and [`Zone::blocks`].
+    active_verts: Vec<OrthoVert>,
 }
 
 impl Scratch {
@@ -1358,6 +2454,7 @@ impl Scratch {
         self.touched.clear();
         self.crossings.clear();
         self.enclosed = 0.;
+        self.horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
         let middle = (top + bottom) * 0.5;
         let left_dd = Dd::from(left);
         let right_dd = Dd::from(right);
@@ -1371,7 +2468,13 @@ impl Scratch {
                 };
                 let (first, end) = (lo_x.floor().max(left), hi_x.ceil().min(right));
                 if first < end {
-                    self.touched.push([first, end]);
+                    if self.touched.last() != Some(&[first, end]) {
+                        self.touched.push([first, end]);
+                    }
+                    if edge.a.y > top && edge.a.y < bottom {
+                        self.horiz_y[0] = self.horiz_y[0].min(edge.a.y);
+                        self.horiz_y[1] = self.horiz_y[1].max(edge.a.y);
+                    }
                 }
                 continue;
             }
@@ -1380,7 +2483,7 @@ impl Scratch {
                 let from = edge.a.y.max(top);
                 let to = edge.b.y.min(bottom);
                 let (first, end) = (x.floor().max(left), x.ceil().min(right));
-                if first < end {
+                if first < end && self.touched.last() != Some(&[first, end]) {
                     self.touched.push([first, end]);
                 }
                 if edge.a.y <= middle && middle < edge.b.y {
@@ -1421,7 +2524,7 @@ impl Scratch {
             let (lo, hi) = if u.cmp(v).is_le() { (u, v) } else { (v, u) };
             let (lo_fl, hi_cl) = (lo.floor(), hi.ceil());
             let (first, end) = (lo_fl.max(left), hi_cl.min(right));
-            if first < end {
+            if first < end && self.touched.last() != Some(&[first, end]) {
                 self.touched.push([first, end]);
             }
             if edge.a.y <= middle && middle < edge.b.y {
@@ -1489,7 +2592,12 @@ impl Scratch {
                     self.pieces.swap(0, 1);
                 }
             }
-            _ => self.pieces.sort_by(|a, b| a.left.cmp(b.left)),
+            _ => self.pieces.sort_unstable_by(|a, b| {
+                a.left
+                    .cmp(b.left)
+                    .then_with(|| a.right.cmp(b.right))
+                    .then_with(|| a.height.cmp(b.height))
+            }),
         }
         self.right_of.resize(self.pieces.len() + 1, beyond);
         for (i, piece) in self.pieces.iter().enumerate().rev() {
@@ -1683,7 +2791,8 @@ fn clip_every_pixel(
                 fraction >= -zone.slack && fraction <= 1. + zone.slack,
                 "coverage arithmetic outside tolerance: {fraction}"
             );
-            if fraction > zone.blur[0].max(zone.blur[1]) * 4. {
+            let [bx, by] = zone.local_blur_at(x + 0.5, y + 0.5);
+            if fraction > bx.max(by) * 4. {
                 out.cells.push(Cell {
                     row,
                     col,

@@ -202,8 +202,11 @@ def test_prepare_zones_parity_skv_changing_layers_and_disk_roundtrip(tmp_path):
         assert len(saved["blake3"]) == 64
 
         with skarve.load_zones_plan(plan_path) as reloaded:
+            assert reloaded.included_columns == ("zone_id",)
             got_disk = reloaded.zonal_stats(tif2, ["count", "sum", "mean", "median"], output="numpy")
-            ref_disk = skarve.zonal_stats(features, tif2, ["count", "sum", "mean", "median"], crs=crs, output="numpy")
+            ref_disk = skarve.zonal_stats(
+                features, tif2, ["count", "sum", "mean", "median"], crs=crs, include=["zone_id"], output="numpy"
+            )
             _assert_numpy_bit_exact(got_disk, ref_disk)
 
         bad_path = tmp_path / "corrupt.skzp"
@@ -381,3 +384,225 @@ def test_zonal_plan_direct_dispatch_tight_non_native_and_edge_geometries(tmp_pat
         ref_rev = skarve.zonal_stats(fc_rev, tif, ["count", "sum", "median"], crs=crs, include=["fid"], output="numpy")
         _assert_numpy_bit_exact(got_rev, ref_rev)
         assert list(got_rev["fid"]) == ["z3", "z2", "z1", "z0"]
+
+
+def test_skzp_persists_ordered_feature_identity_columns_and_enforces_max_bytes(tmp_path):
+    """Blocker B regression (Astra v06 GATES.md): native SKZP disk plans must persist ordered
+    feature identity and included columns (changing file bytes & checksum when IDs are swapped),
+    round-trip rich attribute types, and enforce per-call max_bytes on prepare_zones and
+    load_zones_plan without leaking session state."""
+    import copy
+    import datetime
+    import hashlib
+
+    crs = "EPSG:3857"
+    tr = (1000.0, 1.0, 0.0, 2032.0, 0.0, -1.0)
+    arr = np.arange(1024, dtype=np.int16).reshape(32, 32)
+    tif = tmp_path / "template.tif"
+    _write_uncompressed_geotiff(tif, arr, tr, 3857)
+
+    base_fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {
+                    "zone_id": "outer",
+                    "rank": 1,
+                    "flag": True,
+                    "day": datetime.date(2026, 1, 2),
+                },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[1002.0, 2002.0], [1024.0, 2002.0], [1024.0, 2024.0], [1002.0, 2024.0], [1002.0, 2002.0]]],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {
+                    "zone_id": "hole",
+                    "rank": 2,
+                    "flag": False,
+                    "day": None,
+                },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [[1004.0, 2004.0], [1028.0, 2004.0], [1028.0, 2028.0], [1004.0, 2028.0], [1004.0, 2004.0]],
+                        [[1010.0, 2010.0], [1010.0, 2018.0], [1018.0, 2018.0], [1018.0, 2010.0], [1010.0, 2010.0]],
+                    ],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {
+                    "zone_id": "empty",
+                    "rank": None,
+                    "flag": None,
+                    "day": datetime.date(2026, 12, 28),
+                },
+                "geometry": None,
+            },
+        ],
+    }
+
+    swapped_fc = copy.deepcopy(base_fc)
+    swapped_fc["features"][0]["properties"], swapped_fc["features"][1]["properties"] = (
+        swapped_fc["features"][1]["properties"],
+        swapped_fc["features"][0]["properties"],
+    )
+    reordered_fc = copy.deepcopy(base_fc)
+    reordered_fc["features"].reverse()
+
+    cols = ["zone_id", "rank", "flag", "day"]
+    digests = {}
+    for label, fc in [("orig", base_fc), ("swapped", swapped_fc), ("reordered", reordered_fc)]:
+        skzp = tmp_path / f"{label}.skzp"
+        fresh = skarve.zonal_stats(fc, tif, ["sum"], crs=crs, include=cols, output="records")
+        with skarve.prepare_zones(fc, tif, crs=crs, include=cols, threads=1) as plan:
+            assert plan.included_columns == tuple(cols)
+            assert plan.zonal_stats(tif, ["sum"], output="records") == fresh
+            plan.save(skzp)
+        raw = skzp.read_bytes()
+        digests[label] = hashlib.sha256(raw).hexdigest()
+        with skarve.load_zones_plan(skzp) as disk:
+            assert disk.included_columns == tuple(cols)
+            assert disk.info["included_columns"] == cols
+            got_disk = disk.zonal_stats(tif, ["sum"], output="records")
+            assert got_disk == fresh
+
+    assert digests["orig"] != digests["swapped"], "Swapping IDs must change SKZP bytes and checksum"
+    assert digests["orig"] != digests["reordered"]
+
+    # Per-call max_bytes enforcement on prepare_zones and load_zones_plan without leaking state.
+    with skarve.Skarve() as session:
+        before = session.call({"op": "stats"})
+        with pytest.raises(skarve.EngineError, match="memory budget"):
+            skarve.prepare_zones(base_fc, tif, crs=crs, include=cols, max_bytes=1, engine=session)
+        with pytest.raises(skarve.EngineError, match="memory budget"):
+            skarve.load_zones_plan(tmp_path / "orig.skzp", max_bytes=1, engine=session)
+        with pytest.raises(ValueError, match="max_bytes"):
+            skarve.prepare_zones(base_fc, tif, crs=crs, max_bytes=-5, engine=session)
+        after = session.call({"op": "stats"})
+        assert after == before
+        # Session remains clean and usable afterwards.
+        with skarve.load_zones_plan(tmp_path / "orig.skzp", engine=session) as ok_plan:
+            assert ok_plan.zonal_stats(tif, ["sum"], output="records") == skarve.zonal_stats(
+                base_fc, tif, ["sum"], crs=crs, include=cols, output="records"
+            )
+
+
+def test_positive_support_invariant_under_padding_and_far_endpoint_across_power_of_two(tmp_path):
+    """Blocker A regression (Astra v06 PADDING.md / depth.py + extent.py):
+    1. Padding empty leading NoData rows/columns across 2^22 must not change positive support.
+    2. Extending the opposite side of a polygon across 2^22 on a fixed raster must not change
+       positive support (both x & y axes, positive & negative signs, direct TIFF, SKV, RAM/disk
+       ZonalPlan, and carve())."""
+    import math
+
+    crs = "EPSG:3857"
+    nodata = -9999
+    edge = float(2**22 - 6)
+    base = edge - 6.0
+    step = math.ulp(edge)
+    assert step == 2.0**-31
+    ks = [0, 4, 5, 6, 7, 8, 22, 23]
+
+    # 1. Empty north padding (origin_y crosses 2^22: 4194300 -> 4194308).
+    zones_pad = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"zone_id": f"k{k}"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[4e6 + 5.0, base + 4.0], [4e6 + 5.5, base + 4.0], [4e6 + 5.5, edge + k * step], [4e6 + 5.0, edge + k * step], [4e6 + 5.0, base + 4.0]]],
+                },
+            }
+            for k in ks
+        ],
+    }
+    pad_results = {}
+    for height in (8, 16):
+        arr = np.full((height, 16), nodata, dtype=np.int16)
+        arr[height - 7, 5] = 8192  # row 6 from bottom, col 5: y in [edge, edge + 1]
+        tr = (4e6, 1.0, 0.0, base + height, 0.0, -1.0)
+        tif = tmp_path / f"pad_{height}.tif"
+        skv = tmp_path / f"pad_{height}.skv"
+        _write_uncompressed_geotiff(tif, arr, tr, 3857, nodata=nodata)
+        with skarve.Skarve() as eng:
+            with eng.infuse(str(tif)) as src:
+                src.compile(str(skv))
+        for label, src_path in [("tif", tif), ("skv", skv)]:
+            fresh = skarve.zonal_stats(
+                zones_pad, src_path, ["count", "sum", "max", "median"], crs=crs, include=["zone_id"], output="records"
+            )
+            with skarve.prepare_zones(zones_pad, src_path, crs=crs, include=["zone_id"]) as plan:
+                ram = plan.zonal_stats(src_path, ["count", "sum", "max", "median"], output="records")
+                skzp = tmp_path / f"pad_{height}_{label}.skzp"
+                plan.save(skzp)
+            with skarve.load_zones_plan(skzp) as disk:
+                from_disk = disk.zonal_stats(src_path, ["count", "sum", "max", "median"], output="records")
+            assert ram == fresh
+            assert from_disk == fresh
+            pad_results[(height, label)] = fresh
+        # Verify single-zone carve() too
+        with skarve.Skarve() as eng:
+            with eng.infuse(str(tif)) as src:
+                for k, feat in zip(ks, zones_pad["features"]):
+                    row = src.carve(feat["geometry"], metrics=["sum", "max"])["bands"][0]
+                    if k <= 4:
+                        assert row["max"] is None
+                    else:
+                        assert row["max"] == 8192.0
+                        assert row["fractional_sum"] == pytest.approx(8192.0 * k * 2.0**-32, rel=1e-12)
+
+    assert pad_results[(8, "tif")] == pad_results[(16, "tif")]
+    assert pad_results[(8, "skv")] == pad_results[(16, "skv")]
+    assert pad_results[(8, "tif")] == pad_results[(8, "skv")]
+    for k, row in zip(ks, pad_results[(16, "tif")]):
+        if k <= 4:
+            assert row["count"] == 0.0
+            assert row["max"] is None
+        else:
+            assert row["count"] == pytest.approx(k * 2.0**-32, rel=1e-12)
+            assert row["max"] == 8192.0
+            assert row["median"] == 8192.0
+
+    # 2. Fixed raster, opposite side extended across 2^22 (east +x and south -y, plus full-column horizontal).
+    for axis in ("east", "south"):
+        arr = np.full((16, 16), nodata, dtype=np.int16)
+        if axis == "east":
+            tr = (edge - 4.0, 1.0, 0.0, 4e6 + 16.0, 0.0, -1.0)
+            arr[10, 3] = 8192
+            arr[10, 4] = 8192
+            arr[10, 5] = 7
+        else:
+            tr = (4e6, 1.0, 0.0, -edge + 4.0, 0.0, -1.0)
+            arr[3, 5] = 8192
+            arr[4, 5] = 8192
+            arr[5, 5] = 7
+        tif = tmp_path / f"opp_{axis}.tif"
+        _write_uncompressed_geotiff(tif, arr, tr, 3857, nodata=nodata)
+
+        by_extent = {}
+        for extent in (2.0, 10.0):
+            feats = []
+            for k in ks:
+                lo = edge - k * step
+                if axis == "east":
+                    ring = [[lo, 4e6 + 5.0], [edge + extent, 4e6 + 5.0], [edge + extent, 4e6 + 5.5], [lo, 4e6 + 5.5], [lo, 4e6 + 5.0]]
+                else:
+                    ring = [[4e6 + 5.0, -edge - extent], [4e6 + 5.5, -edge - extent], [4e6 + 5.5, -lo], [4e6 + 5.0, -lo], [4e6 + 5.0, -edge - extent]]
+                feats.append({"type": "Feature", "properties": {"zone_id": f"k{k}"}, "geometry": {"type": "Polygon", "coordinates": [ring]}})
+            fc = {"type": "FeatureCollection", "features": feats}
+            by_extent[extent] = skarve.zonal_stats(
+                fc, tif, ["count", "max", "median"], crs=crs, include=["zone_id"], output="records"
+            )
+        assert by_extent[2.0] == by_extent[10.0], f"axis={axis} changed when far side crossed 2^22"
+        for k, row in zip(ks, by_extent[10.0]):
+            if k <= 4:
+                assert row["median"] == 7.0
+            else:
+                assert row["median"] == 8192.0

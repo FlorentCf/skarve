@@ -19,7 +19,7 @@ const ROUNDING_ULPS: f64 = 4.;
 
 /// One unit in the last place of `v` (`0.0` for zero or non-finite values).
 #[inline]
-fn ulp(v: f64) -> f64 {
+pub(crate) fn ulp(v: f64) -> f64 {
     let a = v.abs();
     if a == 0. || !a.is_finite() {
         0.
@@ -42,13 +42,106 @@ pub(crate) struct Ring {
     pub copy: bool,
 }
 
+/// Local rounding blur along one axis of an axis-aligned grid.
+///
+/// Computing blur from the local world coordinate keeps snapping and `doubt` invariant under empty
+/// raster padding (shifting the grid origin across a power of two) and under extending an
+/// unrelated far polygon edge across a power of two.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AxisBlur {
+    /// World coordinate of local pixel `0.0` as the compensated sum `start[0] + start[1]`.
+    pub start: [f64; 2],
+    /// Signed world step per pixel.
+    pub step: f64,
+    /// `ROUNDING_ULPS / step.abs()`.
+    pub scale: f64,
+    /// Minimum world ULP floor (`ulp(step)`).
+    pub step_ulp: f64,
+    /// Upper bound over the zone's own coordinate extent along this axis.
+    pub max: f64,
+    /// True when every coordinate in the zone's extent has the exact same local blur (`max`).
+    pub uniform: bool,
+}
+
+impl AxisBlur {
+    #[inline(always)]
+    pub fn at_world(&self, world: f64) -> f64 {
+        if self.uniform {
+            self.max
+        } else {
+            ulp(world).max(self.step_ulp) * self.scale
+        }
+    }
+
+    #[inline(always)]
+    pub fn at_local(&self, local: f64) -> f64 {
+        if self.uniform {
+            self.max
+        } else {
+            let world = local.mul_add(self.step, self.start[0]) + self.start[1];
+            ulp(world).max(self.step_ulp) * self.scale
+        }
+    }
+}
+
+/// Local rounding blur for a rotated or sheared grid (`t[2] != 0 || t[4] != 0`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RotatedBlur {
+    pub transform: [f64; 6],
+    pub inv_det: f64,
+    pub step_ulp: [f64; 2],
+    pub max: [f64; 2],
+    pub uniform: bool,
+}
+
+impl RotatedBlur {
+    #[inline(always)]
+    pub fn at_local(&self, px: f64, py: f64) -> [f64; 2] {
+        if self.uniform {
+            self.max
+        } else {
+            let t = &self.transform;
+            let wx = t[0] + px * t[1] + py * t[2];
+            let wy = t[3] + px * t[4] + py * t[5];
+            let ux = ulp(wx).max(self.step_ulp[0]);
+            let uy = ulp(wy).max(self.step_ulp[1]);
+            [
+                ROUNDING_ULPS * (t[5].abs() * ux + t[2].abs() * uy) * self.inv_det,
+                ROUNDING_ULPS * (t[4].abs() * ux + t[1].abs() * uy) * self.inv_det,
+            ]
+        }
+    }
+}
+
+/// Coordinate-local rounding blur model for a placed zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum LocalBlur {
+    #[default]
+    None,
+    Aligned([AxisBlur; 2]),
+    Rotated(RotatedBlur),
+}
+
+impl LocalBlur {
+    #[inline(always)]
+    pub fn is_uniform(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Aligned([bx, by]) => bx.uniform && by.uniform,
+            Self::Rotated(rot) => rot.uniform,
+        }
+    }
+}
+
 /// Where a zone lies on a pixel grid. See [`Shape::to_pixels`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Place {
     /// Column and row of the raster at which the pixel coordinates of the zone begin.
     pub origin: [i64; 2],
-    /// How far rounding can have moved a corner along columns and rows, in pixels.
+    /// Upper bound on how far rounding can have moved a corner along columns and rows, in pixels.
     pub blur: [f64; 2],
+    /// Local blur model for coordinate-exact snapping and cell doubt.
+    pub local_blur: LocalBlur,
 }
 
 /// The rings of a zone, in input order. The outer ring of a part comes before its holes.
@@ -618,16 +711,40 @@ impl Shape {
                 Coord { x, y }
             }));
             ensure!(near, too_far);
-            let x = lo.x.abs().max(hi.x.abs()).max(t[0].abs());
-            let y = lo.y.abs().max(hi.y.abs()).max(t[3].abs());
             let det = grid.determinant().abs();
-            let (ux, uy) = (ulp(x), ulp(y));
+            let inv_det = 1. / det;
+            let step_ulp = [ulp(t[1]).max(ulp(t[2])), ulp(t[4]).max(ulp(t[5]))];
+            let max_x = lo.x.abs().max(hi.x.abs());
+            let min_x = if lo.x <= 0. && hi.x >= 0. {
+                0.
+            } else {
+                lo.x.abs().min(hi.x.abs())
+            };
+            let max_y = lo.y.abs().max(hi.y.abs());
+            let min_y = if lo.y <= 0. && hi.y >= 0. {
+                0.
+            } else {
+                lo.y.abs().min(hi.y.abs())
+            };
+            let ux_max = ulp(max_x).max(step_ulp[0]);
+            let ux_min = ulp(min_x).max(step_ulp[0]);
+            let uy_max = ulp(max_y).max(step_ulp[1]);
+            let uy_min = ulp(min_y).max(step_ulp[1]);
+            let max = [
+                ROUNDING_ULPS * (t[5].abs() * ux_max + t[2].abs() * uy_max) * inv_det,
+                ROUNDING_ULPS * (t[4].abs() * ux_max + t[1].abs() * uy_max) * inv_det,
+            ];
+            let rot = RotatedBlur {
+                transform: *t,
+                inv_det,
+                step_ulp,
+                max,
+                uniform: ux_min == ux_max && uy_min == uy_max,
+            };
             return Ok(Place {
                 origin: [0, 0],
-                blur: [
-                    ROUNDING_ULPS * (t[5].abs() * ux + t[2].abs() * uy) / det,
-                    ROUNDING_ULPS * (t[4].abs() * ux + t[1].abs() * uy) / det,
-                ],
+                blur: max,
+                local_blur: LocalBlur::Rotated(rot),
             });
         }
         let columns = Axis::new(t[0], t[1], lo.x, hi.x).context(too_far)?;
@@ -638,7 +755,8 @@ impl Shape {
         }));
         Ok(Place {
             origin: [columns.first, rows.first],
-            blur: [columns.blur, rows.blur],
+            blur: [columns.blur.max, rows.blur.max],
+            local_blur: LocalBlur::Aligned([columns.blur, rows.blur]),
         })
     }
 }
@@ -660,7 +778,7 @@ struct Axis {
     /// Where it begins, as the exact sum of two numbers.
     start: [f64; 2],
     step: f64,
-    blur: f64,
+    blur: AxisBlur,
 }
 
 impl Axis {
@@ -677,25 +795,69 @@ impl Axis {
         let start = origin + offset;
         let moved = start - origin;
         let sum_error = (origin - (start - moved)) + (offset - moved);
-        let mag = lo.abs().max(hi.abs()).max(origin.abs());
+        let start = [start, sum_error + product_error];
+        let step_ulp = ulp(step);
+        let scale = ROUNDING_ULPS / step.abs();
+        let max_mag = lo.abs().max(hi.abs());
+        let min_mag = if lo <= 0. && hi >= 0. {
+            0.
+        } else {
+            lo.abs().min(hi.abs())
+        };
+        let max_ulp = ulp(max_mag).max(step_ulp);
+        let min_ulp = ulp(min_mag).max(step_ulp);
+        let blur = AxisBlur {
+            start,
+            step,
+            scale,
+            step_ulp,
+            max: max_ulp * scale,
+            uniform: min_ulp == max_ulp,
+        };
         Some(Self {
             first: first as i64,
-            start: [start, sum_error + product_error],
+            start,
             step,
-            blur: ROUNDING_ULPS * ulp(mag) / step.abs(),
+            blur,
         })
     }
 
-    /// The coordinate in pixels, snapped onto the edge of a pixel if within `blur`.
-    #[inline]
+    /// The coordinate in pixels, snapped onto the edge of a pixel if within local `blur`.
+    #[inline(always)]
     fn place(&self, v: f64) -> f64 {
         let pixel = ((v - self.start[0]) - self.start[1]) / self.step;
-        let edge = (pixel + 0.5).floor();
-        if (pixel - edge).abs() <= self.blur {
+        let edge = fast_floor(pixel + 0.5);
+        if (pixel - edge).abs() <= self.blur.at_world(v) {
             edge
         } else {
             pixel
         }
+    }
+}
+
+/// Exact `f64::floor` for finite values with `|x| < 2^52` (falling back to `f64::floor`
+/// otherwise), avoiding `libm::floor` PLT calls on targets without SSE4.1 `roundsd`.
+#[inline(always)]
+pub(crate) fn fast_floor(x: f64) -> f64 {
+    const LIMIT: f64 = 4_503_599_627_370_496.0; // 2^52
+    if x.abs() < LIMIT {
+        let t = (x as i64) as f64;
+        t - f64::from(u8::from(x < t))
+    } else {
+        x.floor()
+    }
+}
+
+/// Exact `f64::ceil` for finite values with `|x| < 2^52` (falling back to `f64::ceil`
+/// otherwise), avoiding `libm::ceil` PLT calls on targets without SSE4.1 `roundsd`.
+#[inline(always)]
+pub(crate) fn fast_ceil(x: f64) -> f64 {
+    const LIMIT: f64 = 4_503_599_627_370_496.0; // 2^52
+    if x.abs() < LIMIT {
+        let t = (x as i64) as f64;
+        t + f64::from(u8::from(x > t))
+    } else {
+        x.ceil()
     }
 }
 

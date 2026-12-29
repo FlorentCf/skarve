@@ -662,7 +662,7 @@ impl Session {
             "open_rasters" => &["op", "rasters", "weights", "crs", "raster_crs"],
             "zonal_plan_info" | "close_zonal_plan" => &["op", "plan"],
             "save_zonal_plan" => &["op", "plan", "path"],
-            "load_zonal_plan" => &["op", "id", "path"],
+            "load_zonal_plan" => &["op", "id", "path", "max_bytes"],
             _ => bail!("unknown operation"),
         };
         ensure!(
@@ -1107,13 +1107,23 @@ impl Session {
             "load_zonal_plan" => {
                 let id = text(&v, "id")?.to_owned();
                 let path = text(&v, "path")?;
+                let req_max: Option<usize> = match v.get("max_bytes") {
+                    None | Some(Value::Null) => None,
+                    Some(val) => {
+                        let n = val.as_u64().ok_or_else(|| {
+                            anyhow::anyhow!("max_bytes must be a non-negative integer")
+                        })?;
+                        Some(usize::try_from(n).unwrap_or(usize::MAX))
+                    }
+                };
                 self.admit_zonal_plan(&id)?;
+                let limit = req_max.map_or(self.available(), |b| b.min(self.available()));
                 let plan = crate::zonal::plan::ZonalPlan::load_from_path(
                     std::path::Path::new(path),
-                    self.available(),
+                    limit,
                     cancel,
                 )?;
-                let info = plan.info(&id);
+                let info = plan.info_with_columns(&id)?;
                 self.insert_zonal_plan(id, plan)?;
                 Ok(info)
             }

@@ -299,6 +299,10 @@ class ZonalPlan:
         return int(self._info["touching"])
 
     @property
+    def included_columns(self):
+        return tuple(self._zones.columns)
+
+    @property
     def engine(self):
         return self._engine
 
@@ -388,7 +392,7 @@ class ZonalPlan:
         return output.make(result, self._zones)
 
     def save(self, path):
-        """Persist this compiled plan to a BLAKE3-checksummed `SKZP` file."""
+        """Persist this compiled plan (including ordered feature attributes) to an `SKZP` file."""
         import os
 
         self._ensure_open()
@@ -397,9 +401,9 @@ class ZonalPlan:
         )
 
     @classmethod
-    def load(cls, path, *, engine=None):
+    def load(cls, path, *, max_bytes=None, engine=None):
         """Load and validate a persisted `SKZP` plan file."""
-        return load_zones_plan(path, engine=engine)
+        return load_zones_plan(path, max_bytes=max_bytes, engine=engine)
 
     def close(self):
         if self._closed:
@@ -431,12 +435,69 @@ _PLAN_SEQUENCE = itertools.count(1)
 class _EmptyZonesMeta:
     """Minimal zones metadata holder for plans loaded from disk."""
 
-    def __init__(self, crs):
-        self.columns = {}
+    def __init__(self, crs, columns=None):
+        self.columns = {} if columns is None else columns
         self.crs = crs
         self.wkb = None
         self.geojson = None
         self.index = None
+
+
+def _validate_max_bytes(max_bytes):
+    if max_bytes is None:
+        return None
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+        raise ValueError("max_bytes must be a non-negative integer")
+    return max_bytes
+
+
+def _plan_scalar(value, isfinite, plain):
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if isfinite(value) else None
+    if isinstance(value, list):
+        return [_plan_scalar(item, isfinite, plain) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _plan_scalar(v, isfinite, plain) for k, v in value.items()}
+    if hasattr(value, "item"):
+        try:
+            return _plan_scalar(value.item(), isfinite, plain)
+        except Exception:
+            pass
+    return plain(value)
+
+
+def _plan_columns(columns):
+    """Serialize ordered included feature columns for storage in a `ZonalPlan` / `SKZP` file."""
+    if not columns:
+        return []
+    from datetime import date, datetime
+    import math
+    from skarve.outputs import _plain, _to_list
+
+    isfinite = math.isfinite
+    out = []
+    for name, raw in columns.items():
+        vals = _to_list(raw)
+        kind = None
+        first = next((v for v in vals if v is not None), None)
+        if first is not None:
+            if type(first) is date and all(v is None or type(v) is date for v in vals):
+                kind = "date"
+                vals = [None if v is None else v.isoformat() for v in vals]
+            elif isinstance(first, datetime) and all(v is None or isinstance(v, datetime) for v in vals):
+                kind = "datetime"
+                vals = [None if v is None else _plain(v) for v in vals]
+            else:
+                vals = [_plan_scalar(v, isfinite, _plain) for v in vals]
+        entry = {"name": str(name), "values": vals}
+        if kind is not None:
+            entry["kind"] = kind
+        out.append(entry)
+    return out
 
 
 def prepare_zones(
@@ -453,15 +514,17 @@ def prepare_zones(
     tile_size=None,
     geometries="short",
     threads=None,
+    max_bytes=None,
     engine=None,
 ):
     """Compile a reusable :class:`ZonalPlan` binding `zones` to the exact pixel grid of `raster`.
 
     Use `with prepare_zones(zones, raster) as plan:` and call `plan.zonal_stats(other_raster, ...)`
     for any number of layers on the same pixel grid without re-reading, re-validating, or
-    re-scanning the polygons.
+    re-scanning the polygons. Any columns named in `include` are retained in the plan and
+    persisted verbatim inside saved `SKZP` files.
     """
-    from skarve.engine import Engine
+    from skarve.engine import Engine, Source
 
     if is_raster(zones) and not is_raster(raster):
         raise TypeError("the zones come first and then the raster: prepare_zones(zones, raster)")
@@ -473,12 +536,11 @@ def prepare_zones(
         raise ValueError("geometries must be 'short', 'wkb', or 'geojson'")
     if tile_size is not None:
         tile_size = [operator.index(tile_size[0]), operator.index(tile_size[1])]
+    max_bytes = _validate_max_bytes(max_bytes)
 
     zones_obj = read_zones(zones, layer, include, form=geometries, threads=threads)
     if crs is not None:
         zones_obj.set_crs(crs)
-
-    from skarve.engine import Source
 
     owns_engine = False
     if engine is None:
@@ -512,6 +574,10 @@ def prepare_zones(
                 "invalid": invalid,
                 "threads": threads,
             }
+            if max_bytes is not None:
+                request["max_bytes"] = max_bytes
+            if zones_obj.columns:
+                request["columns"] = _plan_columns(zones_obj.columns)
             given = None
             if zones_obj.wkb is None:
                 request["zones"] = zones_obj.geojson
@@ -543,20 +609,27 @@ def prepare_zones(
         raise
 
 
-def load_zones_plan(path, *, engine=None):
+def load_zones_plan(path, *, max_bytes=None, engine=None):
     """Load and validate a persisted `SKZP` :class:`ZonalPlan` file."""
     import os
     from skarve.engine import Engine
+    from skarve.zones import _typed
 
+    max_bytes = _validate_max_bytes(max_bytes)
     owns_engine = False
     if engine is None:
         engine = Engine()
         owns_engine = True
     plan_id = f"__skarve_plan_{next(_PLAN_SEQUENCE)}"
     try:
-        info = engine.call({"op": "load_zonal_plan", "id": plan_id, "path": os.fspath(path)})
+        req = {"op": "load_zonal_plan", "id": plan_id, "path": os.fspath(path)}
+        if max_bytes is not None:
+            req["max_bytes"] = max_bytes
+        info = engine.call(req)
+        raw_columns = info.pop("columns", ())
+        columns = {column["name"]: _typed(column) for column in raw_columns}
         crs = info["grid"]["crs"]
-        zones_meta = _EmptyZonesMeta(None if crs == LOCAL_CRS else crs)
+        zones_meta = _EmptyZonesMeta(None if crs == LOCAL_CRS else crs, columns=columns)
         return ZonalPlan(engine, plan_id, info, zones_meta, owns_engine=owns_engine)
     except BaseException:
         if owns_engine:

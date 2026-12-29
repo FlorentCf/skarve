@@ -258,7 +258,7 @@ impl<'a> Reader<'a> {
     }
 
     fn place(&mut self) -> Result<()> {
-        (self.zone).place(self.engine.grid, ZONE_BYTES, self.engine.query.cancel)
+        (self.zone).place_for_scan(self.engine.grid, ZONE_BYTES, self.engine.query.cancel)
     }
 
     /// Find out where one of the zones is that were read last.
@@ -329,8 +329,7 @@ impl Engine<'_> {
                         let kept_zone = if found.state == Placed::Ready
                             && placed_bytes.load(Ordering::Relaxed) < PLACED_BYTES
                         {
-                            let mut z = std::mem::take(&mut reader.zone);
-                            z.shrink();
+                            let z = reader.zone.take_placed();
                             let z_bytes = z.retained_bytes();
                             if placed_bytes.fetch_add(z_bytes, Ordering::Relaxed) + z_bytes
                                 <= PLACED_BYTES
