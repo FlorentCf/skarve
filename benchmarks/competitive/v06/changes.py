@@ -121,7 +121,9 @@ def eligibility(result,items):
             "The first spread adapter assumed source-band column names for a nonconsecutive request. "
             f"Missing column names prevented verification in {sum(failed.values())} settings across {reason}. "
             "The [separate recheck](COLUMNS.md) tested both naming conventions and one band per "
-            "call. The original failures are benchmark limitations and remain in this table."])
+            "call. The original naming failures are benchmark limitations and remain in this table. "
+            "A different block limit affects native satellite requests. The "
+            "[partitioned worker](BLOCKS.md) pays for splitting and merging them separately."])
     details=defaultdict(list)
     for r in items:
         details[r["panel"],r["stage"],r["engine"]].append(r)

@@ -544,6 +544,19 @@ def columns(result):
     lines.append(grid(["Case","CPUs","Order","Old","Direct","Auto","Plan","Plan on SKV","Labels","Multi","Per band"],
                       out,text=(0,2,3,8)))
     records=[r for r in result["comparisons"] if r["panel"]=="positions" and r["kind"]=="external"]
+    eligible=[r for r in checks if r["engine"] in methods and r["eligible"]]
+    rejected=[r for r in checks if r["engine"] in methods and not r["eligible"]]
+    queries=[r for r in records if r["n"] and r["clock"]!="all-in"]
+    must(len(eligible)==32 and len(rejected)==4 and
+         all(r["case"]=="landsat" and "1060 source blocks" in str(r["first_failure"]) for r in rejected)
+         and Counter((r["column_mode"],r["api_calls"]) for r in eligible)==
+             Counter({("position",1):16,("single",4):16}) and
+         len(queries)==128 and all(r["pointwise_direction"]=="win" for r in queries),
+         "Different eligibility, schema, call counts or direction on the column recheck")
+    lines.append("All 16 successful multi-band settings returned positional names. The same 16 "
+                 "settings also passed when reading each band individually. Both approaches hit "
+                 "the 1,060-block limit on Landsat at both CPU budgets. Each of the 128 valid "
+                 "comparisons before conversion pricing favored Skarve by the pointwise rule.")
     counts=[]
     for name in methods:
         good=sum(c["eligible"] for c in checks if c["engine"]==name)
