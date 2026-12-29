@@ -314,6 +314,86 @@ impl JsonColumn {
             }
         }
     }
+
+    /// Like [`Self::write_json_array`], replacing signed/unsigned 64-bit integers outside
+    /// `±(2^53 - 1)` (top-level or nested) with `null` and returning `(wide_integers, wide_nested)`
+    /// sidecar lists so JS callers can hydrate exact `BigInt`s.
+    pub(super) fn write_json_array_exact(
+        &self,
+        out: &mut Vec<u8>,
+    ) -> Result<(Vec<serde_json::Value>, Vec<serde_json::Value>)> {
+        use crate::zonal::plan::{MAX_SAFE_JS_INT, extract_wide_nested};
+        let mut wide_integers = Vec::new();
+        let mut wide_nested = Vec::new();
+        let mut row = 0usize;
+        for piece in &self.0.pieces {
+            let mut start = 0;
+            for &end in &piece.ends {
+                if row > 0 {
+                    out.push(b',');
+                }
+                let raw = &piece.bytes[start..end];
+                if raw.is_empty() {
+                    out.extend_from_slice(b"null");
+                } else if raw[0] == b'-' || raw[0].is_ascii_digit() {
+                    let digits = raw.strip_prefix(b"-").unwrap_or(raw);
+                    let wide = (digits.len() >= 16 && digits.iter().all(u8::is_ascii_digit))
+                        .then(|| {
+                            std::str::from_utf8(raw).ok().and_then(|s| {
+                                if let Ok(i) = s.parse::<i64>() {
+                                    (!(-MAX_SAFE_JS_INT..=MAX_SAFE_JS_INT).contains(&i))
+                                        .then_some(s)
+                                } else if let Ok(u) = s.parse::<u64>() {
+                                    (u > MAX_SAFE_JS_INT as u64).then_some(s)
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .flatten();
+                    if let Some(s) = wide {
+                        wide_integers.push(serde_json::json!([row, s]));
+                        out.extend_from_slice(b"null");
+                    } else {
+                        out.extend_from_slice(raw);
+                    }
+                } else if (raw[0] == b'[' || raw[0] == b'{') && has_long_digit_run(raw, 16) {
+                    if let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(raw) {
+                        let before = wide_nested.len();
+                        let mut path = vec![serde_json::Value::from(row)];
+                        extract_wide_nested(&mut val, &mut path, &mut wide_nested);
+                        if wide_nested.len() > before {
+                            serde_json::to_writer(&mut *out, &val)?;
+                        } else {
+                            out.extend_from_slice(raw);
+                        }
+                    } else {
+                        out.extend_from_slice(raw);
+                    }
+                } else {
+                    out.extend_from_slice(raw);
+                }
+                start = end;
+                row += 1;
+            }
+        }
+        Ok((wide_integers, wide_nested))
+    }
+}
+
+fn has_long_digit_run(bytes: &[u8], min_len: usize) -> bool {
+    let mut run = 0usize;
+    for &b in bytes {
+        if b.is_ascii_digit() {
+            run += 1;
+            if run >= min_len {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
 }
 
 /// `None` if there is nothing in it.

@@ -837,4 +837,104 @@ withFixture('prepareZones builds reusable ZonalPlan with bit-exact parity, disk 
   await assert.rejects(plan.zonalStats(fx.valTif, ['sum']), /closed/i);
 });
 
+withFixture('SKZP v2 and GeoJSON preserve wide 64-bit signed/unsigned integer IDs as BigInt without collisions', async (fx) => {
+  const { prepareZones, loadZonesPlan } = await import('./index.mjs');
+  const wideKeys = [
+    9007199254740992n,
+    9007199254740993n,
+    9223372036854775809n,
+    9223372036854775810n,
+    -9223372036854775808n,
+    18446744073709551615n,
+  ];
+  const safeKeys = [-9007199254740991, -1, 0, 1, 42, 9007199254740991];
+  const features = wideKeys.map((key, i) => {
+    const x = 500000 + i * 10;
+    const y = 6000000;
+    return {
+      type: 'Feature',
+      properties: {
+        key,
+        safe: safeKeys[i],
+        meta: i % 2 === 0 ? { nestedId: key, ok: i } : [key, safeKeys[i]],
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[x, y - 10], [x + 10, y - 10], [x + 10, y], [x, y], [x, y - 10]]],
+      },
+    };
+  });
+  const fc = { type: 'FeatureCollection', features };
 
+  const plan = await prepareZones(fc, fx.valTif, { crs: CRS, include: ['key', 'safe', 'meta'], threads: 1 });
+  const skzpA = path.join(fx.dir, 'wide_a.skzp');
+  const skzpB = path.join(fx.dir, 'wide_b.skzp');
+  try {
+    await plan.save(skzpA);
+  } finally {
+    await plan.close();
+  }
+
+  const loaded = await loadZonesPlan(skzpA, { maxBytes: 33554432 });
+  try {
+    const rows = await loaded.zonalStats(fx.valTif, ['sum', 'count'], { threads: 1 });
+    const cols = await loaded.zonalStats(fx.valTif, ['sum', 'count'], { output: 'columns', threads: 1 });
+
+    // All 6 wide keys stay exact BigInts and remain 6 unique values in JS Sets/Maps.
+    assert.equal(new Set(rows.map((r) => r.key)).size, 6);
+    assert.deepEqual(rows.map((r) => r.key), wideKeys);
+    assert.deepEqual(cols.columns.key, wideKeys);
+    for (const r of rows) {
+      assert.equal(typeof r.key, 'bigint');
+      assert.equal(typeof r.safe, 'number');
+      assert.equal(Number.isSafeInteger(r.safe), true);
+    }
+    assert.deepEqual(rows.map((r) => r.safe), safeKeys);
+    assert.equal(rows[0].meta.nestedId, 9007199254740992n);
+    assert.equal(rows[1].meta[0], 9007199254740993n);
+    assert.equal(rows[5].meta[0], 18446744073709551615n);
+
+    // Re-saving from Node reproduces byte-identical SKZP v2 file.
+    await loaded.save(skzpB);
+    assert.equal(Buffer.compare(fs.readFileSync(skzpA), fs.readFileSync(skzpB)), 0);
+
+    // File outputs (.json, .jsonl, .csv) emit exact unrounded integer digits without throwing.
+    const jsonOut = path.join(fx.dir, 'wide.json');
+    const csvOut = path.join(fx.dir, 'wide.csv');
+    await loaded.zonalStats(fx.valTif, ['sum'], { output: jsonOut });
+    await loaded.zonalStats(fx.valTif, ['sum'], { output: csvOut });
+    const jsonText = fs.readFileSync(jsonOut, 'utf8');
+    const csvText = fs.readFileSync(csvOut, 'utf8');
+    for (const k of wideKeys) {
+      assert.ok(jsonText.includes(String(k)), `missing exact key ${k} in JSON output`);
+      assert.ok(csvText.includes(String(k)), `missing exact key ${k} in CSV output`);
+    }
+  } finally {
+    await loaded.close();
+  }
+
+  // GeoJSON file read via native re_read_zones preserves all 6 wide 64-bit integers as BigInt too.
+  const gjPath = path.join(fx.dir, 'wide.geojson');
+  const gjText = `{"type":"FeatureCollection","features":[${features.map((f, i) => `{"type":"Feature","properties":{"key":${wideKeys[i]},"safe":${safeKeys[i]}},"geometry":${JSON.stringify(f.geometry)}}`).join(',')}]}`;
+  fs.writeFileSync(gjPath, gjText);
+  const fromFile = await zonalStats(gjPath, fx.valTif, ['sum'], { crs: CRS, include: ['key', 'safe'], threads: 1 });
+  assert.equal(new Set(fromFile.map((r) => r.key)).size, 6);
+  assert.deepEqual(fromFile.map((r) => r.key), wideKeys);
+  assert.deepEqual(fromFile.map((r) => r.safe), safeKeys);
+
+  // Out-of-64-bit-range BigInt is refused explicitly with RangeError.
+  for (const bad of [18446744073709551616n, -9223372036854775809n]) {
+    const badFc = {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        properties: { key: bad },
+        geometry: features[0].geometry,
+      }],
+    };
+    await assert.rejects(
+      prepareZones(badFc, fx.valTif, { crs: CRS, include: ['key'] }),
+      RangeError,
+    );
+  }
+});

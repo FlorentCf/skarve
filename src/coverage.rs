@@ -921,7 +921,7 @@ impl Zone {
                 }
                 next += 1;
             }
-            scratch.cut_edges_mode::<false>(top, bottom, left, right);
+            scratch.cut_edges_mode::<false>(top, bottom, left, right, false);
             // A block without edges lies inside the zone if its middle row does.
             ranges.clear();
             ranges.extend_from_slice(&scratch.touched);
@@ -1092,7 +1092,7 @@ impl Zone {
                         col.dy_blur += if uniform {
                             dy
                         } else {
-                            self.local_blur_at(x, top + 0.5)[0] * dy
+                            self.local_blur_at(x, (from + to) * 0.5)[0] * dy
                         };
                     }
                 }
@@ -1112,7 +1112,7 @@ impl Zone {
         uniform: bool,
         enclosed: f64,
         beyond_h: Dd,
-        horiz_y: [f64; 2],
+        hblur: &[f64],
         cols: &[OrthoCol],
         ro: &mut [Dd],
         out: &mut Covered,
@@ -1164,10 +1164,8 @@ impl Zone {
                     }
                 } else if uniform {
                     self.blur[1]
-                } else if horiz_y[0] <= horiz_y[1] {
-                    let x_mid = left + c as f64 + 0.5;
-                    self.local_blur_at(x_mid, horiz_y[0])[1]
-                        .max(self.local_blur_at(x_mid, horiz_y[1])[1])
+                } else if let Some(&b) = hblur.get(c) {
+                    b
                 } else {
                     self.local_blur_at(left + c as f64 + 0.5, top + 0.5)[1]
                 };
@@ -1251,11 +1249,12 @@ impl Zone {
         let row_base = ortho.window[1];
         let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
         let uniform = self.local_blur.is_uniform();
-        let track_hy = !ortho.horiz_y.is_empty();
+        let track_hblur = !ortho.horiz_y.is_empty() && has_blur;
 
         let Scratch {
             active_verts,
             ortho_cols,
+            ortho_hblur,
             right_of,
             ..
         } = scratch;
@@ -1265,6 +1264,9 @@ impl Zone {
         }
         if right_of.len() < width {
             right_of.resize(width, Dd::ZERO);
+        }
+        if track_hblur && ortho_hblur.len() < width {
+            ortho_hblur.resize(width, 0.);
         }
         let cols = &mut ortho_cols[..width];
         let ro = &mut right_of[..width];
@@ -1301,9 +1303,8 @@ impl Zone {
             cols.fill(OrthoCol::default());
             let mut enclosed = 0.0_f64;
             let mut beyond_h = Dd::ZERO;
-            let mut horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
 
-            if !track_hy {
+            if !track_hblur {
                 for &[hc0, hc1] in &ortho.horiz[h_from..h_to] {
                     let c0 = (hc0 as usize).saturating_sub(col_off);
                     let c1 = (hc1 as usize).saturating_sub(col_off).min(width);
@@ -1315,6 +1316,8 @@ impl Zone {
                     }
                 }
             } else {
+                let hb = &mut ortho_hblur[..width];
+                hb.fill(0.);
                 for (&[hc0, hc1], &hy) in ortho.horiz[h_from..h_to]
                     .iter()
                     .zip(&ortho.horiz_y[h_from..h_to])
@@ -1326,8 +1329,21 @@ impl Zone {
                         if c1 < width {
                             cols[c1].horiz_diff -= 1;
                         }
-                        horiz_y[0] = horiz_y[0].min(hy);
-                        horiz_y[1] = horiz_y[1].max(hy);
+                        if let LocalBlur::Aligned([_, by]) = self.local_blur {
+                            let b = by.at_local(hy);
+                            for slot in &mut hb[c0..c1] {
+                                if b > *slot {
+                                    *slot = b;
+                                }
+                            }
+                        } else {
+                            for (c, slot) in (c0..c1).zip(&mut hb[c0..c1]) {
+                                let b = self.local_blur_at(left + c as f64 + 0.5, hy)[1];
+                                if b > *slot {
+                                    *slot = b;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1368,8 +1384,13 @@ impl Zone {
                 }
             }
 
+            let hblur = if track_hblur {
+                &ortho_hblur[..width]
+            } else {
+                &[]
+            };
             self.emit_ortho_row(
-                row, w, left, top, has_blur, uniform, enclosed, beyond_h, horiz_y, cols, ro, out,
+                row, w, left, top, has_blur, uniform, enclosed, beyond_h, hblur, cols, ro, out,
                 limit,
             )?;
         }
@@ -1411,11 +1432,13 @@ impl Zone {
         let width = w[2] - w[0];
         let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
         let uniform = self.local_blur.is_uniform();
+        let track_hblur = !uniform && has_blur;
         let mut row = w[1];
         let mut next = self.reach.partition_point(|&reach| reach <= first);
         let Scratch {
             active,
             ortho_cols,
+            ortho_hblur,
             right_of,
             ..
         } = scratch;
@@ -1425,6 +1448,9 @@ impl Zone {
         }
         if right_of.len() < width {
             right_of.resize(width, Dd::ZERO);
+        }
+        if track_hblur && ortho_hblur.len() < width {
+            ortho_hblur.resize(width, 0.);
         }
         let cols = &mut ortho_cols[..width];
         let ro = &mut right_of[..width];
@@ -1446,9 +1472,11 @@ impl Zone {
             }
 
             cols.fill(OrthoCol::default());
+            if track_hblur {
+                ortho_hblur[..width].fill(0.);
+            }
             let mut enclosed = 0.0_f64;
             let mut beyond_h = Dd::ZERO;
-            let mut horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
 
             for edge in active.iter() {
                 self.apply_ortho_vert::<FMA>(
@@ -1488,9 +1516,24 @@ impl Zone {
                             if c1 < width {
                                 cols[c1].horiz_diff -= 1;
                             }
-                            if edge.a.y > top && edge.a.y < bottom {
-                                horiz_y[0] = horiz_y[0].min(edge.a.y);
-                                horiz_y[1] = horiz_y[1].max(edge.a.y);
+                            if track_hblur && edge.a.y > top && edge.a.y < bottom {
+                                let hb = &mut ortho_hblur[..width];
+                                if let LocalBlur::Aligned([_, by]) = self.local_blur {
+                                    let b = by.at_local(edge.a.y);
+                                    for slot in &mut hb[c0..c1] {
+                                        if b > *slot {
+                                            *slot = b;
+                                        }
+                                    }
+                                } else {
+                                    for (c, slot) in (c0..c1).zip(&mut hb[c0..c1]) {
+                                        let b =
+                                            self.local_blur_at(left + c as f64 + 0.5, edge.a.y)[1];
+                                        if b > *slot {
+                                            *slot = b;
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1519,8 +1562,13 @@ impl Zone {
                 }
             }
 
+            let hblur = if track_hblur {
+                &ortho_hblur[..width]
+            } else {
+                &[]
+            };
             self.emit_ortho_row(
-                row, w, left, top, has_blur, uniform, enclosed, beyond_h, horiz_y, cols, ro, out,
+                row, w, left, top, has_blur, uniform, enclosed, beyond_h, hblur, cols, ro, out,
                 limit,
             )?;
             row += 1;
@@ -1561,6 +1609,7 @@ impl Zone {
         let mut row = w[1];
         let mut next = self.reach.partition_point(|&reach| reach <= first);
         scratch.active.clear();
+        let track_local = !self.local_blur.is_uniform();
         while row < w[3] {
             if (row - w[1]) & 63 == 0 {
                 check_cancel(cancel)?;
@@ -1581,7 +1630,7 @@ impl Zone {
                 row = (edge.a.y.floor() as i64 + self.origin[1]) as usize;
                 continue;
             }
-            scratch.cut_edges_mode::<FMA>(top, top + 1., left, right);
+            scratch.cut_edges_mode::<FMA>(top, top + 1., left, right, track_local);
             let slots = scratch.touched.iter().map(|t| t[1] - t[0]).sum::<f64>() as usize;
             ensure!(
                 out.len() + slots + scratch.crossings.len() < limit,
@@ -1728,9 +1777,10 @@ impl Zone {
                 out.len() + row_slots < limit,
                 "coverage plan budget exceeded"
             );
+            let row_mid = (row_lo + row_hi) * 0.5;
             let v_single = if single_col {
                 if rotated_varying {
-                    v_blur_in(c0_local, y + 0.5)
+                    v_blur_in(c0_local, row_mid)
                 } else {
                     v_single_const
                 }
@@ -1739,7 +1789,7 @@ impl Zone {
             };
             let v_left = if has_left {
                 if rotated_varying {
-                    v_blur_in(c0_local, y + 0.5)
+                    v_blur_in(c0_local, row_mid)
                 } else {
                     v_left_const
                 }
@@ -1748,7 +1798,7 @@ impl Zone {
             };
             let v_right = if has_right {
                 if rotated_varying {
-                    v_blur_in(c_full_hi, y + 0.5)
+                    v_blur_in(c_full_hi, row_mid)
                 } else {
                     v_right_const
                 }
@@ -1885,15 +1935,23 @@ impl Zone {
         let Scratch {
             touched,
             pieces,
+            piece_ys,
             right_of,
             through,
-            horiz_y,
+            through_ys,
+            horiz_segs,
+            active_horiz,
             ..
         } = scratch;
         through.clear();
         let mut next = 0;
         let has_blur = self.blur[0] != 0. || self.blur[1] != 0.;
         let uniform = self.local_blur.is_uniform();
+        let mut h_next = 0;
+        if !uniform {
+            through_ys.clear();
+            active_horiz.clear();
+        }
         let y = (row as i64 - self.origin[1]) as f64;
         for &[from, to] in touched.iter() {
             let mut x = from;
@@ -1904,12 +1962,41 @@ impl Zone {
                 let x1 = x + 1.;
                 let x_dd = Dd::from(x);
                 let x1_dd = Dd::from(x1);
-                through.retain(|p| p.right > x_dd);
-                while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
-                    if piece.right > x_dd {
-                        through.push(*piece);
+                if uniform {
+                    through.retain(|p| p.right > x_dd);
+                    while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
+                        if piece.right > x_dd {
+                            through.push(*piece);
+                        }
+                        next += 1;
                     }
-                    next += 1;
+                } else {
+                    let mut keep = 0;
+                    for i in 0..through.len() {
+                        if through[i].right > x_dd {
+                            through[keep] = through[i];
+                            through_ys[keep] = through_ys[i];
+                            keep += 1;
+                        }
+                    }
+                    through.truncate(keep);
+                    through_ys.truncate(keep);
+                    while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
+                        if piece.right > x_dd {
+                            through.push(*piece);
+                            through_ys.push(piece_ys[next]);
+                        }
+                        next += 1;
+                    }
+                    if !horiz_segs.is_empty() {
+                        active_horiz.retain(|s| s[1] > x);
+                        while let Some(&seg) = horiz_segs.get(h_next).filter(|s| s[0] <= x) {
+                            if seg[1] > x {
+                                active_horiz.push(seg);
+                            }
+                            h_next += 1;
+                        }
+                    }
                 }
                 let sum = if through.len() == 1 {
                     let piece = through[0];
@@ -2016,9 +2103,12 @@ impl Zone {
                 } else if through.is_empty() {
                     if uniform {
                         self.blur[1]
-                    } else if horiz_y[0] <= horiz_y[1] {
-                        self.local_blur_at(x + 0.5, horiz_y[0])[1]
-                            .max(self.local_blur_at(x + 0.5, horiz_y[1])[1])
+                    } else if !active_horiz.is_empty() {
+                        let mut d = 0.0_f64;
+                        for &[_, _, hy] in active_horiz.iter() {
+                            d = d.max(self.local_blur_at(x + 0.5, hy)[1]);
+                        }
+                        d
                     } else {
                         self.local_blur_at(x + 0.5, y + 0.5)[1]
                     }
@@ -2038,17 +2128,22 @@ impl Zone {
                     d
                 } else {
                     let mut d = 0.;
-                    for piece in through.iter() {
+                    for (piece, &[y_l, y_r]) in through.iter().zip(through_ys.iter()) {
+                        let (left_p, right_p) = (piece.left.to_f64(), piece.right.to_f64());
                         let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
-                            (
-                                (piece.right.to_f64() - piece.left.to_f64()).max(0.),
-                                piece.height.to_f64().abs(),
-                            )
+                            ((right_p - left_p).max(0.), piece.height.to_f64().abs())
                         } else {
                             piece.axes_in_pixel(x)
                         };
-                        let px = (piece.left.to_f64().max(x) + piece.right.to_f64().min(x1)) * 0.5;
-                        let [lbx, lby] = self.local_blur_at(px, y + 0.5);
+                        let px = (left_p.max(x) + right_p.min(x1)) * 0.5;
+                        let span = right_p - left_p;
+                        let py = if span > 0. {
+                            let t = ((px - left_p) / span).clamp(0., 1.);
+                            y_l + t * (y_r - y_l)
+                        } else {
+                            (y_l + y_r) * 0.5
+                        };
+                        let [lbx, lby] = self.local_blur_at(px, py);
                         d += lbx * dy + lby * dx;
                     }
                     d
@@ -2428,20 +2523,28 @@ pub(crate) struct Scratch {
     active: Vec<Edge>,
     /// Their pieces inside the row, from left to right.
     pieces: Vec<Piece>,
+    /// Parallel `[y_at_left, y_at_right]` for `pieces`, populated only when `!local_blur.is_uniform()`.
+    piece_ys: Vec<[f64; 2]>,
     /// For each piece the height of it and all pieces after it.
     right_of: Vec<Dd>,
     /// Pieces that touch the current pixel.
     through: Vec<Piece>,
+    /// Parallel `[y_at_left, y_at_right]` for `through`, populated only when `!local_blur.is_uniform()`.
+    through_ys: Vec<[f64; 2]>,
     /// Pixels that edges pass through: `[from, to)`, in order.
     touched: Vec<[f64; 2]>,
     /// Where edges pass the middle of the row, and on which side of them the zone lies.
     crossings: Vec<(f64, f64)>,
     /// How many parts are around the middle of the row at the left end of the window.
     enclosed: f64,
-    /// Min/max local y of active horizontal edges inside `(top, bottom)` for non-uniform blur.
-    horiz_y: [f64; 2],
+    /// Active horizontal segments `[first_x, end_x, local_y]` inside `(top, bottom)` when `!uniform`.
+    horiz_segs: Vec<[f64; 3]>,
+    /// Subset of `horiz_segs` covering the current pixel column in `add_cells_mode` when `!uniform`.
+    active_horiz: Vec<[f64; 3]>,
     /// Reusable per-column accumulators for [`Zone::scan_orthogonal_loop`] and [`Zone::scan_ortho_csr_loop`].
     ortho_cols: Vec<OrthoCol>,
+    /// Reusable per-column local horizontal y-blur for orthogonal scanlines when `!uniform`.
+    ortho_hblur: Vec<f64>,
     /// Reusable active vertical edges for [`Zone::scan_ortho_csr_loop`] and [`Zone::blocks`].
     active_verts: Vec<OrthoVert>,
 }
@@ -2449,12 +2552,22 @@ pub(crate) struct Scratch {
 impl Scratch {
     /// Cut all active edges to the rows from `top` to `bottom`.
     #[inline(always)]
-    fn cut_edges_mode<const FMA: bool>(&mut self, top: f64, bottom: f64, left: f64, right: f64) {
+    fn cut_edges_mode<const FMA: bool>(
+        &mut self,
+        top: f64,
+        bottom: f64,
+        left: f64,
+        right: f64,
+        track_local: bool,
+    ) {
         self.pieces.clear();
         self.touched.clear();
         self.crossings.clear();
         self.enclosed = 0.;
-        self.horiz_y = [f64::INFINITY, f64::NEG_INFINITY];
+        if track_local {
+            self.horiz_segs.clear();
+            self.piece_ys.clear();
+        }
         let middle = (top + bottom) * 0.5;
         let left_dd = Dd::from(left);
         let right_dd = Dd::from(right);
@@ -2471,9 +2584,8 @@ impl Scratch {
                     if self.touched.last() != Some(&[first, end]) {
                         self.touched.push([first, end]);
                     }
-                    if edge.a.y > top && edge.a.y < bottom {
-                        self.horiz_y[0] = self.horiz_y[0].min(edge.a.y);
-                        self.horiz_y[1] = self.horiz_y[1].max(edge.a.y);
+                    if track_local && edge.a.y > top && edge.a.y < bottom {
+                        self.horiz_segs.push([first, end, edge.a.y]);
                     }
                 }
                 continue;
@@ -2506,6 +2618,9 @@ impl Scratch {
                                 height,
                                 inv_span: Dd::ZERO,
                             });
+                            if track_local {
+                                self.piece_ys.push([from, to]);
+                            }
                         }
                     }
                 }
@@ -2521,7 +2636,11 @@ impl Scratch {
             } else {
                 (edge.at_dd_mode::<FMA>(bottom), bottom)
             };
-            let (lo, hi) = if u.cmp(v).is_le() { (u, v) } else { (v, u) };
+            let (lo, hi, y_l, y_r) = if u.cmp(v).is_le() {
+                (u, v, from, to)
+            } else {
+                (v, u, to, from)
+            };
             let (lo_fl, hi_cl) = (lo.floor(), hi.ceil());
             let (first, end) = (lo_fl.max(left), hi_cl.min(right));
             if first < end && self.touched.last() != Some(&[first, end]) {
@@ -2561,6 +2680,9 @@ impl Scratch {
                         height,
                         inv_span,
                     });
+                    if track_local {
+                        self.piece_ys.push([y_l, y_r]);
+                    }
                 }
             }
         }
@@ -2585,19 +2707,53 @@ impl Scratch {
         if self.touched.is_empty() {
             return;
         }
-        match self.pieces.len() {
-            0 | 1 => {}
-            2 => {
-                if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
-                    self.pieces.swap(0, 1);
+        if track_local && self.horiz_segs.len() > 1 {
+            self.horiz_segs
+                .sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+        }
+        if !track_local {
+            match self.pieces.len() {
+                0 | 1 => {}
+                2 => {
+                    if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
+                        self.pieces.swap(0, 1);
+                    }
+                }
+                _ => self.pieces.sort_unstable_by(|a, b| {
+                    a.left
+                        .cmp(b.left)
+                        .then_with(|| a.right.cmp(b.right))
+                        .then_with(|| a.height.cmp(b.height))
+                }),
+            }
+        } else {
+            match self.pieces.len() {
+                0 | 1 => {}
+                2 => {
+                    if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
+                        self.pieces.swap(0, 1);
+                        self.piece_ys.swap(0, 1);
+                    }
+                }
+                _ => {
+                    let mut paired: Vec<(Piece, [f64; 2])> = self
+                        .pieces
+                        .iter()
+                        .copied()
+                        .zip(self.piece_ys.iter().copied())
+                        .collect();
+                    paired.sort_unstable_by(|(a, _), (b, _)| {
+                        a.left
+                            .cmp(b.left)
+                            .then_with(|| a.right.cmp(b.right))
+                            .then_with(|| a.height.cmp(b.height))
+                    });
+                    for (i, (p, ys)) in paired.into_iter().enumerate() {
+                        self.pieces[i] = p;
+                        self.piece_ys[i] = ys;
+                    }
                 }
             }
-            _ => self.pieces.sort_unstable_by(|a, b| {
-                a.left
-                    .cmp(b.left)
-                    .then_with(|| a.right.cmp(b.right))
-                    .then_with(|| a.height.cmp(b.height))
-            }),
         }
         self.right_of.resize(self.pieces.len() + 1, beyond);
         for (i, piece) in self.pieces.iter().enumerate().rev() {
@@ -2766,6 +2922,7 @@ fn clip_every_pixel(
         (y1 - y0).saturating_mul(zone.vertices()) <= 500_000_000,
         "geometry work budget exceeded"
     );
+    let uniform = zone.local_blur.is_uniform();
     let pixels = &zone.pixels;
     for row in y0..y1 {
         let y = (row as i64 - zone.origin[1]) as f64;
@@ -2781,8 +2938,18 @@ fn clip_every_pixel(
             check_cancel(cancel)?;
             let x = (col as i64 - zone.origin[0]) as f64;
             let mut sum = Sum::default();
+            let mut cell_blur = [0.0_f64; 2];
+            let mut has_verts = false;
             for (strip, sign) in &strips {
                 let mut cell = clip(&clip(strip, 0, x, true), 0, x + 1., false);
+                if !uniform && !cell.is_empty() {
+                    has_verts = true;
+                    for p in &cell {
+                        let [lbx, lby] = zone.local_blur_at(p.x, p.y);
+                        cell_blur[0] = cell_blur[0].max(lbx);
+                        cell_blur[1] = cell_blur[1].max(lby);
+                    }
+                }
                 cell.extend(cell.first().copied());
                 sum.add(sign * signed_area(&cell).abs());
             }
@@ -2791,7 +2958,11 @@ fn clip_every_pixel(
                 fraction >= -zone.slack && fraction <= 1. + zone.slack,
                 "coverage arithmetic outside tolerance: {fraction}"
             );
-            let [bx, by] = zone.local_blur_at(x + 0.5, y + 0.5);
+            let [bx, by] = if uniform || !has_verts {
+                zone.local_blur_at(x + 0.5, y + 0.5)
+            } else {
+                cell_blur
+            };
             if fraction > bx.max(by) * 4. {
                 out.cells.push(Cell {
                     row,

@@ -662,7 +662,7 @@ impl Session {
             "open_rasters" => &["op", "rasters", "weights", "crs", "raster_crs"],
             "zonal_plan_info" | "close_zonal_plan" => &["op", "plan"],
             "save_zonal_plan" => &["op", "plan", "path"],
-            "load_zonal_plan" => &["op", "id", "path", "max_bytes"],
+            "load_zonal_plan" => &["op", "id", "path", "max_bytes", "exact_integers"],
             _ => bail!("unknown operation"),
         };
         ensure!(
@@ -671,7 +671,7 @@ impl Session {
                 .all(|k| k == "mode" || allowed.contains(&k.as_str()))),
             "unknown request field; unsupported options are not ignored"
         );
-        for flag in ["debug_cells", "use_index", "reproject"] {
+        for flag in ["debug_cells", "use_index", "reproject", "exact_integers"] {
             if let Some(value) = v.get(flag) {
                 ensure!(value.is_boolean(), "{flag} must be boolean");
             }
@@ -1116,6 +1116,10 @@ impl Session {
                         Some(usize::try_from(n).unwrap_or(usize::MAX))
                     }
                 };
+                let exact_integers = v
+                    .get("exact_integers")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 self.admit_zonal_plan(&id)?;
                 let limit = req_max.map_or(self.available(), |b| b.min(self.available()));
                 let plan = crate::zonal::plan::ZonalPlan::load_from_path(
@@ -1123,7 +1127,7 @@ impl Session {
                     limit,
                     cancel,
                 )?;
-                let info = plan.info_with_columns(&id)?;
+                let info = plan.info_with_columns(&id, exact_integers)?;
                 self.insert_zonal_plan(id, plan)?;
                 Ok(info)
             }

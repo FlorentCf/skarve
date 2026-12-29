@@ -80,6 +80,45 @@ pub(crate) struct PlanColumn {
     pub data: Vec<u8>,
 }
 
+/// Largest integer representable without precision loss as an IEEE-754 binary64 (`2^53 - 1`).
+pub(crate) const MAX_SAFE_JS_INT: i64 = (1i64 << 53) - 1;
+
+/// Replace any signed/unsigned 64-bit integer outside `±MAX_SAFE_JS_INT` inside a nested JSON
+/// value with `null`, recording `[path, decimal_string]` entries so JS consumers can hydrate exact
+/// `BigInt`s without sentinel collisions.
+pub(crate) fn extract_wide_nested(val: &mut Value, path: &mut Vec<Value>, out: &mut Vec<Value>) {
+    match val {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if !(-MAX_SAFE_JS_INT..=MAX_SAFE_JS_INT).contains(&i) {
+                    out.push(json!([path.clone(), i.to_string()]));
+                    *val = Value::Null;
+                }
+            } else if let Some(u) = n.as_u64()
+                && u > MAX_SAFE_JS_INT as u64
+            {
+                out.push(json!([path.clone(), u.to_string()]));
+                *val = Value::Null;
+            }
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter_mut().enumerate() {
+                path.push(Value::from(idx));
+                extract_wide_nested(item, path, out);
+                path.pop();
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                path.push(Value::String(k.clone()));
+                extract_wide_nested(v, path, out);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
 impl PlanColumn {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -140,16 +179,40 @@ impl PlanColumn {
 
     /// Decode this column into the `{"name", "kind"?, "values": [...]}` JSON descriptor used by
     /// `load_zonal_plan` (matching `re_read_zones`).
-    pub fn to_json_descriptor(&self, expected_rows: usize) -> Result<Value> {
+    ///
+    /// When `exact_integers` is `true`, signed/unsigned 64-bit integers outside IEEE-754 binary64
+    /// safe-integer range (`±(2^53 - 1)`) are placed as `null` in `values` and carried losslessly
+    /// in `"wide_integers"` (`[[row, decimal_str], ...]`) and `"wide_nested"`
+    /// (`[[path, decimal_str], ...]`) so JavaScript callers never suffer silent `JSON.parse`
+    /// rounding collisions.
+    pub fn to_json_descriptor(&self, expected_rows: usize, exact_integers: bool) -> Result<Value> {
         let mut r = ReaderCursor::new(&self.data);
         let mut values = Vec::with_capacity(expected_rows);
-        for _ in 0..expected_rows {
+        let mut wide_integers = Vec::new();
+        let mut wide_nested = Vec::new();
+        for row in 0..expected_rows {
             let val = match r.u8()? {
                 0 => Value::Null,
                 1 => Value::Bool(false),
                 2 => Value::Bool(true),
-                3 => Value::Number(i64::from_le_bytes(r.take(8)?.try_into().unwrap()).into()),
-                4 => Value::Number(u64::from_le_bytes(r.take(8)?.try_into().unwrap()).into()),
+                3 => {
+                    let v = i64::from_le_bytes(r.take(8)?.try_into().unwrap());
+                    if exact_integers && !(-MAX_SAFE_JS_INT..=MAX_SAFE_JS_INT).contains(&v) {
+                        wide_integers.push(json!([row, v.to_string()]));
+                        Value::Null
+                    } else {
+                        Value::Number(v.into())
+                    }
+                }
+                4 => {
+                    let v = u64::from_le_bytes(r.take(8)?.try_into().unwrap());
+                    if exact_integers && v > MAX_SAFE_JS_INT as u64 {
+                        wide_integers.push(json!([row, v.to_string()]));
+                        Value::Null
+                    } else {
+                        Value::Number(v.into())
+                    }
+                }
                 5 => {
                     let f = r.f64()?;
                     serde_json::Number::from_f64(f)
@@ -166,8 +229,14 @@ impl PlanColumn {
                     let len = r.u32()? as usize;
                     let s = std::str::from_utf8(r.take(len)?)
                         .map_err(|_| anyhow!("corrupt zonal plan: invalid UTF-8 JSON in column"))?;
-                    serde_json::from_str::<Value>(s)
-                        .map_err(|_| anyhow!("corrupt zonal plan: invalid nested JSON in column"))?
+                    let mut nested = serde_json::from_str::<Value>(s).map_err(|_| {
+                        anyhow!("corrupt zonal plan: invalid nested JSON in column")
+                    })?;
+                    if exact_integers {
+                        let mut path = vec![Value::from(row)];
+                        extract_wide_nested(&mut nested, &mut path, &mut wide_nested);
+                    }
+                    nested
                 }
                 tag => bail!("corrupt zonal plan: unknown column value tag {tag}"),
             };
@@ -177,12 +246,18 @@ impl PlanColumn {
             r.remaining() == 0,
             "corrupt zonal plan: trailing bytes in column payload"
         );
-        let mut obj = serde_json::Map::with_capacity(3);
+        let mut obj = serde_json::Map::with_capacity(5);
         obj.insert("name".into(), Value::String(self.name.clone()));
         if let Some(ref kind) = self.kind {
             obj.insert("kind".into(), Value::String(kind.clone()));
         }
         obj.insert("values".into(), Value::Array(values));
+        if !wide_integers.is_empty() {
+            obj.insert("wide_integers".into(), Value::Array(wide_integers));
+        }
+        if !wide_nested.is_empty() {
+            obj.insert("wide_nested".into(), Value::Array(wide_nested));
+        }
         Ok(Value::Object(obj))
     }
 
@@ -935,12 +1010,12 @@ impl ZonalPlan {
     }
 
     /// Machine-readable summary plus hydrated persisted included columns for `load_zonal_plan`.
-    pub fn info_with_columns(&self, id: &str) -> Result<Value> {
+    pub fn info_with_columns(&self, id: &str, exact_integers: bool) -> Result<Value> {
         let mut info = self.info(id);
         let cols: Vec<Value> = self
             .columns
             .iter()
-            .map(|c| c.to_json_descriptor(self.total_zones))
+            .map(|c| c.to_json_descriptor(self.total_zones, exact_integers))
             .collect::<Result<_>>()?;
         info["columns"] = Value::Array(cols);
         Ok(info)
@@ -2884,5 +2959,131 @@ mod tests {
             )
             .unwrap();
         assert_eq!(loaded_b["columns"], cols_b);
+    }
+
+    #[test]
+    fn exact_integers_mode_preserves_64bit_signed_unsigned_and_nested_ids() {
+        let cancel = AtomicBool::new(false);
+        let grid = Grid {
+            width: 8,
+            height: 8,
+            transform: [0.0, 1.0, 0.0, 8.0, 0.0, -1.0],
+            crs: "EPSG:3857".into(),
+        };
+        let mut session = Session::default();
+        session
+            .register_memory_source(
+                "r".into(),
+                make_f32_source(grid, vec![(vec![1.0_f32; 64], None, None, 1.0, 0.0)]),
+            )
+            .unwrap();
+        let zones: Vec<Value> = (0..6)
+            .map(|i| {
+                let x = i as f64;
+                json!({"type": "Polygon", "coordinates": [[[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0], [x, 0.0]]]})
+            })
+            .collect();
+        let cols = json!([
+            {
+                "name": "key",
+                "values": [
+                    9007199254740992_i64,
+                    9007199254740993_i64,
+                    9223372036854775809_u64,
+                    9223372036854775810_u64,
+                    -9223372036854775808_i64,
+                    18446744073709551615_u64
+                ]
+            },
+            {
+                "name": "safe",
+                "values": [-9007199254740991_i64, -1, 0, 1, 42, 9007199254740991_i64]
+            },
+            {
+                "name": "nested",
+                "values": [
+                    {"id": 9007199254740993_i64, "ok": 7},
+                    [18446744073709551615_u64, -9223372036854775808_i64],
+                    {"plain": "text"},
+                    null,
+                    [1, 2, 3],
+                    {"deep": {"u": 9223372036854775809_u64}}
+                ]
+            }
+        ]);
+        session
+            .prepare_zones(
+                json!({"id": "p", "raster": "r", "zones": zones, "columns": cols}),
+                None,
+                &cancel,
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.skzp");
+        session
+            .call(
+                json!({"op": "save_zonal_plan", "plan": "p", "path": path.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+
+        // Default (exact_integers omitted / false) returns exact raw JSON integers for Python/Rust.
+        let default_loaded = session
+            .call(
+                json!({"op": "load_zonal_plan", "id": "p_default", "path": path.to_str().unwrap()}),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(default_loaded["columns"], cols);
+
+        // Non-boolean exact_integers is refused cleanly.
+        assert!(
+            session
+                .call(
+                    json!({"op": "load_zonal_plan", "id": "p_bad", "path": path.to_str().unwrap(), "exact_integers": "yes"}),
+                    &cancel,
+                )
+                .is_err()
+        );
+
+        // exact_integers: true puts wide signed/unsigned 64-bit integers in sidecar tables while
+        // keeping safe JS integers inline with no sidecar overhead.
+        let exact_loaded = session
+            .call(
+                json!({"op": "load_zonal_plan", "id": "p_exact", "path": path.to_str().unwrap(), "exact_integers": true}),
+                &cancel,
+            )
+            .unwrap();
+        let loaded_cols = exact_loaded["columns"].as_array().unwrap();
+        assert_eq!(
+            loaded_cols[0]["values"],
+            json!([null, null, null, null, null, null])
+        );
+        assert_eq!(
+            loaded_cols[0]["wide_integers"],
+            json!([
+                [0, "9007199254740992"],
+                [1, "9007199254740993"],
+                [2, "9223372036854775809"],
+                [3, "9223372036854775810"],
+                [4, "-9223372036854775808"],
+                [5, "18446744073709551615"]
+            ])
+        );
+        assert!(loaded_cols[1].get("wide_integers").is_none());
+        assert_eq!(
+            loaded_cols[1]["values"],
+            json!([-9007199254740991_i64, -1, 0, 1, 42, 9007199254740991_i64])
+        );
+        assert!(loaded_cols[2].get("wide_integers").is_none());
+        assert_eq!(
+            loaded_cols[2]["wide_nested"],
+            json!([
+                [[0, "id"], "9007199254740993"],
+                [[1, 0], "18446744073709551615"],
+                [[1, 1], "-9223372036854775808"],
+                [[5, "deep", "u"], "9223372036854775809"]
+            ])
+        );
     }
 }

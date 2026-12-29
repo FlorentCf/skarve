@@ -20,6 +20,8 @@ struct Request {
     geometries: Form,
     #[serde(default)]
     threads: Option<usize>,
+    #[serde(default)]
+    exact_integers: bool,
 }
 
 fn yes() -> bool {
@@ -45,7 +47,7 @@ impl From<Option<Requested>> for Include {
 }
 
 /// What is known about the zones besides their outlines, as JSON.
-fn describe(zones: &Features, have_values: bool) -> Result<String> {
+fn describe(zones: &Features, have_values: bool, exact_integers: bool) -> Result<String> {
     let capacity: usize = 128
         + zones
             .columns
@@ -74,10 +76,24 @@ fn describe(zones: &Features, have_values: bool) -> Result<String> {
             write_json(kind, &mut out)?;
         }
         out.extend(b",\"values\":[");
-        if have_values {
-            values.write_json_array(&mut out);
+        if have_values && exact_integers {
+            let (wide_integers, wide_nested) = values.write_json_array_exact(&mut out)?;
+            out.push(b']');
+            if !wide_integers.is_empty() {
+                out.extend(b",\"wide_integers\":");
+                write_json(&wide_integers, &mut out)?;
+            }
+            if !wide_nested.is_empty() {
+                out.extend(b",\"wide_nested\":");
+                write_json(&wide_nested, &mut out)?;
+            }
+            out.push(b'}');
+        } else {
+            if have_values {
+                values.write_json_array(&mut out);
+            }
+            out.extend(b"]}");
         }
-        out.extend(b"]}");
     }
     out.extend(b"]}");
     Ok(String::from_utf8(out)?)
@@ -99,5 +115,8 @@ pub(crate) fn run(request: &str, cancel: &AtomicBool) -> Result<(String, Outline
     };
     let threads = parallel::effective_threads(request.threads);
     let found = read(&wanted, threads, cancel)?;
-    Ok((describe(&found, request.values)?, found.outlines))
+    Ok((
+        describe(&found, request.values, request.exact_integers)?,
+        found.outlines,
+    ))
 }

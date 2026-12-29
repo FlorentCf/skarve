@@ -24,7 +24,83 @@ const isSpecification = value => isObject(value) && ('location' in value || 'loc
 /** Whether something describes a raster whose values are in typed arrays. */
 const isInMemory = value => isObject(value) && Array.isArray(value.bands) && isObject(value.bands[0]);
 const isList = value => isObject(value) && typeof value[Symbol.iterator] === 'function';
-const textOf = value => JSON.stringify(value) ?? String(value);
+const MIN_I64 = -(1n << 63n);
+const MAX_U64 = (1n << 64n) - 1n;
+
+function stringifyWithBigInt(value, seen) {
+  if (typeof value === 'bigint') return value.toString();
+  if (value === null) return 'null';
+  const kind = typeof value;
+  if (kind === 'boolean' || kind === 'string') return JSON.stringify(value);
+  if (kind === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  if (kind !== 'object') return undefined;
+  if (typeof value.toJSON === 'function') return stringifyWithBigInt(value.toJSON(), seen);
+  if (seen.has(value)) throw new TypeError('Converting circular structure to JSON');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const parts = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        const encoded = stringifyWithBigInt(value[i], seen);
+        parts[i] = encoded === undefined ? 'null' : encoded;
+      }
+      return `[${parts.join(',')}]`;
+    }
+    const parts = [];
+    for (const key of Object.keys(value)) {
+      const encoded = stringifyWithBigInt(value[key], seen);
+      if (encoded !== undefined) parts.push(`${JSON.stringify(key)}:${encoded}`);
+    }
+    return `{${parts.join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function stringifyJson(value) {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return stringifyWithBigInt(value, new Set());
+  }
+}
+
+function hydrateColumn({ values, wide_integers: wideIntegers, wide_nested: wideNested }) {
+  if (wideIntegers) {
+    for (const [index, text] of wideIntegers) values[index] = BigInt(text);
+  }
+  if (wideNested) {
+    for (const [path, text] of wideNested) {
+      let target = values;
+      for (let i = 0; i < path.length - 1; i += 1) target = target[path[i]];
+      target[path[path.length - 1]] = BigInt(text);
+    }
+  }
+  return values;
+}
+
+function validateColumnBigInts(name, value, seen = new Set()) {
+  if (typeof value === 'bigint') {
+    if (value < MIN_I64 || value > MAX_U64) {
+      throw new RangeError(`included column ${JSON.stringify(name)} integer ${value} is outside 64-bit signed/unsigned range`);
+    }
+    return;
+  }
+  if (!isObject(value) || seen.has(value)) return;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) validateColumnBigInts(name, item, seen);
+    } else {
+      for (const item of Object.values(value)) validateColumnBigInts(name, item, seen);
+    }
+  } finally {
+    seen.delete(value);
+  }
+}
+
+const textOf = value => stringifyJson(value) ?? String(value);
 /** The CRS in the member that GeoJSON had for it until 2016, and that programs still write. `null` if it is not
  * known. */
 function nameOfCrs(crs) {
@@ -67,7 +143,7 @@ async function readFile(engine, path, include, { layer, withOutlines, threads, s
   const given = newArrow();
   try {
     const geometries = withOutlines ? 'geojson' : 'short';
-    const request = JSON.stringify({ path, layer, include, geometries, threads });
+    const request = JSON.stringify({ path, layer, include, geometries, threads, exact_integers: true });
     const { rows, crs, implied_crs: implied, columns, warnings } = await engine._run((api, handle, done) => {
       api.readZones ??= api.lib.func('void *re_read_zones(void *session, const char *request, void *array, void *schema)');
       api.readZones.async(handle, request, given.array, given.schema, done);
@@ -78,7 +154,8 @@ async function readFile(engine, path, include, { layer, withOutlines, threads, s
       crs: crs ?? implied,
       // Otherwise the coordinates should be longitudes and latitudes, but there are many files with others.
       saysItsCrs: crs !== null,
-      columns: Object.fromEntries(columns.map(({ name, values }) => [name, values])),
+      columns: Object.fromEntries(columns.map(col => [col.name, hydrateColumn(col)])),
+      columnKinds: Object.fromEntries(columns.filter(col => col.kind).map(col => [col.name, col.kind])),
       warnings,
     };
   } catch (error) {
@@ -368,7 +445,7 @@ const plain = value => (Number.isNaN(value) ? null : value);
 
 function toCsv(value) {
   if (value === null || Number.isNaN(value)) return '';
-  const text = isObject(value) ? JSON.stringify(value) : String(value);
+  const text = isObject(value) ? stringifyJson(value) : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -378,10 +455,10 @@ function* toText(suffix, count, record, names, collection) {
   const toRow = row => names.map(name => toCsv(row[name])).join(',') || (names.length ? '""' : '');
   const lines = {
     '.csv': ['', `${names.map(toCsv).join(',')}\n`, '\n', toRow],
-    '.json': [',\n', '[\n', '\n]\n', JSON.stringify],
-    '.geojson': [',\n', `${JSON.stringify({ ...collection, features: [] }).slice(0, -2)}\n`, '\n]}\n', JSON.stringify],
+    '.json': [',\n', '[\n', '\n]\n', stringifyJson],
+    '.geojson': [',\n', `${JSON.stringify({ ...collection, features: [] }).slice(0, -2)}\n`, '\n]}\n', stringifyJson],
   };
-  lines['.jsonl'] = lines['.ndjson'] = ['', '', '\n', JSON.stringify];
+  lines['.jsonl'] = lines['.ndjson'] = ['', '', '\n', stringifyJson];
   const [comma, begin, end, toLine] = lines[suffix];
   const separator = comma || '\n';
   yield begin;
@@ -658,11 +735,16 @@ export async function prepareZones(engine, zones, raster, options = {}, ownsEngi
     found.given ??= toArrow(found.outlines);
     const toJson = zone => (zone instanceof Uint8Array ? { type: 'WKB', base64: Buffer.from(zone).toString('base64') } : zone);
     const planId = newPlanId();
-    const persistedColumns = Object.entries(found.columns).map(([name, values]) => ({
-      name,
-      values: Array.from(values, v => (typeof v === 'number' && !Number.isFinite(v) ? null : v ?? null)),
-    }));
-    const request = JSON.stringify({
+    const persistedColumns = Object.entries(found.columns).map(([name, values]) => {
+      validateColumnBigInts(name, values);
+      const col = {
+        name,
+        values: Array.from(values, v => (typeof v === 'number' && !Number.isFinite(v) ? null : v ?? null)),
+      };
+      if (found.columnKinds?.[name]) col.kind = found.columnKinds[name];
+      return col;
+    });
+    const request = stringifyJson({
       id: planId,
       raster: rasters.rasters[0].source,
       tile_size: tileSize ?? undefined,
@@ -698,10 +780,10 @@ export async function loadZonesPlan(engine, path, options = {}, ownsEngine = fal
   const checkedMaxBytes = validateMaxBytes(maxBytes);
   const planId = newPlanId();
   try {
-    const req = { op: 'load_zonal_plan', id: planId, path: pathOf(path) };
+    const req = { op: 'load_zonal_plan', id: planId, path: pathOf(path), exact_integers: true };
     if (checkedMaxBytes !== undefined) req.max_bytes = checkedMaxBytes;
     const { columns: rawColumns = [], ...info } = await engine.request(req, { signal });
-    const columns = Object.fromEntries(rawColumns.map(({ name, values }) => [name, values]));
+    const columns = Object.fromEntries(rawColumns.map(col => [col.name, hydrateColumn(col)]));
     return new ZonalPlan(engine, planId, info, columns, info.grid.crs === LOCAL_CRS ? null : info.grid.crs, ownsEngine);
   } catch (error) {
     if (ownsEngine) await engine.close();

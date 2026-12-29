@@ -606,3 +606,96 @@ def test_positive_support_invariant_under_padding_and_far_endpoint_across_power_
                 assert row["median"] == 7.0
             else:
                 assert row["median"] == 8192.0
+
+
+def test_distant_horizontal_step_preserves_five_ulp_support_across_all_paths(tmp_path):
+    """Regression (Astra round-2 STEP.md): a distant horizontal step crossing 2^22 in NoData
+    columns must not enlarge doubt at an untouched valid pixel column on the same row."""
+    import math
+
+    crs = "EPSG:3857"
+    nodata = -9999
+    edge = 2.0**22 - 0.25
+    ulp = math.ulp(edge)
+    levels = dict(mask=(nodata, nodata, 8192), rank=(7, 8192, 8192), extreme=(7, 7, 8192))
+    steps = (0, 4, 5, 6, 7, 8, 9)
+    modes = ("flat", "near", "far")
+    fields = ("count", "sum", "min", "max", "median")
+
+    for axis in ("north", "south", "east", "west"):
+        reflected = axis in ("south", "west")
+        transposed = axis in ("east", "west")
+        origin = -edge - 10.0 if reflected else edge - 6.0
+
+        def place(x, y):
+            if transposed:
+                x, y = y, x
+            if reflected:
+                x, y = 16.0 - x, 16.0 - y
+            return origin + x, origin + y
+
+        for role, vals in levels.items():
+            arr = np.full((16, 16), nodata, dtype=np.int16)
+            for i, v in enumerate(vals):
+                px, py = place(3.5, 4.5 + i)
+                arr[15 - int(py - origin), int(px - origin)] = v
+            tif = tmp_path / f"step_{axis}_{role}.tif"
+            _write_uncompressed_geotiff(tif, arr, (origin, 1.0, 0.0, origin + 16.0, 0.0, -1.0), 3857, nodata=nodata)
+            skv = tmp_path / f"step_{axis}_{role}.skv"
+            if axis == "north" and role == "rank":
+                with skarve.Skarve() as eng:
+                    with eng.infuse(str(tif)) as src:
+                        src.compile(str(skv))
+
+            feats = []
+            want = []
+            for mode in modes:
+                for k in steps:
+                    top = 6.0 + k * ulp
+                    ring = [(1.0, 4.0), (12.0, 4.0)]
+                    if mode == "flat":
+                        ring.append((12.0, top))
+                    else:
+                        h = 6.125 if mode == "near" else 6.75
+                        ring.extend([(12.0, h), (8.0, h), (8.0, top)])
+                    ring.append((1.0, top))
+                    ring.append((1.0, 4.0))
+                    coords = [[list(place(x, y)) for x, y in ring]]
+                    feats.append({
+                        "type": "Feature",
+                        "properties": {"key": f"{mode}-{k}"},
+                        "geometry": {"type": "Polygon", "coordinates": coords},
+                    })
+                    area = k * ulp if k > 4 else 0.0
+                    low = [v for v in vals[:2] if v != nodata]
+                    want.append({
+                        "key": f"{mode}-{k}",
+                        "count": float(len(low)) + area,
+                        "sum": float(sum(low)) + 8192.0 * area,
+                        "min": 7.0 if low else (8192.0 if area else None),
+                        "max": 8192.0 if area else (float(max(low)) if low else None),
+                        "median": (8192.0 if area else None) if not low else (8192.0 if area and role == "rank" else 7.0),
+                    })
+            fc = {"type": "FeatureCollection", "features": feats}
+
+            got_tif = skarve.zonal_stats(fc, tif, fields, crs=crs, include=["key"], threads=1, output="records")
+            assert got_tif == want, f"Direct TIFF mismatch on axis={axis} role={role}"
+
+            if axis == "north" and role == "rank":
+                got_skv = skarve.zonal_stats(fc, skv, fields, crs=crs, include=["key"], threads=2, output="records")
+                assert got_skv == want, "SKV mismatch on north/rank"
+                skzp = tmp_path / "step_north_rank.skzp"
+                with skarve.prepare_zones(fc, tif, crs=crs, include=["key"], tile_size=(4, 4), threads=1) as plan:
+                    assert plan.zonal_stats(tif, fields, threads=1, output="records") == want
+                    assert plan.zonal_stats(skv, fields, threads=2, output="records") == want
+                    plan.save(skzp)
+                with skarve.load_zones_plan(skzp) as disk:
+                    assert disk.zonal_stats(tif, fields, threads=1, output="records") == want
+                    assert disk.zonal_stats(skv, fields, threads=2, output="records") == want
+                with skarve.Skarve() as eng:
+                    with eng.infuse(str(tif)) as src:
+                        for feat, exp in zip(feats, want):
+                            if feat["properties"]["key"] in ("flat-5", "near-5", "far-5"):
+                                row = src.carve(feat["geometry"], metrics=["sum", "max"])["bands"][0]
+                                assert row["fractional_sum"] == pytest.approx(exp["sum"], rel=1e-12)
+                                assert row["max"] == exp["max"]

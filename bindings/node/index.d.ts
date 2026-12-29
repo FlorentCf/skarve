@@ -164,7 +164,7 @@ export class RasterEngine {
   zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;
   zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions):Promise<Record<string,unknown>[]|ZonalColumnsResult|ZonalFeatureCollection|string>;
   prepareZones(zones:ZonalZonesInput,raster:ZonalRasterInput,options?:Omit<PrepareZonesOptions,'library'>):Promise<ZonalPlan>;
-  loadZonesPlan(path:string|URL,options?:CallOptions):Promise<ZonalPlan>;
+  loadZonesPlan(path:string|URL,options?:CallOptions & {maxBytes?:number}):Promise<ZonalPlan>;
   readWindowSource(source:string,request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelectedSource(source:string,request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
   sumSelected(profile:ServingProfile,request:OrderedSourceRequest,options:OrderedProfileOptions):Promise<OrderedProfileResult>;

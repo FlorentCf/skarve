@@ -1148,3 +1148,189 @@ fn orthogonal_scan_matches_general_scan_exactly() {
         assert_eq!(cb, eb, "integer shelf blocks({block_edge}) mismatch");
     }
 }
+
+#[test]
+fn distant_horizontal_step_does_not_erase_local_five_ulp_support() {
+    let cancel = AtomicBool::new(false);
+    let edge = (1u64 << 22) as f64 - 0.25;
+    let ulp = (edge.next_up() - edge).abs();
+    let steps = [0usize, 1, 3, 4, 5, 6, 7, 8, 9, 10, 22, 23];
+
+    for axis in ["north", "south", "east", "west"] {
+        let reflected = matches!(axis, "south" | "west");
+        let transposed = matches!(axis, "east" | "west");
+        let origin = if reflected { -edge - 10.0 } else { edge - 6.0 };
+        let grid = Grid {
+            width: 16,
+            height: 16,
+            transform: [origin, 1.0, 0.0, origin + 16.0, 0.0, -1.0],
+            crs: "EPSG:3857".to_owned(),
+        };
+        let place = |mut x: f64, mut y: f64| -> Coord<f64> {
+            if transposed {
+                std::mem::swap(&mut x, &mut y);
+            }
+            if reflected {
+                x = 16.0 - x;
+                y = 16.0 - y;
+            }
+            Coord {
+                x: origin + x,
+                y: origin + y,
+            }
+        };
+        // Target pixel corresponding to local (3.5, 6.5) before transform.
+        let p_mid = place(3.5, 6.5);
+        let target_col = (p_mid.x - origin).floor() as usize;
+        let target_row = 15 - (p_mid.y - origin).floor() as usize;
+
+        for &k in &steps {
+            let top = 6.0 + k as f64 * ulp;
+            let expected = if k > 4 { k as f64 * ulp } else { 0.0 };
+            for mode in ["flat", "near", "far", "far_slanted"] {
+                let mut ring = vec![place(1.0, 4.0), place(12.0, 4.0)];
+                match mode {
+                    "flat" => ring.push(place(12.0, top)),
+                    "near" => {
+                        ring.push(place(12.0, 6.125));
+                        ring.push(place(8.0, 6.125));
+                        ring.push(place(8.0, top));
+                    }
+                    "far" => {
+                        ring.push(place(12.0, 6.75));
+                        ring.push(place(8.0, 6.75));
+                        ring.push(place(8.0, top));
+                    }
+                    // Non-orthogonal distant edge forces general `scan_loop` / `cut_edges_mode` /
+                    // `add_cells_mode` path.
+                    "far_slanted" => {
+                        ring.push(place(12.0, 6.75));
+                        ring.push(place(8.25, 6.75));
+                        ring.push(place(8.0, top));
+                    }
+                    _ => unreachable!(),
+                }
+                ring.push(place(1.0, top));
+                ring.push(place(1.0, 4.0));
+
+                let mut scratch = Scratch::default();
+                for (path_kind, use_csr, force_general) in [
+                    ("csr", true, false),
+                    ("edges_ortho", false, false),
+                    ("general", false, true),
+                ] {
+                    let mut zone = Zone::default();
+                    zone.world.push_ring(ring.clone(), 0, false);
+                    if use_csr {
+                        zone.place_for_scan(&grid, usize::MAX, &cancel).unwrap();
+                    } else {
+                        zone.place(&grid, usize::MAX, &cancel).unwrap();
+                    }
+                    let mut out = Covered::default();
+                    if force_general {
+                        let w = zone.window;
+                        let left = (w[0] as i64 - zone.origin[0]) as f64;
+                        let right = (w[2] as i64 - zone.origin[0]) as f64;
+                        let first = (w[1] as i64 - zone.origin[1]) as f64;
+                        zone.scan_loop::<false>(
+                            w,
+                            left,
+                            right,
+                            first,
+                            &mut scratch,
+                            &mut out,
+                            usize::MAX,
+                            &cancel,
+                        )
+                        .unwrap();
+                    } else {
+                        zone.scan(
+                            &grid,
+                            zone.window,
+                            &mut scratch,
+                            &mut out,
+                            usize::MAX,
+                            &cancel,
+                        )
+                        .unwrap();
+                    }
+                    let got = out
+                        .cells
+                        .iter()
+                        .find(|c| c.row == target_row && c.col == target_col)
+                        .map_or(0.0, |c| c.fraction);
+                    assert!(
+                        (got - expected).abs() <= 1e-18,
+                        "axis={axis} k={k} mode={mode} path={path_kind}: got={got} expected={expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Also verify a gently slanted edge whose clipped segment inside pixel (3, 6) stays strictly
+    // below 2^22 while row 6 itself straddles 2^22 (so `y + 0.5` is above 2^22).
+    let origin = edge - 6.0;
+    let grid = Grid {
+        width: 16,
+        height: 16,
+        transform: [origin, 1.0, 0.0, origin + 16.0, 0.0, -1.0],
+        crs: "EPSG:3857".to_owned(),
+    };
+    let ring = vec![
+        Coord {
+            x: origin + 1.0,
+            y: origin + 4.0,
+        },
+        Coord {
+            x: origin + 12.0,
+            y: origin + 4.0,
+        },
+        Coord {
+            x: origin + 12.0,
+            y: origin + 6.75,
+        },
+        Coord {
+            x: origin + 8.0,
+            y: origin + 6.75,
+        },
+        Coord {
+            x: origin + 8.0,
+            y: origin + 6.0 + 7.0 * ulp,
+        },
+        Coord {
+            x: origin + 1.0,
+            y: origin + 6.0 + 5.0 * ulp,
+        },
+        Coord {
+            x: origin + 1.0,
+            y: origin + 4.0,
+        },
+    ];
+    let mut zone = Zone::default();
+    zone.world.push_ring(ring, 0, false);
+    zone.place(&grid, usize::MAX, &cancel).unwrap();
+    let mut scratch = Scratch::default();
+    let mut out = Covered::default();
+    zone.scan(
+        &grid,
+        zone.window,
+        &mut scratch,
+        &mut out,
+        usize::MAX,
+        &cancel,
+    )
+    .unwrap();
+    let target_row = 15 - 6;
+    let target_col = 3;
+    let got = out
+        .cells
+        .iter()
+        .find(|c| c.row == target_row && c.col == target_col)
+        .map_or(0.0, |c| c.fraction);
+    let expected = (5.0 + 2.0 * 2.5 / 7.0) * ulp;
+    assert!(
+        (got - expected).abs() <= 1e-16,
+        "slanted 5-7 ULP edge across 2^22 row lost support: got={got} expected={expected}"
+    );
+}
