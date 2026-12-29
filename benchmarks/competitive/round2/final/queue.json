@@ -306,5 +306,34 @@
       }
     ],
     "updated_at": "2026-12-29T19:18:54Z"
+  },
+  {
+    "conclusion": "failure",
+    "gaps": [
+      {
+        "annotations": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "completed_at": "2026-12-29T19:37:19Z",
+        "conclusion": "cancelled",
+        "id": 162747800980,
+        "name": "npm install on macos-arm64",
+        "started_at": "2026-12-29T19:22:17Z",
+        "steps": 0
+      }
+    ],
+    "head_branch": "exp/v0.6-round2",
+    "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+    "id": 52555885335,
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 5,
+    "updated_at": "2026-12-29T19:37:20Z"
   }
 ]

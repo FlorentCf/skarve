@@ -167,7 +167,7 @@
       "updated_at": "2026-12-29T17:22:40Z"
     },
     {
-      "conclusion": "failure",
+      "conclusion": "success",
       "created_at": "2026-12-29T15:45:54Z",
       "event": "workflow_dispatch",
       "head_branch": "exp/v0.6-round2",
@@ -179,133 +179,123 @@
           "completed_at": "2026-12-29T15:51:43Z",
           "conclusion": "success",
           "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747800758,
+          "id": 162759516885,
           "name": "linux-arm64",
-          "run_attempt": 5,
-          "steps": 16
-        },
-        {
-          "annotations": [
-            {
-              "annotation_level": "failure",
-              "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
-            },
-            {
-              "annotation_level": "notice",
-              "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
-            }
-          ],
-          "completed_at": "2026-12-29T19:37:19Z",
-          "conclusion": "cancelled",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747800980,
-          "name": "npm install on macos-arm64",
-          "run_attempt": 5,
-          "steps": 0
-        },
-        {
-          "completed_at": "2026-12-29T15:52:22Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747801621,
-          "name": "linux-x86_64",
-          "run_attempt": 5,
-          "steps": 16
-        },
-        {
-          "completed_at": "2026-12-29T15:51:08Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747802580,
-          "name": "alpine-x86_64",
-          "run_attempt": 5,
+          "run_attempt": 6,
           "steps": 16
         },
         {
           "completed_at": "2026-12-29T16:10:21Z",
           "conclusion": "success",
           "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747802628,
+          "id": 162759517500,
           "name": "macos-x86_64",
-          "run_attempt": 5,
+          "run_attempt": 6,
           "steps": 16
+        },
+        {
+          "completed_at": "2026-12-29T19:47:35Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759517600,
+          "name": "npm install on macos-arm64",
+          "run_attempt": 6,
+          "steps": 11
         },
         {
           "completed_at": "2026-12-29T15:59:38Z",
           "conclusion": "success",
           "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747802666,
+          "id": 162759518863,
           "name": "windows-x86_64",
-          "run_attempt": 5,
-          "steps": 16
-        },
-        {
-          "completed_at": "2026-12-29T19:04:25Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747803767,
-          "name": "npm install on linux-x86_64",
-          "run_attempt": 5,
-          "steps": 11
-        },
-        {
-          "completed_at": "2026-12-29T19:04:24Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747804180,
-          "name": "npm install on linux-arm64",
-          "run_attempt": 5,
-          "steps": 11
-        },
-        {
-          "completed_at": "2026-12-29T19:15:20Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747804352,
-          "name": "npm install on macos-x86_64",
-          "run_attempt": 5,
-          "steps": 11
-        },
-        {
-          "completed_at": "2026-12-29T19:04:43Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747804448,
-          "name": "npm install on windows-x86_64",
-          "run_attempt": 5,
-          "steps": 11
-        },
-        {
-          "completed_at": "2026-12-29T15:46:31Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747883838,
-          "name": "npm package",
-          "run_attempt": 5,
-          "steps": 10
-        },
-        {
-          "completed_at": "2026-12-29T15:52:15Z",
-          "conclusion": "success",
-          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747885462,
-          "name": "alpine-arm64",
-          "run_attempt": 5,
+          "run_attempt": 6,
           "steps": 16
         },
         {
           "completed_at": "2026-12-29T19:03:51Z",
           "conclusion": "success",
           "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-          "id": 162747886903,
+          "id": 162759519223,
           "name": "macos-arm64",
-          "run_attempt": 5,
+          "run_attempt": 6,
+          "steps": 16
+        },
+        {
+          "completed_at": "2026-12-29T19:04:25Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759519558,
+          "name": "npm install on linux-x86_64",
+          "run_attempt": 6,
+          "steps": 11
+        },
+        {
+          "completed_at": "2026-12-29T19:15:20Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759519572,
+          "name": "npm install on macos-x86_64",
+          "run_attempt": 6,
+          "steps": 11
+        },
+        {
+          "completed_at": "2026-12-29T19:04:24Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759520351,
+          "name": "npm install on linux-arm64",
+          "run_attempt": 6,
+          "steps": 11
+        },
+        {
+          "completed_at": "2026-12-29T19:04:43Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759520751,
+          "name": "npm install on windows-x86_64",
+          "run_attempt": 6,
+          "steps": 11
+        },
+        {
+          "completed_at": "2026-12-29T15:51:08Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759569357,
+          "name": "alpine-x86_64",
+          "run_attempt": 6,
+          "steps": 16
+        },
+        {
+          "completed_at": "2026-12-29T15:52:22Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759609352,
+          "name": "linux-x86_64",
+          "run_attempt": 6,
+          "steps": 16
+        },
+        {
+          "completed_at": "2026-12-29T15:46:31Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759609419,
+          "name": "npm package",
+          "run_attempt": 6,
+          "steps": 10
+        },
+        {
+          "completed_at": "2026-12-29T15:52:15Z",
+          "conclusion": "success",
+          "head_sha": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+          "id": 162759610961,
+          "name": "alpine-arm64",
+          "run_attempt": 6,
           "steps": 16
         }
       ],
       "path": ".github/workflows/build-wheels.yml",
-      "run_attempt": 5,
-      "updated_at": "2026-12-29T19:37:20Z"
+      "run_attempt": 6,
+      "updated_at": "2026-12-29T19:47:36Z"
     }
   ]
 }

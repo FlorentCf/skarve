@@ -42,14 +42,9 @@ paired Python calls use the live shared-library mappings.
 | Workflow | Attempt | Successful required jobs | Status |
 |---|---:|---:|---|
 | [ci.yml](https://github.com/FlorentCf/skarve/actions/runs/52555880733/attempts/3) | 3 | 4/4 | success |
-| [build-wheels.yml](https://github.com/FlorentCf/skarve/actions/runs/52555885335/attempts/5) | 5 | 12/13 | failure |
-| Missing | | | npm install on macos-arm64 |
+| [build-wheels.yml](https://github.com/FlorentCf/skarve/actions/runs/52555885335/attempts/6) | 6 | 13/13 | success |
 
-GitHub cancelled [npm install on macos-arm64](https://github.com/FlorentCf/skarve/actions/runs/52555885335/job/162747800980) at `2026-12-29T19:37:19Z` after
-failing to assign a hosted runner. Zero steps ran. The
-[workflow record](handoff.json) includes the capacity notice.
-
-The [earlier queue records](queue.json) contain 6 unassigned macOS jobs
+The [earlier queue records](queue.json) contain 7 unassigned macOS jobs
 across the two workflows. Each ended with zero steps. The macOS wheel
 was unassigned on distribution attempts 1–3, so GitHub skipped their
 dependent npm installs. The wheel passed on attempt 4. Only the

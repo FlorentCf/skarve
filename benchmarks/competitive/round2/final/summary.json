@@ -187,7 +187,7 @@
     "zones": 368
   },
   "candidate": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
-  "ci_passed": 16,
+  "ci_passed": 17,
   "cli_builds": [
     "933f395b06ab7957b0dcbb8d515ef4ef08d7d2556c3caeb26949152fc400c1c8",
     "b1b975cf7219b07f5e1c70a0e9f10600aa2ec1022c6af4314f7a9dfad248445c"
@@ -218,7 +218,8 @@
     162610078685,
     162630401060,
     162643687976,
-    162736456748
+    162736456748,
+    162747800980
   ],
   "extra": {
     "controls": {
@@ -283,9 +284,7 @@
     ],
     "unique": 6
   },
-  "issues": [
-    "Incomplete cross-platform validation"
-  ],
+  "issues": [],
   "library": "82106c4db3d661e5976d4e97fc181a730e388a65da7cb6604d1a4509baff2618",
   "parent": "23155a0104652c80d4603c5bdca6d126e077a106",
   "release": {
@@ -302,28 +301,18 @@
         "workflow": ".github/workflows/ci.yml"
       },
       {
-        "attempt": 5,
-        "conclusion": "failure",
-        "incomplete": [
-          162747800980
-        ],
-        "missing": [
-          "npm install on macos-arm64"
-        ],
-        "passed": 12,
+        "attempt": 6,
+        "conclusion": "success",
+        "incomplete": [],
+        "missing": [],
+        "passed": 13,
         "required": 13,
         "run": 52555885335,
-        "unassigned": [
-          {
-            "completed_at": "2026-12-29T19:37:19Z",
-            "id": 162747800980,
-            "name": "npm install on macos-arm64"
-          }
-        ],
+        "unassigned": [],
         "workflow": ".github/workflows/build-wheels.yml"
       }
     ],
-    "ready": false
+    "ready": true
   },
   "review_count": 15,
   "slower_over_5": [],
@@ -345,5 +334,5 @@
     "wrong": 0
   },
   "study_count": 15,
-  "verdict": "HOLD"
+  "verdict": "GO"
 }

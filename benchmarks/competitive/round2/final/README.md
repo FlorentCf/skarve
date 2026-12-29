@@ -1,8 +1,6 @@
 # Independent release decision for c49fa75
 
-**HOLD for release.** 16/17 required jobs passed. GitHub assigned no runner to `npm install on macos-arm64`. Zero steps ran. Rerun the missing [install check](RUNS.md#release-jobs) on this same SHA before release.
-
-**The independent gates passed.** Both blockers cleared. The three admin paths took 1.31% to 2.51% longer on one CPU, within the prespecified 5% margin.
+**GO** for this frozen candidate. Both release blockers cleared. All 17 required platform and distribution jobs passed. The three admin paths took 1.31% to 2.51% longer on one CPU, within the prespecified 5% margin.
 
 [Carbon’s handoff](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8192801223) · [Test plan](PLAN.md) · [Public runs and release jobs](RUNS.md) · [Replay](METHODS.md) · [Summary](summary.json)
 
