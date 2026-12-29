@@ -20,7 +20,7 @@ DRIVERS = {**dict.fromkeys(rec.LEGACY,ARCHIVE),**dict.fromkeys(rec.REPLAY,PLAN),
            **dict.fromkeys(rec.TIMED,TIMING),"round-admin":ADMIN}
 PREFIX="benchmarks/competitive/"
 WORKFLOW=".github/workflows/benchmark-sota.yml"
-UPDATES={"study.py","audit_decisions.py","public_study.sh","public_review.py","v06/provenance.py",
+UPDATES={"study.py","audit_decisions.py","public_study.sh","public_review.py","public_record.py","v06/provenance.py",
          "README.md","data/manifest.json"}
 
 

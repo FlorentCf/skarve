@@ -1,0 +1,21 @@
+panel,stage,case,cpus,engine,run,counts,planned,reason,selection,status
+registered,primary,three,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,three,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,thirty,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,thirty,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,drive,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,drive,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,admin,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,admin,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,coast,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,coast,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,boxes,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,boxes,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,retail,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,retail,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,hex,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,hex,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,landsat,4,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,landsat,4,cogzilla,52498950238,"{""unavailable"":21}",21,"Round 0 · BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",all,failed
+registered,primary,landsat,1,terra,52498950238,"{""ok"":21}",21,Ellipsoidal cell fraction,all,different definition
+registered,primary,landsat,1,cogzilla,52498950238,"{""unavailable"":21}",21,"Round 0 · BadRequestError bbox request spans 1060 source blocks, exceeding limit (512)",all,failed

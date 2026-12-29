@@ -99,6 +99,15 @@ class Oracle(unittest.TestCase):
 
 
 class Protocol(unittest.TestCase):
+    def test_single_library_probes_do_not_change_either_rc_roster(self):
+        from public_review import DIAGNOSTICS, EXPERIMENTS, PROBE_STUDIES
+        self.assertEqual(len(PROBE_STUDIES),len(set(PROBE_STUDIES)))
+        self.assertEqual(set(PROBE_STUDIES)-set(DIAGNOSTICS)-set(EXPERIMENTS),set(rec.NEW))
+        for folder in ("rc","recheck"):
+            directory=rec.ROOT/"data"/folder/"public"
+            actual={p.name for p in directory.iterdir() if (p/"probes.json").is_file()}
+            self.assertEqual(actual,set(DIAGNOSTICS)-({"versions"} if folder=="rc" else set()))
+
     def test_candidates(self):
         self.assertEqual(ledger.HEAD,rec.SHA)
         self.assertEqual(ledger.BASE,rec.RC)

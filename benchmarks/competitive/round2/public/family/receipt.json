@@ -1,0 +1,49 @@
+{
+  "attempt": 1,
+  "auxiliary": "d574c21c8558cc3132520a4d4e5f9080df0d66f40e94ecebc573857bac8d6087",
+  "binaries": {
+    "gdal": "87a4a1cd55f35aa31692f5b4a2511633d460bbfa5ccd421c99871187666a0bee",
+    "libraster_engine.so": "be146b72c6523483521e507640e2d40269febb6adbbd7abd3aff57018218e930",
+    "skarve": "8448e27d77fa55b1c44d3d29a2ba3430ce535165dadde1251bc197e6358f44c2"
+  },
+  "candidate": "23155a0104652c80d4603c5bdca6d126e077a106",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "7349f303dfb433afc823023eed64f3224d66162f",
+  "files": {
+    "build/build-23155a0": {
+      "host": "342c06c6192c788a2f2bb8e440ac5bcaa5e6dd91a36bb6acbbb83c8b0d02f193",
+      "records": 78,
+      "sha256": "0d05ab22194bb93daac683b559d5d8e0c54968e473b55a17a5663ce2fc9b7bbe",
+      "tag": "compile"
+    },
+    "measured/closed-23155a0": {
+      "host": "0b6770569e1cac6c2c780514ba9b6e009fb314f41c717fccf487b0ad14daeee3",
+      "records": 3960,
+      "sha256": "4a5b05f1eb0b61e26c89ae363ed987cc5e2420da37b14b36c04acb08989f2638",
+      "tag": "primary"
+    }
+  },
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "programs": {
+    "compile": "117aa5c71baec13596e8ca533c0adbb47ccd9fc6",
+    "confirm": "08608369ad04b1e4c4cd68514303367d83e7591e",
+    "primary": "08608369ad04b1e4c4cd68514303367d83e7591e"
+  },
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52498950238,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [
+    "compile",
+    "primary",
+    "confirm"
+  ],
+  "study": "family"
+}

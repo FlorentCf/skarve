@@ -27,11 +27,15 @@ PART, PER_STEP, STEPS = 3700, 9, 9
 PER_JOB = 48
 SPLITS = (1,2,3,4,5,6,8,12)
 LIMIT = 64 << 20
-DIAGNOSTICS=("round-identity","round-step","round-orthogonal","probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
+# The RC indexes use this exact roster to check for missing workers.
+DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
 
 EXPERIMENTS=("round-admin","next-gate","next-depth","next-extent","next-metadata","next-primary","next-fixed","next-horizon","next-retention","next-arrivals","next-coverage","next-sparse",
              "next-startup","next-belgium","next-known","next-unseen","next-factors","next-positions","next-indexes","next-smoke",
              "next-blocks")
+
+# These additional probes run on one library, without the previous.so control.
+PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("round-identity","round-step","round-orthogonal")
 
 
 def digest(b):
@@ -45,7 +49,7 @@ def verify(tables,source,candidate):
          meta["programs"]=={s:SERIES[s]["driver"] for s in meta["series"]},
          "Different candidate, run or program")
     require = {"receipt.json"}
-    if meta["study"] in DIAGNOSTICS + EXPERIMENTS:
+    if meta["study"] in PROBE_STUDIES:
         require.add("probes.json")
         must(digest(tables["probes.json"].encode())==meta["probes"], "Changed probe outputs")
     if meta["study"]=="commands":
@@ -84,7 +88,7 @@ def read_artifact(folder,source,candidate):
     must(not target.is_symlink() and target.stat().st_size<1<<20,"Invalid measurement receipt")
     payload = {"receipt.json":target.read_text(encoding="utf-8")}
     info = json.loads(payload["receipt.json"])
-    if info["study"] in DIAGNOSTICS + EXPERIMENTS:
+    if info["study"] in PROBE_STUDIES:
         probes=folder/"probes.json"
         must(not probes.is_symlink() and probes.stat().st_size<=LIMIT,"Invalid probe table")
         payload["probes.json"]=probes.read_text(encoding="utf-8")

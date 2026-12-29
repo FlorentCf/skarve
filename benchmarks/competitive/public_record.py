@@ -12,7 +12,7 @@ import subprocess
 from action_data import check_public
 from collect import publish
 from evidence import must, read_json
-from public_review import DIAGNOSTICS, EXPERIMENTS
+from public_review import PROBE_STUDIES, EXPERIMENTS
 from reproduce import SERIES, ROOT, check_revision, raw_path
 from run import sha
 
@@ -64,7 +64,7 @@ def record(work,out,series):
             meta["toolchains"][variant]=subprocess.check_output([compiler,"-dumpfullversion"],text=True).strip()
     if meta["study"]=="versions" or meta["study"] in EXPERIMENTS:
         meta["binaries"]["previous.so"]=sha(work/"previous/engine/target/release/libraster_engine.so")
-    if meta["study"] in DIAGNOSTICS + EXPERIMENTS:
+    if meta["study"] in PROBE_STUDIES:
         content = (work/"probes.json").read_bytes()
         check_public(content.decode())
         out.mkdir(parents=True,exist_ok=True)
@@ -124,5 +124,5 @@ if __name__=="__main__":
     p.add_argument("output",type=Path)
     p.add_argument("series",nargs="*")
     args=p.parse_args()
-    must(args.series or os.environ["STUDY"] in DIAGNOSTICS + EXPERIMENTS,"Missing test series")
+    must(args.series or os.environ["STUDY"] in PROBE_STUDIES,"Missing test series")
     record(args.work,args.output,args.series)

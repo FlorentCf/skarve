@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skarve 23155a0 · Independent evaluation</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="overline"><span>SKARVE &nbsp; / &nbsp; INDEPENDENT EVALUATION</span><code>23155a0</code></div>
+  <div class="hero"><h1>Round two</h1><span class="hold">HOLD</span></div>
+  <p class="lead">Two correctness failures block release. A step over NoData changes a local result, and Node merges distinct integer keys from a saved plan.</p>
+  <div class="summary" id="summary"></div>
+  <nav aria-label="Evaluation panels">
+    <button data-tab="registered">Registered</button>
+    <button data-tab="specialist">Four calls</button>
+    <button data-tab="admin">Admin diagnostic</button>
+    <button data-tab="pointwise">Other clocks</button>
+    <button data-tab="losses">All losses &gt;5%</button>
+    <button data-tab="gates">Correctness</button>
+  </nav>
+</div></header>
+<main class="wrap">
+  <section id="gates" hidden>
+    <p class="eyebrow">01 &nbsp; / &nbsp; LOCAL SUPPORT</p>
+    <h2>Which edge changes the answer?</h2>
+    <p>The moving segment stays over NoData. In all 144 matched triples, exact clipping gives the same valid intersection before snapping. Compare the returned values below on one-thread TIFF. The broader matrix also includes SKV, plans and carve.</p>
+    <div class="choices">
+      <label>Orientation<select id="axis"><option>north</option><option>south</option><option>east</option><option>west</option></select></label>
+      <label>Control<select id="role"><option>mask</option><option>rank</option><option>extreme</option></select></label>
+      <label>Sliver width in ULPs<select id="ulp"></select></label>
+    </div>
+    <div id="stepTable" class="scroll"></div>
+    <p class="hint" id="stepNote" aria-live="polite"></p>
+    <p>Width is measured in representable coordinate steps at 2²² − 0.25. Values through four snap to the boundary. Local support must survive from five. The issue occurs on the far step for both signs of y at five through eight.</p>
+    <hr>
+    <p class="eyebrow">02 &nbsp; / &nbsp; NATIVE SKZP V2</p>
+    <h2>Six stored keys become four</h2>
+    <p>The integer column was decoded directly from the Python-written file. The Node reader measured uniqueness in JavaScript before exporting any values. The first two pairs collide. Decimal-string inputs survived the same trip.</p>
+    <div id="idTable" class="scroll"></div>
+    <p>Python and native admission checks passed all 40 trials. Node passed all 14. Both prior rectangle reproductions passed all 7,800 rows. Multi-block parity passed all 132,480 feature rows.</p>
+  </section>
+  <section id="timing">
+    <div class="row heading"><h2 id="title"></h2><button class="outline" id="focus">Admin · 1 CPU</button></div>
+    <p id="method"></p>
+    <button id="filters" class="outline" aria-expanded="false" aria-controls="choices">Show filters</button>
+    <div class="choices" id="choices">
+      <label>Workload<select id="work"></select></label>
+      <label>CPUs<select id="cpu"></select></label>
+      <label>Skarve path<select id="target"></select></label>
+      <label>Comparator<select id="kind"></select></label>
+      <label>Rival<select id="rival"></select></label>
+      <label>Clock<select id="basis"></select></label>
+      <label>Calls<select id="horizon"></select></label>
+      <label>Result<select id="decision"></select></label>
+    </div>
+    <div class="row controls">
+      <strong id="count" aria-live="polite"></strong>
+      <div class="actions">
+        <label class="sr" for="order">Order results</label>
+        <select id="order"><option value="low">Smallest ratio</option><option value="high">Largest ratio</option><option value="case">Workload order</option></select>
+        <button id="clear" class="outline">Reset</button><button id="csv">Save CSV</button>
+      </div>
+    </div>
+    <div class="analysis">
+      <div>
+        <div class="scroll" id="tablebox">
+          <table class="results">
+            <thead><tr><th>Case · CPUs</th><th>Path / rival</th><th class="ratiohead">Rival ← 1 → Skarve</th><th>Ratio</th><th>Result</th></tr></thead>
+            <tbody id="results"></tbody>
+          </table>
+        </div>
+        <div class="row page"><button id="back" class="outline">Previous</button><span id="range"></span><button id="next" class="outline">Next</button></div>
+      </div>
+      <aside id="detail" aria-live="polite"></aside>
+    </div>
+    <div class="notes">
+      <h3>Reading the ratios</h3>
+      <p>Each ratio is the median of rival time divided by Skarve time <strong>in the same round</strong>. The two times shown separately are marginal medians. A ratio above one favors Skarve. Dots mark medians and lines show exact sign limits on a log scale clipped to 0.5–2. Select a row for numeric limits.</p>
+      <p>The shaded band marks 20/21 to 1.05. A median below the band is a loss signal. A supported loss requires the upper simultaneous limit below the band. The two formal families have separate error budgets. Other intervals are pointwise. Repeated prices of the same observations overlap.</p>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap row"><span>Public Ubuntu runners · 1 and 4 CPUs · frozen study</span><a id="source" href="https://github.com/FlorentCf/skarve/pull/20">PR #20 ↗</a></div></footer>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>
