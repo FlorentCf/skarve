@@ -1258,6 +1258,22 @@ pub(crate) fn validate_source_spec(spec: &SourceSpec) -> Result<()> {
             );
         }
     }
+    if spec.http.assume_immutable {
+        ensure!(
+            is_remote,
+            "http.assume_immutable requires a remote HTTP or bucket source"
+        );
+        ensure!(
+            spec.http.require_strong_etag,
+            "http.assume_immutable requires http.require_strong_etag=true (strong ETag)"
+        );
+        ensure!(
+            spec.identity
+                .as_ref()
+                .is_none_or(|id| id.policy != VerificationPolicy::Verify),
+            "http.assume_immutable cannot be combined with whole-file identity verification"
+        );
+    }
     if let Some(ids) = &spec.bands {
         ensure!(
             (1..=MAX_BANDS).contains(&ids.len()) && are_distinct(ids),
@@ -1344,6 +1360,12 @@ pub struct HttpOptions {
     pub header_cache_base64: Option<String>,
     /// Optional path to a persisted `SKHD` v1 `.skhd` metadata header snapshot for zero-RTT open.
     pub header_cache_path: Option<String>,
+    /// Strictly opt-in (default `false`): declare that this remote URL/object version is
+    /// immutable (e.g. content-addressed or version-pinned). Skips trailing `HEAD` / `bytes=0-0`
+    /// verification probes on ordinary queries while still requiring a strong `ETag` and sending
+    /// `If-Match` on every uncached payload `GET` (failing closed with HTTP 412 if mutated).
+    /// Explicit `with_verified_query` transactions still verify physically.
+    pub assume_immutable: bool,
 }
 impl HttpOptions {
     pub fn has_header_cache(&self) -> bool {
@@ -1395,6 +1417,7 @@ impl Default for HttpOptions {
             require_strong_etag: true,
             header_cache_base64: None,
             header_cache_path: None,
+            assume_immutable: false,
         }
     }
 }

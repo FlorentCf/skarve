@@ -25,7 +25,7 @@ const rows = await zonalStats('counties.geojson', 'elevation.tif', ['mean', 'max
 ## Install
 
 ```sh
-npm install @skarve/engine@0.5.0
+npm install @skarve/engine@0.6.0
 ```
 
 Try the [two-pixel example](https://github.com/FlorentCf/skarve/blob/main/docs/node.md#rasters-in-typed-arrays)

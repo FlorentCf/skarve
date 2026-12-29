@@ -17,15 +17,15 @@ There are two features, and both are on by default:
 ```toml
 # Your application's Cargo.toml
 [dependencies]
-skarve = "0.5.0"
+skarve = "0.6.0"
 serde_json = "1.0"
 anyhow = "1.0"
 ```
 
 Without GDAL, that is
-`skarve = { version = "0.5.0", default-features = false, features = ["fast-codecs"] }`.
+`skarve = { version = "0.6.0", default-features = false, features = ["fast-codecs"] }`.
 
-When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.5.0" }`.
+When developing against a local checkout, use `skarve = { path = "../skarve", version = "0.6.0" }`.
 
 The **package name is `skarve`**. Its **library crate name is `raster_engine`**,
 retained for Rust and C ABI compatibility. Import the public branded types as

@@ -65,12 +65,16 @@ apply to SKV as to other readers.
 
 ## Optional encoding and summaries
 
-`chunk_edge` accepts 64/128/256, `band_group` 1..64, `codec` `none`/`deflate`, and
+`chunk_edge` accepts `64`, `128`, `256`, or `"auto"` (default). Under `auto`, Skarve selects
+`128` for multi-band (≥ 2 bands) multi-byte (≥ 2 bytes/sample) rasters larger than 256×256
+pixels (reducing boundary decode work 4× across bands and keeping chunk payloads
+L1/L2-cache-friendly), and `256` for 1-byte (`Byte`/`Int8`), single-band, or smaller (≤ 256 px
+on either side) rasters. `band_group` accepts 1..64, `codec` `none`/`deflate`, and
 `compression_level` 0..9. `predictor` defaults to `auto`, which deterministically
 selects `byte_delta_v1` for deflated rasters where every band has scalar width ≥ 2 bytes
 (16/32/64-bit integers and floats) and `none` for 1-byte (`Byte`/`Int8`) or uncompressed
-(`codec="none"`) rasters. Explicit `--predictor none` or `--predictor byte_delta_v1`
-overrides are always respected verbatim. `byte_delta_v1` preserves every sample bit while
+(`codec="none"`) rasters. Explicit `--chunk-edge` and `--predictor` overrides are always
+respected verbatim. `byte_delta_v1` preserves every sample bit while
 applying byte-plane horizontal differencing before compression; the concrete resolved
 `predictor`, `chunk_edge`, `payload_layout`, and `band_group` are recorded in both the SKV
 header and the compilation receipt.

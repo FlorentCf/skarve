@@ -423,8 +423,14 @@ fn execute(args: &[String]) -> Result<()> {
                 .remove("--output")
                 .ok_or_else(|| anyhow::anyhow!("compile requires --output"))?;
             let mut compile_options = json!({});
+            if let Some(value) = flags.remove("--chunk-edge") {
+                if value == "auto" {
+                    compile_options["chunk_edge"] = "auto".into();
+                } else {
+                    compile_options["chunk_edge"] = value.parse::<u64>()?.into();
+                }
+            }
             for (flag, field) in [
-                ("--chunk-edge", "chunk_edge"),
                 ("--band-group", "band_group"),
                 ("--compression-level", "compression_level"),
                 ("--working-bytes", "working_bytes"),

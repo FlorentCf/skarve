@@ -408,6 +408,7 @@ fn spec_of_file(spec: &SourceSpec, file: &str) -> SourceSpec {
     };
     let mut http = spec.http.clone();
     http.fused_open &= is_url(file);
+    http.assume_immutable &= is_url(file);
     if !is_url(file) || format != SourceFormat::Geotiff {
         http.metadata_prefetch_bytes = 0;
         http.small_read_page_bytes = 0;

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+### 1. Reusable compiled polygon stencils (`prepare_zones` / `ZonalPlan` / `SKZP` v2)
+- **Grid-bound coverage stencils (`src/zonal/plan.rs`)**: Compiles any polygon set once into a reusable `ZonalPlan` bound to a reference pixel grid, amortizing geometry parsing, validation, and exact fractional coverage across repeated rasters, time steps, or layers (`prepare_zones`, `ZonalPlan.zonal_stats`, `ZonalPlan.save`, `load_zones_plan` in Rust, Python, and Node.js).
+- **Checksummed `SKZP` v2 persistence & exact 64-bit feature identity**: Persists included columns and feature IDs (including wide 64-bit signed/unsigned integers via `BigInt` in Node.js and exact integers in Python/Rust) with BLAKE3 verification, strict grid-compatibility guards, and explicit `max_bytes` resource budgets.
+
+### 2. Zero-RTT remote cold opens (`SKHD` v1 header cache) & opt-in 1-RTT immutable transport
+- **Checksummed, credential-free remote metadata header cache (`src/header_cache.rs`)**: `Source.export_header()` / `source.exportHeader()` exports a compact BLAKE3-verified zlib-compressed `SKHD` v1 snapshot (TIFF IFD/GeoKeys/tile tables or SKV bootstrap + directory pages) with credentials, queries, and fragments stripped from the canonical cache key so rotating presigned URLs hit the same cached header. Passing `http.header_cache` (`header_cache_base64` / `header_cache_path`) opens remote GeoTIFF/COG and `.skv` files in **0 HTTP round trips** while keeping strong `ETag` + `If-Match` on every payload `GET` and post-query verification by default.
+- **Strictly opt-in `http.assume_immutable` (default `false`)**: For immutable, version-pinned remote URLs, allows skipping trailing `HEAD` / `bytes=0-0` probes on ordinary queries while still requiring a strong `ETag` and sending `If-Match` on every uncached payload `GET` (failing closed on HTTP 412 if mutated). Paired with `header_cache`, cold remote queries execute in a single parallel tile round trip.
+
+### 3. Faster native TIFF/GeoPackage/SKV execution & evidence-driven SKV defaults
+- **Smarter automatic SKV `chunk_edge` default (`src/skv.rs`)**: `chunk_edge` now defaults to `"auto"`, selecting `128` for multi-band (≥ 2 bands) multi-byte (≥ 2 bytes/sample) rasters larger than 256×256 pixels and `256` for 1-byte, single-band, or smaller rasters — preserving 100% SKV v0 compatibility and all explicit `64`/`128`/`256` overrides.
+- **Native TIFF & vector fast paths**: Fast pure-Rust table-based TIFF LZW decoder with early-stop partial-strip decoding, single-flight concurrent chunk decode deduplication (`src/shared_chunks.rs`), zero-overlap HTTP range coalescing, and streamlined GeoPackage/polygon validation fast paths (`src/shape_check.rs`, `src/features/geopackage.rs`).
+
+### 4. Exact coverage & numerical hardening
+- **Monotone sub-ULP boundary coverage & exact tie symmetry (`src/coverage.rs`, `src/precise.rs`)**: Fixed non-monotone coverage drops on tiny boundary overlaps at large projected coordinates, distant horizontal steps, raster-padding/NoData extensions, and 1-ULP quadrant asymmetry breaking exact rank/median/majority ties.
+
 ## 0.5.0
 
 **Distributed Scale, Universal Formats, Unbounded Order Statistics, Arrow Zero-Copy & Zero-Compiler Prebuilt Wheels Release** — closes every architectural and ecosystem gap across distributed Map-Reduce, rotated/Zarr/in-memory rasters, remote COG coalescing, multi-core SIMD SKV compilation, unbounded exact medians/quantiles with SKV order-statistic pruning, 1M-zone Apache Arrow columnar batching, and zero-C-dependency pure-Rust prebuilt packages.

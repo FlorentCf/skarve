@@ -106,6 +106,11 @@ fn complete(mut spec: Value, cancel: &AtomicBool) -> Result<SourceSpec> {
         .any(|location| location.starts_with("http://"));
 
     if is_remote && spec.get("http").is_none_or(Value::is_object) {
+        let caller_immutable = spec
+            .get("http")
+            .and_then(|h| h.get("assume_immutable"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let mut http = json!({
             "max_concurrency": REQUESTS,
             "max_requests": crate::source::MAX_HTTP_REQUESTS,
@@ -113,8 +118,9 @@ fn complete(mut spec: Value, cancel: &AtomicBool) -> Result<SourceSpec> {
             "max_range_bytes": 8 << 20,
             "cache_bytes": 16 << 20,
             "redirects": 5,
-            // Nobody uses the raster after this call, so it has to stay the same only for so long.
-            "require_strong_etag": false,
+            // Nobody uses the raster after this call, so it has to stay the same only for so long
+            // unless assume_immutable=true requires strong ETag + If-Match on every GET.
+            "require_strong_etag": caller_immutable,
             "fused_open": true,
             // Whoever writes such an address wants a connection that is not encrypted.
             "allow_http": is_plain,

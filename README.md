@@ -35,22 +35,22 @@ For repeated queries you can keep a raster open, process many slices in one job 
 
 ## Install
 
-To try this checkout before the 0.5.0 packages are available, follow [From a checkout](docs/INSTALL.md#from-a-checkout). For a published release, use the command for your language.
+To try this checkout before the 0.6.0 packages are available, follow [From a checkout](docs/INSTALL.md#from-a-checkout). For a published release, use the command for your language.
 
 ```sh
 # Python 3.10+ with the DataFrame output shown above
-python -m pip install skarve-engine==0.5.0 pandas
+python -m pip install skarve-engine==0.6.0 pandas
 
 # Node.js 20+ / TypeScript, also with the command `skarve`
-npm install @skarve/engine@0.5.0
+npm install @skarve/engine@0.6.0
 
 # Only the command `skarve`
-uv tool install skarve-engine==0.5.0
+uv tool install skarve-engine==0.6.0
 ```
 
 The [prebuilt packages](docs/INSTALL.md#finished-packages) run without GDAL or a compiler. In Python you can omit `pandas` for records, CSV or JSON. Try `python -m skarve smoke` to check the installation. The result includes `"ok":true` and a fractional sum of 2.
 
-Rust programs add `skarve = "0.5.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See the [Rust guide](docs/rust.md) and [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+Rust programs add `skarve = "0.6.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See the [Rust guide](docs/rust.md) and [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 ## How fast
 

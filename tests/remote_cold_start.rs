@@ -1692,3 +1692,223 @@ fn header_cache_zero_rtt_skv_with_directory_roundtrip_and_fail_closed() {
         "stale cached SKV header must fail closed: {failed}"
     );
 }
+
+#[test]
+fn header_cache_with_assume_immutable_skips_trailing_head_and_still_fails_closed_on_412() {
+    let dir = tempfile::tempdir().unwrap();
+    let cog_path = dir.path().join("immutable_cog.tif");
+    make_cog(&cog_path, 512, 512, 4, 128, false);
+    let srv = MockRangeServer::start(fs::read(&cog_path).unwrap(), false);
+    let cancel = AtomicBool::new(false);
+    let url = format!("http://127.0.0.1:{}/immutable_cog.tif", srv.port);
+    let poly = json!({
+        "type": "Polygon",
+        "coordinates": [[[60.5, 60.5], [220.25, 60.5], [220.25, 210.75], [60.5, 210.75], [60.5, 60.5]]]
+    });
+
+    // Baseline cold open + export header.
+    let mut sess1 = Session::default();
+    let open1: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "register_source",
+            "id": "src",
+            "spec": {
+                "location": url,
+                "http": {"allow_http": true, "fused_open": true, "metadata_prefetch_bytes": 16384}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open1["ok"], true, "{open1}");
+    let expected: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({
+            "op": "measure_source",
+            "source": "src",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(expected["ok"], true, "{expected}");
+    let exported: Value = serde_json::from_str(&request(
+        &mut sess1,
+        &json!({"op": "export_header", "source": "src"}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    let header_b64 = exported["result"]["header_base64"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = srv.drain();
+
+    // 1. Reopen cold with header_cache + assume_immutable: true -> 0 open reqs, 0 trailing HEAD!
+    let mut sess2 = Session::default();
+    let open2: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "register_source",
+            "id": "imm",
+            "spec": {
+                "location": url,
+                "http": {
+                    "allow_http": true,
+                    "header_cache_base64": header_b64,
+                    "assume_immutable": true,
+                    "max_concurrency": 8
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open2["ok"], true, "{open2}");
+    assert!(
+        srv.drain().is_empty(),
+        "header_cache + assume_immutable open must issue 0 requests"
+    );
+
+    let actual: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "measure_source",
+            "source": "imm",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum", "mean", "min", "max"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(actual["ok"], true, "{actual}");
+    assert_eq!(actual["result"]["bands"], expected["result"]["bands"]);
+    let query_reqs = srv.drain();
+    assert_eq!(
+        query_reqs.iter().filter(|r| r.method == "HEAD").count(),
+        0,
+        "assume_immutable=true must skip trailing HEAD: {query_reqs:?}"
+    );
+    assert!(
+        !query_reqs.is_empty()
+            && query_reqs
+                .iter()
+                .all(|r| r.method == "GET" && r.if_match.as_deref() == Some("\"etag-v1\"")),
+        "every payload GET must still send strong If-Match: {query_reqs:?}"
+    );
+
+    // 2. Explicit verified transaction STILL physically verifies with HEAD even under assume_immutable.
+    let begin_v: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({"op": "begin_verified_source_query", "source": "imm", "renew_budget": true})
+            .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(begin_v["ok"], true, "{begin_v}");
+    let end_v: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({"op": "end_verified_source_query", "source": "imm"}).to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(end_v["ok"], true, "{end_v}");
+    let tx_reqs = srv.drain();
+    assert_eq!(
+        tx_reqs.iter().filter(|r| r.method == "HEAD").count(),
+        1,
+        "explicit verified transaction must still physically verify via HEAD: {tx_reqs:?}"
+    );
+
+    // 3. Invalid combinations fail closed: require_strong_etag=false or local path.
+    let bad_weak: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "register_source",
+            "id": "bad_weak",
+            "spec": {
+                "location": url,
+                "http": {
+                    "allow_http": true,
+                    "header_cache_base64": header_b64,
+                    "require_strong_etag": false,
+                    "assume_immutable": true
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        bad_weak["ok"], false,
+        "assume_immutable with weak ETag must fail closed"
+    );
+
+    let bad_local: Value = serde_json::from_str(&request(
+        &mut sess2,
+        &json!({
+            "op": "register_source",
+            "id": "bad_local",
+            "spec": {
+                "location": cog_path,
+                "http": {"assume_immutable": true}
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        bad_local["ok"], false,
+        "assume_immutable on local file must fail closed"
+    );
+
+    // 4. If remote object mutates despite assume_immutable=true, If-Match GET gets 412 and fails closed!
+    srv.set_etag("\"etag-v2\"");
+    let mut sess3 = Session::default();
+    let open3: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "register_source",
+            "id": "imm_stale",
+            "spec": {
+                "location": url,
+                "http": {
+                    "allow_http": true,
+                    "header_cache_base64": header_b64,
+                    "assume_immutable": true
+                }
+            }
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(open3["ok"], true);
+    let stale_hit: Value = serde_json::from_str(&request(
+        &mut sess3,
+        &json!({
+            "op": "measure_source",
+            "source": "imm_stale",
+            "geometry": poly,
+            "crs": "EPSG:3857",
+            "statistics": ["sum"]
+        })
+        .to_string(),
+        &cancel,
+    ))
+    .unwrap();
+    assert_eq!(
+        stale_hit["ok"], false,
+        "mutated remote object under assume_immutable must still fail closed on HTTP 412: {stale_hit}"
+    );
+}

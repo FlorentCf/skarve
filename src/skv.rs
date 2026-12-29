@@ -101,9 +101,74 @@ fn validate_compile_predictor(value: &str) -> Result<()> {
     Ok(())
 }
 
+fn serialize_chunk_edge<S>(value: &usize, serializer: S) -> std::result::Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if *value == 0 {
+        serializer.serialize_str("auto")
+    } else {
+        serializer.serialize_u64(*value as u64)
+    }
+}
+
+fn deserialize_chunk_edge<'de, D>(deserializer: D) -> std::result::Result<usize, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct ChunkEdgeVisitor;
+    impl<'de> serde::de::Visitor<'de> for ChunkEdgeVisitor {
+        type Value = usize;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("64, 128, 256, or \"auto\"")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<usize, E> {
+            if v == "auto" {
+                Ok(0)
+            } else {
+                Err(E::custom(
+                    "SKV chunk edge must be 64, 128, 256, or \"auto\"",
+                ))
+            }
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<usize, E> {
+            match v {
+                64 | 128 | 256 => Ok(v as usize),
+                _ => Err(E::custom(
+                    "SKV chunk edge must be 64, 128, 256, or \"auto\"",
+                )),
+            }
+        }
+    }
+    deserializer.deserialize_any(ChunkEdgeVisitor)
+}
+
+fn resolve_chunk_edge(requested: usize, grid: &Grid, raw_metadata: &RawRasterMetadata) -> usize {
+    if requested != 0 {
+        return requested;
+    }
+    let multi_band = raw_metadata.bands.len() >= 2;
+    let multi_byte = raw_metadata
+        .bands
+        .iter()
+        .any(|b| b.scalar_type.byte_width() >= 2);
+    let large_enough = grid.width > 256 && grid.height > 256;
+    if multi_band && multi_byte && large_enough {
+        128
+    } else {
+        256
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompileOptions {
+    /// Leaf chunk edge in pixels (`64`, `128`, `256`), or `0` / `"auto"` (default) to pick
+    /// `128` for multi-band multi-byte rasters larger than 256x256 px and `256` otherwise.
+    #[serde(
+        serialize_with = "serialize_chunk_edge",
+        deserialize_with = "deserialize_chunk_edge"
+    )]
     pub chunk_edge: usize,
     pub band_group: usize,
     pub payload_layout: String,
@@ -117,7 +182,7 @@ pub struct CompileOptions {
 impl Default for CompileOptions {
     fn default() -> Self {
         Self {
-            chunk_edge: 256,
+            chunk_edge: 0,
             band_group: 4,
             payload_layout: band_payload_layout(),
             codec: "deflate".into(),
@@ -134,8 +199,8 @@ impl CompileOptions {
         validate_payload_layout(&self.payload_layout)?;
         validate_compile_predictor(&self.predictor)?;
         ensure!(
-            [64, 128, 256].contains(&self.chunk_edge),
-            "SKV chunk edge must be64,128 or256"
+            [0, 64, 128, 256].contains(&self.chunk_edge),
+            "SKV chunk edge must be 64, 128, 256, or auto"
         );
         ensure!(
             (1..=64).contains(&self.band_group),
@@ -4566,7 +4631,8 @@ pub fn compile(
         raw_metadata.bands.len() == source.metadata().bands.len(),
         "SKV raw/normalized metadata band mismatch"
     );
-    let layout = SummaryLayout::new(&source.metadata().grid, options.chunk_edge, true)?;
+    let edge = resolve_chunk_edge(options.chunk_edge, &source.metadata().grid, &raw_metadata);
+    let layout = SummaryLayout::new(&source.metadata().grid, edge, true)?;
     let mut generation = Sha256::new();
     generation.update(source.metadata().source_id.as_bytes());
     generation.update(
@@ -4599,7 +4665,7 @@ pub fn compile(
         version: 0,
         grid: source.metadata().grid.clone(),
         raw_metadata,
-        chunk_edge: options.chunk_edge,
+        chunk_edge: edge,
         band_group: options.band_group,
         payload_layout: options.payload_layout.clone(),
         codec: options.codec.clone(),
@@ -4619,7 +4685,6 @@ pub fn compile(
         summary_disabled_reason: None,
     };
     header.validate()?;
-    let edge = options.chunk_edge;
     let cells = edge * edge;
     let mut working = 32usize << 20;
     for band in 0..header.bands() {
@@ -6782,5 +6847,140 @@ mod auto_predictor_tests {
                 .unwrap();
             assert!(hit.is_some() && visited == 1);
         }
+    }
+
+    #[test]
+    fn auto_chunk_edge_adapts_to_multiband_multibyte_and_validates_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+
+        let make_sized = |scalar: RawScalarType, bands: usize, w: usize, h: usize| {
+            let grid = Grid {
+                width: w,
+                height: h,
+                transform: [0.0, 1.0, 0.0, h as f64, 0.0, -1.0],
+                crs: "EPSG:3857".into(),
+            };
+            let n = w * h;
+            let mut band_inputs = Vec::with_capacity(bands);
+            for b in 0..bands {
+                let bytes = match scalar {
+                    RawScalarType::Byte => vec![(b as u8).wrapping_add(1); n],
+                    RawScalarType::Int16 => vec![0u8; n * 2],
+                    RawScalarType::Float32 => {
+                        let v = (b as f32 + 1.5).to_le_bytes();
+                        let mut out = Vec::with_capacity(n * 4);
+                        for _ in 0..n {
+                            out.extend_from_slice(&v);
+                        }
+                        out
+                    }
+                    _ => unreachable!(),
+                };
+                band_inputs.push(MemoryBandInput {
+                    scalar_type: scalar,
+                    samples_le: MemoryStorage::Owned(Arc::from(bytes)),
+                    mask: None,
+                    nodata: None,
+                    scale: 1.0,
+                    offset: 0.0,
+                    unit: None,
+                    description: String::new(),
+                });
+            }
+            Arc::new(MemoryRasterSource::new(grid, band_inputs, false).unwrap())
+        };
+
+        // Multi-band multi-byte > 256 px -> auto selects chunk_edge=128 + byte_delta_v1.
+        let mb_f32 = make_sized(RawScalarType::Float32, 3, 300, 300);
+        let rec_mb_f32 = compile(
+            mb_f32.as_ref(),
+            dir.path().join("mb_f32.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_mb_f32["chunk_edge"], 128);
+        assert_eq!(rec_mb_f32["predictor"], "byte_delta_v1");
+
+        // Multi-band Int16 > 256x256 px -> auto selects chunk_edge=128 + byte_delta_v1.
+        let mb_i16 = make_sized(RawScalarType::Int16, 2, 300, 300);
+        let rec_mb_i16 = compile(
+            mb_i16.as_ref(),
+            dir.path().join("mb_i16.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_mb_i16["chunk_edge"], 128);
+        assert_eq!(rec_mb_i16["predictor"], "byte_delta_v1");
+
+        // Narrow multi-band multi-byte strip (height <= 256) -> stays chunk_edge=256.
+        let narrow_mb_i16 = make_sized(RawScalarType::Int16, 2, 300, 200);
+        let rec_narrow = compile(
+            narrow_mb_i16.as_ref(),
+            dir.path().join("narrow_mb_i16.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_narrow["chunk_edge"], 256);
+
+        // Multi-band 1-byte > 256 px -> stays chunk_edge=256 + predictor=none.
+        let mb_u8 = make_sized(RawScalarType::Byte, 3, 300, 300);
+        let rec_mb_u8 = compile(
+            mb_u8.as_ref(),
+            dir.path().join("mb_u8.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_mb_u8["chunk_edge"], 256);
+        assert_eq!(rec_mb_u8["predictor"], "none");
+
+        // Single-band Float32 > 256 px -> stays chunk_edge=256 + byte_delta_v1.
+        let sb_f32 = make_sized(RawScalarType::Float32, 1, 300, 300);
+        let rec_sb_f32 = compile(
+            sb_f32.as_ref(),
+            dir.path().join("sb_f32.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_sb_f32["chunk_edge"], 256);
+        assert_eq!(rec_sb_f32["predictor"], "byte_delta_v1");
+
+        // Explicit chunk_edge=256 overrides auto on large multi-band Float32.
+        let explicit_256: CompileOptions =
+            serde_json::from_value(json!({"chunk_edge": 256})).unwrap();
+        let rec_explicit = compile(
+            mb_f32.as_ref(),
+            dir.path().join("mb_f32_256.skv").to_str().unwrap(),
+            &explicit_256,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_explicit["chunk_edge"], 256);
+
+        // JSON "auto" works and CompileOptions round-trips cleanly via serde; explicit invalid
+        // numbers including 0 are rejected fail-closed.
+        let serialized_default = serde_json::to_value(CompileOptions::default()).unwrap();
+        assert_eq!(serialized_default["chunk_edge"], "auto");
+        let roundtrip_default: CompileOptions = serde_json::from_value(serialized_default).unwrap();
+        assert_eq!(roundtrip_default.chunk_edge, 0);
+        let serialized_128 = serde_json::to_value(CompileOptions {
+            chunk_edge: 128,
+            ..CompileOptions::default()
+        })
+        .unwrap();
+        assert_eq!(serialized_128["chunk_edge"], 128);
+        let roundtrip_128: CompileOptions = serde_json::from_value(serialized_128).unwrap();
+        assert_eq!(roundtrip_128.chunk_edge, 128);
+        let auto_json: CompileOptions =
+            serde_json::from_value(json!({"chunk_edge": "auto"})).unwrap();
+        assert_eq!(auto_json.chunk_edge, 0);
+        assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": 0})).is_err());
+        assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": 17})).is_err());
+        assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": "big"})).is_err());
     }
 }

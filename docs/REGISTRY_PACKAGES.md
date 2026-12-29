@@ -1,6 +1,6 @@
 # Registry packages
 
-Skarve **0.5.0** has a package for each of three registries:
+Skarve **0.6.0** has a package for each of three registries:
 
 - **PyPI**: `skarve-engine` (module `skarve`, command `skarve`), as source and as wheels
 - **npm**: `@skarve/engine` (ESM, TypeScript declarations and the command `skarve`), with the source, and
@@ -60,8 +60,8 @@ Verify checksums and install them into fresh environments:
 ```sh
 (cd dist/registry-source && sha256sum -c SHA256SUMS)
 python3 -m venv skarve-env
-skarve-env/bin/python -m pip install ./dist/registry-source/skarve_engine-0.5.0.tar.gz
-npm install ./dist/registry-source/skarve-engine-0.5.0.tgz
+skarve-env/bin/python -m pip install ./dist/registry-source/skarve_engine-0.6.0.tar.gz
+npm install ./dist/registry-source/skarve-engine-0.6.0.tgz
 ```
 
 As long as the finished packages of this version are not on npm, the script `install.mjs` compiles the
@@ -71,14 +71,14 @@ library, so don't pass `--ignore-scripts`. With finished packages in the same fo
 python3 scripts/check_npm_packages.py dist/npm
 ```
 
-installs and checks them. For Cargo, extract `skarve-0.5.0.crate` and run
-`cargo install --path ./skarve-0.5.0 --locked`.
+installs and checks them. For Cargo, extract `skarve-0.6.0.crate` and run
+`cargo install --path ./skarve-0.6.0 --locked`.
 
 ## Publishing workflow (maintainers)
 
-1. Tag a verified clean commit on `main` matching `Cargo.toml` (for example `v0.5.0`).
-2. Validate the tag on Linux, macOS, and Windows via GitHub Actions workflow `.github/workflows/release.yml` (`workflow_dispatch`, `tag: v0.5.0`).
-3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.5.0`. It builds and tests the source package and all wheels in unprivileged jobs, then publishes them together via PyPI Trusted Publishing in the `pypi` environment.
+1. Tag a verified clean commit on `main` matching `Cargo.toml` (for example `v0.6.0`).
+2. Validate the tag on Linux, macOS, and Windows via GitHub Actions workflow `.github/workflows/release.yml` (`workflow_dispatch`, `tag: v0.6.0`).
+3. **PyPI (`skarve-engine`)**: Dispatch `.github/workflows/publish-pypi-source.yml` with `tag: v0.6.0`. It builds and tests the source package and all wheels in unprivileged jobs, then publishes them together via PyPI Trusted Publishing in the `pypi` environment.
 4. **crates.io (`skarve`)**: From the clean tagged checkout, run `cargo publish --locked`.
 5. **npm (`@skarve/engine`)**: Take the packages from the same run as the wheels, which has installed and checked them on all systems. The one that depends on the others comes last. If one of the others is missing, Yarn cannot install it:
 

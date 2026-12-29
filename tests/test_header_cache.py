@@ -274,7 +274,32 @@ def test_python_header_cache_geotiff_and_skv(tmp_path: Path):
                 assert payload_gets < base_open_gets + base_query_gets
                 assert any(m == "GET" and rng_h == "bytes=0-0" for m, _, rng_h, _ in skv_reqs)
 
-        # 5. Fail-closed checks: tamper, wrong URL, bad Python types, mutated server ETag.
+        # 5b. Opt-in assume_immutable skips trailing HEAD in infuse & zonal_stats while enforcing If-Match.
+        with skarve.Skarve() as sk:
+            with sk.infuse({
+                "location": url_plain,
+                "http": {"allow_http": True, "header_cache": header_bytes, "assume_immutable": True},
+            }) as imm_src:
+                assert srv.drain() == []
+                imm_res = imm_src.carve(poly, metrics=["sum", "support", "mean", "min", "max", "median"])
+                assert imm_res["bands"] == expected["bands"]
+                imm_reqs = srv.drain()
+                assert sum(1 for m, *_ in imm_reqs if m == "HEAD") == 0
+                assert imm_reqs and all(m == "GET" and im == '"py-etag-v1"' for m, _, _, im in imm_reqs)
+
+        zonal_imm = skarve.zonal_stats(
+            [poly],
+            {"location": url_plain, "http": {"allow_http": True, "header_cache": header_bytes, "assume_immutable": True}},
+            ["sum", "mean", "median"],
+            crs="EPSG:3857",
+            output="records",
+        )
+        assert zonal_imm == expected_zonal
+        zonal_imm_reqs = srv.drain()
+        assert sum(1 for m, *_ in zonal_imm_reqs if m == "HEAD") == 0
+        assert zonal_imm_reqs and all(im == '"py-etag-v1"' for m, _, _, im in zonal_imm_reqs if m == "GET")
+
+        # 6. Fail-closed checks: tamper, wrong URL, bad Python types, weak+immutable, mutated server ETag.
         bad_bytes = bytearray(header_bytes)
         bad_bytes[-1] ^= 0xFF
         with skarve.Skarve() as sk:
@@ -284,6 +309,16 @@ def test_python_header_cache_geotiff_and_skv(tmp_path: Path):
                 sk.infuse({
                     "location": f"http://127.0.0.1:{srv.port}/other.tif",
                     "http": {"allow_http": True, "header_cache": header_bytes},
+                })
+            with pytest.raises(EngineError):
+                sk.infuse({
+                    "location": url_plain,
+                    "http": {
+                        "allow_http": True,
+                        "header_cache": header_bytes,
+                        "require_strong_etag": False,
+                        "assume_immutable": True,
+                    },
                 })
             with pytest.raises(TypeError):
                 sk.infuse({"location": url_b, "http": {"allow_http": True, "header_cache": 12345}})
@@ -305,5 +340,31 @@ def test_python_header_cache_geotiff_and_skv(tmp_path: Path):
             with sk.infuse({"location": url_b, "http": {"allow_http": True, "header_cache": header_bytes}}) as stale2:
                 with pytest.raises(EngineError):
                     stale2.carve(poly, metrics=["sum"])
+            with sk.infuse({
+                "location": url_plain,
+                "http": {"allow_http": True, "header_cache": header_bytes, "assume_immutable": True},
+            }) as stale_imm:
+                with pytest.raises(EngineError):
+                    stale_imm.carve(poly, metrics=["sum"])
     finally:
         srv.close()
+
+
+def test_python_auto_skv_chunk_edge(tmp_path: Path):
+    arr_mb = np.ones((3, 300, 300), dtype=np.float32)
+    tif_mb = tmp_path / "mb300.tif"
+    _write_uncompressed_geotiff(tif_mb, arr_mb, (0.0, 1.0, 0.0, 300.0, 0.0, -1.0), epsg=3857)
+    arr_sb = np.ones((1, 300, 300), dtype=np.float32)
+    tif_sb = tmp_path / "sb300.tif"
+    _write_uncompressed_geotiff(tif_sb, arr_sb, (0.0, 1.0, 0.0, 300.0, 0.0, -1.0), epsg=3857)
+    with skarve.Skarve() as sk:
+        with sk.infuse(tif_mb) as src_mb:
+            rec_auto = src_mb.compile(tmp_path / "mb_auto.skv")
+            assert rec_auto["chunk_edge"] == 128
+            assert rec_auto["predictor"] == "byte_delta_v1"
+            rec_256 = src_mb.compile(tmp_path / "mb_256.skv", chunk_edge=256)
+            assert rec_256["chunk_edge"] == 256
+        with sk.infuse(tif_sb) as src_sb:
+            rec_sb = src_sb.compile(tmp_path / "sb_auto.skv")
+            assert rec_sb["chunk_edge"] == 256
+            assert rec_sb["predictor"] == "byte_delta_v1"

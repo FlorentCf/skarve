@@ -296,7 +296,33 @@ test('SKHD v1 remote header cache enables 0-RTT open for GeoTIFF and SKV in Node
       await engSkv2.close();
     }
 
-    // Fail-closed: tampered blob, wrong URL, mutated ETag (empty & overlapping queries).
+    // Opt-in assume_immutable skips trailing HEAD while keeping If-Match on every payload GET.
+    const engImm = new RasterEngine();
+    try {
+      const imm = await engImm.infuse({
+        location: urlPlain,
+        http: { allow_http: true, header_cache: headerBuf, assume_immutable: true },
+      });
+      assert.deepEqual(srv.drain(), []);
+      const immRes = await imm.carve({ zone: poly, metrics: ['sum', 'support', 'mean', 'min', 'max', 'median'] });
+      assert.deepEqual(immRes.bands, expected.bands);
+      const immReqs = srv.drain();
+      assert.equal(immReqs.filter(r => r.method === 'HEAD').length, 0);
+      assert.ok(immReqs.length > 0 && immReqs.every(r => r.method === 'GET' && r.ifMatch === '"node-etag-v1"'));
+      await imm.close();
+    } finally {
+      await engImm.close();
+    }
+    const zonalImm = await zonalStats(
+      [poly],
+      { location: urlPlain, http: { allow_http: true, headerCache: headerBuf, assume_immutable: true } },
+      ['sum', 'mean', 'median'],
+      { crs: 'EPSG:3857' },
+    );
+    assert.deepEqual(zonalImm, expectedZonal);
+    assert.equal(srv.drain().filter(r => r.method === 'HEAD').length, 0);
+
+    // Fail-closed: tampered blob, wrong URL, weak+immutable, mutated ETag (empty & overlapping queries).
     const badBuf = Buffer.from(headerBuf);
     badBuf[badBuf.length - 1] ^= 0xff;
     const engBad = new RasterEngine();
@@ -309,6 +335,10 @@ test('SKHD v1 remote header cache enables 0-RTT open for GeoTIFF and SKV in Node
         location: `http://127.0.0.1:${srv.port}/other.tif`,
         http: { allow_http: true, header_cache: headerBuf },
       }));
+      await assert.rejects(() => engBad.infuse({
+        location: urlPlain,
+        http: { allow_http: true, header_cache: headerBuf, require_strong_etag: false, assume_immutable: true },
+      }));
       srv.setEtag('"node-etag-v2"');
       const stale1 = await engBad.infuse({ location: urlB, http: { allow_http: true, header_cache: headerBuf } });
       await assert.rejects(() => stale1.carve({ zone: outsidePoly, metrics: ['sum'] }));
@@ -316,6 +346,12 @@ test('SKHD v1 remote header cache enables 0-RTT open for GeoTIFF and SKV in Node
       const stale2 = await engBad.infuse({ location: urlB, http: { allow_http: true, header_cache: headerBuf } });
       await assert.rejects(() => stale2.carve({ zone: poly, metrics: ['sum'] }));
       await stale2.close();
+      const staleImm = await engBad.infuse({
+        location: urlPlain,
+        http: { allow_http: true, header_cache: headerBuf, assume_immutable: true },
+      });
+      await assert.rejects(() => staleImm.carve({ zone: poly, metrics: ['sum'] }));
+      await staleImm.close();
     } finally {
       await engBad.close();
     }

@@ -163,6 +163,7 @@ pub struct RangeSource {
     /// Why this cannot be used any more.
     invalidated: Option<String>,
     verified_query: bool,
+    assume_immutable: bool,
     max_concurrency: usize,
     /// For the requests of several threads at the same time.
     permits: Arc<Permits>,
@@ -259,7 +260,7 @@ impl RangeSource {
     pub(crate) fn end_verified_query(&mut self) -> Result<()> {
         ensure!(self.verified_query, "source has no verified query");
         self.verified_query = false;
-        self.verify_remote()
+        self.verify_remote_physical()
     }
     /// Start another explicitly bounded useful query on the same immutable
     /// source. This does not repair failed handles, replace identity, erase
@@ -427,6 +428,7 @@ impl RangeSource {
             logical_reads: 0,
             invalidated: None,
             verified_query: false,
+            assume_immutable: configured.assume_immutable,
             max_concurrency,
             permits: Arc::new(Permits::new(max_concurrency)),
             next_download_batch: 0,
@@ -527,6 +529,7 @@ impl RangeSource {
                 logical_reads: 0,
                 invalidated: None,
                 verified_query: false,
+                assume_immutable: configured.is_some_and(|c| c.assume_immutable),
                 max_concurrency,
                 permits: Arc::new(Permits::new(max_concurrency)),
                 next_download_batch: 0,
@@ -1302,9 +1305,16 @@ impl RangeSource {
         check_cancel(&self.cancel)?;
         // Explicit transaction mode only: intermediate values remain provisional
         // until end_verified_query physically validates the entire operation.
-        if self.verified_query {
+        // Opt-in assume_immutable mode skips redundant HEAD / bytes=0-0 probes while still
+        // requiring strong ETag + If-Match on every uncached payload GET.
+        if self.verified_query || self.assume_immutable {
             return Ok(());
         }
+        self.verify_remote_physical()
+    }
+    fn verify_remote_physical(&mut self) -> Result<()> {
+        self.check_valid()?;
+        check_cancel(&self.cancel)?;
         // Revalidation must contact the provider even when the byte is cached.
         let bytes = u64::from(self.url.query().is_some());
         check_budget(&self.server.limits, &self.metrics, bytes)?;
@@ -2499,6 +2509,7 @@ mod range_prefetch_tests {
             logical_reads: 0,
             invalidated: None,
             verified_query: false,
+            assume_immutable: false,
             max_concurrency: env_http_concurrency(),
             permits: Arc::new(Permits::new(1)),
             next_download_batch: 0,

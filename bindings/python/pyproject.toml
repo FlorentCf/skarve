@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skarve-engine"
-version = "0.5.0"
+version = "0.6.0"
 description = "Fast and exact zonal statistics of GeoTIFF, COG and Zarr rasters, for any number of polygons"
 readme = "README.md"
 license = "Apache-2.0"

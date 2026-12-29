@@ -190,6 +190,7 @@ spec = {
 | `fused_open` | `false` | `true` | Whether to save the check that a file is still the same between opening it and the first query. It is checked with each download and after the query in any case. |
 | `metadata_prefetch_bytes` | 0 | 64 KiB | How much of a GeoTIFF file to get with the first request, up to 512 KiB. Most files have everything there that has to be known about them. |
 | `header_cache` (`header_cache_base64`, `header_cache_path`) | none | none | Checksummed, credential-free `SKHD` v1 metadata snapshot exported via `Source.export_header()` / `source.exportHeader()` for zero-RTT cold opens on remote GeoTIFF/COG and `.skv` sources. Presigned query parameters are stripped from the cache key; every payload GET still sends `If-Match` and the first query still verifies the version with a final `HEAD`. |
+| `assume_immutable` | `false` | `false` | Strictly opt-in for immutable, version-pinned URLs: skips trailing `HEAD` / `bytes=0-0` probes on ordinary queries while still requiring a strong `ETag` and sending `If-Match` on every uncached payload `GET` (failing closed with HTTP 412 if mutated). Paired with `header_cache`, cold queries take a single network round trip. |
 
 Three things decide how long a query takes: how long the server needs for an answer, how many
 requests are sent at the same time, and how fast the connection is. `zonal_stats` knows which tiles
@@ -229,9 +230,12 @@ rows = skarve.zonal_stats(
 
 Query parameters and credentials are stripped from the canonical cache key, so rotating presigned
 URLs for the same object hit the same cached header without storing secrets. Every uncached
-payload `GET` still sends `If-Match` and the first query still verifies the remote object version
-(`HEAD`, or conditional `GET bytes=0-0` on signed query URLs), failing closed if the remote file
-changed.
+payload `GET` still sends `If-Match` and by default the first query still verifies the remote
+object version (`HEAD`, or conditional `GET bytes=0-0` on signed query URLs), failing closed if
+the remote file changed. If your remote object URL is version-pinned or content-addressed, you
+can additionally opt into `"assume_immutable": True` (requires a strong `ETag`) to omit the
+trailing verification probe while keeping `If-Match` enforced on every payload `GET`, reducing a
+cold query to a single parallel tile round trip.
 
 ### If something goes wrong
 

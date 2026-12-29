@@ -1,14 +1,14 @@
 # Install Skarve
 
-If 0.5.0 is not on your registry yet, you can [use a wheel from GitHub or build
+If 0.6.0 is not on your registry yet, you can [use a wheel from GitHub or build
 from a checkout](#from-a-checkout).
 
 | For | Install | You get |
 |---|---|---|
-| Python 3.10 or later | `pip install skarve-engine==0.5.0` | `import skarve` and the command `skarve` |
-| Node.js 20 or later | `npm install @skarve/engine@0.5.0` | `import { zonalStats } from '@skarve/engine'`, with types, and the command `skarve` |
-| Rust | `cargo add skarve@0.5.0` | the library `raster_engine`, see the [Rust guide](rust.md) |
-| Command line only | `uv tool install skarve-engine==0.5.0` or `pipx install skarve-engine==0.5.0` | the command `skarve` |
+| Python 3.10 or later | `pip install skarve-engine==0.6.0` | `import skarve` and the command `skarve` |
+| Node.js 20 or later | `npm install @skarve/engine@0.6.0` | `import { zonalStats } from '@skarve/engine'`, with types, and the command `skarve` |
+| Rust | `cargo add skarve@0.6.0` | the library `raster_engine`, see the [Rust guide](rust.md) |
+| Command line only | `uv tool install skarve-engine==0.6.0` or `pipx install skarve-engine==0.6.0` | the command `skarve` |
 | C | a build of the library, see [below](#build-and-test-from-source) | [`skarve_v05.h`](../include/skarve_v05.h), [`skarve_bulk.h`](../include/skarve_bulk.h), [`skarve_source_buffer.h`](../include/skarve_source_buffer.h) |
 
 ## Finished packages
@@ -39,7 +39,7 @@ Zones can be GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, in
 any [coordinate system](coordinate-systems.md). For the other formats that GDAL knows, there is
 
 ```sh
-pip install "skarve-engine[geo]==0.5.0"
+pip install "skarve-engine[geo]==0.6.0"
 ```
 
 which also installs [GeoPandas](https://geopandas.org/), PyArrow and
@@ -80,8 +80,8 @@ The finished packages are built without GDAL. To build one with GDAL, install
 [GDAL and Rust](#builds-from-source) first:
 
 ```sh
-SKARVE_GDAL=1 pip install --no-binary skarve-engine skarve-engine==0.5.0
-SKARVE_GDAL=1 npm install @skarve/engine@0.5.0
+SKARVE_GDAL=1 pip install --no-binary skarve-engine skarve-engine==0.6.0
+SKARVE_GDAL=1 npm install @skarve/engine@0.6.0
 ```
 
 `sk.call({"op": "backends"})["gdal"]` tells whether a build has GDAL.
@@ -107,12 +107,12 @@ instead:
 | `SKARVE_PURE_RUST=1` | Also build without the C libraries for DEFLATE and ZSTD. Their Rust counterparts are 2 to 5 times as slow. `npm` also builds if there is a finished package |
 | `CARGO_BUILD_JOBS=8` | Compile up to 8 files at once, instead of 2 |
 
-`cargo install skarve --version 0.5.0 --locked` installs the command `skarve`, also by its older name
+`cargo install skarve --version 0.6.0 --locked` installs the command `skarve`, also by its older name
 `raster-engine`. It doesn't look for GDAL but expects it. Tell it to build without, or without both:
 
 ```sh
-cargo install skarve --version 0.5.0 --locked --no-default-features --features fast-codecs
-cargo install skarve --version 0.5.0 --locked --no-default-features
+cargo install skarve --version 0.6.0 --locked --no-default-features --features fast-codecs
+cargo install skarve --version 0.6.0 --locked --no-default-features
 ```
 
 ### GDAL on Linux
@@ -178,9 +178,9 @@ python3 -m venv .venv
 Then install the one you need:
 
 ```sh
-.venv/bin/python -m pip install dist/registry-source/skarve_engine-0.5.0.tar.gz
+.venv/bin/python -m pip install dist/registry-source/skarve_engine-0.6.0.tar.gz
 .venv/bin/python -m skarve smoke
-npm install /path/to/skarve/dist/registry-source/skarve-engine-0.5.0.tgz
+npm install /path/to/skarve/dist/registry-source/skarve-engine-0.6.0.tgz
 cargo install --path . --locked
 ```
 
