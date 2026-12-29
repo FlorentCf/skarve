@@ -1671,16 +1671,20 @@ impl Job {
                                 )?;
                             }
                         }
-                        if let Some(res) = source.reduce_native_batch_tiles(
-                            &native_tiles,
-                            output_group,
-                            group_start,
-                            &exec_options,
-                            self.spec.budget.tile_bytes,
-                            threads,
-                            &mut accumulators,
-                            cancel,
-                        )? {
+                        let native_res = {
+                            let _scan = crate::source::Scan::bounded(source);
+                            source.reduce_native_batch_tiles(
+                                &native_tiles,
+                                output_group,
+                                group_start,
+                                &exec_options,
+                                self.spec.budget.tile_bytes,
+                                threads,
+                                &mut accumulators,
+                                cancel,
+                            )?
+                        };
+                        if let Some(res) = native_res {
                             self.metrics.decoded_value_bytes += io.bytes - trial_io.bytes;
                             io = trial_io;
                             contributions = trial_contrib;

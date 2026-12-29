@@ -82,12 +82,20 @@ def text(crs):
     fast = _fast_code(crs)
     if fast is not None:
         return fast
+    if isinstance(crs, str):
+        return _text_str(crs)
     if hasattr(crs, "to_authority") and hasattr(crs, "to_wkt"):
         return _text(crs)
     found = known(crs)
     if found is None:
         return f"EPSG:{crs}" if isinstance(crs, int) and not isinstance(crs, bool) else str(crs)
     return _text(found)
+
+
+@functools.lru_cache(maxsize=64)
+def _text_str(crs):
+    found = known(crs)
+    return crs if found is None else _text(found)
 
 
 @functools.lru_cache(maxsize=64)

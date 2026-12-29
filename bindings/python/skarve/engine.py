@@ -64,6 +64,9 @@ _LOADED_LIBS_LOCK = threading.Lock()
 MAX_BANDS = 65_535
 SKARVE_MEMORY_MODE_COPY = 0
 SKARVE_MEMORY_MODE_PINNED = 1
+SKARVE_MEMORY_MODE_BORROWED = 2
+_MAX_MEMORY_BYTES = 2 << 30
+_READ_CRS_CACHE: dict[tuple[str, tuple[str, ...]], tuple[str, tuple[float, ...]]] = {}
 
 _NUMPY_KIND_SIZE_TO_SCALAR = {
     ("u", 1): 0,  # Byte
@@ -173,15 +176,30 @@ class ArrowCResult:
             pass
 
 
+_DEFAULT_LIB: ctypes.CDLL | None = None
+
+
 def load_library(library=None):
+    global _DEFAULT_LIB
+    is_default = (
+        library is None
+        and not os.environ.get("SKARVE_LIBRARY")
+        and not os.environ.get("RASTER_ENGINE_LIB")
+    )
+    if is_default and _DEFAULT_LIB is not None:
+        return _DEFAULT_LIB
     path = _resolve_library_path(library)
     key = os.path.realpath(path) if os.path.exists(path) else path
     cached = _LOADED_LIBS.get(key)
     if cached is not None:
+        if is_default:
+            _DEFAULT_LIB = cached
         return cached
     with _LOADED_LIBS_LOCK:
         cached = _LOADED_LIBS.get(key)
         if cached is not None:
+            if is_default:
+                _DEFAULT_LIB = cached
             return cached
         try:
             lib = ctypes.CDLL(path)
@@ -198,6 +216,8 @@ def load_library(library=None):
                 raise EngineError(f"Skarve could not load its native runtime ({error}). {RUNTIME_HELP}") from error
         projection.help_engine(lib)
         _LOADED_LIBS[key] = lib
+        if is_default:
+            _DEFAULT_LIB = lib
         return lib
 
 
@@ -421,6 +441,8 @@ class Engine:
         self._active_async_request = None
         self.last_call_profile = None
         self._source_sequence = 0
+        self._ask_cache = {}
+        self._reg_mem_fn = None
         # Arrays that native sources read in place, by source ID. The native engine keeps plain
         # pointers to them, so they stay here until it has closed the source or itself.
         self._pinned_arrays = {}
@@ -493,10 +515,14 @@ class Engine:
 
     def _ask(self, function, request, *pointers):
         """What a function answers that takes a request as JSON, and addresses of Arrow structures."""
-        function = getattr(self._lib, function)
-        function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * len(pointers)]
-        function.restype = ctypes.c_void_p
-        encoded = json.dumps(request).encode()
+        key = (function, len(pointers))
+        cached = self._ask_cache.get(key)
+        if cached is None:
+            cached = getattr(self._lib, function)
+            cached.argtypes = [ctypes.c_void_p, ctypes.c_char_p, *[ctypes.c_void_p] * len(pointers)]
+            cached.restype = ctypes.c_void_p
+            self._ask_cache[key] = cached
+        encoded = json.dumps(request, separators=(",", ":")).encode()
         if not self._guard.acquire(blocking=False):
             raise EngineError("session busy; use separate bounded sessions")
         try:
@@ -504,7 +530,7 @@ class Engine:
                 if not self._handle:
                     raise EngineError("engine is closed")
                 handle = self._handle
-            pointer = function(handle, encoded, *pointers)
+            pointer = cached(handle, encoded, *pointers)
             if not pointer:
                 raise EngineError("native returned null")
             try:
@@ -769,13 +795,16 @@ class Engine:
                 if not self._handle:
                     raise EngineError("engine is closed")
                 handle = self._handle
-            fn = self._lib.re_register_memory_source
-            fn.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_char_p,
-                ctypes.POINTER(_SkarveMemoryRasterC),
-            ]
-            fn.restype = ctypes.c_void_p
+            fn = self._reg_mem_fn
+            if fn is None:
+                fn = self._lib.re_register_memory_source
+                fn.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.POINTER(_SkarveMemoryRasterC),
+                ]
+                fn.restype = ctypes.c_void_p
+                self._reg_mem_fn = fn
             # Pin first: an interrupt can be raised as soon as the native call returns.
             pins = self._pinned_arrays.setdefault(id, [])
             if not copy:
@@ -790,6 +819,150 @@ class Engine:
             if not response["ok"]:
                 if not copy:
                     pins.pop()  # Another source may still use this ID and its own arrays.
+                raise EngineError(response["error"])
+            return Source(self, id, response["result"])
+        finally:
+            self._guard.release()
+
+    def _register_borrowed_array(
+        self,
+        arr,
+        transform,
+        crs,
+        *,
+        nodata=None,
+        scale=1.0,
+        offset=0.0,
+        allow_rotated=True,
+    ):
+        """Zero-copy single-call registration for synchronous `zonal_stats` / `prepare_zones`.
+
+        Returns `None` when `arr` needs a Python fallback reader (e.g. MaskedArray, unsupported
+        dtype, big-endian, column-strided/negative-strided layout, or >2 GiB span).
+        """
+        import numpy as np
+
+        if not isinstance(arr, np.ndarray) or isinstance(arr, np.ma.MaskedArray):
+            return None
+        if not isinstance(crs, str) or not crs:
+            return None
+        if arr.ndim not in (2, 3) or arr.size == 0:
+            return None
+        scalar_code = _NUMPY_KIND_SIZE_TO_SCALAR.get((arr.dtype.kind, arr.dtype.itemsize))
+        if scalar_code is None:
+            return None
+        byteorder = arr.dtype.byteorder
+        if byteorder not in ("<", "|") and not (byteorder == "=" and sys.byteorder == "little"):
+            return None
+
+        itemsize = int(arr.dtype.itemsize)
+        if arr.ndim == 2:
+            height, width = int(arr.shape[0]), int(arr.shape[1])
+            band_arrays = [arr]
+        else:
+            band_count, height, width = int(arr.shape[0]), int(arr.shape[1]), int(arr.shape[2])
+            if not (1 <= band_count <= MAX_BANDS):
+                return None
+            band_arrays = [arr[b] for b in range(band_count)]
+        if height <= 0 or width <= 0:
+            return None
+
+        band_count = len(band_arrays)
+        row_bytes = width * itemsize
+        total_bytes = 0
+        for b_arr in band_arrays:
+            if b_arr.strides[1] != itemsize or b_arr.strides[0] < row_bytes:
+                return None
+            total_bytes += (height - 1) * int(b_arr.strides[0]) + row_bytes
+            if total_bytes > _MAX_MEMORY_BYTES:
+                return None
+
+        def _per_band(val, default):
+            if val is None:
+                return [default] * band_count
+            if isinstance(val, (list, tuple)) and not isinstance(val, (str, bytes)):
+                return list(val)
+            return [val] * band_count
+
+        nodata_list = _per_band(nodata, None)
+        scale_list = [float(x) for x in _per_band(scale, 1.0)]
+        offset_list = [float(x) for x in _per_band(offset, 0.0)]
+        if len(nodata_list) != band_count or len(scale_list) != band_count or len(offset_list) != band_count:
+            return None
+
+        c_bands = (_SkarveMemoryBandC * band_count)()
+        for idx, b_arr in enumerate(band_arrays):
+            row_stride = int(b_arr.strides[0])
+            accessible_bytes = (height - 1) * row_stride + row_bytes
+            nd = nodata_list[idx]
+            has_nd = 0
+            nd_val = 0.0
+            if nd is not None:
+                nd_f = float(nd)
+                # Non-finite values are always treated as missing in zonal_stats (matching reader.py).
+                if nd_f - nd_f == 0.0:
+                    has_nd = 1
+                    nd_val = nd_f
+            c_bands[idx] = _SkarveMemoryBandC(
+                data=int(b_arr.ctypes.data),
+                data_len=accessible_bytes,
+                row_stride_bytes=row_stride,
+                mask=None,
+                mask_len=0,
+                mask_row_stride_bytes=0,
+                scalar_type=scalar_code,
+                has_nodata=has_nd,
+                nodata=nd_val,
+                scale=scale_list[idx],
+                offset=offset_list[idx],
+                unit=None,
+                description=None,
+            )
+
+        self._source_sequence += 1
+        id = f"__skarve_mem_{self._source_sequence}"
+        crs_bytes = crs.encode("utf-8")
+        id_bytes = id.encode("utf-8")
+        c_transform = (ctypes.c_double * 6)(*transform)
+        c_raster = _SkarveMemoryRasterC(
+            width=width,
+            height=height,
+            transform=c_transform,
+            crs=crs_bytes,
+            bands=c_bands,
+            band_count=band_count,
+            mode=SKARVE_MEMORY_MODE_BORROWED,
+            allow_rotated=1 if allow_rotated else 0,
+        )
+
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            fn = self._reg_mem_fn
+            if fn is None:
+                fn = self._lib.re_register_memory_source
+                fn.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.POINTER(_SkarveMemoryRasterC),
+                ]
+                fn.restype = ctypes.c_void_p
+                self._reg_mem_fn = fn
+            pins = self._pinned_arrays.setdefault(id, [])
+            pins.append((arr, band_arrays))
+            pointer = fn(handle, id_bytes, ctypes.byref(c_raster))
+            if not pointer:
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+            if not response["ok"]:
+                pins.pop()
                 raise EngineError(response["error"])
             return Source(self, id, response["result"])
         finally:
@@ -811,8 +984,18 @@ class Engine:
 
         `crs` is a name, a definition, or a dictionary with the attributes of a CF grid mapping.
         """
-        units = [unit if isinstance(unit, str) else "" for unit in units]
-        found = self.call(dict(op="read_crs", crs=crs, units=units))
+        units_tuple = tuple(unit if isinstance(unit, str) else "" for unit in units)
+        if isinstance(crs, str):
+            cache_key = (crs, units_tuple)
+            cached = _READ_CRS_CACHE.get(cache_key)
+            if cached is not None:
+                return cached[0], list(cached[1])
+            found = self.call(dict(op="read_crs", crs=crs, units=list(units_tuple)))
+            if len(_READ_CRS_CACHE) >= 64:
+                _READ_CRS_CACHE.clear()
+            _READ_CRS_CACHE[cache_key] = (found["crs"], tuple(found["factors"]))
+            return found["crs"], found["factors"]
+        found = self.call(dict(op="read_crs", crs=crs, units=list(units_tuple)))
         return found["crs"], found["factors"]
 
     def carve_partial(self, zone, *, source=None, spec=None, bands=None, metrics=None,

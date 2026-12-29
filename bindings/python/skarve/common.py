@@ -20,6 +20,9 @@ GEO = {"geopandas", "numpy", "pandas", "pyarrow", "pyogrio", "pyproj", "rasterio
 
 def need(module, purpose, *, hint=None):
     """A module of another package, without which this package does all the rest."""
+    found = sys.modules.get(module)
+    if found is not None:
+        return found
     try:
         return importlib.import_module(module)
     except ModuleNotFoundError as error:

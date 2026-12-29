@@ -397,24 +397,31 @@ def test_files_that_rioxarray_opened(tmp_path, values, monkeypatch, rioxarray):
     path = write(tmp_path / "raster.tif", "GTiff", values, nodata=7, tiled=True, blockxsize=64, blockysize=64)
     with rasterio.open(path, "r+") as dataset:
         dataset.scales, dataset.offsets = (0.5, 1, 2), (0, 3, 1)
-    through_python, register = [], reader.Reader.register
+    through_array, register, borrow = [], reader.Reader.register, Engine._register_borrowed_array
 
-    def notice(self, engine):
-        through_python.append(self)
+    def notice_reader(self, engine):
+        through_array.append("reader")
         return register(self, engine)
 
-    monkeypatch.setattr(reader.Reader, "register", notice)
+    def notice_borrow(self, *args, **kwargs):
+        source = borrow(self, *args, **kwargs)
+        if source is not None:
+            through_array.append("borrowed")
+        return source
+
+    monkeypatch.setattr(reader.Reader, "register", notice_reader)
+    monkeypatch.setattr(Engine, "_register_borrowed_array", notice_borrow)
 
     def open_file(**options):
         return rioxarray.open_rasterio(path, **options)
 
     def check(array, is_read_directly):
-        through_python.clear()
+        through_array.clear()
         result = statistics(array)
-        assert len(through_python) == (0 if is_read_directly else 1)
+        assert len(through_array) == (0 if is_read_directly else 1)
         # xarray computes with Float32 here.
         np.testing.assert_allclose(result, statistics(array.load()), rtol=1e-6)
-        assert len(through_python) == (1 if is_read_directly else 2)
+        assert len(through_array) == (1 if is_read_directly else 2)
 
     np.testing.assert_array_equal(statistics(open_file()), statistics(path))
     for options in ({}, {"masked": True}, {"mask_and_scale": True}, {"lock": False}):
@@ -508,3 +515,83 @@ def test_data_array_edge_cases():
     )
     with pytest.raises(ValueError, match="not evenly spaced"):
         data_arrays.in_memory(nan_coords, lambda crs, _units=None: (crs, [1.0, 1.0]))
+
+
+def test_borrowed_array_and_data_array_fast_path_parity(values, monkeypatch):
+    """Direct zero-copy borrowed NumPy/DataArray paths must match CallerSource bit-for-bit."""
+    from skarve import prepare_zones
+
+    f32 = values.astype("float32") / 7.0
+    f32[0, 45:55, 35:45] = np.nan
+    f32[1, 130:145, 190:210] = np.inf
+    f32[2, 10:20, 10:20] = -9999.0
+    da = data_array(f32, _FillValue=-9999.0, scales=(0.5, 1.0, 2.0), offsets=(1.0, -2.0, 0.25))
+    weights = np.abs(f32[0]) + 1.0
+
+    # Verify fast path actually engages (no Reader.register for eligible arrays/DataArrays).
+    readers_used, orig_reg = [], reader.Reader.register
+    monkeypatch.setattr(reader.Reader, "register", lambda self, eng: (readers_used.append(1), orig_reg(self, eng))[1])
+
+    res_arr_1 = of_array(f32, nodata=-9999.0, threads=1)
+    res_arr_4 = of_array(f32, nodata=-9999.0, threads=4)
+    res_da_1 = statistics(da, nodata=[0.0], threads=1)
+    res_da_4 = statistics(da, nodata=[0.0], threads=4)
+    res_w_fast = zonal_stats(ZONES, f32[0], "weighted_sum weighted_mean", transform=TRANSFORM,
+                             weights=weights, nodata=-9999.0, threads=4).to_numpy(float)
+    assert readers_used == []
+
+    # Compare bit-for-bit against forced Reader fallback.
+    monkeypatch.setattr(Engine, "_register_borrowed_array", lambda *a, **kw: None)
+    ref_arr = of_array(f32, nodata=-9999.0, threads=1)
+    ref_da = statistics(da, nodata=[0.0], threads=1)
+    ref_w = zonal_stats(ZONES, f32[0], "weighted_sum weighted_mean", transform=TRANSFORM,
+                        weights=weights, nodata=-9999.0, threads=1).to_numpy(float)
+    assert len(readers_used) >= 3
+
+    np.testing.assert_array_equal(res_arr_1, ref_arr)
+    np.testing.assert_array_equal(res_arr_4, ref_arr)
+    np.testing.assert_array_equal(res_da_1, ref_da)
+    np.testing.assert_array_equal(res_da_4, ref_da)
+    np.testing.assert_array_equal(res_w_fast, ref_w)
+
+    # Restore borrowed path and test sliced views, Fortran order, big-endian, negative stride, and ZonalPlan.
+    monkeypatch.undo()
+    sub = f32[:, 10:250, 15:315]
+    sub_t = TRANSFORM @ Affine.translation(15, 10)
+    np.testing.assert_array_equal(
+        statistics(sub, transform=sub_t, nodata=-9999.0, threads=4),
+        statistics(np.ascontiguousarray(sub), transform=sub_t, nodata=-9999.0, threads=1),
+    )
+    np.testing.assert_array_equal(
+        of_array(np.asfortranarray(f32), nodata=-9999.0, threads=2),
+        ref_arr,
+    )
+    np.testing.assert_array_equal(
+        of_array(f32.astype(">f4"), nodata=-9999.0, threads=2),
+        ref_arr,
+    )
+    with prepare_zones(ZONES, f32, transform=TRANSFORM) as plan:
+        np.testing.assert_array_equal(
+            plan.zonal_stats(f32, STATS, transform=TRANSFORM, nodata=-9999.0, threads=4).to_numpy(float),
+            ref_arr,
+        )
+        np.testing.assert_array_equal(
+            plan.zonal_stats(da, STATS, nodata=[0.0], threads=4).to_numpy(float),
+            ref_da,
+        )
+    # Fallback edge cases: MaskedArray, bool/float16/int64, CRS-less array, and records output.
+    masked = np.ma.masked_where(f32[0] == -9999.0, f32[0])
+    np.testing.assert_array_equal(
+        zonal_stats(ZONES, masked, "sum mean min max", transform=TRANSFORM, threads=2).to_numpy(float),
+        zonal_stats(ZONES, f32[0], "sum mean min max", transform=TRANSFORM, nodata=-9999.0, threads=1).to_numpy(float),
+    )
+    for dt in (np.bool_, np.float16, np.int64):
+        casted = (values[0] % 7).astype(dt)
+        got = zonal_stats(ZONES, casted, "sum count", transform=TRANSFORM, threads=2).to_numpy(float)
+        expected = zonal_stats(ZONES, casted.astype(np.float64), "sum count", transform=TRANSFORM, threads=1).to_numpy(float)
+        np.testing.assert_array_equal(got, expected)
+    plain_zones = [geom.__geo_interface__ for geom in ZONES.geometry]
+    recs = zonal_stats(plain_zones, f32[0], "sum mean min max count", transform=TRANSFORM,
+                       nodata=-9999.0, output="records", threads=2)
+    assert len(recs) == len(plain_zones)
+    assert set(recs[0].keys()) == {"sum", "mean", "min", "max", "count"}

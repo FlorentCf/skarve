@@ -695,6 +695,266 @@ unsafe fn reduce_u8_avx2_masked<
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_f32_spans_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<f32>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let mut sum0_v = _mm256_setzero_pd();
+    let mut comp0_v = _mm256_setzero_pd();
+    let mut sum1_v = _mm256_setzero_pd();
+    let mut comp1_v = _mm256_setzero_pd();
+    let mut min_f8 = _mm256_set1_ps(f32::INFINITY);
+    let mut max_f8 = _mm256_set1_ps(f32::NEG_INFINITY);
+    let mut min_f4 = _mm_set1_ps(f32::INFINITY);
+    let mut max_f4 = _mm_set1_ps(f32::NEG_INFINITY);
+
+    let abs_mask_f8 = _mm256_castsi256_ps(_mm256_set1_epi32(0x7fff_ffffu32 as i32));
+    let pos_inf_f8 = _mm256_set1_ps(f32::INFINITY);
+    let has_nd = nodata.is_some();
+    let v_nd_f8 = _mm256_set1_ps(nodata.unwrap_or(0.0));
+    let abs_mask_f4 = _mm256_castps256_ps128(abs_mask_f8);
+    let pos_inf_f4 = _mm256_castps256_ps128(pos_inf_f8);
+    let v_nd_f4 = _mm256_castps256_ps128(v_nd_f8);
+
+    let mut count = 0usize;
+    let mut tail_sum = Sum::default();
+    let mut tail_min = f64::INFINITY;
+    let mut tail_max = f64::NEG_INFINITY;
+
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let start = s.start + col_offset;
+        let end = s.end + col_offset;
+        if start >= end {
+            continue;
+        }
+        let row = s.row + row_offset;
+        let idx0 = row * width + start;
+        let idx1 = row * width + end;
+        let bytes = &samples[idx0 * 4..idx1 * 4];
+        let n = end - start;
+        let base = bytes.as_ptr() as *const f32;
+        let mut i = 0usize;
+
+        while i + 8 <= n {
+            let f8 = unsafe { _mm256_loadu_ps(base.add(i)) };
+            let abs_f8 = _mm256_and_ps(f8, abs_mask_f8);
+            let mut valid8 = _mm256_cmp_ps::<_CMP_LT_OQ>(abs_f8, pos_inf_f8);
+            if has_nd {
+                let neq_nd = _mm256_cmp_ps::<_CMP_NEQ_OQ>(f8, v_nd_f8);
+                valid8 = _mm256_and_ps(valid8, neq_nd);
+            }
+            let bits = _mm256_movemask_ps(valid8) as u32;
+            if bits == 0xFF {
+                count += 8;
+                if NEED_SUM {
+                    let x0 = _mm256_cvtps_pd(_mm256_castps256_ps128(f8));
+                    let x1 = _mm256_cvtps_pd(_mm256_extractf128_ps::<1>(f8));
+                    let s0 = _mm256_add_pd(sum0_v, x0);
+                    let s1 = _mm256_add_pd(sum1_v, x1);
+                    let v0 = _mm256_sub_pd(s0, sum0_v);
+                    let v1 = _mm256_sub_pd(s1, sum1_v);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0_v, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    let e1 = _mm256_add_pd(
+                        _mm256_sub_pd(sum1_v, _mm256_sub_pd(s1, v1)),
+                        _mm256_sub_pd(x1, v1),
+                    );
+                    sum0_v = s0;
+                    sum1_v = s1;
+                    comp0_v = _mm256_add_pd(comp0_v, e0);
+                    comp1_v = _mm256_add_pd(comp1_v, e1);
+                }
+                if NEED_MIN {
+                    min_f8 = _mm256_min_ps(min_f8, f8);
+                }
+                if NEED_MAX {
+                    max_f8 = _mm256_max_ps(max_f8, f8);
+                }
+            } else if bits != 0 {
+                count += bits.count_ones() as usize;
+                if NEED_SUM {
+                    let vf8 = _mm256_and_ps(f8, valid8);
+                    let x0 = _mm256_cvtps_pd(_mm256_castps256_ps128(vf8));
+                    let x1 = _mm256_cvtps_pd(_mm256_extractf128_ps::<1>(vf8));
+                    let s0 = _mm256_add_pd(sum0_v, x0);
+                    let s1 = _mm256_add_pd(sum1_v, x1);
+                    let v0 = _mm256_sub_pd(s0, sum0_v);
+                    let v1 = _mm256_sub_pd(s1, sum1_v);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0_v, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    let e1 = _mm256_add_pd(
+                        _mm256_sub_pd(sum1_v, _mm256_sub_pd(s1, v1)),
+                        _mm256_sub_pd(x1, v1),
+                    );
+                    sum0_v = s0;
+                    sum1_v = s1;
+                    comp0_v = _mm256_add_pd(comp0_v, e0);
+                    comp1_v = _mm256_add_pd(comp1_v, e1);
+                }
+                if NEED_MIN {
+                    let cand = _mm256_blendv_ps(min_f8, f8, valid8);
+                    min_f8 = _mm256_min_ps(min_f8, cand);
+                }
+                if NEED_MAX {
+                    let cand = _mm256_blendv_ps(max_f8, f8, valid8);
+                    max_f8 = _mm256_max_ps(max_f8, cand);
+                }
+            }
+            i += 8;
+        }
+
+        if i + 4 <= n {
+            let f4 = unsafe { _mm_loadu_ps(base.add(i)) };
+            let abs_f4 = _mm_and_ps(f4, abs_mask_f4);
+            let mut valid4 = _mm_cmp_ps::<_CMP_LT_OQ>(abs_f4, pos_inf_f4);
+            if has_nd {
+                let neq_nd = _mm_cmp_ps::<_CMP_NEQ_OQ>(f4, v_nd_f4);
+                valid4 = _mm_and_ps(valid4, neq_nd);
+            }
+            let bits = _mm_movemask_ps(valid4) as u32;
+            if bits == 0xF {
+                count += 4;
+                if NEED_SUM {
+                    let x0 = _mm256_cvtps_pd(f4);
+                    let s0 = _mm256_add_pd(sum0_v, x0);
+                    let v0 = _mm256_sub_pd(s0, sum0_v);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0_v, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    sum0_v = s0;
+                    comp0_v = _mm256_add_pd(comp0_v, e0);
+                }
+                if NEED_MIN {
+                    min_f4 = _mm_min_ps(min_f4, f4);
+                }
+                if NEED_MAX {
+                    max_f4 = _mm_max_ps(max_f4, f4);
+                }
+            } else if bits != 0 {
+                count += bits.count_ones() as usize;
+                if NEED_SUM {
+                    let vf4 = _mm_and_ps(f4, valid4);
+                    let x0 = _mm256_cvtps_pd(vf4);
+                    let s0 = _mm256_add_pd(sum0_v, x0);
+                    let v0 = _mm256_sub_pd(s0, sum0_v);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0_v, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    sum0_v = s0;
+                    comp0_v = _mm256_add_pd(comp0_v, e0);
+                }
+                if NEED_MIN {
+                    let cand = _mm_blendv_ps(min_f4, f4, valid4);
+                    min_f4 = _mm_min_ps(min_f4, cand);
+                }
+                if NEED_MAX {
+                    let cand = _mm_blendv_ps(max_f4, f4, valid4);
+                    max_f4 = _mm_max_ps(max_f4, cand);
+                }
+            }
+            i += 4;
+        }
+
+        while i < n {
+            let v = unsafe { base.add(i).read_unaligned() };
+            if v.is_finite() && nodata != Some(v) {
+                let vf = v as f64;
+                if NEED_SUM {
+                    tail_sum.add(vf);
+                }
+                count += 1;
+                if NEED_MIN {
+                    tail_min = tail_min.min(vf);
+                }
+                if NEED_MAX {
+                    tail_max = tail_max.max(vf);
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM && count > 0 {
+        let mut s0 = [0.0f64; 4];
+        let mut c0 = [0.0f64; 4];
+        let mut s1 = [0.0f64; 4];
+        let mut c1 = [0.0f64; 4];
+        unsafe {
+            _mm256_storeu_pd(s0.as_mut_ptr(), sum0_v);
+            _mm256_storeu_pd(c0.as_mut_ptr(), comp0_v);
+            _mm256_storeu_pd(s1.as_mut_ptr(), sum1_v);
+            _mm256_storeu_pd(c1.as_mut_ptr(), comp1_v);
+        }
+        for k in 0..4 {
+            out.sum.add(s0[k]);
+            out.sum.add(c0[k]);
+            out.sum.add(s1[k]);
+            out.sum.add(c1[k]);
+        }
+        out.sum.merge(tail_sum);
+    }
+    if NEED_MIN && count > 0 {
+        let mut m8 = [f32::INFINITY; 8];
+        let mut m4 = [f32::INFINITY; 4];
+        unsafe {
+            _mm256_storeu_ps(m8.as_mut_ptr(), min_f8);
+            _mm_storeu_ps(m4.as_mut_ptr(), min_f4);
+        }
+        let mut mn = tail_min;
+        for v in m8 {
+            mn = mn.min(v as f64);
+        }
+        for v in m4 {
+            mn = mn.min(v as f64);
+        }
+        out.min = mn;
+    }
+    if NEED_MAX && count > 0 {
+        let mut m8 = [f32::NEG_INFINITY; 8];
+        let mut m4 = [f32::NEG_INFINITY; 4];
+        unsafe {
+            _mm256_storeu_ps(m8.as_mut_ptr(), max_f8);
+            _mm_storeu_ps(m4.as_mut_ptr(), max_f4);
+        }
+        let mut mx = tail_max;
+        for v in m8 {
+            mx = mx.max(v as f64);
+        }
+        for v in m4 {
+            mx = mx.max(v as f64);
+        }
+        out.max = mx;
+    }
+    Ok(out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
 unsafe fn reduce_f32_avx2_nomask<
     const NEED_SUM: bool,
     const NEED_MIN: bool,
@@ -703,124 +963,25 @@ unsafe fn reduce_f32_avx2_nomask<
     bytes: &[u8],
     nodata: Option<f32>,
 ) -> SpanStats {
-    use std::arch::x86_64::*;
-
+    static NEVER_CANCEL: AtomicBool = AtomicBool::new(false);
     let n = bytes.len() / 4;
-    let mut sum_v = _mm256_setzero_pd();
-    let mut comp_v = _mm256_setzero_pd();
-    let mut min_v = _mm256_set1_pd(f64::INFINITY);
-    let mut max_v = _mm256_set1_pd(f64::NEG_INFINITY);
-    let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fff_ffff_ffff_ffffu64 as i64));
-    let pos_inf = _mm256_set1_pd(f64::INFINITY);
-    let has_nd = nodata.is_some();
-    let v_nd = _mm256_set1_pd(nodata.unwrap_or(0.0) as f64);
-
-    let mut count = 0usize;
-    let mut i = 0usize;
-    let base = bytes.as_ptr();
-    while i + 4 <= n {
-        let f4 = unsafe { _mm_loadu_ps(base.add(i * 4).cast()) };
-        let x = _mm256_cvtps_pd(f4);
-        let abs_x = _mm256_and_pd(x, abs_mask);
-        // Ordered `< +Inf` is true iff finite (false for NaN, +Inf, -Inf).
-        let mut valid = _mm256_cmp_pd(abs_x, pos_inf, _CMP_LT_OQ);
-        if has_nd {
-            let neq_nd = _mm256_cmp_pd(x, v_nd, _CMP_NEQ_OQ);
-            valid = _mm256_and_pd(valid, neq_nd);
-        }
-        let bits = _mm256_movemask_pd(valid) as u32;
-        if bits == 0xF {
-            count += 4;
-            if NEED_SUM {
-                let s = _mm256_add_pd(sum_v, x);
-                let v = _mm256_sub_pd(s, sum_v);
-                let err = _mm256_add_pd(
-                    _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
-                    _mm256_sub_pd(x, v),
-                );
-                sum_v = s;
-                comp_v = _mm256_add_pd(comp_v, err);
-            }
-            if NEED_MIN {
-                min_v = _mm256_min_pd(min_v, x);
-            }
-            if NEED_MAX {
-                max_v = _mm256_max_pd(max_v, x);
-            }
-        } else if bits != 0 {
-            count += bits.count_ones() as usize;
-            if NEED_SUM {
-                let vx = _mm256_and_pd(x, valid);
-                let s = _mm256_add_pd(sum_v, vx);
-                let v = _mm256_sub_pd(s, sum_v);
-                let err = _mm256_add_pd(
-                    _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
-                    _mm256_sub_pd(vx, v),
-                );
-                sum_v = s;
-                comp_v = _mm256_add_pd(comp_v, err);
-            }
-            if NEED_MIN {
-                let cand = _mm256_blendv_pd(min_v, x, valid);
-                min_v = _mm256_min_pd(min_v, cand);
-            }
-            if NEED_MAX {
-                let cand = _mm256_blendv_pd(max_v, x, valid);
-                max_v = _mm256_max_pd(max_v, cand);
-            }
-        }
-        i += 4;
+    let one = [Span {
+        row: 0,
+        start: 0,
+        end: n,
+    }];
+    unsafe {
+        reduce_f32_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+            bytes,
+            n,
+            &one,
+            0,
+            0,
+            nodata,
+            &NEVER_CANCEL,
+        )
     }
-
-    let mut out = SpanStats {
-        count,
-        ..SpanStats::default()
-    };
-    if NEED_SUM {
-        let mut s_arr = [0.0f64; 4];
-        let mut c_arr = [0.0f64; 4];
-        unsafe {
-            _mm256_storeu_pd(s_arr.as_mut_ptr(), sum_v);
-            _mm256_storeu_pd(c_arr.as_mut_ptr(), comp_v);
-        }
-        for k in 0..4 {
-            out.sum.add(s_arr[k]);
-            out.sum.add(c_arr[k]);
-        }
-    }
-    if NEED_MIN {
-        let mut arr = [f64::INFINITY; 4];
-        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), min_v) };
-        for v in arr {
-            out.min = out.min.min(v);
-        }
-    }
-    if NEED_MAX {
-        let mut arr = [f64::NEG_INFINITY; 4];
-        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), max_v) };
-        for v in arr {
-            out.max = out.max.max(v);
-        }
-    }
-    while i < n {
-        let off = i * 4;
-        let v = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-        if v.is_finite() && nodata != Some(v) {
-            let vf = v as f64;
-            if NEED_SUM {
-                out.sum.add(vf);
-            }
-            out.count += 1;
-            if NEED_MIN {
-                out.min = out.min.min(vf);
-            }
-            if NEED_MAX {
-                out.max = out.max.max(vf);
-            }
-        }
-        i += 1;
-    }
-    out
+    .unwrap_or_default()
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1185,6 +1346,255 @@ fn reduce_f32_portable<const NEED_SUM: bool, const NEED_MIN: bool, const NEED_MA
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_f64_spans_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<f64>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let finite_nd = nodata.filter(|v| v.is_finite());
+    let has_nd = finite_nd.is_some();
+    let v_nd = _mm256_set1_pd(finite_nd.unwrap_or(0.0));
+    let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fff_ffff_ffff_ffffu64 as i64));
+    let v_pos_inf = _mm256_set1_pd(f64::INFINITY);
+    let v_neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
+
+    let mut sum0 = _mm256_setzero_pd();
+    let mut comp0 = _mm256_setzero_pd();
+    let mut sum1 = _mm256_setzero_pd();
+    let mut comp1 = _mm256_setzero_pd();
+    let mut min0 = v_pos_inf;
+    let mut max0 = v_neg_inf;
+    let mut min1 = v_pos_inf;
+    let mut max1 = v_neg_inf;
+    let mut count = 0usize;
+    let mut tail_sum = Sum::default();
+    let mut tail_min = f64::INFINITY;
+    let mut tail_max = f64::NEG_INFINITY;
+
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let start = s.start + col_offset;
+        let end = s.end + col_offset;
+        if start >= end {
+            continue;
+        }
+        let row = s.row + row_offset;
+        let idx0 = row * width + start;
+        let idx1 = row * width + end;
+        let bytes = &samples[idx0 * 8..idx1 * 8];
+        let n = end - start;
+        let ptr = bytes.as_ptr() as *const f64;
+        let mut i = 0usize;
+
+        while i + 8 <= n {
+            let x0 = unsafe { _mm256_loadu_pd(ptr.add(i)) };
+            let x1 = unsafe { _mm256_loadu_pd(ptr.add(i + 4)) };
+            let mut m0 = _mm256_cmp_pd::<_CMP_LT_OQ>(_mm256_and_pd(x0, abs_mask), v_pos_inf);
+            let mut m1 = _mm256_cmp_pd::<_CMP_LT_OQ>(_mm256_and_pd(x1, abs_mask), v_pos_inf);
+            if has_nd {
+                m0 = _mm256_and_pd(m0, _mm256_cmp_pd::<_CMP_NEQ_OQ>(x0, v_nd));
+                m1 = _mm256_and_pd(m1, _mm256_cmp_pd::<_CMP_NEQ_OQ>(x1, v_nd));
+            }
+            let b0 = _mm256_movemask_pd(m0) as u32;
+            let b1 = _mm256_movemask_pd(m1) as u32;
+            if (b0 & b1) == 0xF {
+                count += 8;
+                if NEED_SUM {
+                    let s0 = _mm256_add_pd(sum0, x0);
+                    let s1 = _mm256_add_pd(sum1, x1);
+                    let v0 = _mm256_sub_pd(s0, sum0);
+                    let v1 = _mm256_sub_pd(s1, sum1);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    let e1 = _mm256_add_pd(
+                        _mm256_sub_pd(sum1, _mm256_sub_pd(s1, v1)),
+                        _mm256_sub_pd(x1, v1),
+                    );
+                    sum0 = s0;
+                    sum1 = s1;
+                    comp0 = _mm256_add_pd(comp0, e0);
+                    comp1 = _mm256_add_pd(comp1, e1);
+                }
+                if NEED_MIN {
+                    min0 = _mm256_min_pd(min0, x0);
+                    min1 = _mm256_min_pd(min1, x1);
+                }
+                if NEED_MAX {
+                    max0 = _mm256_max_pd(max0, x0);
+                    max1 = _mm256_max_pd(max1, x1);
+                }
+            } else {
+                if b0 != 0 {
+                    count += b0.count_ones() as usize;
+                    if NEED_SUM {
+                        let vx = _mm256_and_pd(x0, m0);
+                        let s0 = _mm256_add_pd(sum0, vx);
+                        let v0 = _mm256_sub_pd(s0, sum0);
+                        let e0 = _mm256_add_pd(
+                            _mm256_sub_pd(sum0, _mm256_sub_pd(s0, v0)),
+                            _mm256_sub_pd(vx, v0),
+                        );
+                        sum0 = s0;
+                        comp0 = _mm256_add_pd(comp0, e0);
+                    }
+                    if NEED_MIN {
+                        min0 = _mm256_min_pd(min0, _mm256_blendv_pd(v_pos_inf, x0, m0));
+                    }
+                    if NEED_MAX {
+                        max0 = _mm256_max_pd(max0, _mm256_blendv_pd(v_neg_inf, x0, m0));
+                    }
+                }
+                if b1 != 0 {
+                    count += b1.count_ones() as usize;
+                    if NEED_SUM {
+                        let vx = _mm256_and_pd(x1, m1);
+                        let s1 = _mm256_add_pd(sum1, vx);
+                        let v1 = _mm256_sub_pd(s1, sum1);
+                        let e1 = _mm256_add_pd(
+                            _mm256_sub_pd(sum1, _mm256_sub_pd(s1, v1)),
+                            _mm256_sub_pd(vx, v1),
+                        );
+                        sum1 = s1;
+                        comp1 = _mm256_add_pd(comp1, e1);
+                    }
+                    if NEED_MIN {
+                        min1 = _mm256_min_pd(min1, _mm256_blendv_pd(v_pos_inf, x1, m1));
+                    }
+                    if NEED_MAX {
+                        max1 = _mm256_max_pd(max1, _mm256_blendv_pd(v_neg_inf, x1, m1));
+                    }
+                }
+            }
+            i += 8;
+        }
+
+        if i + 4 <= n {
+            let x0 = unsafe { _mm256_loadu_pd(ptr.add(i)) };
+            let mut m0 = _mm256_cmp_pd::<_CMP_LT_OQ>(_mm256_and_pd(x0, abs_mask), v_pos_inf);
+            if has_nd {
+                m0 = _mm256_and_pd(m0, _mm256_cmp_pd::<_CMP_NEQ_OQ>(x0, v_nd));
+            }
+            let b0 = _mm256_movemask_pd(m0) as u32;
+            if b0 == 0xF {
+                count += 4;
+                if NEED_SUM {
+                    let s0 = _mm256_add_pd(sum0, x0);
+                    let v0 = _mm256_sub_pd(s0, sum0);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(x0, v0),
+                    );
+                    sum0 = s0;
+                    comp0 = _mm256_add_pd(comp0, e0);
+                }
+                if NEED_MIN {
+                    min0 = _mm256_min_pd(min0, x0);
+                }
+                if NEED_MAX {
+                    max0 = _mm256_max_pd(max0, x0);
+                }
+            } else if b0 != 0 {
+                count += b0.count_ones() as usize;
+                if NEED_SUM {
+                    let vx = _mm256_and_pd(x0, m0);
+                    let s0 = _mm256_add_pd(sum0, vx);
+                    let v0 = _mm256_sub_pd(s0, sum0);
+                    let e0 = _mm256_add_pd(
+                        _mm256_sub_pd(sum0, _mm256_sub_pd(s0, v0)),
+                        _mm256_sub_pd(vx, v0),
+                    );
+                    sum0 = s0;
+                    comp0 = _mm256_add_pd(comp0, e0);
+                }
+                if NEED_MIN {
+                    min0 = _mm256_min_pd(min0, _mm256_blendv_pd(v_pos_inf, x0, m0));
+                }
+                if NEED_MAX {
+                    max0 = _mm256_max_pd(max0, _mm256_blendv_pd(v_neg_inf, x0, m0));
+                }
+            }
+            i += 4;
+        }
+
+        while i < n {
+            let v = unsafe { ptr.add(i).read_unaligned() };
+            if v.is_finite() && finite_nd != Some(v) {
+                if NEED_SUM {
+                    tail_sum.add(v);
+                }
+                count += 1;
+                if NEED_MIN {
+                    tail_min = tail_min.min(v);
+                }
+                if NEED_MAX {
+                    tail_max = tail_max.max(v);
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM && count > 0 {
+        let mut s0 = [0.0f64; 4];
+        let mut c0 = [0.0f64; 4];
+        let mut s1 = [0.0f64; 4];
+        let mut c1 = [0.0f64; 4];
+        unsafe {
+            _mm256_storeu_pd(s0.as_mut_ptr(), sum0);
+            _mm256_storeu_pd(c0.as_mut_ptr(), comp0);
+            _mm256_storeu_pd(s1.as_mut_ptr(), sum1);
+            _mm256_storeu_pd(c1.as_mut_ptr(), comp1);
+        }
+        for k in 0..4 {
+            out.sum.add(s0[k]);
+            out.sum.add(c0[k]);
+            out.sum.add(s1[k]);
+            out.sum.add(c1[k]);
+        }
+        out.sum.merge(tail_sum);
+    }
+    if NEED_MIN && count > 0 {
+        let mut mn_arr = [f64::INFINITY; 4];
+        unsafe { _mm256_storeu_pd(mn_arr.as_mut_ptr(), _mm256_min_pd(min0, min1)) };
+        out.min = tail_min
+            .min(mn_arr[0])
+            .min(mn_arr[1])
+            .min(mn_arr[2])
+            .min(mn_arr[3]);
+    }
+    if NEED_MAX && count > 0 {
+        let mut mx_arr = [f64::NEG_INFINITY; 4];
+        unsafe { _mm256_storeu_pd(mx_arr.as_mut_ptr(), _mm256_max_pd(max0, max1)) };
+        out.max = tail_max
+            .max(mx_arr[0])
+            .max(mx_arr[1])
+            .max(mx_arr[2])
+            .max(mx_arr[3]);
+    }
+    Ok(out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
 unsafe fn reduce_f64_avx2_nomask<
     const NEED_SUM: bool,
     const NEED_MIN: bool,
@@ -1193,107 +1603,25 @@ unsafe fn reduce_f64_avx2_nomask<
     bytes: &[u8],
     nodata: Option<f64>,
 ) -> SpanStats {
-    use std::arch::x86_64::*;
+    static NEVER_CANCEL: AtomicBool = AtomicBool::new(false);
     let n = bytes.len() / 8;
-    let ptr = bytes.as_ptr() as *const f64;
-    let finite_nd = nodata.filter(|v| v.is_finite());
-    let has_nd = finite_nd.is_some();
-    let v_nd = _mm256_set1_pd(finite_nd.unwrap_or(0.0));
-    let v_zero = _mm256_setzero_pd();
-    let v_pos_inf = _mm256_set1_pd(f64::INFINITY);
-    let v_neg_inf = _mm256_set1_pd(f64::NEG_INFINITY);
-
-    let mut v_sum = _mm256_setzero_pd();
-    let mut v_comp = _mm256_setzero_pd();
-    let mut v_min = v_pos_inf;
-    let mut v_max = v_neg_inf;
-    let mut count = 0usize;
-
-    let mut i = 0usize;
-    while i + 4 <= n {
-        let v = unsafe { _mm256_loadu_pd(ptr.add(i)) };
-        let diff = _mm256_sub_pd(v, v);
-        let mut valid_mask = _mm256_cmp_pd::<_CMP_EQ_OQ>(diff, v_zero);
-        if has_nd {
-            let not_nd = _mm256_cmp_pd::<_CMP_NEQ_UQ>(v, v_nd);
-            valid_mask = _mm256_and_pd(valid_mask, not_nd);
-        }
-        let bits = _mm256_movemask_pd(valid_mask) as u32;
-        if bits != 0 {
-            count += bits.count_ones() as usize;
-            if NEED_SUM {
-                let x = _mm256_and_pd(v, valid_mask);
-                let s = _mm256_add_pd(v_sum, x);
-                let vv = _mm256_sub_pd(s, v_sum);
-                let err = _mm256_add_pd(
-                    _mm256_sub_pd(v_sum, _mm256_sub_pd(s, vv)),
-                    _mm256_sub_pd(x, vv),
-                );
-                v_sum = s;
-                v_comp = _mm256_add_pd(v_comp, err);
-            }
-            if NEED_MIN {
-                let cand = _mm256_blendv_pd(v_pos_inf, v, valid_mask);
-                v_min = _mm256_min_pd(v_min, cand);
-            }
-            if NEED_MAX {
-                let cand = _mm256_blendv_pd(v_neg_inf, v, valid_mask);
-                v_max = _mm256_max_pd(v_max, cand);
-            }
-        }
-        i += 4;
-    }
-
-    let mut s_arr = [0.0f64; 4];
-    let mut c_arr = [0.0f64; 4];
-    let mut mn_arr = [f64::INFINITY; 4];
-    let mut mx_arr = [f64::NEG_INFINITY; 4];
+    let one = [Span {
+        row: 0,
+        start: 0,
+        end: n,
+    }];
     unsafe {
-        _mm256_storeu_pd(s_arr.as_mut_ptr(), v_sum);
-        _mm256_storeu_pd(c_arr.as_mut_ptr(), v_comp);
-        if NEED_MIN {
-            _mm256_storeu_pd(mn_arr.as_mut_ptr(), v_min);
-        }
-        if NEED_MAX {
-            _mm256_storeu_pd(mx_arr.as_mut_ptr(), v_max);
-        }
+        reduce_f64_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+            bytes,
+            n,
+            &one,
+            0,
+            0,
+            nodata,
+            &NEVER_CANCEL,
+        )
     }
-
-    while i < n {
-        let lane = i & 3;
-        let v = unsafe { ptr.add(i).read_unaligned() };
-        if v.is_finite() && finite_nd != Some(v) {
-            if NEED_SUM {
-                two_sum_step(&mut s_arr[lane], &mut c_arr[lane], v);
-            }
-            count += 1;
-            if NEED_MIN {
-                mn_arr[lane] = mn_arr[lane].min(v);
-            }
-            if NEED_MAX {
-                mx_arr[lane] = mx_arr[lane].max(v);
-            }
-        }
-        i += 1;
-    }
-
-    let mut out = SpanStats {
-        count,
-        ..SpanStats::default()
-    };
-    if NEED_SUM && count > 0 {
-        for k in 0..4 {
-            out.sum.add(s_arr[k]);
-            out.sum.add(c_arr[k]);
-        }
-    }
-    if NEED_MIN && count > 0 {
-        out.min = mn_arr[0].min(mn_arr[1]).min(mn_arr[2]).min(mn_arr[3]);
-    }
-    if NEED_MAX && count > 0 {
-        out.max = mx_arr[0].max(mx_arr[1]).max(mx_arr[2]).max(mx_arr[3]);
-    }
-    out
+    .unwrap_or_default()
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1956,6 +2284,796 @@ pub(crate) fn summarize_raw_contiguous(
     reduce_span_fast_dispatch::<true, true, true>(&view, 0, 0, count_cells)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_f32_spans_avx2_masked<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    mask: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<f32>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let mut sum_v = _mm256_setzero_pd();
+    let mut comp_v = _mm256_setzero_pd();
+    let mut min_v = _mm256_set1_pd(f64::INFINITY);
+    let mut max_v = _mm256_set1_pd(f64::NEG_INFINITY);
+    let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fff_ffff_ffff_ffffu64 as i64));
+    let pos_inf = _mm256_set1_pd(f64::INFINITY);
+    let zero_i = _mm256_setzero_si256();
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_pd(nodata.unwrap_or(0.0) as f64);
+
+    let mut count = 0usize;
+    let mut tail_sum = Sum::default();
+    let mut tail_min = f64::INFINITY;
+    let mut tail_max = f64::NEG_INFINITY;
+
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let start = s.start + col_offset;
+        let end = s.end + col_offset;
+        if start >= end {
+            continue;
+        }
+        let row = s.row + row_offset;
+        let idx0 = row * width + start;
+        let idx1 = row * width + end;
+        let bytes = &samples[idx0 * 4..idx1 * 4];
+        let m_slice = &mask[idx0..idx1];
+        let n = end - start;
+        let base = bytes.as_ptr();
+        let mut i = 0usize;
+
+        while i + 4 <= n {
+            let m4 =
+                u32::from_le_bytes([m_slice[i], m_slice[i + 1], m_slice[i + 2], m_slice[i + 3]]);
+            if m4 == 0 {
+                i += 4;
+                continue;
+            }
+            let f4 = unsafe { _mm_loadu_ps(base.add(i * 4).cast()) };
+            let x = _mm256_cvtps_pd(f4);
+            let abs_x = _mm256_and_pd(x, abs_mask);
+            let mut valid = _mm256_cmp_pd(abs_x, pos_inf, _CMP_LT_OQ);
+            if has_nd {
+                let neq_nd = _mm256_cmp_pd(x, v_nd, _CMP_NEQ_OQ);
+                valid = _mm256_and_pd(valid, neq_nd);
+            }
+            let m_u64 = _mm256_cvtepu8_epi64(_mm_cvtsi32_si128(m4 as i32));
+            let m_nz = _mm256_castsi256_pd(_mm256_cmpgt_epi64(m_u64, zero_i));
+            valid = _mm256_and_pd(valid, m_nz);
+            let bits = _mm256_movemask_pd(valid) as u32;
+            if bits == 0xF {
+                count += 4;
+                if NEED_SUM {
+                    let s = _mm256_add_pd(sum_v, x);
+                    let v = _mm256_sub_pd(s, sum_v);
+                    let err = _mm256_add_pd(
+                        _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
+                        _mm256_sub_pd(x, v),
+                    );
+                    sum_v = s;
+                    comp_v = _mm256_add_pd(comp_v, err);
+                }
+                if NEED_MIN {
+                    min_v = _mm256_min_pd(min_v, x);
+                }
+                if NEED_MAX {
+                    max_v = _mm256_max_pd(max_v, x);
+                }
+            } else if bits != 0 {
+                count += bits.count_ones() as usize;
+                if NEED_SUM {
+                    let vx = _mm256_and_pd(x, valid);
+                    let s = _mm256_add_pd(sum_v, vx);
+                    let v = _mm256_sub_pd(s, sum_v);
+                    let err = _mm256_add_pd(
+                        _mm256_sub_pd(sum_v, _mm256_sub_pd(s, v)),
+                        _mm256_sub_pd(vx, v),
+                    );
+                    sum_v = s;
+                    comp_v = _mm256_add_pd(comp_v, err);
+                }
+                if NEED_MIN {
+                    let cand = _mm256_blendv_pd(min_v, x, valid);
+                    min_v = _mm256_min_pd(min_v, cand);
+                }
+                if NEED_MAX {
+                    let cand = _mm256_blendv_pd(max_v, x, valid);
+                    max_v = _mm256_max_pd(max_v, cand);
+                }
+            }
+            i += 4;
+        }
+
+        while i < n {
+            if m_slice[i] != 0 {
+                let off = i * 4;
+                let v = f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+                if v.is_finite() && nodata != Some(v) {
+                    let vf = v as f64;
+                    if NEED_SUM {
+                        tail_sum.add(vf);
+                    }
+                    count += 1;
+                    if NEED_MIN {
+                        tail_min = tail_min.min(vf);
+                    }
+                    if NEED_MAX {
+                        tail_max = tail_max.max(vf);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let mut out = SpanStats {
+        count,
+        ..SpanStats::default()
+    };
+    if NEED_SUM && count > 0 {
+        let mut s_arr = [0.0f64; 4];
+        let mut c_arr = [0.0f64; 4];
+        unsafe {
+            _mm256_storeu_pd(s_arr.as_mut_ptr(), sum_v);
+            _mm256_storeu_pd(c_arr.as_mut_ptr(), comp_v);
+        }
+        for k in 0..4 {
+            out.sum.add(s_arr[k]);
+            out.sum.add(c_arr[k]);
+        }
+        out.sum.merge(tail_sum);
+    }
+    if NEED_MIN && count > 0 {
+        let mut arr = [f64::INFINITY; 4];
+        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), min_v) };
+        let mut mn = tail_min;
+        for v in arr {
+            mn = mn.min(v);
+        }
+        out.min = mn;
+    }
+    if NEED_MAX && count > 0 {
+        let mut arr = [f64::NEG_INFINITY; 4];
+        unsafe { _mm256_storeu_pd(arr.as_mut_ptr(), max_v) };
+        let mut mx = tail_max;
+        for v in arr {
+            mx = mx.max(v);
+        }
+        out.max = mx;
+    }
+    Ok(out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_u8_spans_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<u8>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let zero = _mm256_setzero_si256();
+    let mut v_sum = _mm256_setzero_si256();
+    let mut v_min = _mm256_set1_epi8(-1i8);
+    let mut v_max = _mm256_setzero_si256();
+    let mut tail_sum: u64 = 0;
+    let mut count: usize = 0;
+    let mut min_v: u8 = u8::MAX;
+    let mut max_v: u8 = u8::MIN;
+
+    if let Some(nd) = nodata {
+        let v_nd = _mm256_set1_epi8(nd as i8);
+        for (si, s) in spans.iter().enumerate() {
+            if si & 63 == 0 {
+                check_cancel(cancel)?;
+            }
+            let start = s.start + col_offset;
+            let end = s.end + col_offset;
+            if start >= end {
+                continue;
+            }
+            let row = s.row + row_offset;
+            let slice = &samples[row * width + start..row * width + end];
+            let chunks = slice.chunks_exact(32);
+            let rem = chunks.remainder();
+            for chunk in chunks {
+                let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
+                let eq = _mm256_cmpeq_epi8(v, v_nd);
+                let mask_bits = _mm256_movemask_epi8(eq) as u32;
+                count += (32 - mask_bits.count_ones()) as usize;
+                if NEED_SUM || NEED_MAX {
+                    let valid_zeroed = _mm256_andnot_si256(eq, v);
+                    if NEED_SUM {
+                        let sad = _mm256_sad_epu8(valid_zeroed, zero);
+                        v_sum = _mm256_add_epi64(v_sum, sad);
+                    }
+                    if NEED_MAX {
+                        v_max = _mm256_max_epu8(v_max, valid_zeroed);
+                    }
+                }
+                if NEED_MIN {
+                    let valid_maxed = _mm256_or_si256(v, eq);
+                    v_min = _mm256_min_epu8(v_min, valid_maxed);
+                }
+            }
+            for &b in rem {
+                if b != nd {
+                    if NEED_SUM {
+                        tail_sum += b as u64;
+                    }
+                    count += 1;
+                    if NEED_MIN && b < min_v {
+                        min_v = b;
+                    }
+                    if NEED_MAX && b > max_v {
+                        max_v = b;
+                    }
+                }
+            }
+        }
+    } else {
+        for (si, s) in spans.iter().enumerate() {
+            if si & 63 == 0 {
+                check_cancel(cancel)?;
+            }
+            let start = s.start + col_offset;
+            let end = s.end + col_offset;
+            if start >= end {
+                continue;
+            }
+            let row = s.row + row_offset;
+            let slice = &samples[row * width + start..row * width + end];
+            count += slice.len();
+            let chunks = slice.chunks_exact(32);
+            let rem = chunks.remainder();
+            for chunk in chunks {
+                let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
+                if NEED_SUM {
+                    let sad = _mm256_sad_epu8(v, zero);
+                    v_sum = _mm256_add_epi64(v_sum, sad);
+                }
+                if NEED_MIN {
+                    v_min = _mm256_min_epu8(v_min, v);
+                }
+                if NEED_MAX {
+                    v_max = _mm256_max_epu8(v_max, v);
+                }
+            }
+            for &b in rem {
+                if NEED_SUM {
+                    tail_sum += b as u64;
+                }
+                if NEED_MIN && b < min_v {
+                    min_v = b;
+                }
+                if NEED_MAX && b > max_v {
+                    max_v = b;
+                }
+            }
+        }
+    }
+
+    let mut sum = tail_sum as i128;
+    if NEED_SUM && count > 0 {
+        let mut lanes = [0u64; 4];
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), v_sum) };
+        sum += (lanes[0] + lanes[1] + lanes[2] + lanes[3]) as i128;
+    }
+    if NEED_MIN && count > 0 {
+        let mut lanes = [0u8; 32];
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), v_min) };
+        for &b in &lanes {
+            if b < min_v {
+                min_v = b;
+            }
+        }
+    }
+    if NEED_MAX && count > 0 {
+        let mut lanes = [0u8; 32];
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), v_max) };
+        for &b in &lanes {
+            if b > max_v {
+                max_v = b;
+            }
+        }
+    }
+    Ok(SpanStats {
+        sum: if NEED_SUM && count > 0 {
+            i128_to_sum(sum)
+        } else {
+            Sum::default()
+        },
+        count,
+        min: if NEED_MIN && count > 0 {
+            min_v as f64
+        } else {
+            f64::INFINITY
+        },
+        max: if NEED_MAX && count > 0 {
+            max_v as f64
+        } else {
+            f64::NEG_INFINITY
+        },
+    })
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_u16_spans_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<u16>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_epi32(nodata.unwrap_or(0) as i32);
+    let v_one = _mm256_set1_epi32(1);
+    let v_max_init = _mm256_setzero_si256();
+    let v_min_init = _mm256_set1_epi32(u16::MAX as i32);
+
+    let mut sum_lo = _mm256_setzero_si256();
+    let mut sum_hi = _mm256_setzero_si256();
+    let mut cnt_vec = _mm256_setzero_si256();
+    let mut min_vec = v_min_init;
+    let mut max_vec = v_max_init;
+    let mut blocks_in_cnt = 0usize;
+    let mut total_count = 0usize;
+    let mut tail_sum: i128 = 0;
+    let mut tail_min: u16 = u16::MAX;
+    let mut tail_max: u16 = 0;
+
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let start = s.start + col_offset;
+        let end = s.end + col_offset;
+        if start >= end {
+            continue;
+        }
+        let row = s.row + row_offset;
+        let idx0 = row * width + start;
+        let idx1 = row * width + end;
+        let bytes = &samples[idx0 * 2..idx1 * 2];
+        let n = end - start;
+        let ptr = bytes.as_ptr() as *const u16;
+        let mut i = 0usize;
+
+        while i + 8 <= n {
+            let raw128 = unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) };
+            let v32 = _mm256_cvtepu16_epi32(raw128);
+            if has_nd {
+                let eq = _mm256_cmpeq_epi32(v32, v_nd);
+                let valid = _mm256_andnot_si256(eq, _mm256_set1_epi32(-1));
+                cnt_vec = _mm256_add_epi32(cnt_vec, _mm256_and_si256(valid, v_one));
+                if NEED_SUM {
+                    let masked = _mm256_and_si256(v32, valid);
+                    let lo = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(masked));
+                    let hi = _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(masked));
+                    sum_lo = _mm256_add_epi64(sum_lo, lo);
+                    sum_hi = _mm256_add_epi64(sum_hi, hi);
+                }
+                if NEED_MIN {
+                    let cand = _mm256_blendv_epi8(v_min_init, v32, valid);
+                    min_vec = _mm256_min_epu32(min_vec, cand);
+                }
+                if NEED_MAX {
+                    let cand = _mm256_blendv_epi8(v_max_init, v32, valid);
+                    max_vec = _mm256_max_epu32(max_vec, cand);
+                }
+                blocks_in_cnt += 1;
+                if blocks_in_cnt == (1 << 28) {
+                    let mut cbuf = [0i32; 8];
+                    unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+                    total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+                    cnt_vec = _mm256_setzero_si256();
+                    blocks_in_cnt = 0;
+                }
+            } else {
+                total_count += 8;
+                if NEED_SUM {
+                    let lo = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(v32));
+                    let hi = _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(v32));
+                    sum_lo = _mm256_add_epi64(sum_lo, lo);
+                    sum_hi = _mm256_add_epi64(sum_hi, hi);
+                }
+                if NEED_MIN {
+                    min_vec = _mm256_min_epu32(min_vec, v32);
+                }
+                if NEED_MAX {
+                    max_vec = _mm256_max_epu32(max_vec, v32);
+                }
+            }
+            i += 8;
+        }
+
+        while i < n {
+            let v = u16::from_le(unsafe { ptr.add(i).read_unaligned() });
+            if nodata != Some(v) {
+                total_count += 1;
+                if NEED_SUM {
+                    tail_sum += v as i128;
+                }
+                if NEED_MIN && v < tail_min {
+                    tail_min = v;
+                }
+                if NEED_MAX && v > tail_max {
+                    tail_max = v;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    if has_nd && blocks_in_cnt > 0 {
+        let mut cbuf = [0i32; 8];
+        unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+        total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+    }
+    let mut sum_i128 = tail_sum;
+    if NEED_SUM && total_count > 0 {
+        let mut s_lo = [0i64; 4];
+        let mut s_hi = [0i64; 4];
+        unsafe {
+            _mm256_storeu_si256(s_lo.as_mut_ptr() as *mut __m256i, sum_lo);
+            _mm256_storeu_si256(s_hi.as_mut_ptr() as *mut __m256i, sum_hi);
+        }
+        sum_i128 += s_lo.iter().map(|&x| x as i128).sum::<i128>()
+            + s_hi.iter().map(|&x| x as i128).sum::<i128>();
+    }
+    let mut min_v = tail_min;
+    if NEED_MIN && total_count > 0 {
+        let mut mn_buf = [u16::MAX as u32; 8];
+        unsafe { _mm256_storeu_si256(mn_buf.as_mut_ptr() as *mut __m256i, min_vec) };
+        min_v = min_v.min(mn_buf.iter().copied().min().unwrap_or(u16::MAX as u32) as u16);
+    }
+    let mut max_v = tail_max;
+    if NEED_MAX && total_count > 0 {
+        let mut mx_buf = [0u32; 8];
+        unsafe { _mm256_storeu_si256(mx_buf.as_mut_ptr() as *mut __m256i, max_vec) };
+        max_v = max_v.max(mx_buf.iter().copied().max().unwrap_or(0) as u16);
+    }
+    Ok(SpanStats {
+        sum: if NEED_SUM && total_count > 0 {
+            i128_to_sum(sum_i128)
+        } else {
+            Sum::default()
+        },
+        count: total_count,
+        min: if NEED_MIN && total_count > 0 {
+            min_v as f64
+        } else {
+            f64::INFINITY
+        },
+        max: if NEED_MAX && total_count > 0 {
+            max_v as f64
+        } else {
+            f64::NEG_INFINITY
+        },
+    })
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn reduce_i16_spans_avx2_nomask<
+    const NEED_SUM: bool,
+    const NEED_MIN: bool,
+    const NEED_MAX: bool,
+>(
+    samples: &[u8],
+    width: usize,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    nodata: Option<i16>,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    use std::arch::x86_64::*;
+
+    let has_nd = nodata.is_some();
+    let v_nd = _mm256_set1_epi32(nodata.unwrap_or(0) as i32);
+    let v_one = _mm256_set1_epi32(1);
+    let v_min_init = _mm256_set1_epi32(i16::MAX as i32);
+    let v_max_init = _mm256_set1_epi32(i16::MIN as i32);
+
+    let mut sum_lo = _mm256_setzero_si256();
+    let mut sum_hi = _mm256_setzero_si256();
+    let mut cnt_vec = _mm256_setzero_si256();
+    let mut min_vec = v_min_init;
+    let mut max_vec = v_max_init;
+    let mut blocks_in_cnt = 0usize;
+    let mut total_count = 0usize;
+    let mut tail_sum: i128 = 0;
+    let mut tail_min: i16 = i16::MAX;
+    let mut tail_max: i16 = i16::MIN;
+
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let start = s.start + col_offset;
+        let end = s.end + col_offset;
+        if start >= end {
+            continue;
+        }
+        let row = s.row + row_offset;
+        let idx0 = row * width + start;
+        let idx1 = row * width + end;
+        let bytes = &samples[idx0 * 2..idx1 * 2];
+        let n = end - start;
+        let ptr = bytes.as_ptr() as *const i16;
+        let mut i = 0usize;
+
+        while i + 8 <= n {
+            let raw128 = unsafe { _mm_loadu_si128(ptr.add(i) as *const __m128i) };
+            let v32 = _mm256_cvtepi16_epi32(raw128);
+            if has_nd {
+                let eq = _mm256_cmpeq_epi32(v32, v_nd);
+                let valid = _mm256_andnot_si256(eq, _mm256_set1_epi32(-1));
+                cnt_vec = _mm256_add_epi32(cnt_vec, _mm256_and_si256(valid, v_one));
+                if NEED_SUM {
+                    let masked = _mm256_and_si256(v32, valid);
+                    let lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(masked));
+                    let hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(masked));
+                    sum_lo = _mm256_add_epi64(sum_lo, lo);
+                    sum_hi = _mm256_add_epi64(sum_hi, hi);
+                }
+                if NEED_MIN {
+                    let cand = _mm256_blendv_epi8(v_min_init, v32, valid);
+                    min_vec = _mm256_min_epi32(min_vec, cand);
+                }
+                if NEED_MAX {
+                    let cand = _mm256_blendv_epi8(v_max_init, v32, valid);
+                    max_vec = _mm256_max_epi32(max_vec, cand);
+                }
+                blocks_in_cnt += 1;
+                if blocks_in_cnt == (1 << 28) {
+                    let mut cbuf = [0i32; 8];
+                    unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+                    total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+                    cnt_vec = _mm256_setzero_si256();
+                    blocks_in_cnt = 0;
+                }
+            } else {
+                total_count += 8;
+                if NEED_SUM {
+                    let lo = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(v32));
+                    let hi = _mm256_cvtepi32_epi64(_mm256_extracti128_si256::<1>(v32));
+                    sum_lo = _mm256_add_epi64(sum_lo, lo);
+                    sum_hi = _mm256_add_epi64(sum_hi, hi);
+                }
+                if NEED_MIN {
+                    min_vec = _mm256_min_epi32(min_vec, v32);
+                }
+                if NEED_MAX {
+                    max_vec = _mm256_max_epi32(max_vec, v32);
+                }
+            }
+            i += 8;
+        }
+
+        while i < n {
+            let v = i16::from_le(unsafe { ptr.add(i).read_unaligned() });
+            if nodata != Some(v) {
+                total_count += 1;
+                if NEED_SUM {
+                    tail_sum += v as i128;
+                }
+                if NEED_MIN && v < tail_min {
+                    tail_min = v;
+                }
+                if NEED_MAX && v > tail_max {
+                    tail_max = v;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    if has_nd && blocks_in_cnt > 0 {
+        let mut cbuf = [0i32; 8];
+        unsafe { _mm256_storeu_si256(cbuf.as_mut_ptr() as *mut __m256i, cnt_vec) };
+        total_count += cbuf.iter().map(|&x| x as usize).sum::<usize>();
+    }
+    let mut sum_i128 = tail_sum;
+    if NEED_SUM && total_count > 0 {
+        let mut s_lo = [0i64; 4];
+        let mut s_hi = [0i64; 4];
+        unsafe {
+            _mm256_storeu_si256(s_lo.as_mut_ptr() as *mut __m256i, sum_lo);
+            _mm256_storeu_si256(s_hi.as_mut_ptr() as *mut __m256i, sum_hi);
+        }
+        sum_i128 += s_lo.iter().map(|&x| x as i128).sum::<i128>()
+            + s_hi.iter().map(|&x| x as i128).sum::<i128>();
+    }
+    let mut min_v = tail_min;
+    if NEED_MIN && total_count > 0 {
+        let mut mn_buf = [i16::MAX as i32; 8];
+        unsafe { _mm256_storeu_si256(mn_buf.as_mut_ptr() as *mut __m256i, min_vec) };
+        min_v = min_v.min(mn_buf.iter().copied().min().unwrap_or(i16::MAX as i32) as i16);
+    }
+    let mut max_v = tail_max;
+    if NEED_MAX && total_count > 0 {
+        let mut mx_buf = [i16::MIN as i32; 8];
+        unsafe { _mm256_storeu_si256(mx_buf.as_mut_ptr() as *mut __m256i, max_vec) };
+        max_v = max_v.max(mx_buf.iter().copied().max().unwrap_or(i16::MIN as i32) as i16);
+    }
+    Ok(SpanStats {
+        sum: if NEED_SUM && total_count > 0 {
+            i128_to_sum(sum_i128)
+        } else {
+            Sum::default()
+        },
+        count: total_count,
+        min: if NEED_MIN && total_count > 0 {
+            min_v as f64
+        } else {
+            f64::INFINITY
+        },
+        max: if NEED_MAX && total_count > 0 {
+            max_v as f64
+        } else {
+            f64::NEG_INFINITY
+        },
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_spans_mode<const NEED_SUM: bool, const NEED_MIN: bool, const NEED_MAX: bool>(
+    view: &TypedBandView<'_>,
+    spans: &[Span],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<SpanStats> {
+    #[cfg(target_arch = "x86_64")]
+    if view.is_contiguous() && view.is_identity_affine() && is_x86_feature_detected!("avx2") {
+        match (view.scalar_type, view.mask) {
+            (RawScalarType::Float32, None) => {
+                return unsafe {
+                    reduce_f32_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        exact_f32_nodata(view.nodata),
+                        cancel,
+                    )
+                };
+            }
+            (RawScalarType::Float32, Some(mask)) => {
+                return unsafe {
+                    reduce_f32_spans_avx2_masked::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        mask,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        exact_f32_nodata(view.nodata),
+                        cancel,
+                    )
+                };
+            }
+            (RawScalarType::Float64, None) => {
+                return unsafe {
+                    reduce_f64_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        view.nodata,
+                        cancel,
+                    )
+                };
+            }
+            (RawScalarType::Byte, None) => {
+                return unsafe {
+                    reduce_u8_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        exact_u8_nodata(view.nodata),
+                        cancel,
+                    )
+                };
+            }
+            (RawScalarType::UInt16, None) => {
+                return unsafe {
+                    reduce_u16_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        exact_u16_nodata(view.nodata),
+                        cancel,
+                    )
+                };
+            }
+            (RawScalarType::Int16, None) => {
+                return unsafe {
+                    reduce_i16_spans_avx2_nomask::<NEED_SUM, NEED_MIN, NEED_MAX>(
+                        view.samples_le,
+                        view.width,
+                        spans,
+                        row_offset,
+                        col_offset,
+                        exact_i16_nodata(view.nodata),
+                        cancel,
+                    )
+                };
+            }
+            _ => {}
+        }
+    }
+
+    let mut total = SpanStats::default();
+    for (si, s) in spans.iter().enumerate() {
+        if si & 63 == 0 {
+            check_cancel(cancel)?;
+        }
+        let st = reduce_span_fast_dispatch::<NEED_SUM, NEED_MIN, NEED_MAX>(
+            view,
+            s.row + row_offset,
+            s.start + col_offset,
+            s.end + col_offset,
+        );
+        if st.count > 0 {
+            if NEED_SUM {
+                total.sum.merge(st.sum);
+            }
+            total.count += st.count;
+            if NEED_MIN {
+                total.min = total.min.min(st.min);
+            }
+            if NEED_MAX {
+                total.max = total.max.max(st.max);
+            }
+        }
+    }
+    Ok(total)
+}
+
 /// Add the count, and the sum, minimum and maximum if they are wanted, of whole pixels.
 fn reduce_spans(
     acc: &mut Acc,
@@ -1965,47 +3083,39 @@ fn reduce_spans(
     col_offset: usize,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    // Dispatch once per tile on the exact requested stat mask so inner loops have zero branches.
-    macro_rules! run_spans {
-        ($ns:expr, $nmin:expr, $nmax:expr) => {{
-            let mut total = SpanStats::default();
-            for (si, s) in spans.iter().enumerate() {
-                if si & 63 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let st = reduce_span_fast_dispatch::<$ns, $nmin, $nmax>(
-                    view,
-                    s.row + row_offset,
-                    s.start + col_offset,
-                    s.end + col_offset,
-                );
-                if st.count > 0 {
-                    if $ns {
-                        total.sum.merge(st.sum);
-                    }
-                    total.count += st.count;
-                    if $nmin {
-                        total.min = total.min.min(st.min);
-                    }
-                    if $nmax {
-                        total.max = total.max.max(st.max);
-                    }
-                }
-            }
-            if total.count > 0 {
-                acc.merge_summary(total.sum, total.count, total.min, total.max);
-            }
-        }};
+    if spans.is_empty() {
+        return Ok(());
     }
-    match (acc.recipe.sum, acc.recipe.min, acc.recipe.max) {
-        (true, true, true) => run_spans!(true, true, true),
-        (true, false, false) => run_spans!(true, false, false),
-        (false, false, false) => run_spans!(false, false, false),
-        (true, true, false) => run_spans!(true, true, false),
-        (true, false, true) => run_spans!(true, false, true),
-        (false, true, true) => run_spans!(false, true, true),
-        (false, true, false) => run_spans!(false, true, false),
-        (false, false, true) => run_spans!(false, false, true),
+    // Dispatch once per tile-piece on the exact requested stat mask so inner loops have zero
+    // branches and enter AVX2 once across all spans instead of once per row.
+    let total = match (acc.recipe.sum, acc.recipe.min, acc.recipe.max) {
+        (true, true, true) => {
+            reduce_spans_mode::<true, true, true>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (true, false, false) => {
+            reduce_spans_mode::<true, false, false>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (false, false, false) => {
+            reduce_spans_mode::<false, false, false>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (true, true, false) => {
+            reduce_spans_mode::<true, true, false>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (true, false, true) => {
+            reduce_spans_mode::<true, false, true>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (false, true, true) => {
+            reduce_spans_mode::<false, true, true>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (false, true, false) => {
+            reduce_spans_mode::<false, true, false>(view, spans, row_offset, col_offset, cancel)?
+        }
+        (false, false, true) => {
+            reduce_spans_mode::<false, false, true>(view, spans, row_offset, col_offset, cancel)?
+        }
+    };
+    if total.count > 0 {
+        acc.merge_summary(total.sum, total.count, total.min, total.max);
     }
     Ok(())
 }
@@ -2165,8 +3275,8 @@ fn keep_numbers(values: &mut [f64]) -> usize {
     kept
 }
 
-/// Reduce a tile's interior full-weight `spans` and boundary fractional `cells` directly
-/// from a borrowed raw typed band buffer into an existing `Acc` with zero full-tile copies.
+/// Reduce a tile's boundary fractional `cells` directly from a borrowed raw typed band buffer
+/// into an existing `Acc` with zero full-tile copies, monomorphized on the requested stat mask.
 #[allow(clippy::too_many_arguments)]
 fn reduce_cells_simple(
     acc: &mut Acc,
@@ -2176,9 +3286,43 @@ fn reduce_cells_simple(
     col_offset: usize,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let want_sum = acc.recipe.sum;
-    let want_min = acc.recipe.min;
-    let want_max = acc.recipe.max;
+    match (acc.recipe.sum, acc.recipe.min, acc.recipe.max) {
+        (true, true, true) => reduce_cells_simple_mode::<true, true, true>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (true, false, false) => reduce_cells_simple_mode::<true, false, false>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (false, false, false) => reduce_cells_simple_mode::<false, false, false>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (true, true, false) => reduce_cells_simple_mode::<true, true, false>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (true, false, true) => reduce_cells_simple_mode::<true, false, true>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (false, true, true) => reduce_cells_simple_mode::<false, true, true>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (false, true, false) => reduce_cells_simple_mode::<false, true, false>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+        (false, false, true) => reduce_cells_simple_mode::<false, false, true>(
+            acc, view, cells, row_offset, col_offset, cancel,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_cells_simple_mode<const NEED_SUM: bool, const NEED_MIN: bool, const NEED_MAX: bool>(
+    acc: &mut Acc,
+    view: &TypedBandView<'_>,
+    cells: &[Cell],
+    row_offset: usize,
+    col_offset: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
     let mut sum = acc.sum;
     let mut valid = acc.valid;
     let mut count = acc.count;
@@ -2189,15 +3333,15 @@ fn reduce_cells_simple(
         ($v:expr, $frac:expr) => {{
             let v: f64 = $v;
             let f: f64 = $frac;
-            if want_sum {
+            if NEED_SUM {
                 sum.add(v * f);
             }
             valid.add(f);
             count += 1;
-            if want_min && v < min_v {
+            if NEED_MIN && v < min_v {
                 min_v = v;
             }
-            if want_max && v > max_v {
+            if NEED_MAX && v > max_v {
                 max_v = v;
             }
         }};
@@ -2210,8 +3354,7 @@ fn reduce_cells_simple(
         let nodata = view.nodata;
         match view.scalar_type {
             RawScalarType::Float32 => {
-                let has_nd = nodata.is_some_and(f64::is_finite);
-                let nd = nodata.unwrap_or(f64::NAN);
+                let nd = exact_f32_nodata(nodata);
                 if let Some(m) = mask {
                     for (n, c) in cells.iter().enumerate() {
                         if n & 4095 == 0 {
@@ -2222,14 +3365,9 @@ fn reduce_cells_simple(
                             continue;
                         }
                         let off = idx * 4;
-                        let v = f64::from(f32::from_le_bytes([
-                            samples[off],
-                            samples[off + 1],
-                            samples[off + 2],
-                            samples[off + 3],
-                        ]));
-                        if v.is_finite() && (!has_nd || v != nd) {
-                            feed!(v, c.fraction);
+                        let vf = f32::from_le_bytes(samples[off..off + 4].try_into().unwrap());
+                        if vf.is_finite() && nd != Some(vf) {
+                            feed!(f64::from(vf), c.fraction);
                         }
                     }
                 } else {
@@ -2238,14 +3376,9 @@ fn reduce_cells_simple(
                             check_cancel(cancel)?;
                         }
                         let off = ((c.row + row_offset) * width + (c.col + col_offset)) * 4;
-                        let v = f64::from(f32::from_le_bytes([
-                            samples[off],
-                            samples[off + 1],
-                            samples[off + 2],
-                            samples[off + 3],
-                        ]));
-                        if v.is_finite() && (!has_nd || v != nd) {
-                            feed!(v, c.fraction);
+                        let vf = f32::from_le_bytes(samples[off..off + 4].try_into().unwrap());
+                        if vf.is_finite() && nd != Some(vf) {
+                            feed!(f64::from(vf), c.fraction);
                         }
                     }
                 }
@@ -2282,8 +3415,7 @@ fn reduce_cells_simple(
                 }
             }
             RawScalarType::Byte => {
-                let has_nd = nodata.is_some_and(f64::is_finite);
-                let nd = nodata.unwrap_or(f64::NAN);
+                let nd = exact_u8_nodata(nodata);
                 for (n, c) in cells.iter().enumerate() {
                     if n & 4095 == 0 {
                         check_cancel(cancel)?;
@@ -2292,15 +3424,14 @@ fn reduce_cells_simple(
                     if mask.is_some_and(|m| m[idx] == 0) {
                         continue;
                     }
-                    let v = f64::from(samples[idx]);
-                    if !has_nd || v != nd {
-                        feed!(v, c.fraction);
+                    let b = samples[idx];
+                    if nd != Some(b) {
+                        feed!(f64::from(b), c.fraction);
                     }
                 }
             }
             RawScalarType::Int16 => {
-                let has_nd = nodata.is_some_and(f64::is_finite);
-                let nd = nodata.unwrap_or(f64::NAN);
+                let nd = exact_i16_nodata(nodata);
                 for (n, c) in cells.iter().enumerate() {
                     if n & 4095 == 0 {
                         check_cancel(cancel)?;
@@ -2310,15 +3441,14 @@ fn reduce_cells_simple(
                         continue;
                     }
                     let off = idx * 2;
-                    let v = f64::from(i16::from_le_bytes([samples[off], samples[off + 1]]));
-                    if !has_nd || v != nd {
-                        feed!(v, c.fraction);
+                    let raw = i16::from_le_bytes(samples[off..off + 2].try_into().unwrap());
+                    if nd != Some(raw) {
+                        feed!(f64::from(raw), c.fraction);
                     }
                 }
             }
             RawScalarType::UInt16 => {
-                let has_nd = nodata.is_some_and(f64::is_finite);
-                let nd = nodata.unwrap_or(f64::NAN);
+                let nd = exact_u16_nodata(nodata);
                 for (n, c) in cells.iter().enumerate() {
                     if n & 4095 == 0 {
                         check_cancel(cancel)?;
@@ -2328,15 +3458,14 @@ fn reduce_cells_simple(
                         continue;
                     }
                     let off = idx * 2;
-                    let v = f64::from(u16::from_le_bytes([samples[off], samples[off + 1]]));
-                    if !has_nd || v != nd {
-                        feed!(v, c.fraction);
+                    let raw = u16::from_le_bytes(samples[off..off + 2].try_into().unwrap());
+                    if nd != Some(raw) {
+                        feed!(f64::from(raw), c.fraction);
                     }
                 }
             }
             RawScalarType::Int32 => {
-                let has_nd = nodata.is_some_and(f64::is_finite);
-                let nd = nodata.unwrap_or(f64::NAN);
+                let nd = exact_i32_nodata(nodata);
                 for (n, c) in cells.iter().enumerate() {
                     if n & 4095 == 0 {
                         check_cancel(cancel)?;
@@ -2346,14 +3475,9 @@ fn reduce_cells_simple(
                         continue;
                     }
                     let off = idx * 4;
-                    let v = f64::from(i32::from_le_bytes([
-                        samples[off],
-                        samples[off + 1],
-                        samples[off + 2],
-                        samples[off + 3],
-                    ]));
-                    if !has_nd || v != nd {
-                        feed!(v, c.fraction);
+                    let raw = i32::from_le_bytes(samples[off..off + 4].try_into().unwrap());
+                    if nd != Some(raw) {
+                        feed!(f64::from(raw), c.fraction);
                     }
                 }
             }
@@ -2850,5 +3974,178 @@ mod tests {
             cells,
             &["sum", "support", "mean", "min", "max"],
         );
+    }
+
+    #[test]
+    fn batch_spans_all_widths_offsets_and_stat_masks_match_scalar_reference() {
+        let cancel = AtomicBool::new(false);
+        let (w, h) = (97usize, 32usize);
+        let n = w * h;
+        // Cover every AVX2/tail boundary: 0, 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 22, 31, 32, 33, 64, 65
+        let widths = [
+            0usize, 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 22, 31, 32, 33, 64, 65,
+        ];
+        let row_offset = 5usize;
+        let col_offset = 7usize;
+        let spans: Vec<Span> = widths
+            .iter()
+            .enumerate()
+            .map(|(k, &len)| Span {
+                row: k,
+                start: (k * 3) % 11,
+                end: (k * 3) % 11 + len,
+            })
+            .collect();
+        let cells: Vec<Cell> = (0..25)
+            .map(|k| Cell {
+                row: k % 19,
+                col: (k * 7) % 60,
+                fraction: ((k % 7) as f64 + 0.5) / 8.0,
+            })
+            .collect();
+
+        let stat_sets: &[&[&str]] = &[
+            &["count"],
+            &["sum"],
+            &["min"],
+            &["max"],
+            &["sum", "min"],
+            &["sum", "max"],
+            &["min", "max"],
+            &["sum", "mean", "min", "max", "support"],
+        ];
+
+        let mask: Vec<u8> = (0..n).map(|i| if i % 9 == 0 { 0 } else { 255 }).collect();
+
+        let f32_bytes: Vec<u8> = (0..n)
+            .flat_map(|i| {
+                let v: f32 = match i % 23 {
+                    0 => -9999.0,
+                    1 => f32::NAN,
+                    2 => f32::INFINITY,
+                    3 => f32::NEG_INFINITY,
+                    4 => -0.0,
+                    _ => ((i as f32) * 0.625) - 500.0,
+                };
+                v.to_le_bytes()
+            })
+            .collect();
+        let f64_bytes: Vec<u8> = (0..n)
+            .flat_map(|i| {
+                let v: f64 = match i % 19 {
+                    0 => -9999.0,
+                    1 => f64::NAN,
+                    2 => f64::INFINITY,
+                    3 => f64::NEG_INFINITY,
+                    4 => 1e15,
+                    5 => -1e15,
+                    _ => ((i as f64) * 0.375) - 250.0,
+                };
+                v.to_le_bytes()
+            })
+            .collect();
+        let u8_bytes: Vec<u8> = (0..n).map(|i| ((i * 53) % 256) as u8).collect();
+        let u16_bytes: Vec<u8> = (0..n)
+            .flat_map(|i| (((i * 197) % 65535) as u16).to_le_bytes())
+            .collect();
+        let i16_bytes: Vec<u8> = (0..n)
+            .flat_map(|i| ((i as i16).wrapping_mul(131).wrapping_sub(12000)).to_le_bytes())
+            .collect();
+
+        let cases: Vec<(RawScalarType, &[u8], Option<&[u8]>, Option<f64>)> = vec![
+            (RawScalarType::Float32, &f32_bytes, None, Some(-9999.0)),
+            (RawScalarType::Float32, &f32_bytes, None, None),
+            (
+                RawScalarType::Float32,
+                &f32_bytes,
+                Some(&mask),
+                Some(-9999.0),
+            ),
+            (RawScalarType::Float64, &f64_bytes, None, Some(-9999.0)),
+            (RawScalarType::Float64, &f64_bytes, None, None),
+            (RawScalarType::Byte, &u8_bytes, None, Some(0.0)),
+            (RawScalarType::Byte, &u8_bytes, None, None),
+            (RawScalarType::UInt16, &u16_bytes, None, Some(0.0)),
+            (RawScalarType::UInt16, &u16_bytes, None, None),
+            (RawScalarType::Int16, &i16_bytes, None, Some(-12000.0)),
+            (RawScalarType::Int16, &i16_bytes, None, None),
+        ];
+
+        for (scalar_type, samples_le, m, nodata) in cases {
+            let view = TypedBandView {
+                samples_le,
+                mask: m,
+                width: w,
+                height: h,
+                scalar_type,
+                pixel_stride_bytes: scalar_type.byte_width(),
+                band_offset_bytes: 0,
+                nodata,
+                scale: 1.0,
+                offset: 0.0,
+            };
+            // Reference via exact scalar sample_normalized over the shifted spans & cells.
+            let mut ref_sum = Sum::default();
+            let mut ref_valid = Sum::default();
+            let mut ref_count = 0usize;
+            let mut ref_min = f64::INFINITY;
+            let mut ref_max = f64::NEG_INFINITY;
+            for s in &spans {
+                for col in s.start..s.end {
+                    let (v, ok) = view.sample_normalized(s.row + row_offset, col + col_offset);
+                    if ok {
+                        ref_sum.add(v);
+                        ref_valid.add(1.0);
+                        ref_count += 1;
+                        ref_min = ref_min.min(v);
+                        ref_max = ref_max.max(v);
+                    }
+                }
+            }
+            for c in &cells {
+                let (v, ok) = view.sample_normalized(c.row + row_offset, c.col + col_offset);
+                if ok {
+                    ref_sum.add(v * c.fraction);
+                    ref_valid.add(c.fraction);
+                    ref_count += 1;
+                    ref_min = ref_min.min(v);
+                    ref_max = ref_max.max(v);
+                }
+            }
+            for &stats in stat_sets {
+                let options = Options {
+                    statistics: Some(stats.iter().map(|s| (*s).to_string()).collect()),
+                    ..Options::default()
+                };
+                let recipe = Recipe::new(&options);
+                let mut acc = Acc::new(&recipe);
+                reduce_typed_tile_into_offset(
+                    &mut acc, &view, &spans, &cells, row_offset, col_offset, None, &cancel,
+                )
+                .unwrap();
+                assert_eq!(acc.count, ref_count, "{scalar_type:?} {stats:?}");
+                if recipe.sum {
+                    let denom = ref_sum.value().abs().max(1.0);
+                    assert!(
+                        (acc.sum.value() - ref_sum.value()).abs() <= denom * 1e-13,
+                        "sum mismatch {scalar_type:?} {stats:?}: got {} ref {}",
+                        acc.sum.value(),
+                        ref_sum.value()
+                    );
+                }
+                if recipe.min && ref_count > 0 {
+                    assert_eq!(acc.min, ref_min, "min {scalar_type:?} {stats:?}");
+                }
+                if recipe.max && ref_count > 0 {
+                    assert_eq!(acc.max, ref_max, "max {scalar_type:?} {stats:?}");
+                }
+                assert!(
+                    (acc.valid.value() - ref_valid.value()).abs() <= 1e-12,
+                    "valid {scalar_type:?} {stats:?}: got {} ref {}",
+                    acc.valid.value(),
+                    ref_valid.value()
+                );
+            }
+        }
     }
 }

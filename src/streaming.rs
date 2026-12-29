@@ -550,28 +550,31 @@ fn measure_source(
         );
         let threads = crate::parallel::effective_threads(None);
         let exec_start = Instant::now();
-        let native_reduction = if select_quantiles {
-            reduce_huge_unweighted_quantiles(
-                source,
-                &tasks,
-                &band_indices,
-                &tile_options,
-                TILE_BYTES,
-                cache.limit(),
-                threads,
-                cancel,
-            )?
-        } else {
-            source.reduce_native_tiles(
-                &tasks,
-                &band_indices,
-                options.weight_band,
-                &tile_options,
-                TILE_BYTES,
-                cache.limit(),
-                threads,
-                cancel,
-            )?
+        let native_reduction = {
+            let _scan = crate::source::Scan::bounded(source);
+            if select_quantiles {
+                reduce_huge_unweighted_quantiles(
+                    source,
+                    &tasks,
+                    &band_indices,
+                    &tile_options,
+                    TILE_BYTES,
+                    cache.limit(),
+                    threads,
+                    cancel,
+                )?
+            } else {
+                source.reduce_native_tiles(
+                    &tasks,
+                    &band_indices,
+                    options.weight_band,
+                    &tile_options,
+                    TILE_BYTES,
+                    cache.limit(),
+                    threads,
+                    cancel,
+                )?
+            }
         };
         if let Some(reduction) = native_reduction {
             let io_ms = open_ms + exec_start.elapsed().as_secs_f64() * 1000.;

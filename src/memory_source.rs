@@ -20,7 +20,7 @@ use std::{
     ffi::{CStr, c_char},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -32,6 +32,8 @@ pub const MEMORY_TILE_EDGE: usize = 256;
 pub const SKARVE_MEMORY_MODE_COPY: u32 = 0;
 /// C ABI registration mode: zero-copy pinned external buffer with BLAKE3 immutability guard.
 pub const SKARVE_MEMORY_MODE_PINNED: u32 = 1;
+/// C ABI registration mode: zero-copy synchronous single-call borrowed buffer (no full-buffer BLAKE3 pass).
+pub const SKARVE_MEMORY_MODE_BORROWED: u32 = 2;
 
 pub const SKARVE_SCALAR_BYTE: u32 = 0;
 pub const SKARVE_SCALAR_INT8: u32 = 1;
@@ -190,13 +192,22 @@ pub enum MemoryStorage {
     Owned(Arc<[u8]>),
     /// Zero-copy borrowed external buffer pinned by the caller until the source is closed/dropped.
     ///
-    /// Every query verifies [`blake3`] content integrity before and after accessing the buffer
-    /// so mid-session mutation by foreign code fails closed and quarantines the source.
+    /// Queries verify [`blake3`] content integrity before returning results so mid-session
+    /// mutation by foreign code fails closed and quarantines the source.
     PinnedExternal {
         ptr: *const u8,
         len: usize,
         row_stride_bytes: usize,
         initial_blake3: blake3::Hash,
+    },
+    /// Zero-copy synchronous single-call borrowed external buffer (no full-buffer BLAKE3 digest).
+    ///
+    /// Strictly for ephemeral sources closed before returning to caller code (such as
+    /// `zonal_stats` / `prepare_zones` on an in-memory NumPy or xarray buffer).
+    BorrowedEphemeral {
+        ptr: *const u8,
+        len: usize,
+        row_stride_bytes: usize,
     },
 }
 
@@ -271,6 +282,28 @@ impl MemoryStorage {
         })
     }
 
+    /// Construct a zero-copy synchronous single-call external buffer descriptor without hashing.
+    ///
+    /// # Safety
+    /// Same lifetime and immutability requirements as [`MemoryStorage::new_pinned_external`];
+    /// intended strictly for ephemeral single-call scans closed before returning to caller code.
+    pub unsafe fn new_borrowed_ephemeral(
+        ptr: *const u8,
+        len: usize,
+        row_stride_bytes: usize,
+    ) -> Result<Self> {
+        validate_raw_slice_bounds(ptr, len)?;
+        ensure!(
+            row_stride_bytes > 0 && row_stride_bytes <= len,
+            "borrowed external row_stride_bytes {row_stride_bytes} must be in 1..={len}"
+        );
+        Ok(Self::BorrowedEphemeral {
+            ptr,
+            len,
+            row_stride_bytes,
+        })
+    }
+
     /// Snapshot-copy a 2D potentially strided external buffer into a tightly packed `Owned` buffer.
     ///
     /// # Safety
@@ -333,7 +366,7 @@ impl MemoryStorage {
     pub fn len(&self) -> usize {
         match self {
             Self::Owned(b) => b.len(),
-            Self::PinnedExternal { len, .. } => *len,
+            Self::PinnedExternal { len, .. } | Self::BorrowedEphemeral { len, .. } => *len,
         }
     }
 
@@ -345,17 +378,21 @@ impl MemoryStorage {
         matches!(self, Self::PinnedExternal { .. })
     }
 
+    pub fn is_borrowed_ephemeral(&self) -> bool {
+        matches!(self, Self::BorrowedEphemeral { .. })
+    }
+
     fn owned_bytes(&self) -> usize {
         match self {
             Self::Owned(b) => b.len(),
-            Self::PinnedExternal { .. } => 0,
+            Self::PinnedExternal { .. } | Self::BorrowedEphemeral { .. } => 0,
         }
     }
 
     fn as_slice(&self) -> Result<&[u8]> {
         match self {
             Self::Owned(b) => Ok(b.as_ref()),
-            Self::PinnedExternal { ptr, len, .. } => {
+            Self::PinnedExternal { ptr, len, .. } | Self::BorrowedEphemeral { ptr, len, .. } => {
                 validate_raw_slice_bounds(*ptr, *len)?;
                 Ok(unsafe { std::slice::from_raw_parts(*ptr, *len) })
             }
@@ -367,15 +404,19 @@ impl MemoryStorage {
             Self::Owned(_) => packed_row_bytes,
             Self::PinnedExternal {
                 row_stride_bytes, ..
+            }
+            | Self::BorrowedEphemeral {
+                row_stride_bytes, ..
             } => *row_stride_bytes,
         }
     }
 
     /// Re-verify immutability of the underlying storage. `Owned` buffers are immutable by type;
-    /// `PinnedExternal` buffers are re-hashed with BLAKE3 and fail closed if any byte changed.
+    /// `PinnedExternal` buffers are re-hashed with BLAKE3 and fail closed if any byte changed;
+    /// `BorrowedEphemeral` buffers are strictly single-call synchronous views.
     pub fn verify_immutable(&self) -> Result<()> {
         match self {
-            Self::Owned(_) => Ok(()),
+            Self::Owned(_) | Self::BorrowedEphemeral { .. } => Ok(()),
             Self::PinnedExternal {
                 ptr,
                 len,
@@ -566,7 +607,9 @@ pub struct MemoryRasterSource {
     owned_retained_bytes: usize,
     total_referenced_bytes: usize,
     has_pinned_external: bool,
+    has_borrowed_ephemeral: bool,
     invalidated: AtomicBool,
+    active_scans: AtomicUsize,
 }
 
 impl MemoryRasterSource {
@@ -600,6 +643,13 @@ impl MemoryRasterSource {
             "memory raster requires 1..={MAX_BANDS} bands"
         );
 
+        let has_borrowed_ephemeral = bands.iter().any(|b| {
+            b.samples_le.is_borrowed_ephemeral()
+                || b.mask
+                    .as_ref()
+                    .is_some_and(MemoryStorage::is_borrowed_ephemeral)
+        });
+
         let mut total_referenced_bytes: usize = 0;
         let mut owned_retained_bytes: usize = 65_536;
         let mut has_pinned_external = false;
@@ -607,10 +657,15 @@ impl MemoryRasterSource {
         let mut raw_bands = Vec::with_capacity(bands.len());
         let mut validated_bands = Vec::with_capacity(bands.len());
 
-        let mut id_hasher = blake3::Hasher::new();
-        id_hasher.update(b"skarve-memory-raster-v1\0");
-        id_hasher.update(&serde_json::to_vec(&grid)?);
-        id_hasher.update(&[u8::from(allow_rotated)]);
+        let mut id_hasher = (!has_borrowed_ephemeral).then(|| {
+            let mut h = blake3::Hasher::new();
+            h.update(b"skarve-memory-raster-v1\0");
+            h
+        });
+        if let Some(h) = &mut id_hasher {
+            h.update(&serde_json::to_vec(&grid)?);
+            h.update(&[u8::from(allow_rotated)]);
+        }
 
         for (bi, mut band) in bands.into_iter().enumerate() {
             band.nodata = band
@@ -682,6 +737,28 @@ impl MemoryRasterSource {
                     }
                     *row_stride_bytes
                 }
+                MemoryStorage::BorrowedEphemeral {
+                    ptr,
+                    len,
+                    row_stride_bytes,
+                } => {
+                    validate_raw_slice_bounds(*ptr, *len)?;
+                    ensure!(
+                        *row_stride_bytes >= packed_sample_row,
+                        "memory band {bi} row_stride_bytes {row_stride_bytes} < packed row {packed_sample_row}"
+                    );
+                    let min_len = grid
+                        .height
+                        .saturating_sub(1)
+                        .checked_mul(*row_stride_bytes)
+                        .and_then(|n| n.checked_add(packed_sample_row))
+                        .context("memory band strided span overflow")?;
+                    ensure!(
+                        *len >= min_len,
+                        "memory band {bi} borrowed sample length {len} < required span {min_len}"
+                    );
+                    *row_stride_bytes
+                }
             };
 
             total_referenced_bytes = total_referenced_bytes
@@ -736,6 +813,29 @@ impl MemoryRasterSource {
                         }
                         *row_stride_bytes
                     }
+                    MemoryStorage::BorrowedEphemeral {
+                        ptr,
+                        len,
+                        row_stride_bytes,
+                    } => {
+                        validate_raw_slice_bounds(*ptr, *len)?;
+                        ensure!(
+                            *row_stride_bytes >= grid.width,
+                            "memory band {bi} mask row_stride_bytes {row_stride_bytes} < grid width {}",
+                            grid.width
+                        );
+                        let min_len = grid
+                            .height
+                            .saturating_sub(1)
+                            .checked_mul(*row_stride_bytes)
+                            .and_then(|n| n.checked_add(grid.width))
+                            .context("memory band mask strided span overflow")?;
+                        ensure!(
+                            *len >= min_len,
+                            "memory band {bi} borrowed mask length {len} < required span {min_len}"
+                        );
+                        *row_stride_bytes
+                    }
                 };
                 total_referenced_bytes = total_referenced_bytes
                     .checked_add(mask.len())
@@ -753,39 +853,41 @@ impl MemoryRasterSource {
             let zero_copy_tile_capable = sample_row_stride_bytes % bw == 0
                 && (band.mask.is_none() || mask_row_stride_bytes == sample_row_stride_bytes / bw);
 
-            // Hash logical active pixels + interpretation for deterministic analytical `source_id`.
-            id_hasher.update(&[scalar_type_to_c_code(band.scalar_type) as u8]);
-            id_hasher.update(&[u8::from(band.nodata.is_some())]);
-            id_hasher.update(&band.nodata.unwrap_or(0.0).to_bits().to_le_bytes());
-            id_hasher.update(&band.scale.to_bits().to_le_bytes());
-            id_hasher.update(&band.offset.to_bits().to_le_bytes());
-            id_hasher.update(serde_json::to_string(&band.unit)?.as_bytes());
-            let sample_digest = match precomputed_sample_digest {
-                Some(digest) => digest,
-                None => hash_logical_2d_cancellable(
-                    band.samples_le.as_slice()?,
-                    packed_sample_row,
-                    grid.height,
-                    sample_row_stride_bytes,
-                    cancel,
-                )?,
-            };
-            id_hasher.update(sample_digest.as_bytes());
-            if let Some(mask) = &band.mask {
-                id_hasher.update(&[1u8]);
-                let mask_digest = match precomputed_mask_digest {
+            if let Some(id_hasher) = &mut id_hasher {
+                // Hash logical active pixels + interpretation for deterministic analytical `source_id`.
+                id_hasher.update(&[scalar_type_to_c_code(band.scalar_type) as u8]);
+                id_hasher.update(&[u8::from(band.nodata.is_some())]);
+                id_hasher.update(&band.nodata.unwrap_or(0.0).to_bits().to_le_bytes());
+                id_hasher.update(&band.scale.to_bits().to_le_bytes());
+                id_hasher.update(&band.offset.to_bits().to_le_bytes());
+                id_hasher.update(serde_json::to_string(&band.unit)?.as_bytes());
+                let sample_digest = match precomputed_sample_digest {
                     Some(digest) => digest,
                     None => hash_logical_2d_cancellable(
-                        mask.as_slice()?,
-                        grid.width,
+                        band.samples_le.as_slice()?,
+                        packed_sample_row,
                         grid.height,
-                        mask_row_stride_bytes,
+                        sample_row_stride_bytes,
                         cancel,
                     )?,
                 };
-                id_hasher.update(mask_digest.as_bytes());
-            } else {
-                id_hasher.update(&[0u8]);
+                id_hasher.update(sample_digest.as_bytes());
+                if let Some(mask) = &band.mask {
+                    id_hasher.update(&[1u8]);
+                    let mask_digest = match precomputed_mask_digest {
+                        Some(digest) => digest,
+                        None => hash_logical_2d_cancellable(
+                            mask.as_slice()?,
+                            grid.width,
+                            grid.height,
+                            mask_row_stride_bytes,
+                            cancel,
+                        )?,
+                    };
+                    id_hasher.update(mask_digest.as_bytes());
+                } else {
+                    id_hasher.update(&[0u8]);
+                }
             }
 
             let mask_flags = if band.mask.is_some() {
@@ -827,7 +929,16 @@ impl MemoryRasterSource {
             "memory raster retained allocation exceeds 2 GiB MAX_BYTES budget"
         );
 
-        let source_id = format!("memory-blake3:{}", id_hasher.finalize().to_hex());
+        let source_id = match id_hasher {
+            Some(h) => format!("memory-blake3:{}", h.finalize().to_hex()),
+            None => {
+                static BORROWED_COUNT: AtomicU64 = AtomicU64::new(0);
+                format!(
+                    "memory-borrowed:{}",
+                    BORROWED_COUNT.fetch_add(1, Ordering::Relaxed)
+                )
+            }
+        };
         let source_band_count = validated_bands.len();
         let metadata = RasterMetadata {
             grid,
@@ -849,7 +960,9 @@ impl MemoryRasterSource {
             owned_retained_bytes,
             total_referenced_bytes,
             has_pinned_external,
+            has_borrowed_ephemeral,
             invalidated: AtomicBool::new(false),
+            active_scans: AtomicUsize::new(0),
         })
     }
 
@@ -858,14 +971,18 @@ impl MemoryRasterSource {
     /// - `mode == 0` ([`SKARVE_MEMORY_MODE_COPY`]): snapshot-copies active pixels into compact
     ///   Rust-owned `Arc<[u8]>` buffers; subsequent caller buffer mutations cannot affect Skarve.
     /// - `mode == 1` ([`SKARVE_MEMORY_MODE_PINNED`]): zero-copy pinned external view guarded by
-    ///   BLAKE3 immutability verification before and after every query.
+    ///   BLAKE3 immutability verification on every query.
+    /// - `mode == 2` ([`SKARVE_MEMORY_MODE_BORROWED`]): zero-copy synchronous single-call view
+    ///   without full-buffer BLAKE3 hashing (strictly for ephemeral sources closed before
+    ///   returning to caller code).
     ///
     /// # Safety
     /// - `desc` must be a valid non-null pointer to an initialized [`SkarveMemoryRasterC`].
     /// - All non-null pointers inside `desc` (`crs`, `bands`, and per-band `data`, `mask`,
     ///   `unit`, `description`) must be valid for reads for the duration of this call, and
-    ///   when `mode == SKARVE_MEMORY_MODE_PINNED`, `data` and `mask` buffers must remain
-    ///   pinned and unmutated until the returned [`MemoryRasterSource`] is dropped.
+    ///   when `mode` is `SKARVE_MEMORY_MODE_PINNED` or `SKARVE_MEMORY_MODE_BORROWED`, `data`
+    ///   and `mask` buffers must remain pinned and unmutated until the returned
+    ///   [`MemoryRasterSource`] is dropped.
     pub unsafe fn from_c_descriptor(
         desc: *const SkarveMemoryRasterC,
         cancel: &AtomicBool,
@@ -877,8 +994,10 @@ impl MemoryRasterSource {
         );
         let raw = unsafe { &*desc };
         ensure!(
-            raw.mode == SKARVE_MEMORY_MODE_COPY || raw.mode == SKARVE_MEMORY_MODE_PINNED,
-            "unsupported memory raster mode {} (expected 0=copy or 1=pinned)",
+            raw.mode == SKARVE_MEMORY_MODE_COPY
+                || raw.mode == SKARVE_MEMORY_MODE_PINNED
+                || raw.mode == SKARVE_MEMORY_MODE_BORROWED,
+            "unsupported memory raster mode {} (expected 0=copy, 1=pinned, or 2=borrowed)",
             raw.mode
         );
         ensure!(!raw.crs.is_null(), "SkarveMemoryRasterC.crs is null");
@@ -944,8 +1063,8 @@ impl MemoryRasterSource {
             } else {
                 cb.row_stride_bytes
             };
-            let samples_le = if raw.mode == SKARVE_MEMORY_MODE_COPY {
-                unsafe {
+            let samples_le = match raw.mode {
+                SKARVE_MEMORY_MODE_COPY => unsafe {
                     MemoryStorage::copy_strided_2d(
                         cb.data,
                         cb.data_len,
@@ -955,16 +1074,19 @@ impl MemoryRasterSource {
                         sample_stride,
                         cancel,
                     )?
-                }
-            } else {
-                unsafe {
+                },
+                SKARVE_MEMORY_MODE_PINNED => unsafe {
                     MemoryStorage::new_pinned_external_cancellable(
                         cb.data,
                         cb.data_len,
                         sample_stride,
                         cancel,
                     )?
-                }
+                },
+                SKARVE_MEMORY_MODE_BORROWED => unsafe {
+                    MemoryStorage::new_borrowed_ephemeral(cb.data, cb.data_len, sample_stride)?
+                },
+                _ => unreachable!("mode validated above"),
             };
 
             let mask = if cb.mask.is_null() {
@@ -979,8 +1101,8 @@ impl MemoryRasterSource {
                 } else {
                     cb.mask_row_stride_bytes
                 };
-                Some(if raw.mode == SKARVE_MEMORY_MODE_COPY {
-                    unsafe {
+                Some(match raw.mode {
+                    SKARVE_MEMORY_MODE_COPY => unsafe {
                         MemoryStorage::copy_strided_2d(
                             cb.mask,
                             cb.mask_len,
@@ -990,16 +1112,19 @@ impl MemoryRasterSource {
                             mask_stride,
                             cancel,
                         )?
-                    }
-                } else {
-                    unsafe {
+                    },
+                    SKARVE_MEMORY_MODE_PINNED => unsafe {
                         MemoryStorage::new_pinned_external_cancellable(
                             cb.mask,
                             cb.mask_len,
                             mask_stride,
                             cancel,
                         )?
-                    }
+                    },
+                    SKARVE_MEMORY_MODE_BORROWED => unsafe {
+                        MemoryStorage::new_borrowed_ephemeral(cb.mask, cb.mask_len, mask_stride)?
+                    },
+                    _ => unreachable!("mode validated above"),
                 })
             };
 
@@ -1168,6 +1293,23 @@ impl MemoryRasterSource {
             .saturating_add(Acc::transient_bytes(options));
         copy_bytes.saturating_add(acc_bytes).max(4096)
     }
+
+    #[inline]
+    fn ensure_not_quarantined(&self) -> Result<()> {
+        if self.invalidated.load(Ordering::Acquire) {
+            bail!("memory source quarantined after external buffer mutation");
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn verify_if_standalone(&self) -> Result<()> {
+        if self.active_scans.load(Ordering::Acquire) > 0 {
+            self.ensure_not_quarantined()
+        } else {
+            self.verify_immutable()
+        }
+    }
 }
 
 #[inline]
@@ -1212,10 +1354,15 @@ impl WindowSource for MemoryRasterSource {
         64
     }
 
+    fn verify_before_query(&self) -> Result<()> {
+        // Post-query `verify_immutable()` and `verify_after_failure()` always run the
+        // authoritative full-buffer BLAKE3 check before returning or propagating errors,
+        // avoiding redundant full-buffer hashes before reading.
+        self.ensure_not_quarantined()
+    }
+
     fn verify_immutable(&self) -> Result<()> {
-        if self.invalidated.load(Ordering::Acquire) {
-            bail!("memory source quarantined after external buffer mutation");
-        }
+        self.ensure_not_quarantined()?;
         if !self.has_pinned_external {
             return Ok(());
         }
@@ -1242,6 +1389,14 @@ impl WindowSource for MemoryRasterSource {
         self.verify_immutable()
     }
 
+    fn begin_scan(&self) {
+        self.active_scans.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn end_scan(&self) {
+        self.active_scans.fetch_sub(1, Ordering::AcqRel);
+    }
+
     fn access_layout(&self) -> Value {
         json!({
             "reader": "skarve_memory_source",
@@ -1249,16 +1404,25 @@ impl WindowSource for MemoryRasterSource {
             "tile_size": [MEMORY_TILE_EDGE, MEMORY_TILE_EDGE],
             "allow_rotated": self.allow_rotated,
             "pinned_external": self.has_pinned_external,
+            "borrowed_ephemeral": self.has_borrowed_ephemeral,
             "zero_copy_bands": self.bands.iter().filter(|b| b.zero_copy_tile_capable).count(),
         })
     }
 
     fn diagnostics(&self) -> Value {
         json!({
-            "kind": if self.has_pinned_external { "memory_pinned" } else { "memory_owned" },
+            "kind": if self.has_pinned_external {
+                "memory_pinned"
+            } else if self.has_borrowed_ephemeral {
+                "memory_borrowed"
+            } else {
+                "memory_owned"
+            },
             "reader": "skarve_memory_source",
             "identity_policy": if self.has_pinned_external {
                 "blake3_pinned_guard"
+            } else if self.has_borrowed_ephemeral {
+                "ephemeral_single_call"
             } else {
                 "immutable_owned_arc"
             },
@@ -1327,7 +1491,7 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
     ) -> Result<(RawWindow, ReadMetrics)> {
         check_cancel(cancel)?;
-        self.verify_immutable()?;
+        self.ensure_not_quarantined()?;
         ensure!(
             width > 0
                 && height > 0
@@ -1393,7 +1557,7 @@ impl WindowSource for MemoryRasterSource {
             out_bands.push(RawBandWindow { samples_le, mask });
         }
 
-        self.verify_immutable()?;
+        self.verify_if_standalone()?;
         Ok((
             RawWindow {
                 width,
@@ -1421,7 +1585,7 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
     ) -> Result<(Raster, ReadMetrics)> {
         check_cancel(cancel)?;
-        self.verify_immutable()?;
+        self.ensure_not_quarantined()?;
         ensure!(
             width > 0
                 && height > 0
@@ -1496,7 +1660,7 @@ impl WindowSource for MemoryRasterSource {
         }
         grid.transform[3] += y as f64 * self.metadata.grid.transform[5];
 
-        self.verify_immutable()?;
+        self.verify_if_standalone()?;
         let norm_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok((
             Raster {
@@ -1527,7 +1691,7 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
         visitor: &mut dyn FnMut(&[TypedBandView<'_>]) -> Result<()>,
     ) -> Result<Option<ReadMetrics>> {
-        self.verify_immutable()?;
+        self.ensure_not_quarantined()?;
         let grid = &self.metadata.grid;
         let wanted = Wanted {
             window: [0, 0, grid.width, grid.height],
@@ -1535,7 +1699,7 @@ impl WindowSource for MemoryRasterSource {
         };
         let metrics =
             self.scan_native_tile(tile_y, tile_x, wanted, &[], max_bytes, cancel, visitor)?;
-        self.verify_immutable()?;
+        self.verify_if_standalone()?;
         Ok(metrics)
     }
 
@@ -1579,6 +1743,12 @@ impl WindowSource for MemoryRasterSource {
                 && y0.checked_add(th).is_some_and(|end| end <= grid.height),
             "window lies outside raster"
         );
+
+        if bands.len() == 1 && self.bands[bands[0]].zero_copy_tile_capable {
+            let view = self.make_tile_view(bands[0], x0, y0, tw, th, &TileScratch::Borrowed)?;
+            visitor(&[view])?;
+            return Ok(Some(ReadMetrics::default()));
+        }
 
         let started = Instant::now();
         let mut scratch_bytes = 0usize;
@@ -1629,7 +1799,7 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeTileReduction>> {
         check_cancel(cancel)?;
-        self.verify_immutable()?;
+        self.ensure_not_quarantined()?;
         ensure!(
             !bands.is_empty()
                 && bands.len() <= 64
@@ -1641,6 +1811,7 @@ impl WindowSource for MemoryRasterSource {
         let waves = crate::streaming::TileWaves::new(tasks, bands.len(), options, max_bytes)?;
         let recipe = Recipe::new(options);
         if tasks.is_empty() {
+            self.verify_if_standalone()?;
             return Ok(Some(NativeTileReduction::empty(&recipe, bands.len())));
         }
 
@@ -1697,7 +1868,7 @@ impl WindowSource for MemoryRasterSource {
                     Ok(())
                 },
             )?;
-            self.verify_immutable()?;
+            self.verify_if_standalone()?;
             return Ok(Some(NativeTileReduction {
                 accumulators,
                 tiles_read: tasks.len(),
@@ -1788,7 +1959,7 @@ impl WindowSource for MemoryRasterSource {
                 Ok(())
             },
         )?;
-        self.verify_immutable()?;
+        self.verify_if_standalone()?;
         Ok(Some(NativeTileReduction {
             accumulators,
             tiles_read: tasks.len(),
@@ -1814,8 +1985,9 @@ impl WindowSource for MemoryRasterSource {
         cancel: &AtomicBool,
     ) -> Result<Option<NativeBatchReduction>> {
         check_cancel(cancel)?;
-        self.verify_immutable()?;
+        self.ensure_not_quarantined()?;
         if tiles.is_empty() || bands.is_empty() {
+            self.verify_if_standalone()?;
             return Ok(Some(NativeBatchReduction::default()));
         }
         ensure!(
@@ -1896,7 +2068,7 @@ impl WindowSource for MemoryRasterSource {
             job_start += wave_len;
         }
 
-        self.verify_immutable()?;
+        self.verify_if_standalone()?;
         Ok(Some(NativeBatchReduction {
             raster_io_calls: 0,
             read_decode_ms: total_read_ms,
@@ -2575,5 +2747,203 @@ mod tests {
         // Mutating a logical pixel deep inside the strided buffer must fail verify_immutable!
         strided[900 * strided_stride + 12] ^= 0x01;
         assert!(pinned_strided.verify_immutable().is_err());
+    }
+
+    #[test]
+    fn borrowed_ephemeral_matches_owned_bit_exact_and_validates_bounds() {
+        let (w, h) = (300usize, 280usize);
+        let row_bytes = w * 4;
+        let stride = row_bytes + 16; // strided row multiple of 4
+        let mut strided = vec![0u8; stride * h];
+        let mut packed = Vec::with_capacity(w * h * 4);
+        for r in 0..h {
+            for c in 0..w {
+                let v = ((r * 31 + c * 7) as f32) * 0.125 - 10.0;
+                let le = v.to_le_bytes();
+                let off = r * stride + c * 4;
+                strided[off..off + 4].copy_from_slice(&le);
+                packed.extend_from_slice(&le);
+            }
+        }
+        let grid = sample_grid(w, h);
+        let cancel = AtomicBool::new(false);
+        let owned = MemoryRasterSource::new(
+            grid.clone(),
+            vec![
+                MemoryBandInput::new(
+                    RawScalarType::Float32,
+                    MemoryStorage::copy_from_slice(&packed).unwrap(),
+                )
+                .with_scale_offset(2.0, -5.0),
+            ],
+            false,
+        )
+        .unwrap();
+
+        let crs_c = CString::new(grid.crs.as_str()).unwrap();
+        let band_c = SkarveMemoryBandC {
+            data: strided.as_ptr(),
+            data_len: strided.len(),
+            row_stride_bytes: stride,
+            mask: std::ptr::null(),
+            mask_len: 0,
+            mask_row_stride_bytes: 0,
+            scalar_type: SKARVE_SCALAR_FLOAT32,
+            has_nodata: 0,
+            nodata: 0.0,
+            scale: 2.0,
+            offset: -5.0,
+            unit: std::ptr::null(),
+            description: std::ptr::null(),
+        };
+        let desc = SkarveMemoryRasterC {
+            width: w,
+            height: h,
+            transform: grid.transform,
+            crs: crs_c.as_ptr(),
+            bands: &band_c,
+            band_count: 1,
+            mode: SKARVE_MEMORY_MODE_BORROWED,
+            allow_rotated: 1,
+        };
+        let borrowed = unsafe { MemoryRasterSource::from_c_descriptor(&desc, &cancel) }.unwrap();
+        assert!(
+            borrowed
+                .metadata()
+                .source_id
+                .starts_with("memory-borrowed:")
+        );
+        assert_eq!(borrowed.diagnostics()["kind"], "memory_borrowed");
+
+        let task = NativeTileTask {
+            tile_y: 1,
+            tile_x: 1,
+            x: 256,
+            y: 256,
+            width: w - 256,
+            height: h - 256,
+            spans: vec![Span {
+                row: 4,
+                start: 1,
+                end: 30,
+            }],
+            cells: vec![Cell {
+                row: 10,
+                col: 12,
+                fraction: 0.375,
+            }],
+        };
+        let opts = Options::default();
+        let r_owned = owned
+            .reduce_native_tiles(
+                std::slice::from_ref(&task),
+                &[0],
+                None,
+                &opts,
+                16 << 20,
+                0,
+                1,
+                &cancel,
+            )
+            .unwrap()
+            .unwrap();
+        let r_borrowed = borrowed
+            .reduce_native_tiles(&[task], &[0], None, &opts, 16 << 20, 0, 2, &cancel)
+            .unwrap()
+            .unwrap();
+        let a = r_owned
+            .accumulators
+            .into_iter()
+            .next()
+            .unwrap()
+            .finish(0, 29.375, 29.375, 30, None, &opts)
+            .unwrap();
+        let b = r_borrowed
+            .accumulators
+            .into_iter()
+            .next()
+            .unwrap()
+            .finish(0, 29.375, 29.375, 30, None, &opts)
+            .unwrap();
+        assert_eq!(a.fractional_sum.to_bits(), b.fractional_sum.to_bits());
+        assert_eq!(a.min, b.min);
+        assert_eq!(a.max, b.max);
+
+        // Short buffer length must fail closed even in borrowed mode.
+        let bad_band = SkarveMemoryBandC {
+            data_len: stride * (h - 1),
+            ..band_c
+        };
+        let bad_desc = SkarveMemoryRasterC {
+            bands: &bad_band,
+            ..desc
+        };
+        assert!(unsafe { MemoryRasterSource::from_c_descriptor(&bad_desc, &cancel) }.is_err());
+    }
+
+    #[test]
+    fn pinned_mutation_still_fails_closed_under_streaming_measure() {
+        let (w, h) = (64usize, 64usize);
+        let mut buf: Vec<u8> = (0..w * h)
+            .flat_map(|i| ((i as f32) * 0.5).to_le_bytes())
+            .collect();
+        let storage =
+            unsafe { MemoryStorage::new_pinned_external(buf.as_ptr(), buf.len(), w * 4) }.unwrap();
+        let src = MemoryRasterSource::new(
+            sample_grid(w, h),
+            vec![MemoryBandInput::new(RawScalarType::Float32, storage)],
+            false,
+        )
+        .unwrap();
+        let geom = serde_json::json!({
+            "type": "Polygon",
+            "coordinates": [[[14.0, 480.0], [26.0, 480.0], [26.0, 492.0], [14.0, 492.0], [14.0, 480.0]]]
+        });
+        let cancel = AtomicBool::new(false);
+        let mut cache = crate::tile_cache::TileCache::default();
+        // Clean query succeeds.
+        crate::streaming::measure_cached_source(
+            &src,
+            &geom,
+            "EPSG:3857",
+            &Options::default(),
+            &cancel,
+            &mut cache,
+            0.0,
+        )
+        .unwrap();
+        assert!(!src.is_quarantined());
+
+        // Mutate an untouched pixel far outside the query polygon!
+        let last = buf.len() - 4;
+        buf[last] ^= 0x01;
+        let err = crate::streaming::measure_cached_source(
+            &src,
+            &geom,
+            "EPSG:3857",
+            &Options::default(),
+            &cancel,
+            &mut cache,
+            0.0,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("changed since registration"),
+            "{err:#}"
+        );
+        assert!(src.is_quarantined());
+        // Restoring the byte keeps the source quarantined on subsequent calls.
+        buf[last] ^= 0x01;
+        let err2 = crate::streaming::measure_cached_source(
+            &src,
+            &geom,
+            "EPSG:3857",
+            &Options::default(),
+            &cancel,
+            &mut cache,
+            0.0,
+        )
+        .unwrap_err();
+        assert!(format!("{err2:#}").contains("quarantined"), "{err2:#}");
     }
 }

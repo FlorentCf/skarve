@@ -84,7 +84,7 @@ def _is_array(value):
 class Raster:
     """One raster of a call. The engine opens it if it can. Otherwise Python code reads it."""
 
-    def __init__(self, name=None, *, location=None, source=None, spec=None, is_right=None, read=None):
+    def __init__(self, name=None, *, location=None, source=None, spec=None, is_right=None, read=None, borrow=None):
         # What names of columns begin with. The engine finds one for files.
         self.name, self.location = name, location
         # A source that is open already.
@@ -93,6 +93,8 @@ class Raster:
         self.spec, self.is_right = spec, is_right
         # Gives a `reader.Reader`. The argument is why the engine cannot open it, if it has tried.
         self.read = read
+        # Optional fast zero-copy native registration returning a Source, or None to fall back to `read`.
+        self.borrow = borrow
         # Its id in the engine, and its size, transform and CRS, when it is open.
         self.id = self.grid = None
         self.error = None
@@ -157,7 +159,8 @@ class Rasters:
                 )
             transform = first["transform"] if weights_transform is None else weights_transform
             crs = self._assumed_crs_of_weights()
-            self.weights = Raster(read=lambda _: _from_array(weights, transform, crs, ()))
+            self.weights = Raster(read=lambda _: _from_array(weights, transform, crs, ()),
+                                  borrow=lambda: self._borrow_array(weights, transform, crs))
         elif self.weights.error and NO_CRS in str(self.weights.error):
             # It is that of the raster, which was not open yet.
             self._open(self.all[:1], self.weights)
@@ -197,9 +200,20 @@ class Rasters:
 
         rasters = [raster for raster in rasters if raster.source or raster.id or raster.spec]
         weights = [weights] if weights and (weights.source or weights.spec) else []
-        wanted, wanted_weights = ([describe(raster) for raster in some] for some in (rasters, weights))
-        if not wanted and not wanted_weights:
+        if not rasters and not weights:
             return
+        # Fast path: when every raster/weights item is already an open Source handle, reuse its
+        # metadata directly without a redundant `open_rasters` FFI round-trip.
+        if all(
+            r.source is not None and not r.source.closed and r.spec is None
+            and isinstance(r.source.metadata, dict) and "metadata" in r.source.metadata
+            for r in (*rasters, *weights)
+        ):
+            for raster in (*rasters, *weights):
+                raster.id = raster.source.id
+                raster.grid = raster.source.metadata["metadata"]["grid"]
+            return
+        wanted, wanted_weights = ([describe(raster) for raster in some] for some in (rasters, weights))
         request = {"op": "open_rasters", "rasters": wanted, "weights": next(iter(wanted_weights), None),
                    "crs": self.zones_crs, "raster_crs": self.raster_crs}
         # Before the work, which can be interrupted. To close what was not opened does no harm.
@@ -214,14 +228,46 @@ class Rasters:
                 continue
             raster.id, raster.grid = asked["id"], found["grid"]
 
+    def _borrow_array(self, values, transform, crs, nodata=None, scales=None, offsets=None):
+        """Zero-copy single-call native memory source for eligible NumPy arrays, or None."""
+        if hasattr(values, "dask"):
+            return None
+        np = need("numpy", "an array")
+        arr = np.asanyarray(values)
+        return self.engine._register_borrowed_array(
+            arr, _geotransform(transform), crs, nodata=nodata, scale=scales, offset=offsets, allow_rotated=True
+        )
+
+    def _borrow_data_array(self, data, assumed_crs, missing):
+        """Extract a DataArray once and use direct zero-copy memory when eligible, else a Reader."""
+        from skarve import data_arrays, reader
+
+        is_loaded, values, transform, crs, nodata, scales, offsets = data_arrays.extract(
+            data, assumed_crs, self.engine._read_crs
+        )
+        if is_loaded:
+            source = self.engine._register_borrowed_array(
+                values, transform, crs, nodata=nodata, scale=scales, offset=offsets, allow_rotated=True
+            )
+            if source is not None:
+                return source
+            return self.server.register(
+                reader.from_array(values, transform, crs, nodata, scales, offsets, missing), self.engine
+            )
+        return self.server.register(
+            reader.from_variable(values, transform, crs, nodata, scales, offsets, missing), self.engine
+        )
+
     def _read(self, raster):
         """Let Python read a raster that the engine cannot open."""
         if raster.id is not None:
             return
         try:
-            if raster.read is None:
-                raise raster.error
-            source = self.server.register(raster.read(raster.error), self.engine)
+            source = raster.borrow() if raster.borrow is not None else None
+            if source is None:
+                if raster.read is None:
+                    raise raster.error
+                source = self.server.register(raster.read(raster.error), self.engine)
         except EngineError as error:
             if raster is self.weights:
                 raise EngineError(f"the weights raster: {error}") from error
@@ -277,12 +323,16 @@ class Rasters:
             found = data_arrays.file_of(raster)
             if found:
                 return _find_file(name, *found, assumed_crs, missing)
-            return Raster(name, read=lambda _: data_arrays.read(raster, assumed_crs, self.engine._read_crs, missing))
+            return Raster(name, borrow=lambda: self._borrow_data_array(raster, assumed_crs, missing))
         if _is_array(raster):
             if transform is None:
                 raise TypeError("a NumPy array needs a transform, which says where its pixels are")
             crs = assumed_crs(self.zones_crs)
-            return Raster(name, read=lambda _: _from_array(raster, transform, crs, missing))
+            return Raster(
+                name,
+                read=lambda _: _from_array(raster, transform, crs, missing),
+                borrow=lambda: self._borrow_array(raster, transform, crs),
+            )
         if isinstance(raster, (str, os.PathLike)):
             raster = {"location": os.fspath(raster)}
         elif isinstance(raster, (list, tuple)):

@@ -8,12 +8,17 @@ extern "C" {
 #endif
 
 /* COPY: buffers are copied during registration and can be freed afterwards.
- * PINNED: buffers are read in place. The caller must keep them allocated and unchanged until a
- * `close_source` request for this source has succeeded or the engine has been dropped. A
- * `close_source` that returns an error (for example because the engine is busy) releases nothing. */
+ * PINNED: buffers are read in place with BLAKE3 immutability verification. The caller must keep
+ * them allocated and unchanged until a `close_source` request for this source has succeeded or
+ * the engine has been dropped. A `close_source` that returns an error (for example because the
+ * engine is busy) releases nothing.
+ * BORROWED: zero-copy synchronous single-call view without full-buffer BLAKE3 hashing. Intended
+ * only for ephemeral sources closed before returning to caller code (such as `zonal_stats` on an
+ * in-memory array). Buffers must remain allocated and unmutated until the source is closed. */
 enum {
     SKARVE_MEMORY_MODE_COPY = 0,
-    SKARVE_MEMORY_MODE_PINNED = 1
+    SKARVE_MEMORY_MODE_PINNED = 1,
+    SKARVE_MEMORY_MODE_BORROWED = 2
 };
 
 enum {
