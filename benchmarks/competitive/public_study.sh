@@ -11,6 +11,7 @@ phase=setup
 trap 'echo "::error title=Locked study::Failure during $phase at public_study.sh line $LINENO"' ERR
 [[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
+final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
@@ -21,7 +22,7 @@ case "${STUDY:?}" in
         series=()
         ;;
     round-identity|round-step|round-orthogonal)
-        test "$CANDIDATE" = 23155a0104652c80d4603c5bdca6d126e077a106
+        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]
         components=(py engine)
         series=()
         ;;
@@ -255,7 +256,12 @@ case "$1" in
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
         elif [[ $STUDY == next-* ]]; then
             phase="build the frozen RC for paired control and backward reads"
-            if [[ $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]; then
+            if [[ $CANDIDATE == "$final_sha" ]]; then
+                case "$STUDY" in
+                    next-gate|next-smoke|next-depth|next-extent|next-metadata) ;;
+                    *) exit 2 ;;
+                esac
+            elif [[ $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]; then
                 case "$STUDY" in
                     next-gate|next-smoke|next-depth|next-extent|next-metadata|next-fixed|next-arrivals) ;;
                     *) exit 2 ;;
@@ -347,7 +353,11 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == round-admin ]]; then
+        if [[ $CANDIDATE == "$final_sha" && ( $STUDY == round-* || $STUDY == next-* ) ]]; then
+            phase="repeat the independent controls on $STUDY"
+            PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+                "$py" -B "$root/round2/final/locked_final.py" "$STUDY" "$work" "$work/probes.json"
+        elif [[ $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == round-admin ]]; then
             phase="round two $STUDY"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/${STUDY#round-}.py" "$work" "$work/probes.json"
