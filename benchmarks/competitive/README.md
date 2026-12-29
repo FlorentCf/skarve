@@ -1,5 +1,13 @@
 # Skarve competitive evaluation
 
+**[Download the unified benchmark dashboard](https://raw.githubusercontent.com/FlorentCf/skarve/codex/competitive-evaluation/benchmarks/competitive/round2/final/unified/skarve.html)** · [File and instructions](round2/final/unified/README.md)
+
+Save the HTML and open it in a browser. Start with the latest verification, select a build or open **Evolution** to follow the same matchups over time.
+
+- **Latest check** · `c49fa75` passed both fixes. The speed check covered Rwanda admin on one CPU.
+- **Latest full comparison** · `23155a0` won all 302 eligible matchups against other tools. Direct and existing SKV account for 248. Setup plus four calls accounts for 54.
+- **Red results** · Earlier builds lost some matchups. The latest full study also found slowdowns when charging for conversion or timing later calls alone. SKV lost to Direct on boxes with one CPU. Select a count to see what the test timed.
+
 **Targeted fix `c49fa75` · [GO](round2/final/README.md)** · [Correctness](round2/final/README.md#both-blockers-cleared) · [Admin at one CPU](round2/final/README.md#rwanda-admin--one-cpu) · [Public jobs](round2/final/RUNS.md) · [Reproduce](round2/final/METHODS.md)
 
 **Experimental `23155a0` · [HOLD](round2/README.md)** · [Correctness gates](round2/GATES.md) · [Registered decisions](round2/REGISTERED.md) · [Four calls](round2/SPECIALISTS.md) · [Admin](round2/ADMIN.md) · [All losses](round2/LOSSES.md) · [Reproduce](round2/METHODS.md)
@@ -14,9 +22,9 @@ An independent comparison of raster zonal statistics on [the frozen v0.5.0 candi
 
 **Start with the [executive summary](EXECUTIVE_SUMMARY.md).** There is no universal speed winner. I recommend holding this build because of the [small-overlap reversal](AUDIT.md#a-larger-polygon-can-produce-a-smaller-maximum-in-skarve) and the [rank and majority errors at exact ties](AUDIT.md#a-balanced-diamond-changes-the-median-and-majority).
 
-## Explore the results
+## Explore the original 63efb72 results
 
-[Download the interactive dashboard](https://raw.githubusercontent.com/FlorentCf/skarve/codex/competitive-evaluation/benchmarks/competitive/dashboard.html) and open the saved HTML in a browser with JavaScript enabled. The data and scripts are embedded. The application makes no requests. The source links are optional.
+[Download the archived 63efb72 dashboard](https://raw.githubusercontent.com/FlorentCf/skarve/codex/competitive-evaluation/benchmarks/competitive/dashboard.html) and open the saved HTML in a browser with JavaScript enabled. The data and scripts are embedded. The application makes no requests. The source links are optional.
 
 | Question | View |
 |---|---|

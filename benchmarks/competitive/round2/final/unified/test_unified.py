@@ -1,0 +1,118 @@
+"""Check the numbers a reader can actually see in the standalone file."""
+from collections import Counter
+import json
+import unittest
+
+import build
+
+
+def decode():
+    html = build.HTML.read_text(encoding="utf-8")
+    payload = html.split('<script id="data" type="application/json">')[1].split("</script>")[0]
+    db = json.loads(payload)
+    columns = db["categories"] + db["measures"]
+    for version in db["versions"]:
+        rows = []
+        for packed in version["rows"]:
+            row = dict(zip(columns, packed, strict=True))
+            for col in db["categories"]:
+                row[col] = db["codes"][row[col]]
+            rows.append(row)
+        version["rows"] = rows
+    return db
+
+
+def decisions(rows):
+    return Counter(r["verdict"] for r in rows)
+
+
+def slower(r):
+    return r["ratio"] is not None and r["ratio"] < 20/21
+
+
+class Dashboard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = decode()
+        cls.studies = cls.data["versions"]
+        cls.full = cls.studies[-1]["rows"]
+
+    def test_build_history(self):
+        names = [s["sha"][:7] for s in self.studies]
+        self.assertEqual(names, ["63efb72", "3071aa4", "d4207ab", "23155a0"])
+        expected = [(171, 16, 61), (201, 26, 21), (244, 2, 2), (248, 0, 0)]
+        slots = None
+        for v, (won, lost, uncertain) in zip(self.studies, expected, strict=True):
+            rows = [r for r in v["rows"] if r["scope"] == "registered" and r["kind"] == "external"]
+            self.assertEqual(decisions(rows), Counter(win=won, loss=lost, inconclusive=uncertain, excluded=40))
+            keys = {(r["case"], r["cpus"], r["target"], r["rival"]) for r in rows if r["ratio"]}
+            self.assertEqual(len(keys), 248)
+            if slots is None:
+                slots = keys
+            self.assertEqual(keys, slots)
+            self.assertEqual({r["cpus"] for r in rows}, {1, 4})
+            self.assertEqual({r["case"] for r in rows}, set(self.data["labels"]))
+            for r in rows:
+                if r["verdict"] == "excluded":
+                    self.assertIsNone(r["ratio"])
+                else:
+                    self.assertGreater(min(r["target_ms"], r["rival_ms"]), 0)
+                    self.assertEqual(r["n"], 31 if r["stage"] == "confirmation" else 21)
+
+    def test_two_families(self):
+        specialists = [[r for r in v["rows"] if r["scope"] == "specialist"] for v in self.studies]
+        self.assertEqual([len(s) for s in specialists], [0, 0, 54, 54])
+        self.assertEqual(decisions(specialists[2]), Counter(win=53, loss=1))
+        rows = [r for r in self.full if r["scope"] in ("registered","specialist")
+                and r["kind"] == "external" and r["verdict"] != "excluded"]
+        self.assertEqual(decisions(rows), Counter(win=302))
+        self.assertTrue(all(r["low"] > 1.05 for r in rows))
+        self.assertEqual(Counter((r["panel"], r["target"]) for r in rows), {
+            ("registered", "skarve"):124, ("registered", "skarve-skv"):124,
+            ("fixed", "plan"):42, ("arrivals", "plan"):12})
+        self.assertTrue(all(r["horizon"] == 4 and r["clock"] == "total" for r in specialists[-1]))
+
+    def test_other_questions(self):
+        paid = [r for r in self.full if r["scope"] == "conversion" and r["kind"] == "external" and r["n"]]
+        self.assertEqual((len(paid), sum(map(slower, paid))), (124,89))
+        self.assertEqual(sum(r["pointwise_direction"] == "inconclusive" and slower(r) for r in paid), 3)
+        reuse = [r for r in self.full if r["scope"] == "pointwise" and r["panel"] == "fixed"
+                 and r["target"] == "plan" and r["kind"] == "external" and r["clock"] == "reuse"]
+        self.assertEqual((len(reuse), sum(map(slower, reuse))), (98,7))
+        internal = [r for r in self.full if r["scope"] == "registered" and r["kind"] == "internal"]
+        self.assertEqual(decisions(internal), Counter(win=12, loss=1, equivalent=1, inconclusive=4))
+        loss, = (r for r in internal if r["verdict"] == "loss")
+        self.assertEqual((loss["case"], loss["cpus"], loss["rival"]), ("boxes", 1, "skarve"))
+        self.assertLess(loss["high"], 20/21)
+        for group, interval in ((reuse, (1.241862,1.132807)), (self.full, (24.256695,105.202294))):
+            example, = (r for r in group if r["case"] == "admin" and r["cpus"] == 1
+                        and r["rival"] == "terrio-reducer" and r["target"] == "plan"
+                        and (group is reuse or r["scope"] == "specialist"))
+            self.assertEqual((round(example["target_ms"],6), round(example["rival_ms"],6)), interval)
+            self.assertEqual(example["run"], 52498960632)
+
+    def test_loss_archives(self):
+        def identity(r):
+            return (*(r.get(k) or "" for k in ("panel","scope","kind","clock","case","selection","target","rival")),
+                    int(r["cpus"]), int(r["horizon"]), int(r["run"]), float(r["ratio"]))
+
+        for v, n in zip(self.studies[-2:], (7392, 2089), strict=True):
+            rows = [r for r in v["rows"] if slower(r)]
+            self.assertEqual(len(rows), n)
+            self.assertEqual(Counter(map(identity, rows)),
+                             Counter(map(identity, build.table(v["folder"], "losses"))))
+
+    def test_spot_check_is_separate(self):
+        current = self.data["final"]
+        self.assertEqual(current["sha"][:7], "c49fa75")
+        self.assertEqual(current["parent"], self.studies[-1]["sha"])
+        self.assertNotIn(current["sha"], [s["sha"] for s in self.studies])
+        self.assertEqual((current["status"], current["jobs"], current["pairs"]), ("GO",17,61))
+        self.assertEqual((current["steps"], current["fixed"], current["ids"]), (9504,528,6))
+        self.assertEqual(set(current["admin"]), {"direct","auto","plan"})
+        self.assertTrue(all(0 < r["change_lower"] < r["change_upper"] < 5
+                            for r in current["admin"].values()))
+
+
+if __name__ == "__main__":
+    unittest.main()
