@@ -88,7 +88,8 @@ def check(*,partial=False):
                        cpu=meta["cpu_model"],cpu_ids=meta["cpu_ids"],kernel=meta["kernel"],
                        archive=source["artifacts"][0]["digest"],receipt_sha256=rec.contract.digest(
                            (folder/"receipt.json").read_bytes()),candidate_sha256=meta["binaries"]["libraster_engine.so"],
-                       previous_sha256=meta["binaries"].get("previous.so"))
+                       previous_sha256=meta["binaries"].get("previous.so"),
+                       cli_sha256=meta["binaries"]["skarve"])
     ids=[r[k] for r in rows.values() for k in ("run","review")]
     must(len(set(ids))==len(ids) and len({r["candidate_sha256"] for r in rows.values()})==1,
          "Duplicate jobs or mixed candidate binaries")

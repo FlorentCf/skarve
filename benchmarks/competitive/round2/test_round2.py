@@ -165,6 +165,24 @@ class Protocol(unittest.TestCase):
             self.assertEqual(inference.index(n,alpha),k)
             self.assertEqual(inference.bounds(list(range(1,n+1)),alpha),[k,n+1-k])
 
+    def test_paid_query(self):
+        a,b=[Fraction(n) for n in (10,12)]
+        bills=list(map(Fraction,(5,6,7)))
+        r=m.conversion.assess(bills,[a]*21,[b]*21)
+        self.assertEqual(r["target_ms"],16)
+        self.assertEqual(r["ratio"],.75)
+        self.assertEqual(r["query_ms"],10)
+        self.assertTrue(r["loss_over_5"])
+        self.assertEqual((r["observed_first"],r["observed_sustained"],r["model_first"]),(4,4,4))
+        self.assertLess(r["ratio_high_fee"],r["ratio"])
+        self.assertGreater(r["ratio_low_fee"],r["ratio"])
+        gap=m.conversion.assess(bills,[a]*21,[a]*21)
+        self.assertIsNone(gap["model_first"])
+        self.assertIsNone(gap["observed_first"])
+        reverse=m.conversion.assess(bills,[a]*21,[a+7,a-5]+[a]*19)
+        self.assertEqual(reverse["observed_first"],1)
+        self.assertIsNone(reverse["observed_sustained"])
+
     def test_strict_margin(self):
         edge=ledger.pair([21]*21,[20]*21,family=True)
         self.assertFalse(edge["loss_over_5"])

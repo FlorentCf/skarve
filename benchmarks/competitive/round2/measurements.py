@@ -9,6 +9,7 @@ import admin_review
 import admin_recount
 import audit
 import changes
+import conversion
 import design as d
 from evidence import must
 import ledger
@@ -124,24 +125,26 @@ def write(dest,result,admin):
          r["loss_over_5"] for r in result["comparisons"]),"Auxiliary score mismatch")
     for group,n in (("fixed",4312),("arrivals",2160)):
         must(result["panels"][group]["slots"]==n,"Wrong slot count for "+group)
-    all_rows=result["primary"]["decisions"]+result["comparisons"]+admin["comparisons"]
+    paid=result["conversion"]
+    all_rows=result["primary"]["decisions"]+result["comparisons"]+admin["comparisons"]+paid
     losses=[r for r in all_rows if r["loss_over_5"]]
-    must(len(losses)==len(result["losses"])+sum(r["loss_over_5"] for r in admin["comparisons"]),
+    must(len(losses)==len(result["losses"])+sum(r["loss_over_5"] for r in admin["comparisons"]+paid),
          "Loss count mismatch")
     identifiers={(r["scope"],*key(r),r["clock"],r.get("horizon")) for r in all_rows}
     must(len(identifiers)==len(all_rows),"Duplicate comparison")
     # Include every price, including reuse only, paid builds, prefixes,
     # bundles and within-library comparisons. Each scope is disjoint.
-    for title,items in [("changes",diff),("exclusions",excluded),("losses",losses),
+    for title,items in [("changes",diff),("exclusions",excluded),("losses",losses),("conversion",paid),
                         ("admin-cells",admin["cells"]),("admin-builds",admin["builds"]),
                         ("admin-pairs",admin["comparisons"])]:
         (dest/(title+".csv")).write_text(ledger.csv_text(items,FIRST))
-    state.update(independent=checked,changed=sum(r["changed"] for r in diff),excluded_cells=len(excluded),
+    state.update(conversion=summary([r for r in paid if r["kind"]=="external"]),
+                 independent=checked,changed=sum(r["changed"] for r in diff),excluded_cells=len(excluded),
                  auxiliary=summary([r for r in result["comparisons"] if r["scope"]=="pointwise"]),
                  admin=dict(slots=admin["slots"],conversions=admin["build_slots"],hashes=admin["files"],
                             contrasts=summary(admin["comparisons"])),
                  losses={scope:dict(Counter(r["kind"] for r in losses if r["scope"]==scope))
-                         for scope in ("registered","specialist","pointwise","admin")})
+                         for scope in ("registered","specialist","pointwise","admin","conversion")})
     return state,diff,losses,excluded
 
 
@@ -151,6 +154,7 @@ def collect(*,partial=False):
         must(set(rec.TIMED)<=available,"Timings not ready")
     groups=tuple(p for p in PANELS if "next-"+p in available)
     result=ledger.analyze(groups,include_registered="family" in available)
+    result["conversion"]=conversion.calculate(result["primary"]) if result["primary"] else []
     admin=admin_review.score() if "round-admin" in available else None
     return result,admin
 
