@@ -1,0 +1,29 @@
+{
+  "byte": {
+    "reference": "69c4ab27663c87bb652d9faedb206d322e25c7770307295c583d31d570a2d16a",
+    "subset": {
+      "all": "69c4ab27663c87bb652d9faedb206d322e25c7770307295c583d31d570a2d16a",
+      "first": "07ae3799497103c7b0b361dd353244247db96c89bcea5498c67059faedd51884",
+      "last": "838e79ae10f3fc755f577b8e4f23e3026f57dbdfa7fb1c7744eca4ab3338ed92",
+      "spread": "c14d814d2f58a84e03399f92f914e3b1d723d32d8ab9e6848f5b728579876dff"
+    }
+  },
+  "noise": {
+    "reference": "246550dbb67b76268b3c36130ac67922c3f4bae44e77404762b4359db608077e",
+    "subset": {
+      "all": "246550dbb67b76268b3c36130ac67922c3f4bae44e77404762b4359db608077e",
+      "first": "cf5b031fb455eef882585e5018edd87c26febbf70adfb4428f916105ccd4d9f4",
+      "last": "bfbb3d0f67cd7fa7570e3179347319db686e96ef486aa15ea1564628ee510988",
+      "spread": "415443e0b291cebcb696c53e28bf35b218d94c5675af98799d8c2d2904474669"
+    }
+  },
+  "smooth": {
+    "reference": "f7fd778b541ec25c0b40fdc58a8cec04aa3c7c155a016df2120b5e577cd68cc1",
+    "subset": {
+      "all": "f7fd778b541ec25c0b40fdc58a8cec04aa3c7c155a016df2120b5e577cd68cc1",
+      "first": "1d32969fed3086beb72bb9f32375823542cd55bf247e355056cc120df0584cf2",
+      "last": "60186c06a473d46d584859337c28494b300aa13844ab75203723d52645ab675a",
+      "spread": "cd5bb62ab16ce72e7873f3b0c4e6e25cd803d321de1a31841ed218bff823eafa"
+    }
+  }
+}
