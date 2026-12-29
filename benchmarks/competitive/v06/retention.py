@@ -4,7 +4,6 @@ No timing from this separate diagnostic is used in the paid comparison.
 """
 from pathlib import Path
 import gc
-import inspect
 import json
 import os
 import subprocess
@@ -29,13 +28,15 @@ def memory():
 
 def details(call, method):
     """Report only public accounting, persistence methods and visible array payloads."""
-    variables=inspect.getclosurevars(call).nonlocals
+    # Only access the bound operator in our own adapter. The non-bundle
+    # adapter has no value for the unrelated bundle field list.
+    cells=dict(zip(call.__code__.co_freevars,call.__closure__,strict=True))
     if method.startswith("plan"):
-        item=variables["obj"]
+        item=cells["obj"].cell_contents
     elif method=="terrio-reducer":
-        item=variables["reducer"]
+        item=cells["reducer"].cell_contents
     else:
-        item=variables["plan"][3]
+        item=cells["plan"].cell_contents[3]
     attrs = [k for k in dir(item) if not k.startswith("_")]
     result=dict(kind=type(item).__name__,public=sorted(attrs))
     for k in ("retained_bytes","nbytes","memory_bytes","size_bytes","byte_size"):
