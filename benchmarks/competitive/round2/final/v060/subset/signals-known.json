@@ -1,0 +1,191 @@
+[
+  {
+    "case": "landsat",
+    "shape": "all",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "first",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "all",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "first",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "all",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "first",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "auto"
+  },
+  {
+    "case": "landsat",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "first",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "spread",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "first",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "weather",
+    "shape": "spread",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "auto"
+  },
+  {
+    "case": "stack",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "first",
+    "cpus": 1,
+    "method": "default",
+    "reference": "auto"
+  },
+  {
+    "case": "stack",
+    "shape": "first",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "stack",
+    "shape": "spread",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  }
+]
