@@ -1,0 +1,15 @@
+# Frozen repeat design for 516d5cc
+
+These rules precede the timed dispatches. Keep the 61-pair [first pass](PLAN.md) and its original uncertainty. Use the same filter, measurement boundary, staggered launches, 21 independent process pairs, excluded warm-up, nine timed pairs per launch and exact sign intervals as [last time](../FOLLOWUP.md). Higher reference / candidate ratios favor the candidate. A 5% increase is a ratio of 20/21.
+
+## Four release questions
+
+The primary contrasts are new default versus c49fa75 auto on `brussels_20_stores`, last band with 1 or 4 CPUs and first four or spread with 4 CPUs. Repeat them on `fresh-belgium` and independently on `fresh-stores-a` and `fresh-stores-b`. Repeat all bands at both CPU counts on the latter two as positive controls. No filtering by runner model, measured speed or outcome. Each worker uses a separately built pair, its own files and an independent 21-launch schedule. Reuse the same deterministic schedule on the two supplemental workers.
+
+Report separate paired medians and exact intervals for each worker. For the primary gate combine **only within-launch ratios**, 21 from each worker, giving equal weight to all three machines. Report the median of 63 launch medians and the two-sided 95% sign interval with Bonferroni correction across the four primary settings. This describes the sampled launches conditional on the three workers. The three hosts do not represent every hardware configuration. Each lower bound must exceed 20/21 **and** every worker median must exceed 20/21. An inconclusive primary result holds the release. Preserve the first pass, the order splits and all raw data even if they disagree. Report the two all-band controls with the same four-way interval multiplier for context.
+
+## Wider non-regression screen
+
+For each of the three panels, repeat every setting against c49fa75 auto (72), every one of the prior 25 selected contrasts, and every new initial median over 5% slower among the 432 comparisons. Deduplicate within each panel in first-pass order. Record the exact selections on the evaluation branch before dispatch. Include Direct when selected. The main panel repeats form a single family. For all of them retain pointwise and simultaneous sign intervals over 21 launch medians. Keep supplemental controls separate. A confirmed fresh loss against the approved version, explicit auto or the same resolved recipe blocks sign-off. Flag unresolved observations, including any opposite order splits, and differences against other physical recipes explicitly. Preserve the previous first-pass checks on matching layouts and single-byte results. Do not equate absence of a confirmed loss to proof of a 5% margin.
+
+For Brussels also report the 16 single-polygon settings and the two all-band stores settings against the approved version in both passes. Distinguish faster point estimates, supported wins and inconclusive rows. Keep the three original admin gates, independent answer equality, single-band file requirements, compatibility and HTTP controls unchanged. These comparisons concern versions or layouts of Skarve. They add zero external matchups.

@@ -29,10 +29,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
-    layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen)
+    layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen|fresh-stores-a|fresh-stores-b)
+        [[ $STUDY != fresh-stores-* || $CANDIDATE == "$subset_sha" ]]
         [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
-        if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium ]]; then components+=(gdal); fi
+        if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == fresh-stores-* ]]; then components+=(gdal); fi
         if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen ]]; then reference=(landsat weather stack); fi
         series=()
         ;;
@@ -367,7 +368,7 @@ case "$1" in
         fi
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == bands || $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == next-belgium || $STUDY == next-positions ]]; then
+        if [[ $STUDY == bands || $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == fresh-stores-* || $STUDY == next-belgium || $STUDY == next-positions ]]; then
             phase="reproduce Belgium's two original rasters and three all-band references"
             base="$work/brussels"
             mkdir -p "$base"
@@ -414,6 +415,9 @@ case "$1" in
             if [[ $STUDY == remote-repeat ]]; then probe=remote060; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/final/v060/$probe.py" "$work" "$work/probes.json"
+        elif [[ $CANDIDATE == "$subset_sha" && $STUDY == fresh-* ]]; then
+            phase="repeat the registered 516d5cc process pairs"
+            "$py" -B "$subset/fresh516.py" "$work" "$work/probes.json"
         elif [[ $STUDY == fresh-* ]]; then
             phase="repeat slower pairs on fresh processes"
             "$py" -B "$root/round2/final/v060/replicate060.py" "$work" "$work/probes.json"
