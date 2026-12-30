@@ -1,0 +1,28 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "1664269ff92f987a4bf5c7f366f83ba498295a15e0c8c74ebf46a88dd51349c5",
+    "previous.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "03b25df6a405179becfefe139723c9e249fc8c76fd473fc48e66f880205fc6da"
+  },
+  "candidate": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "driver": "80faf34c3b4f6adba998820fd14c74ebeba47ea0",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1018-aws",
+  "probes": "7010a2e869ce7f0a7c019cc995093951d53e853e57fae1a836741f185e486f52",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52729133584,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "next-depth"
+}
