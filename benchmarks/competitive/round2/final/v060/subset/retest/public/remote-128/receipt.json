@@ -1,0 +1,27 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "5ac5ac2fd3e26f3b05208d72f393904fb5d1c43a4af72f1f4c8fc5d91ddc051f",
+    "skarve": "f15e170d6cc892795f4d0a3b4024e28326c6e47ba1252764e605bb579206da36"
+  },
+  "candidate": "8a91b079d5c5652b2430c2292e8ede65ce8dfb0c",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "driver": "b955b993f0312bbc521a58f22e11d08ac7fe9e38",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "5e0322828785cea1808581e7815971eb0a8097e02764e728d83eb3b776fbfe42",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52787934833,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "remote-128"
+}
