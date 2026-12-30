@@ -115,13 +115,17 @@ def report(summary,runs,records,signals):
     relevant = {key(r) for r in flagged}
     repeats = [r for r in signals if key(r) in relevant]
     must(len(repeats)==summary["original"] and len(flagged)==3*len(repeats),"Missing fresh counterpart")
+    must(summary["original"]==1 and not summary["again_both"] and not summary["again_once"]
+         and len(flagged)==3 and repeats[0]["result"]=="equivalent"
+         and all(r["result"]=="equivalent" for r in flagged if r["worker"]!="first") and
+         key(repeats[0])==("byte","spread",1,"default","band256"),"Reassess the diagnostic conclusion")
     lines = ["# Did the initial layout failure repeat?","",
              "[Registration](STABILITY.md) · [Decision](README.md) · [Every contrast](stability.csv) · "
              "[Public receipts](stability-runs.json) · [Full loss ledger](LOSSES.md)","",
-             f'{summary["original"]} settings failed the original single-process layout rule. '
-             f'{summary["again_both"]} failed again on both additional workers, '
-             f'{summary["again_once"]} on one. These checks ran after the initial result. '
-             'They leave the preregistered decision intact.',"",
+             "The byte spread query failed the first-pass layout check on one CPU. Neither additional "
+             "worker reproduced the loss. The 21 fresh process pairs also showed equivalence. The original "
+             "result still counts under the registered rule. These repeats give no reason to change the "
+             "selector for this query.","",
              "## Same clock on two more public workers","",
              "Each row uses 61 matched rounds on one pair of persistent processes. The default comes first "
              "in the time, CPU and logical read columns. The right-hand timing is the named opponent. "

@@ -1,0 +1,38 @@
+[
+  {
+    "artifact": "sha256:ab73ad3a506332400d56926fbe6bc9f9733d82d294dc5e995b39b200c507875f",
+    "checked": "2026-12-30T16:53:01Z",
+    "cli": "acd67b9f9874c1fd047f159b1ee1f679fc4166919f4e4fa1de3b55699dfa1fd6",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "driver": "f7e98ddc0e10246efafc911b1a85e63cffd6c812",
+    "end": "2026-12-30T16:51:46Z",
+    "folder": "stability/a/layout-unseen",
+    "library": "5ac5ac2fd3e26f3b05208d72f393904fb5d1c43a4af72f1f4c8fc5d91ddc051f",
+    "previous": "82106c4db3d661e5976d4e97fc181a730e388a65da7cb6604d1a4509baff2618",
+    "reader": "21c7f132f70bb4cdca2aae62b1df58721ca37a00",
+    "receipt": "71aa9b5424ba6f67017248e3dee1e8f9afd9efa794c56a25e5c6627d7ae46f55",
+    "review": 52796120694,
+    "source": 52793887977,
+    "start": "2026-12-30T16:39:59Z",
+    "study": "layout-unseen",
+    "variant": "a"
+  },
+  {
+    "artifact": "sha256:3f4ae1db3d3bd10c787515ce99b0288bc361574bf3e671a0abafcfebaf2d373d",
+    "checked": "2026-12-30T16:56:41Z",
+    "cli": "acd67b9f9874c1fd047f159b1ee1f679fc4166919f4e4fa1de3b55699dfa1fd6",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "driver": "f7e98ddc0e10246efafc911b1a85e63cffd6c812",
+    "end": "2026-12-30T16:55:16Z",
+    "folder": "stability/b/layout-unseen",
+    "library": "5ac5ac2fd3e26f3b05208d72f393904fb5d1c43a4af72f1f4c8fc5d91ddc051f",
+    "previous": "82106c4db3d661e5976d4e97fc181a730e388a65da7cb6604d1a4509baff2618",
+    "reader": "21c7f132f70bb4cdca2aae62b1df58721ca37a00",
+    "receipt": "d05a554fd6b06abfd0e5d1dc1d4dd3a82713176be31181a5333e4ddfa0bcbd5d",
+    "review": 52796782603,
+    "source": 52793895971,
+    "start": "2026-12-30T16:40:01Z",
+    "study": "layout-unseen",
+    "variant": "b"
+  }
+]
